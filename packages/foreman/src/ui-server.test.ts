@@ -18,6 +18,7 @@ import { Records } from "./records.ts";
 import { Repository } from "./repository.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
 import { STANDARD_PIPELINES } from "./pipeline.ts";
+import { Tracker } from "./tracker.ts";
 import { UiContract } from "./ui-contract.ts";
 import { resolve } from "./paths.ts";
 import {
@@ -184,6 +185,73 @@ describe("localRequest", () => {
 });
 
 describe("UiContract handlers", () => {
+  test("PolicySlots through the contract writes the same policy as foreman policy slots", async () => {
+    const fromContract = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        return yield* client.PolicySlots({ count: 2 });
+      }).pipe(Effect.scoped, Effect.provide(handlers)),
+    );
+    expect(fromContract.slots).toBe(2);
+    const text = readFileSync(join(folder, "foreman", "policy.json"), "utf8");
+    expect(JSON.parse(text).slots).toBe(2);
+  });
+
+  test("LadderList through the contract returns the seeded rung", async () => {
+    const rows = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        return yield* client.LadderList();
+      }).pipe(Effect.scoped, Effect.provide(handlers)),
+    );
+    expect(rows.map((row) => row.rung)).toContain("cheap");
+  });
+
+  test("ReviewersAdd through the contract adds a reviewer", async () => {
+    const name = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        return yield* client.ReviewersAdd({
+          name: "reader",
+          model: "m1",
+          thinking: Option.none(),
+          provider: Option.none(),
+        });
+      }).pipe(Effect.scoped, Effect.provide(handlers)),
+    );
+    expect(name).toBe("reader");
+    const listed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        return yield* client.LadderDocument();
+      }).pipe(Effect.scoped, Effect.provide(handlers)),
+    );
+    expect(listed.reviewers.map((row) => row.name)).toContain("reader");
+  });
+
+  test("TaskShow through the contract returns a filed task", async () => {
+    const id = await Effect.runPromise(
+      Effect.gen(function* () {
+        const tracker = yield* Tracker;
+        return yield* tracker.add({
+          project: "amux",
+          title: "show me",
+          description: "a task the contract shows",
+          labels: [],
+        });
+      }).pipe(Effect.provide(services)),
+    );
+    const shown = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        return yield* client.TaskShow({ id });
+      }).pipe(Effect.scoped, Effect.provide(handlers)),
+    );
+    expect(shown.task.id).toBe(id);
+    expect(shown.task.title).toBe("show me");
+    expect(shown.history).toEqual([]);
+  });
+
   test("PipelineEdit through the contract and through foreman pipeline edit leave the same drafts file", async () => {
     writeFileSync(path, JSON.stringify({ pipelines: { amux: pinned }, composites: {} }));
 

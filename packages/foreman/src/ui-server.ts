@@ -3,9 +3,9 @@
  * WebSocket route, Origin and Host checks, and the page's Bun.build outputs
  * served from memory (`docs/web-ui.md`).
  *
- * Handlers call the pipeline and composite verb functions; they hold no logic
- * of their own. The trusted page origin is an input of this Layer: serve passes
- * its own address; page tests pass vitest's browser-page origin.
+ * Handlers call the verb functions; they hold no logic of their own. The
+ * trusted page origin is an input of this Layer: serve passes its own address;
+ * page tests pass vitest's browser-page origin.
  */
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import {
@@ -23,6 +23,23 @@ import { RpcSerialization, RpcServer } from "effect/rpc";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
+  taskAdopt,
+  taskApprove,
+  taskClose,
+  taskComplete,
+  taskDescend,
+  taskDispatch,
+  taskFocus,
+  taskIntervene,
+  taskKill,
+  taskOnboard,
+  taskPreview,
+  taskRelease,
+  taskRetry,
+  taskTakeOver,
+  taskUnassign,
+} from "./commands.ts";
+import {
   compositeDiscard,
   compositeEdit,
   compositePrompt,
@@ -30,6 +47,16 @@ import {
   compositeShow,
 } from "./composite-command.ts";
 import { queueRowsOf } from "./host.ts";
+import {
+  ladderAdd,
+  ladderDisable,
+  ladderDocument,
+  ladderEnable,
+  ladderLevel,
+  ladderList,
+  ladderMove,
+  ladderThinking,
+} from "./ladder-command.ts";
 import {
   pipelineDiscard,
   pipelineEdit,
@@ -41,9 +68,19 @@ import {
   pipelineSimulate,
   pipelineTrace,
 } from "./pipeline-command.ts";
+import {
+  policyGrant,
+  policyPause,
+  policyResume,
+  policyRevoke,
+  policySet,
+  policySlots,
+} from "./policy-command.ts";
 import { PageBuildError } from "./errors.ts";
 import { draftsPath, pipelinesPath, resolve } from "./paths.ts";
 import { type Published } from "./published-schema.ts";
+import { reviewersAdd, reviewersRemove, reviewersThinking } from "./reviewers-command.ts";
+import { taskShow } from "./store-commands.ts";
 import { UiContract } from "./ui-contract.ts";
 
 /** Default listen port when `FOREMAN_UI_PORT` is unset. */
@@ -170,6 +207,39 @@ export const uiHandlersLayer = UiContract.toLayer(
       CompositeSave: (payload) => infraAsDefects(compositeSave(payload)),
       CompositeDiscard: (payload) => infraAsDefects(compositeDiscard(payload)),
       CompositePrompt: (payload) => infraAsDefects(compositePrompt(payload)),
+      PolicySet: (payload) => infraAsDefects(policySet(payload)),
+      PolicyPause: (payload) => infraAsDefects(policyPause(payload)),
+      PolicyResume: (payload) => infraAsDefects(policyResume(payload)),
+      PolicySlots: (payload) => infraAsDefects(policySlots(payload)),
+      PolicyGrant: (payload) => infraAsDefects(policyGrant(payload)),
+      PolicyRevoke: (payload) => infraAsDefects(policyRevoke(payload)),
+      LadderList: () => infraAsDefects(ladderList()),
+      LadderDocument: () => infraAsDefects(ladderDocument()),
+      LadderAdd: (payload) => infraAsDefects(ladderAdd(payload)),
+      LadderMove: (payload) => infraAsDefects(ladderMove(payload)),
+      LadderLevel: (payload) => infraAsDefects(ladderLevel(payload)),
+      LadderEnable: (payload) => infraAsDefects(ladderEnable(payload)),
+      LadderDisable: (payload) => infraAsDefects(ladderDisable(payload)),
+      LadderThinking: (payload) => infraAsDefects(ladderThinking(payload)),
+      ReviewersAdd: (payload) => infraAsDefects(reviewersAdd(payload)),
+      ReviewersRemove: (payload) => infraAsDefects(reviewersRemove(payload)),
+      ReviewersThinking: (payload) => infraAsDefects(reviewersThinking(payload)),
+      TaskShow: (payload) => infraAsDefects(taskShow(payload)),
+      TaskDispatch: (payload) => infraAsDefects(taskDispatch(payload)),
+      TaskComplete: (payload) => infraAsDefects(taskComplete(payload)),
+      TaskRetry: (payload) => infraAsDefects(taskRetry(payload)),
+      TaskRelease: (payload) => infraAsDefects(taskRelease(payload)),
+      TaskClose: (payload) => infraAsDefects(taskClose(payload)),
+      TaskTakeOver: (payload) => infraAsDefects(taskTakeOver(payload)),
+      TaskFocus: (payload) => infraAsDefects(taskFocus(payload)),
+      TaskKill: (payload) => infraAsDefects(taskKill(payload)),
+      TaskIntervene: (payload) => infraAsDefects(taskIntervene(payload)),
+      TaskDescend: (payload) => infraAsDefects(taskDescend(payload)),
+      TaskUnassign: (payload) => infraAsDefects(taskUnassign(payload)),
+      TaskOnboard: (payload) => infraAsDefects(taskOnboard(payload)),
+      TaskAdopt: (payload) => infraAsDefects(taskAdopt(payload)),
+      TaskApprove: (payload) => infraAsDefects(taskApprove(payload)),
+      TaskPreview: (payload) => infraAsDefects(taskPreview(payload)),
     });
   }),
 );
