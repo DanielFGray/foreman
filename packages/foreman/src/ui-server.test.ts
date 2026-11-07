@@ -310,9 +310,7 @@ describe("UiContract over a WebSocket", () => {
     rmSync(drafts, { force: true });
 
     const server = Effect.runFork(
-      Layer.launch(
-        uiServerOn(port, { page: false }).pipe(Layer.provide(serverDeps)),
-      ),
+      Layer.launch(uiServerOn(port, { page: false }).pipe(Layer.provide(serverDeps))),
     );
     try {
       await new Promise((ready) => setTimeout(ready, 300));
@@ -336,9 +334,7 @@ describe("UiContract over a WebSocket", () => {
 
   test("stopping the server with a connected page completes and closes the socket", async () => {
     const port = 7343;
-    const server = Effect.runFork(
-      Layer.launch(uiServerOn(port).pipe(Layer.provide(serverDeps))),
-    );
+    const server = Effect.runFork(Layer.launch(uiServerOn(port).pipe(Layer.provide(serverDeps))));
     // A page that keeps Readings open — the hang Bun's graceful stop had.
     const page = Effect.runFork(
       Effect.gen(function* () {
@@ -397,9 +393,7 @@ describe("page assets", () => {
   test("Bun.build page is served at / and /p/<project>", async () => {
     const port = 7343;
     const server = Effect.runFork(
-      Layer.launch(
-        uiServerOn(port, { page: true }).pipe(Layer.provide(serverDeps)),
-      ),
+      Layer.launch(uiServerOn(port, { page: true }).pipe(Layer.provide(serverDeps))),
     );
     try {
       const deadline = Date.now() + 20_000;
