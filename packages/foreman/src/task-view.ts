@@ -1,70 +1,42 @@
 /**
- * Task shapes the UI contract sends for `TaskShow` and dispatch. Browser-safe:
- * Schemas only, no store I/O (`docs/web-ui.md`).
+ * What `foreman show --json` prints and the UI contract's `TaskShow` replies
+ * with, plus the dispatch shapes. Browser-safe: Schemas from `tasks/schemas`
+ * only, no store I/O (`docs/web-ui.md`).
  */
 import { Schema as S } from "effect";
+import { Charge, Item, LogEntry, Run, RunRecord } from "tasks/schemas";
 
 /** The ways an intervention can resume a task (same order as `actions.ts`). */
 export const INTERVENTIONS = ["continue", "diagnose", "review"] as const;
 
-/** One log line as `foreman show --json` prints it. */
-export const ShowLog = S.Struct({
-  message: S.String,
-  createdAt: S.Date,
-});
-export type ShowLog = typeof ShowLog.Type;
-
-/** One run in a task's history, as the contract encodes it. */
-export const ShowRun = S.Struct({
-  id: S.Int,
-  project: S.String,
-  task: S.String,
-  work: S.String,
-  rung: S.OptionFromNullOr(S.String),
-  model: S.OptionFromNullOr(S.String),
-  node: S.OptionFromNullOr(S.String),
-  commit: S.OptionFromNullOr(S.String),
-  ending: S.OptionFromNullOr(S.String),
-  outcome: S.OptionFromNullOr(S.String),
-  rounds: S.OptionFromNullOr(S.Int),
-  notes: S.OptionFromNullOr(S.String),
-  startedAt: S.OptionFromNullOr(S.Date),
-  closedAt: S.OptionFromNullOr(S.Date),
-  costUsd: S.OptionFromNullOr(S.Finite),
-});
-export type ShowRun = typeof ShowRun.Type;
-
-/** Run summary numbers under the history table. */
-export const ShowSummary = S.Struct({
+/** Run summary numbers under the history table; an absent value is null in JSON. */
+export const RunSummary = S.Struct({
+  /** From the first run's start to the last run's close when the task is done, else to `now`. */
   elapsedMinutes: S.OptionFromNullOr(S.Finite),
+  /** The durations of author and review runs, summed. */
   agentMinutes: S.OptionFromNullOr(S.Finite),
   authorRuns: S.Int,
+  /** Review runs that ended `returned`. */
   returned: S.Int,
+  /** The rounds of the author runs, summed. */
   rounds: S.OptionFromNullOr(S.Int),
 });
-export type ShowSummary = typeof ShowSummary.Type;
+export type RunSummary = typeof RunSummary.Type;
 
 /**
- * The task body `foreman show --json` spreads: tracker fields plus the log.
- * Options the CLI unwraps for JSON stay as OptionFromNullOr here.
+ * The task body `foreman show --json` prints: the tracker's item, its runs,
+ * its charges, its park, its branch tip and its log. The two Option fields
+ * travel as null on the wire, so the CLI can print them as absent keys.
  */
 export const ShowTask = S.Struct({
-  id: S.String,
-  project: S.String,
-  type: S.Literals(["task", "epic"]),
-  title: S.String,
-  description: S.String,
-  definitionOfDone: S.OptionFromNullOr(S.String),
-  status: S.String,
-  priority: S.Finite,
+  ...Item.fields,
   parent: S.OptionFromNullOr(S.String),
-  labels: S.Array(S.String),
-  createdAt: S.Date,
-  updatedAt: S.Date,
-  lastActivityAt: S.Date,
+  definitionOfDone: S.OptionFromNullOr(S.String),
+  runs: S.Array(Run),
+  charges: S.Array(Charge),
   parked: S.optional(S.String),
   tip: S.optional(S.String),
-  logs: S.Array(ShowLog),
+  logs: S.Array(LogEntry),
 });
 export type ShowTask = typeof ShowTask.Type;
 
@@ -72,8 +44,8 @@ export type ShowTask = typeof ShowTask.Type;
 export const TaskShowView = S.Struct({
   task: ShowTask,
   step: S.NullOr(S.String),
-  history: S.Array(ShowRun),
-  summary: ShowSummary,
+  history: S.Array(RunRecord),
+  summary: RunSummary,
 });
 export type TaskShowView = typeof TaskShowView.Type;
 

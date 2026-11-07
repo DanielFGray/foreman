@@ -11,7 +11,7 @@ import { place, type Placement } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { pipelineFor, pipelinesPath, readPipelines } from "./pipeline-file.ts";
 import { runTitles } from "./run-titles.ts";
-import { type ShowSummary, TaskShowView } from "./task-view.ts";
+import { type RunSummary, TaskShowView } from "./task-view.ts";
 
 /**
  * Reads of the task store that a client makes every few seconds, and the
@@ -119,7 +119,7 @@ const runTable = (runs: ReadonlyArray<RunRecord>): ReadonlyArray<string> => {
 };
 
 /** The summary line under the run table; the elapsed part is left out when no run has a start. */
-const summaryLine = (summary: ShowSummary): string => {
+const summaryLine = (summary: RunSummary): string => {
   const parts = [
     Option.match(summary.elapsedMinutes, {
       onNone: () => undefined,
@@ -158,31 +158,8 @@ export const taskShow = (input: { readonly id: string }) =>
         : undefined;
     const history = yield* records.history(task.id);
     const now = new Date(yield* Clock.currentTimeMillis);
-    const summary: ShowSummary = summarizeRuns(history, task.status, now);
-    const view: TaskShowView = {
-      task: {
-        id: task.id,
-        project: task.project,
-        type: task.type,
-        title: task.title,
-        description: task.description,
-        definitionOfDone: task.definitionOfDone,
-        status: task.status,
-        priority: task.priority,
-        parent: task.parent,
-        labels: task.labels,
-        createdAt: task.createdAt,
-        updatedAt: task.updatedAt,
-        lastActivityAt: task.lastActivityAt,
-        parked: task.parked,
-        tip: task.tip,
-        logs: task.logs,
-      },
-      step: step ?? null,
-      history,
-      summary,
-    };
-    return view;
+    const summary = summarizeRuns(history, task.status, now);
+    return { task, step: step ?? null, history, summary } satisfies TaskShowView;
   });
 
 /** One task whole: its fields, what done means, its step, its runs and its log. */
@@ -191,19 +168,14 @@ export const showCommand = Command.make("show", { id, json }, (args) =>
     const { task, step, history, summary } = yield* taskShow({ id: args.id });
     if (args.json) {
       // Flat shape the pane's detail strip parses: task fields at the root, then
-      // step / history / summary. Encoded so Options become null.
-      const encoded = yield* Schema.encodeEffect(TaskShowView)({
-        task,
-        step,
-        history,
-        summary,
-      });
+      // step / history / summary. An absent parent, definition or step prints no key.
+      const encoded = yield* Schema.encodeEffect(TaskShowView)({ task, step, history, summary });
       return yield* Console.log(
         JSON.stringify({
           ...encoded.task,
-          definitionOfDone: encoded.task.definitionOfDone ?? undefined,
           parent: encoded.task.parent ?? undefined,
-          step: encoded.step,
+          definitionOfDone: encoded.task.definitionOfDone ?? undefined,
+          step: encoded.step ?? undefined,
           history: encoded.history,
           summary: encoded.summary,
         }),
@@ -218,9 +190,9 @@ export const showCommand = Command.make("show", { id, json }, (args) =>
     if (done) yield* Console.log(`\nDone when: ${done}`);
     if (history.length > 0) {
       yield* Console.log("");
-      for (const line of runTable(history as ReadonlyArray<RunRecord>)) yield* Console.log(line);
+      for (const line of runTable(history)) yield* Console.log(line);
       yield* Console.log(summaryLine(summary));
-      const notes = notesLines(history as ReadonlyArray<RunRecord>);
+      const notes = notesLines(history);
       if (notes.length > 0) yield* Console.log("");
       for (const line of notes) yield* Console.log(line);
     }
