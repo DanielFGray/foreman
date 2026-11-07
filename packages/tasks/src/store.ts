@@ -13,6 +13,7 @@ import { connectionAt, store } from "./connection.ts";
 import {
   epicStatus,
   Item,
+  LogEntry,
   ItemType,
   Status,
   TASK_MACHINE,
@@ -70,12 +71,6 @@ export const ItemEdit = S.Struct({
 });
 export type ItemEdit = typeof ItemEdit.Type;
 export type ItemEditInput = typeof ItemEdit.Encoded;
-
-export const LogEntry = S.Struct({
-  message: S.String,
-  createdAt: S.Date,
-});
-export type LogEntry = typeof LogEntry.Type;
 
 export class Tasks extends Context.Service<Tasks>()("Tasks", {
   make: Effect.gen(function* () {

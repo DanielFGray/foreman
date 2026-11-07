@@ -126,3 +126,10 @@ export const epicStatus = (stored: Status, children: ReadonlyArray<Status>): Sta
   if (count("draft", "proposed") === unresolved) return "draft";
   return "open";
 };
+
+/** One log line on a task: its message and when it was written. */
+export const LogEntry = S.Struct({
+  message: S.String,
+  createdAt: S.Date,
+});
+export type LogEntry = typeof LogEntry.Type;

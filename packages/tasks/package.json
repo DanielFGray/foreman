@@ -7,7 +7,8 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./endings": "./src/endings.ts"
+    "./endings": "./src/endings.ts",
+    "./schemas": "./src/schemas.ts"
   },
   "scripts": {
     "test": "run-s format:check lint typecheck test:unit",
