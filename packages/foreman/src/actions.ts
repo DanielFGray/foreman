@@ -1,11 +1,10 @@
 import { Option } from "effect";
 import type { Dispatcher, FleetState } from "./dispatcher.ts";
+import { INTERVENTIONS, type Intervention } from "./task-view.ts";
 import { actionsFor, rowsForView, type Action, type ColumnRow } from "./view.ts";
 import { VIEWS } from "./view-names.ts";
 
-/** The ways an intervention can resume a task, in the order they are offered. */
-export const INTERVENTIONS = ["continue", "diagnose", "review"] as const;
-export type Intervention = (typeof INTERVENTIONS)[number];
+export { INTERVENTIONS, type Intervention };
 
 /** The dispatcher's target for an intervention on a row, or `undefined` when the row names no task. */
 const interventionOf = (row: ColumnRow) => {

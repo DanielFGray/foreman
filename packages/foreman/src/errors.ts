@@ -81,3 +81,31 @@ export class PageBuildError extends S.TaggedError<PageBuildError>()("PageBuildEr
     return this.detail;
   }
 }
+
+/** A policy file write that lost a race or could not decode. */
+export class PolicyError extends S.TaggedError<PolicyError>()("PolicyError", {
+  detail: S.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
+/** A command that does not apply to what it was pointed at, and why. */
+export class Refused extends S.TaggedError<Refused>()("Refused", {
+  detail: S.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
+/** A git checkout foreman could not read or change. */
+export class RepositoryError extends S.TaggedError<RepositoryError>()("RepositoryError", {
+  directory: S.String,
+  detail: S.String,
+}) {
+  override get message() {
+    return `${this.directory}: ${this.detail}`;
+  }
+}

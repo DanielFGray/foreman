@@ -1,16 +1,17 @@
 import { Argument, Command, Flag } from "effect/cli";
 import { Clock, Console, DateTime, Effect, Option, Schema } from "effect";
 import { durationOf, type Item, prose, RunRecord } from "tasks";
-import { notesLines, RunSummary, summarizeRuns } from "./run-summary.ts";
+import { notesLines, summarizeRuns } from "./run-summary.ts";
 import { Records } from "./records.ts";
 import { Tracker } from "./tracker.ts";
 import { PublishedRow } from "./published-schema.ts";
 import { queueOf, queueRowsOf } from "./host.ts";
-import { Refused } from "./commands.ts";
+import { Refused } from "./errors.ts";
 import { place, type Placement } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { pipelineFor, pipelinesPath, readPipelines } from "./pipeline-file.ts";
 import { runTitles } from "./run-titles.ts";
+import { type ShowSummary, TaskShowView } from "./task-view.ts";
 
 /**
  * Reads of the task store that a client makes every few seconds, and the
@@ -118,7 +119,7 @@ const runTable = (runs: ReadonlyArray<RunRecord>): ReadonlyArray<string> => {
 };
 
 /** The summary line under the run table; the elapsed part is left out when no run has a start. */
-const summaryLine = (summary: RunSummary): string => {
+const summaryLine = (summary: ShowSummary): string => {
   const parts = [
     Option.match(summary.elapsedMinutes, {
       onNone: () => undefined,
@@ -157,8 +158,31 @@ export const taskShow = (input: { readonly id: string }) =>
         : undefined;
     const history = yield* records.history(task.id);
     const now = new Date(yield* Clock.currentTimeMillis);
-    const summary = summarizeRuns(history, task.status, now);
-    return { task, step, history, summary };
+    const summary: ShowSummary = summarizeRuns(history, task.status, now);
+    const view: TaskShowView = {
+      task: {
+        id: task.id,
+        project: task.project,
+        type: task.type,
+        title: task.title,
+        description: task.description,
+        definitionOfDone: task.definitionOfDone,
+        status: task.status,
+        priority: task.priority,
+        parent: task.parent,
+        labels: task.labels,
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+        lastActivityAt: task.lastActivityAt,
+        parked: task.parked,
+        tip: task.tip,
+        logs: task.logs,
+      },
+      step: step ?? null,
+      history,
+      summary,
+    };
+    return view;
   });
 
 /** One task whole: its fields, what done means, its step, its runs and its log. */
@@ -166,17 +190,27 @@ export const showCommand = Command.make("show", { id, json }, (args) =>
   Effect.gen(function* () {
     const { task, step, history, summary } = yield* taskShow({ id: args.id });
     if (args.json) {
+      // Flat shape the pane's detail strip parses: task fields at the root, then
+      // step / history / summary. Encoded so Options become null.
+      const encoded = yield* Schema.encodeEffect(TaskShowView)({
+        task,
+        step,
+        history,
+        summary,
+      });
       return yield* Console.log(
         JSON.stringify({
-          ...plainOptions(task),
-          step,
-          history: yield* Schema.encodeEffect(Schema.Array(RunRecord))(history),
-          summary: yield* Schema.encodeEffect(RunSummary)(summary),
+          ...encoded.task,
+          definitionOfDone: encoded.task.definitionOfDone ?? undefined,
+          parent: encoded.task.parent ?? undefined,
+          step: encoded.step,
+          history: encoded.history,
+          summary: encoded.summary,
         }),
       );
     }
     yield* Console.log(
-      `${task.id} [${task.project}] ${task.status}${step === undefined ? "" : ` at ${step}`} p${task.priority} ${task.title}`,
+      `${task.id} [${task.project}] ${task.status}${step === null ? "" : ` at ${step}`} p${task.priority} ${task.title}`,
     );
     if (task.labels.length > 0) yield* Console.log(task.labels.join(" "));
     if (task.description) yield* Console.log(`\n${task.description}`);
@@ -184,9 +218,9 @@ export const showCommand = Command.make("show", { id, json }, (args) =>
     if (done) yield* Console.log(`\nDone when: ${done}`);
     if (history.length > 0) {
       yield* Console.log("");
-      for (const line of runTable(history)) yield* Console.log(line);
+      for (const line of runTable(history as ReadonlyArray<RunRecord>)) yield* Console.log(line);
       yield* Console.log(summaryLine(summary));
-      const notes = notesLines(history);
+      const notes = notesLines(history as ReadonlyArray<RunRecord>);
       if (notes.length > 0) yield* Console.log("");
       for (const line of notes) yield* Console.log(line);
     }

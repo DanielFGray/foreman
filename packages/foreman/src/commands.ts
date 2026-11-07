@@ -1,5 +1,5 @@
 import { Argument, Command, Flag } from "effect/cli";
-import { Console, Duration, Effect, type Layer, Option, Schema, SubscriptionRef } from "effect";
+import { Console, Duration, Effect, type Layer, Option, SubscriptionRef } from "effect";
 import {
   ACTION_HELP,
   INTERVENTIONS,
@@ -29,6 +29,9 @@ import { commandName, publishedOf } from "./published.ts";
 import { Settings } from "./config.ts";
 import { Tracker } from "./tracker.ts";
 import { prose } from "tasks";
+import { Refused } from "./errors.ts";
+
+export { Refused };
 
 /**
  * The lifecycle as one-shot commands.
@@ -111,31 +114,33 @@ const printDone = (action: Action, key: string) =>
 export const taskComplete = (input: { readonly id: string; readonly reason: string }) =>
   runAction("complete", input.id, (dispatcher, row) =>
     performComplete(dispatcher, row, input.reason),
-  );
+  ).pipe(Effect.asVoid);
 
 /** Start a fresh agent where a worker vanished or a dispatch failed. */
 export const taskRetry = (input: { readonly id: string }) =>
-  runAction("retry", input.id, performRetry);
+  runAction("retry", input.id, performRetry).pipe(Effect.asVoid);
 
 /** Hand a claimed task back to the queue and take its workspace down. */
 export const taskRelease = (input: { readonly id: string }) =>
-  runAction("release", input.id, performRelease);
+  runAction("release", input.id, performRelease).pipe(Effect.asVoid);
 
 /** Take down a workspace whose task nothing owns. */
 export const taskClose = (input: { readonly id: string }) =>
-  runAction("close", input.id, performClose);
+  runAction("close", input.id, performClose).pipe(Effect.asVoid);
 
 /** Focus a vanished worker's pane so you can continue by hand. */
 export const taskTakeOver = (input: { readonly id: string }) =>
-  runAction("takeOver", input.id, performFocus);
+  runAction("takeOver", input.id, performFocus).pipe(Effect.asVoid);
 
 /** Focus the pane of a task's live agent. */
 export const taskFocus = (input: { readonly id: string }) =>
-  runAction("focus", input.id, performFocus);
+  runAction("focus", input.id, performFocus).pipe(Effect.asVoid);
 
 /** Stop a live attempt, log why, and requeue the task on the same rung. */
 export const taskKill = (input: { readonly id: string; readonly reason: Option.Option<string> }) =>
-  runAction("kill", input.id, (dispatcher, row) => performKill(dispatcher, row, input.reason));
+  runAction("kill", input.id, (dispatcher, row) => performKill(dispatcher, row, input.reason)).pipe(
+    Effect.asVoid,
+  );
 
 /**
  * Resume a task at a rung, or send an agent to diagnose or review its last
@@ -149,27 +154,27 @@ export const taskIntervene = (input: {
 }) =>
   runAction("intervene", input.id, (dispatcher, row) =>
     performIntervene(dispatcher, row, input.how, Option.getOrUndefined(input.rung)),
-  );
+  ).pipe(Effect.asVoid);
 
 /** Take back the last recorded failure, moving the task one rung down. */
 export const taskDescend = (input: { readonly id: string }) =>
-  runAction("descend", input.id, performDescend);
+  runAction("descend", input.id, performDescend).pipe(Effect.asVoid);
 
 /** End an open review run that no reviewer is behind. */
 export const taskUnassign = (input: { readonly id: string }) =>
-  runAction("unassign", input.id, performUnassign);
+  runAction("unassign", input.id, performUnassign).pipe(Effect.asVoid);
 
 /** Send an agent to salvage the uncommitted work holding a project. */
 export const taskOnboard = (input: { readonly id: string }) =>
-  runAction("onboard", input.id, performOnboard);
+  runAction("onboard", input.id, performOnboard).pipe(Effect.asVoid);
 
 /** Put an unread branch in front of a reviewer. */
 export const taskAdopt = (input: { readonly id: string }) =>
-  runAction("adopt", input.id, performAdopt);
+  runAction("adopt", input.id, performAdopt).pipe(Effect.asVoid);
 
 /** Allow the step a task is waiting on, once, for that task alone. */
 export const taskApprove = (input: { readonly id: string }) =>
-  runAction("approve", input.id, performApprove);
+  runAction("approve", input.id, performApprove).pipe(Effect.asVoid);
 
 /** Run the project's preview script in a task's worktree; returns the terminal it runs in. */
 export const taskPreview = (input: { readonly id: string }) =>
@@ -283,6 +288,18 @@ export const dispatchQueued = Effect.fn("dispatchQueued")(function* (
   yield* operatorOnly(caller);
   return yield* startAuthor(dispatcher, id, rung);
 });
+
+/**
+ * Starts a queued task's author. The CLI and the UI contract both call this;
+ * it resolves Dispatcher and Fleet from the environment.
+ */
+export const taskDispatch = (input: {
+  readonly id: string;
+  readonly rung: Option.Option<string>;
+}) =>
+  Effect.gen(function* () {
+    return yield* dispatchQueued(yield* Dispatcher, yield* Fleet, input.id, input.rung);
+  });
 
 /** Refuses a caller that runs inside a fleet worker's terminal. */
 const operatorOnly = (caller: Caller) =>
@@ -643,15 +660,6 @@ export const subcommands = <E>(services: Services<E>) => [
   Command.provide(wait, services),
   ...ACTIONS_LIST.map((action) => actionCommand(action, services)),
 ];
-
-/** A command that does not apply to what it was pointed at, and why. */
-export class Refused extends Schema.TaggedError<Refused>()("Refused", {
-  detail: Schema.String,
-}) {
-  override get message() {
-    return this.detail;
-  }
-}
 
 /** What a one-shot command reads. */
 type Services<E> = Layer.Layer<Dispatcher | Fleet | Records | Settings | Tracker, E>;
