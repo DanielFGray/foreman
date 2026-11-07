@@ -10,6 +10,9 @@ import { join } from "node:path";
 import { Settings } from "./config.ts";
 import { EMPTY_FLEET, Dispatcher } from "./dispatcher.ts";
 import { Fleet, type Worker } from "./fleet.ts";
+import { Machine } from "./machine.ts";
+import { Prompts } from "./prompt.ts";
+import { Quota } from "./quota.ts";
 import { FleetError } from "./errors.ts";
 import type { Ladder } from "./ladder.ts";
 import { publishedOf } from "./published.ts";
@@ -113,33 +116,28 @@ const testSettings = Layer.succeed(
 /**
  * Handlers over a temporary store, fixed readings, and a fake Fleet. Records
  * and Settings cover Queue/simulate/graph; PipelineEdit under test only needs
- * the registry and files. Task row-action verbs need a Dispatcher in the
- * Layer context; these tests do not call them, so every method dies.
+ * the registry and files. The real Dispatcher runs over the same services, so
+ * the task row-action verbs read the same fake Fleet and store as every other
+ * handler.
  */
-const unusedDispatcher = Layer.succeed(
-  Dispatcher,
-  Dispatcher.of(
-    new Proxy({} as Dispatcher["Service"], {
-      get:
-        () =>
-        (..._args: ReadonlyArray<unknown>) =>
-          Effect.die("ui tests do not run dispatcher actions"),
-    }),
-  ),
-);
 const services = Layer.mergeAll(Records.layer, testSettings, Repository.Default, fakeFleet).pipe(
   Layer.provideMerge(BunServices.layer),
   Layer.provideMerge(store.registry),
 );
+const dispatcher = Dispatcher.Default.pipe(
+  Layer.provide(
+    Layer.mergeAll(services, Quota.Default, Machine.Default, Prompts.Default, BunServices.layer),
+  ),
+);
 const handlers = uiHandlersLayer.pipe(
   Layer.provideMerge(fixedReadings),
   Layer.provide(services),
-  Layer.provide(unusedDispatcher),
+  Layer.provide(dispatcher),
 );
 /** What `uiServerOn` still needs: it embeds a fresh `uiHandlersLayer` internally. */
-const serverDeps = Layer.mergeAll(handlers, services, unusedDispatcher, fixedReadings);
+const serverDeps = Layer.mergeAll(handlers, services, dispatcher, fixedReadings);
 
-const pipelineCommand = pipelineCommandWith(unusedDispatcher);
+const pipelineCommand = pipelineCommandWith(dispatcher);
 
 const platform = Layer.merge(BunServices.layer, store.registry);
 
@@ -268,6 +266,17 @@ describe("UiContract handlers", () => {
     expect(shown.task.id).toBe(id);
     expect(shown.task.title).toBe("show me");
     expect(shown.history).toEqual([]);
+  });
+
+  test("TaskRelease through the contract reaches the real Dispatcher and refuses an absent row", async () => {
+    const refusal = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        return yield* client.TaskRelease({ id: "ts-absent" }).pipe(Effect.flip);
+      }).pipe(Effect.scoped, Effect.provide(handlers)),
+    );
+    expect(refusal._tag).toBe("Refused");
+    expect(refusal.detail).toBe("release does not apply to ts-absent: no row has that key");
   });
 
   test("PipelineEdit through the contract and through foreman pipeline edit leave the same drafts file", async () => {
