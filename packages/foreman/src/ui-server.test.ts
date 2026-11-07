@@ -110,17 +110,33 @@ const testSettings = Layer.succeed(
 /**
  * Handlers over a temporary store, fixed readings, and a fake Fleet. Records
  * and Settings cover Queue/simulate/graph; PipelineEdit under test only needs
- * the registry and files.
+ * the registry and files. Task row-action verbs need a Dispatcher in the
+ * Layer context; these tests do not call them, so every method dies.
  */
+const unusedDispatcher = Layer.succeed(
+  Dispatcher,
+  Dispatcher.of(
+    new Proxy({} as Dispatcher["Service"], {
+      get:
+        () =>
+        (..._args: ReadonlyArray<unknown>) =>
+          Effect.die("ui tests do not run dispatcher actions"),
+    }),
+  ),
+);
 const services = Layer.mergeAll(Records.layer, testSettings, Repository.Default, fakeFleet).pipe(
   Layer.provideMerge(BunServices.layer),
   Layer.provideMerge(store.registry),
 );
-const handlers = uiHandlersLayer.pipe(Layer.provideMerge(fixedReadings), Layer.provide(services));
-
-const pipelineCommand = pipelineCommandWith(
-  Layer.effect(Dispatcher, Effect.die("ui tests do not run pipeline place")),
+const handlers = uiHandlersLayer.pipe(
+  Layer.provideMerge(fixedReadings),
+  Layer.provide(services),
+  Layer.provide(unusedDispatcher),
 );
+/** What `uiServerOn` still needs: it embeds a fresh `uiHandlersLayer` internally. */
+const serverDeps = Layer.mergeAll(handlers, services, unusedDispatcher, fixedReadings);
+
+const pipelineCommand = pipelineCommandWith(unusedDispatcher);
 
 const platform = Layer.merge(BunServices.layer, store.registry);
 
@@ -295,7 +311,7 @@ describe("UiContract over a WebSocket", () => {
 
     const server = Effect.runFork(
       Layer.launch(
-        uiServerOn(port, { page: false }).pipe(Layer.provide(Layer.mergeAll(handlers, services))),
+        uiServerOn(port, { page: false }).pipe(Layer.provide(serverDeps)),
       ),
     );
     try {
@@ -321,7 +337,7 @@ describe("UiContract over a WebSocket", () => {
   test("stopping the server with a connected page completes and closes the socket", async () => {
     const port = 7343;
     const server = Effect.runFork(
-      Layer.launch(uiServerOn(port).pipe(Layer.provide(Layer.mergeAll(handlers, services)))),
+      Layer.launch(uiServerOn(port).pipe(Layer.provide(serverDeps))),
     );
     // A page that keeps Readings open — the hang Bun's graceful stop had.
     const page = Effect.runFork(
@@ -382,7 +398,7 @@ describe("page assets", () => {
     const port = 7343;
     const server = Effect.runFork(
       Layer.launch(
-        uiServerOn(port, { page: true }).pipe(Layer.provide(Layer.mergeAll(handlers, services))),
+        uiServerOn(port, { page: true }).pipe(Layer.provide(serverDeps)),
       ),
     );
     try {
