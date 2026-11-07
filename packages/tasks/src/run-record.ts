@@ -111,4 +111,3 @@ export const durationOf = (run: RunRecord): Option.Option<number> =>
     run.closedAt,
     (started, closed) => closed.getTime() - started.getTime(),
   );
-
