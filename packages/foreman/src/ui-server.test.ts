@@ -34,7 +34,9 @@ import {
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-ui-server-"));
 const path = join(folder, "pipelines.json");
+const policyFile = join(folder, "policy.json");
 process.env["FOREMAN_PIPELINES"] = path;
+process.env["FOREMAN_POLICY"] = policyFile;
 process.env["XDG_CONFIG_HOME"] = folder;
 const store = scratchStore();
 afterAll(() => {
@@ -45,6 +47,7 @@ const drafts = join(folder, "pipelines.draft.json");
 beforeEach(() => {
   rmSync(path, { force: true });
   rmSync(drafts, { force: true });
+  rmSync(policyFile, { force: true });
 });
 
 await Effect.runPromise(
@@ -209,8 +212,7 @@ describe("UiContract handlers", () => {
       }).pipe(Effect.scoped, Effect.provide(handlers)),
     );
     expect(fromContract.slots).toBe(2);
-    const text = readFileSync(join(folder, "foreman", "policy.json"), "utf8");
-    expect(JSON.parse(text).slots).toBe(2);
+    expect(JSON.parse(readFileSync(policyFile, "utf8")).slots).toBe(2);
   });
 
   test("LadderList through the contract returns the seeded rung", async () => {
