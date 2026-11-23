@@ -17,14 +17,10 @@ const catalog: Catalog = {
 
 describe("candidatesFrom", () => {
   test("claude takes the bare id, opencode the provider-qualified one", () => {
-    const found = candidatesFrom(
-      catalog,
-      [
-        { harness: "claude", catalogProvider: "anthropic" },
-        { harness: "opencode", catalogProvider: "opencode-go" },
-      ],
-      new Set(),
-    );
+    const found = candidatesFrom(catalog, [
+      { harness: "claude", catalogProvider: "anthropic" },
+      { harness: "opencode", catalogProvider: "opencode-go" },
+    ]);
     expect(found.map((one) => [one.harness, one.model, one.pool])).toEqual([
       ["claude", "claude-a", "Anthropic"],
       ["opencode", "opencode-go/kimi-k3", "OpenCode Go"],
@@ -32,25 +28,12 @@ describe("candidatesFrom", () => {
   });
 
   test("a provider with no login offers nothing", () => {
-    expect(candidatesFrom(catalog, [], new Set())).toEqual([]);
-  });
-
-  test("a model the registry lists is not offered again", () => {
-    const found = candidatesFrom(
-      catalog,
-      [{ harness: "claude", catalogProvider: "anthropic" }],
-      new Set(["claude-a"]),
-    );
-    expect(found).toEqual([]);
+    expect(candidatesFrom(catalog, [])).toEqual([]);
   });
 
   test("codex bills the registry's openai-codex account", () => {
     const openai: Catalog = { openai: { name: "OpenAI", models: { g: { tool_call: true } } } };
-    const [one] = candidatesFrom(
-      openai,
-      [{ harness: "codex", catalogProvider: "openai" }],
-      new Set(),
-    );
+    const [one] = candidatesFrom(openai, [{ harness: "codex", catalogProvider: "openai" }]);
     expect([one?.provider, one?.modelsDev, one?.name]).toEqual(["openai-codex", "openai/g", "g"]);
   });
 });

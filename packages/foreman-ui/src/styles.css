@@ -1109,3 +1109,184 @@ section.dash-section h2 {
   color: var(--muted);
   font-weight: 500;
 }
+
+/* The Models page at `/models`. */
+.dash-link + .dash-link {
+  margin-left: 0.75rem;
+}
+
+.board-hint {
+  margin: 0 0 0.75rem;
+}
+
+.board-section {
+  margin-bottom: 1.5rem;
+}
+
+.board-row {
+  display: grid;
+  grid-template-columns: 8rem 1fr;
+  gap: 0.5rem 1rem;
+  align-items: start;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.board-label {
+  margin: 0.4rem 0 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.board-count {
+  margin-left: 0.4rem;
+  font-weight: 400;
+}
+
+.board-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+.board-empty {
+  padding: 0.5rem 0;
+}
+
+.board-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  flex: 0 1 13rem;
+  min-width: 10rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  cursor: grab;
+  user-select: none;
+}
+
+.board-card:focus-visible,
+.board-row:focus-visible,
+.board-gap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.board-card-picked {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+  cursor: grabbing;
+}
+
+.board-card[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.board-card-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.board-card-id {
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.board-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  align-items: center;
+  font-size: 0.78rem;
+}
+
+.board-chip {
+  padding: 0 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--fg);
+  font: inherit;
+}
+
+button.board-chip {
+  cursor: pointer;
+}
+
+/* One height whether lit or not, so lighting the gaps moves nothing under a drag. */
+.board-gap {
+  height: 1.75rem;
+  border-radius: 6px;
+}
+
+.board-gap-label {
+  display: none;
+}
+
+.board-picking .board-gap.zone-open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--accent);
+  cursor: pointer;
+}
+
+.board-picking .board-gap.zone-open .board-gap-label {
+  display: inline;
+  color: var(--accent);
+  font-size: 0.8rem;
+}
+
+.board-row.zone-open {
+  border: 1px dashed var(--accent);
+  cursor: pointer;
+}
+
+.zone-hover,
+.board-row.zone-hover {
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+
+.board-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.board-groups > p {
+  margin: 0.4rem 0 0;
+}
+
+.board-group-head {
+  margin: 0.4rem 0 0.3rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.board-more {
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .board-row {
+    grid-template-columns: 1fr;
+  }
+
+  .board-card {
+    flex: 1 1 100%;
+  }
+}

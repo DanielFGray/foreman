@@ -9,9 +9,43 @@
  * model id.
  */
 
-import { Effect, FileSystem, Option, Schema as S } from "effect";
-import type { Catalog } from "./model-advice-catalog.ts";
+import { Context, Effect, FileSystem, Layer, Option, Schema as S } from "effect";
+import { HttpClient } from "effect/http";
+import { catalogLayer, loadCatalog, type Catalog } from "./model-advice-catalog.ts";
 import type { Candidate } from "./models-board.ts";
+import type { CatalogError } from "./errors.ts";
+
+/**
+ * Every catalog model the operator's logins could run, registered or not: a
+ * caller drops the ones its registry read already has. A port, so a page test
+ * offers fixed candidates without the network or the operator's home.
+ */
+export class ModelCatalog extends Context.Service<
+  ModelCatalog,
+  { readonly candidates: Effect.Effect<ReadonlyArray<Candidate>, CatalogError> }
+>()("foreman/ModelCatalog") {
+  /** The models.dev catalog, or the `api.json` at `catalogPath`, and the logins in `$HOME`. */
+  static readonly from = (catalogPath: Option.Option<string>) =>
+    Layer.effect(
+      ModelCatalog,
+      Effect.gen(function* () {
+        const context = yield* Effect.context<FileSystem.FileSystem | HttpClient.HttpClient>();
+        return {
+          candidates: Effect.gen(function* () {
+            const loaded = yield* loadCatalog(catalogPath);
+            const logins = yield* readLogins(process.env["HOME"] ?? "");
+            return candidatesFrom(loaded.catalog, logins);
+          }).pipe(Effect.provideContext(context)),
+        };
+      }),
+    ).pipe(Layer.provide(catalogLayer));
+
+  static readonly Default = ModelCatalog.from(Option.none());
+
+  /** A catalog that offers `candidates` and reads nothing. */
+  static readonly fixed = (candidates: ReadonlyArray<Candidate>) =>
+    Layer.succeed(ModelCatalog, { candidates: Effect.succeed(candidates) });
+}
 
 /** One signed-in account: a harness that can run its catalog provider's models. */
 export interface Login {
@@ -20,11 +54,10 @@ export interface Login {
   readonly catalogProvider: string;
 }
 
-/** Candidates for every login, minus the model ids the registry already lists. */
+/** Candidates for every login: the catalog models of its provider that can call tools and are not deprecated. */
 export const candidatesFrom = (
   catalog: Catalog,
   logins: ReadonlyArray<Login>,
-  registered: ReadonlySet<string>,
 ): ReadonlyArray<Candidate> =>
   logins.flatMap((login) => {
     const provider = catalog[login.catalogProvider];
@@ -32,7 +65,6 @@ export const candidatesFrom = (
     return Object.entries(provider.models).flatMap(([bare, entry]) => {
       if (entry.tool_call !== true || entry.status === "deprecated") return [];
       const model = login.harness === "opencode" ? `${login.catalogProvider}/${bare}` : bare;
-      if (registered.has(model)) return [];
       return [
         {
           model,

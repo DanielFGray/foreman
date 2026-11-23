@@ -1,3 +1,4 @@
+import { ModelCatalog } from "./model-candidates.ts";
 import { SqlClient } from "effect/sql";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { BunServices, BunSocket } from "@effect/platform-bun";
@@ -146,6 +147,7 @@ const services = Layer.mergeAll(
   Repository.Default,
   fakeFleet,
   offlineHost,
+  ModelCatalog.fixed([]),
 ).pipe(Layer.provideMerge(BunServices.layer), Layer.provideMerge(store.registry));
 const handlers = uiHandlersLayer.pipe(Layer.provideMerge(fixedReadings), Layer.provide(services));
 
@@ -474,7 +476,7 @@ describe("page assets", () => {
     }
   });
 
-  test("Bun.build page is served at / and /p/<project>", async () => {
+  test("Bun.build page is served at every path that names no file, and a missing file is a 404", async () => {
     const port = 7343;
     const server = Effect.runFork(
       Layer.launch(
@@ -500,11 +502,14 @@ describe("page assets", () => {
       expect(html).toContain('id="root"');
       expect(html).toContain("main.js");
 
-      const project = await fetch(`http://127.0.0.1:${port}/p/amux`, {
-        headers: { host: `127.0.0.1:${port}` },
-      });
-      expect(project.status).toBe(200);
-      expect(await project.text()).toContain('id="root"');
+      const get = (path: string) =>
+        fetch(`http://127.0.0.1:${port}${path}`, { headers: { host: `127.0.0.1:${port}` } });
+      for (const path of ["/p/amux", "/models", "/no-such-page"]) {
+        const page = await get(path);
+        expect([path, page.status]).toEqual([path, 200]);
+        expect(await page.text()).toContain('id="root"');
+      }
+      expect((await get("/missing.js")).status).toBe(404);
     } finally {
       await Effect.runPromise(Fiber.interrupt(server));
     }

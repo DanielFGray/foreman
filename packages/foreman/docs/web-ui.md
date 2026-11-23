@@ -160,11 +160,11 @@ the page's files. `foreman serve` provides it beside `supervise`.
 
 - **One project per URL**: `/p/<project>`, and its task graph at
   `/p/<project>/graph`. `/` is the dashboard; see "The dashboard" below.
-  `/metrics` is the metrics page; see "The metrics page" below. The server
-  sends the page at those paths and a 404 at any other path that is no built
-  asset. Any
-  other path under `/p/` shows "No page at this address" with a link to
-  the dashboard. The page has no other state of its own besides what the operator is
+  `/metrics` is the metrics page and `/models` the Models page; see their
+  sections below. The server sends a built asset at its path, the page at
+  every other path whose last segment names no file, and a 404 for a missing
+  file. The page's router shows "No page at this address", with a link to
+  the dashboard, at a path it has no route for. The page has no other state of its own besides what the operator is
   in the middle of (a drag, an open inspector).
 - **Pipeline editor first.** The page begins with the pipeline editor, the
   reason for the move. It follows the prototype's wires view (branch
@@ -353,6 +353,46 @@ runs; the page is the live view of them.
   `--viz-*` tokens in `styles.css`, each with a dark-mode value checked against
   the panel colour. Text stays in the text colours.
 
+## The Models page
+
+`/models` shows the ladder, the reviewers and the models available to either,
+as one board, and changes them by moving cards. The dashboard's header links
+to it. It replaces the pane's Models view; the rules are the pane's
+(`src/models-board.ts`, which the page imports).
+
+- **Rows.** One row per ladder level that holds an enabled rung, cheapest
+  first, labelled by its place (Level 1 up); then Reviewers; then Available:
+  every disabled rung, every registered model no rung and no reviewer runs,
+  and the catalog's candidates, grouped by the provider each bills. A
+  group shows the registry's own cards and folds the catalog's behind a count,
+  because the catalog can offer hundreds.
+- **Cards.** A rung shows its model, harness, thinking level and state, and
+  how many of its slices landed. A reviewer shows its model, harness and
+  thinking level. A model that runs in several harnesses is one card, with a
+  button that shows the next harness; a drop adds the shown one. Name and
+  model are fixed on the board: a rung's name is the identity its tasks
+  record, and a new rung is named by its model's id, then `-2`, `-3`.
+- **Drops.** A mouse drags a card onto a lit place. A tap, or Enter, picks a
+  card and lights every place it can go; a tap or Enter on a lit place drops
+  it there, and Escape puts it back. Touch does not drag, so a finger on a card
+  still scrolls the page. The places: a level (join it), the gap before or
+  after a level (a level of its own), Reviewers (a new reviewer of the card's
+  model) and Available (disable a rung, remove a reviewer). A disabled rung
+  is moved first and enabled last; a catalog candidate is registered first.
+- **Thinking.** The thinking button on a rung or a reviewer steps its level:
+  default, low, medium, high, default.
+- **Data.** `Models` reads the board in one registry read. `ModelsCandidates`
+  reads the catalog through the `ModelCatalog` service (`src/model-candidates.ts`),
+  once per page: it reads the network and may fail while the registry answers,
+  and the board drops a candidate the registry has. `ModelsWrite { write }`
+  sends one `ModelWrite` through the verb `foreman ladder`, `foreman
+  reviewers` or `foreman models` runs for it. The page sends a drop's writes
+  one at a time, reads the board again after each, and stops at the first
+  refusal, whose reason it shows. A write that breaks a ladder rule fails as
+  `Refused`; a store that fails is a defect.
+- **Phone.** Each row's label stands above its cards, and a card takes the
+  row's width.
+
 ## Tests
 
 No test runs `foreman serve`, so the trap in `AGENTS.md` ("Do not run `foreman
@@ -377,7 +417,9 @@ serve` to check that it starts") stays as it is.
   `PipelineEdit`, and an amber preview shows the problem count. One test
   builds the standard checkout pipeline on a project with no drawing with the
   palette, drags and the inspector alone (`CHECKOUT_BUILD` in
-  `src/pipeline-fixture.ts`), and saves it. A test decodes the frames the page
+  `src/pipeline-fixture.ts`), and saves it. The Models tests drag a rung into
+  a gap, tap a disabled rung onto a level, and read a refusal; they write the
+  fixture ladder, so they run on a fixture server of their own. A test decodes the frames the page
   sends with the JSON codec of the RPC protocol, which writes an absent field
   as null. These tests run in the gate. A missing Chromium fails the gate. It does not skip the
   tests.
@@ -413,8 +455,9 @@ Each rule below is changed by this record. The record wins in each case.
 | The pane is frozen until the operator decides which features move to the page | `AGENTS.md`, Front ends; this record's opening | Decided (2026-11-13): every pane feature moves to the page, and the pane and `prog web` are removed once it has. The opening and Front ends say so now. |
 | The UI server's services have no Dispatcher, because a second dispatcher would race the supervised one | `src/host.ts`, `uiServices` doc comment | Still no long-lived one. A row action builds a one-shot Dispatcher per call, as the CLI does in its own process. The comment says so now. |
 | `/` lists the projects in the readings | this record, The page | `/` is the dashboard. |
+| The server sends the page only at `/`, `/metrics` and under `/p/` | this record, The page | It sends the page at every path that names no file, so a new route needs no server change; the router answers an unknown one. |
 | An unknown path falls back to the project list | `src/route.ts` (deleted) and its test | The router shows "No page at this address" with a link to the dashboard. |
-$1 | this record, before vitest Browser Mode | vitest Browser Mode with the Playwright provider, in the same vitest run as the unit tests. |
+| The page tests are plain Playwright | this record, before vitest Browser Mode | vitest Browser Mode with the Playwright provider, in the same vitest run as the unit tests. |
 | Tests use `bun:test` | every package's `test:unit` script | `packages/foreman-ui` uses `@effect/vitest` on Bun. foreman and tasks move later, in their own task. |
 
 ## Checks

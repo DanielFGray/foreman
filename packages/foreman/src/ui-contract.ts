@@ -7,6 +7,7 @@
 import { Effect, Schema as S } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
+  CatalogError,
   FleetError,
   PathsError,
   PipelineError,
@@ -36,6 +37,7 @@ import {
 } from "./pipeline-view.ts";
 import { TraceRequest } from "./trace-request.ts";
 import { MetricsRun } from "./metrics.ts";
+import { Candidate, ModelBoard, ModelWrite } from "./models-board.ts";
 import { Published, PublishedRow } from "./published-schema.ts";
 import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
 
@@ -131,6 +133,24 @@ export const Metrics = Rpc.make("Metrics", {
   payload: { days: S.NullOr(S.Int) },
   success: S.Array(MetricsRun),
   error: S.Union([RecordsError, TrackerError]),
+});
+
+/** The ladder, the registered models and the reviewers, in one registry read. */
+export const Models = Rpc.make("Models", { success: ModelBoard });
+
+/**
+ * The catalog models the operator's logins could run. Apart from `Models`
+ * because it reads the network and may fail while the registry answers.
+ */
+export const ModelsCandidates = Rpc.make("ModelsCandidates", {
+  success: S.Array(Candidate),
+  error: S.Union([CatalogError]),
+});
+
+/** Sends one write of a Models board drop; a rule the write breaks is `Refused`. */
+export const ModelsWrite = Rpc.make("ModelsWrite", {
+  payload: { write: ModelWrite },
+  error: S.Union([Refused]),
 });
 
 /** Policy verbs: one Rpc per exported Effect in `policy-command.ts`. */
@@ -244,6 +264,9 @@ export const UiContract = RpcGroup.make(
   PipelineSimulate,
   PipelineGraph,
   Metrics,
+  Models,
+  ModelsCandidates,
+  ModelsWrite,
   PolicyGrant,
   PolicyRevoke,
   PolicyPause,

@@ -20,6 +20,8 @@ import { Repository } from "../../foreman/src/repository.ts";
 import { scratchStore, seed } from "../../foreman/src/scratch-store.ts";
 import { ReadingsRef, serveGate, uiServerOn, type UiServerOptions } from "foreman/ui-server";
 import { offlineHost } from "../../foreman/src/offline-host.ts";
+import { ModelCatalog } from "../../foreman/src/model-candidates.ts";
+import type { Candidate } from "foreman/models-board";
 
 /** A free TCP port on 127.0.0.1. */
 export const freePort = (): Promise<number> =>
@@ -71,6 +73,26 @@ export const fixtureReading = (): Published => {
     ],
   };
 };
+
+/** The catalog offers one model the registry lacks, and haiku, which it has. */
+const FIXTURE_CANDIDATES: ReadonlyArray<Candidate> = [
+  {
+    model: "opencode-go/kimi-k3",
+    harness: "opencode",
+    provider: "opencode-go",
+    pool: "OpenCode Go",
+    modelsDev: "opencode-go/kimi-k3",
+    name: "Kimi K3",
+  },
+  {
+    model: "haiku",
+    harness: "claude",
+    provider: "anthropic",
+    pool: "Anthropic",
+    modelsDev: "anthropic/claude-haiku",
+    name: "Claude Haiku",
+  },
+];
 
 const fakeFleet = Layer.succeed(
   Fleet,
@@ -140,9 +162,20 @@ export const startFixtureServer = async (options?: {
   const store = scratchStore();
   await Effect.runPromise(
     seed(`
-      INSERT INTO pools (pool, harness, provider_default) VALUES ('Pool', 'pi', 'prov');
-      INSERT INTO models (model, provider, pool, harness, limit_scope) VALUES ('m1', 'prov', 'Pool', 'pi', 'pool');
-      INSERT INTO ladder (rank, level, rung, model) VALUES (1, 1, 'cheap', 'm1');
+      -- Two levels of enabled rungs with a disabled one between them, one
+      -- reviewer, and haiku registered but seated nowhere, for the Models page.
+      INSERT INTO pools (pool, harness, provider_default) VALUES
+        ('Pool', 'pi', 'prov'), ('Anthropic', 'claude', 'anthropic'), ('OpenAI', 'codex', 'openai-codex');
+      INSERT INTO models (model, provider, pool, harness, limit_scope, models_dev) VALUES
+        ('m1', 'prov', 'Pool', 'pi', 'pool', NULL),
+        ('sonnet', 'anthropic', 'Anthropic', 'claude', 'pool', 'anthropic/claude-sonnet'),
+        ('opus', 'anthropic', 'Anthropic', 'claude', 'pool', 'anthropic/claude-opus'),
+        ('haiku', 'anthropic', 'Anthropic', 'claude', 'pool', 'anthropic/claude-haiku'),
+        ('gpt-6.1-sol', 'openai-codex', 'OpenAI', 'codex', 'pool', 'openai/gpt-6.1-sol');
+      INSERT INTO ladder (rank, level, rung, model, enabled, thinking) VALUES
+        (1, 1, 'cheap', 'm1', 1, NULL), (2, 1, 'sonnet', 'sonnet', 1, 'low'),
+        (3, 2, 'sol', 'gpt-6.1-sol', 0, NULL), (4, 3, 'strong', 'opus', 1, 'high');
+      INSERT INTO reviewers (reviewer, model, thinking, provider) VALUES ('opus', 'opus', 'high', 'anthropic');
       INSERT INTO items (id, project, type, title, status, priority, parent_id) VALUES
         ('ep-graph', 'amux', 'epic', 'Draw the task graph', 'in_progress', 2, NULL),
         ('ts-g1', 'amux', 'task', 'Place each item one past its blockers', 'open', 1, 'ep-graph'),
@@ -183,6 +216,7 @@ export const startFixtureServer = async (options?: {
     Repository.Default,
     fakeFleet,
     offlineHost,
+    ModelCatalog.fixed(FIXTURE_CANDIDATES),
   ).pipe(Layer.provideMerge(BunServices.layer), Layer.provideMerge(store.registry));
   const handlers = Layer.mergeAll(readings, services);
 

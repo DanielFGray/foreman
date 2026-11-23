@@ -1,3 +1,4 @@
+import { ModelCatalog } from "./model-candidates.ts";
 import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -267,6 +268,7 @@ describe("UI server beside supervise", () => {
             inWorker: Effect.succeed(false),
           }),
         ),
+        ModelCatalog.fixed([]),
       ).pipe(Layer.provideMerge(BunServices.layer), Layer.provideMerge(store.registry));
 
       const uiExit = await Effect.runPromise(

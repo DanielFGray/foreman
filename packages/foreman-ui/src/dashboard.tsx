@@ -137,6 +137,9 @@ const FleetHeader = ({
       <Link className="dash-link" to="/metrics" data-testid="metrics-link">
         Metrics
       </Link>
+      <Link className="dash-link" to="/models" data-testid="models-link">
+        Models
+      </Link>
       {reading.policyError === null ? null : (
         <p className="problem" role="alert">
           Policy file: {reading.policyError}

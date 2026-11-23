@@ -6,6 +6,7 @@
  * builds a `Host` in a scope, runs its `run` supervised, and writes each
  * reading to `state.json`.
  */
+import { ModelCatalog } from "./model-candidates.ts";
 import { BunServices } from "@effect/platform-bun";
 import { Context, Effect, Layer, Option } from "effect";
 import { settings, Settings } from "./config.ts";
@@ -88,6 +89,7 @@ export const uiServices = Layer.mergeAll(
   Quota.Default,
   Machine.Default,
   Registry.layerSql,
+  ModelCatalog.Default,
 ).pipe(Layer.provideMerge(BunServices.layer), Layer.provideMerge(store));
 
 /**

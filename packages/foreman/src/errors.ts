@@ -91,6 +91,15 @@ export class PolicyError extends S.TaggedError<PolicyError>()("PolicyError", {
   }
 }
 
+/** The models.dev catalog could not be fetched, read or decoded. */
+export class CatalogError extends S.TaggedError<CatalogError>()("CatalogError", {
+  detail: S.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
 /** A command that does not apply to what it was pointed at, and why. */
 export class Refused extends S.TaggedError<Refused>()("Refused", {
   detail: S.String,

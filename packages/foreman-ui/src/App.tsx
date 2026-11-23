@@ -2,7 +2,8 @@
  * The page's root: the disconnect banner, the wait for the first reading, and
  * the routes (docs/web-ui.md, "The page"): the dashboard at `/`, a project at
  * `/p/<project>`, the project's task graph at `/p/<project>/graph`, and the
- * metrics of closed agent runs at `/metrics`.
+ * metrics of closed agent runs at `/metrics`, and the ladder and reviewers at
+ * `/models`.
  */
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -24,6 +25,7 @@ import {
   queryOfMetrics,
   type MetricsSearch,
 } from "./metrics-page.tsx";
+import { ModelsPage } from "./models-page.tsx";
 import { graphSearchOf, graphStateOf, searchOf, type SetGraphState } from "./graph-url.ts";
 import { PipelineEditor } from "./pipeline-editor.tsx";
 import { connectionAtom, readingsAtom } from "./rpc.ts";
@@ -233,7 +235,19 @@ const metricsRoute = createRoute({
   component: MetricsRoutePage,
 });
 
-const routeTree = rootRoute.addChildren([dashboardRoute, projectRoute, graphRoute, metricsRoute]);
+const modelsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/models",
+  component: ModelsPage,
+});
+
+const routeTree = rootRoute.addChildren([
+  dashboardRoute,
+  projectRoute,
+  graphRoute,
+  metricsRoute,
+  modelsRoute,
+]);
 
 // The query is flat strings, lists joined with commas, so a link stays
 // readable and a typed value stays text: each route decodes its own keys

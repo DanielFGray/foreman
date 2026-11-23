@@ -1,7 +1,16 @@
 import { Argument, Command, Flag } from "effect/cli";
-import { Console, Effect, Option } from "effect";
-import { catalogLayer, loadCatalog } from "./model-advice-catalog.ts";
-import { candidatesFrom, readLogins } from "./model-candidates.ts";
+import { Console, Effect, Match, Option } from "effect";
+import {
+  ladderAdd,
+  ladderDisable,
+  ladderEnable,
+  ladderLevel,
+  ladderMove,
+  ladderThinking,
+} from "./ladder-command.ts";
+import type { ModelWrite } from "./models-board.ts";
+import { reviewersAdd, reviewersRemove, reviewersThinking } from "./reviewers-command.ts";
+import { ModelCatalog } from "./model-candidates.ts";
 import { addModel, readModels } from "./registry.ts";
 
 /**
@@ -27,6 +36,55 @@ export const modelsCommand = Command.make(
   Command.withDescription("List the models the registry knows"),
   Command.withSubcommands([add(), candidates()]),
 );
+
+/** Register a model; its pool is created when it does not exist yet. */
+export const modelsAdd = (input: {
+  readonly model: string;
+  readonly harness: string;
+  readonly provider: string;
+  readonly pool: string;
+  readonly limitScope: "pool" | "model";
+  readonly modelsDev: Option.Option<string>;
+}) => addModel(input).pipe(Effect.as(input.model));
+
+/**
+ * Sends one write a Models board drop names, through the verb the CLI runs
+ * for it, with the CLI's defaults: a new rung is enabled with no note, a new
+ * reviewer is named by its model and bills the account its model names, and a
+ * registered candidate's allowance is its pool's.
+ */
+export const modelsWrite = (write: ModelWrite) =>
+  Match.valueTags(write, {
+    LadderAdd: ({ rung, model, place }) =>
+      ladderAdd({
+        rung,
+        model,
+        thinking: Option.none(),
+        enabled: true,
+        note: Option.none(),
+        place,
+      }).pipe(Effect.asVoid),
+    LadderMove: (input) => ladderMove(input).pipe(Effect.asVoid),
+    LadderLevel: (input) => ladderLevel(input).pipe(Effect.asVoid),
+    LadderEnable: (input) => ladderEnable(input).pipe(Effect.asVoid),
+    LadderDisable: (input) => ladderDisable(input).pipe(Effect.asVoid),
+    LadderThinking: ({ rung, thinking }) =>
+      ladderThinking({ rung, thinking: Option.fromNullOr(thinking) }).pipe(Effect.asVoid),
+    ReviewersAdd: ({ model, thinking }) =>
+      reviewersAdd({
+        name: model,
+        model,
+        thinking: Option.fromNullOr(thinking),
+        provider: Option.none(),
+      }).pipe(Effect.asVoid),
+    ReviewersRemove: (input) => reviewersRemove(input).pipe(Effect.asVoid),
+    ReviewersThinking: ({ name, thinking }) =>
+      reviewersThinking({ name, thinking: Option.fromNullOr(thinking) }).pipe(Effect.asVoid),
+    ModelsAdd: ({ modelsDev, ...rest }) =>
+      modelsAdd({ ...rest, limitScope: "pool", modelsDev: Option.some(modelsDev) }).pipe(
+        Effect.asVoid,
+      ),
+  });
 
 function add() {
   return Command.make(
@@ -55,7 +113,7 @@ function add() {
     },
     ({ model, harness, provider, pool, limitScope, modelsDev }) =>
       Effect.gen(function* () {
-        yield* addModel({
+        yield* modelsAdd({
           model,
           harness,
           provider,
@@ -85,14 +143,14 @@ function candidates() {
     },
     ({ json, catalog }) =>
       Effect.gen(function* () {
-        const loaded = yield* loadCatalog(catalog);
-        const logins = yield* readLogins(process.env["HOME"] ?? "");
         const registered = new Set((yield* readModels).map((entry) => entry.model));
-        const found = candidatesFrom(loaded.catalog, logins, registered);
+        const found = (yield* (yield* ModelCatalog).candidates).filter(
+          (one) => !registered.has(one.model),
+        );
         if (json) return yield* Console.log(JSON.stringify(found, null, 2));
         if (found.length === 0) return yield* Console.log("there are no candidates");
         for (const one of found) yield* Console.log(`${one.model}  ${one.harness}  ${one.pool}`);
-      }).pipe(Effect.provide(catalogLayer)),
+      }).pipe(Effect.provide(ModelCatalog.from(catalog))),
   ).pipe(
     Command.withDescription(
       "List catalog models the operator's logins could run and the registry lacks",

@@ -349,7 +349,7 @@ const availableOf = (
       kind: "model",
       key: `model:${identity}`,
       identity,
-      name: route.name ?? identity,
+      name: route.name ?? route.model,
       model: route.model,
       thinking: null,
       harness: route.harness,

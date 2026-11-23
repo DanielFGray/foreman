@@ -127,3 +127,15 @@ export const graphAtom = Atom.family((project: string) =>
 export const metricsAtom = Atom.family((window: string) =>
   UiRpc.query("Metrics", { days: window === "all" ? null : Number(window) }),
 );
+
+/** The reactivity key the Models board read and every Models write share. */
+export const MODELS_KEYS = ["models"] as const;
+
+/** The ladder, models and reviewers; a ModelsWrite sent with `MODELS_KEYS` reads it again. */
+export const modelsAtom = UiRpc.query("Models", undefined, { reactivityKeys: MODELS_KEYS });
+
+/**
+ * The catalog's candidates, read once: a write does not change the catalog,
+ * and the board drops a candidate once the registry has its model.
+ */
+export const candidatesAtom = UiRpc.query("ModelsCandidates", undefined);

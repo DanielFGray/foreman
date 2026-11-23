@@ -9,6 +9,9 @@
  * browser-page origin.
  */
 import { metricsRuns } from "./metrics-command.ts";
+import { ladderDocument } from "./ladder-command.ts";
+import { ModelCatalog } from "./model-candidates.ts";
+import { modelsWrite } from "./models-command.ts";
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import {
   Config,
@@ -198,6 +201,7 @@ const infraAsDefects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 export const uiHandlersLayer = UiContract.toLayer(
   Effect.gen(function* () {
     const readings = yield* ReadingsRef;
+    const catalog = yield* ModelCatalog;
     return UiContract.of({
       Readings: () => SubscriptionRef.changes(readings),
       Pipeline: (payload) => pipelineChanges(payload.project, payload.flow),
@@ -215,7 +219,10 @@ export const uiHandlersLayer = UiContract.toLayer(
       PipelineTrace: (payload) => infraAsDefects(pipelineTrace(payload)),
       PipelineSimulate: (payload) => infraAsDefects(pipelineSimulate(payload)),
       PipelineGraph: (payload) => infraAsDefects(pipelineGraph(payload)),
-      Metrics: (payload) => metricsRuns(payload.days),
+      Metrics: (payload) => infraAsDefects(metricsRuns(payload.days)),
+      Models: () => infraAsDefects(ladderDocument()),
+      ModelsCandidates: () => catalog.candidates,
+      ModelsWrite: (payload) => infraAsDefects(modelsWrite(payload.write)),
       PolicyGrant: (payload) => infraAsDefects(policyGrant(payload)),
       PolicyRevoke: (payload) => infraAsDefects(policyRevoke(payload)),
       PolicyPause: (payload) => infraAsDefects(policyPause(payload)),
@@ -357,16 +364,15 @@ ${cssLink}
 });
 
 /**
- * Serves built page assets, and the page itself at each of its routes (`/`,
- * `/metrics`, `/p/…`), where the page's router takes over. Any other path is a
- * 404.
+ * Serves built page assets, and the page itself at every other path that names
+ * no file, where the page's router takes over and answers a path it has no
+ * route for. A missing file is a 404.
  */
 export const pageRoutesLayer = (assets: PageAssets) =>
   HttpRouter.add("GET", "*", (request) => {
     // Bun's request.url is the path (e.g. `/main.js`), not an absolute URL.
     const path = request.url.split("?")[0] ?? request.url;
-    const isPageRoute = path === "/" || path === "/metrics" || path.startsWith("/p/");
-    const asset = assets.get(path) ?? (isPageRoute ? assets.get("/") : undefined);
+    const asset = assets.get(path) ?? (isPageRoute(path) ? assets.get("/") : undefined);
     if (asset === undefined) {
       return Effect.succeed(HttpServerResponse.empty({ status: 404 }));
     }
@@ -403,6 +409,9 @@ export const uiServerLayer = Layer.unwrap(
     return uiServerOn(port, { gate: serveGate(port, yield* uiHosts) });
   }),
 );
+
+/** A path the page's router answers: its last segment names no file. */
+const isPageRoute = (path: string) => !(path.split("/").at(-1) ?? "").includes(".");
 
 /**
  * Builds the UI server Layer for an already-known port (tests pick a free one
