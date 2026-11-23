@@ -25,7 +25,7 @@ import {
 } from "./model-advice.ts";
 import { loadCatalog, lookupRates, type LoadedCatalog } from "./model-advice-catalog.ts";
 import { Quota, type Usage } from "./quota.ts";
-import { readLadder, registryError } from "./registry.ts";
+import { readLadder, storeStep } from "./registry.ts";
 import { RegistryError } from "./errors.ts";
 
 /** Non-negative integers for token/context CLI flags (rejects negatives). */
@@ -101,7 +101,7 @@ export const runSuggest = (rawOptions: unknown) =>
     const runs = yield* Runs;
     const starts = yield* runs
       .lastStarts("author")
-      .pipe(Effect.mapError(registryError("reading the rungs' last starts")));
+      .pipe(storeStep("reading the rungs' last starts"));
 
     const byAccount = yield* readAccounts(
       rows.filter((row) => row.enabled && !row.retired && row.level >= floor.level),
@@ -219,10 +219,7 @@ const rowsOf = <A, I>(
   step: string,
   query: Effect.Effect<ReadonlyArray<unknown>, unknown, never>,
 ): Effect.Effect<ReadonlyArray<A>, RegistryError> =>
-  query.pipe(
-    Effect.flatMap(S.decodeUnknownEffect(S.Array(schema))),
-    Effect.mapError(registryError(step)),
-  );
+  query.pipe(Effect.flatMap(S.decodeUnknownEffect(S.Array(schema))), storeStep(step));
 
 /** Ladder rows joined to model pool / models_dev / retirement / unmetered. */
 export const readCandidates: Effect.Effect<
