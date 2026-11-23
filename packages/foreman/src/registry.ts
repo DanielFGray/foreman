@@ -3,6 +3,7 @@ import { SqlClient } from "effect/sql";
 import { store } from "tasks";
 import type { Rung } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
+import type { ModelEntry, RungPlace, RungStatus } from "./models-board.ts";
 import { Refused, RegistryError } from "./errors.ts";
 
 /**
@@ -44,33 +45,6 @@ export interface LadderRow {
   readonly thinking: string | null;
 }
 
-/** One rung with the record the registry holds for its model. */
-export interface RungStatus {
-  readonly rung: string;
-  readonly level: number;
-  readonly harness: string;
-  readonly model: string;
-  readonly thinking: string | null;
-  readonly enabled: boolean;
-  /** `retired`, `disabled`, or the model's derived `proven` / `trial`. */
-  readonly state: string;
-  readonly author: boolean;
-  readonly slices: number;
-  readonly succeeded: number;
-  readonly avgRounds: number | null;
-}
-
-/** One model with its harness, for a pane that draws the lists. */
-export interface ModelEntry {
-  readonly model: string;
-  readonly harness: string;
-  /** The account it bills, as `foreman models add --provider` stored it. */
-  readonly provider: string;
-  /** The catalog identity (`provider/model`), which names the model across harnesses; null when none is recorded. */
-  readonly modelsDev: string | null;
-  readonly retired: boolean;
-}
-
 /** A reviewer as `foreman reviewers add` states it. */
 export interface NewReviewer {
   readonly name: string;
@@ -93,18 +67,6 @@ export interface NewModel {
 }
 
 const PoolNameRow = Schema.Struct({ pool: Schema.String });
-
-/**
- * Where a rung goes: in a level of its own just above or below a named rung's
- * level, or below the lowest level, which is the cheapest place; or into a
- * numbered level, beside the rungs already there. Adding one by appending a
- * row would put it above every paid rung.
- */
-export type RungPlace =
-  | { readonly _tag: "Bottom" }
-  | { readonly _tag: "Above"; readonly rung: string }
-  | { readonly _tag: "Below"; readonly rung: string }
-  | { readonly _tag: "Level"; readonly level: number };
 
 /** SQLite keeps a flag as 0 or 1; a row that holds anything else is a defect. */
 const EditableRow = Schema.Struct({

@@ -11,20 +11,7 @@
 
 import { Effect, FileSystem, Option, Schema as S } from "effect";
 import type { Catalog } from "./model-advice-catalog.ts";
-
-export interface Candidate {
-  /** The id `foreman models add` registers, in the harness's own naming. */
-  readonly model: string;
-  readonly harness: string;
-  /** The account it bills, in the registry's naming. */
-  readonly provider: string;
-  /** Quota pool to create or join: the catalog's provider name. */
-  readonly pool: string;
-  /** The catalog identity, `provider/model`. */
-  readonly modelsDev: string;
-  /** The catalog's display name for the model. */
-  readonly name: string;
-}
+import type { Candidate } from "./models-board.ts";
 
 /** One signed-in account: a harness that can run its catalog provider's models. */
 export interface Login {
