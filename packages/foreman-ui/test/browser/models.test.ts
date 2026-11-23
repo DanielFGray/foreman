@@ -56,6 +56,8 @@ const levels = () =>
   );
 
 const card = (key: string) => page.getByTestId(`card-${key}`);
+/** A card's text. The text matcher of `expect.element` takes only the whole text. */
+const textOf = (key: string) => () => card(key).element().textContent;
 /** Taps a card on its name, clear of the controls inside it. */
 const pick = (rung: string) => card(`rung:${rung}`).getByText(rung, { exact: true }).click();
 const zone = (id: string) => page.getByTestId(`zone-${id}`);
@@ -76,10 +78,11 @@ describe("the Models page", () => {
     const top = [...document.querySelectorAll('[data-zone^="level:"]')]
       .at(-1)
       ?.getAttribute("data-zone");
+    expect(textOf("rung:sol")()).toContain("disabled");
     await pick("sol");
     await place(top ?? "");
     await expect.poll(levels).toEqual([["sonnet"], ["cheap"], ["sol", "strong"]]);
-    await expect.element(card("rung:sol")).not.toHaveTextContent("disabled");
+    await expect.poll(textOf("rung:sol")).not.toContain("disabled");
   });
 
   it("shows the registry's reason when a drop is refused", async () => {
