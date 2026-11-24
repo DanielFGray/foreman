@@ -424,15 +424,22 @@ const CardView = ({
         }
       }}
     >
-      <span className="board-card-name">{card.name}</span>
+      <span className="board-card-head">
+        <span className="board-card-name">{card.name}</span>
+        <CardControl card={card} busy={busy} onThinking={onThinking} onRoute={onRoute} />
+      </span>
       {card.model === card.name ? null : <span className="muted board-card-id">{card.model}</span>}
-      <CardMeta card={card} busy={busy} onThinking={onThinking} onRoute={onRoute} />
+      <CardMeta card={card} />
     </div>
   );
 };
 
-/** A card's harness (a button when the model runs in several), thinking level and record. */
-const CardMeta = ({
+/**
+ * The one button a card holds, in its top corner, away from where a tap to
+ * pick the card lands: a rung's or a reviewer's thinking level, or the next
+ * harness of a model that runs in several.
+ */
+const CardControl = ({
   card,
   busy,
   onThinking,
@@ -442,49 +449,55 @@ const CardMeta = ({
   readonly busy: boolean;
   readonly onThinking: () => void;
   readonly onRoute: () => void;
-}) => (
-  <span className="board-card-meta">
-    {card.kind === "model" ? (
-      card.routes.length > 1 ? (
-        <button
-          type="button"
-          className="board-chip"
-          title="Show another harness that runs this model"
-          data-testid={`route-${card.key}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onRoute();
-          }}
-        >
-          {card.harness} ⇄
-        </button>
-      ) : (
-        <span className="board-chip">{card.harness}</span>
-      )
-    ) : (
-      <span className="board-chip">
-        {card.kind === "rung" ? card.rung.harness : card.reviewer.harness}
-      </span>
-    )}
-    {card.kind === "model" ? (
-      card.candidate === undefined ? null : (
-        <span className="muted">catalog</span>
-      )
-    ) : (
+}) => {
+  if (card.kind === "model") {
+    return card.routes.length > 1 ? (
       <button
         type="button"
         className="board-chip"
-        title="Step the thinking level"
-        data-testid={`thinking-${card.key}`}
-        disabled={busy}
+        title="Show another harness that runs this model"
+        data-testid={`route-${card.key}`}
         onClick={(event) => {
           event.stopPropagation();
-          onThinking();
+          onRoute();
         }}
       >
-        thinking {card.thinking ?? "default"}
+        {card.harness} ⇄
       </button>
+    ) : null;
+  }
+  return (
+    <button
+      type="button"
+      className="board-chip"
+      title="Step the thinking level"
+      data-testid={`thinking-${card.key}`}
+      disabled={busy}
+      onClick={(event) => {
+        event.stopPropagation();
+        onThinking();
+      }}
+    >
+      thinking {card.thinking ?? "default"}
+    </button>
+  );
+};
+
+/** A card's harness (unless its control shows it), where it came from, and a rung's record. */
+const CardMeta = ({ card }: { readonly card: Card }) => (
+  <span className="board-card-meta">
+    {card.kind === "model" && card.routes.length > 1 ? null : (
+      <span className="board-chip">
+        {card.kind === "model"
+          ? card.harness
+          : card.kind === "rung"
+            ? card.rung.harness
+            : card.reviewer.harness}
+      </span>
     )}
+    {card.kind === "model" && card.candidate !== undefined ? (
+      <span className="muted">catalog</span>
+    ) : null}
     {card.kind === "rung" ? <RungRecord rung={card.rung} /> : null}
   </span>
 );

@@ -1188,9 +1188,23 @@ section.dash-section h2 {
   cursor: progress;
 }
 
+/* The control sits in the top corner, clear of the card's middle, where a tap picks it. */
+.board-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+}
+
 .board-card-name {
+  font-size: 1rem;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.board-card-head .board-chip {
+  flex: none;
 }
 
 .board-card-id {

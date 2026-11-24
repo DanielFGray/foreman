@@ -58,8 +58,8 @@ const levels = () =>
 const card = (key: string) => page.getByTestId(`card-${key}`);
 /** A card's text. The text matcher of `expect.element` takes only the whole text. */
 const textOf = (key: string) => () => card(key).element().textContent;
-/** Taps a card on its name, clear of the controls inside it. */
-const pick = (rung: string) => card(`rung:${rung}`).getByText(rung, { exact: true }).click();
+/** Taps a rung's card in its middle, where a thumb lands. */
+const pick = (rung: string) => card(`rung:${rung}`).click();
 const zone = (id: string) => page.getByTestId(`zone-${id}`);
 /** Taps a row on its label, clear of the cards and controls inside it. */
 const place = (id: string) => zone(id).getByRole("heading", { level: 2 }).click();

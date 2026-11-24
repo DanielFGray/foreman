@@ -380,7 +380,9 @@ to it. It replaces the pane's Models view; the rules are the pane's
   model) and Available (disable a rung, remove a reviewer). A disabled rung
   is moved first and enabled last; a catalog candidate is registered first.
 - **Thinking.** The thinking button on a rung or a reviewer steps its level:
-  default, low, medium, high, default.
+  default, low, medium, high, default. A card's one button (thinking, or the
+  next harness) sits in its top corner, so a tap on the card's middle picks
+  it and changes nothing.
 - **Data.** `Models` reads the board in one registry read. `ModelsCandidates`
   reads the catalog through the `ModelCatalog` service (`src/model-candidates.ts`),
   once per page: it reads the network and may fail while the registry answers,
