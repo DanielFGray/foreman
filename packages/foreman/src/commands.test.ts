@@ -3,6 +3,7 @@ import { Effect, Option, Stdio, Stream, SubscriptionRef } from "effect";
 import {
   type Caller,
   dispatchQueued,
+  notQueued,
   fileTask,
   type Dispatching,
   type Filing,
@@ -42,6 +43,9 @@ type Added = Parameters<Tracker["Service"]["add"]>[0];
 interface Setup {
   readonly stdin?: string;
   readonly queued?: ReadonlyArray<Item>;
+  /** Projects whose checkout has an open space. */
+  readonly open?: ReadonlyArray<string>;
+  readonly parked?: ReadonlyArray<Item>;
   /** Whether the caller runs in a fleet worker's terminal. */
   readonly worker?: boolean;
   /** What the dispatcher's author answers; it starts the rung asked for, else `cheap`. */
@@ -65,6 +69,14 @@ const doubles = (setup: Setup) =>
       state: yield* SubscriptionRef.make<FleetState>({
         ...EMPTY_FLEET,
         queue: setup.queued ?? [],
+        yours: setup.parked ?? [],
+        projects: (setup.open ?? []).map((name) => ({
+          name,
+          directory: `/build/${name}`,
+          verify: undefined,
+          preview: undefined,
+          open: true,
+        })),
       }),
       author: (queued, rung) =>
         Effect.sync((): Authored => {
@@ -179,7 +191,7 @@ describe("foreman add", () => {
     const { refused, added, authored } = await file({ dispatch: true }, { queued: [] });
     expect(refused).toEqual(
       Option.some(
-        `${FILED} is filed but not dispatched: ${FILED} is not in the queue; see foreman queue`,
+        `${FILED} is filed but not dispatched: ${notQueued(FILED, { projects: [], yours: [] })}`,
       ),
     );
     expect(added).toHaveLength(1);
@@ -244,6 +256,25 @@ describe("foreman dispatch", () => {
     });
     expect(refused).toEqual(Option.some(WORKER_REFUSAL));
     expect(authored).toEqual([]);
+  });
+
+  test("a task outside the queue is refused with the projects whose space is open", async () => {
+    const { refused, authored } = await dispatch("ts-1", { open: ["setlist", "fibrae"] });
+    expect(refused).toEqual(
+      Option.some(
+        "ts-1 is not in the queue, which holds ready tasks of the projects with an open space (setlist, fibrae). If it is ready and its project is not listed, open a space on the project's checkout.",
+      ),
+    );
+    expect(authored).toEqual([]);
+  });
+
+  test("a parked task is refused with the way to unpark it", async () => {
+    const { refused } = await dispatch("ts-1", { parked: [task("ts-1")] });
+    expect(refused).toEqual(
+      Option.some(
+        "ts-1 is parked for you: write the decision into the task, then foreman descend ts-1",
+      ),
+    );
   });
 
   test("an author that starts nothing is refused with its reason, not reported dispatched", async () => {

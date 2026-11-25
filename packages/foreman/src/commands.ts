@@ -18,7 +18,7 @@ import {
   performUnassign,
   rowFor,
 } from "./actions.ts";
-import { Dispatcher, notAuthored } from "./dispatcher.ts";
+import { Dispatcher, type FleetState, notAuthored } from "./dispatcher.ts";
 import { Fleet, untilNotWorking } from "./fleet.ts";
 import { roundsOf } from "./lap.ts";
 import { Records } from "./records.ts";
@@ -329,6 +329,23 @@ export const dispatchQueued = Effect.fn("dispatchQueued")(function* (
   return yield* startAuthor(dispatcher, id, rung);
 });
 
+/**
+ * Why a task the operator named is not in the dispatcher's queue.
+ *
+ * The queue holds only the ready tasks of projects with an open space, so a
+ * task that `tasks ready` lists can still be missing from it. The refusal names
+ * the projects that do take work, because "not in the queue" alone sends the
+ * operator to `foreman queue -p`, which lists the task.
+ */
+export const notQueued = (id: string, state: Pick<FleetState, "projects" | "yours">): string => {
+  if (state.yours.some((parked) => parked.id === id))
+    return `${id} is parked for you: write the decision into the task, then foreman descend ${id}`;
+  const open = state.projects.filter((project) => project.open).map((project) => project.name);
+  return `${id} is not in the queue, which holds ready tasks of the projects with an open space (${
+    open.length > 0 ? open.join(", ") : "none"
+  }). If it is ready and its project is not listed, open a space on the project's checkout.`;
+};
+
 /** Refuses a caller that runs inside a fleet worker's terminal. */
 const operatorOnly = (caller: Caller) =>
   caller.inWorker.pipe(
@@ -353,10 +370,9 @@ const startAuthor = Effect.fn("startAuthor")(function* (
   rung: Option.Option<string>,
 ) {
   yield* dispatcher.read;
-  const task = (yield* SubscriptionRef.get(dispatcher.state)).queue.find(
-    (candidate) => candidate.id === id,
-  );
-  if (!task) return yield* new Refused({ detail: `${id} is not in the queue; see foreman queue` });
+  const state = yield* SubscriptionRef.get(dispatcher.state);
+  const task = state.queue.find((candidate) => candidate.id === id);
+  if (!task) return yield* new Refused({ detail: notQueued(id, state) });
   const authored = yield* dispatcher.author(task, rung);
   if (authored._tag !== "Started") return yield* new Refused({ detail: notAuthored(authored) });
   return { id, rung: authored.rung };
