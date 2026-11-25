@@ -37,7 +37,7 @@ Run `foreman <command> --help` for the options.
 | `foreman schedule remove <project> <name>`                                                            | Removes one schedule of a project                                                                                    |
 | `foreman status [--json]`                                                                             | Prints every row and the commands each takes; `--json` is the shape written to `state.json`                          |
 | `foreman exit <id> <exit> [notes\|-]`                                                                 | Names the exit that ends the agent's run, with the notes the next agent reads in `foreman show`; `-` reads stdin     |
-| `foreman dispatch <id> [--rung R]`                                                                    | Starts a queued task's author now                                                                                    |
+| `foreman dispatch <id> [--rung R]`                                                                    | Starts a queued task's author now, when a slot is free                                                               |
 | `foreman wait <id> [--role R]`                                                                        | Blocks until the task's agents (or one role) stop working, then prints its status                                    |
 | `foreman wait --asks`                                                                                 | Blocks until a new step waits for your approval, then prints its task and the approve command                        |
 | `foreman approve <id>`                                                                                | Lets the step that task waits on run once, for that task alone                                                       |
@@ -110,8 +110,9 @@ ready` reads edges, never the text of a description.
   only, and `clear --project <name>` returns it to the default. The
   dispatcher reads the file on its next tick. A paused fleet, or one with no
   step on and no grant, writes nothing at all. `foreman dispatch` and
-  `foreman add --dispatch` are not gated by the policy: each starts the author
-  you asked for.
+  `foreman add --dispatch` ignore the step settings and grants, but not
+  `slots`: each starts the author you asked for when a slot is free, and
+  refuses when the busy agents already fill the limit.
   They refuse a caller in a fleet worker's terminal: workers file, you dispatch.
 - A schedule files a task from a template on a cadence. Enable the shipped
   retro with

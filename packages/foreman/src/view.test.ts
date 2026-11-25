@@ -115,6 +115,7 @@ const state: FleetState = {
   merging: new Set(),
   providers: [],
   orphans: [],
+  workers: [],
   queue: [ready("ts-q1", [], LONG_DESCRIPTION), { ...ready("ts-q2"), charges: [charged("pro")] }],
   yours: [{ ...ready("ts-y1"), parked: "needs a decision" }],
   stranded: [

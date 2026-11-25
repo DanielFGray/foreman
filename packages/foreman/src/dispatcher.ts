@@ -3894,8 +3894,7 @@ export const planFrom = (
   failed: ReadonlySet<string> = new Set(),
   stale: ReadonlySet<string> = new Set(),
 ): Plan => {
-  const busy = current.workers.filter(isBusy).length;
-  let free = current.policy.slots - busy;
+  let free = freeSlots(current);
   let authorAsks = 0;
   const running = runningAt(current.placed);
 
@@ -4217,6 +4216,15 @@ const noSeatLeft = (role: AgentNode["role"]): string =>
 
 const isBusy = (worker: Worker): boolean =>
   worker.state === "working" || worker.state === "blocked";
+
+/**
+ * Slots the policy leaves for one more agent: the tick fills them, and
+ * `foreman dispatch` refuses when none is left.
+ */
+export const freeSlots = (reading: {
+  readonly workers: ReadonlyArray<Worker>;
+  readonly policy: Policy;
+}): number => reading.policy.slots - reading.workers.filter(isBusy).length;
 
 export interface DispatchState {
   readonly workers: ReadonlyArray<Worker>;
@@ -4944,6 +4952,8 @@ export interface FleetState {
   readonly providers: ReadonlyArray<Provider>;
   /** The operator's policy as this reading found it. */
   readonly policy: Policy;
+  /** The fleet's workspaces of known tasks: the roster slots are counted from. */
+  readonly workers: ReadonlyArray<Worker>;
   /** Why the policy file could not be read, which is why the fleet is paused. */
   readonly policyError: string | undefined;
   /** Each project's pipeline as this reading found it; a stopped one says why. */
@@ -5146,7 +5156,6 @@ export interface Owned {
  * question asked belongs in the reading, not in what the reading implies.
  */
 interface Interpretation extends FleetState {
-  readonly workers: ReadonlyArray<Worker>;
   readonly owned: ReadonlyArray<Owned>;
 
   /**
@@ -5200,6 +5209,7 @@ export const EMPTY_FLEET: FleetState = {
   held: [],
   providers: [],
   policy: DEFAULT_POLICY,
+  workers: [],
   policyError: undefined,
   pipelines: new Map(),
   placed: [],

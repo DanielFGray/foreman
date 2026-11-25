@@ -9,6 +9,7 @@ import {
   type Filing,
 } from "./commands.ts";
 import { type Authored, EMPTY_FLEET, type FleetState } from "./dispatcher.ts";
+import type { Worker } from "./fleet.ts";
 import type { Item } from "./records.ts";
 import type { Tracker } from "./tracker.ts";
 import { publishedOf } from "./published.ts";
@@ -46,6 +47,9 @@ interface Setup {
   /** Projects whose checkout has an open space. */
   readonly open?: ReadonlyArray<string>;
   readonly parked?: ReadonlyArray<Item>;
+  /** The policy's slot limit, and how many of the fleet's agents are working. */
+  readonly slots?: number;
+  readonly busy?: number;
   /** Whether the caller runs in a fleet worker's terminal. */
   readonly worker?: boolean;
   /** What the dispatcher's author answers; it starts the rung asked for, else `cheap`. */
@@ -70,6 +74,10 @@ const doubles = (setup: Setup) =>
         ...EMPTY_FLEET,
         queue: setup.queued ?? [],
         yours: setup.parked ?? [],
+        policy: { ...EMPTY_FLEET.policy, slots: setup.slots ?? EMPTY_FLEET.policy.slots },
+        workers: Array.from({ length: setup.busy ?? 0 }, (_, index) =>
+          busyWorker(`ts-busy${index}`),
+        ),
         projects: (setup.open ?? []).map((name) => ({
           name,
           directory: `/build/${name}`,
@@ -132,6 +140,18 @@ const file = (filing: Partial<Filing>, setup: Setup) =>
 /** Runs `foreman dispatch <id>`. */
 const dispatch = (id: string, setup: Setup) =>
   run(setup, ({ dispatcher, caller }) => dispatchQueued(dispatcher, caller, id, Option.none()));
+
+/** A workspace whose author is working, so it holds one slot. */
+const busyWorker = (id: string): Worker => ({
+  task: id,
+  directory: `/worktrees/${id}`,
+  repository: "/build/fibrae",
+  worktree: `/worktrees/${id}`,
+  state: "working",
+  since: undefined,
+  owner: "foreman",
+  roles: new Map([["author", { state: "working", since: undefined }]]),
+});
 
 const NO_BLOCK: Authored = { _tag: "NoAuthorBlock", project: "fibrae" };
 const NO_BLOCK_REASON = "fibrae's pipeline is stopped, or the task's route has no author block";
@@ -266,6 +286,30 @@ describe("foreman dispatch", () => {
       ),
     );
     expect(authored).toEqual([]);
+  });
+
+  test("a dispatch that would pass the slot limit is refused, and no author is asked", async () => {
+    const { refused, authored } = await dispatch("ts-1", {
+      queued: [task("ts-1")],
+      slots: 2,
+      busy: 2,
+    });
+    expect(refused).toEqual(
+      Option.some(
+        "no free slot: 2 agents are busy and the policy allows 2. Wait for one to finish, or raise the limit with foreman policy slots <n>.",
+      ),
+    );
+    expect(authored).toEqual([]);
+  });
+
+  test("a dispatch with a free slot starts the author", async () => {
+    const { refused, authored } = await dispatch("ts-1", {
+      queued: [task("ts-1")],
+      slots: 2,
+      busy: 1,
+    });
+    expect(refused).toEqual(Option.none());
+    expect(authored).toEqual([{ task: "ts-1", rung: Option.none() }]);
   });
 
   test("a parked task is refused with the way to unpark it", async () => {

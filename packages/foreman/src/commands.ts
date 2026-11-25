@@ -18,7 +18,7 @@ import {
   performUnassign,
   rowFor,
 } from "./actions.ts";
-import { Dispatcher, type FleetState, notAuthored } from "./dispatcher.ts";
+import { Dispatcher, type FleetState, freeSlots, notAuthored } from "./dispatcher.ts";
 import { Fleet, untilNotWorking } from "./fleet.ts";
 import { roundsOf } from "./lap.ts";
 import { Records } from "./records.ts";
@@ -304,7 +304,7 @@ const dispatch = Command.make("dispatch", { id, rung }, (args) =>
   }),
 ).pipe(
   Command.withDescription(
-    "Start a queued task's author now, on the rung a tick would choose or on --rung; the operator's, never a worker's",
+    "Start a queued task's author now, when the policy has a free slot, on the rung a tick would choose or on --rung; the operator's, never a worker's",
   ),
 );
 
@@ -346,6 +346,16 @@ export const notQueued = (id: string, state: Pick<FleetState, "projects" | "your
   }). If it is ready and its project is not listed, open a space on the project's checkout.`;
 };
 
+/**
+ * Why a dispatch found no slot. A hand dispatch counts against the same
+ * limit as the tick, so the operator's `slots` bounds every agent foreman
+ * starts, not only the ones it starts by itself.
+ */
+export const noFreeSlot = (state: Pick<FleetState, "workers" | "policy">): string => {
+  const busy = state.policy.slots - freeSlots(state);
+  return `no free slot: ${busy} agent${busy === 1 ? " is" : "s are"} busy and the policy allows ${state.policy.slots}. Wait for one to finish, or raise the limit with foreman policy slots <n>.`;
+};
+
 /** Refuses a caller that runs inside a fleet worker's terminal. */
 const operatorOnly = (caller: Caller) =>
   caller.inWorker.pipe(
@@ -373,6 +383,7 @@ const startAuthor = Effect.fn("startAuthor")(function* (
   const state = yield* SubscriptionRef.get(dispatcher.state);
   const task = state.queue.find((candidate) => candidate.id === id);
   if (!task) return yield* new Refused({ detail: notQueued(id, state) });
+  if (freeSlots(state) <= 0) return yield* new Refused({ detail: noFreeSlot(state) });
   const authored = yield* dispatcher.author(task, rung);
   if (authored._tag !== "Started") return yield* new Refused({ detail: notAuthored(authored) });
   return { id, rung: authored.rung };

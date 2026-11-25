@@ -95,8 +95,10 @@ Foreman pane. Both write the file the same way, and the dispatcher reads it on e
 tick. With no file the fleet takes no step. A file that does not decode pauses
 the fleet, and the Foreman pane shows why.
 
-`foreman dispatch` and `foreman add --dispatch` are not gated by the policy: each
-starts the author you asked for. They are the operator's: each refuses a caller
+`foreman dispatch` and `foreman add --dispatch` ignore the step settings and
+grants, but not `slots`: each starts the author you asked for when a slot is free,
+and refuses when the busy agents already fill the limit, so `slots` bounds every
+agent foreman starts. They are the operator's: each refuses a caller
 in a fleet worker's terminal, and a worker files with `foreman add` alone.
 
 The poll interval is how long foreman waits to notice something nobody told it
