@@ -2,6 +2,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
 import type { PerRole } from "./agent-rung.ts";
+import { opencodeDatabase, readOpencodeCredentials, usageToken } from "./opencode-credentials.ts";
 import {
   Clock,
   Context,
@@ -252,18 +253,17 @@ const GoRefusal = S.Struct({ error: S.Struct({ message: S.String }) });
  */
 const goProbe = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
-  const fs = yield* FileSystem.FileSystem;
 
   return (provider: string): Effect.Effect<Usage, QuotaError> =>
     Effect.gen(function* () {
-      const key = yield* apiKey(fs, provider);
+      const key = yield* usageTokenFor(provider);
       const response = yield* client.execute(
         HttpClientRequest.get("https://opencode.ai/zen/go/v1/usage").pipe(
           HttpClientRequest.bearerToken(key),
         ),
       );
-      // opencode does not renew an expired key on sign-in, so the error body's
-      // own message is the instruction worth showing.
+      // opencode does not renew an expired API key on sign-in, so the error
+      // body's own message is the instruction worth showing.
       if (response.status === 401) {
         const body = yield* response.json.pipe(
           Effect.flatMap(S.decodeUnknownEffect(GoRefusal)),
@@ -272,7 +272,8 @@ const goProbe = Effect.gen(function* () {
         return yield* new QuotaError({
           provider,
           detail: Option.match(body, {
-            onNone: () => `${provider} key refused — replace it in opencode`,
+            onNone: () =>
+              `${provider} refused opencode's credential — sign in again with opencode auth login`,
             onSome: (refusal) => refusal.error.message,
           }),
           permanent: true,
@@ -291,34 +292,22 @@ const goProbe = Effect.gen(function* () {
     }).pipe(Effect.mapError((cause) => asQuotaError(provider, cause)));
 });
 
-const OpencodeAuth = S.Record(S.String, S.Struct({ key: S.optional(S.String) }));
-
 /**
- * The key opencode already holds, read where opencode keeps it.
+ * The token opencode already holds, read where opencode keeps it.
  *
  * Foreman must not hold a second copy: a credential written into foreman's own
- * config is one more place for it to go stale, and the harness whose key it is
- * is the harness that renews it. The environment wins where it is set, because
- * that is how the operator overrides the stored one for a single run.
+ * config is one more place for it to go stale, and the harness whose token it
+ * is renews it. The environment wins where it is set, because that is how the
+ * operator overrides the stored one for a single run.
  */
-const apiKey = (fs: FileSystem.FileSystem, provider: string): Effect.Effect<string, QuotaError> =>
+const usageTokenFor = (provider: string): Effect.Effect<string, QuotaError> =>
   Effect.gen(function* () {
     const configured = process.env["OPENCODE_API_KEY"];
     if (configured !== undefined && configured.length > 0) return configured;
-
-    const file = `${process.env["HOME"] ?? ""}/.local/share/opencode/auth.json`;
-    const decoded = yield* S.decodeUnknownEffect(OpencodeAuth)(
-      JSON.parse(yield* fs.readFileString(file)),
-    );
-    return yield* Option.match(Option.fromNullishOr(decoded[provider]?.key), {
-      onNone: () =>
-        new QuotaError({
-          provider,
-          detail: `no api key for ${provider} in ${file}`,
-          permanent: true,
-        }),
-      onSome: Effect.succeed,
-    });
+    const credentials = yield* readOpencodeCredentials(opencodeDatabase(process.env["HOME"] ?? ""));
+    const found = usageToken(credentials, provider, Date.now());
+    if ("token" in found) return found.token;
+    return yield* new QuotaError({ provider, detail: found.refused, permanent: true });
   }).pipe(Effect.mapError((cause) => asQuotaError(provider, cause)));
 
 // -------------------------------------------------------------- openai (codex)

@@ -14,6 +14,7 @@ import { HttpClient } from "effect/http";
 import { catalogLayer, loadCatalog, type Catalog } from "./model-advice-catalog.ts";
 import type { Candidate } from "./models-board.ts";
 import type { CatalogError } from "./errors.ts";
+import { opencodeDatabase, readOpencodeCredentials } from "./opencode-credentials.ts";
 
 /**
  * Every catalog model the operator's logins could run, registered or not: a
@@ -82,12 +83,10 @@ export const candidatesFrom = (
 const registryProviderOf = (login: Login): string =>
   login.harness === "codex" ? "openai-codex" : login.catalogProvider;
 
-const OpencodeAuth = S.Record(S.String, S.Unknown);
-
 /**
- * The accounts the operator is signed in to. opencode names each provider it
- * holds a key for; claude and codex each hold one account, whose file is the
- * login. A missing or unreadable file is no login.
+ * The accounts the operator is signed in to. opencode names each integration
+ * it holds a credential for; claude and codex each hold one account, whose file
+ * is the login. A missing or unreadable store is no login.
  */
 export const readLogins = (
   home: string,
@@ -95,15 +94,10 @@ export const readLogins = (
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const text = (path: string) => fs.readFileString(`${home}/${path}`).pipe(Effect.option);
-    const opencode = yield* text(".local/share/opencode/auth.json");
-    const held = Option.match(opencode, {
-      onNone: () => [] as string[],
-      onSome: (raw) =>
-        S.decodeUnknownOption(S.fromJsonString(OpencodeAuth))(raw).pipe(
-          Option.map(Object.keys),
-          Option.getOrElse(() => [] as string[]),
-        ),
-    });
+    const held = yield* readOpencodeCredentials(opencodeDatabase(home)).pipe(
+      Effect.map((credentials) => [...credentials.keys()]),
+      Effect.orElseSucceed(() => [] as string[]),
+    );
     const claude = Option.isSome(yield* text(".claude/.credentials.json"));
     const codex = Option.isSome(yield* text(".codex/auth.json"));
     return [
