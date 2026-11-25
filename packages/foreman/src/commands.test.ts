@@ -5,6 +5,7 @@ import {
   dispatchQueued,
   notQueued,
   fileTask,
+  followChanges,
   type Dispatching,
   type Filing,
 } from "./commands.ts";
@@ -126,6 +127,7 @@ const file = (filing: Partial<Filing>, setup: Setup) =>
         project: "fibrae",
         description: "",
         labels: [],
+        reference: Option.none(),
         dispatch: false,
         rung: Option.none(),
         status: "open",
@@ -188,6 +190,12 @@ describe("foreman add", () => {
         status: "proposed",
       },
     ]);
+  });
+
+  test("--ref is stored as a task label", async () => {
+    const { refused, added } = await file({ reference: Option.some("thread-42") }, {});
+    expect(refused).toEqual(Option.none());
+    expect(added[0]?.labels).toEqual(["ref:thread-42"]);
   });
 
   test("--rung without --dispatch is refused before anything is filed", async () => {
@@ -259,6 +267,23 @@ describe("foreman add", () => {
     expect(refused).toEqual(Option.some(WORKER_REFUSAL));
     expect(added).toEqual([]);
     expect(authored).toEqual([]);
+  });
+});
+
+describe("foreman watch", () => {
+  test("prints one row per change and ends on the returned state", async () => {
+    const states = ["author", "author", "review", "returned"];
+    const printed: Array<string> = [];
+    await Effect.runPromise(
+      followChanges({
+        interval: 0,
+        read: () => Effect.sync(() => states.shift() ?? "returned"),
+        key: (state) => state,
+        ended: (state) => state === "returned",
+        print: (state) => Effect.sync(() => void printed.push(state)),
+      }),
+    );
+    expect(printed).toEqual(["author", "review", "returned"]);
   });
 });
 

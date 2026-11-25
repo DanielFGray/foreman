@@ -1,5 +1,5 @@
 import { Argument, Command, Flag } from "effect/cli";
-import { Console, Duration, Effect, type Layer, Option, Schema, SubscriptionRef } from "effect";
+import { Clock, Console, Duration, Effect, type Layer, Option, SubscriptionRef } from "effect";
 import {
   performAdopt,
   performApprove,
@@ -21,7 +21,7 @@ import {
 import { Dispatcher, type FleetState, freeSlots, notAuthored } from "./dispatcher.ts";
 import { Fleet, untilNotWorking } from "./fleet.ts";
 import { roundsOf } from "./lap.ts";
-import { Records } from "./records.ts";
+import { callerReference, REF, Records } from "./records.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
 import {
   ACTION_HELP,
@@ -32,14 +32,16 @@ import {
   type Action,
   type Intervention,
 } from "./view-names.ts";
-import { publishedOf } from "./published.ts";
+import { publishedOf, taskRowOf } from "./published.ts";
 import type { Published } from "./published-schema.ts";
 import { publishedPath } from "./paths.ts";
 import { serveNotice } from "./serve-notice.ts";
 import { Settings } from "./config.ts";
 import { Tracker } from "./tracker.ts";
-import { prose } from "tasks";
+import { prose, type RunRecord } from "tasks";
 import { Refused } from "./errors.ts";
+import { taskShow } from "./store-commands.ts";
+import { QUEUE } from "./pipeline.ts";
 
 /**
  * The lifecycle as one-shot commands.
@@ -408,6 +410,11 @@ const labels = Flag.String("label").pipe(
   Flag.atLeast(0),
 );
 
+const reference = Flag.String("ref").pipe(
+  Flag.withDescription("Caller reference stored as the task label ref:<text>"),
+  Flag.optional,
+);
+
 const dispatchNow = Flag.Boolean("dispatch").pipe(
   Flag.withDefault(false),
   Flag.withDescription(
@@ -433,6 +440,7 @@ export interface Filing {
   readonly project: string;
   readonly description: string;
   readonly labels: ReadonlyArray<string>;
+  readonly reference: Option.Option<string>;
   readonly status: "open" | "proposed";
   readonly dispatch: boolean;
   readonly rung: Option.Option<string>;
@@ -458,12 +466,18 @@ export const fileTask = Effect.fn("fileTask")(function* (
       detail: "--rung names the rung of a dispatch, so it needs --dispatch",
     });
   }
+  if (Option.isSome(filing.reference) && filing.reference.value.trim() === "") {
+    return yield* new Refused({ detail: "--ref needs non-empty text" });
+  }
   if (filing.dispatch) yield* operatorOnly(caller);
   const id = yield* tracker.add({
     project: filing.project,
     title: filing.title,
     description: yield* prose(filing.description),
-    labels: filing.labels,
+    labels: [
+      ...filing.labels,
+      ...Option.toArray(Option.map(filing.reference, (value) => `${REF}${value}`)),
+    ],
     status: filing.status,
   });
   yield* Console.log(id);
@@ -480,7 +494,16 @@ export const fileTask = Effect.fn("fileTask")(function* (
 
 const add = Command.make(
   "add",
-  { title, project, description, labels, dispatch: dispatchNow, rung: dispatchRung, proposed },
+  {
+    title,
+    project,
+    description,
+    labels,
+    reference,
+    dispatch: dispatchNow,
+    rung: dispatchRung,
+    proposed,
+  },
   ({ proposed: asProposed, ...filing }) =>
     Effect.gen(function* () {
       yield* fileTask(
@@ -492,7 +515,7 @@ const add = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    "File a task in a project's tracker and print its id; --proposed holds it out of ready work; --dispatch also starts its author, and a fleet worker may not pass it",
+    "File a task in a project's tracker and print its id; --ref stores a caller reference as a label; --proposed holds it out of ready work; --dispatch also starts its author, and a fleet worker may not pass it",
   ),
 );
 
@@ -608,7 +631,7 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
 );
 
 const interval = Flag.Int("interval").pipe(
-  Flag.withDescription("Seconds between readings, for --asks"),
+  Flag.withDescription("Seconds between readings, for --asks or watch"),
   Flag.withDefault(10),
 );
 
@@ -699,6 +722,112 @@ const wait = Command.make(
   ),
 );
 
+/** One caller-facing reading of a task, including the dispatcher facts a client needs to follow it. */
+const watchLine = (
+  task: Effect.Success<ReturnType<typeof taskShow>>["task"],
+  state: FleetState,
+  step: string | undefined,
+  history: ReadonlyArray<RunRecord>,
+  at: string,
+) => {
+  const pipeline = state.pipelines.get(task.project);
+  const drawing = pipeline?._tag === "Runs" ? pipeline.pipeline : undefined;
+  const node = drawing?.nodes.find((candidate) => candidate.id === step);
+  const dashboardRow = taskRowOf(state, task.id);
+  const worker = state.workers.find((candidate) => candidate.task === task.id);
+  const terminal =
+    worker?.roles.get("author")?.address ??
+    [...(worker?.roles.values() ?? [])].find((role) => role.address !== undefined)?.address;
+  const last = history.at(-1);
+  const running = history.findLast((run) => Option.isNone(run.closedAt));
+  const exitId = last === undefined ? Option.none() : last.ending;
+  const exit = Option.isSome(exitId)
+    ? drawing?.nodes
+        .flatMap((candidate) => ("exits" in candidate ? candidate.exits : []))
+        .find((candidate) => candidate.id === exitId.value)
+    : undefined;
+  return {
+    task: task.id,
+    project: task.project,
+    column: dashboardRow?.column ?? null,
+    label: dashboardRow?.label ?? null,
+    detail: dashboardRow?.detail ?? null,
+    actions: dashboardRow?.actions ?? [],
+    step: node === undefined ? null : { id: node.id, kind: node.kind },
+    model: running === undefined ? null : Option.getOrNull(running.model),
+    rung: running === undefined ? null : Option.getOrNull(running.rung),
+    hcTerminal: terminal ?? null,
+    attachCommand: terminal === undefined ? null : `hc attach ${terminal}`,
+    waitingForApproval:
+      dashboardRow?.ask === undefined
+        ? null
+        : {
+            step: dashboardRow.ask.step,
+            choices: dashboardRow.actions,
+          },
+    lastExit: exit?.name ?? Option.getOrNull(exitId),
+    returnedToQueue: exit?.to === QUEUE,
+    callerReference: callerReference(task.labels) ?? null,
+    timestamp: at,
+    status: task.status,
+  };
+};
+
+/** A row ends the stream when the task has left active work or has returned to its caller. */
+const watchEnded = (line: ReturnType<typeof watchLine>): boolean =>
+  line.status === "done" || line.status === "canceled" || line.returnedToQueue;
+
+/** Polls the task projection and prints only a new state, stopping on its terminal row. */
+export const followChanges = <A, E, R, E2, R2>(input: {
+  readonly interval: number;
+  readonly read: () => Effect.Effect<A, E, R>;
+  readonly key: (state: A) => string;
+  readonly ended: (state: A) => boolean;
+  readonly print: (state: A) => Effect.Effect<void, E2, R2>;
+}) =>
+  Effect.gen(function* () {
+    let previous: string | undefined;
+    while (true) {
+      const current = yield* input.read();
+      const key = input.key(current);
+      if (key !== previous) {
+        yield* input.print(current);
+        previous = key;
+      }
+      if (input.ended(current)) return;
+      yield* Effect.sleep(Duration.seconds(input.interval));
+    }
+  });
+
+const watch = Command.make("watch", { id, json, interval }, (args) =>
+  args.json
+    ? followChanges({
+        interval: args.interval,
+        read: () =>
+          Effect.gen(function* () {
+            const dispatcher = yield* Dispatcher;
+            yield* dispatcher.read;
+            const state = yield* SubscriptionRef.get(dispatcher.state);
+            const { task, step, history } = yield* taskShow({ id: args.id });
+            return watchLine(
+              task,
+              state,
+              step,
+              history,
+              new Date(yield* Clock.currentTimeMillis).toISOString(),
+            );
+          }),
+        key: (line) => JSON.stringify({ ...line, timestamp: undefined }),
+        ended: watchEnded,
+        print: (line) => Console.log(JSON.stringify(line)),
+      })
+    : Effect.fail(new Refused({ detail: "watch requires --json" })),
+).pipe(
+  Command.withDescription(
+    "Print one JSON line each time a task changes pipeline state, then exit when it leaves the pipeline",
+  ),
+);
+
 /**
  * Every one-shot command, each given the services it reads. Provided per
  * command rather than around the whole program, so `foreman --skill` and the
@@ -713,6 +842,7 @@ export const subcommands = <E>(services: Services<E>) => [
   Command.provide(add, services),
   Command.provide(prompt, services),
   Command.provide(wait, services),
+  Command.provide(watch, services),
   ...ACTIONS_LIST.map((action) => actionCommand(action, services)),
 ];
 

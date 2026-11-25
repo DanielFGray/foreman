@@ -523,6 +523,13 @@ const valuesOfKind = (labels: ReadonlyArray<string>, kind: string): ReadonlyArra
     return value === undefined ? [] : [value];
   });
 
+/** The label prefix foreman uses to store a caller's task reference. */
+export const REF = "ref:";
+
+/** The caller's task reference, if its label is present. */
+export const callerReference = (labels: ReadonlyArray<string>): string | undefined =>
+  labels.find((label) => label.startsWith(REF))?.slice(REF.length);
+
 /**
  * How big a slice is, as the coordinator judged it when filing: `size:1` one
  * file or rule, `size:2` one package, `size:3` crosses packages. Larger is

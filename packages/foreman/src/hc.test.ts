@@ -57,9 +57,9 @@ describe("workersOf", () => {
     expect(worker!.task).toBe("ts-1");
     expect(worker!.worktree).toBe("/state/worktrees/proj/ts-1");
     expect(worker!.repository).toBe("/build/proj");
-    expect([...worker!.roles].map(([role, pane]) => [role, pane.state])).toEqual([
-      ["author", "settled"],
-      ["review", "working"],
+    expect([...worker!.roles].map(([role, pane]) => [role, pane.state, pane.address])).toEqual([
+      ["author", "settled", "t1"],
+      ["review", "working", "t2"],
     ]);
     expect(worker!.state).toBe("working");
   });

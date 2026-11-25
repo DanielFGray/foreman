@@ -297,6 +297,8 @@ export type WorkerOwner = "foreman" | "hand";
 
 /** One role's pane: what its agent is doing, and since when (see `Worker.since`). */
 export interface Pane {
+  /** The hc terminal address, used by clients to attach to the live pane. */
+  readonly address?: string;
   readonly state: WorkerState;
   readonly since: number | undefined;
 }

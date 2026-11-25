@@ -19,6 +19,7 @@ import {
   publishedOf,
   publishedQueue,
   publishedRow,
+  taskRowOf,
   statusOf,
   writePublished,
 } from "./published.ts";
@@ -569,6 +570,34 @@ describe("orphaned workspaces", () => {
   test("takes only the close key", () => {
     const found = rowsForView("attention", orphaned).find((each) => each.key === "ts-gone");
     expect(found && actionsFor(found.column, found)).toEqual(["close"]);
+  });
+});
+
+describe("taskRowOf", () => {
+  test("uses the dashboard actions for approval and returned landing rows", () => {
+    const ask = {
+      task: { id: "ts-ask", title: "task ts-ask", project: "fibrae" },
+      step: "land" as const,
+      rung: "pro",
+    };
+    const approval = taskRowOf({ ...state, asks: [ask] }, ask.task.id);
+    expect(approval).toMatchObject({
+      column: "asks",
+      label: "land  task ts-ask",
+      detail: "reviewed by pro and approved; approve to land it",
+      actions: ["approve"],
+    });
+
+    const returned = {
+      ...active(task("ts-returned", "in_progress", []), undefined),
+      cause: { _tag: "LandingReturned" as const, detail: "pull request closed" },
+    };
+    const landing = taskRowOf({ ...state, decisions: [returned] }, returned.task.id);
+    expect(landing).toMatchObject({
+      column: "decisions",
+      label: "landing returned  task ts-returned",
+      actions: ["intervene", "requeue-fresh", "cancel"],
+    });
   });
 });
 

@@ -2,7 +2,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { Clock, Console, DateTime, Effect, Option, Schema } from "effect";
 import { durationOf, type Item, prose, RunRecord } from "tasks";
 import { notesLines, RunSummary, summarizeRuns } from "./run-summary.ts";
-import { Records } from "./records.ts";
+import { callerReference, Records } from "./records.ts";
 import { recordCommand } from "./runs-record.ts";
 import { Tracker } from "./tracker.ts";
 import { PublishedRow } from "./published-schema.ts";
@@ -162,6 +162,7 @@ export const showCommand = Command.make("show", { id, json }, (args) =>
       return yield* Console.log(
         JSON.stringify({
           ...plainOptions(task),
+          callerReference: callerReference(task.labels) ?? null,
           step,
           history: yield* Schema.encodeEffect(Schema.Array(RunRecord))(history),
           summary: yield* Schema.encodeEffect(RunSummary)(summary),

@@ -643,7 +643,11 @@ const workerOf = (task: string, mine: ReadonlyArray<Terminal>, owner: WorkerOwne
   for (const terminal of newest) {
     const role = terminal.labels[ROLE] ?? (owner === "hand" ? "author" : undefined);
     if (S.is(AgentRoleSchema)(role) && !roles.has(role)) {
-      roles.set(role, { state: stateOf(terminal), since: terminal.status_ms ?? undefined });
+      roles.set(role, {
+        address: terminal.address,
+        state: stateOf(terminal),
+        since: terminal.status_ms ?? undefined,
+      });
     }
   }
   const pane = aggregate([...roles.values()]);

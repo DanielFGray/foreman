@@ -176,4 +176,20 @@ describe("TasksTracker.add proposed", () => {
     expect(result.status).toBe("proposed");
     expect(result.ready).not.toContain(result.id);
   });
+
+  test("keeps a caller reference label on the task", async () => {
+    const labels = await Effect.runPromise(
+      Effect.gen(function* () {
+        const tracker = yield* TasksTracker;
+        const id = yield* tracker.add({
+          project: "demo",
+          title: "threaded task",
+          description: "body",
+          labels: ["ref:tavern-42"],
+        });
+        return yield* tracker.lookup(id).pipe(Effect.map(Option.map((item) => item.labels)));
+      }).pipe(Effect.provide(Tasks.layerAt(store.file))),
+    );
+    expect(labels).toEqual(Option.some(["ref:tavern-42"]));
+  });
 });

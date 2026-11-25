@@ -116,6 +116,30 @@ export const publishedOf = (
   };
 };
 
+/** The dashboard row for one task, including its exact display and actions. */
+export const taskRowOf = (state: FleetState, task: string) => {
+  const views = PUBLISHED_VIEWS.flatMap((view) =>
+    rowsForView(view, state).map((row) => ({ view, row })),
+  );
+  const found = views.find(
+    ({ row }) => row.task?.id === task || row.ready?.id === task || row.ask?.task.id === task,
+  );
+  const queued =
+    found ??
+    queueRows(state.queue, state.epics)
+      .map((row) => ({ view: "queue" as const, row }))
+      .find(({ row }) => row.ready?.id === task);
+  if (queued === undefined) return undefined;
+  const published = publishedRow(queued.view, state)(queued.row);
+  return {
+    column: queued.row.column,
+    label: published.label,
+    detail: published.detail,
+    actions: published.actions,
+    ask: queued.row.ask,
+  };
+};
+
 const placementOf = (
   placement: Exclude<Placement, { readonly _tag: "Outside" }>,
 ): Pick<PublishedPlacement, "node" | "stands" | "state" | "gates"> => {

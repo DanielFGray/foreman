@@ -113,14 +113,20 @@ beside it.
 
 Every dashboard key is also a subcommand, and so are the steps an agent
 coordinator needs: `foreman status`, `foreman dispatch <id>`, `foreman wait
-<id>`, `foreman prompt author|review <id>`. Each one reads the world once,
-does one thing and exits, so it works with or without the dispatcher running.
-`foreman --skill` prints how to use them.
+<id>`, `foreman watch <id> --json`, and `foreman prompt author|review <id>`.
+The one-shot commands read the world once and exit. You can use them with or
+without the dispatcher running.
+
+`foreman watch` prints the task's first state. It prints one newline-delimited
+JSON (NDJSON) line for each state change. It exits when the task returns, is
+canceled, or is done. Each line includes the step, active model or rung, hc
+terminal and attach command when present, approval command, last exit, caller
+reference, and timestamp. `foreman --skill` prints the command reference.
 
 To file a task and start its author in one command, pipe the brief in:
 
 ```sh
-foreman add "<title>" -p <project> -l size:2 -d - --dispatch [--rung <name>] <<'EOF'
+foreman add "<title>" -p <project> -l size:2 --ref <caller-id> -d - --dispatch [--rung <name>] <<'EOF'
 <the brief>
 EOF
 ```
@@ -128,6 +134,9 @@ EOF
 It prints the id, then the rung it started the author on and how to wait on
 it. When no author starts, it says why; the task stays filed, and the refusal
 names its id.
+`--ref` stores a caller's identifier as the `ref:<text>` task label.
+`foreman show <id> --json` and every watch line include it as
+`callerReference`.
 
 ## Projects you are working in
 
