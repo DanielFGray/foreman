@@ -115,6 +115,18 @@ preview: your own dev server serves it.
   target that moved after the branch was cut returns the task to the queue at the
   same rung, as a conflict does. Foreman never rebases: a rebase makes a commit
   the reviewer did not read.
+- **An author's worktree branch takes in its target before the author starts.**
+  `Repository.catchUp` runs after the worktree opens and before setup, so setup
+  installs what the merged tree needs. A branch with commits of its own takes the
+  target as a merge commit. The merge moves the branch's fork point to the
+  target's tip, so the reviewer's `git diff <base> HEAD` still shows only the
+  task's own change. A branch with no commits is deleted and cut again at the
+  target's tip, so its reflog still reads it as empty. Foreman starts no merge
+  that `merge-tree` says conflicts, and no merge over uncommitted work. Each of
+  those comes back to the author's Workspace section, which tells it to merge the
+  target first. A reviewer's workspace is not merged into: the merge would move
+  the tip the reviewer approves. Your checkout is never merged into, so branch
+  and direct routes skip this.
 - **Empty-branch detection reads the branch's own history.** After a fast-forward
   landing, the tip can be on the trunk's first-parent line and still contain
   commits from the task branch.

@@ -25,7 +25,14 @@ import type { Run } from "tasks";
 import { type AgentRun, Prompts } from "./prompt.ts";
 import { Machine } from "./machine.ts";
 import { Quota } from "./quota.ts";
-import { Repository, type Branch, type Checked, type Hold, type Landing } from "./repository.ts";
+import {
+  Repository,
+  type Branch,
+  type CatchUp,
+  type Checked,
+  type Hold,
+  type Landing,
+} from "./repository.ts";
 import type { Ending, NewRunInput, Role, RunRecord } from "tasks";
 import { authoredBy, reviewFailedBy } from "./lap.ts";
 import { authorRun, authorDone, charged, reviewRun, stoppedRun, withRuns } from "./task-fixture.ts";
@@ -234,6 +241,11 @@ class World {
   readonly checkBases: string[] = [];
   /** The commit message each landing passed to `Repository.merge`. */
   readonly mergeMessages: string[] = [];
+  /** What every `catchUp` answers, and the worktree of every call, in order. */
+  catchingUp: CatchUp = { _tag: "Current" };
+  readonly caughtUp: string[] = [];
+  /** What `commitsSince` answers: how far every trunk moved since any date. */
+  trunkMoved: number | undefined = undefined;
 
   constructor(...items: ReadonlyArray<Item>) {
     for (const task of items) this.tasks.set(task.id, task);
@@ -548,6 +560,12 @@ class World {
         this.dirty.delete(directory);
       }),
     base: () => Effect.succeed("base"),
+    commitsSince: () => Effect.succeed<number | undefined>(this.trunkMoved),
+    catchUp: (worktree: string) =>
+      this.write("repository.catchUp", () => {
+        this.caughtUp.push(worktree);
+        return this.catchingUp;
+      }),
     tip: (_directory: string, branch: string) =>
       Effect.succeed(this.movedTips.get(branch) ?? this.branches.get(branch)?.tip),
     branches: () => Effect.succeed([...this.branches.values()]),
@@ -1606,6 +1624,16 @@ const author = (world: World, task: Item, rung: Option.Option<string>) =>
   );
 
 describe("starting an author by hand", () => {
+  test("merges nothing into a worktree while an agent is working there", async () => {
+    const task = item("ts-twice", "open", []);
+    const world = new World(task);
+    await author(world, task, Option.some("cheap"));
+    expect(world.caughtUp).toEqual([directoryFor("test", task.id)]);
+
+    await author(world, world.tasks.get(task.id) ?? task, Option.some("cheap")).catch(() => {});
+    expect(world.caughtUp).toEqual([directoryFor("test", task.id)]);
+  });
+
   test("starts a queued task on the rung a tick would choose, and names it", async () => {
     const task = item("ts-hand", "open", []);
     const world = new World(task);
@@ -2679,6 +2707,12 @@ describe("a route's workspace blocks", () => {
     expect(world.prompts).toEqual(["author", "review from base"]);
     expect(world.merged).toEqual(["c1"]);
     expect(authorRuns(world, task.id)[0]?.base).toEqual(Option.none());
+    // Only the author's branch takes its target in, before setup installs
+    // what the merged tree needs; the reviewer reads the tip it was sent.
+    expect(world.caughtUp).toEqual([directoryFor("test", task.id)]);
+    expect(world.writes.indexOf("repository.catchUp")).toBeLessThan(
+      world.writes.indexOf("repository.setup"),
+    );
   });
 
   test("a landing whose completion failed after its records is completed by the next landing", async () => {
@@ -2739,6 +2773,8 @@ describe("a route's workspace blocks", () => {
 
     expect(world.opened[0]).toBe("/build/test");
     expect(world.workers.get(task.id)?.worktree).toBeUndefined();
+    // The operator's checkout is never merged into.
+    expect(world.caughtUp).toEqual([]);
     expect(world.merged).toEqual(["c1"]);
   });
 

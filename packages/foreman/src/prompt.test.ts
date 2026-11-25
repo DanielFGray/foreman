@@ -13,8 +13,9 @@ import {
 } from "./pipeline.ts";
 import { renameExit } from "./pipeline-belt.ts";
 import { pipelineOf } from "./pipeline-fixture.ts";
-import { Prompts } from "./prompt.ts";
+import { Prompts, STALE_BRIEF_COMMITS } from "./prompt.ts";
 import type { Item } from "./records.ts";
+import type { CatchUp } from "./repository.ts";
 import { authorRun } from "./task-fixture.ts";
 
 // Each test makes its own config folder under this one, so one afterAll removes them all.
@@ -643,5 +644,56 @@ describe("vars", () => {
       if (previous === undefined) delete process.env["XDG_CONFIG_HOME"];
       else process.env["XDG_CONFIG_HOME"] = previous;
     }
+  });
+});
+
+describe("an author on old work", () => {
+  const author = (extra: { briefAge?: { days: number; commits: number }; catchUp?: CatchUp }) =>
+    run((prompts) =>
+      prompts.agent(blockOf("author"), {
+        task: ready,
+        worktree: "/tmp/worktree",
+        repository: "/tmp/repository",
+        workspace: "worktree",
+        base: "abc1234",
+        trunk: "develop",
+        pipeline: STANDARD_PIPELINES.worktree,
+        ...extra,
+      }),
+    );
+
+  test("is told to check a brief trunk has moved far past, and how to claim it done", async () => {
+    const prompt = await author({ briefAge: { days: 40, commits: STALE_BRIEF_COMMITS } });
+    expect(prompt).toContain(
+      `filed 40 days ago, and develop has taken ${STALE_BRIEF_COMMITS} commits since`,
+    );
+    expect(prompt).toContain("foreman log ts-123456 -");
+    expect(prompt).toContain("name `already-done`");
+  });
+
+  test("is not warned about a brief trunk has barely moved past", async () => {
+    const prompt = await author({ briefAge: { days: 40, commits: STALE_BRIEF_COMMITS - 1 } });
+    expect(prompt).not.toContain("days ago");
+  });
+
+  test("is told what foreman merged into its branch", async () => {
+    const prompt = await author({
+      catchUp: { _tag: "Merged", target: "develop", behind: 12, commit: "0123456789abcdef" },
+    });
+    expect(prompt).toContain("foreman/ts-123456 was 12 commits behind develop");
+    expect(prompt).toContain("(0123456)");
+  });
+
+  test("merges a conflicting trunk itself first, and never rebases", async () => {
+    const prompt = await author({
+      catchUp: { _tag: "Conflicts", target: "develop", behind: 3, paths: ["a.ts", "b.ts"] },
+    });
+    expect(prompt).toContain("conflicts in a.ts, b.ts");
+    expect(prompt).toContain("run `git merge develop`");
+    expect(prompt).toContain("Never rebase");
+  });
+
+  test("hears nothing about a branch that was already current", async () => {
+    expect(await author({ catchUp: { _tag: "Current" } })).toBe(await author({}));
   });
 });

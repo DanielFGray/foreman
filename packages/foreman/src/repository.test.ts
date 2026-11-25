@@ -1423,3 +1423,140 @@ describe("Repository landing onto a named branch", () => {
     await rm(root, { recursive: true, force: true });
   });
 });
+
+describe("Repository.catchUp", () => {
+  const task = "foreman/ts-behind";
+
+  // The operator's checkout has `trunk` out, and the task's worktree is cut
+  // from it. `advance` moves trunk on after the cut, as other landings do.
+  const behind = async () => {
+    const root = await mkdtemp(join(tmpdir(), "foreman-catchup-"));
+    const here = join(root, "checkout");
+    const tree = join(root, "worktree");
+    const sh = (directory: string, ...args: Array<string>) =>
+      Bun.$`git -C ${directory} -c user.email=f@t -c user.name=f ${args}`.quiet().nothrow();
+    const out = async (directory: string, ...args: Array<string>) =>
+      (await sh(directory, ...args)).stdout.toString().trim();
+    const commit = async (directory: string, file: string, text: string) => {
+      await writeFile(join(directory, file), text);
+      await sh(directory, "add", file);
+      await sh(directory, "commit", "-qm", `write ${file}`);
+    };
+    await Bun.$`git init -q -b trunk ${here}`.quiet();
+    await sh(here, "config", "user.email", "f@t");
+    await sh(here, "config", "user.name", "f");
+    await commit(here, "a.txt", "a\n");
+    await run((repository) => repository.addWorktree(here, task, tree, undefined));
+    const advance = () => commit(here, "trunk.txt", "trunk\n");
+    const catchUp = () => run((repository) => repository.catchUp(tree, task));
+    const branchOf = async () => (await branches(here)).find((branch) => branch.branch === task);
+    return { root, here, tree, sh, out, commit, advance, catchUp, branchOf };
+  };
+
+  test("leaves a branch that has every trunk commit alone", async () => {
+    const { root, catchUp } = await behind();
+    expect(await catchUp()).toEqual({ _tag: "Current" });
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("merges trunk into a branch with work, and the review diff keeps only that work", async () => {
+    const { root, here, tree, out, commit, advance, catchUp, branchOf } = await behind();
+    await commit(tree, "b.txt", "b\n");
+    await advance();
+
+    const caught = await catchUp();
+    expect(caught).toMatchObject({ _tag: "Merged", target: "trunk", behind: 1 });
+    expect(await out(tree, "log", "-1", "--format=%s")).toBe(`Merge trunk into ${task}`);
+    expect(caught._tag === "Merged" && caught.commit).toBe(await out(tree, "rev-parse", "HEAD"));
+    const base = await run((repository) => repository.base(here, task));
+    expect(base).toBe(await out(here, "rev-parse", "trunk"));
+    expect(await out(tree, "diff", "--name-only", base ?? "", "HEAD")).toBe("b.txt");
+    expect(await branchOf()).toMatchObject({ merged: false, empty: false });
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("cuts a branch with no work again at trunk's tip, so it still reads as empty", async () => {
+    const { root, here, tree, out, advance, catchUp, branchOf } = await behind();
+    await advance();
+
+    expect(await catchUp()).toEqual({ _tag: "Recut", target: "trunk", behind: 1 });
+    expect(await out(tree, "rev-parse", "HEAD")).toBe(await out(here, "rev-parse", "trunk"));
+    expect(await out(tree, "branch", "--show-current")).toBe(task);
+    expect(await out(tree, "rev-parse", "--abbrev-ref", "@{upstream}")).toBe("trunk");
+    expect(await branchOf()).toMatchObject({ merged: true, empty: true });
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("starts no merge that would conflict, and names the paths", async () => {
+    const { root, here, tree, out, commit, catchUp } = await behind();
+    await commit(tree, "a.txt", "branch\n");
+    await commit(here, "a.txt", "trunk\n");
+    const before = await out(tree, "rev-parse", "HEAD");
+
+    expect(await catchUp()).toEqual({
+      _tag: "Conflicts",
+      target: "trunk",
+      behind: 1,
+      paths: ["a.txt"],
+    });
+    expect(await out(tree, "rev-parse", "HEAD")).toBe(before);
+    expect(await out(tree, "status", "--porcelain")).toBe("");
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("backs out a merge a hook refused, and says why", async () => {
+    const { root, here, tree, out, commit, advance, catchUp } = await behind();
+    await commit(tree, "b.txt", "b\n");
+    await advance();
+    const hook = join(here, ".git", "hooks", "pre-merge-commit");
+    await writeFile(hook, "#!/bin/sh\necho no merges today >&2\nexit 1\n", { mode: 0o755 });
+    const before = await out(tree, "rev-parse", "HEAD");
+
+    const caught = await catchUp();
+    expect(caught).toMatchObject({ _tag: "Refused", target: "trunk", behind: 1 });
+    expect(caught._tag === "Refused" && caught.detail).toContain("no merges today");
+    expect(await out(tree, "rev-parse", "HEAD")).toBe(before);
+    expect(await out(tree, "status", "--porcelain")).toBe("");
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("merges nothing over uncommitted work", async () => {
+    const { root, tree, out, commit, advance, catchUp } = await behind();
+    await commit(tree, "b.txt", "b\n");
+    await writeFile(join(tree, "half.txt"), "half done\n");
+    await advance();
+    const before = await out(tree, "rev-parse", "HEAD");
+
+    expect(await catchUp()).toEqual({ _tag: "Uncommitted", target: "trunk", behind: 1 });
+    expect(await out(tree, "rev-parse", "HEAD")).toBe(before);
+    await rm(root, { recursive: true, force: true });
+  });
+});
+
+describe("Repository.commitsSince", () => {
+  test("counts what a branch took after a date, by when it took it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "foreman-since-"));
+    const sh = (date: string, ...args: Array<string>) =>
+      Bun.$`git -C ${root} -c user.email=f@t -c user.name=f ${args}`
+        .env({ ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date })
+        .quiet()
+        .nothrow();
+    await Bun.$`git init -q -b trunk ${root}`.quiet();
+    await sh("2026-01-01T00:00:00Z", "commit", "-q", "--allow-empty", "-m", "first");
+    // An old commit merged late: taken after the date, though written before it.
+    await sh("2026-01-02T00:00:00Z", "switch", "-q", "-c", "side");
+    await sh("2026-01-02T00:00:00Z", "commit", "-q", "--allow-empty", "-m", "old work");
+    await sh("2026-03-01T00:00:00Z", "switch", "-q", "trunk");
+    await sh("2026-03-01T00:00:00Z", "merge", "-q", "--no-ff", "-m", "late merge", "side");
+    const since = (date: string) =>
+      run((repository) => repository.commitsSince(root, "trunk", new Date(date)));
+
+    expect(await since("2026-02-01T00:00:00Z")).toBe(2);
+    expect(await since("2026-04-01T00:00:00Z")).toBe(0);
+    expect(await since("2025-01-01T00:00:00Z")).toBeUndefined();
+    expect(
+      await run((repository) => repository.commitsSince(root, "missing", new Date())),
+    ).toBeUndefined();
+    await rm(root, { recursive: true, force: true });
+  });
+});

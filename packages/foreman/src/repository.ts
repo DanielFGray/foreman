@@ -911,6 +911,114 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         ),
 
       /**
+       * How many commits `branch` has taken since `since`, or nothing when git
+       * cannot say (no such branch, or no commit on it that old).
+       *
+       * Counted from the commit the branch's first-parent line stood at then,
+       * not with `--since`: `--since` filters by each commit's own date, so a
+       * month-old commit merged yesterday would be left out of what the branch
+       * took after the date. A fast-forward of old commits onto the line can
+       * still undercount, since those commits keep their own dates.
+       */
+      commitsSince: (directory: string, branch: string, since: Date) =>
+        Effect.gen(function* () {
+          const ref = `refs/heads/${branch}`;
+          const then = yield* gitOutput(
+            directory,
+            "rev-list",
+            "-1",
+            "--first-parent",
+            `--before=${since.toISOString()}`,
+            ref,
+          );
+          if (then === "") return undefined;
+          return Number(yield* gitOutput(directory, "rev-list", "--count", `${then}..${ref}`));
+        }).pipe(Effect.orElseSucceed(() => undefined)),
+
+      /**
+       * Brings a task's branch up to its target in the task's own worktree,
+       * before an author starts there, and says what it did.
+       *
+       * An author on a branch cut weeks ago works against code that has moved,
+       * and its branch is likelier to conflict at landing the longer it waits.
+       * Taking the target in has one right answer when git can do it alone, so
+       * foreman does it, and only hands the author what needs judgement:
+       *
+       * - A branch with commits of its own takes the target as a merge commit.
+       *   Never a rebase: a rebase writes commits nobody reviewed. The merge
+       *   moves the branch's fork point to the target's tip, so the reviewer's
+       *   `git diff <base> HEAD` still shows only the task's own change.
+       * - A branch with no commits the target lacks is cut again at the
+       *   target's tip. Deleting it
+       *   first starts a new reflog, so `branches` still reads it as `empty`:
+       *   a fast-forward would move the tip off the commit the reflog says it
+       *   was created at, and an untouched branch would read as work.
+       * - A merge that would conflict is not started (`merge-tree` reads no
+       *   index and takes no lock), and neither is one over uncommitted work:
+       *   both come back for the author's prompt, with the worktree untouched.
+       *
+       * Called only on a worktree foreman made; the operator's checkout is
+       * never merged into here.
+       */
+      catchUp: (worktree: string, branch: string) =>
+        Effect.gen(function* () {
+          const target = yield* landsOn(worktree, branch);
+          const trunk = `refs/heads/${target}`;
+          const behind = Number(
+            yield* gitOutput(worktree, "rev-list", "--count", `${branch}..${trunk}`),
+          );
+          if (behind === 0) return { _tag: "Current" } as const;
+          if ((yield* status(worktree, "all")) !== "") {
+            return { _tag: "Uncommitted", target, behind } as const;
+          }
+          const ahead = Number(
+            yield* gitOutput(worktree, "rev-list", "--count", `${trunk}..${branch}`),
+          );
+          if (ahead === 0) {
+            yield* gitOutput(worktree, "switch", "--quiet", "--detach", trunk);
+            yield* gitOutput(worktree, "branch", "--quiet", "-D", branch);
+            // `--track` records the target as upstream in the same command,
+            // so the branch never stands without one.
+            yield* gitOutput(worktree, "switch", "--quiet", "--create", branch, "--track", trunk);
+            return { _tag: "Recut", target, behind } as const;
+          }
+          const trial = yield* git(worktree, "merge-tree", "--write-tree", branch, trunk);
+          if (trial.exitCode === 1) {
+            return {
+              _tag: "Conflicts",
+              target,
+              behind,
+              paths: conflictsOf(trial.stdout).paths,
+            } as const;
+          }
+          const merged = yield* git(
+            worktree,
+            "merge",
+            "--no-ff",
+            "-m",
+            `Merge ${target} into ${branch}`,
+            trunk,
+          );
+          if (merged.exitCode !== 0) {
+            // merge-tree said it merges, so this is the machine or a hook, not
+            // the content. Leave the worktree as the author would find it.
+            yield* git(worktree, "merge", "--abort");
+            return {
+              _tag: "Refused",
+              target,
+              behind,
+              detail: (merged.stderr || merged.stdout).trim(),
+            } as const;
+          }
+          return {
+            _tag: "Merged",
+            target,
+            behind,
+            commit: yield* gitOutput(worktree, "rev-parse", "HEAD"),
+          } as const;
+        }),
+
+      /**
        * Every branch foreman owns in this checkout, and the three facts git
        * can prove about each one.
        *
@@ -1340,6 +1448,33 @@ export interface Branch {
 }
 
 /** Why an unmerged branch would not land, and the problem that blocks it. */
+/**
+ * What `catchUp` did to a task's branch before an author started on it.
+ * `behind` is how many of the target's commits the branch lacked.
+ */
+export type CatchUp =
+  | { readonly _tag: "Current" }
+  | {
+      readonly _tag: "Merged";
+      readonly target: string;
+      readonly behind: number;
+      readonly commit: string;
+    }
+  | { readonly _tag: "Recut"; readonly target: string; readonly behind: number }
+  | {
+      readonly _tag: "Conflicts";
+      readonly target: string;
+      readonly behind: number;
+      readonly paths: ReadonlyArray<string>;
+    }
+  | { readonly _tag: "Uncommitted"; readonly target: string; readonly behind: number }
+  | {
+      readonly _tag: "Refused";
+      readonly target: string;
+      readonly behind: number;
+      readonly detail: string;
+    };
+
 export interface Stale {
   /** The paths both branches change, which a rebase would have to reconcile. */
   readonly paths: ReadonlyArray<string>;

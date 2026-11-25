@@ -16,6 +16,7 @@ import {
 import { Paths } from "./paths.ts";
 import type { DiagnosticIntent, Item } from "./records.ts";
 import { PromptError } from "./errors.ts";
+import type { CatchUp } from "./repository.ts";
 
 /**
  * The messages workers receive.
@@ -211,7 +212,24 @@ export interface AgentRun {
   readonly verify?: string | undefined;
   /** The pipeline the task runs, which says whether its author made a claim; absent when its project runs none. */
   readonly pipeline: Pipeline | undefined;
+  /** What foreman did to bring an author's branch up to its target; absent where it did nothing. */
+  readonly catchUp?: CatchUp | undefined;
+  /** How far the trunk has moved since the task was filed; absent when git cannot say. */
+  readonly briefAge?: BriefAge | undefined;
 }
+
+/** How long ago a task was filed, and how many commits its trunk has taken since. */
+export interface BriefAge {
+  readonly days: number;
+  readonly commits: number;
+}
+
+/**
+ * How many commits the trunk must have taken since a task was filed before its
+ * author is told to check the brief. Below it the brief is fresh enough that
+ * the warning would be noise on every dispatch.
+ */
+export const STALE_BRIEF_COMMITS = 25;
 
 type Values = Readonly<Record<string, string>>;
 
@@ -242,7 +260,8 @@ const fill = (name: string, text: string, values: Values): Effect.Effect<string,
  * reaches only the runs whose task calls for it, so every other prompt stays
  * short.
  */
-const taskSection = (block: AgentNode, { task, workspace, pipeline, trunk }: AgentRun): string => {
+const taskSection = (block: AgentNode, run: AgentRun): string => {
+  const { task, workspace, pipeline, trunk } = run;
   const lines = [
     "## Task",
     "",
@@ -254,6 +273,18 @@ const taskSection = (block: AgentNode, { task, workspace, pipeline, trunk }: Age
     lines.push(
       "",
       `This task is labelled \`research\`: the deliverable is a report, not code. Write it to \`foreman log ${task.id} -\` with the commands you ran and what they showed, so a reviewer can check every claim. Make no commits of your own.${workspace === "none" ? "" : " The branch stays empty."}`,
+    );
+  }
+  const { briefAge } = run;
+  if (
+    block.role === "author" &&
+    briefAge !== undefined &&
+    briefAge.commits >= STALE_BRIEF_COMMITS
+  ) {
+    const blockClaim = claimOf(block);
+    lines.push(
+      "",
+      `This task was filed ${briefAge.days} days ago, and ${trunk} has taken ${briefAge.commits} commits since. Before you start, check each file, line, name and behavior the task describes against ${trunk} as it is now. Where the brief no longer holds, log the correction with \`foreman log ${task.id} -\` and work to what the task means.${blockClaim === undefined ? "" : ` Where ${trunk} already does all of it, name \`${blockClaim.name}\`.`}`,
     );
   }
   const claim = pipeline === undefined ? undefined : authorClaim(task, pipeline);
@@ -313,9 +344,47 @@ const workspaceSection = (block: AgentNode, run: AgentRun): string => {
     `- ${rule}`,
     `- ${work}`,
     `- ${landing}`,
+    ...(author ? catchUpLines(run.catchUp, branch) : [verification(run)]).map(
+      (line) => `- ${line}`,
+    ),
   ];
-  if (!author) lines.push(`- ${verification(run)}`);
   return lines.join("\n");
+};
+
+/**
+ * What the author needs to know about the catch-up foreman ran on its branch:
+ * nothing when the branch was current, a note when foreman did the work, and
+ * the step to take first when it needs judgement. Never a rebase, because a
+ * reviewer reads every commit and a rebase writes commits nobody read.
+ */
+const catchUpLines = (catchUp: CatchUp | undefined, branch: string): ReadonlyArray<string> => {
+  const first = (target: string) =>
+    `Before the task's work, run \`git merge ${target}\`, resolve every conflict, and commit the merge. Never rebase: the reviewer reads every commit.`;
+  switch (catchUp?._tag) {
+    case undefined:
+    case "Current":
+      return [];
+    case "Merged":
+      return [
+        `${branch} was ${catchUp.behind} commits behind ${catchUp.target}, so foreman merged ${catchUp.target} into it (${catchUp.commit.slice(0, 7)}) before you started. Code the task describes may have moved.`,
+      ];
+    case "Recut":
+      return [
+        `${branch} had no commits ${catchUp.target} lacks and was ${catchUp.behind} commits behind ${catchUp.target}, so foreman cut it again at the tip of ${catchUp.target}.`,
+      ];
+    case "Conflicts":
+      return [
+        `${branch} is ${catchUp.behind} commits behind ${catchUp.target}, and merging it conflicts in ${catchUp.paths.join(", ")}. ${first(catchUp.target)}`,
+      ];
+    case "Uncommitted":
+      return [
+        `${branch} is ${catchUp.behind} commits behind ${catchUp.target}. Foreman did not merge it, because this worktree holds uncommitted work an earlier author left: read it and commit what is worth keeping. ${first(catchUp.target)}`,
+      ];
+    case "Refused":
+      return [
+        `${branch} is ${catchUp.behind} commits behind ${catchUp.target}, and foreman's merge of it failed: ${catchUp.detail}. ${first(catchUp.target)}`,
+      ];
+  }
 };
 
 /**

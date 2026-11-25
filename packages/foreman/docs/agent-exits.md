@@ -174,6 +174,16 @@ this exit goes to a reviewer. The reviewer gets the claim-checking instructions,
 and the Exits section tells the author when to name the claim. The meaning comes
 from the declared property, so a renamed claim keeps all three.
 
+**Old briefs.** A brief describes the code as it stood when the task was filed.
+The author's Task section says how old the brief is when the trunk has taken
+`STALE_BRIEF_COMMITS` (in `src/prompt.ts`) or more commits since then. It asks the
+author to check the brief's files, lines and behaviour against the trunk, to log
+each correction, and to name the claim when the trunk already does the work. The
+age counts from the task's creation, not its last activity, because foreman's own
+log lines are activity. The count starts at the commit the trunk's first-parent
+line stood at on that date (`Repository.commitsSince`), so a commit written long
+ago and merged after the date still counts.
+
 ## The page
 
 The Foreman pane's inspector lists an agent's or a check's exits from the block.

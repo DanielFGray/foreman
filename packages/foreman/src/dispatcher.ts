@@ -2689,30 +2689,71 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
     const targetOfTask = (task: Item) =>
       SubscriptionRef.get(state).pipe(Effect.map(({ pipelines }) => targetOf(pipelines, task)));
 
-    /**
-     * The workspace a task's agents run in, with its worktree made usable.
-     *
-     * Every dispatch goes through here so the setup step cannot drift between
-     * the paths that need it. A worktree whose setup failed is not handed to an
-     * agent: the failure is the project's or the machine's, never the task's,
-     * and an agent given a directory that cannot build will spend its run
-     * discovering that and charge it to the branch.
-     */
+    /** The workspace a reviewer or diagnostic agent runs in, set up. */
     const workspaceFor = (task: Item, project: Project) =>
+      openWorkspace(task, project).pipe(Effect.tap(setUp));
+
+    /**
+     * The workspace an author starts in, with its prompt.
+     *
+     * A worktree's branch takes in its target first (`Repository.catchUp`),
+     * between opening and setup, so setup installs what the merged tree
+     * needs. Only an author's: a reviewer reads the commit it was sent, and a
+     * merge under it would move the tip it approves. Only a worktree's: the
+     * operator's checkout is never merged into. Never under a working agent:
+     * a hand dispatch reaches here before `Fleet.spawn` refuses it, and a
+     * merge would change files that agent is editing.
+     */
+    const authorWorkspace = (task: Item, project: Project, block: AgentNode) =>
+      Effect.gen(function* () {
+        const worker = yield* openWorkspace(task, project);
+        const catchUp =
+          worker.worktree === undefined || isBusy(worker)
+            ? undefined
+            : yield* repository.catchUp(worker.worktree, labelFor(task.id));
+        yield* setUp(worker);
+        const trunk = yield* trunkNameOf(task, project);
+        const workspace = yield* routeOf(task);
+        const prompt = yield* prompts.agent(block, {
+          task,
+          pipeline: yield* drawingOf(task),
+          worktree: worker.directory,
+          repository: project.directory,
+          workspace,
+          base: yield* authorBaseOf(task, project),
+          trunk,
+          catchUp,
+          briefAge: yield* briefAgeOf(task, project, trunk),
+        });
+        return { worker, workspace, prompt };
+      });
+
+    /** Opens or adopts the task's workspace, where its route says it goes. */
+    const openWorkspace = (task: Item, project: Project) =>
       Effect.gen(function* () {
         // The task's route chooses where a new workspace goes. One that
         // exists is adopted wherever git has the branch out.
         const directory = newWorkspace(yield* routeOf(task), project, task.id);
-        const worker =
-          directory === undefined
-            ? yield* fleet.attach({ task: task.id, repository: project.directory })
-            : yield* fleet.open({
-                task: task.id,
-                repository: project.directory,
-                branch: labelFor(task.id),
-                directory,
-                onto: yield* targetOfTask(task),
-              });
+        return directory === undefined
+          ? yield* fleet.attach({ task: task.id, repository: project.directory })
+          : yield* fleet.open({
+              task: task.id,
+              repository: project.directory,
+              branch: labelFor(task.id),
+              directory,
+              onto: yield* targetOfTask(task),
+            });
+      });
+
+    /**
+     * Makes a workspace usable. Every dispatch runs it, so the setup step
+     * cannot drift between the paths that need it. A worktree whose setup
+     * failed is not handed to an agent: the failure is the project's or the
+     * machine's, never the task's, and an agent given a directory that cannot
+     * build will spend its run discovering that and charge it to the branch.
+     */
+    const setUp = (worker: Worker) =>
+      Effect.gen(function* () {
         const setup = yield* repository.setup(worker.directory);
         if (setup && !setup.passed) {
           return yield* new RepositoryError({
@@ -2720,7 +2761,22 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
             detail: `worktree setup failed:\n${setup.output}`,
           });
         }
-        return worker;
+      });
+
+    /**
+     * How old the task's brief is: the days since it was filed, and the
+     * commits its trunk has taken since. `undefined` when git cannot say.
+     * Measured from filing, not from the last activity, because foreman's own
+     * log lines are activity and say nothing about whether the brief still
+     * matches the code.
+     */
+    const briefAgeOf = (task: Item, project: Project, trunk: string) =>
+      Effect.gen(function* () {
+        const commits = yield* repository.commitsSince(project.directory, trunk, task.createdAt);
+        if (commits === undefined) return undefined;
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const days = Math.floor((now - task.createdAt.getTime()) / 86_400_000);
+        return { days, commits };
       });
 
     /**
@@ -2825,21 +2881,10 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
       // The workspace opens before the claim. If it opened after, a task
       // would briefly be claimed with nothing to show for it, and that state
       // is indistinguishable from an abandoned claim.
-      const worker = yield* workspaceFor(task, project);
-      const workspace = yield* routeOf(task);
+      const { worker, workspace, prompt } = yield* authorWorkspace(task, project, block);
       // A task on the operator's branch has no branch to diff against, so its
       // author run records where the checkout stood when it started.
       const base = workspace === "none" ? yield* repository.head(project.directory) : undefined;
-
-      const prompt = yield* prompts.agent(block, {
-        task,
-        pipeline: yield* drawingOf(task),
-        worktree: worker.directory,
-        repository: project.directory,
-        workspace,
-        base: yield* authorBaseOf(task, project),
-        trunk: yield* trunkNameOf(task, project),
-      });
       yield* record(
         task,
         { _tag: "AuthorStarted", run: runFor(task, rung, block, undefined, base) },
@@ -3530,6 +3575,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
           const base =
             role === "author" ? yield* authorBaseOf(task, project) : yield* baseOf(task, project);
           if (!base) return undefined;
+          const trunk = yield* trunkNameOf(task, project);
           return yield* prompts.agent(block, {
             task,
             pipeline: runningPipeline(pipelines, task.project),
@@ -3537,8 +3583,9 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
             repository: project.directory,
             workspace,
             base,
-            trunk: yield* trunkNameOf(task, project),
+            trunk,
             verify: project.verify,
+            briefAge: yield* briefAgeOf(task, project, trunk),
           });
         }),
 
@@ -3610,16 +3657,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
             // by hand. `fleet.open` resolves to the worktree git still has, so
             // a retry re-adopts the same directory with its edits instead of
             // losing them.
-            const worker = yield* workspaceFor(task, project);
-            const prompt = yield* prompts.agent(block, {
-              task,
-              pipeline: yield* drawingOf(task),
-              worktree: worker.directory,
-              repository: project.directory,
-              workspace: yield* routeOf(task),
-              base: yield* authorBaseOf(task, project),
-              trunk: yield* trunkNameOf(task, project),
-            });
+            const { worker, prompt } = yield* authorWorkspace(task, project, block);
             const agent = yield* fleet.spawn(worker, spawnAs(rung, prompt, "author"));
             // The vanished author's run is still open; the new author starts a new lap.
             yield* record(
