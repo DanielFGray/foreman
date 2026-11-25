@@ -341,7 +341,7 @@ the agent is there.
 The pipeline says where a task works, not the policy (`docs/workspace-blocks.md`).
 A `branch` block makes `foreman/<id>` from the tip of its target; a `worktree` block puts
 it in a directory of its own. `routeWorkspace` reads the shape off the task's
-route, and `workspaceFor` opens it: a worktree, the operator's checkout on the
+route, and `openWorkspace` opens it: a worktree, the operator's checkout on the
 task's branch (branch only), or the operator's checkout on the operator's own
 branch (direct, no branch). Both blocks are walked through like gates, and git
 records whether they are passed, so tasks in flight place as before.
@@ -428,7 +428,7 @@ costs tokens every dispatch, a cheap model can skip it, and the failure it cause
 gets charged to the task rather than to the setup.
 
 `scripts/worktree-setup` is that split made concrete. A worktree does not
-share the checkout's installed dependencies, so `workspaceFor` runs the script
+share the checkout's installed dependencies, so `setUp` runs the script
 before every dispatch and refuses to hand over a worktree whose setup failed —
 that failure is the project's or the machine's, never the task's.
 
