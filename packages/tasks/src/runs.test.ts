@@ -790,7 +790,9 @@ describe("closedSince", () => {
         return yield* runs.closedSince(new Date(0));
       }),
     );
-    expect(read.map(({ task, activeMinutes, tokens }) => ({ task, activeMinutes, tokens }))).toEqual([
+    expect(
+      read.map(({ task, activeMinutes, tokens }) => ({ task, activeMinutes, tokens })),
+    ).toEqual([
       { task: "ts-1", activeMinutes: Option.some(12.5), tokens: Option.some(1340) },
       { task: "ts-2", activeMinutes: Option.none(), tokens: Option.none() },
     ]);
