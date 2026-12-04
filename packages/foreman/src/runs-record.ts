@@ -119,9 +119,10 @@ export const checkFlags = (flags: RawFlags): Effect.Effect<CheckedFlags, Refused
   });
 
 /**
- * The model a terminal's agent launched with: the value after `--model` in its
- * launch argv, else the `--model` flag. Refused when the terminal runs no
- * program (its agent has ended, so its argv is gone) or neither names a model.
+ * The model a terminal's agent launched with: the value after `--model` (or
+ * codex's and opencode's short `-m`) in its launch argv, else the `--model`
+ * flag. Refused when the terminal runs no program (its agent has ended, so its
+ * argv is gone) or neither names a model.
  */
 export const modelOf = (terminal: HandTerminal, flag: Option.Option<string>) => {
   const argv = terminal.foreground?.argv ?? [];
@@ -132,7 +133,7 @@ export const modelOf = (terminal: HandTerminal, flag: Option.Option<string>) => 
       }),
     );
   }
-  const at = argv.indexOf("--model");
+  const at = argv.findIndex((arg) => arg === "--model" || arg === "-m");
   const named = at < 0 ? Option.none<string>() : Option.fromNullishOr(argv[at + 1]);
   return Effect.fromOption(Option.orElse(named, () => flag)).pipe(
     Effect.mapError(

@@ -86,6 +86,16 @@ describe("modelOf", () => {
     expect(model).toBe("openai-codex/gpt-5.6-luna");
   });
 
+  test("reads codex's short -m form", async () => {
+    const model = await Effect.runPromise(
+      modelOf(
+        terminal({ foreground: { argv: ["codex", "-m", "gpt-6-luna", "brief"] } }),
+        Option.none(),
+      ),
+    );
+    expect(model).toBe("gpt-6-luna");
+  });
+
   test("falls back to the --model flag when the argv names none", async () => {
     const model = await Effect.runPromise(
       modelOf(
