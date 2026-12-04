@@ -64,6 +64,9 @@ with no task needs no \`tasks\` entry.
 - Pass \`-\` as any text argument to read it from standard input, so never shell-quote a
   long note: \`tasks log <id> -\`, \`tasks desc <id> -\`, \`tasks append <id> -\`,
   \`tasks add "t" -p proj -d -\`, \`tasks edit <id> --dod -\`.
+- A text value that starts with \`-\` (a bullet list) must join its flag with \`=\`, as in
+  \`tasks edit <id> --dod="- item"\`, or come from standard input. As a separate argument
+  the parser reads it as short flags.
 - \`-p <project>\` scopes a command, before or after the command name:
   \`tasks -p proj list\` and \`tasks list -p proj\` are the same.
 
