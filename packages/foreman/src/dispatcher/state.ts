@@ -5,8 +5,6 @@ import { Repository } from "../repository.ts";
 import { type DispatchFailure, nextFailure } from "./fleet-state.ts";
 import { EMPTY_FLEET, type FleetState } from "./model.ts";
 
-type RepoOf = Effect.Success<ReturnType<typeof checkoutRepo>>;
-
 /**
  * The one piece of state the dispatcher keeps in its own process.
  *
@@ -104,3 +102,5 @@ export const makeFailures = Effect.gen(function* () {
 
   return { recordFailure, clearFailure };
 });
+
+type RepoOf = Effect.Success<ReturnType<typeof checkoutRepo>>;

@@ -23,20 +23,6 @@ import { type Interpretation } from "./model.ts";
 import { makeRunActions } from "./run-actions.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 
-const runOutcomes = Metric.counter("foreman.run.outcomes", {
-  description: "Settled agent runs by their closed task phase.",
-  incremental: true,
-});
-
-/** History read above a stopped agent's screen when looking for a usage wall. */
-const WALL_READ_LINES = 40;
-
-/** The account a stopped author ran on, and the wall text its screen ended on. */
-interface UsageWall {
-  readonly provider: string;
-  readonly text: string;
-}
-
 /**
  * Resolving every worker that stopped, by re-reading its task rather than by
  * interpreting anything the agent printed.
@@ -499,3 +485,17 @@ export const makeSettle = Effect.gen(function* () {
 
   return { settle };
 });
+
+const runOutcomes = Metric.counter("foreman.run.outcomes", {
+  description: "Settled agent runs by their closed task phase.",
+  incremental: true,
+});
+
+/** History read above a stopped agent's screen when looking for a usage wall. */
+const WALL_READ_LINES = 40;
+
+/** The account a stopped author ran on, and the wall text its screen ended on. */
+interface UsageWall {
+  readonly provider: string;
+  readonly text: string;
+}
