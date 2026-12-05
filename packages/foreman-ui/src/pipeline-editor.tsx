@@ -7,11 +7,12 @@
  * expansion.
  *
  * The page holds the newest view the server sent (a Pipeline stream frame or an
- * edit's answer) and the edits it has not answered, and draws the edits
- * replayed over the view (`frameAfter`). Edits go to the server one at a time,
- * in drop order, so the replay matches what the server applies. Nothing else
- * holds a drawing, so a view that differs from what the page dropped is drawn
- * as soon as it arrives.
+ * edit's answer) and the requests it has not answered, and draws the edits
+ * replayed over the view (`frameAfter`). Edits, Save and Discard go to the
+ * server one at a time, in the order the operator asked for them, so the
+ * replay matches what the server applies and Save or Discard takes in every
+ * drop before it. Nothing else holds a drawing, so a view that differs from
+ * what the page dropped is drawn as soon as it arrives.
  */
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { type Draggable, DraggableRenderer, translate } from "dragology";
@@ -35,53 +36,117 @@ import { pipelineAtom, UiRpc } from "./rpc.ts";
 import { useFlow, useWidth } from "./screen.ts";
 import { reasonOf } from "./reason.ts";
 
+/**
+ * A request the editor sends to the server. Save and Discard sit in the same
+ * queue as the edits, so each acts on every drop before it.
+ */
+type EditorRequest =
+  | { readonly _tag: "Edit"; readonly change: PipelineChange }
+  | { readonly _tag: "Save" }
+  | { readonly _tag: "Discard" };
+
+/** A queued request with the id that tells the one in flight from its turn. */
+type QueuedRequest = { readonly id: number; readonly request: EditorRequest };
+
 /** The editor for one project's pipeline on `/p/<project>`. */
 export const PipelineEditor = ({ project }: { readonly project: string }) => {
   const flow = useFlow();
   const [canvasWidth, canvasRef] = useWidth();
   const streamed = useAtomValue(pipelineAtom(project)(flow));
   const edit = useAtomSet(UiRpc.mutation("PipelineEdit"), { mode: "promiseExit" });
+  const save = useAtomSet(UiRpc.mutation("PipelineSave"), { mode: "promiseExit" });
+  const discard = useAtomSet(UiRpc.mutation("PipelineDiscard"), { mode: "promiseExit" });
 
   const [reading, setReading] = useState<Option.Option<ShownPipeline>>(Option.none());
-  /** Edits sent or waiting to be sent, oldest first; only the first is in flight. */
-  const [unanswered, setUnanswered] = useState<ReadonlyArray<PipelineChange>>([]);
+  /** Requests sent or waiting to be sent, oldest first; only the first is in flight. */
+  const [queue, setQueue] = useState<ReadonlyArray<QueuedRequest>>([]);
   /** The frame dragology reports while a drag is under way. */
   const [dragFrame, setDragFrame] = useState<Option.Option<EditorFrame>>(Option.none());
   const [message, setMessage] = useState<Option.Option<string>>(Option.none());
   /** The block the inspector sets, by id. */
   const [selected, setSelected] = useState<Option.Option<string>>(Option.none());
   const draggable = useMemo(() => editorSvgOf(selected, setSelected), [selected]);
-  /** The edit already sent, so a re-render does not send it twice. */
-  const sending = useRef<Option.Option<PipelineChange>>(Option.none());
+  /** The id of the request already sent, so a re-render does not send it twice. */
+  const sending = useRef<Option.Option<number>>(Option.none());
+  const nextId = useRef(0);
 
   useEffect(() => {
     if (AsyncResult.isSuccess(streamed)) setReading(Option.some(streamed.value));
   }, [streamed]);
 
-  const head = unanswered[0];
-  useEffect(() => {
-    if (head === undefined || Option.contains(sending.current, head)) return;
-    sending.current = Option.some(head);
-    void edit({ payload: { project, change: head, flow } }).then(
-      Exit.match({
-        onSuccess: (answer) => {
-          setReading(Option.some(answer));
-          setUnanswered((queue) => queue.slice(1));
-        },
-        // The edits after a refused one were drawn over it, so they go too.
-        onFailure: (cause) => {
-          setUnanswered([]);
-          setMessage(Option.some(`Edit not saved: ${reasonOf(cause)}`));
-        },
-      }),
-    );
-  }, [head, edit, project, flow]);
+  const enqueue = (request: EditorRequest) => {
+    const id = nextId.current;
+    nextId.current += 1;
+    setQueue((queue) => [...queue, { id, request }]);
+    setMessage(Option.none());
+  };
 
+  const head = queue[0];
+  useEffect(() => {
+    if (head === undefined || Option.contains(sending.current, head.id)) return;
+    sending.current = Option.some(head.id);
+    // The next request goes only after this one is answered, whatever it is.
+    const advance = () => setQueue((queue) => queue.slice(1));
+    const { request } = head;
+    switch (request._tag) {
+      case "Edit":
+        void edit({ payload: { project, change: request.change, flow } }).then(
+          Exit.match({
+            onSuccess: (answer) => {
+              setReading(Option.some(answer));
+              advance();
+            },
+            // The edits after a refused one were drawn over it, so they go too.
+            onFailure: (cause) => {
+              setQueue([]);
+              setMessage(Option.some(`Edit not saved: ${reasonOf(cause)}`));
+            },
+          }),
+        );
+        return;
+      case "Save":
+        void save({ payload: { project } }).then(
+          Exit.match({
+            onSuccess: () => {
+              advance();
+              setMessage(Option.some("Saved."));
+            },
+            // The draft is still open, so an edit queued after the save still applies.
+            onFailure: (cause) => {
+              advance();
+              setMessage(Option.some(`Save not written: ${reasonOf(cause)}`));
+            },
+          }),
+        );
+        return;
+      case "Discard":
+        void discard({ payload: { project } }).then(
+          Exit.match({
+            onSuccess: () => {
+              // The discard leaves the drawn pipeline as it was, so the page can
+              // drop its draft now; an edit queued after this one replays over
+              // that pipeline, which is what the server applies it to.
+              setReading(Option.map((view) => ({ ...view, draft: null })));
+              advance();
+              setMessage(Option.some("Discarded."));
+            },
+            onFailure: (cause) => {
+              advance();
+              setMessage(Option.some(`Discard not done: ${reasonOf(cause)}`));
+            },
+          }),
+        );
+    }
+  }, [head, edit, save, discard, project, flow]);
+
+  /** The edits waiting or in flight, which the page replays over the server's view. */
+  const unanswered = queue.flatMap(({ request }) =>
+    request._tag === "Edit" ? [request.change] : [],
+  );
   const shown = Option.map(reading, (view) => frameAfter(view, unanswered, flow));
 
   const queueEdit = (change: PipelineChange) => {
-    setUnanswered((queue) => [...queue, change]);
-    setMessage(Option.none());
+    enqueue({ _tag: "Edit", change });
     if (change._tag === "Place") setSelected(Option.some(change.id));
   };
 
@@ -119,11 +184,13 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
       return (
         <div className="pipeline-editor" data-testid="pipeline-editor">
           <Toolbar
-            project={project}
-            hasDraft={view.draft !== null || unanswered.length > 0}
+            hasDraft={view.draft !== null || queue.length > 0}
             problems={base.problems}
             message={message}
-            onMessage={setMessage}
+            saving={queue.some(({ request }) => request._tag === "Save")}
+            discarding={queue.some(({ request }) => request._tag === "Discard")}
+            onSave={() => enqueue({ _tag: "Save" })}
+            onDiscard={() => enqueue({ _tag: "Discard" })}
           />
           <Palette
             composites={view.choices.composites}
@@ -306,33 +373,24 @@ const editorSvgOf =
   };
 
 const Toolbar = ({
-  project,
   hasDraft,
   problems,
   message,
-  onMessage,
+  saving,
+  discarding,
+  onSave,
+  onDiscard,
 }: {
-  readonly project: string;
   readonly hasDraft: boolean;
   readonly problems: ReadonlyArray<string>;
   readonly message: Option.Option<string>;
-  readonly onMessage: (text: Option.Option<string>) => void;
+  readonly saving: boolean;
+  readonly discarding: boolean;
+  readonly onSave: () => void;
+  readonly onDiscard: () => void;
 }) => {
-  const save = useAtomSet(UiRpc.mutation("PipelineSave"), { mode: "promiseExit" });
-  const discard = useAtomSet(UiRpc.mutation("PipelineDiscard"), { mode: "promiseExit" });
-  const [busy, setBusy] = useState<Option.Option<"save" | "discard">>(Option.none());
-
-  const run = (kind: "save" | "discard") => {
-    setBusy(Option.some(kind));
-    onMessage(Option.none());
-    const done = kind === "save" ? "Saved." : "Discarded.";
-    const call =
-      kind === "save" ? save({ payload: { project } }) : discard({ payload: { project } });
-    void call.then((exit) => {
-      setBusy(Option.none());
-      onMessage(Option.some(Exit.match(exit, { onSuccess: () => done, onFailure: reasonOf })));
-    });
-  };
+  // Neither button takes a second request while one waits in the queue.
+  const busy = saving || discarding;
 
   return (
     <div className="pipeline-toolbar" data-testid="pipeline-toolbar">
@@ -346,18 +404,13 @@ const Toolbar = ({
           <button
             type="button"
             data-testid="pipeline-save"
-            disabled={Option.isSome(busy) || problems.length > 0}
-            onClick={() => run("save")}
+            disabled={busy || problems.length > 0}
+            onClick={onSave}
           >
-            {Option.contains(busy, "save") ? "Saving…" : "Save"}
+            {saving ? "Saving…" : "Save"}
           </button>
-          <button
-            type="button"
-            data-testid="pipeline-discard"
-            disabled={Option.isSome(busy)}
-            onClick={() => run("discard")}
-          >
-            {Option.contains(busy, "discard") ? "Discarding…" : "Discard"}
+          <button type="button" data-testid="pipeline-discard" disabled={busy} onClick={onDiscard}>
+            {discarding ? "Discarding…" : "Discard"}
           </button>
         </>
       ) : (

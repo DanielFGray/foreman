@@ -175,12 +175,14 @@ the page's files. `foreman serve` provides it beside `supervise`.
   problem and amber with the count when it has some. On drop the page sends
   that change through `PipelineEdit`. The page draws the newest view the server
   sent, a `Pipeline` stream frame or an edit's answer, with the edits it has not
-  answered replayed over it. It sends those edits one at a time, in drop order,
-  so the replay matches what the server applies, and a refused edit drops the
-  edits after it. The checks use the
+  answered replayed over it. It sends those requests one at a time, in the order
+  the operator asked for them, so the replay matches what the server applies,
+  and a refused edit drops the edits after it. The toolbar's Save and Discard
+  join that same queue: each waits for every edit already dropped, so Save
+  writes a pipeline that holds all of them and a queued edit cannot recreate a
+  discarded draft. The checks use the
   composites and offers the `Pipeline` stream carries, the ones the server
-  checks with. The toolbar's Save and Discard send `PipelineSave` and
-  `PipelineDiscard`; Save is disabled while the drawing has problems. A loose
+  checks with. Save is disabled while the drawing has problems. A loose
   end is no problem (`docs/pipeline-engine.md`, "Loose ends").
 - **Building a pipeline.** A project with no drawing shows an empty canvas,
   and the operator builds its pipeline from blocks. While the drawing has no
@@ -477,6 +479,9 @@ Each rule below is changed by this record. The record wins in each case.
 - A drag in the editor that rejoins `branch.next` to `land-gate`, which skips
   review, shows an amber preview with one problem, and a drop sends exactly
   one `PipelineEdit`.
+- With the server's answers held, two drops then Discard send both edits before
+  the discard, and the drafts file stays empty; two drops then Save write a
+  pipelines file that holds both edits.
 - On a project with no drawing, the palette, drags and the inspector send the
   changes of `CHECKOUT_BUILD` in order, and Save writes the standard checkout
   pipeline, all but its exit ids.

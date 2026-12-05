@@ -3,6 +3,7 @@ import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import {
   draftPipeline,
+  resetPipelines,
   storedPolicy,
   removeDraftBlock,
   savedPipeline,
@@ -65,6 +66,7 @@ export default defineConfig({
               stopUiServer,
               savedPipeline,
               draftPipeline,
+              resetPipelines,
               storedPolicy,
               removeDraftBlock,
             },

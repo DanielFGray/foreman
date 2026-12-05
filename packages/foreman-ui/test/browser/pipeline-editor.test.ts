@@ -34,6 +34,10 @@ const EditRequest = Schema.fromJsonString(
 );
 const editRequestOf = Schema.decodeUnknownOption(EditRequest);
 
+/** The verb tag of any request frame the page sends. */
+const RequestTag = Schema.fromJsonString(Schema.Struct({ tag: Schema.String }));
+const requestTagOf = Schema.decodeUnknownOption(RequestTag);
+
 const PROJECT = "amux";
 /** A fixture project with no drawing, which runs the empty pipeline. */
 const UNDRAWN = "foreman";
@@ -99,7 +103,8 @@ afterAll(async () => {
   await commands.stopUiServer();
 });
 
-beforeEach(() => {
+beforeEach(async () => {
+  await commands.resetPipelines();
   sent = [];
   sockets = [];
   holding = false;
@@ -140,6 +145,10 @@ const mountProject = (project = PROJECT) => {
 
 /** The PipelineEdit frames the page has sent since the test began. */
 const editRequests = () => sent.flatMap((frame) => Option.toArray(editRequestOf(frame)));
+
+/** The verb tag of every frame the page has sent since the test began. */
+const requestTags = () =>
+  sent.flatMap((frame) => Option.toArray(requestTagOf(frame)).map((request) => request.tag));
 
 /** Where `id`'s next exit leads in a drawing. */
 const nextOf = (drawing: Drawing | null, id: string): Option.Option<string> =>
@@ -471,6 +480,69 @@ describe("pipeline editor wire drag", () => {
       .toEqual(Option.some("climb"));
     await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
     expect(editRequests()).toHaveLength(1);
+  });
+});
+
+describe("pipeline editor queue", () => {
+  it("discards after the edits already dropped, so no waiting edit recreates the draft", async () => {
+    mountProject();
+    // The first drop is in flight, with the server's answer held.
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect.poll(() => editRequests().length).toBe(1);
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+
+    // The second drop waits behind the first answer, so the page sends nothing.
+    await dragNextExitOver("branch", "start");
+    releaseOver("start");
+    expect(editRequests()).toHaveLength(1);
+
+    // Discard takes its place behind both edits instead of jumping the queue.
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    expect(requestTags()).not.toContain("PipelineDiscard");
+
+    release();
+
+    await expect.poll(() => editRequests().length).toBe(2);
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar-message"))
+      .toHaveTextContent("Discarded.");
+    // The page draws the pipeline the project runs: no draft came back after the discard.
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+  });
+
+  it("saves after the edits already dropped, so the saved pipeline holds both", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect.poll(() => editRequests().length).toBe(1);
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+
+    await dragNextExitOver("branch", "start");
+    releaseOver("start");
+    expect(editRequests()).toHaveLength(1);
+
+    await userEvent.click(page.getByTestId("pipeline-save"));
+    expect(requestTags()).not.toContain("PipelineSave");
+
+    release();
+
+    await expect.poll(() => editRequests().length).toBe(2);
+    await expect.element(page.getByTestId("pipeline-toolbar-message")).toHaveTextContent("Saved.");
+    await expect
+      .poll(async () => nextOf(await commands.savedPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+    expect(nextOf(await commands.savedPipeline(PROJECT), "branch")).toEqual(Option.some("start"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
   });
 });
 
