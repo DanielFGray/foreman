@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { STANDARD_PIPELINES, standardOf, standardPipeline, WORKSPACE_CHOICES } from "./pipeline.ts";
-import { Dispatcher } from "./dispatcher.ts";
+import { Dispatcher } from "./dispatcher/index.ts";
 import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { readPipelines } from "./pipeline-file.ts";
 import { Registry } from "./registry.ts";

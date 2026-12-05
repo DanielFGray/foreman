@@ -9,7 +9,7 @@ import {
   type Dispatching,
   type Filing,
 } from "./commands.ts";
-import { type Authored, EMPTY_FLEET, type FleetState } from "./dispatcher.ts";
+import { type Authored, EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import type { Worker } from "./fleet.ts";
 import type { Item } from "./records.ts";
 import type { Tracker } from "./tracker.ts";

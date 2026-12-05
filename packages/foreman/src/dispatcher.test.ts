@@ -18,7 +18,7 @@ import {
   strandedOf,
   waiting,
   type Owned,
-} from "./dispatcher.ts";
+} from "./dispatcher/index.ts";
 import { diagnosticIntent, type Item, type TaskStatus } from "./records.ts";
 import { authoredBy, reviewedBy } from "./lap.ts";
 import { authorRun, authoredOn, charged, reviewRun, stoppedRun, withRuns } from "./task-fixture.ts";

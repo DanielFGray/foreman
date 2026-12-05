@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DateTime, Option, Schema as S } from "effect";
 import type { BoardColumn } from "./board-columns.ts";
-import { EMPTY_FLEET, placementIn, type FleetState } from "./dispatcher.ts";
+import { EMPTY_FLEET, placementIn, type FleetState } from "./dispatcher/index.ts";
 import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { Policy } from "./policy.ts";
 import { publishedOf } from "./published.ts";

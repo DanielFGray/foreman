@@ -19,7 +19,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Settings } from "./config.ts";
-import { EMPTY_FLEET, Dispatcher } from "./dispatcher.ts";
+import { EMPTY_FLEET, Dispatcher } from "./dispatcher/index.ts";
 import { Fleet, type Worker } from "./fleet.ts";
 import { FleetError } from "./errors.ts";
 import { publishedOf } from "./published.ts";

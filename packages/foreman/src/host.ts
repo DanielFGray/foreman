@@ -10,7 +10,7 @@ import { ModelCatalog } from "./model-candidates.ts";
 import { BunServices } from "@effect/platform-bun";
 import { Context, Effect, Layer, Option } from "effect";
 import { settings, Settings } from "./config.ts";
-import { Dispatcher, EMPTY_FLEET, type FleetState } from "./dispatcher.ts";
+import { Dispatcher, EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import { Fleet } from "./fleet.ts";
 import { HcFleet } from "./hc.ts";
 import { logging } from "./log.ts";

@@ -72,7 +72,7 @@ import {
   taskUnassign,
 } from "./commands.ts";
 import type { RowAction } from "./ui-contract.ts";
-import { Dispatcher } from "./dispatcher.ts";
+import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { draftsPath, pipelinesPath, resolve } from "./paths.ts";
 import { type Published } from "./published-schema.ts";
