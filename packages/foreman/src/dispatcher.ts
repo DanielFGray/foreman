@@ -52,7 +52,6 @@ import {
   requiredChecksOf,
   reviewPullRequest,
 } from "./github.ts";
-import { checkoutRepo } from "./github-tracker.ts";
 import {
   closingLine,
   MERGEABLE,
@@ -176,6 +175,12 @@ import {
   workspaceOf,
 } from "./dispatcher/placement.ts";
 import {
+  DispatcherState,
+  makeDispatcherState,
+  makeFailures,
+} from "./dispatcher/state.ts";
+import { makePolicyModule } from "./dispatcher/policy.ts";
+import {
   type Climbing,
   decisionsOf,
   type DispatchFailure,
@@ -265,21 +270,28 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
     const repository = yield* Repository;
     const quota = yield* Quota;
     const machine = yield* Machine;
-    // The GitHub repo of each project, read from its checkout and never stored.
-    const repoOf = yield* checkoutRepo(fleet, repository);
     // The pull-request calls run on the `Github` the trackers share.
     const github = yield* Github;
-    // Why `gh` is not signed in, asked once when `run` starts: a sign-in
-    // changes only by the operator's hand, and asking each tick costs a process
-    // per GitHub project. While it is set, every GitHub project reads
-    // unreachable with this reason, and a restart asks again. A one-shot
-    // command never runs the loop, so it does not ask; its GitHub reads fail
-    // with gh's own error instead.
-    const signedOut = yield* Ref.make(Option.none<string>());
     // The registry the ladder and reviewers are read from every tick.
     const registry = yield* Registry;
-    // The blind-seat warning last logged, so a steady set is logged once.
-    const lastBlind = yield* Ref.make<string | undefined>(undefined);
+    // The process state the world cannot record: the published reading, the
+    // failure tally, the wake queue and the policy file's file system.
+    const dispatcherState = yield* makeDispatcherState;
+    const {
+      fleet: state,
+      platform,
+      signedOut,
+      lastBlind,
+      dispatchFailures,
+      everProbed,
+      wake,
+      repoOf,
+    } = dispatcherState;
+    const provideState = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.provideService(effect, DispatcherState, dispatcherState);
+    const { nudge, commanded, writePolicy, publishPolicy, watchPolicy, admitted } =
+      yield* provideState(makePolicyModule);
+    const { recordFailure, clearFailure } = yield* provideState(makeFailures);
 
     const runAttributes = (
       task: Pick<Item, "id" | "project" | "labels" | "runs" | "charges">,
@@ -308,146 +320,6 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
       const attributes = runAttributes(task, rung, role, ladder);
       return effect.pipe(Effect.tap(() => Effect.annotateCurrentSpan(attributes)));
     };
-
-    const state = yield* SubscriptionRef.make<FleetState>(EMPTY_FLEET);
-
-    // The policy file is read and written from inside the loop, so its file
-    // system is taken once here rather than required of every method.
-    const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
-
-    // The one piece of in-process state: the world does not record foreman's own attempts. A dispatch
-    // failure is only observed by trying, and the trying is what must stop —
-    // the worktree that made `open` fail will still exist next tick, so a
-    // second attempt learns nothing. Two identical failures move the task to a
-    // decision instead of a third attempt. A restart forgets the tally, which
-    // costs the dispatcher two attempts to relearn it; the tasks themselves stay
-    // safe in the queue either way.
-    const dispatchFailures = yield* Ref.make(new Map<string, DispatchFailure>());
-
-    // Whether the accounts have been read at all yet. A fleet that has just
-    // started has nothing to say about them, and "no reading" and "nothing
-    // left" are not distinguishable on a dashboard — so the first tick asks
-    // whatever the fleet is doing, and one that is not running then stops. One probe per
-    // process, which is also what makes a restart show the accounts without
-    // the operator having to start the fleet to see them.
-    const everProbed = yield* Ref.make(false);
-
-    // The poll interval is how long foreman waits to notice something nobody
-    // told it about. An operator pressing a key told it, so that case has no
-    // reason to wait at all — the loop takes whichever arrives first. Sliding
-    // and one deep: a burst of keystrokes means one tick, not a backlog of
-    // them, because each tick already reads the whole world.
-    const wake = yield* Queue.sliding<void>(1);
-    const nudge = Queue.offer(wake, undefined).pipe(Effect.asVoid);
-
-    /** Runs an operator's command, then lets the loop see what it changed. */
-    const commanded = <A, E, R>(command: Effect.Effect<A, E, R>) =>
-      command.pipe(Effect.tap(() => nudge));
-
-    /**
-     * Rewrites the policy file. A write that fails is logged and dropped: the
-     * file is the operator's, and the worst a lost write costs is one grant
-     * admitting a task it already admitted, or expiring a pass late.
-     */
-    const writePolicy = (change: (policy: Policy) => Policy) =>
-      updatePolicy(policyPath(), change).pipe(
-        Effect.provideContext(platform),
-        Effect.asVoid,
-        Effect.catchCause(Effect.logWarning),
-      );
-
-    /**
-     * Puts the policy file's current contents into the published reading, and
-     * says whether that changed it. A tick spends seconds reading the world,
-     * and the operator's click should not wait for it: the policy is one local
-     * file, so it is published on its own. The tick still reads the file itself
-     * for the decisions it makes.
-     */
-    const publishPolicy = Effect.gen(function* () {
-      const { policy, error } = yield* readPolicy(policyPath()).pipe(
-        Effect.provideContext(platform),
-      );
-      const text = (p: Policy, e: string | undefined) => JSON.stringify([p, e]);
-      const before = yield* SubscriptionRef.get(state);
-      if (text(before.policy, before.policyError) === text(policy, error)) return false;
-      yield* SubscriptionRef.update(state, (current) => ({
-        ...current,
-        policy,
-        policyError: error,
-      }));
-      return true;
-    });
-
-    /**
-     * Publishes each change to the policy file as it happens, then wakes the
-     * loop so the next tick acts on it. A change to the pipelines file only
-     * wakes the loop, because every tick reads that file. The directory is
-     * watched, not the files, because writes use atomic rename. A pipelines
-     * file outside the policy's directory, and a watcher that cannot start,
-     * cost only the delay: the poll still reads both files.
-     */
-    const watchPolicy = Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const paths = yield* Path.Path;
-      const file = policyPath();
-      const drawn = paths.basename(pipelinesPath());
-      yield* fs.makeDirectory(paths.dirname(file), { recursive: true });
-      yield* fs.watch(paths.dirname(file)).pipe(
-        Stream.runForEach((event) => {
-          const name = paths.basename(event.path);
-          if (name === paths.basename(file)) {
-            return publishPolicy.pipe(Effect.flatMap((changed) => (changed ? nudge : Effect.void)));
-          }
-          return name === drawn ? nudge : Effect.void;
-        }),
-      );
-    }).pipe(
-      Effect.provideContext(platform),
-      Effect.catchCause((cause) => Effect.logWarning("policy watcher stopped", cause)),
-    );
-
-    /** Records that each grant among `permits` took on a task, once the step they allowed has run. */
-    const admitted = (permits: ReadonlyArray<Permit>, task: string) => {
-      const grants = permits.flatMap((given) =>
-        given._tag === "Granted" && given.admits ? [given.scope] : [],
-      );
-      return grants.length === 0
-        ? Effect.void
-        : writePolicy((policy) => grants.reduce((next, scope) => admit(next, scope, task), policy));
-    };
-
-    /**
-     * Records a dispatch failure against its task, and says so in the log once
-     * per failure rather than once per tick.
-     *
-     * The first failure is news and is logged. The second identical failure is
-     * a decision: logged once with the count, and from there the task is held
-     * out of the queue and surfaced in decisions. A different failure resets
-     * the tally, because it is a new fact rather than a repeat.
-     */
-    const recordFailure = (task: string, error: unknown) =>
-      Ref.modify(dispatchFailures, (current) => {
-        const detail = String(error);
-        const { failures: next, count, report } = nextFailure(current, task, detail);
-        const log =
-          report === "first"
-            ? Effect.logWarning(`dispatching ${task} failed: ${detail}`)
-            : report === "repeat"
-              ? Effect.logWarning(
-                  `dispatching ${task} failed ${count} times: ${detail} — stopped retrying; retry once the cause is cleared`,
-                )
-              : Effect.void;
-        return [log, next] as const;
-      }).pipe(Effect.flatten);
-
-    /** Forgets a task's dispatch failures, so a retry starts the tally over. */
-    const clearFailure = (task: string) =>
-      Ref.update(dispatchFailures, (current) => {
-        if (!current.has(task)) return current;
-        const next = new Map(current);
-        next.delete(task);
-        return next;
-      });
 
     /**
      * Reads the world once and publishes it, acting on nothing.
