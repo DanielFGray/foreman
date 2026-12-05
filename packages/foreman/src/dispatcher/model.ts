@@ -296,6 +296,78 @@ export interface Owned {
   readonly kind: string | undefined;
 }
 
+/**
+ * Everything derived from one observation, for every consumer of it.
+ *
+ * An observation is what the sources said; this is what foreman makes of it.
+ * Nothing here is read back from anywhere — a field that would need another
+ * question asked belongs in the reading, not in what the reading implies.
+ */
+export interface Interpretation extends FleetState {
+  readonly owned: ReadonlyArray<Owned>;
+
+  /**
+   * Tasks whose next agent would run on an account with nothing left.
+   *
+   * Not part of `FleetState`: the dashboard shows the accounts themselves,
+   * which is what an operator can act on, while this is the same reading
+   * folded onto the tasks fill would otherwise have started.
+   */
+  readonly outOfQuota: ReadonlySet<string>;
+
+  /**
+   * Tasks handed back for review whose branch holds no commits.
+   *
+   * Not part of `FleetState`: settle returns each of these to the queue on the
+   * same tick that finds it, so it is a step's input rather than anything the
+   * dashboard could draw.
+   */
+  readonly unbacked: ReadonlyArray<Active>;
+
+  /** The approved branches the plan lands; settle runs them. */
+  readonly lands: ReadonlyArray<PlannedLanding>;
+
+  /** The checks the plan runs on branch tips; settle runs them. */
+  readonly checks: ReadonlyArray<PlannedCheck>;
+
+  /** The merged branches no live task still points at, for the sweep. */
+  readonly prunable: ReadonlyArray<{
+    readonly project: string;
+    readonly directory: string;
+    readonly branch: string;
+    readonly task: string;
+  }>;
+}
+
+
+/**
+ * Selects work for the free slots without performing any dispatch side effects.
+ *
+ * Each task is placed in its project's pipeline. A task waiting at a work block
+ * is a candidate when every gate on its route permits it, and candidates are
+ * taken nearest the end of the pipeline first (fewest work blocks left), then
+ * in the order given: the review column, then the queue. In the standard
+ * pipeline that is landings, then reviews, then new work.
+ *
+ * Each dispatch carries the permits its gates gave it, so the caller can
+ * record which grants admitted the task once the dispatch has happened. A task
+ * the policy does not allow is passed over and keeps no slot.
+ *
+ * A task whose gate is set to `ask` is listed in `asks` and takes no slot: a
+ * slot is spent when a step runs, not when the operator is asked about it. So
+ * review and climb asks are listed whatever the free count, and an ask ahead
+ * in the queue never holds back a granted task behind it. Author asks are
+ * capped at the policy's `slots`, so an `ask` author step does not list the
+ * whole queue. Approving an ask grants the step, and the granted dispatch then
+ * waits for a free slot like any other. A landing and a check run no agent, so
+ * neither takes a slot.
+ *
+ * An agent block with `slots` runs at most that many of its tasks at once,
+ * inside the fleet's own limit. The tasks running there are counted from
+ * where `placed` stands them, and each dispatch this pass plans there counts
+ * too.
+ */
+
 /** The state before the first reading: nothing read, under the default policy. */
 export const EMPTY_FLEET: FleetState = {
   projects: [],
