@@ -11,7 +11,7 @@ import type {
   StaleRow,
   Stranded,
   Unreviewed,
-} from "./dispatcher.ts";
+} from "./dispatcher/index.ts";
 import { reviewedBy } from "./lap.ts";
 import { blockOf } from "./pipeline.ts";
 import { exhausted, type Allowance } from "./quota.ts";

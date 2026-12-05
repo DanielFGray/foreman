@@ -9,7 +9,7 @@ import { Published } from "./published-schema.ts";
 import { Command } from "effect/cli";
 import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
-import { Dispatcher, type DecisionCause } from "./dispatcher.ts";
+import { Dispatcher, type DecisionCause } from "./dispatcher/index.ts";
 import { performCancel, performIntervene, performRequeueFresh, rowFor } from "./actions.ts";
 import type { ColumnRow } from "./view.ts";
 import type { Action } from "./view-names.ts";

@@ -1,5 +1,5 @@
 import { Console, Effect } from "effect";
-import { newWorkspace } from "./dispatcher.ts";
+import { newWorkspace } from "./dispatcher/index.ts";
 import { routeTarget, routeWorkspace, type Pipeline } from "./pipeline.ts";
 import { PipelineError } from "./errors.ts";
 import { factsOf } from "./pipeline-facts.ts";

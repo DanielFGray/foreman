@@ -1,6 +1,6 @@
 import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, FileSystem, Layer, Option, Schema as S, SubscriptionRef } from "effect";
-import { Dispatcher } from "./dispatcher.ts";
+import { Dispatcher } from "./dispatcher/index.ts";
 import { expand } from "./composite.ts";
 import {
   type Composites,

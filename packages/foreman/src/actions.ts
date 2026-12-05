@@ -1,5 +1,5 @@
 import { Option } from "effect";
-import type { Dispatcher, FleetState } from "./dispatcher.ts";
+import type { Dispatcher, FleetState } from "./dispatcher/index.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
 import { VIEWS, type Action, type Intervention } from "./view-names.ts";
 

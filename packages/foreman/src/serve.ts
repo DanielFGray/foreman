@@ -32,7 +32,7 @@ import {
   SubscriptionRef,
 } from "effect";
 import { Command } from "effect/cli";
-import { EMPTY_FLEET, type FleetState } from "./dispatcher.ts";
+import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import { buildHost, publishedFailure, uiServices } from "./host.ts";
 import { publishedOf, statusOf, writePublished } from "./published.ts";
 import { type Published } from "./published-schema.ts";

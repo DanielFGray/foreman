@@ -16,7 +16,7 @@ import {
   type Plan,
   planFrom,
   workspaceOf,
-} from "./dispatcher.ts";
+} from "./dispatcher/index.ts";
 import { labelFor, type Worker } from "./fleet.ts";
 import { isEnabled, mayAuthor } from "./ladder.ts";
 import {

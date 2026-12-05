@@ -137,7 +137,7 @@ as a decision with the error on the row. The tally is in-process, not durable â€
 a restart forgets it and costs two attempts to relearn â€” because the count is a
 property of foreman's attempts, not of the task, and the task store has no
 place for it. The tasks themselves stay safe in the queue either way.
-`nextFailure` in `src/dispatcher.ts` is the pure counting; `recordFailure`
+`nextFailure` in `src/dispatcher/fleet-state.ts` is the pure counting; `recordFailure`
 writes the one log line per failure instead of one per tick.
 
 The wake queue beside it holds no state: it only ends the poll wait early, after
@@ -185,7 +185,7 @@ reads git's record of the branch too, so a worktree whose agents already ended i
 removed rather than orphaned.
 
 The roster is every foreman terminal on the hc server, plus every live terminal
-with a task label and no fleet label. `ours` in `src/dispatcher.ts` keeps the workers whose `fm.repo` checkout is a managed
+with a task label and no fleet label. `ours` in `src/dispatcher/fleet-state.ts` keeps the workers whose `fm.repo` checkout is a managed
 project, so ownership is settled before the store is asked anything.
 
 A terminal with `fm.task` and no `fm.fleet` is a hand worker: foreman reads it as the task's worker and never acts on it.

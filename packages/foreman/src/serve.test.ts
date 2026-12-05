@@ -21,7 +21,7 @@ import {
 } from "effect";
 import { TestClock } from "effect/testing";
 import { Settings } from "./config.ts";
-import { EMPTY_FLEET, type FleetState } from "./dispatcher.ts";
+import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import { Fleet, type Worker } from "./fleet.ts";
 import { FleetError, PageBuildError } from "./errors.ts";
 import { publishedOf } from "./published.ts";
