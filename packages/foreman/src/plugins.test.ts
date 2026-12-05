@@ -110,6 +110,25 @@ describe("the plugins file", () => {
     expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
+  test("an update writes the file as stored, adding no built-in check", async () => {
+    const path = join(folder, "stored.json");
+    writeFileSync(path, JSON.stringify({ plugins: { n: notify } }));
+    await run(
+      updatePlugins(path, (file) => ({
+        ...file,
+        plugins: { ...file.plugins, n: { ...file.plugins["n"]!, timeoutMinutes: 4 } },
+      })),
+    );
+    const written = JSON.parse(readFileSync(path, "utf8"));
+    expect(Object.keys(written.plugins)).toEqual(["n"]);
+    expect(written.plugins.check).toBeUndefined();
+    expect(written.plugins.n.timeoutMinutes).toBe(4);
+
+    const read = await run(readPlugins(path));
+    expect(read.value.plugins.check).toEqual(CHECK_PLUGIN);
+    expect(read.value.plugins["n"]?.timeoutMinutes).toBe(4);
+  });
+
   test("a file that does not decode says why, and an update refuses it", async () => {
     const path = join(folder, "broken.json");
     writeFileSync(path, JSON.stringify({ plugins: { bad: { boundary: "sideways" } } }));

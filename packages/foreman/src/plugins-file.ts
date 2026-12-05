@@ -23,16 +23,24 @@ export { pluginsPath, pluginsOf };
  * only the built-in, with the reason: what reads it decides what an unreadable
  * plugins file stops.
  */
-export const readPlugins = (path: string) => readFile(path);
+export const readPlugins = (path: string) =>
+  readFile(path).pipe(
+    Effect.map((read): Read<PluginsFile> => ({ ...read, value: effective(read.value) })),
+  );
 
-/** Rewrites the plugins file through `change`, the one way anything writes it. */
+/**
+ * Rewrites the plugins file through `change`, the one way anything writes it.
+ *
+ * The file is read and written as stored: the built-in `check` is a reading
+ * default, never written into a file that does not name it.
+ */
 export const updatePlugins = (path: string, change: (file: PluginsFile) => PluginsFile) =>
   rewrite(path, PluginsFile, readFile, change);
 
 /** The stored file, made effective: the built-in `check` fills the gap. */
 const effective = (file: PluginsFile): PluginsFile => ({ plugins: pluginsOf(file) });
 
-const NONE: PluginsFile = effective({ plugins: {} });
+const NONE: PluginsFile = { plugins: {} };
 
 const readFile = (path: string) =>
   Effect.gen(function* () {
@@ -40,11 +48,7 @@ const readFile = (path: string) =>
     const text = yield* fs.readFileString(path).pipe(Effect.option);
     if (Option.isNone(text)) return { value: NONE, error: undefined, text: undefined };
     return yield* S.decodeEffect(S.fromJsonString(PluginsFile))(text.value).pipe(
-      Effect.map((value): Read<PluginsFile> => ({
-        value: effective(value),
-        error: undefined,
-        text: text.value,
-      })),
+      Effect.map((value): Read<PluginsFile> => ({ value, error: undefined, text: text.value })),
       Effect.catch((error) =>
         Effect.succeed<Read<PluginsFile>>({
           value: NONE,
