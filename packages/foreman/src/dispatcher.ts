@@ -152,6 +152,64 @@ import { roleOf, type Charge, type Run } from "tasks";
 import { openCheckouts, type Project, projectSet } from "./projects.ts";
 import { schedulesOf, type Schedule } from "./policy.ts";
 
+import {
+  candidatesFrom,
+  planFrom,
+} from "./dispatcher/plan.ts";
+import {
+  awaitingLanding,
+  claimsAlreadyDone,
+  dirtyHoldsOf,
+  endedAt,
+  handoffExpired,
+  isBusy,
+  newWorkspace,
+  occupancyOf,
+  occupies,
+  placementIn,
+  readyToLand,
+  returnedFrom,
+  returnedWhy,
+  runningPipeline,
+  strandedOf,
+  targetOf,
+  workspaceOf,
+} from "./dispatcher/placement.ts";
+import {
+  type Climbing,
+  decisionsOf,
+  type DispatchFailure,
+  failedTasks,
+  isUnread,
+  landedColumn,
+  nextFailure,
+  ours,
+  recoverable,
+  reviewable,
+  scopeRoster,
+  waiting,
+} from "./dispatcher/fleet-state.ts";
+import {
+  type Active,
+  type Ask,
+  type Park,
+  type PlannedLanding,
+  type PlannedCheck,
+  type PullRequestLanding,
+  type Authored,
+  type DecisionCause,
+  EMPTY_FLEET,
+  type FleetState,
+  type Held,
+  type InterventionTarget,
+  noSeat,
+  notAuthored,
+  type Owned,
+  type Provider,
+  type StaleRow,
+  type Stranded,
+  type Unreviewed,
+} from "./dispatcher/model.ts";
 const runOutcomes = Metric.counter("foreman.run.outcomes", {
   description: "Settled agent runs by their closed task phase.",
   incremental: true,
@@ -169,6 +227,24 @@ const killLogLine = (reason: Option.Option<string>): string => {
   const suffix = note === "" ? "" : `: ${note}`;
   return `foreman: operator killed this attempt${suffix}`;
 };
+
+/** History read above a stopped agent's screen when looking for a usage wall. */
+const WALL_READ_LINES = 40;
+
+/** The account a stopped author ran on, and the wall text its screen ended on. */
+interface UsageWall {
+  readonly provider: string;
+  readonly text: string;
+}
+
+/** A rung, as the multiplexer needs it: which program, and which model inside it. */
+const spawnAs = (rung: Seat, prompt: string, role: AgentRole): SpawnOptions => ({
+  kind: rung.harness,
+  model: rung.model,
+  thinking: rung.thinking,
+  prompt,
+  role,
+});
 
 /**
  * The loop that replaces the human, and the commands a dashboard can give it.
@@ -233,7 +309,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
       return effect.pipe(Effect.tap(() => Effect.annotateCurrentSpan(attributes)));
     };
 
-    const state = yield* SubscriptionRef.make(EMPTY_FLEET);
+    const state = yield* SubscriptionRef.make<FleetState>(EMPTY_FLEET);
 
     // The policy file is read and written from inside the loop, so its file
     // system is taken once here rather than required of every method.
@@ -3863,1292 +3939,6 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
 }
 
 /**
- * Selects work for the free slots without performing any dispatch side effects.
- *
- * Each task is placed in its project's pipeline. A task waiting at a work block
- * is a candidate when every gate on its route permits it, and candidates are
- * taken nearest the end of the pipeline first (fewest work blocks left), then
- * in the order given: the review column, then the queue. In the standard
- * pipeline that is landings, then reviews, then new work.
- *
- * Each dispatch carries the permits its gates gave it, so the caller can
- * record which grants admitted the task once the dispatch has happened. A task
- * the policy does not allow is passed over and keeps no slot.
- *
- * A task whose gate is set to `ask` is listed in `asks` and takes no slot: a
- * slot is spent when a step runs, not when the operator is asked about it. So
- * review and climb asks are listed whatever the free count, and an ask ahead
- * in the queue never holds back a granted task behind it. Author asks are
- * capped at the policy's `slots`, so an `ask` author step does not list the
- * whole queue. Approving an ask grants the step, and the granted dispatch then
- * waits for a free slot like any other. A landing and a check run no agent, so
- * neither takes a slot.
- *
- * An agent block with `slots` runs at most that many of its tasks at once,
- * inside the fleet's own limit. The tasks running there are counted from
- * where `placed` stands them, and each dispatch this pass plans there counts
- * too.
- */
-export const planFrom = (
-  current: DispatchState,
-  failed: ReadonlySet<string> = new Set(),
-  stale: ReadonlySet<string> = new Set(),
-): Plan => {
-  let free = freeSlots(current);
-  let authorAsks = 0;
-  const running = runningAt(current.placed);
-
-  const dispatches: Array<PlannedDispatch> = [];
-  const lands: Array<PlannedLanding> = [];
-  const checks: Array<PlannedCheck> = [];
-  const asks: Array<Ask> = [];
-  // Admissions planned in this pass count against a grant's `remaining` at
-  // once, so one pass cannot admit more tasks than the grant allows. Only a
-  // step that is taken admits: a task passed over for want of a slot leaves
-  // the grant whole for the next tick.
-  let policy = current.policy;
-  // A busy hold is one task's own workspace, so it holds every task but that one.
-  // A dispatch planned into a free checkout takes it at once, so one pass
-  // cannot send two tasks there (rule 2 of docs/workspace-blocks.md).
-  const taken = new Map<string, string>();
-  const holder = (task: Item) => (entry: Held) =>
-    entry.project === task.project && entry.branch === labelFor(task.id);
-  // The `dirty` hold is the view of the changes that gate the start, so the
-  // gate reads `changes` and not that row. Holds with reason `dirty` are not
-  // read here: landings answer a dirty tree per path in `merge`, and a worktree
-  // task never touches the checkout.
-  const held = (task: Item) =>
-    current.held.some(
-      (entry) => entry.project === task.project && entry.reason !== "dirty" && !holder(task)(entry),
-    ) || (taken.get(task.project) ?? task.id) !== task.id;
-  // A task that works in the checkout starts there from a clean tree, unless
-  // it already holds the checkout and the changes are its own.
-  const enters = (task: Item) =>
-    !intoCheckout(current.pipelines, task) ||
-    current.held.some(holder(task)) ||
-    !current.changes.has(task.project);
-  const admitting = (given: Permit, task: string) => {
-    if (given._tag === "Granted" && given.admits) policy = admit(policy, given.scope, task);
-  };
-
-  const candidates = [
-    ...current.review,
-    ...current.queue.map((task) => ({ task, worker: undefined })),
-  ].flatMap(({ task, worker }) => {
-    const pipeline = runningPipeline(current.pipelines, task.project);
-    if (pipeline === undefined) return [];
-    const placement = place(pipeline, factsOf(task, pipeline));
-    return placement._tag === "At" && placement.state === "waiting"
-      ? [{ task, worker, pipeline, placement }]
-      : [];
-  });
-  // A stable sort, so tasks the same distance from the end keep their order.
-  candidates.sort((first, second) => first.placement.ahead - second.placement.ahead);
-
-  for (const { task, worker, pipeline, placement } of candidates) {
-    const { node } = placement;
-    if ((node.kind === "land" || node.kind === "done") && !readyToLand(pipeline, task, worker)) {
-      continue;
-    }
-    // A landing moves the operator's branch, which a task working there holds.
-    if ((node.kind === "land" || node.kind === "done") && held(task)) continue;
-    if (node.kind === "agent") {
-      if (held(task) || !enters(task)) continue;
-      if (failed.has(task.id) || stale.has(task.id) || current.outOfQuota.has(task.id)) continue;
-      if (worker && isBusy(worker)) continue;
-    }
-    // A check runs on the branch tip, so a live pane that can still commit
-    // waits for its turn to end, as it does at a landing.
-    if (node.kind === "check" && (held(task) || (worker && isBusy(worker)))) continue;
-
-    // A pull-request landing takes the step its PR calls for. Publish answers
-    // to the publish gates and the merge to the others, because either can be
-    // on while the other is not. The steps with one right answer take no gate,
-    // so a task the operator merged on GitHub completes with land `off`.
-    if (node.kind === "land" && node.how === "pull-request") {
-      const reading = current.pullRequests.get(task.id);
-      if (reading === undefined || reading._tag === "Unreadable") continue;
-      if (policy.paused || policy.projects[task.project]?.paused) continue;
-      const step = pullRequestStep(reading);
-      if (step === undefined) {
-        lands.push({
-          task,
-          worker,
-          permits: [],
-          block: node,
-          pullRequest: { reading, merge: false },
-        });
-        continue;
-      }
-      const gates = placement.gates
-        .filter((gate) => (gate.step === "publish") === (step === "publish"))
-        .map((gate) => ({
-          step: gate.step,
-          given: permit(policy, current.scopes, task, gate.step),
-        }));
-      const denied = gates.some(({ given }) => given._tag === "Denied");
-      const asking = denied ? undefined : gates.find(({ given }) => given._tag === "Ask");
-      if (asking !== undefined) asks.push({ task, step: asking.step, rung: routedRung(task) });
-      const merge = !denied && asking === undefined;
-      // An open PR still takes its review post, and its conflicts and failed
-      // checks still return the task, while the merge waits for the operator.
-      if (step === "publish" && !merge) continue;
-      const permits = merge ? gates.map(({ given }) => given) : [];
-      for (const given of permits) admitting(given, task.id);
-      lands.push({ task, worker, permits, block: node, pullRequest: { reading, merge } });
-      continue;
-    }
-
-    // Every gate on the route must permit the step. A gate on `ask` holds the
-    // task for one approval of its own step; once approved, a later reading
-    // asks about the next gate.
-    const gates = placement.gates.map((gate) => ({
-      step: gate.step,
-      given: permit(policy, current.scopes, task, gate.step),
-    }));
-    if (gates.some(({ given }) => given._tag === "Denied")) continue;
-    const asking = gates.find(({ given }) => given._tag === "Ask");
-    if (asking !== undefined) {
-      if (asking.step === "author") {
-        if (authorAsks >= current.policy.slots) continue;
-        authorAsks += 1;
-      }
-      asks.push({
-        task,
-        step: asking.step,
-        rung:
-          node.kind === "land" || node.kind === "done"
-            ? routedRung(task)
-            : node.kind === "agent" && node.role === "review"
-              ? authoredBy(task)
-              : undefined,
-      });
-      continue;
-    }
-
-    const permits = gates.map(({ given }) => given);
-    if (node.kind === "land" || node.kind === "done") {
-      for (const given of permits) admitting(given, task.id);
-      lands.push({ task, worker, permits, block: node, pullRequest: undefined });
-    } else if (node.kind === "check") {
-      for (const given of permits) admitting(given, task.id);
-      checks.push({ task, permits, block: node });
-    } else if (free > 0 && running.roomAt(task.project, node)) {
-      for (const given of permits) admitting(given, task.id);
-      free -= 1;
-      running.add(task.project, node);
-      if (intoCheckout(current.pipelines, task)) taken.set(task.project, task.id);
-      dispatches.push({ role: node.role, task, permits, block: node });
-    }
-  }
-
-  return { dispatches, lands, checks, asks };
-};
-
-/**
- * What a reading offers the plan: the reviews and the claimed tasks waiting
- * at an agent block, the queue, and what holds a task back from a dispatch.
- *
- * A task waiting at an agent block runs on the seat that block takes: a rung
- * for an author, a reviewer for a review. The dispatch resolves the seat the same way from the same reading, so the plan
- * cannot pass over a task the dispatch would have found an agent for, nor the
- * reverse. A rung on a spent account (`walled`) holds the task back
- * (`outOfQuota`); a block with no rung left for it parks it, as a park block
- * does. A parked task is in neither `queue` nor `review`.
- */
-export const candidatesFrom = (reading: {
-  readonly claimed: ReadonlyArray<Active>;
-  readonly reviewing: ReadonlyArray<Active>;
-  /** The ranked queue. */
-  readonly queue: ReadonlyArray<Item>;
-  /** The tasks whose author wrote something. */
-  readonly committed: ReadonlySet<string>;
-  readonly pipelines: ReadonlyMap<string, ProjectPipeline>;
-  readonly seats: Seats;
-  readonly walled: PerRole<ReadonlySet<string>>;
-  readonly held: ReadonlyArray<Held>;
-}) => {
-  const { pipelines, held } = reading;
-  const reviews = reviewable(reading.reviewing, reading.committed, pipelines);
-  // A returned review wired back to the author leaves the task claimed and
-  // waiting at that block (still `in_progress`). It is not under review, so
-  // fill must take it from the claimed column or it never runs again.
-  const continuing = reading.claimed.filter(({ task }) => waitingAt(pipelines, task) !== undefined);
-  const candidates: ReadonlyArray<Active> = [
-    ...reviews.review,
-    ...continuing,
-    ...reading.queue.map((task) => ({ task, worker: undefined, kind: undefined })),
-  ];
-  const rungs = candidates.flatMap(({ task, worker }) => {
-    const block = waitingAt(pipelines, task);
-    if (block === undefined) return [];
-    return [
-      { task, worker, role: block.role, rung: seatAt(reading.seats, block, task, reading.walled) },
-    ];
-  });
-  const outOfQuota = new Set(
-    rungs.filter(({ rung }) => rung._tag === "Waiting").map(({ task }) => task.id),
-  );
-  const parks: ReadonlyArray<Park> = [
-    ...candidates.flatMap(({ task, worker }) => {
-      const placement = placementIn(pipelines, task);
-      return placement._tag === "Parked"
-        ? [{ task, worker, why: `${task.project}'s pipeline parks it at ${placement.node}.` }]
-        : [];
-    }),
-    ...rungs.flatMap(({ task, worker, role, rung }) =>
-      rung._tag === "Exhausted" ? [{ task, worker, why: noSeatLeft(role) }] : [],
-    ),
-  ].filter(
-    // A park is a step: a paused project takes none, and a live pane is
-    // still finishing its turn.
-    ({ task, worker }) =>
-      !held.some((entry) => entry.project === task.project && entry.reason !== "dirty") &&
-      (worker === undefined || !isBusy(worker)),
-  );
-  const parked = new Set(parks.map(({ task }) => task.id));
-  return {
-    reviews,
-    outOfQuota,
-    parks,
-    queue: reading.queue.filter((task) => !parked.has(task.id)),
-    // Continuing claimed authors sit with reviews so they keep ahead of the
-    // queue, as a returned task did when its status was `reviewing`.
-    review: [...reviews.review, ...continuing].filter(({ task }) => !parked.has(task.id)),
-  };
-};
-
-/** Where the task stands in its project's pipeline. A task in a stopped project is placed nowhere, and takes no step. */
-export const placementIn = (
-  pipelines: ReadonlyMap<string, ProjectPipeline>,
-  task: Item,
-): Placement => {
-  const pipeline = runningPipeline(pipelines, task.project);
-  return pipeline === undefined ? { _tag: "Outside" } : place(pipeline, factsOf(task, pipeline));
-};
-
-/**
- * The land block a queued task was handed back from, if its approval still stands.
- *
- * A landing that returns a task (a conflict, a pull request that no longer
- * merges or was closed) reopens it and leaves its runs as they were, so its
- * exits still lead to that land while they bind its tip. They are read as if
- * the task were still claimed, through `place`, so the one-commit rule has one
- * copy: a new commit or a deleted branch voids the approval, and the task is
- * plain queued work again. A project the reading has no pipeline for has no
- * land to name.
- */
-export const returnedFrom = (
-  pipelines: ReadonlyMap<string, ProjectPipeline>,
-  task: Item,
-): LandNode | undefined => {
-  if (task.status !== "open") return undefined;
-  const pipeline = runningPipeline(pipelines, task.project);
-  if (pipeline === undefined) return undefined;
-  const placement = place(pipeline, { ...factsOf(task, pipeline), status: "in_progress" });
-  return placement._tag === "At" && placement.node.kind === "land" ? placement.node : undefined;
-};
-
-/**
- * Why the landing at `land` handed the task back, as the world shows it now:
- * git's conflicting paths for a local landing, the pull request for one on
- * GitHub. Nothing when the world shows no such reason — a branch that broke
- * verification, or one the operator released, is ordinary queued work.
- */
-const returnedWhy = (
-  land: LandNode,
-  stale: Stale | undefined,
-  reading: PullRequestReading | undefined,
-): string | undefined => {
-  if (land.how !== "pull-request") {
-    return stale === undefined
-      ? undefined
-      : `the branch conflicts with its target in ${stale.paths.join(", ")}`;
-  }
-  if (reading?._tag === "Closed") {
-    return `pull request #${reading.pr.number} was closed without a merge`;
-  }
-  return reading?._tag === "Open" && reading.pr.mergeState === "DIRTY"
-    ? `pull request #${reading.pr.number} no longer merges into its base`
-    : undefined;
-};
-
-/**
- * How many tasks run at each agent block, per project, from where the tasks
- * stand: a block's id names it only inside its own project's pipeline.
- */
-const runningAt = (placed: DispatchState["placed"]) => {
-  const counts = new Map<string, number>();
-  const key = (project: string, node: AgentNode) => JSON.stringify([project, node.id]);
-  const add = (project: string, node: AgentNode) =>
-    void counts.set(key(project, node), (counts.get(key(project, node)) ?? 0) + 1);
-  for (const { task, placement } of placed) {
-    if (
-      placement._tag === "At" &&
-      placement.state === "running" &&
-      placement.node.kind === "agent"
-    ) {
-      add(task.project, placement.node);
-    }
-  }
-  return {
-    add,
-    /** Whether the block may start one more task: it has no cap, or room under it. */
-    roomAt: (project: string, node: AgentNode) =>
-      node.slots === undefined || (counts.get(key(project, node)) ?? 0) < node.slots,
-  };
-};
-
-/** The agent block a task waits at, when it waits at one. */
-const waitingAt = (
-  pipelines: ReadonlyMap<string, ProjectPipeline>,
-  task: Item,
-): AgentNode | undefined => {
-  const placement = placementIn(pipelines, task);
-  return placement._tag === "At" && placement.state === "waiting" && placement.node.kind === "agent"
-    ? placement.node
-    : undefined;
-};
-
-/** Why a block parks a task when no seat of its role is left for it. */
-const noSeatLeft = (role: AgentNode["role"]): string =>
-  `the block it waits at has no ${role === "author" ? "rung" : "reviewer"} left that has not failed it.`;
-
-const isBusy = (worker: Worker): boolean =>
-  worker.state === "working" || worker.state === "blocked";
-
-/**
- * Slots the policy leaves for one more agent: the tick fills them, and
- * `foreman dispatch` refuses when none is left.
- */
-export const freeSlots = (reading: {
-  readonly workers: ReadonlyArray<Worker>;
-  readonly policy: Policy;
-}): number => reading.policy.slots - reading.workers.filter(isBusy).length;
-
-export interface DispatchState {
-  readonly workers: ReadonlyArray<Worker>;
-  readonly outOfQuota: ReadonlySet<string>;
-  readonly queue: ReadonlyArray<Item>;
-  readonly held: ReadonlyArray<Held>;
-  readonly review: ReadonlyArray<Pick<Active, "task" | "worker">>;
-  readonly policy: Policy;
-  readonly scopes: Scopes;
-  /** Each project's pipeline. A task whose project's pipeline is stopped or absent takes no step. */
-  readonly pipelines: ReadonlyMap<string, ProjectPipeline>;
-  /** Where every queued and owned task stands, from which each block's running tasks are counted. */
-  readonly placed: ReadonlyArray<{ readonly task: Item; readonly placement: Placement }>;
-  /**
-   * The uncommitted paths of each checkout that has any. The start gate reads
-   * this fact; the `dirty` hold is only its published view.
-   */
-  readonly changes: ReadonlyMap<string, ReadonlyArray<string>>;
-  /** What the pull request of each task at a pull-request land block reads. */
-  readonly pullRequests: ReadonlyMap<string, PullRequestReading>;
-}
-
-/** What one tick would start, land, check, and hold for the operator's approval. */
-export interface Plan {
-  readonly dispatches: ReadonlyArray<PlannedDispatch>;
-  readonly checks: ReadonlyArray<PlannedCheck>;
-  readonly lands: ReadonlyArray<PlannedLanding>;
-  readonly asks: ReadonlyArray<Ask>;
-}
-
-/**
- * A step the policy holds for one approval. Derived from each reading and
- * stored nowhere: each reading derives the steps that need approval.
- *
- * `rung` is the rung the decision turns on: the author's for a review, the
- * reviewer's for a landing. An author's rung is chosen at dispatch, so it is
- * absent here.
- */
-export interface Ask {
-  readonly task: Pick<Item, "id" | "title" | "project">;
-  readonly step: Step;
-  readonly rung: string | undefined;
-}
-
-/**
- * An agent the plan starts, at the agent block the task waits at, with the
- * permit each gate on its route gave. Two gates can hold grants on different
- * scopes, and each grant records its own admission.
- */
-export interface PlannedDispatch {
-  readonly role: AgentNode["role"];
-  readonly task: Item;
-  readonly permits: ReadonlyArray<Permit>;
-  readonly block: AgentNode;
-}
-
-/**
- * An approved task the plan ends at its land or done block, with the permit
- * each gate on its route gave.
- */
-export interface PlannedLanding {
-  readonly task: Item;
-  readonly worker: Worker | undefined;
-  readonly permits: ReadonlyArray<Permit>;
-  readonly block: LandNode | DoneNode;
-  /** For a pull-request land block: what its PR reads, and whether the land step permits the merge. */
-  readonly pullRequest: PullRequestLanding | undefined;
-}
-
-/** A pull-request landing's reading, and whether its land step permits the merge. */
-export interface PullRequestLanding {
-  readonly reading: PullRequestReading;
-  readonly merge: boolean;
-}
-
-/** A check the plan runs on the task's branch tip, with the permit each gate on its route gave. */
-export interface PlannedCheck {
-  readonly task: Item;
-  readonly permits: ReadonlyArray<Permit>;
-  readonly block: CheckNode;
-}
-
-/** A task the tick hands to the operator, and the reason it gives them. */
-export interface Park {
-  readonly task: Item;
-  readonly worker: Worker | undefined;
-  readonly why: string;
-}
-
-/** The pipeline `project` runs, when this reading found one it can run. */
-const runningPipeline = (
-  pipelines: ReadonlyMap<string, ProjectPipeline>,
-  project: string,
-): Pipeline | undefined => {
-  const found = pipelines.get(project);
-  return found?._tag === "Runs" ? found.pipeline : undefined;
-};
-
-/** Whether the lap's author named its block's claim exit (`authorClaim`), as the task's project draws it now. */
-const claimsAlreadyDone = (
-  pipelines: ReadonlyMap<string, ProjectPipeline>,
-  task: Item,
-): boolean => {
-  const pipeline = runningPipeline(pipelines, task.project);
-  return pipeline !== undefined && authorClaim(task, pipeline) !== undefined;
-};
-
-/**
- * Where the task's route has it work: a worktree of its own, the operator's
- * checkout on its branch, or the operator's checkout on the operator's branch.
- * Nothing when its project's pipeline is stopped or no source takes it.
- */
-export const workspaceOf = (
-  pipelines: ReadonlyMap<string, ProjectPipeline>,
-  task: Item,
-): Workspace | undefined => {
-  const pipeline = runningPipeline(pipelines, task.project);
-  return pipeline === undefined ? undefined : routeWorkspace(pipeline, factsOf(task, pipeline));
-};
-
-/**
- * Whether the task's route starts it in the operator's checkout, on its branch
- * or the operator's own. Only such a start is kept out by uncommitted changes.
- */
-const intoCheckout = (pipelines: ReadonlyMap<string, ProjectPipeline>, task: Item): boolean => {
-  const workspace = workspaceOf(pipelines, task);
-  return workspace !== undefined && workspace !== "worktree";
-};
-
-/** The paths a dirty hold names before it says how many more it leaves out. */
-const DIRTY_PATHS_SHOWN = 3;
-
-/**
- * The `dirty` holds: a project whose checkout has uncommitted changes while a
- * task waits at an agent step that starts in that checkout. A project another
- * task holds (`busy`) gets none, because that hold already says why the work
- * waits, and the uncommitted edits are then that task's own.
- */
-const dirtyHoldsOf = (
-  changes: ReadonlyMap<string, ReadonlyArray<string>>,
-  held: ReadonlyArray<Held>,
-  placed: ReadonlyArray<{ readonly task: Item; readonly placement: Placement }>,
-  pipelines: ReadonlyMap<string, ProjectPipeline>,
-): ReadonlyArray<Held> =>
-  [...changes].flatMap(([project, paths]): ReadonlyArray<Held> => {
-    if (held.some((entry) => entry.project === project && entry.reason === "busy")) return [];
-    const kept = placed.some(
-      ({ task, placement }) =>
-        task.project === project &&
-        placement._tag === "At" &&
-        placement.state === "waiting" &&
-        placement.node.kind === "agent" &&
-        intoCheckout(pipelines, task),
-    );
-    if (!kept) return [];
-    const shown = paths.slice(0, DIRTY_PATHS_SHOWN).join(", ");
-    const more = paths.length - DIRTY_PATHS_SHOWN;
-    return [
-      {
-        project,
-        reason: "dirty",
-        detail: `uncommitted changes to ${shown}${more > 0 ? ` and ${more} more` : ""}; a start in the checkout waits for them`,
-      },
-    ];
-  });
-
-/**
- * The branch the task's route lands on, when its lands name one. Nothing when
- * they land on the checkout's branch, when its route has no branch, or when
- * its project's pipeline is stopped.
- */
-export const targetOf = (
-  pipelines: ReadonlyMap<string, ProjectPipeline>,
-  task: Item,
-): string | undefined => {
-  const pipeline = runningPipeline(pipelines, task.project);
-  return pipeline === undefined ? undefined : routeTarget(pipeline, factsOf(task, pipeline));
-};
-
-/**
- * The `busy` holds of the direct tasks that hold their project's checkout
- * (rule 2 of docs/workspace-blocks.md), each as a hold that names it. A task on
- * a branch holds the checkout only while git has that branch out there, which
- * `Repository.isFree` reads as a hold of its own.
- */
-export const occupancyOf = (
-  pipelines: ReadonlyMap<string, ProjectPipeline>,
-  tasks: ReadonlyArray<Item>,
-): ReadonlyArray<Held> =>
-  tasks
-    .filter((task) => occupies(pipelines, task))
-    .map((task) => ({
-      project: task.project,
-      reason: "busy",
-      detail: `${task.id} works in the checkout until it leaves the pipeline`,
-      branch: labelFor(task.id),
-    }));
-
-/**
- * Whether a direct task holds its project's checkout. Its commits sit on the
- * operator's branch from its first author run there, which records the
- * checkout's HEAD as its `base`, and its reviewer reads from that base. A
- * direct task has no undo, so no other task starts or lands there until it
- * leaves the pipeline. An author run with no base did not work there.
- */
-const occupies = (pipelines: ReadonlyMap<string, ProjectPipeline>, task: Item): boolean =>
-  workspaceOf(pipelines, task) === "none" &&
-  task.status !== "done" &&
-  task.status !== "canceled" &&
-  directBase(task) !== undefined;
-
-/**
- * A finished branch whose fate is landing rather than the ordinary settle path,
- * whatever its pane is doing: the task is placed at a land or a done block.
- *
- * Placement at land or done means the author stopped writing and a review
- * passed — a pipeline reaches a land block only past a review, and a review
- * is passed only by an approval of the branch tip. So no task size or priority
- * routes around it.
- */
-export const awaitingLanding = (pipeline: Pipeline, task: Item): boolean => {
-  const placement = place(pipeline, factsOf(task, pipeline));
-  return (
-    task.status === "in_progress" &&
-    placement._tag === "At" &&
-    (placement.node.kind === "land" || placement.node.kind === "done")
-  );
-};
-
-/** The agent of the task's open run finished its block, and settle has not yet closed its run. */
-const endedAt = (pipeline: Pipeline, task: Item): boolean => {
-  const placement = place(pipeline, factsOf(task, pipeline));
-  return placement._tag === "At" && placement.node.kind === "agent" && placement.state === "ended";
-};
-
-/**
- * Whether an author that handed off has waited too long to be worth keeping.
- *
- * Its pane outlives the handoff so a reviewer can send one mechanical finding
- * back to the session that holds the context, but that is a second resident
- * model per task in review, and a review backlog would otherwise keep one for
- * every task in it. Past the window foreman closes the pane and the reviewer
- * loses the option.
- *
- * The handoff is the last thing written to the task, so the wait is derivable
- * from the store and foreman still counts nothing of its own.
- */
-export const handoffExpired = (task: Item, cutoff: DateTime.Utc): boolean =>
-  DateTime.isLessThan(DateTime.fromDateUnsafe(task.lastActivityAt), cutoff);
-
-/**
- * A finished branch foreman may merge on this tick.
- *
- * Liveness belongs in the predicate rather than in a check beside it, because
- * the plan and settle must agree about the same task. An agent that has
- * handed its work back still has a turn to finish — a closing message, a last
- * task-store call — and landing ends by closing the workspace, which for a worktree
- * worker runs `worktree remove --force` and deletes the directory out from
- * under a running process. Status and verdict are both durable, so waiting one
- * tick costs nothing and loses nothing.
- */
-export const readyToLand = (pipeline: Pipeline, task: Item, worker: Worker | undefined): boolean =>
-  awaitingLanding(pipeline, task) && (worker === undefined || worker.state !== "working");
-
-/**
- * Mid-pipeline work in a project that is no longer managed.
- *
- * Closing a project's last space (and letting its agents finish) drops it from
- * the managed set, so settle, fill and landing never see its claimed tasks.
- * The store still holds them. One row per such project, so the operator can
- * reopen a space and resume; nothing here dispatches or lands on its own.
- * Authorship is the filter: a hand claim or never-dispatched backlog of an
- * unmanaged project is not foreman's to surface.
- */
-export interface Stranded {
-  readonly project: string;
-  /** Foreman's mid-pipeline tasks in this project, oldest activity first. Never empty. */
-  readonly tasks: readonly [Item, ...Array<Item>];
-}
-
-/**
- * Group authored mid-pipeline tasks whose project is outside the managed set.
- *
- * Managed is open spaces plus checkouts that still run a foreman agent
- * (`projectSet`): a closed space that still has agents drains rather than
- * strands. Projects sort by name; tasks inside a project by `lastActivityAt`.
- */
-export const strandedOf = (
-  claimed: ReadonlyArray<Item>,
-  managed: ReadonlySet<string>,
-): ReadonlyArray<Stranded> => {
-  // A project enters the map only with its first task, so every group is non-empty by construction.
-  const byProject = new Map<string, [Item, ...Array<Item>]>();
-  for (const task of claimed) {
-    if (managed.has(task.project) || authoredBy(task) === undefined) continue;
-    const found = byProject.get(task.project);
-    if (found === undefined) byProject.set(task.project, [task]);
-    else found.push(task);
-  }
-  return [...byProject]
-    .map(([project, tasks]): Stranded => ({
-      project,
-      tasks: tasks.sort(
-        (first, second) => first.lastActivityAt.getTime() - second.lastActivityAt.getTime(),
-      ),
-    }))
-    .sort((first, second) => first.project.localeCompare(second.project));
-};
-
-/**
- * Whether a claimed task is the fleet's: foreman labelled its author, or one of
- * its workers holds it. Any other claim was made by hand or by another session:
- * it is work in progress that foreman cannot see, so it shows as working, and
- * `decisionsOf` never asks about it — nothing foreman could do would continue
- * the work on that session's own branch.
- */
-export const isFleetWork = (claimed: Active): boolean =>
-  claimed.worker !== undefined || authoredBy(claimed.task) !== undefined;
-
-/**
- * What the dashboard must ask about.
- *
- * Three kinds, and each answers differently. A claimed task of the fleet's
- * with no worker in its workspace is an author that vanished and can be
- * retried; a
- * reviewing task with an open review run and an empty workspace is a reviewer
- * that vanished mid-verdict; a workspace whose task is neither claimed nor
- * under review is residue — the task is unclaimed, so nobody owns the
- * workspace — and the only answer is to close it.
- *
- * Residue is only asked about when foreman cannot prove it is spent, and a role
- * is that proof: dispatch opens a workspace, claims the task, and only then
- * spawns the agent that labels the pane, so a role on an unclaimed task's
- * workspace means the claim happened and was given up — settle sweeps those. A
- * workspace with no role is either a dispatch in flight, which resolves itself
- * within the tick, or one that died between opening and spawning, which nothing
- * else clears if the task is never offered again.
- */
-export const decisionsOf = (
-  claimed: ReadonlyArray<Active>,
-  reviewing: ReadonlyArray<Active>,
-  owned: ReadonlyArray<Owned>,
-): ReadonlyArray<Active> => [
-  // A hand-started worker that exited is its coordinator's to answer, not a
-  // vanished worker foreman must decide about.
-  ...claimed.filter(
-    (claim) =>
-      isFleetWork(claim) &&
-      (claim.worker === undefined ||
-        (claim.worker.owner === "foreman" && claim.worker.state === "gone")),
-  ),
-  ...reviewing.filter(
-    ({ task, worker }) =>
-      reviewedBy(task) !== undefined &&
-      // A reviewer that named its exit did not vanish, it finished: the task
-      // waits on the checkout being clean, not on an answer, and its pane is
-      // gone precisely because there was nothing left for it to do.
-      !reviewerNamed(task) &&
-      (worker === undefined || worker.state === "gone"),
-  ),
-  ...owned.filter(({ task, worker }) => task.status !== "in_progress" && worker.roles.size === 0),
-];
-
-/**
- * A dispatch failure, remembered between ticks so a repeat can be told from a
- * first failure.
- *
- * Only the detail and the count: which error, and how many times it has
- * repeated. Two with the same detail is the point at which the task stops
- * being offered and becomes a decision.
- */
-export interface DispatchFailure {
-  readonly detail: string;
-  readonly count: number;
-}
-
-/**
- * What one dispatch failure means, from the failures already tallied.
- *
- * The first failure is news and is logged. The second identical failure is a
- * decision: logged once with the count, and from there the task is held out of
- * the queue rather than re-attempted. A different failure resets the tally —
- * it is a new fact, not a repeat. Further identical failures are quiet, since
- * nothing has changed to report.
- */
-export type FailureReport = "first" | "repeat" | "quiet";
-
-export const nextFailure = (
-  failures: ReadonlyMap<string, DispatchFailure>,
-  task: string,
-  detail: string,
-): {
-  readonly failures: Map<string, DispatchFailure>;
-  readonly count: number;
-  readonly report: FailureReport;
-} => {
-  const prior = failures.get(task);
-  const same = prior !== undefined && prior.detail === detail;
-  const count = same ? prior.count + 1 : 1;
-  const report: FailureReport = !same ? "first" : count === 2 ? "repeat" : "quiet";
-  return {
-    failures: new Map(failures).set(task, { detail, count }),
-    count,
-    report,
-  };
-};
-
-/**
- * The tasks whose dispatch has failed at least twice with the same error.
- *
- * These are held out of the queue and surfaced as decisions instead of being
- * re-attempted every tick.
- */
-export const failedTasks = (
-  failures: ReadonlyMap<string, DispatchFailure>,
-): ReadonlyArray<readonly [string, DispatchFailure]> =>
-  [...failures].filter(([, failure]) => failure.count >= 2);
-
-/**
- * The statuses from which a task still reaches an agent on its own.
- *
- * `open` is the queue, which resumes the branch rather than reading it, and
- * orders by age already. `in_progress` is a claim — at any step of the drawing,
- * worked or vanished — and is reclaimed back to `open` when it goes stale.
- * Every one of them ends with the branch read.
- */
-const REACHABLE: ReadonlySet<string> = new Set(["open", "in_progress"]);
-
-/**
- * Whether a branch holds commits that nothing is ever going to pick up.
- *
- * Every other column is read from the task store, which stops mentioning a branch the
- * moment its task is closed, reclaimed or deleted — while the commits stay. So
- * this asks the branches, and two facts answer it.
- *
- * `merged` is the whole test for holding commits the checkout has not taken. An
- * untouched branch still points at the trunk commit it was cut from, so it is
- * reachable from `HEAD` and merged by definition; nothing empty survives here.
- *
- * The status is the whole test for whether anything will reach it. This is a
- * narrower question than "has anyone reviewed this", deliberately: a task in
- * the queue with commits behind it is not abandoned, it is next in line, and
- * the queue is already the bucket that works oldest first. Listing those would
- * name the ordinary case as an exception — and dispatching a reviewer at one
- * would read a diff its author is half way through.
- *
- * What is left is work that has fallen out of every mechanism foreman has: a
- * task marked done whose branch never landed, one canceled with commits still
- * on it, and one deleted outright, which has no status at all.
- */
-export const isUnread = (branch: {
-  readonly merged: boolean;
-  readonly status: string | undefined;
-}): boolean => !branch.merged && !REACHABLE.has(branch.status ?? "");
-
-/**
- * How long an unread branch has been waiting, for the oldest-first order.
- *
- * A branch whose task is gone has no activity to read and sorts first: it is
- * the one nothing can recover on its own, so it is the one an operator should
- * see at the top rather than under everything foreman is already handling.
- */
-export const waiting = (branch: { readonly activity: Date | undefined }): number =>
-  branch.activity?.getTime() ?? 0;
-
-/**
- * Whether foreman may put an unread branch back in front of a reviewer itself.
- *
- * `done` is the one status where it can. It says the task finished, so the
- * branch was work somebody meant to keep, and unmerged commits behind it mean
- * a landing that never completed — a state foreman's own pipeline produced and
- * can therefore correct without asking.
- *
- * `canceled` is not the same answer wearing a different word. Somebody decided
- * that work should not happen, and an automatic review would spend a rung
- * relitigating the decision; those branches are shown and left. A deleted task
- * has no id to dispatch against at all.
- */
-export const recoverable = (branch: { readonly status: string | undefined }): boolean =>
-  branch.status === "done";
-
-/**
- * Shapes the dashboard's landed column out of every done task the task store returns.
- *
- * tasks list has no limit and no order foreman can rely on — it comes back
- * grouped by project in config order — so the window is applied here and the
- * survivors are put in landing order. `lastActivityAt` is when a done task
- * was last touched, which for a done task is when it landed.
- */
-export const landedColumn = (
-  landed: ReadonlyArray<Item>,
-  now: DateTime.DateTime,
-  windowDays: number,
-): ReadonlyArray<Item> => {
-  const cutoff = DateTime.subtract(now, { days: windowDays });
-  return landed
-    .filter((item) => DateTime.isGreaterThan(DateTime.fromDateUnsafe(item.lastActivityAt), cutoff))
-    .sort((first, second) => second.lastActivityAt.getTime() - first.lastActivityAt.getTime());
-};
-
-/**
- * Splits work handed back for review by whether there is any work in it.
- *
- * Two proofs are needed, and the task store can only give one. The `by-*` label proves
- * foreman authored the branch; only a commit on that branch proves the author
- * produced something. An agent can hand off having written nothing, and then a
- * reviewer is paid to read an empty diff — or, on a task small enough to skip
- * review, an empty merge commit lands.
- *
- * `committed` holds the tasks whose branch carries commits of its own, which is
- * the same read that finds unread branches. Of its own, not merely of ones
- * the checkout lacks: a branch already merged — by foreman on an earlier tick,
- * or by hand — proves its author wrote something just as well, and reading that
- * as an empty branch sends finished work back to the queue.
- *
- * Two empty branches are worth a reviewer. One is the author's claim that the
- * trunk already does what the task asks — a finding about the codebase rather
- * than an absence of work, and the only ending that closes a task the backlog
- * has outlived. The other is a task labelled `research`, whose deliverable is a
- * report in the task log rather than commits. Both are claims, not verdicts:
- * the reviewer confirms the already-done one against the trunk and the research
- * one against its evidence, and an ordinary rejection sends a false one back.
- */
-export const reviewable = (
-  reviewing: ReadonlyArray<Active>,
-  committed: ReadonlySet<string>,
-  pipelines: ReadonlyMap<string, ProjectPipeline>,
-): {
-  readonly review: ReadonlyArray<Active>;
-  readonly unbacked: ReadonlyArray<Active>;
-} => {
-  const authored = reviewing.filter(({ task }) => authoredBy(task) !== undefined);
-  const readable = ({ task }: Active) =>
-    committed.has(task.id) || claimsAlreadyDone(pipelines, task) || isResearch(task);
-  return {
-    review: authored.filter(readable),
-    unbacked: authored.filter((active) => !readable(active)),
-  };
-};
-
-/**
- * The workspaces this dispatcher owns, out of a roster that shows every dispatcher's.
- *
- * The fleet lists every task's workers whoever started them. Two foremen
- * against different configs are not competing for the same slots, so the
- * fleet's own label is the only ownership a worker carries. A foreman worker's
- * checkout is what the config's project set scopes, and the fleet reports it,
- * so this is settled before the store is asked anything.
- *
- * The checkout rather than the task's project, because the checkout is what
- * foreman acts on — worktree, branch, landing — and it is still there after
- * the task is deleted, which is when ownership most needs an answer. A
- * foreman workspace with no worktree at all has no checkout to be scoped by and
- * is therefore nobody's: foreman never opens one.
- *
- * A hand worker has no checkout label, so it is kept whatever its checkout;
- * the caller scopes it by its task's project instead.
- */
-export const ours = (
-  roster: ReadonlyArray<Worker>,
-  checkouts: ReadonlySet<string>,
-): ReadonlyArray<Worker> =>
-  roster.filter(
-    (worker) =>
-      worker.owner === "hand" ||
-      (worker.repository !== undefined && checkouts.has(worker.repository)),
-  );
-
-/**
- * The workspaces this dispatcher may act on, split out of a roster that shows
- * every dispatcher's.
- *
- * The caller has already scoped the roster to the checkouts the config names,
- * which is the ownership the world records. What is left here is the join to
- * the store: a workspace whose task the store denies is an orphan the caller
- * surfaces, and it must not eat a slot nothing will ever free.
- *
- * Both shapes come back from the same pass so they cannot disagree: `owned` is
- * what settle and the dashboard may touch, and `workers` is the roster shape
- * slots are counted from.
- */
-export const scopeRoster = (
-  roster: ReadonlyArray<Worker>,
-  tasks: ReadonlyMap<string, Item>,
-): {
-  readonly owned: ReadonlyArray<Owned>;
-  readonly workers: ReadonlyArray<Worker>;
-} => {
-  const owned: Array<Owned> = [];
-  const kept = new Set<string>();
-  for (const worker of roster) {
-    const task = tasks.get(worker.task);
-    if (!task) continue;
-    kept.add(worker.task);
-    const pane = worker.roles.get(reviewedBy(task) ? "review" : "author");
-    owned.push({
-      task,
-      worker: { ...worker, state: pane?.state ?? "gone", since: pane?.since },
-      kind: reviewedBy(task) ?? authoredBy(task),
-    });
-  }
-  return { owned, workers: roster.filter((worker) => kept.has(worker.task)) };
-};
-
-/**
- * What a climb reads off a task: which rung it is on, and how to name it.
- *
- * Written structurally because both a queued task and a claimed one climb, and
- * they are different shapes — a queued task has no status yet.
- */
-export interface Climbing {
-  readonly id: string;
-  readonly title: string;
-  readonly labels: ReadonlyArray<string>;
-  readonly runs: ReadonlyArray<Run>;
-  readonly charges: ReadonlyArray<Charge>;
-  readonly parked: string | undefined;
-}
-
-/** History read above a stopped agent's screen when looking for a usage wall. */
-const WALL_READ_LINES = 40;
-
-/** The account a stopped author ran on, and the wall text its screen ended on. */
-interface UsageWall {
-  readonly provider: string;
-  readonly text: string;
-}
-
-/** A rung, as the multiplexer needs it: which program, and which model inside it. */
-const spawnAs = (rung: Seat, prompt: string, role: AgentRole): SpawnOptions => ({
-  kind: rung.harness,
-  model: rung.model,
-  thinking: rung.thinking,
-  prompt,
-  role,
-});
-
-/** Everything the dashboard draws, and everything the loop decided from. */
-export interface FleetState {
-  /**
-   * The projects this reading covers (`src/projects.ts`), with those whose
-   * tracker did not answer, which are also held `unreachable`.
-   */
-  readonly projects: ReadonlyArray<Project>;
-  /** Ready work in dispatch order. */
-  readonly queue: ReadonlyArray<Item>;
-
-  /**
-   * Tasks parked at the operator's rung, above the last model in the ladder.
-   *
-   * They arrive by climbing off the top — nothing configured could finish them
-   * — or by being pinned there by hand, which is what work that was never
-   * specified needs: dispatching it once to discover that wastes a run. Either
-   * way the answer is a person writing the decision into the task and then
-   * removing the label.
-   */
-  readonly yours: ReadonlyArray<Item>;
-
-  /**
-   * Projects outside the managed set that still hold foreman's mid-pipeline
-   * tasks. Closing a project's last space drops it from every other column;
-   * these rows are the signal that work is waiting for a space to reopen.
-   * One row per project; no actions — the fix is outside the screen.
-   */
-  readonly stranded: ReadonlyArray<Stranded>;
-
-  readonly working: ReadonlyArray<Active>;
-  readonly review: ReadonlyArray<Active>;
-  readonly landed: ReadonlyArray<Item>;
-  readonly decisions: ReadonlyArray<Active>;
-  readonly committed: ReadonlySet<string>;
-  readonly resumable: ReadonlySet<string>;
-
-  /**
-   * Branches holding commits the project never took, that no reviewer is
-   * going to read on its own.
-   */
-  readonly unreviewed: ReadonlyArray<Unreviewed>;
-
-  /**
-   * Branches whose task is under review but that the trunk has moved past, so
-   * a review of them could never be applied.
-   *
-   * The review pass holds these tasks out — the branch is why — and the
-   * operator decides what to do with the work. So this column is where the
-   * fleet says "about to spend a review that cannot land", before it happens.
-   */
-  readonly stale: ReadonlyArray<StaleRow>;
-
-  /**
-   * Workspaces in a project foreman manages whose tasks are absent from the store.
-   *
-   * A task can be deleted while its workspace is open, and after that nothing
-   * in the pipeline mentions the workspace: no column shows it, no slot counts
-   * it, and no tick will ever dispatch into it — so left alone it stays open
-   * forever holding a worktree. Asked about rather than swept, because the
-   * worktree may still hold uncommitted work and no task remains to record
-   * what it was.
-   */
-  readonly orphans: ReadonlyArray<Worker>;
-
-  /**
-   * Projects whose checkout is not free to work against, and why.
-   *
-   * The operator is working there, or the checkout has no branch a landing
-   * could move. Their tasks stay in the queue until the checkout is free
-   * again. Naming them and the reason is the point: a queue that stops moving
-   * for a cause nobody can see reads as a broken dispatcher.
-   */
-  readonly held: ReadonlyArray<Held>;
-
-  /**
-   * What each account behind the ladder has left of its allowance.
-   *
-   * Read from the providers themselves every tick, like everything else, and
-   * held nowhere: an allowance is the world's fact, not foreman's. A provider
-   * foreman could not reach is carried with `unreadable` set rather than
-   * reported as spent, so the dashboard can say why it is absent while the
-   * gate — and the empty `allowances` — treat it as neither spent nor a wall.
-   *
-   * On the state rather than derived in the view because it is what the gate
-   * decided from: a fleet that stops dispatching must be able to show the same
-   * numbers it stopped on.
-   */
-  readonly providers: ReadonlyArray<Provider>;
-  /** The operator's policy as this reading found it. */
-  readonly policy: Policy;
-  /** The fleet's workspaces of known tasks: the roster slots are counted from. */
-  readonly workers: ReadonlyArray<Worker>;
-  /** Why the policy file could not be read, which is why the fleet is paused. */
-  readonly policyError: string | undefined;
-  /** Each project's pipeline as this reading found it; a stopped one says why. */
-  readonly pipelines: ReadonlyMap<string, ProjectPipeline>;
-  /**
-   * Where each queued, claimed and reviewing task stands in its project's
-   * pipeline: what the plan decided from. A task in a stopped project is
-   * `Outside`.
-   */
-  readonly placed: ReadonlyArray<{ readonly task: Item; readonly placement: Placement }>;
-  /** The epics being driven over the queued and claimed tasks, each with its direct children. */
-  readonly epics: ReadonlyArray<EpicProgress>;
-  /** Each grant's scope, mapped to the unfinished tasks it reaches. */
-  readonly scopes: Scopes;
-  /** Steps the policy holds for one approval; see `Ask`. */
-  readonly asks: ReadonlyArray<Ask>;
-  /** The GitHub repo of each project whose checkout is on GitHub, whatever its tracker. */
-  readonly repos: ReadonlyMap<string, string>;
-  /** The web page of each queued and claimed task whose tracker has one. */
-  readonly urls: ReadonlyMap<string, string>;
-  /** What the pull request of each task at a pull-request land block reads. */
-  readonly pullRequests: ReadonlyMap<string, PullRequestReading>;
-  /** The tasks whose pull request the plan merges this reading: every land gate permits it. */
-  readonly merging: ReadonlySet<string>;
-
-  /**
-   * When this reading of the world was taken.
-   *
-   * The only thing foreman knows about its own progress. A tick reads the
-   * world, publishes it, and only then acts on it — and acting can take
-   * minutes, because landing runs the project's verification command. Nothing
-   * else records that foreman is mid-verify rather than wedged, so the age of
-   * this timestamp is that signal: it counts up while a tick works and resets
-   * when the next one reads. Seconds mean a moving fleet, minutes mean a tick
-   * inside something long. `undefined` before the first read completes.
-   */
-  readonly observedAt: DateTime.Utc | undefined;
-
-  /**
-   * Bytes of RAM the kernel still has for new work (`MemAvailable`), or
-   * `undefined` when `/proc` could not be read. Shown beside the reading's age;
-   * never a dispatch gate — the operator decides whether to open another slot.
-   */
-  readonly availableMemory: number | undefined;
-
-  /**
-   * Resident set attributed to each live worker's worktree, keyed by task id.
-   * Children under the worktree count too. Empty when nothing is attributed.
-   */
-  readonly workerMemory: ReadonlyMap<string, number>;
-}
-
-/**
- * A branch carrying commits nobody has been sent to read.
- *
- * `title` and `status` are absent when the task itself is gone — the branch
- * the task store has stopped tracking, which is why git is asked rather than records. Such
- * a branch can be shown but not recovered: every workspace, prompt and merge
- * in foreman is addressed by task id, so there is nothing left to dispatch
- * against.
- */
-export interface Unreviewed {
-  readonly project: string;
-  readonly branch: string;
-  readonly task: string;
-  readonly title: string | undefined;
-  readonly status: string | undefined;
-  /** When its task last moved, which is the order these are recovered in. */
-  readonly activity: Date | undefined;
-}
-
-/**
- * A branch the trunk has overtaken, under a task that is still in review.
- *
- * The task rides whole because the operator acts on it — releasing it is what
- * sends the work back to the queue instead of paying for a review that could
- * never land. `paths` and `modifyDelete` are the fact `Branch.stale` carries,
- * so the row can say what a rebase would have to face.
- */
-export interface StaleRow {
-  readonly project: string;
-  readonly branch: string;
-  readonly task: Item;
-  readonly paths: ReadonlyArray<string>;
-  readonly modifyDelete: boolean;
-}
-
-/**
- * A project held out of the queue, with the reason it is held.
- *
- * `reason` is what the dashboard gates actions on — only a `dirty` hold has
- * uncommitted work for an onboarding agent to salvage. `detail` is what the
- * operator reads; it comes from the same probe the landing verdict reads, so
- * the two never disagree about why a checkout is busy. An `unreachable` hold is
- * the project's tracker, not its checkout: the tracker did not answer this
- * reading, and the project takes no step until it does.
- */
-export interface Held {
-  readonly project: string;
-  /** `ladder`: the registry's ladder cannot dispatch, so every open project is held. */
-  readonly reason: ProjectHoldReason;
-  readonly detail: string;
-  /** For a `busy` hold, the task branch the checkout has out; that task is not held. */
-  readonly branch?: string;
-}
-
-/**
- * One account behind the ladder, as the dashboard reads it.
- *
- * `Usage` is the probe's answer — what the provider says it has left. On top
- * of it the dispatcher adds the two things the probe never says: which rungs
- * draw on this account (read off the same ladder the gate reads), and why the
- * account could not be read at all when it could not. An unreadable account
- * carries empty `allowances`, so the gate's `exhausted` probe reads it as
- * neither spent nor a wall.
- */
-export interface Provider extends Usage {
-  /** The rungs this account stops when spent (`rungsOn`). */
-  readonly rungs: ReadonlyArray<string>;
-  /** The reviewers this account stops when spent (`seatsOn`). */
-  readonly reviewers: ReadonlyArray<string>;
-  readonly unreadable: string | undefined;
-}
-
-/**
- * What starting a task's author by hand did: the rung it started on, or why it
- * started nothing. Every reason is a fact of the reading, so the same command
- * may start the author once the operator or an allowance reset changes it.
- */
-export type Authored =
-  | { readonly _tag: "Started"; readonly rung: string }
-  /** The project's pipeline is stopped, or the task's route has no author block. */
-  | { readonly _tag: "NoAuthorBlock"; readonly project: string }
-  /** The named rung is not one foreman can dispatch. */
-  | { readonly _tag: "UnknownRung"; readonly rung: string; readonly rungs: ReadonlyArray<string> }
-  /** No seat of the block can take the task now: `seat` says why. */
-  | {
-      readonly _tag: "NoSeat";
-      readonly seat: Exclude<BlockSeat["_tag"], "Dispatch">;
-      readonly model: string;
-    }
-  /** The task's project is no open space's checkout. */
-  | { readonly _tag: "Unmanaged"; readonly project: string };
-
-/** Why an author was not started, as one line. */
-export const notAuthored = (authored: Exclude<Authored, { readonly _tag: "Started" }>): string =>
-  Match.valueTags(authored, {
-    NoAuthorBlock: ({ project }) =>
-      `${project}'s pipeline is stopped, or the task's route has no author block`,
-    UnknownRung: ({ rung, rungs }) => `no dispatchable rung ${rung}; rungs: ${rungs.join(", ")}`,
-    NoSeat: ({ seat, model }) => noSeat("author", model, seat),
-    Unmanaged: ({ project }) => `${project} is not an open project`,
-  });
-
-/** Why an agent block found no seat for a task. */
-const noSeat = (
-  role: AgentRole,
-  model: string,
-  seat: Exclude<BlockSeat["_tag"], "Dispatch">,
-): string =>
-  seat === "Waiting"
-    ? `no account with room for ${model}`
-    : `no ${role === "author" ? "rung" : "reviewer"} of ${model} is left that has not failed it`;
-
-/** A task and the workspace running it, if the multiplexer still has one. */
-export interface Active {
-  readonly task: Item;
-  readonly worker: Worker | undefined;
-  readonly kind: string | undefined;
-  /**
-   * What makes this row a decision when the task's status cannot say: a
-   * dispatch that failed twice alike, or a last exit the drawing lost. Absent
-   * for the other kinds.
-   */
-  readonly cause?: DecisionCause;
-}
-
-/** Why a task is a decision, with the detail the operator reads on its row. */
-export type DecisionCause =
-  | { readonly _tag: "DispatchFailed"; readonly detail: string }
-  | { readonly _tag: "ExitGone"; readonly detail: string }
-  | { readonly _tag: "LandingReturned"; readonly detail: string };
-
-export interface InterventionTarget {
-  readonly task: Item | Item;
-  readonly worker: Worker | undefined;
-}
-
-export interface Owned {
-  readonly task: Item;
-  readonly worker: Worker;
-  readonly kind: string | undefined;
-}
-
-/**
  * Everything derived from one observation, for every consumer of it.
  *
  * An observation is what the sources said; this is what foreman makes of it.
@@ -5191,56 +3981,94 @@ interface Interpretation extends FleetState {
   }>;
 }
 
-/** The state before the first reading: nothing read, under the default policy. */
-export const EMPTY_FLEET: FleetState = {
-  projects: [],
-  queue: [],
-  yours: [],
-  stranded: [],
-  working: [],
-  review: [],
-  landed: [],
-  decisions: [],
-  committed: new Set(),
-  resumable: new Set(),
-  unreviewed: [],
-  stale: [],
-  orphans: [],
-  held: [],
-  providers: [],
-  policy: DEFAULT_POLICY,
-  workers: [],
-  policyError: undefined,
-  pipelines: new Map(),
-  placed: [],
-  epics: [],
-  scopes: new Map(),
-  asks: [],
-  repos: new Map(),
-  urls: new Map(),
-  pullRequests: new Map(),
-  merging: new Set(),
-  observedAt: undefined,
-  availableMemory: undefined,
-  workerMemory: new Map(),
-};
 
 /**
- * Where a task's new workspace goes on its route: a worktree of its own, the
- * operator's checkout put on the task's branch, or nothing for a task that
- * works on the operator's own branch, which attaches to the checkout as it is.
+ * Selects work for the free slots without performing any dispatch side effects.
+ *
+ * Each task is placed in its project's pipeline. A task waiting at a work block
+ * is a candidate when every gate on its route permits it, and candidates are
+ * taken nearest the end of the pipeline first (fewest work blocks left), then
+ * in the order given: the review column, then the queue. In the standard
+ * pipeline that is landings, then reviews, then new work.
+ *
+ * Each dispatch carries the permits its gates gave it, so the caller can
+ * record which grants admitted the task once the dispatch has happened. A task
+ * the policy does not allow is passed over and keeps no slot.
+ *
+ * A task whose gate is set to `ask` is listed in `asks` and takes no slot: a
+ * slot is spent when a step runs, not when the operator is asked about it. So
+ * review and climb asks are listed whatever the free count, and an ask ahead
+ * in the queue never holds back a granted task behind it. Author asks are
+ * capped at the policy's `slots`, so an `ask` author step does not list the
+ * whole queue. Approving an ask grants the step, and the granted dispatch then
+ * waits for a free slot like any other. A landing and a check run no agent, so
+ * neither takes a slot.
+ *
+ * An agent block with `slots` runs at most that many of its tasks at once,
+ * inside the fleet's own limit. The tasks running there are counted from
+ * where `placed` stands them, and each dispatch this pass plans there counts
+ * too.
  */
-export const newWorkspace = (
-  workspace: Workspace | undefined,
-  project: Pick<Project, "name" | "directory">,
-  task: string,
-): string | undefined =>
-  workspace === "none"
-    ? undefined
-    : workspace === "branch"
-      ? project.directory
-      : directoryFor(project.name, task);
 
 /** The token in the environment variable `name`, for an approving review; none when it is unset or empty. */
 const reviewToken = (name: string | undefined): string | undefined =>
   name === undefined ? undefined : process.env[name] || undefined;
+
+
+// Temporary re-exports while the split lands; dispatcher.ts is deleted at the end.
+export {
+  planFrom,
+  candidatesFrom,
+} from "./dispatcher/plan.ts";
+export {
+  placementIn,
+  returnedFrom,
+  workspaceOf,
+  targetOf,
+  occupancyOf,
+  awaitingLanding,
+  handoffExpired,
+  readyToLand,
+  strandedOf,
+  newWorkspace,
+  freeSlots,
+  isBusy,
+} from "./dispatcher/placement.ts";
+export {
+  type Climbing,
+  decisionsOf,
+  type DispatchFailure,
+  type FailureReport,
+  failedTasks,
+  isUnread,
+  waiting,
+  recoverable,
+  landedColumn,
+  reviewable,
+  ours,
+  scopeRoster,
+  isFleetWork,
+  nextFailure,
+} from "./dispatcher/fleet-state.ts";
+export {
+  type Active,
+  type Ask,
+  type Authored,
+  type DecisionCause,
+  EMPTY_FLEET,
+  type FleetState,
+  type Held,
+  type InterventionTarget,
+  type Owned,
+  type Park,
+  type Plan,
+  type PlannedCheck,
+  type PlannedDispatch,
+  type PlannedLanding,
+  type Provider,
+  type PullRequestLanding,
+  type StaleRow,
+  type Stranded,
+  type Unreviewed,
+  notAuthored,
+} from "./dispatcher/model.ts";

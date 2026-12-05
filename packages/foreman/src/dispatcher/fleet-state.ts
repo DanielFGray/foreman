@@ -1,0 +1,320 @@
+import { DateTime } from "effect";
+import type { Worker } from "../fleet.ts";
+import { authoredBy, reviewerNamed, reviewedBy } from "../lap.ts";
+import type { ProjectPipeline } from "../pipeline-file.ts";
+import { isResearch, type Item } from "../records.ts";
+import type { Charge, Run } from "tasks";
+import { claimsAlreadyDone } from "./placement.ts";
+import type { Active, Owned } from "./model.ts";
+
+/**
+ * Whether a claimed task is the fleet's: foreman labelled its author, or one of
+ * its workers holds it. Any other claim was made by hand or by another session:
+ * it is work in progress that foreman cannot see, so it shows as working, and
+ * `decisionsOf` never asks about it — nothing foreman could do would continue
+ * the work on that session's own branch.
+ */
+export const isFleetWork = (claimed: Active): boolean =>
+  claimed.worker !== undefined || authoredBy(claimed.task) !== undefined;
+
+/**
+ * What the dashboard must ask about.
+ *
+ * Three kinds, and each answers differently. A claimed task of the fleet's
+ * with no worker in its workspace is an author that vanished and can be
+ * retried; a
+ * reviewing task with an open review run and an empty workspace is a reviewer
+ * that vanished mid-verdict; a workspace whose task is neither claimed nor
+ * under review is residue — the task is unclaimed, so nobody owns the
+ * workspace — and the only answer is to close it.
+ *
+ * Residue is only asked about when foreman cannot prove it is spent, and a role
+ * is that proof: dispatch opens a workspace, claims the task, and only then
+ * spawns the agent that labels the pane, so a role on an unclaimed task's
+ * workspace means the claim happened and was given up — settle sweeps those. A
+ * workspace with no role is either a dispatch in flight, which resolves itself
+ * within the tick, or one that died between opening and spawning, which nothing
+ * else clears if the task is never offered again.
+ */
+export const decisionsOf = (
+  claimed: ReadonlyArray<Active>,
+  reviewing: ReadonlyArray<Active>,
+  owned: ReadonlyArray<Owned>,
+): ReadonlyArray<Active> => [
+  // A hand-started worker that exited is its coordinator's to answer, not a
+  // vanished worker foreman must decide about.
+  ...claimed.filter(
+    (claim) =>
+      isFleetWork(claim) &&
+      (claim.worker === undefined ||
+        (claim.worker.owner === "foreman" && claim.worker.state === "gone")),
+  ),
+  ...reviewing.filter(
+    ({ task, worker }) =>
+      reviewedBy(task) !== undefined &&
+      // A reviewer that named its exit did not vanish, it finished: the task
+      // waits on the checkout being clean, not on an answer, and its pane is
+      // gone precisely because there was nothing left for it to do.
+      !reviewerNamed(task) &&
+      (worker === undefined || worker.state === "gone"),
+  ),
+  ...owned.filter(({ task, worker }) => task.status !== "in_progress" && worker.roles.size === 0),
+];
+
+/**
+ * A dispatch failure, remembered between ticks so a repeat can be told from a
+ * first failure.
+ *
+ * Only the detail and the count: which error, and how many times it has
+ * repeated. Two with the same detail is the point at which the task stops
+ * being offered and becomes a decision.
+ */
+export interface DispatchFailure {
+  readonly detail: string;
+  readonly count: number;
+}
+
+/**
+ * What one dispatch failure means, from the failures already tallied.
+ *
+ * The first failure is news and is logged. The second identical failure is a
+ * decision: logged once with the count, and from there the task is held out of
+ * the queue rather than re-attempted. A different failure resets the tally —
+ * it is a new fact, not a repeat. Further identical failures are quiet, since
+ * nothing has changed to report.
+ */
+export type FailureReport = "first" | "repeat" | "quiet";
+
+export const nextFailure = (
+  failures: ReadonlyMap<string, DispatchFailure>,
+  task: string,
+  detail: string,
+): {
+  readonly failures: Map<string, DispatchFailure>;
+  readonly count: number;
+  readonly report: FailureReport;
+} => {
+  const prior = failures.get(task);
+  const same = prior !== undefined && prior.detail === detail;
+  const count = same ? prior.count + 1 : 1;
+  const report: FailureReport = !same ? "first" : count === 2 ? "repeat" : "quiet";
+  return {
+    failures: new Map(failures).set(task, { detail, count }),
+    count,
+    report,
+  };
+};
+
+/**
+ * The tasks whose dispatch has failed at least twice with the same error.
+ *
+ * These are held out of the queue and surfaced as decisions instead of being
+ * re-attempted every tick.
+ */
+export const failedTasks = (
+  failures: ReadonlyMap<string, DispatchFailure>,
+): ReadonlyArray<readonly [string, DispatchFailure]> =>
+  [...failures].filter(([, failure]) => failure.count >= 2);
+
+/**
+ * The statuses from which a task still reaches an agent on its own.
+ *
+ * `open` is the queue, which resumes the branch rather than reading it, and
+ * orders by age already. `in_progress` is a claim — at any step of the drawing,
+ * worked or vanished — and is reclaimed back to `open` when it goes stale.
+ * Every one of them ends with the branch read.
+ */
+const REACHABLE: ReadonlySet<string> = new Set(["open", "in_progress"]);
+
+/**
+ * Whether a branch holds commits that nothing is ever going to pick up.
+ *
+ * Every other column is read from the task store, which stops mentioning a branch the
+ * moment its task is closed, reclaimed or deleted — while the commits stay. So
+ * this asks the branches, and two facts answer it.
+ *
+ * `merged` is the whole test for holding commits the checkout has not taken. An
+ * untouched branch still points at the trunk commit it was cut from, so it is
+ * reachable from `HEAD` and merged by definition; nothing empty survives here.
+ *
+ * The status is the whole test for whether anything will reach it. This is a
+ * narrower question than "has anyone reviewed this", deliberately: a task in
+ * the queue with commits behind it is not abandoned, it is next in line, and
+ * the queue is already the bucket that works oldest first. Listing those would
+ * name the ordinary case as an exception — and dispatching a reviewer at one
+ * would read a diff its author is half way through.
+ *
+ * What is left is work that has fallen out of every mechanism foreman has: a
+ * task marked done whose branch never landed, one canceled with commits still
+ * on it, and one deleted outright, which has no status at all.
+ */
+export const isUnread = (branch: {
+  readonly merged: boolean;
+  readonly status: string | undefined;
+}): boolean => !branch.merged && !REACHABLE.has(branch.status ?? "");
+
+/**
+ * How long an unread branch has been waiting, for the oldest-first order.
+ *
+ * A branch whose task is gone has no activity to read and sorts first: it is
+ * the one nothing can recover on its own, so it is the one an operator should
+ * see at the top rather than under everything foreman is already handling.
+ */
+export const waiting = (branch: { readonly activity: Date | undefined }): number =>
+  branch.activity?.getTime() ?? 0;
+
+/**
+ * Whether foreman may put an unread branch back in front of a reviewer itself.
+ *
+ * `done` is the one status where it can. It says the task finished, so the
+ * branch was work somebody meant to keep, and unmerged commits behind it mean
+ * a landing that never completed — a state foreman's own pipeline produced and
+ * can therefore correct without asking.
+ *
+ * `canceled` is not the same answer wearing a different word. Somebody decided
+ * that work should not happen, and an automatic review would spend a rung
+ * relitigating the decision; those branches are shown and left. A deleted task
+ * has no id to dispatch against at all.
+ */
+export const recoverable = (branch: { readonly status: string | undefined }): boolean =>
+  branch.status === "done";
+
+/**
+ * Shapes the dashboard's landed column out of every done task the task store returns.
+ *
+ * tasks list has no limit and no order foreman can rely on — it comes back
+ * grouped by project in config order — so the window is applied here and the
+ * survivors are put in landing order. `lastActivityAt` is when a done task
+ * was last touched, which for a done task is when it landed.
+ */
+export const landedColumn = (
+  landed: ReadonlyArray<Item>,
+  now: DateTime.DateTime,
+  windowDays: number,
+): ReadonlyArray<Item> => {
+  const cutoff = DateTime.subtract(now, { days: windowDays });
+  return landed
+    .filter((item) => DateTime.isGreaterThan(DateTime.fromDateUnsafe(item.lastActivityAt), cutoff))
+    .sort((first, second) => second.lastActivityAt.getTime() - first.lastActivityAt.getTime());
+};
+
+/**
+ * Splits work handed back for review by whether there is any work in it.
+ *
+ * Two proofs are needed, and the task store can only give one. The `by-*` label proves
+ * foreman authored the branch; only a commit on that branch proves the author
+ * produced something. An agent can hand off having written nothing, and then a
+ * reviewer is paid to read an empty diff — or, on a task small enough to skip
+ * review, an empty merge commit lands.
+ *
+ * `committed` holds the tasks whose branch carries commits of its own, which is
+ * the same read that finds unread branches. Of its own, not merely of ones
+ * the checkout lacks: a branch already merged — by foreman on an earlier tick,
+ * or by hand — proves its author wrote something just as well, and reading that
+ * as an empty branch sends finished work back to the queue.
+ *
+ * Two empty branches are worth a reviewer. One is the author's claim that the
+ * trunk already does what the task asks — a finding about the codebase rather
+ * than an absence of work, and the only ending that closes a task the backlog
+ * has outlived. The other is a task labelled `research`, whose deliverable is a
+ * report in the task log rather than commits. Both are claims, not verdicts:
+ * the reviewer confirms the already-done one against the trunk and the research
+ * one against its evidence, and an ordinary rejection sends a false one back.
+ */
+export const reviewable = (
+  reviewing: ReadonlyArray<Active>,
+  committed: ReadonlySet<string>,
+  pipelines: ReadonlyMap<string, ProjectPipeline>,
+): {
+  readonly review: ReadonlyArray<Active>;
+  readonly unbacked: ReadonlyArray<Active>;
+} => {
+  const authored = reviewing.filter(({ task }) => authoredBy(task) !== undefined);
+  const readable = ({ task }: Active) =>
+    committed.has(task.id) || claimsAlreadyDone(pipelines, task) || isResearch(task);
+  return {
+    review: authored.filter(readable),
+    unbacked: authored.filter((active) => !readable(active)),
+  };
+};
+
+/**
+ * The workspaces this dispatcher owns, out of a roster that shows every dispatcher's.
+ *
+ * The fleet lists every task's workers whoever started them. Two foremen
+ * against different configs are not competing for the same slots, so the
+ * fleet's own label is the only ownership a worker carries. A foreman worker's
+ * checkout is what the config's project set scopes, and the fleet reports it,
+ * so this is settled before the store is asked anything.
+ *
+ * The checkout rather than the task's project, because the checkout is what
+ * foreman acts on — worktree, branch, landing — and it is still there after
+ * the task is deleted, which is when ownership most needs an answer. A
+ * foreman workspace with no worktree at all has no checkout to be scoped by and
+ * is therefore nobody's: foreman never opens one.
+ *
+ * A hand worker has no checkout label, so it is kept whatever its checkout;
+ * the caller scopes it by its task's project instead.
+ */
+export const ours = (
+  roster: ReadonlyArray<Worker>,
+  checkouts: ReadonlySet<string>,
+): ReadonlyArray<Worker> =>
+  roster.filter(
+    (worker) =>
+      worker.owner === "hand" ||
+      (worker.repository !== undefined && checkouts.has(worker.repository)),
+  );
+
+/**
+ * The workspaces this dispatcher may act on, split out of a roster that shows
+ * every dispatcher's.
+ *
+ * The caller has already scoped the roster to the checkouts the config names,
+ * which is the ownership the world records. What is left here is the join to
+ * the store: a workspace whose task the store denies is an orphan the caller
+ * surfaces, and it must not eat a slot nothing will ever free.
+ *
+ * Both shapes come back from the same pass so they cannot disagree: `owned` is
+ * what settle and the dashboard may touch, and `workers` is the roster shape
+ * slots are counted from.
+ */
+export const scopeRoster = (
+  roster: ReadonlyArray<Worker>,
+  tasks: ReadonlyMap<string, Item>,
+): {
+  readonly owned: ReadonlyArray<Owned>;
+  readonly workers: ReadonlyArray<Worker>;
+} => {
+  const owned: Array<Owned> = [];
+  const kept = new Set<string>();
+  for (const worker of roster) {
+    const task = tasks.get(worker.task);
+    if (!task) continue;
+    kept.add(worker.task);
+    const pane = worker.roles.get(reviewedBy(task) ? "review" : "author");
+    owned.push({
+      task,
+      worker: { ...worker, state: pane?.state ?? "gone", since: pane?.since },
+      kind: reviewedBy(task) ?? authoredBy(task),
+    });
+  }
+  return { owned, workers: roster.filter((worker) => kept.has(worker.task)) };
+};
+
+/**
+ * What a climb reads off a task: which rung it is on, and how to name it.
+ *
+ * Written structurally because both a queued task and a claimed one climb, and
+ * they are different shapes — a queued task has no status yet.
+ */
+export interface Climbing {
+  readonly id: string;
+  readonly title: string;
+  readonly labels: ReadonlyArray<string>;
+  readonly runs: ReadonlyArray<Run>;
+  readonly charges: ReadonlyArray<Charge>;
+  readonly parked: string | undefined;
+}
+
+/** History read above a stopped agent's screen when looking for a usage wall. */
