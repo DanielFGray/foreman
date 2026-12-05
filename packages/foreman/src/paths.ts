@@ -18,6 +18,8 @@ export class Paths extends Context.Service<
     readonly policy: string;
     readonly pipelines: string;
     readonly drafts: string;
+    /** Plugin definitions (`FOREMAN_PLUGINS`, else `plugins.json` in the config directory). */
+    readonly plugins: string;
     /** Published reading (`FOREMAN_STATE`, else under `$XDG_STATE_HOME/foreman`). */
     readonly published: string;
     /**
@@ -73,6 +75,7 @@ export class Paths extends Context.Service<
       policy: override("FOREMAN_POLICY", path.join(configDirectory, "policy.json")),
       pipelines,
       drafts,
+      plugins: override("FOREMAN_PLUGINS", path.join(configDirectory, "plugins.json")),
       published: override("FOREMAN_STATE", path.join(stateDirectory, "state.json")),
       checkouts,
       linearToken: path.join(configDirectory, "linear-token.json"),
@@ -92,6 +95,7 @@ export const resolve = (): {
   readonly policy: string;
   readonly pipelines: string;
   readonly drafts: string;
+  readonly plugins: string;
   readonly published: string;
   readonly checkouts: string;
   readonly linearToken: string;
@@ -105,6 +109,9 @@ export const pipelinesPath = (): string => resolve().pipelines;
 
 /** Draft pipelines: `$FOREMAN_DRAFTS`, else beside the live pipelines file. */
 export const draftsPath = (): string => resolve().drafts;
+
+/** `$FOREMAN_PLUGINS`, else `plugins.json` under the config directory. */
+export const pluginsPath = (): string => resolve().plugins;
 
 /** `$FOREMAN_STATE`, else under `$XDG_STATE_HOME/foreman`. */
 export const publishedPath = (): string => resolve().published;
