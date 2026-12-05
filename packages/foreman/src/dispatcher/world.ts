@@ -18,7 +18,6 @@ import type { Hold } from "../repository.ts";
 import { type Held } from "./model.ts";
 import { ours } from "./fleet-state.ts";
 import { routedCommit } from "../lap.ts";
-import { strandedOf } from "./placement.ts";
 import { type Item, Records } from "../records.ts";
 import { Repository } from "../repository.ts";
 import { type RepositoryError, TrackerError } from "../errors.ts";
@@ -30,6 +29,7 @@ import {
   placementIn,
   returnedFrom,
   runningPipeline,
+  strandedOf,
   workspaceOf,
 } from "./placement.ts";
 import { DispatcherState } from "./state.ts";

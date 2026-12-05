@@ -1,8 +1,7 @@
 import { DateTime, Effect, Match, Metric, Option } from "effect";
 import { Settings } from "../config.ts";
 import { taskWalls } from "../agent-rung.ts";
-import { Fleet, labelFor } from "../fleet.ts";
-import { type AgentRole, type Worker } from "../fleet.ts";
+import { Fleet, labelFor, type AgentRole, type Worker } from "../fleet.ts";
 import { authorFor, type Seat, rungsOn } from "../ladder.ts";
 import type { PerRole } from "../agent-rung.ts";
 import type { Seats } from "../reviewers.ts";
