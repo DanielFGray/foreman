@@ -14,12 +14,11 @@ import {
 import { instructionNames, isUnderReview, offersOf } from "../pipeline.ts";
 import { type PullRequestReading, readingOf } from "../pull-request-landing.ts";
 import type { Seats } from "../reviewers.ts";
-import type { Hold } from "../repository.ts";
+import { type Hold, Repository } from "../repository.ts";
 import { type Held } from "./model.ts";
 import { ours } from "./fleet-state.ts";
 import { routedCommit } from "../lap.ts";
 import { type Item, Records } from "../records.ts";
-import { Repository } from "../repository.ts";
 import { type RepositoryError, TrackerError } from "../errors.ts";
 import { type Project } from "../projects.ts";
 import { Tracker } from "../tracker.ts";

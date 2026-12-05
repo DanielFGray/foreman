@@ -13,14 +13,12 @@ import { type Seats } from "../reviewers.ts";
 import { Tracker } from "../tracker.ts";
 import { instrumentRun, runFor, spawnAs } from "./agents.ts";
 import type { Dispatchable } from "./dispatch-plan.ts";
-import { makeFailures } from "./state.ts";
-import { type Authored, type Park } from "./model.ts";
-import { noSeat } from "./model.ts";
+import { DispatcherState, makeFailures } from "./state.ts";
+import { type Authored, noSeat, type Park } from "./model.ts";
 import { runningPipeline } from "./placement.ts";
 import { makeRunActions } from "./run-actions.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeReading } from "./reading.ts";
-import { DispatcherState } from "./state.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 
 /**

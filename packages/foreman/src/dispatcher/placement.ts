@@ -18,10 +18,8 @@ import type { Project } from "../projects.ts";
 import { directoryFor } from "../paths.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import type { Stale } from "../repository.ts";
-import type { ProjectPipeline as _PP } from "../pipeline-file.ts";
-import type { DispatchState } from "./model.ts";
+import type { DispatchState, Held, Stranded } from "./model.ts";
 import type { Policy } from "../policy.ts";
-import type { Held, Stranded } from "./model.ts";
 export const placementIn = (
   pipelines: ReadonlyMap<string, ProjectPipeline>,
   task: Item,

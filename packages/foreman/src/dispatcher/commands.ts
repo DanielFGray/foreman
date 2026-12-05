@@ -3,27 +3,23 @@ import { type AgentRole, type CloseOptions, labelFor, Fleet } from "../fleet.ts"
 import { dispatchable as dispatchableRungs } from "../ladder.ts";
 import { Prompts } from "../prompt.ts";
 import { agentLog, type DiagnosticIntent, type Item, isOnboarding, Records } from "../records.ts";
-import { updatePolicy } from "../policy-file.ts";
-import { policyPath } from "../policy-file.ts";
+import { policyPath, updatePolicy } from "../policy-file.ts";
 import { grant } from "../policy.ts";
 import { openAgentOf } from "../run-step.ts";
 import { isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { reviewedBy } from "../lap.ts";
-import { workspaceOf, newWorkspace } from "./placement.ts";
+import { newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
 import { Tracker } from "../tracker.ts";
-import { killLogLine, runFor, spawnAs } from "./agents.ts";
-import { makeAgents } from "./agents.ts";
+import { killLogLine, makeAgents, runFor, spawnAs } from "./agents.ts";
 import type { Ask, Authored, InterventionTarget, Unreviewed } from "./model.ts";
 import type { Climbing } from "./fleet-state.ts";
-import { runningPipeline } from "./placement.ts";
 import { makeDispatch } from "./dispatch.ts";
-import { makeFailures } from "./state.ts";
+import { DispatcherState, makeFailures } from "./state.ts";
 import { makeIntervention } from "./intervention.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeReading } from "./reading.ts";
 import { makeRunActions } from "./run-actions.ts";
-import { DispatcherState } from "./state.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 
 /**

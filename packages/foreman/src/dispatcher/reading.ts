@@ -17,7 +17,7 @@ import { Repository } from "../repository.ts";
 import { authoredBy } from "../lap.ts";
 import { directoryFor } from "../paths.ts";
 import { labelFor } from "../fleet.ts";
-import { isUnread, waiting } from "./fleet-state.ts";
+import { failedTasks, isUnread, landedColumn, waiting } from "./fleet-state.ts";
 import { Machine } from "../machine.ts";
 import { modeOf } from "../policy.ts";
 import { Refused, RegistryError } from "../errors.ts";
@@ -28,13 +28,11 @@ import {
   type Provider,
   type Unreviewed,
 } from "./model.ts";
-import { landedColumn } from "./fleet-state.ts";
 import { DispatcherState } from "./state.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 import { makeWorld, type Observation } from "./world.ts";
 import { dispatchFrom } from "./dispatch-plan.ts";
-import { failedTasks } from "./fleet-state.ts";
 
 /** The tick's ladder and reviewers, or why they cannot dispatch. */
 export type SeatsReading =

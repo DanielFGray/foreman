@@ -1,8 +1,7 @@
 import { Option } from "effect";
 import { type Item } from "../records.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
-import { type DispatchFailure } from "./fleet-state.ts";
-import { decisionsOf, scopeRoster } from "./fleet-state.ts";
+import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
 import { authoredBy, directBase, reviewedBy } from "../lap.ts";
 import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
 import { queueFrom } from "../queue.ts";

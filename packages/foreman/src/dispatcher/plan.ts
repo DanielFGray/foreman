@@ -1,4 +1,4 @@
-import type { PerRole } from "../agent-rung.ts";
+import { type PerRole, seatAt } from "../agent-rung.ts";
 import { authoredBy, routedRung } from "../lap.ts";
 import { labelFor } from "../fleet.ts";
 import { place } from "../pipeline.ts";
@@ -6,7 +6,6 @@ import type { ProjectPipeline } from "../pipeline-file.ts";
 import type { Item } from "../records.ts";
 import { admit, permit, type Permit } from "../policy.ts";
 import type { Seats } from "../reviewers.ts";
-import { seatAt } from "../agent-rung.ts";
 import { stepOf as pullRequestStep } from "../pull-request-landing.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { reviewable } from "./fleet-state.ts";

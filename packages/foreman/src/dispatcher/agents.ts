@@ -1,10 +1,9 @@
 import { Effect, Option } from "effect";
 import { type Ladder, levelPeers, providerOf, type Seat } from "../ladder.ts";
-import { Fleet, labelFor, type SpawnOptions, type Worker } from "../fleet.ts";
+import { Fleet, labelFor, type AgentRole, type SpawnOptions, type Worker } from "../fleet.ts";
 import type { AgentNode } from "../pipeline.ts";
 import { attemptsOf, type Item } from "../records.ts";
 import { newRunFor } from "../run-record.ts";
-import type { AgentRole } from "../fleet.ts";
 
 /**
  * The task-log line a kill writes: the attempt note, plus the operator's
