@@ -5,7 +5,7 @@
  * metrics of closed agent runs at `/metrics`, and the ladder and reviewers at
  * `/models`.
  */
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   createRootRoute,
   createRoute,
@@ -16,7 +16,7 @@ import {
 } from "@tanstack/react-router";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { Published } from "foreman/published-schema";
-import { createContext, use, useCallback, useMemo, useState } from "react";
+import { createContext, use, useCallback, useEffect, useMemo, useState } from "react";
 import { Dashboard } from "./dashboard.tsx";
 import {
   MetricsPage,
@@ -28,12 +28,32 @@ import {
 import { ModelsPage } from "./models-page.tsx";
 import { graphSearchOf, graphStateOf, searchOf, type SetGraphState } from "./graph-url.ts";
 import { PipelineEditor } from "./pipeline-editor.tsx";
-import { connectionAtom, readingsAtom } from "./rpc.ts";
+import { outcomeOf, setPipelineCalls } from "./pipeline-queue.ts";
+import { connectionAtom, readingsAtom, UiRpc } from "./rpc.ts";
 import { TaskGraph } from "./task-graph.tsx";
+
+/**
+ * Installs the pipeline queue's RPC calls above the routes. Unlike an editor,
+ * this never unmounts on navigation, so a queued Save or Discard still reaches
+ * the server after its editor leaves the page.
+ */
+const usePipelineCalls = () => {
+  const edit = useAtomSet(UiRpc.mutation("PipelineEdit"), { mode: "promiseExit" });
+  const save = useAtomSet(UiRpc.mutation("PipelineSave"), { mode: "promiseExit" });
+  const discard = useAtomSet(UiRpc.mutation("PipelineDiscard"), { mode: "promiseExit" });
+  useEffect(() => {
+    setPipelineCalls({
+      edit: (project, change, flow) => edit({ payload: { project, change, flow } }).then(outcomeOf),
+      save: (project) => save({ payload: { project } }).then(outcomeOf),
+      discard: (project) => discard({ payload: { project } }).then(outcomeOf),
+    });
+  }, [edit, save, discard]);
+};
 
 /** The page. Each mount makes its own router over the browser's history. */
 export const App = () => {
   const [router] = useState(makeRouter);
+  usePipelineCalls();
   return <RouterProvider router={router} />;
 };
 

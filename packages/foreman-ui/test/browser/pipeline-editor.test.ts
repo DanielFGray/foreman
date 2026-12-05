@@ -49,6 +49,8 @@ let sent: Array<string> = [];
 
 /** While true, the page's sockets keep what the server sends instead of delivering it. */
 let holding = false;
+/** While true, a held message is passing through the first listener. */
+let delivering = false;
 /** The sockets the page opened, so a test can deliver what they held. */
 let sockets: Array<RecordingWebSocket> = [];
 
@@ -56,7 +58,7 @@ const NativeWebSocket = globalThis.WebSocket;
 /**
  * The page's socket, with every text frame it sends kept in `sent`. While
  * `holding`, a message from the server stops at the first listener, which this
- * constructor registers ahead of the page's, and `deliver` sends it on later.
+ * constructor registers ahead of the page's, until a test delivers it.
  */
 class RecordingWebSocket extends NativeWebSocket {
   private held: Array<MessageEvent> = [];
@@ -65,7 +67,7 @@ class RecordingWebSocket extends NativeWebSocket {
     super(...args);
     sockets.push(this);
     this.addEventListener("message", (event) => {
-      if (!holding) return;
+      if (!holding || delivering) return;
       event.stopImmediatePropagation();
       this.held.push(new MessageEvent("message", { data: event.data }));
     });
@@ -82,6 +84,18 @@ class RecordingWebSocket extends NativeWebSocket {
     this.held = [];
     held.forEach((event) => this.dispatchEvent(event));
   }
+
+  /** Sends on every message held now, while new ones keep stopping here. */
+  deliverHeld(): void {
+    const held = this.held;
+    this.held = [];
+    delivering = true;
+    try {
+      held.forEach((event) => this.dispatchEvent(event));
+    } finally {
+      delivering = false;
+    }
+  }
 }
 
 /** Stops the server's messages reaching the page, as a slow answer would. */
@@ -93,6 +107,15 @@ const hold = () => {
 const release = () => {
   holding = false;
   sockets.forEach((socket) => socket.deliver());
+};
+
+/**
+ * Delivers the answers already held but keeps holding, so the answer to the
+ * request the page sends next is held too. Microtasks run after this returns,
+ * so the page has not sent that request yet when new messages are still caught.
+ */
+const releaseHeld = () => {
+  sockets.forEach((socket) => socket.deliverHeld());
 };
 
 beforeAll(async () => {
@@ -108,6 +131,7 @@ beforeEach(async () => {
   sent = [];
   sockets = [];
   holding = false;
+  delivering = false;
   globalThis.WebSocket = RecordingWebSocket;
 });
 
@@ -504,9 +528,13 @@ describe("pipeline editor queue", () => {
     await userEvent.click(page.getByTestId("pipeline-discard"));
     expect(requestTags()).not.toContain("PipelineDiscard");
 
+    releaseHeld();
+    await expect.poll(() => editRequests().length).toBe(2);
+    // The second edit's answer is still held, so the discard must still wait.
+    expect(requestTags()).not.toContain("PipelineDiscard");
+
     release();
 
-    await expect.poll(() => editRequests().length).toBe(2);
     await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
     await expect
       .element(page.getByTestId("pipeline-toolbar-message"))
@@ -534,15 +562,114 @@ describe("pipeline editor queue", () => {
     await userEvent.click(page.getByTestId("pipeline-save"));
     expect(requestTags()).not.toContain("PipelineSave");
 
+    releaseHeld();
+    await expect.poll(() => editRequests().length).toBe(2);
+    // The second edit's answer is still held, so the save must still wait.
+    expect(requestTags()).not.toContain("PipelineSave");
+
     release();
 
-    await expect.poll(() => editRequests().length).toBe(2);
     await expect.element(page.getByTestId("pipeline-toolbar-message")).toHaveTextContent("Saved.");
     await expect
       .poll(async () => nextOf(await commands.savedPipeline(PROJECT), "start"))
       .toEqual(Option.some("climb"));
     expect(nextOf(await commands.savedPipeline(PROJECT), "branch")).toEqual(Option.some("start"));
     await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("still discards when an earlier edit is refused", async () => {
+    mountProject();
+    // The page still draws branch, but another writer has removed it, so the
+    // drop is refused once the answers are let through.
+    await dragNextExitOver("branch", "start");
+    hold();
+    await commands.removeDraftBlock(PROJECT, "branch");
+    releaseOver("start");
+    await expect.poll(() => editRequests().length).toBe(1);
+
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    expect(requestTags()).not.toContain("PipelineDiscard");
+
+    release();
+
+    // A refused edit drops the drops drawn over it, never the discard.
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar-message"))
+      .toHaveTextContent("Discarded.");
+  });
+
+  it("sends a queued save after the editor leaves the page", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect.poll(() => editRequests().length).toBe(1);
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+
+    await userEvent.click(page.getByTestId("pipeline-save"));
+    expect(requestTags()).not.toContain("PipelineSave");
+
+    await userEvent.click(page.getByTestId("graph-link"));
+    await expect.element(page.getByTestId("graph-page-amux")).toBeInTheDocument();
+
+    release();
+
+    await expect
+      .poll(async () => nextOf(await commands.savedPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("sends a queued discard after the editor leaves the page", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect.poll(() => editRequests().length).toBe(1);
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    expect(requestTags()).not.toContain("PipelineDiscard");
+
+    await userEvent.click(page.getByTestId("graph-link"));
+    await expect.element(page.getByTestId("graph-page-amux")).toBeInTheDocument();
+
+    release();
+
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("accepts no drop while a discard waits in the queue", async () => {
+    mountProject();
+    // A draft-only gate whose place the server has not answered yet.
+    await userEvent.selectOptions(page.getByTestId("palette-kind"), "gate");
+    await userEvent.fill(page.getByTestId("palette-id"), "extra-gate");
+    hold();
+    await userEvent.click(page.getByTestId("palette-place"));
+    await expect.poll(() => editRequests().length).toBe(1);
+    await expect.element(page.getByTestId("block-extra-gate")).toBeInTheDocument();
+
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    expect(requestTags()).not.toContain("PipelineDiscard");
+
+    // The gate is drawn from the waiting place, but the pending discard has
+    // claimed the drawing: the rejoin is not offered and no request goes out.
+    await userEvent.pointer([
+      { keys: "[MouseLeft>]", target: page.getByTestId("exit-start-next") },
+      { target: page.getByTestId("block-extra-gate") },
+    ]);
+    releaseOver("extra-gate");
+    await expect.element(page.getByTestId("drag-preview")).not.toBeInTheDocument();
+
+    release();
+
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+    expect(editRequests()).toHaveLength(1);
   });
 });
 

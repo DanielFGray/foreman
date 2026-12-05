@@ -177,13 +177,21 @@ the page's files. `foreman serve` provides it beside `supervise`.
   sent, a `Pipeline` stream frame or an edit's answer, with the edits it has not
   answered replayed over it. It sends those requests one at a time, in the order
   the operator asked for them, so the replay matches what the server applies,
-  and a refused edit drops the edits after it. The toolbar's Save and Discard
-  join that same queue: each waits for every edit already dropped, so Save
-  writes a pipeline that holds all of them and a queued edit cannot recreate a
-  discarded draft. The checks use the
-  composites and offers the `Pipeline` stream carries, the ones the server
-  checks with. Save is disabled while the drawing has problems. A loose
-  end is no problem (`docs/pipeline-engine.md`, "Loose ends").
+  and a refused edit drops the edits after it. A stream frame whose drawing is
+  older than one already drawn is ignored: with the queue answering quickly,
+  the server can send a frame it read before an edit after that edit's answer.
+  The toolbar's Save and Discard join that same queue: each waits for every edit
+  already dropped, so Save writes a pipeline that holds all of them and a
+  queued edit cannot recreate a discarded draft. The queue lives outside the
+  editor, so a Save or Discard still reaches the server when the operator
+  navigates away from the page. A refused edit drops the edits drawn over it
+  and any Save behind them, because that save would write an incomplete set,
+  but a Discard does not depend on the drops and still runs. While a Discard
+  waits, the canvas offers no drop: the drawing a new edit would change is
+  about to go. The checks use the composites and offers the `Pipeline` stream
+  carries, the ones the server checks with. Save is disabled while the drawing
+  has problems. A loose end is no problem (`docs/pipeline-engine.md`, "Loose
+  ends").
 - **Building a pipeline.** A project with no drawing shows an empty canvas,
   and the operator builds its pipeline from blocks. While the drawing has no
   blocks, the palette also offers Start from: pick checkout, worktree or direct
@@ -481,7 +489,11 @@ Each rule below is changed by this record. The record wins in each case.
   one `PipelineEdit`.
 - With the server's answers held, two drops then Discard send both edits before
   the discard, and the drafts file stays empty; two drops then Save write a
-  pipelines file that holds both edits.
+  pipelines file that holds both edits. The toolbar action is still not sent
+  while the second edit's answer is held.
+- A Discard queued behind an edit the server refuses still runs, and a pending
+  Discard refuses a new drop. A Save or Discard queued behind an in-flight edit
+  still reaches the server after the editor unmounts.
 - On a project with no drawing, the palette, drags and the inspector send the
   changes of `CHECKOUT_BUILD` in order, and Save writes the standard checkout
   pipeline, all but its exit ids.
