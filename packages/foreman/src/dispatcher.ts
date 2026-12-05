@@ -181,6 +181,14 @@ import {
 } from "./dispatcher/state.ts";
 import { makePolicyModule } from "./dispatcher/policy.ts";
 import {
+  instrumentRun,
+  killLogLine,
+  makeAgents,
+  runAttributes,
+  runFor,
+  spawnAs,
+} from "./dispatcher/agents.ts";
+import {
   type Climbing,
   decisionsOf,
   type DispatchFailure,
@@ -220,19 +228,6 @@ const runOutcomes = Metric.counter("foreman.run.outcomes", {
   incremental: true,
 });
 
-/**
- * The task-log line a kill writes: the attempt note, plus the operator's
- * reason when one was given.
- *
- * Absence is carried as absence, so a kill with no reason writes the bare
- * attempt line, and a blank one writes it too — only real text earns a suffix.
- */
-const killLogLine = (reason: Option.Option<string>): string => {
-  const note = Option.getOrElse(reason, () => "").trim();
-  const suffix = note === "" ? "" : `: ${note}`;
-  return `foreman: operator killed this attempt${suffix}`;
-};
-
 /** History read above a stopped agent's screen when looking for a usage wall. */
 const WALL_READ_LINES = 40;
 
@@ -241,15 +236,6 @@ interface UsageWall {
   readonly provider: string;
   readonly text: string;
 }
-
-/** A rung, as the multiplexer needs it: which program, and which model inside it. */
-const spawnAs = (rung: Seat, prompt: string, role: AgentRole): SpawnOptions => ({
-  kind: rung.harness,
-  model: rung.model,
-  thinking: rung.thinking,
-  prompt,
-  role,
-});
 
 /**
  * The loop that replaces the human, and the commands a dashboard can give it.
@@ -292,34 +278,8 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
     const { nudge, commanded, writePolicy, publishPolicy, watchPolicy, admitted } =
       yield* provideState(makePolicyModule);
     const { recordFailure, clearFailure } = yield* provideState(makeFailures);
+    const { stopAgents } = yield* makeAgents;
 
-    const runAttributes = (
-      task: Pick<Item, "id" | "project" | "labels" | "runs" | "charges">,
-      rung: Seat,
-      role: AgentRole,
-      ladder: Ladder,
-    ) => ({
-      task: task.id,
-      project: task.project,
-      rung: rung.name,
-      model: rung.model ?? rung.harness,
-      role,
-      // A reviewer has no level, so its attempt counts its own runs alone.
-      attempt:
-        attemptsOf(task, role === "author" ? levelPeers(ladder, rung.name) : [rung.name]) + 1,
-      labels: task.labels.join(","),
-    });
-
-    const instrumentRun = <A, E, R>(
-      task: Pick<Item, "id" | "project" | "labels" | "runs" | "charges">,
-      rung: Seat,
-      role: AgentRole,
-      ladder: Ladder,
-      effect: Effect.Effect<A, E, R>,
-    ) => {
-      const attributes = runAttributes(task, rung, role, ladder);
-      return effect.pipe(Effect.tap(() => Effect.annotateCurrentSpan(attributes)));
-    };
 
     /**
      * Reads the world once and publishes it, acting on nothing.
@@ -1373,21 +1333,6 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
           workerMemory,
           observedAt: now,
         } satisfies Interpretation;
-      });
-
-    /** The run row for an agent about to start on this task at `block`. */
-    const runFor = (task: Item, rung: Seat, block: AgentNode, commit?: string, base?: string) =>
-      newRunFor({
-        task,
-        branch: labelFor(task.id),
-        harness: rung.harness,
-        model: rung.model,
-        rung: rung.name,
-        provider: providerOf(rung),
-        role: block.role,
-        node: block.id,
-        commit,
-        base,
       });
 
     /**
@@ -3206,29 +3151,6 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
                     .pipe(Effect.orElseSucceed(() => false)),
             ),
           );
-
-    /**
-     * Ends every agent on a task's workspace.
-     *
-     * Nothing ends a settled agent but closing it, so it
-     * holds its model's memory for as long as the pane exists, and a pane
-     * already carrying a role is never dispatched into again. Every settle
-     * whose record is already in the task store therefore ends here: what the
-     * agent did is in the log, and the pane is only cost from there on. The
-     * worktree outlives the workspace, so the next role re-adopts it through
-     * `Fleet.open` with the uncommitted work still in it.
-     *
-     * All roles, not the one the labels call active. An author outlives its
-     * handoff now, so author and reviewer are legitimately live at once and
-     * naming a single role from the task store would guess wrong exactly when
-     * both exist. Every caller here means "end this task's agents" anyway.
-     */
-    const stopAgents = (worker: Worker | undefined) =>
-      worker?.owner === "foreman"
-        ? Effect.forEach([...worker.roles.keys()], (role) => fleet.stop(worker, role), {
-            discard: true,
-          })
-        : Effect.void;
 
     const dispatchDiagnostic = (
       target: InterventionTarget,
