@@ -30,7 +30,7 @@ import { makeWorkspaces } from "./workspaces.ts";
  * The commands a dashboard, the CLI and a coordinator give the dispatcher.
  *
  * Each one reads the world, acts on one row, and wakes the loop so the next
- * reading shows what it changed. They are Here rather than in the tick because
+ * reading shows what it changed. They are here rather than in the tick because
  * they are the operator's hand, not the loop's own decision.
  */
 export const makeCommands = Effect.gen(function* () {

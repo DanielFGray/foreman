@@ -13,7 +13,7 @@ type RepoOf = Effect.Success<ReturnType<typeof checkoutRepo>>;
  * The world records the work, so everything a tick decides is read back from
  * it. Three things are not in the world because foreman made them: how a
  * dispatch attempt failed, the wake queue that ends a poll early, and the
- * published reading itself. They are a service so a split module reaches them
+ * published reading itself. They are a service so each dispatcher module reaches them
  * through Context, the same way it reaches `Fleet` or `Records`.
  */
 export interface DispatcherStateShape {
