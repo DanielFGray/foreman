@@ -8,7 +8,7 @@ import { createServer } from "node:net";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EMPTY_FLEET } from "../../foreman/src/dispatcher.ts";
+import { EMPTY_FLEET } from "../../foreman/src/dispatcher/index.ts";
 import { Fleet, type Worker } from "../../foreman/src/fleet.ts";
 import { FleetError } from "../../foreman/src/errors.ts";
 import { Settings } from "../../foreman/src/config.ts";

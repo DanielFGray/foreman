@@ -1,7 +1,15 @@
 import { DateTime, Effect, Fiber, Option, Ref, SubscriptionRef } from "effect";
 import { Registry } from "../registry.ts";
 import { Quota } from "../quota.ts";
-import { dispatchable as dispatchableRungs, ladderProblem, type Ladder, providerOf, providersOf, rungsOn, seatsOn } from "../ladder.ts";
+import {
+  dispatchable as dispatchableRungs,
+  ladderProblem,
+  type Ladder,
+  providerOf,
+  providersOf,
+  rungsOn,
+  seatsOn,
+} from "../ladder.ts";
 import { type Reviewer, type Seats } from "../reviewers.ts";
 import { Settings } from "../config.ts";
 import { Records } from "../records.ts";
@@ -13,7 +21,13 @@ import { isUnread, waiting } from "./fleet-state.ts";
 import { Machine } from "../machine.ts";
 import { modeOf } from "../policy.ts";
 import { Refused, RegistryError } from "../errors.ts";
-import { type Active, type Held, type Interpretation, type Provider, type Unreviewed } from "./model.ts";
+import {
+  type Active,
+  type Held,
+  type Interpretation,
+  type Provider,
+  type Unreviewed,
+} from "./model.ts";
 import { landedColumn } from "./fleet-state.ts";
 import { DispatcherState } from "./state.ts";
 import { makePolicyModule } from "./policy.ts";
@@ -51,346 +65,342 @@ export const makeReading = Effect.gen(function* () {
   const { observe } = yield* makeWorld;
   const { eachProject } = yield* makeWorkspaces;
 
-    /**
-     * Reads the world once and publishes it, acting on nothing.
-     *
-     * The first half of every tick, and the whole of what a one-shot command
-     * needs before it acts on a row: the command line holds no dashboard, so
-     * this is how it learns which rows exist.
-     */
-    const read = (reading: SeatsReading) =>
-      Effect.gen(function* () {
-        const seats = reading._tag === "Usable" ? reading.seats : NO_SEATS;
-        // Read once and handed to both readings. A tick observes twice — before
-        // it acts, and again on fresh eyes before it fills — while an allowance
-        // moves on the order of hours, so asking each provider twice a poll
-        // would be a request every few seconds for a number that cannot have
-        // changed between them.
-        //
-        // Forked rather than awaited, because it is the slowest read in the tick
-        // and the last one any decision needs: a provider is asked over the
-        // network, while everything below is a local store or a git checkout.
-        // Waiting for it first is the tick standing still for as long as the
-        // slowest account takes to answer. It is still this tick's reading — the
-        // join is before anything interprets it — so nothing is decided from a
-        // probe that finished during an earlier tick.
-        //
-        // Asked at all only where the answer has a consumer. A fleet that is not
-        // running dispatches nothing, so no gate reads an allowance, and the
-        // spent accounts in attention are not what stopped it — the policy is,
-        // and the published reading already says so. Probing on regardless is a
-        // network request every poll to explain a halt that has another cause.
-        // The policy is the previous reading's: a pause takes one poll to stop
-        // the probes, and the probe is all that lags.
-        const previousPolicy = (yield* SubscriptionRef.get(state)).policy;
-        const wanted = modeOf(previousPolicy) === "running" || !(yield* Ref.get(everProbed));
-        if (wanted) yield* Ref.set(everProbed, true);
-        const probing = yield* Effect.forkChild(
-          wanted ? readProviders(seats) : Effect.succeed<ReadonlyArray<Provider>>([]),
+  /**
+   * Reads the world once and publishes it, acting on nothing.
+   *
+   * The first half of every tick, and the whole of what a one-shot command
+   * needs before it acts on a row: the command line holds no dashboard, so
+   * this is how it learns which rows exist.
+   */
+  const read = (reading: SeatsReading) =>
+    Effect.gen(function* () {
+      const seats = reading._tag === "Usable" ? reading.seats : NO_SEATS;
+      // Read once and handed to both readings. A tick observes twice — before
+      // it acts, and again on fresh eyes before it fills — while an allowance
+      // moves on the order of hours, so asking each provider twice a poll
+      // would be a request every few seconds for a number that cannot have
+      // changed between them.
+      //
+      // Forked rather than awaited, because it is the slowest read in the tick
+      // and the last one any decision needs: a provider is asked over the
+      // network, while everything below is a local store or a git checkout.
+      // Waiting for it first is the tick standing still for as long as the
+      // slowest account takes to answer. It is still this tick's reading — the
+      // join is before anything interprets it — so nothing is decided from a
+      // probe that finished during an earlier tick.
+      //
+      // Asked at all only where the answer has a consumer. A fleet that is not
+      // running dispatches nothing, so no gate reads an allowance, and the
+      // spent accounts in attention are not what stopped it — the policy is,
+      // and the published reading already says so. Probing on regardless is a
+      // network request every poll to explain a halt that has another cause.
+      // The policy is the previous reading's: a pause takes one poll to stop
+      // the probes, and the probe is all that lags.
+      const previousPolicy = (yield* SubscriptionRef.get(state)).policy;
+      const wanted = modeOf(previousPolicy) === "running" || !(yield* Ref.get(everProbed));
+      if (wanted) yield* Ref.set(everProbed, true);
+      const probing = yield* Effect.forkChild(
+        wanted ? readProviders(seats) : Effect.succeed<ReadonlyArray<Provider>>([]),
+      );
+      const observation = yield* observe(seats);
+      // A tick that did not ask carries the last answer rather than publishing
+      // an empty set, because "not read" and "no accounts" look identical on a
+      // dashboard and only one of them is true. Carried for the view alone:
+      // the gate that reads an allowance runs only while the fleet is
+      // running, and a running fleet probes on every tick, so no
+      // dispatch is ever decided from a reading this line kept.
+      const previous = yield* SubscriptionRef.get(state);
+      const providers = wanted ? yield* Fiber.join(probing) : previous.providers;
+
+      const interpreted = yield* interpret(observation, providers);
+      const current =
+        reading._tag === "Usable" ? interpreted : withLadderHold(interpreted, reading.reason);
+      yield* SubscriptionRef.set(state, current);
+      // The file may have changed after this reading took its copy, and then
+      // this set overwrote the watcher's newer copy, so publish the file again.
+      yield* publishPolicy;
+      return { current, providers };
+    });
+
+  /**
+   * A rung or reviewer whose account cannot be named is dispatched blind:
+   * foreman cannot ask whether it has room left, so the fleet learns it is
+   * out of quota by spending a run on it. Not an error, and the operator is
+   * the one who can say which plan a bare harness is signed in to, so the
+   * warning names the seats. Logged when the set changes, not every poll.
+   */
+  const warnBlind = (ladder: Ladder, reviewers: ReadonlyArray<Reviewer>) =>
+    Effect.gen(function* () {
+      const blind = [...dispatchableRungs(ladder), ...reviewers]
+        .filter((seat) => providerOf(seat) === undefined)
+        .map((seat) => `"${seat.name}"`);
+      const note = blind.length === 0 ? undefined : blind.join(", ");
+      if (note === (yield* Ref.get(lastBlind))) return;
+      yield* Ref.set(lastBlind, note);
+      if (note !== undefined) {
+        yield* Effect.logWarning(
+          `no provider derivable for ${note} in the registry — set "provider" on each so foreman can read its remaining quota before dispatching`,
         );
-        const observation = yield* observe(seats);
-        // A tick that did not ask carries the last answer rather than publishing
-        // an empty set, because "not read" and "no accounts" look identical on a
-        // dashboard and only one of them is true. Carried for the view alone:
-        // the gate that reads an allowance runs only while the fleet is
-        // running, and a running fleet probes on every tick, so no
-        // dispatch is ever decided from a reading this line kept.
-        const previous = yield* SubscriptionRef.get(state);
-        const providers = wanted ? yield* Fiber.join(probing) : previous.providers;
-
-        const interpreted = yield* interpret(observation, providers);
-        const current =
-          reading._tag === "Usable" ? interpreted : withLadderHold(interpreted, reading.reason);
-        yield* SubscriptionRef.set(state, current);
-        // The file may have changed after this reading took its copy, and then
-        // this set overwrote the watcher's newer copy, so publish the file again.
-        yield* publishPolicy;
-        return { current, providers };
-      });
-
-
-    /**
-     * A rung or reviewer whose account cannot be named is dispatched blind:
-     * foreman cannot ask whether it has room left, so the fleet learns it is
-     * out of quota by spending a run on it. Not an error, and the operator is
-     * the one who can say which plan a bare harness is signed in to, so the
-     * warning names the seats. Logged when the set changes, not every poll.
-     */
-    const warnBlind = (ladder: Ladder, reviewers: ReadonlyArray<Reviewer>) =>
-      Effect.gen(function* () {
-        const blind = [...dispatchableRungs(ladder), ...reviewers]
-          .filter((seat) => providerOf(seat) === undefined)
-          .map((seat) => `"${seat.name}"`);
-        const note = blind.length === 0 ? undefined : blind.join(", ");
-        if (note === (yield* Ref.get(lastBlind))) return;
-        yield* Ref.set(lastBlind, note);
-        if (note !== undefined) {
-          yield* Effect.logWarning(
-            `no provider derivable for ${note} in the registry — set "provider" on each so foreman can read its remaining quota before dispatching`,
-          );
-        }
-      });
-
-    /** A registry that cannot be read refuses as an unusable ladder does, naming the read. */
-    const registryUnreadable = (error: RegistryError) =>
-      new Refused({ detail: `registry unreadable: ${error.detail}` });
-
-    /**
-     * The ladder and the reviewers, read from the registry as one reading, or
-     * refused with the reason they cannot dispatch. Every hand command reads
-     * through here, so a command refuses on an unusable ladder instead of
-     * acting on it.
-     */
-    const seatsNow = Effect.gen(function* () {
-      const ladder = yield* registry.readLadder.pipe(Effect.mapError(registryUnreadable));
-      const reviewers = yield* registry.readReviewers.pipe(Effect.mapError(registryUnreadable));
-      const problem = ladderProblem(ladder);
-      if (problem !== undefined) return yield* new Refused({ detail: problem });
-      return { ladder, reviewers } satisfies Seats;
+      }
     });
 
-    /**
-     * A tick's reading of the ladder: `Usable` with its seats, or `Unusable`
-     * with the reason. Read every tick, so `foreman ladder disable` and a
-     * reviewer edit reach the next dispatch with no restart, and serve keeps
-     * running when the ladder cannot dispatch.
-     */
-    const readSeats = seatsNow.pipe(
-      Effect.tap(({ ladder, reviewers }) => warnBlind(ladder, reviewers)),
-      Effect.map((seats): SeatsReading => ({ _tag: "Usable", seats })),
-      Effect.catchTag("Refused", (refused) =>
-        Effect.succeed<SeatsReading>({ _tag: "Unusable", reason: refused.detail }),
-      ),
-    );
+  /** A registry that cannot be read refuses as an unusable ladder does, naming the read. */
+  const registryUnreadable = (error: RegistryError) =>
+    new Refused({ detail: `registry unreadable: ${error.detail}` });
 
-    /** The seats an unusable ladder is observed with: none, so nothing is offered or chosen. */
-    const NO_SEATS: Seats = { ladder: [], reviewers: [] };
+  /**
+   * The ladder and the reviewers, read from the registry as one reading, or
+   * refused with the reason they cannot dispatch. Every hand command reads
+   * through here, so a command refuses on an unusable ladder instead of
+   * acting on it.
+   */
+  const seatsNow = Effect.gen(function* () {
+    const ladder = yield* registry.readLadder.pipe(Effect.mapError(registryUnreadable));
+    const reviewers = yield* registry.readReviewers.pipe(Effect.mapError(registryUnreadable));
+    const problem = ladderProblem(ladder);
+    if (problem !== undefined) return yield* new Refused({ detail: problem });
+    return { ladder, reviewers } satisfies Seats;
+  });
 
-    /** The world read as a tick reads it, for a command that reads without acting. */
-    const readWorld = readSeats.pipe(Effect.flatMap(read));
+  /**
+   * A tick's reading of the ladder: `Usable` with its seats, or `Unusable`
+   * with the reason. Read every tick, so `foreman ladder disable` and a
+   * reviewer edit reach the next dispatch with no restart, and serve keeps
+   * running when the ladder cannot dispatch.
+   */
+  const readSeats = seatsNow.pipe(
+    Effect.tap(({ ladder, reviewers }) => warnBlind(ladder, reviewers)),
+    Effect.map((seats): SeatsReading => ({ _tag: "Usable", seats })),
+    Effect.catchTag("Refused", (refused) =>
+      Effect.succeed<SeatsReading>({ _tag: "Unusable", reason: refused.detail }),
+    ),
+  );
 
-    /**
-     * Holds every open project for the ladder's reason, over the reading this
-     * tick took. The rows it adds are the only ones that name the ladder, so a
-     * reading that is usable publishes none.
-     */
-    const withLadderHold = (current: Interpretation, reason: string): Interpretation => ({
-      ...current,
-      held: [
-        ...current.held,
-        ...current.projects.map((project): Held => ({
-          project: project.name,
-          reason: "ladder",
-          detail: reason,
-        })),
-      ],
-    });
+  /** The seats an unusable ladder is observed with: none, so nothing is offered or chosen. */
+  const NO_SEATS: Seats = { ladder: [], reviewers: [] };
 
+  /** The world read as a tick reads it, for a command that reads without acting. */
+  const readWorld = readSeats.pipe(Effect.flatMap(read));
 
-    /**
-     * What each account behind the ladder has left of its allowance.
-     *
-     * A provider foreman could not read is carried to the dashboard but never
-     * counted as spent: an unreachable usage endpoint is foreman's own network
-     * trouble, and stopping the fleet on it would be the opposite of what the
-     * gate is for. Its rungs stay dispatchable and an agent meets the wall
-     * itself.
-     */
-    const readProviders = (seats: Seats) =>
-      Effect.forEach(
-        providersOf(seats.ladder, seats.reviewers),
-        (provider) =>
-          quota.usage(provider).pipe(
-            Effect.map((usage): Provider => ({
-              provider,
-              plan: usage.plan,
-              allowances: usage.allowances,
-              rungs: rungsOn(seats.ladder, provider),
-              reviewers: seatsOn(seats.reviewers, provider),
-              unreadable: undefined,
-            })),
-            Effect.catch((error) =>
-              (error.permanent
-                ? // A permanent failure — an account with no usage source, a
-                  // missing credential, an expired token — repeats on every poll,
-                  // so it is carried to the dashboard and never logged. Only a
-                  // transient one, which may clear by itself, is worth a line.
-                  Effect.void
-                : Effect.logWarning(`quota unreadable for ${provider}: ${error.detail}`)
-              ).pipe(
-                Effect.as<Provider>({
-                  provider,
-                  plan: undefined,
-                  allowances: [],
-                  rungs: rungsOn(seats.ladder, provider),
-                  reviewers: seatsOn(seats.reviewers, provider),
-                  unreadable: error.detail,
-                }),
-              ),
+  /**
+   * Holds every open project for the ladder's reason, over the reading this
+   * tick took. The rows it adds are the only ones that name the ladder, so a
+   * reading that is usable publishes none.
+   */
+  const withLadderHold = (current: Interpretation, reason: string): Interpretation => ({
+    ...current,
+    held: [
+      ...current.held,
+      ...current.projects.map((project): Held => ({
+        project: project.name,
+        reason: "ladder",
+        detail: reason,
+      })),
+    ],
+  });
+
+  /**
+   * What each account behind the ladder has left of its allowance.
+   *
+   * A provider foreman could not read is carried to the dashboard but never
+   * counted as spent: an unreachable usage endpoint is foreman's own network
+   * trouble, and stopping the fleet on it would be the opposite of what the
+   * gate is for. Its rungs stay dispatchable and an agent meets the wall
+   * itself.
+   */
+  const readProviders = (seats: Seats) =>
+    Effect.forEach(
+      providersOf(seats.ladder, seats.reviewers),
+      (provider) =>
+        quota.usage(provider).pipe(
+          Effect.map((usage): Provider => ({
+            provider,
+            plan: usage.plan,
+            allowances: usage.allowances,
+            rungs: rungsOn(seats.ladder, provider),
+            reviewers: seatsOn(seats.reviewers, provider),
+            unreadable: undefined,
+          })),
+          Effect.catch((error) =>
+            (error.permanent
+              ? // A permanent failure — an account with no usage source, a
+                // missing credential, an expired token — repeats on every poll,
+                // so it is carried to the dashboard and never logged. Only a
+                // transient one, which may clear by itself, is worth a line.
+                Effect.void
+              : Effect.logWarning(`quota unreadable for ${provider}: ${error.detail}`)
+            ).pipe(
+              Effect.as<Provider>({
+                provider,
+                plan: undefined,
+                allowances: [],
+                rungs: rungsOn(seats.ladder, provider),
+                reviewers: seatsOn(seats.reviewers, provider),
+                unreadable: error.detail,
+              }),
             ),
           ),
-        { concurrency: "unbounded" },
+        ),
+      { concurrency: "unbounded" },
+    );
+
+  /** What fill decides from: one reading, narrowed to what a dispatch turns on. */
+  const readDispatch = (providers: ReadonlyArray<Provider>, seats: Seats) =>
+    Effect.gen(function* () {
+      const failed = failedTasks(yield* Ref.get(dispatchFailures));
+      // Read once per tick, for fill alone: which rung of a level is next
+      // in turn turns no gate, so the wide reading has no use for it.
+      const lastStarts = yield* records.lastStarts;
+      return {
+        ...dispatchFrom(yield* observe(seats), providers, failed),
+        lastStarts,
+      };
+    });
+
+  /**
+   * Everything one observation implies, including what only a person reads.
+   *
+   * `dispatchFrom` plus the columns a dashboard draws and nothing decides
+   * from — which cost a store read per branch and a `git status` per
+   * worktree, and are why the tick's second reading calls `dispatchFrom`
+   * directly instead of coming back through here.
+   */
+  const interpret = (observation: Observation, providers: ReadonlyArray<Provider>) =>
+    Effect.gen(function* () {
+      const failed = failedTasks(yield* Ref.get(dispatchFailures));
+      const current = dispatchFrom(observation, providers, failed);
+      const { claimed, reviewing, queue, branches, projects } = observation;
+      const { committed } = current;
+      const ownedByTask = new Set(current.owned.map((entry) => entry.task.id));
+
+      // Everything below is read for a person to look at rather than for a
+      // dispatch to turn on, which is why it is here and not in `dispatchFrom`:
+      // the tick's second reading skips all of it.
+      const landed = yield* eachProject(projects, (project) => records.landed(project.name));
+
+      const now = yield* DateTime.now;
+
+      const workCandidates = new Map(
+        [...queue, ...claimed, ...reviewing]
+          .filter(
+            (task) =>
+              authoredBy(task) !== undefined &&
+              !committed.has(task.id) &&
+              !ownedByTask.has(task.id),
+          )
+          .map((task) => [task.id, task]),
       );
+      const holdingWork = yield* Effect.forEach(workCandidates.values(), (task) =>
+        repository.holdsWork(directoryFor(task.project, task.id), labelFor(task.id)).pipe(
+          Effect.map((holdsWork) => (holdsWork ? [task.id] : [])),
+          Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+        ),
+      ).pipe(Effect.map((ids) => ids.flat()));
+      const resumable = new Set([...committed, ...holdingWork]);
 
-
-    /** What fill decides from: one reading, narrowed to what a dispatch turns on. */
-    const readDispatch = (providers: ReadonlyArray<Provider>, seats: Seats) =>
-      Effect.gen(function* () {
-        const failed = failedTasks(yield* Ref.get(dispatchFailures));
-        // Read once per tick, for fill alone: which rung of a level is next
-        // in turn turns no gate, so the wide reading has no use for it.
-        const lastStarts = yield* records.lastStarts;
-        return {
-          ...dispatchFrom(yield* observe(seats), providers, failed),
-          lastStarts,
-        };
-      });
-
-    /**
-     * Everything one observation implies, including what only a person reads.
-     *
-     * `dispatchFrom` plus the columns a dashboard draws and nothing decides
-     * from — which cost a store read per branch and a `git status` per
-     * worktree, and are why the tick's second reading calls `dispatchFrom`
-     * directly instead of coming back through here.
-     */
-    const interpret = (observation: Observation, providers: ReadonlyArray<Provider>) =>
-      Effect.gen(function* () {
-        const failed = failedTasks(yield* Ref.get(dispatchFailures));
-        const current = dispatchFrom(observation, providers, failed);
-        const { claimed, reviewing, queue, branches, projects } = observation;
-        const { committed } = current;
-        const ownedByTask = new Set(current.owned.map((entry) => entry.task.id));
-
-        // Everything below is read for a person to look at rather than for a
-        // dispatch to turn on, which is why it is here and not in `dispatchFrom`:
-        // the tick's second reading skips all of it.
-        const landed = yield* eachProject(projects, (project) => records.landed(project.name));
-
-        const now = yield* DateTime.now;
-
-        const workCandidates = new Map(
-          [...queue, ...claimed, ...reviewing]
-            .filter(
-              (task) =>
-                authoredBy(task) !== undefined &&
-                !committed.has(task.id) &&
-                !ownedByTask.has(task.id),
-            )
-            .map((task) => [task.id, task]),
-        );
-        const holdingWork = yield* Effect.forEach(workCandidates.values(), (task) =>
-          repository.holdsWork(directoryFor(task.project, task.id), labelFor(task.id)).pipe(
-            Effect.map((holdsWork) => (holdsWork ? [task.id] : [])),
-            Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-          ),
-        ).pipe(Effect.map((ids) => ids.flat()));
-        const resumable = new Set([...committed, ...holdingWork]);
-
-        // Every branch, joined to whatever the task store still says about its task. Read
-        // for all of them rather than for a pre-filtered few, so the one rule
-        // that decides which are unread sees the same rows the operator does.
-        // A branch whose task was deleted outright resolves to nothing at all,
-        // and it is the reason to read git rather than the task store, so it is kept.
-        //
-        // Oldest first, which is the order they are recovered in.
-        const unreviewed = yield* Effect.forEach(branches, ({ branch, task, project, merged }) =>
-          records.show(task).pipe(
-            Effect.map((item) => ({
-              title: item.title as string | undefined,
-              status: item.status as string | undefined,
-              activity: item.lastActivityAt as Date | undefined,
-            })),
-            Effect.orElseSucceed(() => ({
-              title: undefined,
-              status: undefined,
-              activity: undefined,
-            })),
-            Effect.map((item) => ({
+      // Every branch, joined to whatever the task store still says about its task. Read
+      // for all of them rather than for a pre-filtered few, so the one rule
+      // that decides which are unread sees the same rows the operator does.
+      // A branch whose task was deleted outright resolves to nothing at all,
+      // and it is the reason to read git rather than the task store, so it is kept.
+      //
+      // Oldest first, which is the order they are recovered in.
+      const unreviewed = yield* Effect.forEach(branches, ({ branch, task, project, merged }) =>
+        records.show(task).pipe(
+          Effect.map((item) => ({
+            title: item.title as string | undefined,
+            status: item.status as string | undefined,
+            activity: item.lastActivityAt as Date | undefined,
+          })),
+          Effect.orElseSucceed(() => ({
+            title: undefined,
+            status: undefined,
+            activity: undefined,
+          })),
+          Effect.map((item) => ({
+            project,
+            branch,
+            task,
+            merged,
+            ...item,
+          })),
+        ),
+      ).pipe(
+        Effect.map((rows) =>
+          rows
+            .filter(isUnread)
+            // `merged` is what the rule was decided from, and every surviving
+            // row has the same answer, so it is not carried into the column.
+            .map(({ project, branch, task, title, status, activity }): Unreviewed => ({
               project,
               branch,
               task,
-              merged,
-              ...item,
-            })),
+              title,
+              status,
+              activity,
+            }))
+            .sort((first, second) => waiting(first) - waiting(second)),
+        ),
+      );
+
+      // A task whose dispatch failed twice with the same error is a decision,
+      // not a queue entry to keep offering. The failure rides the row so the
+      // operator sees what to clear before retrying. The tally lives across
+      // ticks, so the decision outlasts the tick that recorded the failure.
+      const failedDecisions = yield* Effect.forEach(failed, ([task, failure]) =>
+        records.show(task).pipe(
+          Effect.map((item): Active => ({
+            task: item,
+            worker: undefined,
+            kind: undefined,
+            cause: { _tag: "DispatchFailed", detail: failure.detail },
+          })),
+          // The task may have been closed or deleted since it failed.
+          Effect.orElseSucceed(() => undefined),
+        ),
+      ).pipe(Effect.map((rows) => rows.filter((row): row is Active => row !== undefined)));
+
+      // The GitHub repo of each project whose checkout is on GitHub, whatever
+      // its tracker: the same read the pull-request landing makes, cached per
+      // checkout once it answers. A checkout with no GitHub remote has none.
+      const repos = new Map(
+        yield* Effect.forEach(observation.everyProject, (project) =>
+          repoOf(project.name).pipe(
+            Effect.map((repo) => [[project.name, repo] as const]),
+            Effect.orElseSucceed(() => []),
           ),
-        ).pipe(
-          Effect.map((rows) =>
-            rows
-              .filter(isUnread)
-              // `merged` is what the rule was decided from, and every surviving
-              // row has the same answer, so it is not carried into the column.
-              .map(({ project, branch, task, title, status, activity }): Unreviewed => ({
-                project,
-                branch,
-                task,
-                title,
-                status,
-                activity,
-              }))
-              .sort((first, second) => waiting(first) - waiting(second)),
-          ),
-        );
+        ).pipe(Effect.map((entries) => entries.flat())),
+      );
 
-        // A task whose dispatch failed twice with the same error is a decision,
-        // not a queue entry to keep offering. The failure rides the row so the
-        // operator sees what to clear before retrying. The tally lives across
-        // ticks, so the decision outlasts the tick that recorded the failure.
-        const failedDecisions = yield* Effect.forEach(failed, ([task, failure]) =>
-          records.show(task).pipe(
-            Effect.map((item): Active => ({
-              task: item,
-              worker: undefined,
-              kind: undefined,
-              cause: { _tag: "DispatchFailed", detail: failure.detail },
-            })),
-            // The task may have been closed or deleted since it failed.
-            Effect.orElseSucceed(() => undefined),
-          ),
-        ).pipe(Effect.map((rows) => rows.filter((row): row is Active => row !== undefined)));
+      // Free RAM and per-worker RSS: a hint for the operator, never a gate.
+      // Each worker's worktree (else its directory) is the attribution root;
+      // children under that cwd count toward the same worker.
+      const roots = current.workers.map((worker) => ({
+        task: worker.task,
+        directory: worker.worktree ?? worker.directory,
+      }));
+      const [availableMemory, byDirectory] = yield* Effect.all([
+        machine.available,
+        machine.residentUnder(roots.map((root) => root.directory)),
+      ]);
+      const workerMemory = new Map(
+        roots.map((root) => [root.task, byDirectory.get(root.directory) ?? 0] as const),
+      );
 
-        // The GitHub repo of each project whose checkout is on GitHub, whatever
-        // its tracker: the same read the pull-request landing makes, cached per
-        // checkout once it answers. A checkout with no GitHub remote has none.
-        const repos = new Map(
-          yield* Effect.forEach(observation.everyProject, (project) =>
-            repoOf(project.name).pipe(
-              Effect.map((repo) => [[project.name, repo] as const]),
-              Effect.orElseSucceed(() => []),
-            ),
-          ).pipe(Effect.map((entries) => entries.flat())),
-        );
-
-        // Free RAM and per-worker RSS: a hint for the operator, never a gate.
-        // Each worker's worktree (else its directory) is the attribution root;
-        // children under that cwd count toward the same worker.
-        const roots = current.workers.map((worker) => ({
-          task: worker.task,
-          directory: worker.worktree ?? worker.directory,
-        }));
-        const [availableMemory, byDirectory] = yield* Effect.all([
-          machine.available,
-          machine.residentUnder(roots.map((root) => root.directory)),
-        ]);
-        const workerMemory = new Map(
-          roots.map((root) => [root.task, byDirectory.get(root.directory) ?? 0] as const),
-        );
-
-        return {
-          ...current,
-          resumable,
-          unreviewed,
-          // Newest landing first: the column is history, and the task store returns it
-          // grouped by project in config order rather than by when work landed.
-          landed: landedColumn(landed, now, settings.landedWindow),
-          decisions: [...current.decisions, ...failedDecisions],
-          repos,
-          availableMemory: Option.getOrUndefined(availableMemory),
-          workerMemory,
-          observedAt: now,
-        } satisfies Interpretation;
-      });
-
+      return {
+        ...current,
+        resumable,
+        unreviewed,
+        // Newest landing first: the column is history, and the task store returns it
+        // grouped by project in config order rather than by when work landed.
+        landed: landedColumn(landed, now, settings.landedWindow),
+        decisions: [...current.decisions, ...failedDecisions],
+        repos,
+        availableMemory: Option.getOrUndefined(availableMemory),
+        workerMemory,
+        observedAt: now,
+      } satisfies Interpretation;
+    });
 
   return { seatsNow, read, readProviders, readSeats, readWorld, readDispatch, withLadderHold };
 });

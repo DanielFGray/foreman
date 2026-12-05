@@ -1,24 +1,10 @@
-import { DateTime, Effect, Option } from "effect";
-import { type Policy, type Permit, type Scopes } from "../policy.ts";
-import {
-  type AgentNode,
-  type CheckNode,
-  type DoneNode,
-  isUnderReview,
-  type LandNode,
-  type Pipeline,
-  type Placement,
-} from "../pipeline.ts";
-import { type ProjectPipeline } from "../pipeline-file.ts";
-import { type PullRequestReading } from "../pull-request-landing.ts";
-import { type Item, type EpicProgress } from "../records.ts";
-import { type Seats } from "../reviewers.ts";
-import { type Worker } from "../fleet.ts";
-import { type Active, type Ask, type Held, type Park, type Plan, type PlannedCheck, type PlannedDispatch, type PlannedLanding, type Provider, type PullRequestLanding, type StaleRow } from "./model.ts";
+import { Option } from "effect";
+import { type Item } from "../records.ts";
+import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure } from "./fleet-state.ts";
-import { decisionsOf, isUnread, landedColumn, reviewable, scopeRoster, waiting } from "./fleet-state.ts";
+import { decisionsOf, scopeRoster } from "./fleet-state.ts";
 import { authoredBy, directBase, reviewedBy } from "../lap.ts";
-import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, runningPipeline, strandedOf, workspaceOf } from "./placement.ts";
+import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
 import { queueFrom } from "../queue.ts";
 import { walledSeats } from "../quota.ts";
 import type { Observation } from "./world.ts";
@@ -27,294 +13,289 @@ import { candidatesFrom, planFrom } from "./plan.ts";
 /** What fill decides from: the plan, narrowed to what a dispatch turns on. */
 export type Dispatchable = ReturnType<typeof dispatchFrom>;
 
-    /**
-     * Everything one reading of the world implies, without asking it again.
-     *
-     * Pure, because that is what lets the narrow reading fill feeds on and the
-     * wide one the dashboard draws be the same answer by construction rather
-     * than by two code paths agreeing. Nothing here may reach for the store or
-     * git: a value that needs another read belongs in `interpret`.
-     */
+/**
+ * Everything one reading of the world implies, without asking it again.
+ *
+ * Pure, because that is what lets the narrow reading fill feeds on and the
+ * wide one the dashboard draws be the same answer by construction rather
+ * than by two code paths agreeing. Nothing here may reach for the store or
+ * git: a value that needs another read belongs in `interpret`.
+ */
 export const dispatchFrom = (
-      observation: Observation,
-      providers: ReadonlyArray<Provider>,
-      failed: ReadonlyArray<readonly [string, DispatchFailure]>,
-    ) => {
-      const {
-        projects,
-        open,
-        readings,
-        roster,
-        seats,
-        held: observedHeld,
-        claimed,
-        reviewing,
-        stranded,
-        epics,
-        queue,
-        policy,
-        policyError,
-        pipelines,
-        scopes,
-        branches,
-        changes,
-        pullRequests,
-        urls,
-        everyProject,
-      } = observation;
+  observation: Observation,
+  providers: ReadonlyArray<Provider>,
+  failed: ReadonlyArray<readonly [string, DispatchFailure]>,
+) => {
+  const {
+    open,
+    readings,
+    roster,
+    seats,
+    held: observedHeld,
+    claimed,
+    reviewing,
+    stranded,
+    epics,
+    queue,
+    policy,
+    policyError,
+    pipelines,
+    scopes,
+    branches,
+    changes,
+    pullRequests,
+    urls,
+    everyProject,
+  } = observation;
 
-      const tasks = new Map(
-        readings.flatMap(({ worker, task }) =>
-          Option.isSome(task) ? [[worker.task, task.value] as const] : [],
-        ),
-      );
+  const tasks = new Map(
+    readings.flatMap(({ worker, task }) =>
+      Option.isSome(task) ? [[worker.task, task.value] as const] : [],
+    ),
+  );
 
-      // A workspace in a project foreman manages whose task the store denies.
-      // Nothing will ever be dispatched into it and no task records it, so it
-      // would otherwise sit open forever — the one residue foreman can name
-      // but not prove is spent, because the worktree may still hold work.
-      // A hand worker with no task in the store is not an orphan: the coordinator
-      // that started it owns it, and `close` would end the coordinator's work.
-      const orphans = readings.flatMap(({ worker, task }) =>
-        Option.isNone(task) && worker.owner === "foreman" ? [worker] : [],
-      );
+  // A workspace in a project foreman manages whose task the store denies.
+  // Nothing will ever be dispatched into it and no task records it, so it
+  // would otherwise sit open forever — the one residue foreman can name
+  // but not prove is spent, because the worktree may still hold work.
+  // A hand worker with no task in the store is not an orphan: the coordinator
+  // that started it owns it, and `close` would end the coordinator's work.
+  const orphans = readings.flatMap(({ worker, task }) =>
+    Option.isNone(task) && worker.owner === "foreman" ? [worker] : [],
+  );
 
-      const { owned, workers } = scopeRoster(roster, tasks);
-      const ownedByTask = new Map(owned.map((entry) => [entry.task.id, entry]));
+  const { owned, workers } = scopeRoster(roster, tasks);
+  const ownedByTask = new Map(owned.map((entry) => [entry.task.id, entry]));
 
-      // Authorship, not availability. A branch whose commits the checkout
-      // already has still proves the author wrote something — and a task in
-      // review whose branch was merged by hand needs landing, not requeueing.
-      // A task on the operator's own branch has no branch of its own: its
-      // author wrote something when the tip moved past the commit it started from.
-      const committed = new Set([
-        ...branches.filter((entry) => !entry.empty).map((entry) => entry.task),
-        ...[...claimed, ...reviewing]
-          .filter(
-            (task) =>
-              workspaceOf(pipelines, task) === "none" &&
-              task.tip !== undefined &&
-              task.tip !== directBase(task),
-          )
-          .map((task) => task.id),
-      ]);
+  // Authorship, not availability. A branch whose commits the checkout
+  // already has still proves the author wrote something — and a task in
+  // review whose branch was merged by hand needs landing, not requeueing.
+  // A task on the operator's own branch has no branch of its own: its
+  // author wrote something when the tip moved past the commit it started from.
+  const committed = new Set([
+    ...branches.filter((entry) => !entry.empty).map((entry) => entry.task),
+    ...[...claimed, ...reviewing]
+      .filter(
+        (task) =>
+          workspaceOf(pipelines, task) === "none" &&
+          task.tip !== undefined &&
+          task.tip !== directBase(task),
+      )
+      .map((task) => task.id),
+  ]);
 
-      // A branch the trunk has overtaken, under a task still in review. The
-      // branch cannot land, so the review of it cannot be applied either — the
-      // review pass holds it out and the operator decides instead. Only a task at
-      // review surfaces: an open branch reaches this same row when its author
-      // hands off, and one an author is working on shows in its own column.
-      // Oldest first, the order the fleet spends on them.
-      //
-      // The task is joined off the review list rather than read back: only a
-      // task at review passes this filter, so every row's item is one the same
-      // reading already holds.
-      const underReview = new Map(reviewing.map((task) => [task.id, task]));
-      const stale = branches
-        .flatMap(({ stale, project, branch, task }) => {
-          if (stale === undefined) return [];
-          const item = underReview.get(task);
-          return item === undefined
-            ? []
-            : [
-                {
-                  project,
-                  branch,
-                  task: item,
-                  paths: stale.paths,
-                  modifyDelete: stale.modifyDelete,
-                } satisfies StaleRow,
-              ];
-        })
-        .sort(
-          (first, second) =>
-            first.task.lastActivityAt.getTime() - second.task.lastActivityAt.getTime(),
-        );
+  // A branch the trunk has overtaken, under a task still in review. The
+  // branch cannot land, so the review of it cannot be applied either — the
+  // review pass holds it out and the operator decides instead. Only a task at
+  // review surfaces: an open branch reaches this same row when its author
+  // hands off, and one an author is working on shows in its own column.
+  // Oldest first, the order the fleet spends on them.
+  //
+  // The task is joined off the review list rather than read back: only a
+  // task at review passes this filter, so every row's item is one the same
+  // reading already holds.
+  const underReview = new Map(reviewing.map((task) => [task.id, task]));
+  const stale = branches
+    .flatMap(({ stale, project, branch, task }) => {
+      if (stale === undefined) return [];
+      const item = underReview.get(task);
+      return item === undefined
+        ? []
+        : [
+            {
+              project,
+              branch,
+              task: item,
+              paths: stale.paths,
+              modifyDelete: stale.modifyDelete,
+            } satisfies StaleRow,
+          ];
+    })
+    .sort(
+      (first, second) => first.task.lastActivityAt.getTime() - second.task.lastActivityAt.getTime(),
+    );
 
-      // What the sweep may delete: a merged ref for work nothing in the
-      // pipeline is still pointing at. The branch is a task's only proof that
-      // its author wrote anything, and a merge can arrive from outside foreman
-      // — a hand-merged branch swept on the tick before its reviewer settles
-      // leaves that task looking like one nobody ever committed to. A task the
-      // fleet still accounts for is never swept: the queue will dispatch onto
-      // that same branch, and a claim with no worker is already a decision the
-      // operator is being asked about.
-      //
-      // An orphan's task is deleted, so it is in none of the lists above, yet
-      // its terminal may still stand in the worktree. The sweep removes
-      // that worktree, so the orphan's branch is kept for the operator to close.
-      const accounted = new Set([...claimed, ...reviewing, ...queue].map((task) => task.id));
-      const orphaned = new Set(orphans.map((worker) => worker.task));
-      const prunable = branches.filter(
-        (entry) =>
-          entry.merged &&
-          !accounted.has(entry.task) &&
-          !ownedByTask.has(entry.task) &&
-          !orphaned.has(entry.task),
-      );
+  // What the sweep may delete: a merged ref for work nothing in the
+  // pipeline is still pointing at. The branch is a task's only proof that
+  // its author wrote anything, and a merge can arrive from outside foreman
+  // — a hand-merged branch swept on the tick before its reviewer settles
+  // leaves that task looking like one nobody ever committed to. A task the
+  // fleet still accounts for is never swept: the queue will dispatch onto
+  // that same branch, and a claim with no worker is already a decision the
+  // operator is being asked about.
+  //
+  // An orphan's task is deleted, so it is in none of the lists above, yet
+  // its terminal may still stand in the worktree. The sweep removes
+  // that worktree, so the orphan's branch is kept for the operator to close.
+  const accounted = new Set([...claimed, ...reviewing, ...queue].map((task) => task.id));
+  const orphaned = new Set(orphans.map((worker) => worker.task));
+  const prunable = branches.filter(
+    (entry) =>
+      entry.merged &&
+      !accounted.has(entry.task) &&
+      !ownedByTask.has(entry.task) &&
+      !orphaned.has(entry.task),
+  );
 
-      // Which rungs and reviewers have no allowance left. A spent account
-      // changes which seat a task gets, and at the top of the ladder whether it
-      // can be dispatched at all.
-      const walled = walledSeats(providers);
+  // Which rungs and reviewers have no allowance left. A spent account
+  // changes which seat a task gets, and at the top of the ladder whether it
+  // can be dispatched at all.
+  const walled = walledSeats(providers);
 
-      // Work waiting on the operator is ready by every measure the task store knows and
-      // still must not be dispatched: it is waiting on a decision no agent can
-      // make. Split here rather than in fill, so a reader can say where it
-      // went instead of leaving it to look like a queue that stopped moving.
-      // A task waiting on an allowance stays in the queue, and `outOfQuota`
-      // holds it back from a dispatch.
-      const failedIds = new Set(failed.map(([task]) => task));
-      const { queue: ordered, yours } = queueFrom({
-        ready: queue,
-        ladder: seats.ladder,
-        projects: [...open],
-        epics,
-        failed: failedIds,
-        now: new Date(),
-      });
+  // Work waiting on the operator is ready by every measure the task store knows and
+  // still must not be dispatched: it is waiting on a decision no agent can
+  // make. Split here rather than in fill, so a reader can say where it
+  // went instead of leaving it to look like a queue that stopped moving.
+  // A task waiting on an allowance stays in the queue, and `outOfQuota`
+  // holds it back from a dispatch.
+  const failedIds = new Set(failed.map(([task]) => task));
+  const { queue: ordered, yours } = queueFrom({
+    ready: queue,
+    ladder: seats.ladder,
+    projects: [...open],
+    epics,
+    failed: failedIds,
+    now: new Date(),
+  });
 
-      const active = (items: ReadonlyArray<Item>) =>
-        items.map(
-          (task) =>
-            ownedByTask.get(task.id) ?? {
-              task,
-              worker: undefined,
-              kind: reviewedBy(task) ?? authoredBy(task),
-            },
-        );
-
-      // One mapping, three columns. working and review each take a slice of
-      // these, and decisionsOf reads the vanished-worker rows off the same
-      // arrays rather than mapping the lists a second time.
-      // Where each task stands in its project's pipeline.
-      const placed = [...ordered, ...yours, ...claimed, ...reviewing].map((task) => ({
-        task,
-        placement: placementIn(pipelines, task),
-      }));
-      const held = [...observedHeld, ...dirtyHoldsOf(changes, observedHeld, placed, pipelines)];
-      // A task whose last exit the drawing lost waits for the operator: no
-      // column works it and no reclaim releases it, since nothing says where
-      // it would go.
-      const gone = new Map(
-        placed.flatMap(({ task, placement }) =>
-          placement._tag === "ExitGone" ? [[task.id, placement.reason] as const] : [],
-        ),
-      );
-      const claimedActive = active(claimed).filter(({ task }) => !gone.has(task.id));
-      const reviewingActive = active(reviewing);
-      const exitGone = active(claimed).flatMap((row): ReadonlyArray<Active> => {
-        const reason = gone.get(row.task.id);
-        return reason === undefined
-          ? []
-          : [{ ...row, cause: { _tag: "ExitGone", detail: reason } }];
-      });
-      // A task a landing handed back waits for the operator whatever the author
-      // step says: in a project whose space is closed the queue never takes it.
-      const returned = queue.flatMap((task): ReadonlyArray<Active> => {
-        const land = returnedFrom(pipelines, task);
-        const detail =
-          land === undefined
-            ? undefined
-            : returnedWhy(
-                land,
-                branches.find((entry) => entry.task === task.id)?.stale,
-                pullRequests.get(task.id),
-              );
-        return detail === undefined
-          ? []
-          : [
-              {
-                task,
-                worker: ownedByTask.get(task.id)?.worker,
-                kind: authoredBy(task),
-                cause: { _tag: "LandingReturned", detail },
-              },
-            ];
-      });
-      const returnedIds = new Set(returned.map(({ task }) => task.id));
-
-      const {
-        reviews,
-        outOfQuota,
-        parks,
-        queue: unparked,
-        review,
-      } = candidatesFrom({
-        claimed: claimedActive,
-        reviewing: reviewingActive,
-        queue: ordered,
-        committed,
-        pipelines,
-        seats,
-        walled,
-        held,
-      });
-
-      // Planned here, from the reading the gates read, so the asks a reading
-      // shows and the dispatches fill makes are the same plan by construction.
-      const plan = planFrom(
-        {
-          workers,
-          outOfQuota,
-          queue: unparked,
-          held,
-          review,
-          policy,
-          scopes,
-          pipelines,
-          placed,
-          changes,
-          pullRequests,
+  const active = (items: ReadonlyArray<Item>) =>
+    items.map(
+      (task) =>
+        ownedByTask.get(task.id) ?? {
+          task,
+          worker: undefined,
+          kind: reviewedBy(task) ?? authoredBy(task),
         },
-        failedIds,
-        new Set(stale.map((row) => row.task.id)),
-      );
+    );
 
-      return {
-        projects: everyProject,
-        urls,
-        pullRequests,
-        workers,
-        owned,
-        held,
-        orphans,
-        providers,
-        outOfQuota,
-        queue: ordered,
-        yours,
-        stranded,
-        working: claimedActive,
-        ...reviews,
-        dispatches: plan.dispatches,
-        lands: plan.lands,
-        merging: new Set(
-          plan.lands.flatMap((land) => (land.pullRequest?.merge === true ? [land.task.id] : [])),
-        ),
-        checks: plan.checks,
-        parks,
-        asks: plan.asks,
-        pipelines,
-        placed,
-        epics,
-        committed,
-        prunable,
-        stale,
-        // A task whose dispatch failed is that decision, not whatever its
-        // leftover workspace or label would name it — so it is filtered out
-        // of the ordinary kinds rather than shown twice. The failures that
-        // have no row here yet are read back in `interpret`.
-        // A returned task's kept workspace is that decision, not an orphaned one.
-        decisions: [
-          ...decisionsOf(claimedActive, reviewingActive, owned).filter(
-            ({ task }) => !returnedIds.has(task.id),
-          ),
-          ...exitGone,
-          ...returned,
-        ].filter((decision) => !failedIds.has(decision.task.id)),
-        policy,
-        policyError,
-        scopes,
-      };
-    };
+  // One mapping, three columns. working and review each take a slice of
+  // these, and decisionsOf reads the vanished-worker rows off the same
+  // arrays rather than mapping the lists a second time.
+  // Where each task stands in its project's pipeline.
+  const placed = [...ordered, ...yours, ...claimed, ...reviewing].map((task) => ({
+    task,
+    placement: placementIn(pipelines, task),
+  }));
+  const held = [...observedHeld, ...dirtyHoldsOf(changes, observedHeld, placed, pipelines)];
+  // A task whose last exit the drawing lost waits for the operator: no
+  // column works it and no reclaim releases it, since nothing says where
+  // it would go.
+  const gone = new Map(
+    placed.flatMap(({ task, placement }) =>
+      placement._tag === "ExitGone" ? [[task.id, placement.reason] as const] : [],
+    ),
+  );
+  const claimedActive = active(claimed).filter(({ task }) => !gone.has(task.id));
+  const reviewingActive = active(reviewing);
+  const exitGone = active(claimed).flatMap((row): ReadonlyArray<Active> => {
+    const reason = gone.get(row.task.id);
+    return reason === undefined ? [] : [{ ...row, cause: { _tag: "ExitGone", detail: reason } }];
+  });
+  // A task a landing handed back waits for the operator whatever the author
+  // step says: in a project whose space is closed the queue never takes it.
+  const returned = queue.flatMap((task): ReadonlyArray<Active> => {
+    const land = returnedFrom(pipelines, task);
+    const detail =
+      land === undefined
+        ? undefined
+        : returnedWhy(
+            land,
+            branches.find((entry) => entry.task === task.id)?.stale,
+            pullRequests.get(task.id),
+          );
+    return detail === undefined
+      ? []
+      : [
+          {
+            task,
+            worker: ownedByTask.get(task.id)?.worker,
+            kind: authoredBy(task),
+            cause: { _tag: "LandingReturned", detail },
+          },
+        ];
+  });
+  const returnedIds = new Set(returned.map(({ task }) => task.id));
 
+  const {
+    reviews,
+    outOfQuota,
+    parks,
+    queue: unparked,
+    review,
+  } = candidatesFrom({
+    claimed: claimedActive,
+    reviewing: reviewingActive,
+    queue: ordered,
+    committed,
+    pipelines,
+    seats,
+    walled,
+    held,
+  });
+
+  // Planned here, from the reading the gates read, so the asks a reading
+  // shows and the dispatches fill makes are the same plan by construction.
+  const plan = planFrom(
+    {
+      workers,
+      outOfQuota,
+      queue: unparked,
+      held,
+      review,
+      policy,
+      scopes,
+      pipelines,
+      placed,
+      changes,
+      pullRequests,
+    },
+    failedIds,
+    new Set(stale.map((row) => row.task.id)),
+  );
+
+  return {
+    projects: everyProject,
+    urls,
+    pullRequests,
+    workers,
+    owned,
+    held,
+    orphans,
+    providers,
+    outOfQuota,
+    queue: ordered,
+    yours,
+    stranded,
+    working: claimedActive,
+    ...reviews,
+    dispatches: plan.dispatches,
+    lands: plan.lands,
+    merging: new Set(
+      plan.lands.flatMap((land) => (land.pullRequest?.merge === true ? [land.task.id] : [])),
+    ),
+    checks: plan.checks,
+    parks,
+    asks: plan.asks,
+    pipelines,
+    placed,
+    epics,
+    committed,
+    prunable,
+    stale,
+    // A task whose dispatch failed is that decision, not whatever its
+    // leftover workspace or label would name it — so it is filtered out
+    // of the ordinary kinds rather than shown twice. The failures that
+    // have no row here yet are read back in `interpret`.
+    // A returned task's kept workspace is that decision, not an orphaned one.
+    decisions: [
+      ...decisionsOf(claimedActive, reviewingActive, owned).filter(
+        ({ task }) => !returnedIds.has(task.id),
+      ),
+      ...exitGone,
+      ...returned,
+    ].filter((decision) => !failedIds.has(decision.task.id)),
+    policy,
+    policyError,
+    scopes,
+  };
+};

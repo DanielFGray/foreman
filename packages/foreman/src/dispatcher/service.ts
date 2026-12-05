@@ -1,240 +1,17 @@
-import {
-  Context,
-  DateTime,
-  Duration,
-  Effect,
-  FileSystem,
-  Fiber,
-  Match,
-  Metric,
-  Option,
-  Path,
-  Queue,
-  Ref,
-  Stream,
-  SubscriptionRef,
-  Layer,
-} from "effect";
+import { Context, Duration, Effect, Layer, Option, Queue, Ref } from "effect";
 import { Settings } from "../config.ts";
-import { Registry } from "../registry.ts";
-import {
-  type AgentRole,
-  type CloseOptions,
-  Fleet,
-  labelFor,
-  type SpawnOptions,
-  taskOf,
-  type Worker,
-} from "../fleet.ts";
-import { directoryFor, verifyDirectoryFor } from "../paths.ts";
-import { Prompts } from "../prompt.ts";
-import {
-  admit,
-  expire,
-  modeOf,
-  permit,
-  grant,
-  scopesOf,
-  type Permit,
-  type Policy,
-  type Scopes,
-  pullRequestOf,
-  trackerOf,
-  type Step,
-  DEFAULT_POLICY,
-} from "../policy.ts";
-import { policyPath, readPolicy, updatePolicy } from "../policy-file.ts";
-import {
-  createPullRequest,
-  Github,
-  mergePullRequest,
-  pullRequestsOf,
-  requiredChecksOf,
-  reviewPullRequest,
-} from "../github.ts";
-import {
-  closingLine,
-  MERGEABLE,
-  type PullRequestReading,
-  readingOf,
-  stepOf as pullRequestStep,
-} from "../pull-request-landing.ts";
-import { queueFrom } from "../queue.ts";
-import { phaseOf } from "../task-phase.ts";
-import {
-  missingTarget,
-  Repository,
-  type Hold,
-  type HoldReason,
-  type ProjectHoldReason,
-  type Stale,
-  wrongBranch,
-} from "../repository.ts";
-import { Machine } from "../machine.ts";
-import { Quota, type Usage, walledSeats } from "../quota.ts";
-import {
-  authorFor,
-  dispatchable as dispatchableRungs,
-  type Ladder,
-  isEnabled,
-  mayAuthor,
-  levelOf,
-  levelPeers,
-  highestFailure,
-  ladderProblem,
-  providersOf,
-  providerOf,
-  type LastStarts,
-  type Rung,
-  type Seat,
-  rungsOn,
-  seatsOn,
-} from "../ladder.ts";
-import { type BlockSeat, drawSeat, type PerRole, seatAt, taskWalls } from "../agent-rung.ts";
-import { type Reviewer, type Seats, seatOf } from "../reviewers.ts";
-import {
-  instructionNames,
-  nextAgent,
-  isUnderReview,
-  place,
-  routeTarget,
-  routeWorkspace,
-  targetsOf,
-  type AgentNode,
-  type CheckNode,
-  type DoneNode,
-  type LandNode,
-  type Pipeline,
-  QUEUE,
-  offersOf,
-  type Placement,
-  type Workspace,
-} from "../pipeline.ts";
-import { factsOf } from "../pipeline-facts.ts";
-import {
-  pipelineFor,
-  pipelinesPath,
-  projectPipeline,
-  readPipelines,
-  type ProjectPipeline,
-} from "../pipeline-file.ts";
-import {
-  agentLog,
-  attemptsOf,
-  diagnosticIntent,
-  type DiagnosticIntent,
-  type EpicProgress,
-  isOnboarding,
-  isResearch,
-  scheduleLabel,
-  type Item,
-  failuresOf,
-  needsYou,
-  ONBOARD,
-  Records,
-} from "../records.ts";
-import { Tracker } from "../tracker.ts";
-import { Refused, RegistryError, RepositoryError, TrackerError } from "../errors.ts";
-import {
-  authoredBy,
-  directBase,
-  authorClaim,
-  reviewerNamed,
-  routedRung,
-  routedCommit,
-  reviewedBy,
-} from "../lap.ts";
-import { hitWall, wallAccountOf } from "../harness.ts";
-import { newRunFor } from "../run-record.ts";
-import { openAgentOf, type RunEvent, type RunStep, stepOf, stoppedAt } from "../run-step.ts";
-import { roleOf, type Charge, type Run } from "tasks";
-import { openCheckouts, type Project, projectSet } from "../projects.ts";
-import { schedulesOf, type Schedule } from "../policy.ts";
-
-import {
-  candidatesFrom,
-  planFrom,
-} from "./plan.ts";
-import {
-  awaitingLanding,
-  claimsAlreadyDone,
-  dirtyHoldsOf,
-  endedAt,
-  handoffExpired,
-  isBusy,
-  newWorkspace,
-  occupancyOf,
-  occupies,
-  placementIn,
-  readyToLand,
-  returnedFrom,
-  returnedWhy,
-  runningPipeline,
-  strandedOf,
-  targetOf,
-  workspaceOf,
-} from "./placement.ts";
-import {
-  DispatcherState,
-  makeDispatcherState,
-  makeFailures,
-} from "./state.ts";
-import { makePolicyModule } from "./policy.ts";
-import { makeWorkspaces } from "./workspaces.ts";
-import { makeWorld, reviewToken } from "./world.ts";
-import { makeReading } from "./reading.ts";
-import { makeDispatch } from "./dispatch.ts";
-import { makeRunActions } from "./run-actions.ts";
-import { makeLanding } from "./landing.ts";
-import { makeSettle } from "./settle.ts";
+import { Fleet, type Worker } from "../fleet.ts";
+import { Github } from "../github.ts";
+import { expire, modeOf } from "../policy.ts";
+import { policyPath } from "../policy-file.ts";
 import { makeCommands } from "./commands.ts";
-import { makeIntervention } from "./intervention.ts";
+import { makeDispatch } from "./dispatch.ts";
 import { makeMaintenance } from "./maintenance.ts";
-import { dispatchFrom, type Dispatchable } from "./dispatch-plan.ts";
-import {
-  instrumentRun,
-  killLogLine,
-  makeAgents,
-  runAttributes,
-  runFor,
-  spawnAs,
-} from "./agents.ts";
-import {
-  type Climbing,
-  decisionsOf,
-  type DispatchFailure,
-  failedTasks,
-  isUnread,
-  landedColumn,
-  nextFailure,
-  ours,
-  recoverable,
-  reviewable,
-  scopeRoster,
-  waiting,
-} from "./fleet-state.ts";
-import {
-  type Active,
-  type Ask,
-  type Park,
-  type PlannedLanding,
-  type PlannedCheck,
-  type PullRequestLanding,
-  type Authored,
-  type DecisionCause,
-  EMPTY_FLEET,
-  type FleetState,
-  type Held,
-  type Interpretation,
-  type InterventionTarget,
-  noSeat,
-  notAuthored,
-  type Owned,
-  type Provider,
-  type StaleRow,
-  type Stranded,
-  type Unreviewed,
-} from "./model.ts";
+import { makePolicyModule } from "./policy.ts";
+import { makeReading } from "./reading.ts";
+import { makeSettle } from "./settle.ts";
+import { makeDispatcherState, DispatcherState } from "./state.ts";
+
 /**
  * The loop that replaces the human, and the commands a dashboard can give it.
  *
@@ -248,98 +25,19 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
   make: Effect.gen(function* () {
     const settings = yield* Settings;
     const fleet = yield* Fleet;
-    const records = yield* Records;
-    const tracker = yield* Tracker;
-    const prompts = yield* Prompts;
-    const repository = yield* Repository;
-    const quota = yield* Quota;
-    const machine = yield* Machine;
-    // The pull-request calls run on the `Github` the trackers share.
     const github = yield* Github;
-    // The registry the ladder and reviewers are read from every tick.
-    const registry = yield* Registry;
     // The process state the world cannot record: the published reading, the
-    // failure tally, the wake queue and the policy file's file system.
+    // wake queue and the policy file's file system.
     const dispatcherState = yield* makeDispatcherState;
-    const {
-      fleet: state,
-      platform,
-      signedOut,
-      lastBlind,
-      dispatchFailures,
-      everProbed,
-      wake,
-      repoOf,
-    } = dispatcherState;
+    const { fleet: state, signedOut, wake } = dispatcherState;
     const provideState = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.provideService(effect, DispatcherState, dispatcherState);
-    const { nudge, commanded, writePolicy, publishPolicy, watchPolicy, admitted } =
-      yield* provideState(makePolicyModule);
-    const { recordFailure, clearFailure } = yield* provideState(makeFailures);
-    const { stopAgents } = yield* makeAgents;
-    const workspaces = yield* provideState(makeWorkspaces);
-    const {
-      drawingOf,
-      routeOf,
-      tipOf,
-      baseOf,
-      authorBaseOf,
-      trunkNameOf,
-      targetOfTask,
-      workspaceFor,
-      authorWorkspace,
-      openWorkspace,
-      setUp,
-      briefAgeOf,
-      resolveProjects,
-      projectFor,
-      targetHoldsOf,
-      branchCommitted,
-      holdsIntervenableWork,
-      repositoryFor,
-      teardown,
-      discardBranch,
-      eachProject,
-    } = workspaces;
-    const world = yield* provideState(makeWorld);
-    const { observe, readPullRequest } = world;
-    const reading = yield* provideState(makeReading);
-    const {
-      seatsNow,
-      read,
-      readProviders,
-      readSeats,
-      readWorld,
-      readDispatch,
-      withLadderHold,
-    } = reading;
-    const dispatch = yield* provideState(makeDispatch);
-    const {
-      fill,
-      park,
-      seatFor,
-      blockFor,
-      handAuthor,
-      handReview,
-      dispatchAuthor,
-      authorAt,
-      dispatchReview,
-      onboard,
-      dispatchOnboard,
-    } = dispatch;
-    const runActions = yield* provideState(makeRunActions);
-    const { record, announceClimb, retryAttempt, parkStopped, reviewerStopped, descend } =
-      runActions;
-    const landing = yield* provideState(makeLanding);
-    const { landPullRequest, reviewSummary, land, runCheck } = landing;
+    const { nudge, writePolicy, watchPolicy } = yield* provideState(makePolicyModule);
+    const { read, readSeats, readWorld, readDispatch } = yield* provideState(makeReading);
+    const { fill } = yield* provideState(makeDispatch);
     const settle = yield* provideState(makeSettle);
-    const intervention = yield* provideState(makeIntervention);
-    const { dispatchDiagnostic, dispatchFormalReview, raiseFloor, dispatchContinuation } =
-      intervention;
-    const maintenance = yield* provideState(makeMaintenance);
-    const { tidy, reclaim, recover, fire } = maintenance;
+    const { tidy, reclaim, recover, fire } = yield* provideState(makeMaintenance);
     const commands = yield* provideState(makeCommands);
-
 
     /**
      * Reads the whole world and works out what to do about it.

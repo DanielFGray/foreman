@@ -29,13 +29,7 @@ export const spawnAs = (rung: Seat, prompt: string, role: AgentRole): SpawnOptio
 });
 
 /** The run row for an agent about to start on this task at `block`. */
-export const runFor = (
-  task: Item,
-  rung: Seat,
-  block: AgentNode,
-  commit?: string,
-  base?: string,
-) =>
+export const runFor = (task: Item, rung: Seat, block: AgentNode, commit?: string, base?: string) =>
   newRunFor({
     task,
     branch: labelFor(task.id),

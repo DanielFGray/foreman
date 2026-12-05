@@ -41,9 +41,7 @@ export const makePolicyModule = Effect.gen(function* () {
    * for the decisions it makes.
    */
   const publishPolicy = Effect.gen(function* () {
-    const { policy, error } = yield* readPolicy(policyPath()).pipe(
-      Effect.provideContext(platform),
-    );
+    const { policy, error } = yield* readPolicy(policyPath()).pipe(Effect.provideContext(platform));
     const text = (p: Policy, e: string | undefined) => JSON.stringify([p, e]);
     const before = yield* SubscriptionRef.get(state.fleet);
     if (text(before.policy, before.policyError) === text(policy, error)) return false;

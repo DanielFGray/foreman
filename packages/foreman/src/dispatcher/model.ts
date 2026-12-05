@@ -339,7 +339,6 @@ export interface Interpretation extends FleetState {
   }>;
 }
 
-
 /**
  * Selects work for the free slots without performing any dispatch side effects.
  *
@@ -505,4 +504,3 @@ export interface Park {
   readonly worker: Worker | undefined;
   readonly why: string;
 }
-

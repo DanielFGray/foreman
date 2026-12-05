@@ -1,13 +1,4 @@
-import {
-  Context,
-  Effect,
-  FileSystem,
-  Option,
-  Path,
-  Queue,
-  Ref,
-  SubscriptionRef,
-} from "effect";
+import { Context, Effect, FileSystem, Option, Path, Queue, Ref, SubscriptionRef } from "effect";
 import { checkoutRepo } from "../github-tracker.ts";
 import { Fleet } from "../fleet.ts";
 import { Repository } from "../repository.ts";
@@ -44,10 +35,9 @@ export interface DispatcherStateShape {
   readonly platform: Context.Context<FileSystem.FileSystem | Path.Path>;
 }
 
-export class DispatcherState extends Context.Service<
-  DispatcherState,
-  DispatcherStateShape
->()("DispatcherState") {}
+export class DispatcherState extends Context.Service<DispatcherState, DispatcherStateShape>()(
+  "DispatcherState",
+) {}
 
 /** Builds the state the dispatcher layer provides to its modules. */
 export const makeDispatcherState = Effect.gen(function* () {

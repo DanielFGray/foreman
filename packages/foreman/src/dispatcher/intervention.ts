@@ -2,12 +2,7 @@ import { Effect } from "effect";
 import { Fleet } from "../fleet.ts";
 import { type Rung } from "../ladder.ts";
 import { Prompts } from "../prompt.ts";
-import {
-  type DiagnosticIntent,
-  type Item,
-  Records,
-  failuresOf,
-} from "../records.ts";
+import { type DiagnosticIntent, type Item, Records, failuresOf } from "../records.ts";
 import { Tracker } from "../tracker.ts";
 import { reviewedBy } from "../lap.ts";
 import { instrumentRun, spawnAs } from "./agents.ts";
@@ -34,94 +29,93 @@ export const makeIntervention = Effect.gen(function* () {
   const { stopAgents } = yield* makeAgents;
   const { handAuthor, handReview } = yield* makeDispatch;
 
-    const dispatchDiagnostic = (
-      target: InterventionTarget,
-      intent: DiagnosticIntent,
-      rungName: string,
-    ) =>
-      Effect.gen(function* () {
-        const task = yield* records.show(target.task.id);
-        if (task.status === "done" || task.status === "canceled") return;
-        const project = yield* projectFor(task.project);
-        const seats = yield* seatsNow;
-        const rung = seats.ladder.find((candidate) => candidate.name === rungName);
-        if (!project || !rung || !(yield* holdsIntervenableWork(task, target.worker))) return;
+  const dispatchDiagnostic = (
+    target: InterventionTarget,
+    intent: DiagnosticIntent,
+    rungName: string,
+  ) =>
+    Effect.gen(function* () {
+      const task = yield* records.show(target.task.id);
+      if (task.status === "done" || task.status === "canceled") return;
+      const project = yield* projectFor(task.project);
+      const seats = yield* seatsNow;
+      const rung = seats.ladder.find((candidate) => candidate.name === rungName);
+      if (!project || !rung || !(yield* holdsIntervenableWork(task, target.worker))) return;
 
-        yield* stopAgents(target.worker);
-        yield* records.release(task.id);
-        yield* records.markDiagnostic(task.id, intent);
-        yield* Effect.gen(function* () {
-          const worker = yield* workspaceFor(task, project);
-          const prompt = yield* prompts.diagnose(task, worker.directory, project.directory, intent);
-          yield* tracker.claim(task.id);
-          const agent = yield* instrumentRun(
-            task,
-            rung,
-            "author",
-            seats.ladder,
-            fleet.spawn(worker, spawnAs(rung, prompt, "author")),
-          );
-          yield* tracker.log(
-            task.id,
-            `foreman: diagnostic ${intent} assigned to ${rung.name} (${agent.model ?? rung.model ?? rung.harness})`,
-          );
-          yield* Effect.logInfo(`${intent} intervention on ${task.id} with ${rung.name}`);
-        }).pipe(
-          Effect.onError(() =>
-            records
-              .clearDiagnostic(task.id)
-              .pipe(Effect.andThen(records.release(task.id)), Effect.ignore),
-          ),
+      yield* stopAgents(target.worker);
+      yield* records.release(task.id);
+      yield* records.markDiagnostic(task.id, intent);
+      yield* Effect.gen(function* () {
+        const worker = yield* workspaceFor(task, project);
+        const prompt = yield* prompts.diagnose(task, worker.directory, project.directory, intent);
+        yield* tracker.claim(task.id);
+        const agent = yield* instrumentRun(
+          task,
+          rung,
+          "author",
+          seats.ladder,
+          fleet.spawn(worker, spawnAs(rung, prompt, "author")),
         );
-      });
-
-    const dispatchFormalReview = (target: InterventionTarget) =>
-      Effect.gen(function* () {
-        const task = yield* records.show(target.task.id);
-        if (task.status === "done" || task.status === "canceled") return;
-        yield* stopAgents(target.worker);
-        if (reviewedBy(task) !== undefined) yield* records.endReview(task.id, "released");
-        if (task.status !== "in_progress") yield* tracker.claim(task.id);
-        yield* handReview(yield* records.show(task.id));
-      });
-
-    /**
-     * Records every rung of every level below a chosen rung's level as having
-     * failed, which is what the operator saying "carry on from here" means.
-     *
-     * A task never names the rung that runs next, so the floor is what keeps
-     * the next author from dropping below the chosen level.
-     */
-    const raiseFloor = (task: Item, rung: Rung) =>
-      Effect.gen(function* () {
-        const { ladder } = yield* seatsNow;
-        const already = new Set(failuresOf(task));
-        const beneath = ladder.filter(
-          (lower) => lower.level < rung.level && !already.has(lower.name),
+        yield* tracker.log(
+          task.id,
+          `foreman: diagnostic ${intent} assigned to ${rung.name} (${agent.model ?? rung.model ?? rung.harness})`,
         );
-        yield* Effect.forEach(beneath, (lower) => records.markFailure(task.id, lower.name), {
-          discard: true,
-        });
-      });
+        yield* Effect.logInfo(`${intent} intervention on ${task.id} with ${rung.name}`);
+      }).pipe(
+        Effect.onError(() =>
+          records
+            .clearDiagnostic(task.id)
+            .pipe(Effect.andThen(records.release(task.id)), Effect.ignore),
+        ),
+      );
+    });
 
-    /**
-     * Resumes a task on the rung the operator named, with the floor raised to
-     * its level. The named rung runs it, as `foreman dispatch --rung` does: a
-     * peer in its level is not the operator's choice.
-     */
-    const dispatchContinuation = (target: InterventionTarget, rungName: string) =>
-      Effect.gen(function* () {
-        const task = yield* records.show(target.task.id);
-        if (task.status === "done" || task.status === "canceled") return;
-        const rung = (yield* seatsNow).ladder.find((candidate) => candidate.name === rungName);
-        if (!rung) return;
-        yield* stopAgents(target.worker);
-        yield* records.clearDiagnostic(task.id);
-        yield* records.release(task.id);
-        yield* raiseFloor(task, rung);
-        yield* handAuthor(yield* records.show(task.id), rung);
-      });
+  const dispatchFormalReview = (target: InterventionTarget) =>
+    Effect.gen(function* () {
+      const task = yield* records.show(target.task.id);
+      if (task.status === "done" || task.status === "canceled") return;
+      yield* stopAgents(target.worker);
+      if (reviewedBy(task) !== undefined) yield* records.endReview(task.id, "released");
+      if (task.status !== "in_progress") yield* tracker.claim(task.id);
+      yield* handReview(yield* records.show(task.id));
+    });
 
+  /**
+   * Records every rung of every level below a chosen rung's level as having
+   * failed, which is what the operator saying "carry on from here" means.
+   *
+   * A task never names the rung that runs next, so the floor is what keeps
+   * the next author from dropping below the chosen level.
+   */
+  const raiseFloor = (task: Item, rung: Rung) =>
+    Effect.gen(function* () {
+      const { ladder } = yield* seatsNow;
+      const already = new Set(failuresOf(task));
+      const beneath = ladder.filter(
+        (lower) => lower.level < rung.level && !already.has(lower.name),
+      );
+      yield* Effect.forEach(beneath, (lower) => records.markFailure(task.id, lower.name), {
+        discard: true,
+      });
+    });
+
+  /**
+   * Resumes a task on the rung the operator named, with the floor raised to
+   * its level. The named rung runs it, as `foreman dispatch --rung` does: a
+   * peer in its level is not the operator's choice.
+   */
+  const dispatchContinuation = (target: InterventionTarget, rungName: string) =>
+    Effect.gen(function* () {
+      const task = yield* records.show(target.task.id);
+      if (task.status === "done" || task.status === "canceled") return;
+      const rung = (yield* seatsNow).ladder.find((candidate) => candidate.name === rungName);
+      if (!rung) return;
+      yield* stopAgents(target.worker);
+      yield* records.clearDiagnostic(task.id);
+      yield* records.release(task.id);
+      yield* raiseFloor(task, rung);
+      yield* handAuthor(yield* records.show(task.id), rung);
+    });
 
   return { dispatchDiagnostic, dispatchFormalReview, raiseFloor, dispatchContinuation };
 });

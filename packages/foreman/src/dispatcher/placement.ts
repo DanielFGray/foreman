@@ -21,8 +21,7 @@ import type { Stale } from "../repository.ts";
 import type { ProjectPipeline as _PP } from "../pipeline-file.ts";
 import type { DispatchState } from "./model.ts";
 import type { Policy } from "../policy.ts";
-import type { Seats } from "../reviewers.ts";
-import type { Held, StaleRow, Stranded } from "./model.ts";
+import type { Held, Stranded } from "./model.ts";
 export const placementIn = (
   pipelines: ReadonlyMap<string, ProjectPipeline>,
   task: Item,
@@ -164,7 +163,10 @@ export const workspaceOf = (
  * Whether the task's route starts it in the operator's checkout, on its branch
  * or the operator's own. Only such a start is kept out by uncommitted changes.
  */
-export const intoCheckout = (pipelines: ReadonlyMap<string, ProjectPipeline>, task: Item): boolean => {
+export const intoCheckout = (
+  pipelines: ReadonlyMap<string, ProjectPipeline>,
+  task: Item,
+): boolean => {
   const workspace = workspaceOf(pipelines, task);
   return workspace !== undefined && workspace !== "worktree";
 };
@@ -332,7 +334,6 @@ export const strandedOf = (
     }))
     .sort((first, second) => first.project.localeCompare(second.project));
 };
-
 
 /**
  * Where a task's new workspace goes on its route: a worktree of its own, the

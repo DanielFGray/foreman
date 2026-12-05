@@ -1,39 +1,37 @@
 import type { PerRole } from "../agent-rung.ts";
-import type { Worker } from "../fleet.ts";
 import { authoredBy, routedRung } from "../lap.ts";
 import { labelFor } from "../fleet.ts";
-import {
-  type AgentNode,
-  type CheckNode,
-  type DoneNode,
-  type LandNode,
-  type Placement,
-  place,
-} from "../pipeline.ts";
+import { place } from "../pipeline.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
-import type { PullRequestReading } from "../pull-request-landing.ts";
 import type { Item } from "../records.ts";
-import { admit, permit, type Permit, type Policy, type Scopes, type Step } from "../policy.ts";
+import { admit, permit, type Permit } from "../policy.ts";
 import type { Seats } from "../reviewers.ts";
 import { seatAt } from "../agent-rung.ts";
 import { stepOf as pullRequestStep } from "../pull-request-landing.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { reviewable } from "./fleet-state.ts";
 import {
-  awaitingLanding,
   freeSlots,
   intoCheckout,
   isBusy,
   noSeatLeft,
   placementIn,
   readyToLand,
-  returnedFrom,
   runningAt,
   runningPipeline,
   waitingAt,
-  workspaceOf,
 } from "./placement.ts";
-import type { Active, Ask, DispatchState, Held, Park, Plan, PlannedCheck, PlannedDispatch, PlannedLanding, PullRequestLanding } from "./model.ts";
+import type {
+  Active,
+  Ask,
+  DispatchState,
+  Held,
+  Park,
+  Plan,
+  PlannedCheck,
+  PlannedDispatch,
+  PlannedLanding,
+} from "./model.ts";
 export const planFrom = (
   current: DispatchState,
   failed: ReadonlySet<string> = new Set(),
