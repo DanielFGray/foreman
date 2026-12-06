@@ -15,7 +15,7 @@ import type { ProjectPipeline } from "../pipeline-file.ts";
 import type { PullRequestReading } from "../pull-request-landing.ts";
 import type { Item } from "../records.ts";
 import type { Project } from "../projects.ts";
-import { directoryFor } from "../paths.ts";
+import { worktreeIn } from "../paths.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import type { Stale } from "../repository.ts";
 import type { DispatchState, Held, Stranded } from "./model.ts";
@@ -339,6 +339,7 @@ export const strandedOf = (
  * works on the operator's own branch, which attaches to the checkout as it is.
  */
 export const newWorkspace = (
+  checkouts: string,
   workspace: Workspace | undefined,
   project: Pick<Project, "name" | "directory">,
   task: string,
@@ -347,4 +348,4 @@ export const newWorkspace = (
     ? undefined
     : workspace === "branch"
       ? project.directory
-      : directoryFor(project.name, task);
+      : worktreeIn(checkouts, project.name, task);

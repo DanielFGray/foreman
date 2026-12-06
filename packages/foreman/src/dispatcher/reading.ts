@@ -15,7 +15,7 @@ import { Settings } from "../config.ts";
 import { Records } from "../records.ts";
 import { Repository } from "../repository.ts";
 import { authoredBy } from "../lap.ts";
-import { directoryFor } from "../paths.ts";
+import { Paths, worktreeIn } from "../paths.ts";
 import { labelFor } from "../fleet.ts";
 import { failedTasks, isUnread, landedColumn, waiting } from "./fleet-state.ts";
 import { Machine } from "../machine.ts";
@@ -48,6 +48,7 @@ export type SeatsReading =
  */
 export const makeReading = Effect.gen(function* () {
   const settings = yield* Settings;
+  const paths = yield* Paths;
   const records = yield* Records;
   const repository = yield* Repository;
   const machine = yield* Machine;
@@ -289,10 +290,12 @@ export const makeReading = Effect.gen(function* () {
           .map((task) => [task.id, task]),
       );
       const holdingWork = yield* Effect.forEach(workCandidates.values(), (task) =>
-        repository.holdsWork(directoryFor(task.project, task.id), labelFor(task.id)).pipe(
-          Effect.map((holdsWork) => (holdsWork ? [task.id] : [])),
-          Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-        ),
+        repository
+          .holdsWork(worktreeIn(paths.checkouts, task.project, task.id), labelFor(task.id))
+          .pipe(
+            Effect.map((holdsWork) => (holdsWork ? [task.id] : [])),
+            Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+          ),
       ).pipe(Effect.map((ids) => ids.flat()));
       const resumable = new Set([...committed, ...holdingWork]);
 

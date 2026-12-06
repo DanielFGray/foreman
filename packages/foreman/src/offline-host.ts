@@ -1,5 +1,6 @@
 import { Effect, Layer } from "effect";
 import { Machine } from "./machine.ts";
+import { Paths } from "./paths.ts";
 import { Prompts } from "./prompt.ts";
 import { Quota } from "./quota.ts";
 
@@ -10,6 +11,7 @@ import { Quota } from "./quota.ts";
  * reading.
  */
 export const offlineHost = Layer.mergeAll(
+  Paths.layer,
   Prompts.Default,
   Machine.Default,
   Layer.succeed(Quota, {

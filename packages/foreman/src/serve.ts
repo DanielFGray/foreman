@@ -35,14 +35,15 @@ import { Command } from "effect/cli";
 import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import { buildHost, publishedFailure, uiServices } from "./host.ts";
 import { publishedOf, statusOf, writePublished } from "./published.ts";
+import { Paths } from "./paths.ts";
 import { type Published } from "./published-schema.ts";
-import { publishedPath } from "./paths.ts";
 import { ReadingsRef, uiServerLayer } from "./ui-server.ts";
 
 export const serveCommand = Command.make("serve", {}, () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const path = publishedPath();
+      const paths = yield* Paths;
+      const path = paths.published;
       yield* holdLock(lockPath(path));
       // One readings ref for the process: each dispatcher writes into it;
       // state.json and the UI Readings stream both take their values from it.
@@ -58,7 +59,7 @@ export const serveCommand = Command.make("serve", {}, () =>
         "foreman's code changed; serve stops so its service starts it on the new code",
       );
     }),
-  ),
+  ).pipe(Effect.provide(Paths.layer)),
 ).pipe(
   Command.withDescription(
     "Run the dispatcher until its code changes, starting it again after each failure",

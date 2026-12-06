@@ -14,8 +14,8 @@ import { performCancel, performIntervene, performRequeueFresh, rowFor } from "./
 import type { ColumnRow } from "./view.ts";
 import type { Action } from "./view-names.ts";
 import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
-import { FleetError, RepositoryError } from "./errors.ts";
-import { directoryFor } from "./paths.ts";
+import { FleetError, PathsError, RepositoryError } from "./errors.ts";
+import { directoryFor, Paths, resolve } from "./paths.ts";
 import { Settings } from "./config.ts";
 import { attemptsOf, failuresOf, Records, walledBy, type Endings, type Item } from "./records.ts";
 import { applyRow, NO_WRITES, openAgentOf, type Row } from "./run-step.ts";
@@ -709,7 +709,7 @@ class World {
   }
 }
 
-const prompts = Layer.succeed(Prompts, {
+const promptText = Layer.succeed(Prompts, {
   read: () => Effect.succeed(""),
   fill: (text: string, values: Record<string, string>) =>
     Effect.succeed(
@@ -725,6 +725,8 @@ const prompts = Layer.succeed(Prompts, {
   onboard: () => Effect.succeed("onboard"),
   diagnose: () => Effect.succeed("diagnose"),
 });
+
+const prompts = Layer.merge(Paths.layer, promptText);
 
 /** A policy that lets the fleet take every step by itself, one agent at a time. */
 const ALLOWED = {
@@ -769,6 +771,9 @@ const layerFor = (
   world: World,
   // A reviewer with the rung's name, on no account either.
   seats = seatsLayer([testRung("cheap")], [testReviewer("cheap")]),
+  // The config paths the dispatcher reads. A test that names its own proves the
+  // dispatcher takes them from the service rather than the process environment.
+  paths: Layer.Layer<Paths, PathsError> = Paths.layer,
 ) =>
   Layer.provideMerge(
     Dispatcher.Default,
@@ -784,7 +789,7 @@ const layerFor = (
       // a ladder foreman cannot read quota for dispatches exactly as before.
       Quota.Default,
       Machine.Default,
-      prompts,
+      Layer.merge(promptText, paths),
       BunServices.layer,
     ),
   );
@@ -1592,6 +1597,21 @@ describe("naming an exit", () => {
     const review = world.tasks.get(task.id)?.runs.filter((run) => run.role === "review");
     expect(review?.map((run) => run.ending)).toEqual([Option.some("returned")]);
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
+  });
+
+  test("reads the checkouts directory from the Paths service it is given", async () => {
+    const base = resolve();
+    const paths = Layer.succeed(Paths, { ...base, checkouts: "/scratch/checkouts" });
+    const task = item("ts-paths", "open", []);
+    const world = new World(task);
+
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) => dispatcher.tick).pipe(
+        Effect.provide(layerFor(world, undefined, paths)),
+      ),
+    );
+
+    expect(world.opened[0]).toBe("/scratch/checkouts/worktrees/test/ts-paths");
   });
 
   test("an author's done sends the task to review", async () => {

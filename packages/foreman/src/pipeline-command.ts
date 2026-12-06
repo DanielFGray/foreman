@@ -47,7 +47,8 @@ import {
   updateDrafts,
 } from "./pipeline-draft.ts";
 import { PipelineError } from "./errors.ts";
-import { Settings, settings } from "./config.ts";
+import { Settings, settingsLayer } from "./config.ts";
+import { Paths } from "./paths.ts";
 import { readLadder, readReviewers } from "./registry.ts";
 import { traceReport } from "./pipeline-trace.ts";
 import type { TraceStepView } from "./pipeline-trace-view.ts";
@@ -609,8 +610,11 @@ export const pipelineCommand = <E>(services: Layer.Layer<Dispatcher, E>) =>
       clear,
       prompt,
       instructions,
-      Command.provide(trace, settings),
-      Command.provide(simulate, Layer.mergeAll(Records.layer, settings)),
+      Command.provide(trace, settingsLayer.pipe(Layer.provide(Paths.layer))),
+      Command.provide(
+        simulate,
+        Layer.mergeAll(Records.layer, settingsLayer).pipe(Layer.provide(Paths.layer)),
+      ),
       Command.provide(graph, Records.layer),
       Command.provide(place, services),
     ]),

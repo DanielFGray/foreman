@@ -24,6 +24,7 @@ import { Settings } from "./config.ts";
 import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import { Fleet, type Worker } from "./fleet.ts";
 import { FleetError, PageBuildError } from "./errors.ts";
+import { Paths } from "./paths.ts";
 import { publishedOf } from "./published.ts";
 import { type Published } from "./published-schema.ts";
 import { Records } from "./records.ts";
@@ -75,7 +76,7 @@ describe("supervise", () => {
           yield* TestClock.adjust(Duration.seconds(1));
           expect(Exit.isSuccess(yield* Fiber.await(fiber))).toBe(true);
           return yield* Ref.get(builds);
-        }).pipe(Effect.provide(Layer.merge(TestClock.layer(), BunServices.layer))),
+        }).pipe(Effect.provide(Layer.mergeAll(TestClock.layer(), BunServices.layer, Paths.layer))),
       );
       expect(builds).toBe(2);
     } finally {
@@ -130,7 +131,7 @@ describe("supervise", () => {
           expect(finalPublished.observedAt).toBe(DateTime.formatIso(DateTime.makeUnsafe(0)));
 
           return yield* Ref.get(seen);
-        }).pipe(Effect.provide(Layer.merge(TestClock.layer(), BunServices.layer))),
+        }).pipe(Effect.provide(Layer.mergeAll(TestClock.layer(), BunServices.layer, Paths.layer))),
       );
 
       const states = seen.map((published) => published.dispatcher?.state);
@@ -166,7 +167,7 @@ describe("supervise", () => {
           });
           yield* supervise(build, path, readings);
           return yield* SubscriptionRef.get(readings);
-        }).pipe(Effect.provide(BunServices.layer)),
+        }).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, Paths.layer))),
       );
       const newest = DateTime.formatIso(DateTime.makeUnsafe(count));
       expect(ref.observedAt).toBe(newest);
@@ -301,6 +302,7 @@ describe("UI server beside supervise", () => {
           Effect.provide(
             Layer.mergeAll(
               BunServices.layer,
+              Paths.layer,
               Logger.layer([capture], { mergeWithExisting: false }),
             ),
           ),
