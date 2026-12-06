@@ -1,4 +1,4 @@
-import { Console, Effect, Layer } from "effect";
+import { Console, Effect } from "effect";
 import { newWorkspace } from "./dispatcher/index.ts";
 import { Paths } from "./paths.ts";
 import { routeTarget, routeWorkspace, type Pipeline } from "./pipeline.ts";
@@ -43,7 +43,7 @@ export const agentPrompt = (project: string, pipeline: Pipeline, block: string, 
       verify: "./scripts/verify",
       pipeline,
     });
-  }).pipe(Effect.provide(Layer.merge(Prompts.Default, Paths.layer)));
+  }).pipe(Effect.provide(Prompts.Default));
 
 /** Prints what `agentPrompt` returns. */
 export const printPrompt = (project: string, pipeline: Pipeline, block: string, where: string) =>

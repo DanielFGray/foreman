@@ -15,7 +15,7 @@ import {
 import { HttpRouter, HttpServer } from "effect/http";
 import { RpcClient, RpcSerialization, RpcTest } from "effect/rpc";
 import { Command } from "effect/cli";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Settings } from "./config.ts";
@@ -664,6 +664,98 @@ describe("Pipeline and Queue streams", () => {
         }).pipe(Effect.scoped, Effect.provide(handlersOn(paths))),
       );
       expect(second.drawn).toBe(true);
+    } finally {
+      rmSync(injected, { recursive: true, force: true });
+    }
+  });
+
+  test("PipelineEdit, Save and Discard read and write the injected files", async () => {
+    const injected = mkdtempSync(join(tmpdir(), "foreman-ui-paths-edit-"));
+    const injectedPipelines = join(injected, "pipelines.json");
+    const injectedDrafts = join(injected, "pipelines.draft.json");
+    try {
+      writeFileSync(
+        injectedPipelines,
+        JSON.stringify({ pipelines: { amux: pinned }, composites: {} }),
+      );
+      const paths = Layer.succeed(Paths, {
+        ...resolve(),
+        configDirectory: injected,
+        pipelines: injectedPipelines,
+        drafts: injectedDrafts,
+      });
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const client = yield* RpcTest.makeClient(UiContract);
+          const edited = yield* client.PipelineEdit({
+            project: "amux",
+            change,
+            flow: "across",
+          });
+          const draftAfterEdit = existsSync(injectedDrafts);
+          const environmentAfterEdit = existsSync(drafts);
+          const saved = yield* client.PipelineSave({ project: "amux" });
+          const draftAfterSave =
+            JSON.parse(readFileSync(injectedDrafts, "utf8")).drafts.amux !== undefined;
+          const afterSave = yield* client.PipelineShow({ project: "amux", flow: "across" });
+          yield* client.PipelineEdit({ project: "amux", change, flow: "across" });
+          yield* client.PipelineDiscard({ project: "amux" });
+          const afterDiscard = yield* client.PipelineShow({ project: "amux", flow: "across" });
+          return {
+            edited,
+            draftAfterEdit,
+            environmentAfterEdit,
+            saved,
+            draftAfterSave,
+            afterSave,
+            afterDiscard,
+          };
+        }).pipe(Effect.scoped, Effect.provide(handlersOn(paths))),
+      );
+      expect(result.edited.draft).not.toBeNull();
+      expect(result.draftAfterEdit).toBe(true);
+      expect(result.environmentAfterEdit).toBe(false);
+      expect(result.saved).toBe("amux");
+      expect(result.draftAfterSave).toBe(false);
+      expect(result.afterSave.draft).toBeNull();
+      expect(result.afterDiscard.draft).toBeNull();
+    } finally {
+      rmSync(injected, { recursive: true, force: true });
+    }
+  });
+
+  test("Pipeline reads instructions from the injected config directory", async () => {
+    const injected = mkdtempSync(join(tmpdir(), "foreman-ui-paths-prompts-"));
+    const injectedPipelines = join(injected, "pipelines.json");
+    try {
+      mkdirSync(join(injected, "prompts"), { recursive: true });
+      writeFileSync(join(injected, "prompts", "review-custom.md"), "Review the branch.");
+      const drawing = {
+        nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+          node.id === "review" && node.kind === "agent"
+            ? { ...node, instructions: "review-custom" }
+            : node,
+        ),
+      };
+      writeFileSync(
+        injectedPipelines,
+        JSON.stringify({ pipelines: { amux: drawing }, composites: {} }),
+      );
+      const paths = Layer.succeed(Paths, {
+        ...resolve(),
+        configDirectory: injected,
+        pipelines: injectedPipelines,
+        drafts: join(injected, "pipelines.draft.json"),
+      });
+      const shown = await Effect.runPromise(
+        Effect.gen(function* () {
+          const client = yield* RpcTest.makeClient(UiContract);
+          return yield* client.PipelineShow({ project: "amux", flow: "across" });
+        }).pipe(Effect.scoped, Effect.provide(handlersOn(paths))),
+      );
+      expect(
+        shown.problems.some((problem) => problem.includes("no readable instructions file")),
+      ).toBe(false);
     } finally {
       rmSync(injected, { recursive: true, force: true });
     }

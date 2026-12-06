@@ -11,6 +11,7 @@ import {
 } from "./pipeline-draft.ts";
 import { pipelinesNow, problemsOfDrawing } from "./pipeline-check.ts";
 import { pipelinesPath, updatePipelinesFile, type PipelinesFile } from "./pipeline-file.ts";
+import { Paths } from "./paths.ts";
 import { PipelineError } from "./errors.ts";
 import { writtenDrawingOf } from "./pipeline-layout.ts";
 import type { Flow } from "./pipeline-view.ts";
@@ -104,6 +105,7 @@ export const compositeEdit = (input: {
   readonly flow: Flow;
 }) =>
   Effect.gen(function* () {
+    const paths = yield* Paths;
     const { file, draft: open, inProjectDraft } = yield* definitionNow(input.name);
     const draft = open ?? (yield* freshCompositeDraft(input.name, file, inProjectDraft));
     const composites = {
@@ -118,7 +120,7 @@ export const compositeEdit = (input: {
       definition: result.definition,
       composites: { ...draft.composites, ...result.composites },
     };
-    yield* updateCompositeDrafts(draftsPath(), (current) => ({ ...current, [input.name]: next }));
+    yield* updateCompositeDrafts(paths.drafts, (current) => ({ ...current, [input.name]: next }));
     const available = {
       ...file.composites,
       ...next.composites,
@@ -176,6 +178,7 @@ const edit = Command.make(
  */
 export const compositeSave = (input: { readonly name: string }) =>
   Effect.gen(function* () {
+    const paths = yield* Paths;
     const { file, draft } = yield* definitionNow(input.name);
     if (draft === undefined) {
       return yield* new PipelineError({ detail: `${input.name} has no draft open` });
@@ -217,7 +220,7 @@ export const compositeSave = (input: { readonly name: string }) =>
           .join("\n")}`,
       });
     }
-    yield* updatePipelinesFile(pipelinesPath(), (current) => ({
+    yield* updatePipelinesFile(paths.pipelines, (current) => ({
       pipelines: current.pipelines,
       composites: {
         ...current.composites,
@@ -225,7 +228,7 @@ export const compositeSave = (input: { readonly name: string }) =>
         [input.name]: draft.definition,
       },
     }));
-    yield* updateCompositeDrafts(draftsPath(), ({ [input.name]: _saved, ...others }) => others);
+    yield* updateCompositeDrafts(paths.drafts, ({ [input.name]: _saved, ...others }) => others);
     return input.name;
   });
 
@@ -242,9 +245,11 @@ const save = Command.make("save", { name }, ({ name }) =>
 
 /** Drop a composite definition's draft; the stored definition stays as it is. */
 export const compositeDiscard = (input: { readonly name: string }) =>
-  updateCompositeDrafts(draftsPath(), ({ [input.name]: _dropped, ...others }) => others).pipe(
-    Effect.as(input.name),
-  );
+  Effect.gen(function* () {
+    const paths = yield* Paths;
+    yield* updateCompositeDrafts(paths.drafts, ({ [input.name]: _dropped, ...others }) => others);
+    return input.name;
+  });
 
 const discard = Command.make("discard", { name }, ({ name }) =>
   Effect.gen(function* () {
@@ -289,7 +294,8 @@ export const compositeCommand = Command.make("composite", {}).pipe(
 );
 
 const draftsFileNow = Effect.gen(function* () {
-  const read = yield* readDraftsFile(draftsPath());
+  const paths = yield* Paths;
+  const read = yield* readDraftsFile(paths.drafts);
   if (read.error !== undefined) return yield* new PipelineError({ detail: read.error });
   return read.value;
 });
