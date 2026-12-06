@@ -70,14 +70,8 @@ export const frameAfter = (
     offers: shown.offers,
     plugins: shown.plugins,
   };
-  const problems =
-    unanswered.length === 0
-      ? view.problems
-      : problemsOfExpansion(replayed.pipeline, checks).problems;
-  const warnings =
-    unanswered.length === 0
-      ? view.warnings
-      : problemsOfExpansion(replayed.pipeline, checks).warnings;
+  const { problems, warnings } =
+    unanswered.length === 0 ? view : problemsOfExpansion(replayed.pipeline, checks);
   return frameOf(replayed.pipeline, problems, warnings, checks, flow);
 };
 
