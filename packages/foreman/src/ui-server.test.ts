@@ -523,6 +523,9 @@ describe("page assets", () => {
 });
 
 describe("Origin and Host checks", () => {
+  // Each test awaits `runtime.context()` before `toWebHandler`, so the shared
+  // memoMap already holds the handlers under the runtime's scope; the web
+  // handler's own `dispose` then releases only what it built.
   const runtime = suiteRuntime();
 
   test("an upgrade with Origin http://example.com and a request with a foreign Host each get 403", async () => {
