@@ -280,6 +280,11 @@ export const afterEvent = <T extends Pretend>(
     // the block does not declare, and records nothing.
     const exit = node.exits.find((candidate) => candidate.name === event);
     if (exit === undefined) return task;
+    // Only the built-in check plugin runs in this build; a drawn command of any
+    // other plugin leaves the task at the block and records nothing, exactly as
+    // the dispatcher's runCheck does. Recording a check run here would give the
+    // block an ending it does not hold.
+    if (node.of !== "check") return task;
     return folded(task, [checkedAt(task, node, exit)], rules);
   }
   return folded(task, [LANDINGS[event]!], rules);
@@ -365,8 +370,8 @@ const checkedAt = (task: Pretend, block: CommandNode, exit: Exit): RunEvent => (
     node: block.id,
     command: typeof block.set["command"] === "string" ? block.set["command"] : "",
     commit: task.tip,
-    // Only the built-in check runs in this slice, so its exits are the two the
-    // check run stores. The runner names any plugin exit once it lands.
+    // Only the built-in check reaches here; its exits are `passed` and `failed`,
+    // the two endings a check run stores.
     ending: exit.id === "failed" ? "failed" : "passed",
   },
 });

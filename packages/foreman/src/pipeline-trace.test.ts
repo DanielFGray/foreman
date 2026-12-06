@@ -83,28 +83,36 @@ describe("traceOf over a pipeline built from nothing", () => {
 });
 
 describe("a command block offers its own exits", () => {
+  const pipeline: Pipeline = {
+    nodes: [
+      { kind: "source", id: "queue", filter: "", next: "author" },
+      {
+        kind: "agent",
+        id: "author",
+        role: "author",
+        model: "ladder",
+        exits: [{ id: "done", name: "done", to: "notify" }],
+      },
+      {
+        kind: "command",
+        id: "notify",
+        of: "notify",
+        set: {},
+        exits: [{ id: "sent", name: "sent", to: "done" }],
+      },
+      { kind: "done", id: "done" },
+    ],
+  };
+
   test("not every command's passed and failed", () => {
-    const pipeline: Pipeline = {
-      nodes: [
-        { kind: "source", id: "queue", filter: "", next: "author" },
-        {
-          kind: "agent",
-          id: "author",
-          role: "author",
-          model: "ladder",
-          exits: [{ id: "done", name: "done", to: "notify" }],
-        },
-        {
-          kind: "command",
-          id: "notify",
-          of: "notify",
-          set: {},
-          exits: [{ id: "sent", name: "sent", to: "done" }],
-        },
-        { kind: "done", id: "done" },
-      ],
-    };
     const trace = traceOf(REQUEST.task, ["exit:done"], { ...RULES, pipeline });
     expect(trace.steps.at(-1)!.offers).toEqual(["sent"]);
+  });
+
+  test("taking its exit leaves the task at the block until the runner lands", () => {
+    const trace = traceOf(REQUEST.task, ["exit:done", "sent"], { ...RULES, pipeline });
+    const last = trace.steps.at(-1)!;
+    expect(last.placement).toMatchObject({ _tag: "At", node: { id: "notify" } });
+    expect(last.offers).toEqual(["sent"]);
   });
 });
