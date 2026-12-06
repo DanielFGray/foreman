@@ -24,6 +24,9 @@ import { offlineHost } from "../../foreman/src/offline-host.ts";
 import { ModelCatalog } from "../../foreman/src/model-candidates.ts";
 import type { Candidate } from "foreman/models-board";
 
+/** The pipelines file the fixture server starts with: amux runs the standard checkout. */
+export const FIXTURE_PIPELINES = { amux: STANDARD_PIPELINES.checkout };
+
 /** A free TCP port on 127.0.0.1. */
 export const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -153,10 +156,7 @@ export const startFixtureServer = async (options?: {
   process.env["FOREMAN_PIPELINES"] = join(folder, "pipelines.json");
   // amux has drawn the checkout pipeline, which the editor's tests edit; foreman
   // has drawn none, so it runs the empty one.
-  writeFileSync(
-    join(folder, "pipelines.json"),
-    JSON.stringify({ pipelines: { amux: STANDARD_PIPELINES.checkout } }),
-  );
+  writeFileSync(join(folder, "pipelines.json"), JSON.stringify({ pipelines: FIXTURE_PIPELINES }));
   process.env["XDG_CONFIG_HOME"] = folder;
   process.env["FOREMAN_POLICY"] = join(folder, "policy.json");
 

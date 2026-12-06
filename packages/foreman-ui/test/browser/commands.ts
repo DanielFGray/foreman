@@ -10,11 +10,11 @@ import type { BrowserCommand } from "vitest/node";
 import { BunServices } from "@effect/platform-bun";
 import { Effect } from "effect";
 import { readDrafts, updateDrafts } from "foreman/pipeline-draft";
-import { readPipelines } from "foreman/pipeline-file";
+import { readPipelines, updatePipelines } from "foreman/pipeline-file";
 import { type Drawing, EMPTY_PIPELINE } from "foreman/pipeline";
 import type { Policy } from "foreman/policy";
 import { readPolicy } from "foreman/policy-file";
-import { freePort } from "../../src/fixtures.ts";
+import { FIXTURE_PIPELINES, freePort } from "../../src/fixtures.ts";
 
 const serverScript = fileURLToPath(new URL("./ui-server-process.ts", import.meta.url));
 
@@ -101,6 +101,18 @@ export const removeDraftBlock: BrowserCommand<[project: string, block: string], 
         const nodes = draft.pipeline.nodes.filter((node) => node.id !== block);
         return { ...drafts, [project]: { ...draft, pipeline: { nodes } } };
       });
+    }).pipe(Effect.asVoid),
+  );
+
+/**
+ * Restores the pipelines file to the drawn project the fixture server seeds,
+ * and drops every open draft, so a test starts from the fixture's own state.
+ */
+export const resetPipelines: BrowserCommand<[], void> = () =>
+  onFixtures((folder) =>
+    Effect.gen(function* () {
+      yield* updatePipelines(join(folder, "pipelines.json"), () => FIXTURE_PIPELINES);
+      yield* updateDrafts(join(folder, "pipelines.draft.json"), () => ({}));
     }).pipe(Effect.asVoid),
   );
 

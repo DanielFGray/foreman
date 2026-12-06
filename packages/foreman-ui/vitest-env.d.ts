@@ -7,6 +7,7 @@ declare module "vitest/browser" {
     stopUiServer: () => Promise<void>;
     savedPipeline: (project: string) => Promise<Drawing | null>;
     draftPipeline: (project: string) => Promise<Drawing | null>;
+    resetPipelines: () => Promise<void>;
     storedPolicy: () => Promise<Policy>;
     removeDraftBlock: (project: string, block: string) => Promise<void>;
   }

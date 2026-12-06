@@ -1304,3 +1304,11 @@ button.board-chip {
     flex: 1 1 100%;
   }
 }
+
+/* A fieldset only groups the controls so `disabled` reaches them all. */
+.editor-controls {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}

@@ -6,21 +6,21 @@
  * green with no problem and amber with the count from problemsOf on the
  * expansion.
  *
- * The page holds the newest view the server sent (a Pipeline stream frame or an
- * edit's answer) and the edits it has not answered, and draws the edits
- * replayed over the view (`frameAfter`). Edits go to the server one at a time,
- * in drop order, so the replay matches what the server applies. Nothing else
- * holds a drawing, so a view that differs from what the page dropped is drawn
- * as soon as it arrives.
+ * The project's request queue (`pipeline-queue`) holds the newest view the
+ * server sent and the requests it has not answered; the page draws the waiting
+ * edits replayed over that view (`frameAfter`). Edits, Save and Discard go to
+ * the server one at a time, in the order the operator asked for them, so the
+ * replay matches what the server applies and Save or Discard takes in every
+ * drop before it. When the queue drains, a fresh stream subscription reads the
+ * current state and follows changes made by other writers.
  */
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { type Draggable, DraggableRenderer, translate } from "dragology";
-import { Exit, Option } from "effect";
+import { Option } from "effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { Drawing } from "foreman/pipeline";
 import type { PipelineChange, WireRef } from "foreman/pipeline-edit";
-import type { ShownPipeline } from "foreman/pipeline-view";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Inspector, Palette } from "./pipeline-blocks.tsx";
 import {
   frameAfter,
@@ -31,57 +31,43 @@ import {
   rejoinFrames,
   type EditorFrame,
 } from "./pipeline-preview.ts";
-import { pipelineAtom, UiRpc } from "./rpc.ts";
+import { pipelineQueue } from "./pipeline-queue.ts";
+import { pipelineAtom } from "./rpc.ts";
 import { useFlow, useWidth } from "./screen.ts";
-import { reasonOf } from "./reason.ts";
 
 /** The editor for one project's pipeline on `/p/<project>`. */
 export const PipelineEditor = ({ project }: { readonly project: string }) => {
   const flow = useFlow();
   const [canvasWidth, canvasRef] = useWidth();
-  const streamed = useAtomValue(pipelineAtom(project)(flow));
-  const edit = useAtomSet(UiRpc.mutation("PipelineEdit"), { mode: "promiseExit" });
-
-  const [reading, setReading] = useState<Option.Option<ShownPipeline>>(Option.none());
-  /** Edits sent or waiting to be sent, oldest first; only the first is in flight. */
-  const [unanswered, setUnanswered] = useState<ReadonlyArray<PipelineChange>>([]);
+  const queue = useMemo(() => pipelineQueue(project), [project]);
+  const queued = useSyncExternalStore(queue.subscribe, queue.snapshot);
+  const revision = queued.revision;
+  const streamed = useAtomValue(pipelineAtom(project)(flow)(revision));
   /** The frame dragology reports while a drag is under way. */
   const [dragFrame, setDragFrame] = useState<Option.Option<EditorFrame>>(Option.none());
-  const [message, setMessage] = useState<Option.Option<string>>(Option.none());
   /** The block the inspector sets, by id. */
   const [selected, setSelected] = useState<Option.Option<string>>(Option.none());
-  const draggable = useMemo(() => editorSvgOf(selected, setSelected), [selected]);
-  /** The edit already sent, so a re-render does not send it twice. */
-  const sending = useRef<Option.Option<PipelineChange>>(Option.none());
+  const discarding = queued.pending.some(({ request }) => request._tag === "Discard");
+  const draggable = useMemo(
+    () => editorSvgOf(selected, setSelected, !discarding),
+    [selected, discarding],
+  );
 
   useEffect(() => {
-    if (AsyncResult.isSuccess(streamed)) setReading(Option.some(streamed.value));
-  }, [streamed]);
+    if (AsyncResult.isSuccess(streamed)) queue.observe(revision, streamed.value);
+  }, [streamed, queue, revision]);
 
-  const head = unanswered[0];
-  useEffect(() => {
-    if (head === undefined || Option.contains(sending.current, head)) return;
-    sending.current = Option.some(head);
-    void edit({ payload: { project, change: head, flow } }).then(
-      Exit.match({
-        onSuccess: (answer) => {
-          setReading(Option.some(answer));
-          setUnanswered((queue) => queue.slice(1));
-        },
-        // The edits after a refused one were drawn over it, so they go too.
-        onFailure: (cause) => {
-          setUnanswered([]);
-          setMessage(Option.some(`Edit not saved: ${reasonOf(cause)}`));
-        },
-      }),
-    );
-  }, [head, edit, project, flow]);
+  const reading = Option.fromNullishOr(queued.base);
+  const message = Option.fromNullishOr(queued.message);
 
+  /** The edits waiting or in flight, which the page replays over the server's view. */
+  const unanswered = queued.pending.flatMap(({ request }) =>
+    request._tag === "Edit" ? [request.change] : [],
+  );
   const shown = Option.map(reading, (view) => frameAfter(view, unanswered, flow));
 
   const queueEdit = (change: PipelineChange) => {
-    setUnanswered((queue) => [...queue, change]);
-    setMessage(Option.none());
+    queue.enqueue({ _tag: "Edit", change }, flow);
     if (change._tag === "Place") setSelected(Option.some(change.id));
   };
 
@@ -119,18 +105,22 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
       return (
         <div className="pipeline-editor" data-testid="pipeline-editor">
           <Toolbar
-            project={project}
-            hasDraft={view.draft !== null || unanswered.length > 0}
+            hasDraft={view.draft !== null || queued.pending.length > 0}
             problems={base.problems}
             message={message}
-            onMessage={setMessage}
+            saving={queued.pending.some(({ request }) => request._tag === "Save")}
+            discarding={discarding}
+            onSave={() => queue.enqueue({ _tag: "Save" }, flow)}
+            onDiscard={() => queue.enqueue({ _tag: "Discard" }, flow)}
           />
-          <Palette
-            composites={view.choices.composites}
-            plugins={view.choices.plugins}
-            empty={base.pipeline.nodes.length === 0}
-            onEdit={queueEdit}
-          />
+          <fieldset className="editor-controls" disabled={discarding}>
+            <Palette
+              composites={view.choices.composites}
+              plugins={view.choices.plugins}
+              empty={base.pipeline.nodes.length === 0}
+              onEdit={queueEdit}
+            />
+          </fieldset>
           {Option.match(hint, {
             onNone: () => null,
             onSome: (shownHint) => (
@@ -164,16 +154,18 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
               ))}
             </ul>
           ) : null}
-          <Inspector
-            node={Option.getOrUndefined(
-              Option.flatMap(selected, (id) =>
-                Option.fromNullishOr(base.pipeline.nodes.find((node) => node.id === id)),
-              ),
-            )}
-            choices={view.choices}
-            offers={view.offers}
-            onEdit={queueEdit}
-          />
+          <fieldset className="editor-controls" disabled={discarding}>
+            <Inspector
+              node={Option.getOrUndefined(
+                Option.flatMap(selected, (id) =>
+                  Option.fromNullishOr(base.pipeline.nodes.find((node) => node.id === id)),
+                ),
+              )}
+              choices={view.choices}
+              offers={view.offers}
+              onEdit={queueEdit}
+            />
+          </fieldset>
         </div>
       );
     },
@@ -203,11 +195,14 @@ const WIRE_WARN = "#9a6700";
 /**
  * The drawing, with `selected` outlined. A click on a block selects it for the
  * inspector; a click is below dragology's drag threshold, so it reaches the block.
+ * Without `droppable` (a discard waits, and will remove the drawing an edit
+ * would change) a drag offers no rejoin, so it previews and drops nothing.
  */
 const editorSvgOf =
   (
     selected: Option.Option<string>,
     onSelect: (id: Option.Option<string>) => void,
+    droppable: boolean,
   ): Draggable<EditorFrame> =>
   ({ state, d, draggedId }) => {
     const { drawing, problems, pending } = state;
@@ -294,7 +289,9 @@ const editorSvgOf =
                 dragologyZIndex={draggedId === id ? "/1" : false}
                 dragologyOnDrag={() => {
                   const committed: EditorFrame = { ...state, pending: Option.none() };
-                  const frames = rejoinFrames(committed.pipeline, ref, state.checks, state.flow);
+                  const frames = droppable
+                    ? rejoinFrames(committed.pipeline, ref, state.checks, state.flow)
+                    : [];
                   const options = frames.length === 0 ? [committed] : frames;
                   return d.closest(options).whenFar(committed, { gap: 160 }).withFloating();
                 }}
@@ -307,33 +304,24 @@ const editorSvgOf =
   };
 
 const Toolbar = ({
-  project,
   hasDraft,
   problems,
   message,
-  onMessage,
+  saving,
+  discarding,
+  onSave,
+  onDiscard,
 }: {
-  readonly project: string;
   readonly hasDraft: boolean;
   readonly problems: ReadonlyArray<string>;
   readonly message: Option.Option<string>;
-  readonly onMessage: (text: Option.Option<string>) => void;
+  readonly saving: boolean;
+  readonly discarding: boolean;
+  readonly onSave: () => void;
+  readonly onDiscard: () => void;
 }) => {
-  const save = useAtomSet(UiRpc.mutation("PipelineSave"), { mode: "promiseExit" });
-  const discard = useAtomSet(UiRpc.mutation("PipelineDiscard"), { mode: "promiseExit" });
-  const [busy, setBusy] = useState<Option.Option<"save" | "discard">>(Option.none());
-
-  const run = (kind: "save" | "discard") => {
-    setBusy(Option.some(kind));
-    onMessage(Option.none());
-    const done = kind === "save" ? "Saved." : "Discarded.";
-    const call =
-      kind === "save" ? save({ payload: { project } }) : discard({ payload: { project } });
-    void call.then((exit) => {
-      setBusy(Option.none());
-      onMessage(Option.some(Exit.match(exit, { onSuccess: () => done, onFailure: reasonOf })));
-    });
-  };
+  // Neither button takes a second request while one waits in the queue.
+  const busy = saving || discarding;
 
   return (
     <div className="pipeline-toolbar" data-testid="pipeline-toolbar">
@@ -347,18 +335,13 @@ const Toolbar = ({
           <button
             type="button"
             data-testid="pipeline-save"
-            disabled={Option.isSome(busy) || problems.length > 0}
-            onClick={() => run("save")}
+            disabled={busy || problems.length > 0}
+            onClick={onSave}
           >
-            {Option.contains(busy, "save") ? "Saving…" : "Save"}
+            {saving ? "Saving…" : "Save"}
           </button>
-          <button
-            type="button"
-            data-testid="pipeline-discard"
-            disabled={Option.isSome(busy)}
-            onClick={() => run("discard")}
-          >
-            {Option.contains(busy, "discard") ? "Discarding…" : "Discard"}
+          <button type="button" data-testid="pipeline-discard" disabled={busy} onClick={onDiscard}>
+            {discarding ? "Discarding…" : "Discard"}
           </button>
         </>
       ) : (

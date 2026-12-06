@@ -21,6 +21,10 @@ import { portKey } from "../../src/pipeline-preview.ts";
 import { pageInputsAtom } from "../../src/rpc.ts";
 import "../../src/styles.css";
 
+const RequestId = Schema.Union([Schema.String, Schema.Finite]);
+const Answer = Schema.fromJsonString(Schema.TaggedStruct("Exit", { requestId: RequestId }));
+const answerOf = Schema.decodeUnknownOption(Answer);
+
 /**
  * A PipelineEdit request, decoded with the JSON codec the RPC protocol encodes
  * it with (an absent optional field is sent as null). Every other frame the
@@ -28,11 +32,24 @@ import "../../src/styles.css";
  */
 const EditRequest = Schema.fromJsonString(
   Schema.TaggedStruct("Request", {
+    id: RequestId,
     tag: Schema.Literal("PipelineEdit"),
     payload: Schema.toCodecJson(PipelineEdit.payloadSchema),
   }),
 );
 const editRequestOf = Schema.decodeUnknownOption(EditRequest);
+
+/** The id and project of every PipelineEdit frame the page sent, as the server answers by id. */
+const editRequestIds = (project: string) =>
+  sent.flatMap((frame) =>
+    Option.toArray(editRequestOf(frame)).flatMap((request) =>
+      request.payload.project === project ? [String(request.id)] : [],
+    ),
+  );
+
+/** The verb tag of any request frame the page sends. */
+const RequestTag = Schema.fromJsonString(Schema.Struct({ tag: Schema.String }));
+const requestTagOf = Schema.decodeUnknownOption(RequestTag);
 
 const PROJECT = "amux";
 /** A fixture project with no drawing, which runs the empty pipeline. */
@@ -45,6 +62,8 @@ let sent: Array<string> = [];
 
 /** While true, the page's sockets keep what the server sends instead of delivering it. */
 let holding = false;
+/** While true, a held message is passing through the first listener. */
+let delivering = false;
 /** The sockets the page opened, so a test can deliver what they held. */
 let sockets: Array<RecordingWebSocket> = [];
 
@@ -52,7 +71,7 @@ const NativeWebSocket = globalThis.WebSocket;
 /**
  * The page's socket, with every text frame it sends kept in `sent`. While
  * `holding`, a message from the server stops at the first listener, which this
- * constructor registers ahead of the page's, and `deliver` sends it on later.
+ * constructor registers ahead of the page's, until a test delivers it.
  */
 class RecordingWebSocket extends NativeWebSocket {
   private held: Array<MessageEvent> = [];
@@ -61,7 +80,7 @@ class RecordingWebSocket extends NativeWebSocket {
     super(...args);
     sockets.push(this);
     this.addEventListener("message", (event) => {
-      if (!holding) return;
+      if (!holding || delivering) return;
       event.stopImmediatePropagation();
       this.held.push(new MessageEvent("message", { data: event.data }));
     });
@@ -78,6 +97,33 @@ class RecordingWebSocket extends NativeWebSocket {
     this.held = [];
     held.forEach((event) => this.dispatchEvent(event));
   }
+
+  /** Sends on the held messages `wanted` accepts, and keeps the others held. */
+  deliverMatching(wanted: (data: string) => boolean): void {
+    const [now, later] = [
+      this.held.filter((event) => wanted(String(event.data))),
+      this.held.filter((event) => !wanted(String(event.data))),
+    ];
+    this.held = later;
+    delivering = true;
+    try {
+      now.forEach((event) => this.dispatchEvent(event));
+    } finally {
+      delivering = false;
+    }
+  }
+
+  /** Sends on every message held now, while new ones keep stopping here. */
+  deliverHeld(): void {
+    const held = this.held;
+    this.held = [];
+    delivering = true;
+    try {
+      held.forEach((event) => this.dispatchEvent(event));
+    } finally {
+      delivering = false;
+    }
+  }
 }
 
 /** Stops the server's messages reaching the page, as a slow answer would. */
@@ -91,6 +137,15 @@ const release = () => {
   sockets.forEach((socket) => socket.deliver());
 };
 
+/**
+ * Delivers the answers already held but keeps holding, so the answer to the
+ * request the page sends next is held too. Microtasks run after this returns,
+ * so the page has not sent that request yet when new messages are still caught.
+ */
+const releaseHeld = () => {
+  sockets.forEach((socket) => socket.deliverHeld());
+};
+
 beforeAll(async () => {
   uiPort = await commands.startUiServer(location.origin);
 });
@@ -99,10 +154,12 @@ afterAll(async () => {
   await commands.stopUiServer();
 });
 
-beforeEach(() => {
+beforeEach(async () => {
+  await commands.resetPipelines();
   sent = [];
   sockets = [];
   holding = false;
+  delivering = false;
   globalThis.WebSocket = RecordingWebSocket;
 });
 
@@ -140,6 +197,10 @@ const mountProject = (project = PROJECT) => {
 
 /** The PipelineEdit frames the page has sent since the test began. */
 const editRequests = () => sent.flatMap((frame) => Option.toArray(editRequestOf(frame)));
+
+/** The verb tag of every frame the page has sent since the test began. */
+const requestTags = () =>
+  sent.flatMap((frame) => Option.toArray(requestTagOf(frame)).map((request) => request.tag));
 
 /** Where `id`'s next exit leads in a drawing. */
 const nextOf = (drawing: Drawing | null, id: string): Option.Option<string> =>
@@ -473,6 +534,379 @@ describe("pipeline editor wire drag", () => {
     expect(editRequests()).toHaveLength(1);
   });
 });
+
+describe("pipeline editor queue", () => {
+  it("discards after the edits already dropped, so no waiting edit recreates the draft", async () => {
+    mountProject();
+    // The first drop is in flight, with the server's answer held.
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect.poll(() => editRequests().length).toBe(1);
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+
+    // The second drop waits behind the first answer, so the page sends nothing.
+    await dragNextExitOver("branch", "start");
+    releaseOver("start");
+    expect(editRequests()).toHaveLength(1);
+
+    // Discard takes its place behind both edits instead of jumping the queue.
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    expect(requestTags()).not.toContain("PipelineDiscard");
+
+    releaseHeld();
+    await expect.poll(() => editRequests().length).toBe(2);
+    // The second edit's answer is still held, so the discard must still wait.
+    expect(requestTags()).not.toContain("PipelineDiscard");
+
+    release();
+
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar-message"))
+      .toHaveTextContent("Discarded.");
+    // The page draws the pipeline the project runs: no draft came back after the discard.
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+  });
+
+  it("saves after the edits already dropped, so the saved pipeline holds both", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect.poll(() => editRequests().length).toBe(1);
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+
+    await dragNextExitOver("branch", "start");
+    releaseOver("start");
+    expect(editRequests()).toHaveLength(1);
+
+    await userEvent.click(page.getByTestId("pipeline-save"));
+    expect(requestTags()).not.toContain("PipelineSave");
+
+    releaseHeld();
+    await expect.poll(() => editRequests().length).toBe(2);
+    // The second edit's answer is still held, so the save must still wait.
+    expect(requestTags()).not.toContain("PipelineSave");
+
+    release();
+
+    await expect.element(page.getByTestId("pipeline-toolbar-message")).toHaveTextContent("Saved.");
+    await expect
+      .poll(async () => nextOf(await commands.savedPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+    expect(nextOf(await commands.savedPipeline(PROJECT), "branch")).toEqual(Option.some("start"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+  });
+
+  it("still discards when an earlier edit is refused", async () => {
+    mountProject();
+    // The page still draws branch, but another writer has removed it, so the
+    // drop is refused once the answers are let through.
+    await dragNextExitOver("branch", "start");
+    hold();
+    await commands.removeDraftBlock(PROJECT, "branch");
+    releaseOver("start");
+    await expect.poll(() => editRequests().length).toBe(1);
+
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    expect(requestTags()).not.toContain("PipelineDiscard");
+
+    release();
+
+    // A refused edit drops the drops drawn over it, never the discard.
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar-message"))
+      .toHaveTextContent("Discarded.");
+  });
+
+  it("sends a queued save after the editor leaves the page", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect.poll(() => editRequests().length).toBe(1);
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+
+    await userEvent.click(page.getByTestId("pipeline-save"));
+    expect(requestTags()).not.toContain("PipelineSave");
+
+    await userEvent.click(page.getByTestId("graph-link"));
+    await expect.element(page.getByTestId("graph-page-amux")).toBeInTheDocument();
+
+    release();
+
+    await expect
+      .poll(async () => nextOf(await commands.savedPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("sends a queued discard after the editor leaves the page", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect.poll(() => editRequests().length).toBe(1);
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    expect(requestTags()).not.toContain("PipelineDiscard");
+
+    await userEvent.click(page.getByTestId("graph-link"));
+    await expect.element(page.getByTestId("graph-page-amux")).toBeInTheDocument();
+
+    // Remount before the held answer arrives; the durable queue still owns it.
+    await userEvent.click(page.getByRole("link", { name: "← amux", exact: true }));
+    await expect.element(page.getByTestId("project-page-amux")).toBeInTheDocument();
+
+    release();
+
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+  });
+
+  it("draws a remounted editor from the queue's last answer, so a later edit hits the route it shows", async () => {
+    mountProject();
+    await selectBlock("retry");
+    await userEvent.fill(page.getByTestId("inspector-route-when"), "size>=3");
+    await userEvent.click(page.getByTestId("inspector-route-add"));
+    await expect
+      .poll(async () => routeWhens(await commands.draftPipeline(PROJECT)))
+      .toEqual(["failed", "attempts>=1", "size>=3"]);
+
+    hold();
+    await userEvent.click(page.getByTestId("inspector-route-remove-0"));
+    await expect
+      .poll(async () => routeWhens(await commands.draftPipeline(PROJECT)))
+      .toEqual(["attempts>=1", "size>=3"]);
+
+    await userEvent.click(page.getByTestId("graph-link"));
+    await expect.element(page.getByTestId("graph-page-amux")).toBeInTheDocument();
+    await userEvent.click(page.getByRole("link", { name: "← amux", exact: true }));
+    // Stream frames reach the new editor, which already show the removal; the
+    // edit's own answer stays held.
+    await expect
+      .poll(() => {
+        sockets.forEach((socket) =>
+          socket.deliverMatching((data) => !data.includes('"_tag":"Exit"')),
+        );
+        return document.querySelector('[data-testid="select-retry"]') !== null;
+      })
+      .toBe(true);
+    await selectBlock("retry");
+    await expect.element(page.getByTestId("inspector-route-remove-1")).toBeInTheDocument();
+    await expect.element(page.getByTestId("inspector-route-remove-2")).not.toBeInTheDocument();
+
+    // Index 1 is size>=3 in the drawing the server holds.
+    await userEvent.click(page.getByTestId("inspector-route-remove-1"));
+    release();
+
+    await expect
+      .poll(async () => routeWhens(await commands.draftPipeline(PROJECT)))
+      .toEqual(["attempts>=1"]);
+  });
+
+  it("draws nothing from an earlier visit when it mounts on an idle queue", async () => {
+    mountProject();
+    await selectBlock("retry");
+    await userEvent.fill(page.getByTestId("inspector-route-when"), "size>=3");
+    await userEvent.click(page.getByTestId("inspector-route-add"));
+    await expect
+      .poll(async () => routeWhens(await commands.draftPipeline(PROJECT)))
+      .toEqual(["failed", "attempts>=1", "size>=3"]);
+    await expect.element(page.getByTestId("pipeline-toolbar-message")).not.toBeInTheDocument();
+    await expect.element(page.getByTestId("pipeline-save")).toBeEnabled();
+
+    await userEvent.click(page.getByTestId("graph-link"));
+    await expect.element(page.getByTestId("graph-page-amux")).toBeInTheDocument();
+    hold();
+    await commands.resetPipelines();
+    await userEvent.click(page.getByRole("link", { name: "← amux", exact: true }));
+
+    // The draft this page drew last time is gone; until the server answers,
+    // the editor draws nothing an edit could act on.
+    await expect.element(page.getByTestId("pipeline-loading")).toBeInTheDocument();
+    expect(document.querySelector('[data-testid="select-retry"]')).toBeNull();
+
+    release();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+  });
+
+  it("accepts no drop while a discard waits in the queue", async () => {
+    mountProject();
+    // A draft-only gate whose place the server has not answered yet.
+    await userEvent.selectOptions(page.getByTestId("palette-kind"), "gate");
+    await userEvent.fill(page.getByTestId("palette-id"), "extra-gate");
+    hold();
+    await userEvent.click(page.getByTestId("palette-place"));
+    await expect.poll(() => editRequests().length).toBe(1);
+    await expect.element(page.getByTestId("block-extra-gate")).toBeInTheDocument();
+
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    expect(requestTags()).not.toContain("PipelineDiscard");
+
+    // The gate is drawn from the waiting place, but the pending discard has
+    // claimed the drawing: the rejoin is not offered and no request goes out.
+    await userEvent.pointer([
+      { keys: "[MouseLeft>]", target: page.getByTestId("exit-start-next") },
+      { target: page.getByTestId("block-extra-gate") },
+    ]);
+    await expect.element(page.getByTestId("drag-preview")).not.toBeInTheDocument();
+    expect(wireOf("start").getAttribute("stroke")).toBe(WIRE_DEFAULT);
+    releaseOver("extra-gate");
+    await expect.element(page.getByTestId("drag-preview")).not.toBeInTheDocument();
+
+    release();
+
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+    expect(editRequests()).toHaveLength(1);
+  });
+
+  it("draws a discard another writer made while the queue is idle", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    releaseOver("climb");
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .not.toBeInTheDocument();
+
+    // The pipelines and drafts return to the checkout's own, as an operator's CLI discard would.
+    await commands.resetPipelines();
+
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+  });
+
+  it("reads an external discard made before the last edit answer arrives", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+
+    await commands.resetPipelines();
+    // Deliver the edit answer, but leave all earlier stream frames held. The
+    // fresh subscription must read the external discard without seeing a frame
+    // that matches the edit answer first.
+    const [id] = editRequestIds(PROJECT);
+    holding = false;
+    sockets.forEach((socket) =>
+      socket.deliverMatching((data) =>
+        Option.exists(answerOf(data), (answer) => String(answer.requestId) === id),
+      ),
+    );
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+
+    // Late frames from the previous subscription cannot reopen the draft.
+    release();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+  });
+
+  it("disables the palette while a discard waits, so a placed block is not lost", async () => {
+    mountProject();
+    await userEvent.selectOptions(page.getByTestId("palette-kind"), "gate");
+    await userEvent.fill(page.getByTestId("palette-id"), "extra-gate");
+    hold();
+    await userEvent.click(page.getByTestId("palette-place"));
+    await expect.poll(() => editRequests().length).toBe(1);
+
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+
+    await expect.element(page.getByTestId("palette-place")).toBeDisabled();
+    await expect.element(page.getByTestId("palette-id")).toBeDisabled();
+    release();
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("answers each project's request with its own reply", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect.poll(() => editRequestIds(PROJECT).length).toBe(1);
+    await userEvent.click(page.getByTestId("pipeline-save"));
+
+    // Another project's editor sends its own edit while amux's answer is held.
+    await userEvent.click(page.getByText("← dashboard"));
+    await userEvent.click(page.getByRole("link", { name: UNDRAWN, exact: true }));
+    // Stream frames reach the new editor; only request answers stay held.
+    await expect
+      .poll(() => {
+        sockets.forEach((socket) =>
+          socket.deliverMatching((data) => !data.includes('"_tag":"Exit"')),
+        );
+        return document.querySelector('[data-testid="palette-standard"]') !== null;
+      })
+      .toBe(true);
+    await userEvent.selectOptions(page.getByTestId("palette-standard"), "worktree");
+    await userEvent.click(page.getByTestId("palette-start"));
+    await expect.poll(() => editRequestIds(UNDRAWN).length).toBe(1);
+    // A second edit waits behind the first, so its send shows the page took
+    // the first edit's answer.
+    await userEvent.selectOptions(page.getByTestId("palette-kind"), "gate");
+    await userEvent.fill(page.getByTestId("palette-id"), "extra-gate");
+    await userEvent.click(page.getByTestId("palette-place"));
+    expect(editRequestIds(UNDRAWN)).toHaveLength(1);
+
+    // Only the other project's answer arrives. amux's edit is still unanswered,
+    // so its Save must wait.
+    const [other] = editRequestIds(UNDRAWN);
+    await expect
+      .poll(() => {
+        sockets.forEach((socket) =>
+          socket.deliverMatching((data) =>
+            Option.exists(answerOf(data), (answer) => String(answer.requestId) === other),
+          ),
+        );
+        return editRequestIds(UNDRAWN).length;
+      })
+      .toBe(2);
+    expect(requestTags()).not.toContain("PipelineSave");
+
+    release();
+    await expect
+      .poll(async () => nextOf(await commands.savedPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+  });
+});
+
+/** The `when` of each route on the checkout pipeline's retry router. */
+const routeWhens = (drawing: Drawing | null): ReadonlyArray<string> =>
+  drawing?.nodes.flatMap((node) =>
+    node.kind === "router" && node.id === "retry" ? node.routes.map((route) => route.when) : [],
+  ) ?? [];
+
+/** The stroke of a wire no drag is moving. */
+const WIRE_DEFAULT = "#656d76";
 
 /** A drawing with each exit's id left out: the page's edits give a new exit a random one. */
 const withoutExitIds = (drawing: Drawing | null) =>

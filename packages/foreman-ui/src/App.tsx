@@ -5,7 +5,10 @@
  * metrics of closed agent runs at `/metrics`, and the ladder and reviewers at
  * `/models`.
  */
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { Effect } from "effect";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
   createRootRoute,
   createRoute,
@@ -16,7 +19,7 @@ import {
 } from "@tanstack/react-router";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { Published } from "foreman/published-schema";
-import { createContext, use, useCallback, useMemo, useState } from "react";
+import { createContext, use, useCallback, useEffect, useMemo, useState } from "react";
 import { Dashboard } from "./dashboard.tsx";
 import {
   MetricsPage,
@@ -28,12 +31,45 @@ import {
 import { ModelsPage } from "./models-page.tsx";
 import { graphSearchOf, graphStateOf, searchOf, type SetGraphState } from "./graph-url.ts";
 import { PipelineEditor } from "./pipeline-editor.tsx";
-import { connectionAtom, readingsAtom } from "./rpc.ts";
+import { outcomeOf, setPipelineCalls } from "./pipeline-queue.ts";
+import { connectionAtom, readingsAtom, UiRpc } from "./rpc.ts";
 import { TaskGraph } from "./task-graph.tsx";
+
+type UiClient = Parameters<Parameters<typeof UiRpc.use>[0]>[0];
+
+/**
+ * Installs the pipeline queue's RPC calls above the routes. Unlike an editor,
+ * this never unmounts on navigation, so a queued Save or Discard still reaches
+ * the server after its editor leaves the page.
+ */
+const usePipelineCalls = () => {
+  const registry = use(RegistryContext);
+  useEffect(() => {
+    // Each call runs the client on its own. A mutation atom would hand one
+    // settled result to every caller waiting on it, so one project's answer
+    // could release another project's queue.
+    const run = <A, E extends { readonly message: string }>(
+      call: (client: UiClient) => Effect.Effect<A, E>,
+    ) =>
+      Effect.runPromiseExit(
+        Atom.getResult(UiRpc.runtime).pipe(
+          Effect.flatMap((context) => UiRpc.use(call).pipe(Effect.provideContext(context))),
+          Effect.provideService(AtomRegistry.AtomRegistry, registry),
+        ),
+      ).then(outcomeOf);
+    setPipelineCalls({
+      edit: (project, change, flow) =>
+        run((client) => client("PipelineEdit", { project, change, flow })),
+      save: (project) => run((client) => client("PipelineSave", { project })),
+      discard: (project) => run((client) => client("PipelineDiscard", { project })),
+    });
+  }, [registry]);
+};
 
 /** The page. Each mount makes its own router over the browser's history. */
 export const App = () => {
   const [router] = useState(makeRouter);
+  usePipelineCalls();
   return <RouterProvider router={router} />;
 };
 

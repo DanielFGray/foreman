@@ -90,12 +90,15 @@ export const readingsAtom: Atom.Atom<AsyncResult.AsyncResult<Published, unknown>
 
 /**
  * Latest pipeline view for a project, laid out in `flow`, from the Pipeline
- * stream. The atom keeps the last frame as each value arrives.
+ * stream. A new queue revision starts a new subscription, whose initial read
+ * happens after that queue drained. Old subscriptions cannot overwrite it.
  */
 export const pipelineAtom = Atom.family((project: string) =>
   Atom.family((flow: Flow) =>
-    UiRpc.runtime.atom(
-      Stream.unwrap(UiRpc.use((client) => Effect.succeed(client("Pipeline", { project, flow })))),
+    Atom.family((_revision: number) =>
+      UiRpc.runtime.atom(
+        Stream.unwrap(UiRpc.use((client) => Effect.succeed(client("Pipeline", { project, flow })))),
+      ),
     ),
   ),
 );
