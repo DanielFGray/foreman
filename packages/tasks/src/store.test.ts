@@ -3,7 +3,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { Effect, Option } from "effect";
+import { Effect, ManagedRuntime, Option } from "effect";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,50 +14,70 @@ const dir = mkdtempSync(join(tmpdir(), "tasks-store-"));
 const file = join(dir, "tasks.db");
 const ids: Record<string, string> = {};
 
-const withTasks = <A, E>(use: (tasks: Tasks["Service"]) => Effect.Effect<A, E>) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* use(yield* Tasks);
-    }).pipe(Effect.provide(Tasks.layerAt(file))),
-  );
+/**
+ * The store's connection, built once for this describe block and released
+ * after it. A store built per `Effect.provide` opens SQLite and runs every
+ * migration on each call.
+ */
+const tasksRuntime = () => {
+  const runtime = ManagedRuntime.make(Tasks.layerAt(file));
+  afterAll(() => runtime.dispose());
+  return <A, E>(use: (tasks: Tasks["Service"]) => Effect.Effect<A, E>) =>
+    runtime.runPromise(
+      Effect.gen(function* () {
+        return yield* use(yield* Tasks);
+      }),
+    );
+};
 
 beforeAll(async () => {
-  await Effect.runPromise(Effect.void.pipe(Effect.provide(connectionAt(file))));
-  await withTasks((tasks) =>
-    Effect.gen(function* () {
-      ids.epic = yield* tasks.add({ title: "Epic", project: "demo", type: "epic" });
-      ids.first = yield* tasks.add({
-        title: "First",
-        project: "demo",
-        parent: ids.epic,
-        priority: 1,
-      });
-      ids.second = yield* tasks.add({
-        title: "Second",
-        project: "demo",
-        parent: ids.epic,
-        labels: ["bug"],
-      });
-      ids.blocked = yield* tasks.add({ title: "Blocked", project: "demo", priority: 1 });
-      yield* tasks.block(ids.first!, ids.blocked!);
-      ids.question = yield* tasks.add({ title: "Question", project: "demo", labels: ["question"] });
-      ids.other = yield* tasks.add({
-        title: "Other project",
-        project: "elsewhere",
-        labels: ["feature"],
-      });
-      ids.working = yield* tasks.add({ title: "Working", project: "demo" });
-      yield* tasks.send(ids.working!, "start");
-      yield* tasks.label(ids.working!, "by:cheap");
-      yield* tasks.log(ids.working!, "started on cheap");
-      ids.draft = yield* tasks.add({ title: "Draft", project: "demo", status: "draft" });
-    }),
-  );
+  const runtime = ManagedRuntime.make(Tasks.layerAt(file));
+  try {
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const tasks = yield* Tasks;
+        ids.epic = yield* tasks.add({ title: "Epic", project: "demo", type: "epic" });
+        ids.first = yield* tasks.add({
+          title: "First",
+          project: "demo",
+          parent: ids.epic,
+          priority: 1,
+        });
+        ids.second = yield* tasks.add({
+          title: "Second",
+          project: "demo",
+          parent: ids.epic,
+          labels: ["bug"],
+        });
+        ids.blocked = yield* tasks.add({ title: "Blocked", project: "demo", priority: 1 });
+        yield* tasks.block(ids.first!, ids.blocked!);
+        ids.question = yield* tasks.add({
+          title: "Question",
+          project: "demo",
+          labels: ["question"],
+        });
+        ids.other = yield* tasks.add({
+          title: "Other project",
+          project: "elsewhere",
+          labels: ["feature"],
+        });
+        ids.working = yield* tasks.add({ title: "Working", project: "demo" });
+        yield* tasks.send(ids.working!, "start");
+        yield* tasks.label(ids.working!, "by:cheap");
+        yield* tasks.log(ids.working!, "started on cheap");
+        ids.draft = yield* tasks.add({ title: "Draft", project: "demo", status: "draft" });
+      }),
+    );
+  } finally {
+    await runtime.dispose();
+  }
 });
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("reads", () => {
+  const withTasks = tasksRuntime();
+
   test("ready returns unblocked open work, ranked", async () => {
     for (const project of ["demo", "elsewhere"]) {
       const ready = await withTasks((tasks) => tasks.ready(project));
@@ -111,6 +131,8 @@ describe("reads", () => {
 });
 
 describe("writes", () => {
+  const withTasks = tasksRuntime();
+
   test("start, open and done move status", async () => {
     await withTasks((tasks) =>
       tasks
@@ -190,6 +212,8 @@ describe("writes", () => {
 });
 
 describe("refusals", () => {
+  const withTasks = tasksRuntime();
+
   test("start from in_progress is refused", async () => {
     const refused = await withTasks((tasks) => tasks.send(ids.working!, "start").pipe(Effect.flip));
     expect(refused).toMatchObject({
