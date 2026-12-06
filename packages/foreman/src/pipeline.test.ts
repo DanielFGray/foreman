@@ -30,6 +30,7 @@ import {
   STANDARD_PIPELINES,
   WORKSPACE_CHOICES,
   toMermaid,
+  warningsOf,
 } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { pipelineFor, projectPipeline } from "./pipeline-file.ts";
@@ -67,6 +68,8 @@ const OFFERS: SeatOffers = {
   rungs: ["cheap", "strong"].map((name) => ({ name, author: true })),
   reviewers: ["sharp"],
 };
+
+const PLUGINS: Plugins = pluginsOf({ plugins: {} });
 
 /** The block with each exit that does not return to the queue wired to `to`. */
 const onward = <N extends AgentNode | CommandNode>(node: N, to: string): N => ({
@@ -321,7 +324,7 @@ describe("placement on a drawn pipeline", () => {
   };
 
   test("is valid", () => {
-    expect(problemsOf(triage, OFFERS)).toEqual([]);
+    expect(problemsOf(triage, OFFERS, PLUGINS)).toEqual([]);
   });
 
   test("the first source whose filter matches takes the task", () => {
@@ -390,7 +393,7 @@ describe("validation", () => {
   )!;
 
   test("the standard pipeline is valid", () => {
-    expect(problemsOf(STANDARD_PIPELINES.worktree, OFFERS)).toEqual([]);
+    expect(problemsOf(STANDARD_PIPELINES.worktree, OFFERS, PLUGINS)).toEqual([]);
   });
 
   describe("a pull-request land", () => {
@@ -427,14 +430,14 @@ describe("validation", () => {
     };
 
     test("is valid with a publish gate and a land gate after the review", () => {
-      expect(problemsOf(landingBy(["publish", "land"]), OFFERS)).toEqual([]);
+      expect(problemsOf(landingBy(["publish", "land"]), OFFERS, PLUGINS)).toEqual([]);
     });
 
     test("names the gate it is missing", () => {
-      expect(problemsOf(landingBy(["land"]), OFFERS)).toContain(
+      expect(problemsOf(landingBy(["land"]), OFFERS, PLUGINS)).toContain(
         "a route from review reaches land with no publish gate after it",
       );
-      expect(problemsOf(landingBy(["publish"]), OFFERS)).toContain(
+      expect(problemsOf(landingBy(["publish"]), OFFERS, PLUGINS)).toContain(
         "a route from review reaches land with no land gate after it",
       );
     });
@@ -446,7 +449,7 @@ describe("validation", () => {
           node.kind === "land" ? { ...node, how: "merge" as const } : node,
         ),
       };
-      expect(problemsOf(merging, OFFERS)).toContain(
+      expect(problemsOf(merging, OFFERS, PLUGINS)).toContain(
         "publish-gate gates publish, but no route from it reaches a pull-request land",
       );
     });
@@ -458,7 +461,7 @@ describe("validation", () => {
       pipeline: EMPTY_PIPELINE,
       drawn: false,
     });
-    expect(problemsOf(EMPTY_PIPELINE, OFFERS)).toEqual([]);
+    expect(problemsOf(EMPTY_PIPELINE, OFFERS, PLUGINS)).toEqual([]);
   });
 
   test("each standard pipeline is valid, and is named by its blocks", () => {
@@ -473,7 +476,7 @@ describe("validation", () => {
     ];
     for (const standard of standards) {
       const pipeline = standardPipeline(standard);
-      expect(problemsOf(pipeline, OFFERS)).toEqual([]);
+      expect(problemsOf(pipeline, OFFERS, PLUGINS)).toEqual([]);
       expect(standardOf(pipeline)).toEqual(Option.some(standard));
       expect(standardOf({ nodes: pipeline.nodes.toReversed() })).toEqual(Option.some(standard));
     }
@@ -514,6 +517,7 @@ describe("validation", () => {
         ],
       },
       OFFERS,
+      PLUGINS,
     );
     expect(problems).toEqual([
       "two blocks are named queue",
@@ -536,6 +540,7 @@ describe("validation", () => {
           ],
         }),
         OFFERS,
+        PLUGINS,
       ),
     ).toEqual(["review: a reviewer reads from the reviewers, not from the ladder"]);
     expect(
@@ -551,6 +556,7 @@ describe("validation", () => {
           ],
         }),
         OFFERS,
+        PLUGINS,
       ),
     ).toEqual(["author: gone is no rung on the ladder"]);
     expect(
@@ -572,13 +578,14 @@ describe("validation", () => {
           ],
           reviewers: [],
         },
+        PLUGINS,
       ),
     ).toEqual(["author: cheap may not author"]);
     // A rung and a reviewer are separate lists, even when both name the same model.
-    expect(problemsOf(replace({ ...reviewBlock, model: "strong" }), OFFERS)).toEqual([
+    expect(problemsOf(replace({ ...reviewBlock, model: "strong" }), OFFERS, PLUGINS)).toEqual([
       "review: strong is no reviewer",
     ]);
-    expect(problemsOf(replace({ ...reviewBlock, model: "sharp" }), OFFERS)).toEqual([]);
+    expect(problemsOf(replace({ ...reviewBlock, model: "sharp" }), OFFERS, PLUGINS)).toEqual([]);
     expect(
       problemsOf(
         replace({
@@ -592,6 +599,7 @@ describe("validation", () => {
           ],
         }),
         OFFERS,
+        PLUGINS,
       ),
     ).toEqual(["author: an author writes from the ladder, not from the reviewers"]);
   });
@@ -603,7 +611,7 @@ describe("validation", () => {
         exit.name === "returned" ? { ...exit, fails: "self" as const } : exit,
       ),
     });
-    expect(problemsOf(selfFailing, OFFERS)).toContain(
+    expect(problemsOf(selfFailing, OFFERS, PLUGINS)).toContain(
       "review: a reviewer is no rung, so returned has none to fail",
     );
   });
@@ -612,6 +620,7 @@ describe("validation", () => {
     const problems = problemsOf(
       replace({ kind: "gate", id: "land-gate", step: "land", next: "author" }),
       OFFERS,
+      PLUGINS,
     );
     expect(problems[0]).toMatch(/^the wires loop through .*author.*nothing ends the loop/);
     expect(problems).toContain("no route from queue reaches a land, a done, a park or a loose end");
@@ -622,6 +631,7 @@ describe("validation", () => {
       problemsOf(
         replace({ kind: "gate", id: "review-gate", step: "review", next: "land" }),
         OFFERS,
+        PLUGINS,
       ),
     ).toEqual([
       "a route from queue reaches land with no review after it",
@@ -660,7 +670,7 @@ describe("validation", () => {
         { kind: "land", id: "land" },
       ],
     };
-    expect(problemsOf(backwards, OFFERS)).toEqual([
+    expect(problemsOf(backwards, OFFERS, PLUGINS)).toEqual([
       "a route from author reaches land with no review after it",
     ]);
   });
@@ -679,6 +689,7 @@ describe("validation", () => {
           ],
         }),
         OFFERS,
+        PLUGINS,
       ),
     ).toEqual(["a route from review reaches land through no gate"]);
     expect(
@@ -691,6 +702,7 @@ describe("validation", () => {
           ],
         },
         OFFERS,
+        PLUGINS,
       ),
     ).toEqual([]);
   });
@@ -705,7 +717,7 @@ describe("validation", () => {
         ...without("queue", "worktree", "retry", "start", "climb"),
       ],
     };
-    expect(problemsOf(ungated, OFFERS)).toEqual([
+    expect(problemsOf(ungated, OFFERS, PLUGINS)).toEqual([
       "a route from queue reaches author through no gate",
     ]);
   });
@@ -753,7 +765,7 @@ describe("a check block", () => {
     placement._tag === "At" ? `${placement.node.id} ${placement.state}` : placement._tag;
 
   test("is valid where a gate stands before it and an author before that", () => {
-    expect(problemsOf(checked, OFFERS)).toEqual([]);
+    expect(problemsOf(checked, OFFERS, PLUGINS)).toEqual([]);
   });
 
   test("waits after the author hands off, and counts as a block ahead", () => {
@@ -788,7 +800,7 @@ describe("a check block", () => {
           node.id === "lint" && node.kind === "command" ? onward(node, "land-gate") : node,
         ),
     };
-    expect(problemsOf(unreviewed, OFFERS)).toEqual([
+    expect(problemsOf(unreviewed, OFFERS, PLUGINS)).toEqual([
       "a route from queue reaches land with no review after it",
       "a route from author reaches land with no review after it",
     ]);
@@ -802,7 +814,7 @@ describe("a check block", () => {
           node.id === "author" && node.kind === "agent" ? onward(node, "lint") : node,
         ),
     };
-    expect(problemsOf(ungated, OFFERS)).toEqual([]);
+    expect(problemsOf(ungated, OFFERS, PLUGINS)).toEqual([]);
 
     const first: Pipeline = {
       nodes: [
@@ -824,7 +836,7 @@ describe("a check block", () => {
         ),
       ],
     };
-    expect(problemsOf(first, OFFERS)).toEqual([
+    expect(problemsOf(first, OFFERS, PLUGINS)).toEqual([
       "a route from queue reaches lint with no author before it",
     ]);
 
@@ -835,7 +847,9 @@ describe("a check block", () => {
           : node,
       ),
     };
-    expect(problemsOf(silent, OFFERS)).toEqual(["lint: a check runs a command, and it names none"]);
+    expect(problemsOf(silent, OFFERS, PLUGINS)).toEqual([
+      "lint: a check runs a command, and it names none",
+    ]);
   });
 
   test("is drawn with its command", () => {
@@ -874,7 +888,7 @@ describe("workspace blocks", () => {
 
   test("each of the three shapes is valid, and places the agent in its workspace", () => {
     for (const pipeline of [STANDARD_PIPELINES.worktree, branchOnly, direct]) {
-      expect(problemsOf(pipeline, OFFERS)).toEqual([]);
+      expect(problemsOf(pipeline, OFFERS, PLUGINS)).toEqual([]);
     }
     expect(workspaceOf(STANDARD_PIPELINES.worktree)).toEqual(["author", "worktree"]);
     expect(workspaceOf(branchOnly)).toEqual(["author", "branch"]);
@@ -904,21 +918,23 @@ describe("workspace blocks", () => {
   });
 
   test("refuses a worktree with no branch before it", () => {
-    expect(problemsOf(drop(STANDARD_PIPELINES.worktree, "branch", "worktree"), OFFERS)).toEqual([
+    expect(
+      problemsOf(drop(STANDARD_PIPELINES.worktree, "branch", "worktree"), OFFERS, PLUGINS),
+    ).toEqual([
       "a route from queue reaches worktree with no branch before it",
       "a route from queue reaches land with no branch before it",
     ]);
   });
 
   test("refuses a land with no branch before it", () => {
-    expect(problemsOf(drop(branchOnly, "branch", "retry"), OFFERS)).toEqual([
+    expect(problemsOf(drop(branchOnly, "branch", "retry"), OFFERS, PLUGINS)).toEqual([
       "a route from queue reaches land with no branch before it",
     ]);
   });
 
   test("refuses a route from a branch that ends at done", () => {
     expect(
-      problemsOf(swap(STANDARD_PIPELINES.worktree, { kind: "done", id: "land" }), OFFERS),
+      problemsOf(swap(STANDARD_PIPELINES.worktree, { kind: "done", id: "land" }), OFFERS, PLUGINS),
     ).toEqual(["a route from branch ends at land: work on this branch never lands"]);
   });
 
@@ -933,7 +949,7 @@ describe("workspace blocks", () => {
         { id: "already-done", name: "already-done", to: "land-gate" },
       ],
     });
-    expect(problemsOf(unreviewed, OFFERS)).toContain(
+    expect(problemsOf(unreviewed, OFFERS, PLUGINS)).toContain(
       "a route from author reaches land with no review after it",
     );
     const ungated = swap(direct, {
@@ -946,7 +962,7 @@ describe("workspace blocks", () => {
         { id: "returned", name: "returned", to: "queue", fails: "author" },
       ],
     });
-    expect(problemsOf(ungated, OFFERS)).toContain(
+    expect(problemsOf(ungated, OFFERS, PLUGINS)).toContain(
       "a route from review reaches land through no gate",
     );
   });
@@ -965,7 +981,7 @@ test("refuses a workspace block after an agent", () => {
       .filter((node) => node.id !== "branch" && node.id !== "worktree")
       .concat([{ kind: "branch", id: "late", next: "review-gate" }]),
   };
-  expect(problemsOf(late, OFFERS)).toEqual([
+  expect(problemsOf(late, OFFERS, PLUGINS)).toEqual([
     "a route from author reaches late: a route's workspace is set before its first agent",
   ]);
 });
@@ -982,7 +998,9 @@ describe("a cycle", () => {
   });
 
   test("is a problem when no exit on it fails a rung and no router leaves it on a count", () => {
-    expect(problemsOf(looped({ id: "returned", name: "returned", to: "start" }), OFFERS)).toEqual([
+    expect(
+      problemsOf(looped({ id: "returned", name: "returned", to: "start" }), OFFERS, PLUGINS),
+    ).toEqual([
       "the wires loop through author, start, review, review-gate, and nothing ends the loop: no exit on it fails a rung, and no router leaves it on a count that grows",
     ]);
   });
@@ -996,7 +1014,7 @@ describe("a cycle", () => {
             : node,
       ),
     };
-    expect(problemsOf(inner, OFFERS)).toEqual([
+    expect(problemsOf(inner, OFFERS, PLUGINS)).toEqual([
       "the wires loop through author, start, and nothing ends the loop: no exit on it fails a rung, and no router leaves it on a count that grows",
     ]);
   });
@@ -1006,6 +1024,7 @@ describe("a cycle", () => {
       problemsOf(
         looped({ id: "returned", name: "returned", to: "start", fails: "author" }),
         OFFERS,
+        PLUGINS,
       ),
     ).toEqual([]);
   });
@@ -1023,7 +1042,7 @@ describe("a cycle", () => {
         { kind: "park", id: "operator" },
       ],
     };
-    expect(problemsOf(counted, OFFERS)).toEqual([]);
+    expect(problemsOf(counted, OFFERS, PLUGINS)).toEqual([]);
   });
 
   test("is a problem when its router counts an exit no block on it declares", () => {
@@ -1041,7 +1060,7 @@ describe("a cycle", () => {
     };
     // No block declares the exit, so the count never grows; that is reported
     // before the walk, as a filter that matches nothing.
-    expect(problemsOf(miscounted, OFFERS)).toEqual([
+    expect(problemsOf(miscounted, OFFERS, PLUGINS)).toEqual([
       "count: the filter counts the exit rejected, and no block declares it",
     ]);
   });
@@ -1060,7 +1079,7 @@ describe("a cycle", () => {
         },
       ],
     };
-    expect(problemsOf(spin, OFFERS)).toContainEqual(
+    expect(problemsOf(spin, OFFERS, PLUGINS)).toContainEqual(
       "the wires loop through climb, spin with no work block on the loop",
     );
   });
@@ -1079,7 +1098,7 @@ describe("exits", () => {
   });
 
   test("an agent names at least one, each unique, lower-case and wired", () => {
-    expect(problemsOf(replace(review([])), OFFERS)).toContain(
+    expect(problemsOf(replace(review([])), OFFERS, PLUGINS)).toContain(
       "review: an agent names an exit to end its run, and it declares none",
     );
     expect(
@@ -1094,6 +1113,7 @@ describe("exits", () => {
           ]),
         ),
         OFFERS,
+        PLUGINS,
       ),
     ).toEqual([
       "review is wired to nowhere, which is no block",
@@ -1123,6 +1143,7 @@ describe("exits", () => {
           ]),
         ),
         OFFERS,
+        PLUGINS,
       ),
     ).toEqual([
       "author: the claim already-done returns the task to the queue, and a claim leads to a review",
@@ -1132,6 +1153,7 @@ describe("exits", () => {
       problemsOf(
         replace(review([{ id: "approved", name: "approved", to: "land-gate", empty: "claim" }])),
         OFFERS,
+        PLUGINS,
       ),
     ).toContain("review: only an author claims trunk already does the task");
   });
@@ -1155,7 +1177,7 @@ describe("exits", () => {
         second,
       ],
     };
-    expect(problemsOf(pipeline, OFFERS)).toContain(
+    expect(problemsOf(pipeline, OFFERS, PLUGINS)).toContain(
       "author: the claim already-done reaches second before a review",
     );
     const parked: Pipeline = {
@@ -1169,7 +1191,7 @@ describe("exits", () => {
         { kind: "park", id: "operator" },
       ],
     };
-    expect(problemsOf(parked, OFFERS)).toContain(
+    expect(problemsOf(parked, OFFERS, PLUGINS)).toContain(
       "author: the claim already-done reaches operator before a review",
     );
   });
@@ -1199,19 +1221,19 @@ describe("the branch a task lands on", () => {
   });
 
   test("lands a branch reaches must name one target", () => {
-    expect(problemsOf(twoLands("develop"), OFFERS)).toEqual([]);
-    expect(problemsOf(twoLands(undefined), OFFERS)).toEqual([
+    expect(problemsOf(twoLands("develop"), OFFERS, PLUGINS)).toEqual([]);
+    expect(problemsOf(twoLands(undefined), OFFERS, PLUGINS)).toEqual([
       "a route from branch reaches lands on different branches: land onto develop, land-big onto the checkout's branch",
     ]);
-    expect(problemsOf(twoLands("main"), OFFERS)).toEqual([
+    expect(problemsOf(twoLands("main"), OFFERS, PLUGINS)).toEqual([
       "a route from branch reaches lands on different branches: land onto develop, land-big onto main",
     ]);
   });
 
   test("refuses an onto that names a task's branch", () => {
-    expect(problemsOf(onto(STANDARD_PIPELINES.worktree, "foreman/ts-123456"), OFFERS)).toContain(
-      'land lands onto "foreman/ts-123456", which is no branch a task lands on',
-    );
+    expect(
+      problemsOf(onto(STANDARD_PIPELINES.worktree, "foreman/ts-123456"), OFFERS, PLUGINS),
+    ).toContain('land lands onto "foreman/ts-123456", which is no branch a task lands on');
   });
 
   test("names the targets that must exist, and those the checkout must have out", () => {
@@ -1237,8 +1259,16 @@ describe("a command block's plugin", () => {
     params: [],
   };
   const NOTIFY_UNSAFE = { ...NOTIFY, idempotent: undefined };
+  const BARE = {
+    boundary: "inside" as const,
+    ground: "proving" as const,
+    exits: [{ id: "sent", name: "sent" }],
+    params: [],
+  };
   const PLUGINS: Plugins = pluginsOf(
-    S.decodeSync(PluginsFile)({ plugins: { notify: NOTIFY, "notify-unsafe": NOTIFY_UNSAFE } }),
+    S.decodeSync(PluginsFile)({
+      plugins: { notify: NOTIFY, "notify-unsafe": NOTIFY_UNSAFE, bare: BARE },
+    }),
   );
 
   /** The forward pipeline with a command called `lint` between the author and the review. */
@@ -1273,11 +1303,53 @@ describe("a command block's plugin", () => {
   test("wires only exits the plugin declares", () => {
     const exits = [
       { id: "passed", name: "passed", to: "review-gate" },
+      { id: "failed", name: "failed", to: QUEUE },
       { id: "other", name: "other", to: QUEUE },
     ];
     expect(problemsOf(withCommand({ exits }), OFFERS, PLUGINS)).toEqual([
       "lint: the exit other is not declared by the plugin check",
     ]);
+  });
+
+  test("holds every exit the plugin declares, an unwired one allowed", () => {
+    const exits = [{ id: "passed", name: "passed", to: "review-gate" }];
+    expect(problemsOf(withCommand({ exits }), OFFERS, PLUGINS)).toEqual([
+      "lint: the plugin check declares the exit failed, and the block does not hold it",
+    ]);
+  });
+
+  test("names an exit the block holds under a name the plugin did not give it", () => {
+    const exits: ReadonlyArray<Exit> = [
+      { id: "passed", name: "ok", to: "review-gate" },
+      { id: "failed", name: "failed", to: QUEUE, fails: "author" },
+    ];
+    expect(problemsOf(withCommand({ exits }), OFFERS, PLUGINS)).toEqual([
+      "lint: the exit passed is named ok, and the plugin names it passed",
+    ]);
+  });
+
+  test("refuses a plugin that names no command and no command parameter", () => {
+    expect(
+      problemsOf(
+        withCommand({
+          of: "bare",
+          set: {},
+          exits: [{ id: "sent", name: "sent", to: "review-gate" }],
+        }),
+        OFFERS,
+        PLUGINS,
+      ),
+    ).toEqual(["lint: the plugin bare runs a command, and it names none"]);
+  });
+
+  test("a claim survives a check whose failed exit climbs back to the author", () => {
+    const climbed = withCommand({
+      exits: [
+        { id: "passed", name: "passed", to: "review-gate" },
+        { id: "failed", name: "failed", to: "climb", fails: "author" },
+      ],
+    });
+    expect(problemsOf(climbed, OFFERS, PLUGINS)).toEqual([]);
   });
 
   test("sets each required parameter", () => {
@@ -1308,8 +1380,9 @@ describe("a command block's plugin", () => {
       set: {},
       exits: [{ id: "sent", name: "sent", to: "review-gate" }],
     });
-    expect(problemsOf(outside, OFFERS, PLUGINS)).toEqual([
-      "warning: lint: the outside plugin notify runs before land, which can still undo what it reports",
+    expect(problemsOf(outside, OFFERS, PLUGINS)).toEqual([]);
+    expect(warningsOf(outside, PLUGINS)).toEqual([
+      "lint: the outside plugin notify runs before land, which can still undo what it reports",
     ]);
     expect(
       projectPipeline(

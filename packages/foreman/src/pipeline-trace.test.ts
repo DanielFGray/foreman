@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Ladder } from "./ladder.ts";
-import { STANDARD_PIPELINES } from "./pipeline.ts";
+import { type Pipeline, STANDARD_PIPELINES } from "./pipeline.ts";
 import { configure } from "./pipeline-belt.ts";
 import { CHECKOUT_STAGES, pipelineOf } from "./pipeline-fixture.ts";
 import { traceOf, traceReport } from "./pipeline-trace.ts";
@@ -79,5 +79,32 @@ describe("traceOf over a pipeline built from nothing", () => {
     expect(reached).toBeGreaterThan(0);
     expect(tags.slice(0, reached).every((tag) => tag === "Idle")).toBe(true);
     expect(tags.slice(reached).every((tag) => tag === "At author")).toBe(true);
+  });
+});
+
+describe("a command block offers its own exits", () => {
+  test("not every command's passed and failed", () => {
+    const pipeline: Pipeline = {
+      nodes: [
+        { kind: "source", id: "queue", filter: "", next: "author" },
+        {
+          kind: "agent",
+          id: "author",
+          role: "author",
+          model: "ladder",
+          exits: [{ id: "done", name: "done", to: "notify" }],
+        },
+        {
+          kind: "command",
+          id: "notify",
+          of: "notify",
+          set: {},
+          exits: [{ id: "sent", name: "sent", to: "done" }],
+        },
+        { kind: "done", id: "done" },
+      ],
+    };
+    const trace = traceOf(REQUEST.task, ["exit:done"], { ...RULES, pipeline });
+    expect(trace.steps.at(-1)!.offers).toEqual(["sent"]);
   });
 });

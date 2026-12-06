@@ -13,6 +13,7 @@ import {
   STANDARD_PIPELINES,
 } from "./pipeline.ts";
 import { pipelineFor, projectPipeline } from "./pipeline-file.ts";
+import { PLUGINS } from "./pipeline-fixture.ts";
 
 const OFFERS: SeatOffers = {
   rungs: [
@@ -218,7 +219,9 @@ describe("expand", () => {
     const result = expand(drawn, COMPOSITES);
     expect(result._tag).toBe("Expanded");
     if (result._tag !== "Expanded") return;
-    expect(problemsOf(result.pipeline, OFFERS)).toContain("two blocks are named review-gate");
+    expect(problemsOf(result.pipeline, OFFERS, PLUGINS)).toContain(
+      "two blocks are named review-gate",
+    );
   });
 
   test("an instance with wired exits validates", () => {
@@ -226,7 +229,7 @@ describe("expand", () => {
     const result = expand(drawn, COMPOSITES);
     expect(result._tag).toBe("Expanded");
     if (result._tag !== "Expanded") return;
-    expect(problemsOf(result.pipeline, OFFERS)).toEqual([]);
+    expect(problemsOf(result.pipeline, OFFERS, PLUGINS)).toEqual([]);
   });
 
   test("a parameter's value reaches the field it sets", () => {
@@ -285,13 +288,13 @@ describe("expand", () => {
       },
       "fine",
     );
-    expect(projectPipeline(fineReading, undefined, OFFERS, INSTRUCTIONS)).toEqual({
+    expect(projectPipeline(fineReading, undefined, OFFERS, INSTRUCTIONS, PLUGINS)).toEqual({
       _tag: "Runs",
       pipeline: STANDARD_PIPELINES.checkout,
       drawn: true,
     });
     const brokenReading = pipelineFor({ pipelines: { broken: drawn }, composites: {} }, "broken");
-    expect(projectPipeline(brokenReading, undefined, OFFERS, INSTRUCTIONS)).toEqual({
+    expect(projectPipeline(brokenReading, undefined, OFFERS, INSTRUCTIONS, PLUGINS)).toEqual({
       _tag: "Stopped",
       problems: ["checks: the definition review-loop is unknown"],
     });
@@ -347,6 +350,7 @@ describe("expand", () => {
         undefined,
         OFFERS,
         INSTRUCTIONS,
+        PLUGINS,
       )._tag,
     ).toBe("Runs");
   });
@@ -522,7 +526,7 @@ describe("expand: ids and entries", () => {
     const result = expand(drawn, { "done-only": definition });
     expect(result._tag).toBe("Expanded");
     if (result._tag !== "Expanded") return;
-    expect(problemsOf(result.pipeline, OFFERS)).toContain("two blocks are named end");
+    expect(problemsOf(result.pipeline, OFFERS, PLUGINS)).toContain("two blocks are named end");
   });
 
   test("coversOf names the expanded ids each instance draws as one block", () => {
@@ -624,7 +628,7 @@ describe("filters that name a block", () => {
   });
 
   const filterOrLoopProblems = (pipeline: Pipeline) =>
-    problemsOf(pipeline, OFFERS).filter((problem) => /filter|loop/.test(problem));
+    problemsOf(pipeline, OFFERS, PLUGINS).filter((problem) => /filter|loop/.test(problem));
 
   test.each(["review", "review:one", "review=one", "review>one", "review<one"])(
     "a filter written in the definition counts each instance's own block (%s)",
@@ -667,10 +671,14 @@ describe("filters that name a block", () => {
       const pipeline = expandTwo(reviewId);
       expect(filterOrLoopProblems(pipeline)).toEqual([]);
       expect(
-        problemsOf(withWhen(pipeline, "checks.cap", "exits:nowhere/returned>=2"), OFFERS),
+        problemsOf(withWhen(pipeline, "checks.cap", "exits:nowhere/returned>=2"), OFFERS, PLUGINS),
       ).toContain("checks.cap: the filter counts the exit returned at nowhere, which is no block");
       expect(
-        problemsOf(withWhen(pipeline, "checks.cap", `exit:checks.${reviewId}/landed`), OFFERS),
+        problemsOf(
+          withWhen(pipeline, "checks.cap", `exit:checks.${reviewId}/landed`),
+          OFFERS,
+          PLUGINS,
+        ),
       ).toContain(
         `checks.cap: the filter counts the exit landed at checks.${reviewId}, which declares no such exit`,
       );
@@ -720,7 +728,7 @@ describe("vars on agent blocks", () => {
     };
     const result = expand(withReviewInstances({ id: "a", prefix: "a." }), composites);
     if (result._tag !== "Expanded") throw new Error(JSON.stringify(result));
-    expect(problemsOf(result.pipeline, OFFERS)).toContain(
+    expect(problemsOf(result.pipeline, OFFERS, PLUGINS)).toContain(
       "a.review: var task is a built-in placeholder: name it otherwise",
     );
   });

@@ -59,7 +59,7 @@ describe("rejoinFrames", () => {
   });
 
   it("keeps the committed block positions so closest can hit the visible target", () => {
-    const committed = frameOf(STANDARD_PIPELINES.checkout, [], CHECKS, "across");
+    const committed = frameOf(STANDARD_PIPELINES.checkout, [], [], CHECKS, "across");
     const frames = rejoinFrames(STANDARD_PIPELINES.checkout, BRANCH_NEXT, CHECKS, "across");
     const toStart = frames.find((frame) => rejoinsTo(frame, "start"));
     const toClimb = frames.find((frame) => rejoinsTo(frame, "climb"));
@@ -121,6 +121,7 @@ describe("frameAfter", () => {
   const view: ServerView = {
     pipeline: STANDARD_PIPELINES.checkout,
     problems: ["as the server reports it"],
+    warnings: ["as the server warns it"],
     drawing: writtenDrawingOf(STANDARD_PIPELINES.checkout, {}, "across"),
     draft: null,
     ...CHECKS,
@@ -131,10 +132,11 @@ describe("frameAfter", () => {
     to: "climb",
   } as const;
 
-  it("draws the server's view and its problems when no edit waits", () => {
+  it("draws the server's view and its problems and warnings when no edit waits", () => {
     const frame = frameAfter(view, [], "across");
     assert.deepStrictEqual(frame.pipeline, STANDARD_PIPELINES.checkout);
     assert.deepStrictEqual(frame.problems, ["as the server reports it"]);
+    assert.deepStrictEqual(frame.warnings, ["as the server warns it"]);
   });
 
   it("replays the unanswered edits over the server's view, and checks the result itself", () => {

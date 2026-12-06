@@ -11,7 +11,7 @@ import {
   WORKSPACE_CHOICES,
 } from "./pipeline.ts";
 import { applyChange, type PipelineChange } from "./pipeline-edit.ts";
-import { CHECKOUT_STAGES, pipelineOf, stagesOf } from "./pipeline-fixture.ts";
+import { CHECKOUT_STAGES, pipelineOf, PLUGINS, stagesOf } from "./pipeline-fixture.ts";
 import { writtenDrawingOf } from "./pipeline-layout.ts";
 
 const OFFERS: SeatOffers = {
@@ -51,7 +51,7 @@ describe("a pipeline built from nothing", () => {
   });
 
   test("every drawing on the way is valid: a loose end idles a block, it is no problem", () => {
-    for (const stage of stages) expect(problemsOf(pipelineOf(stage), OFFERS)).toEqual([]);
+    for (const stage of stages) expect(problemsOf(pipelineOf(stage), OFFERS, PLUGINS)).toEqual([]);
   });
 
   test("every drawing on the way lays out every block in a finite size, and a stub with no end for each loose end", () => {
@@ -90,7 +90,8 @@ describe("a pipeline built from nothing", () => {
 });
 
 describe("edits that name what the drawing lacks are refused", () => {
-  const refusal = (drawing: Drawing, change: PipelineChange) => applyChange(drawing, change)._tag;
+  const refusal = (drawing: Drawing, change: PipelineChange) =>
+    applyChange(drawing, change, {}, new Set(), PLUGINS)._tag;
 
   test("an insert on a way out no block has", () => {
     expect(
@@ -116,7 +117,13 @@ describe("edits that name what the drawing lacks are refused", () => {
 
 describe("a new source in an empty drawing", () => {
   test("has a loose way on", () => {
-    const result = applyChange(EMPTY_PIPELINE, { _tag: "AddSource", filter: "" });
+    const result = applyChange(
+      EMPTY_PIPELINE,
+      { _tag: "AddSource", filter: "" },
+      {},
+      new Set(),
+      PLUGINS,
+    );
     expect(result._tag === "Changed" && result.pipeline.nodes).toMatchObject([
       { kind: "source", filter: "" },
     ]);
@@ -130,7 +137,13 @@ describe("a new source in an empty drawing", () => {
 
 describe("starting an empty drawing from a standard pipeline", () => {
   test.each(WORKSPACE_CHOICES)("%s draws exactly the standard pipeline", (standard) => {
-    const result = applyChange(EMPTY_PIPELINE, { _tag: "StartFrom", standard });
+    const result = applyChange(
+      EMPTY_PIPELINE,
+      { _tag: "StartFrom", standard },
+      {},
+      new Set(),
+      PLUGINS,
+    );
     expect(result).toEqual({
       _tag: "Changed",
       pipeline: STANDARD_PIPELINES[standard],
@@ -141,6 +154,8 @@ describe("starting an empty drawing from a standard pipeline", () => {
 
   test("is refused on a drawing with a block, which is left as it was", () => {
     const one = stagesOf([{ _tag: "Place", kind: "source", id: "queue" }]).at(-1)!;
-    expect(applyChange(one, { _tag: "StartFrom", standard: "checkout" })._tag).toBe("Refused");
+    expect(
+      applyChange(one, { _tag: "StartFrom", standard: "checkout" }, {}, new Set(), PLUGINS)._tag,
+    ).toBe("Refused");
   });
 });
