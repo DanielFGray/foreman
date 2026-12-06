@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { Settings } from "./config.ts";
 import { EMPTY_FLEET, Dispatcher } from "./dispatcher/index.ts";
 import { Fleet, type Worker } from "./fleet.ts";
-import { FleetError } from "./errors.ts";
+import { FleetError, PathsError } from "./errors.ts";
 import { publishedOf } from "./published.ts";
 import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { Records } from "./records.ts";
@@ -31,7 +31,7 @@ import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { UiContract } from "./ui-contract.ts";
 import { GRAPH_STATUSES } from "./pipeline-graph-view.ts";
 import type { TaskState } from "tasks/item";
-import { resolve } from "./paths.ts";
+import { Paths, resolve } from "./paths.ts";
 import { offlineHost } from "./offline-host.ts";
 import {
   buildPageAssets,
@@ -141,21 +141,32 @@ const testSettings = Layer.succeed(
  * and Settings cover Queue/simulate/graph; PipelineEdit under test only needs
  * the registry and files.
  */
-const services = Layer.mergeAll(
-  Records.layer,
-  testSettings,
-  Repository.Default,
-  fakeFleet,
-  offlineHost,
-  ModelCatalog.fixed([]),
-).pipe(Layer.provideMerge(BunServices.layer), Layer.provideMerge(store.registry));
-const handlers = uiHandlersLayer.pipe(Layer.provideMerge(fixedReadings), Layer.provide(services));
+const servicesFor = (paths: Layer.Layer<Paths, PathsError>) =>
+  Layer.mergeAll(
+    Records.layer,
+    testSettings,
+    Repository.Default,
+    fakeFleet,
+    offlineHost,
+    ModelCatalog.fixed([]),
+  ).pipe(
+    Layer.provideMerge(paths),
+    Layer.provideMerge(BunServices.layer),
+    Layer.provideMerge(store.registry),
+  );
+const services = servicesFor(Paths.layer);
+const handlersOn = (paths: Layer.Layer<Paths, PathsError>) =>
+  uiHandlersLayer.pipe(Layer.provideMerge(fixedReadings), Layer.provide(servicesFor(paths)));
+const handlers = handlersOn(Paths.layer);
 
 const pipelineCommand = pipelineCommandWith(
   Layer.effect(Dispatcher, Effect.die("ui tests do not run pipeline place")),
 );
 
-const platform = Layer.merge(BunServices.layer, store.registry);
+const platform = Layer.merge(
+  store.registry,
+  Paths.layer.pipe(Layer.provideMerge(BunServices.layer)),
+);
 
 const runPipeline = (...args: ReadonlyArray<string>) =>
   Effect.runPromise(
@@ -626,6 +637,36 @@ describe("Pipeline and Queue streams", () => {
       }).pipe(Effect.scoped, Effect.provide(handlers)),
     );
     expect(second.drawn).toBe(true);
+  });
+
+  test("Pipeline reads the same files it watches when Paths is injected", async () => {
+    const injected = mkdtempSync(join(tmpdir(), "foreman-ui-paths-"));
+    const injectedPipelines = join(injected, "pipelines.json");
+    try {
+      const paths = Layer.succeed(Paths, {
+        ...resolve(),
+        configDirectory: injected,
+        pipelines: injectedPipelines,
+        drafts: join(injected, "pipelines.draft.json"),
+      });
+      const second = await Effect.runPromise(
+        Effect.gen(function* () {
+          const client = yield* RpcTest.makeClient(UiContract);
+          return yield* secondValueAfter(
+            client.Pipeline({ project: "amux", flow: "across" }),
+            Effect.sync(() =>
+              writeFileSync(
+                injectedPipelines,
+                JSON.stringify({ pipelines: { amux: pinned }, composites: {} }),
+              ),
+            ),
+          );
+        }).pipe(Effect.scoped, Effect.provide(handlersOn(paths))),
+      );
+      expect(second.drawn).toBe(true);
+    } finally {
+      rmSync(injected, { recursive: true, force: true });
+    }
   });
 
   test("Pipeline sends again when a contract edit changes the drafts file", async () => {

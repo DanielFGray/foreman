@@ -692,7 +692,8 @@ const expandedLive = (project: string) =>
   );
 
 const draftsNow = Effect.gen(function* () {
-  const read = yield* readDrafts(draftsPath());
+  const paths = yield* Paths;
+  const read = yield* readDrafts(paths.drafts);
   if (read.error !== undefined) return yield* new PipelineError({ detail: read.error });
   return read.value;
 });

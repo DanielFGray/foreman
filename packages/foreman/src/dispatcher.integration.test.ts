@@ -3395,7 +3395,9 @@ describe("a reviewer that stops without naming an exit, and one that names retur
           ...console,
           log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),
         }),
-        Effect.provide(Layer.merge(BunServices.layer, store.registry)),
+        Effect.provide(
+          Layer.merge(store.registry, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
+        ),
         Effect.ensuring(Effect.sync(store.cleanup)),
       ),
     );
@@ -3786,7 +3788,9 @@ describe("foreman pipeline place", () => {
           ...console,
           log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),
         }),
-        Effect.provide(Layer.merge(BunServices.layer, store.registry)),
+        Effect.provide(
+          Layer.merge(store.registry, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
+        ),
         Effect.ensuring(Effect.sync(store.cleanup)),
       ),
     );

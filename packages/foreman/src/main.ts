@@ -164,8 +164,8 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     policyCommand,
     scheduleCommand,
     linearCommand,
-    Command.provide(pipelineCommand(services), Registry.layer),
-    Command.provide(compositeCommand, Registry.layer),
+    Command.provide(pipelineCommand(services), Layer.merge(Registry.layer, Paths.layer)),
+    Command.provide(compositeCommand, Layer.merge(Registry.layer, Paths.layer)),
     ...subcommands(services),
   ]),
 );

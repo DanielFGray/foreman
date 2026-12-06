@@ -270,7 +270,11 @@ describe("UI server beside supervise", () => {
           }),
         ),
         ModelCatalog.fixed([]),
-      ).pipe(Layer.provideMerge(BunServices.layer), Layer.provideMerge(store.registry));
+      ).pipe(
+        Layer.provideMerge(Paths.layer),
+        Layer.provideMerge(BunServices.layer),
+        Layer.provideMerge(store.registry),
+      );
 
       const uiExit = await Effect.runPromise(
         Effect.gen(function* () {
