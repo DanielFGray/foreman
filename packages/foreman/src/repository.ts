@@ -1308,7 +1308,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
        * testing anything in it.
        *
        * `proving` is a scratch checkout of the same project — see
-       * `verifyDirectoryFor`. The merge is made there and `verify`, the
+       * `verifyIn`. The merge is made there and `verify`, the
        * project's own command for deciding whether it works, is run there;
        * only a clean answer is applied to the target, and only if its tip has
        * not moved in the meantime. So the target is written exactly once per

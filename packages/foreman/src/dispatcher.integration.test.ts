@@ -735,8 +735,8 @@ const ALLOWED = {
 };
 
 /**
- * Points the dispatcher at a fresh policy file. The path is read from the
- * environment on every pass, and the tests in a file run one at a time.
+ * Points the next dispatcher at a fresh policy file. Its Paths layer reads
+ * the environment when the dispatcher is built.
  */
 const policies = mkdtempSync(join(tmpdir(), "foreman-policy-"));
 let written = 0;
