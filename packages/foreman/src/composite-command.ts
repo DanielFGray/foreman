@@ -1,6 +1,6 @@
 import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, Schema as S } from "effect";
-import { type Composites, type CompositeDefinition, type Drawing, isWarning } from "./pipeline.ts";
+import { type Composites, type CompositeDefinition, type Drawing } from "./pipeline.ts";
 import type { Plugins } from "./plugins.ts";
 import { applyDefinitionChange, CompositeChange } from "./pipeline-edit.ts";
 import {
@@ -379,9 +379,7 @@ const projectsBrokenBy = (
     const broken: Array<{ project: string; problems: ReadonlyArray<string> }> = [];
     for (const [project, drawing] of Object.entries(pipelines)) {
       if (!referencesDefinition(drawing, name, composites)) continue;
-      const problems = (yield* problemsOfDrawing(drawing, composites)).filter(
-        (problem) => !isWarning(problem),
-      );
+      const { problems } = yield* problemsOfDrawing(drawing, composites);
       if (problems.length > 0) broken.push({ project, problems });
     }
     return broken;

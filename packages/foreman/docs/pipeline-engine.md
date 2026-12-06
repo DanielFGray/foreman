@@ -386,12 +386,14 @@ running a flow the operator did not draw is worse than stopping.
   check before any author runs on a branch with no work. A check is not a
   review, so a land after a check still needs a review after its last author.
 - A command block names a plugin in the plugins file. Every exit it wires is one
-  the plugin declares, with the plugin's name. Every parameter the plugin
-  requires is set, and a plugin with no command of its own has a `command`
-  parameter set. An `outside` plugin that does not say whether a retry is safe
-  (`idempotent`) is refused. An `outside` block before a land that can still
-  undo its report draws a withholding warning; the warning does not refuse the
-  drawing (`docs/command-blocks.md`, sections 3 and 4).
+  the plugin declares, with the plugin's name, and every exit the plugin
+  declares is held by the block (an unwired exit stays as a loose end). Every
+  parameter the plugin requires is set, and a plugin with no command of its own
+  has a `command` parameter set. An `outside` plugin that does not say whether a
+  retry is safe (`idempotent`) is refused. An `outside` block before a land that
+  can still undo its report draws a withholding warning, apart from the
+  problems; the warning does not refuse the drawing (`docs/command-blocks.md`,
+  sections 3 and 4).
 - A drawing with `kind: "check"` is refused with the replacement named: a
   `command` block with `of: "check"`. There is no conversion.
 - A pull-request land (`how: pull-request`) takes two gates on every path into

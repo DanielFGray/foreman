@@ -46,7 +46,7 @@ import {
   unpack,
 } from "./pipeline-belt.ts";
 import { STEPS } from "./policy.ts";
-import { type Plugins, pluginsOf } from "./plugins.ts";
+import { type Plugins } from "./plugins.ts";
 
 /** One way out of a block, as `pipeline-belt` names it: `next`, a router's `else`, route `n`, or an agent's or command's `exit:<name>`. */
 export const WirePort = S.Union([
@@ -174,9 +174,9 @@ export type ApplyDefinitionResult =
 export const applyChange = (
   pipeline: Drawing,
   change: PipelineChange,
-  composites: Composites = {},
-  outs: ReadonlySet<string> = new Set(),
-  plugins: Plugins = pluginsOf({ plugins: {} }),
+  composites: Composites,
+  outs: ReadonlySet<string>,
+  plugins: Plugins,
 ): ApplyResult => {
   const changed = (next: Drawing, added?: string, created: Composites = {}) =>
     ({
@@ -299,8 +299,8 @@ export const applyChange = (
 export const applyDefinitionChange = (
   definition: CompositeDefinition,
   change: CompositeChange,
-  composites: Composites = {},
-  plugins: Plugins = pluginsOf({ plugins: {} }),
+  composites: Composites,
+  plugins: Plugins,
 ): ApplyDefinitionResult => {
   // Removing a block an entry names would leave the entry at nothing, which no
   // later edit can repair without first pointing the entry elsewhere.

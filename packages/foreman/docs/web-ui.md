@@ -200,7 +200,9 @@ the page's files. `foreman serve` provides it beside `supervise`.
   the drawing a new edit would change is about to go. The checks use the
   composites and offers the `Pipeline` stream carries, the ones the server
   checks with. Save is disabled while the drawing has problems. A loose end is
-  no problem (`docs/pipeline-engine.md`, "Loose ends").
+  no problem (`docs/pipeline-engine.md`, "Loose ends"), and a warning (an
+  outside block before a land that can still undo its report) is shown but
+  does not disable Save.
 - **Building a pipeline.** A project with no drawing shows an empty canvas,
   and the operator builds its pipeline from blocks. While the drawing has no
   blocks, the palette also offers Start from: pick checkout, worktree or direct

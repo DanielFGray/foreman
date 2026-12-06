@@ -276,8 +276,11 @@ export const afterEvent = <T extends Pretend>(
   const { node } = placement;
   if (node.kind === "agent") return atAgent(task, node, event, rules);
   if (node.kind === "command") {
-    const ending = event === "passed" ? "passed" : "failed";
-    return folded(task, [checkedAt(task, node, ending)], rules);
+    // A command names one of its block's exits; the dispatcher refuses an exit
+    // the block does not declare, and records nothing.
+    const exit = node.exits.find((candidate) => candidate.name === event);
+    if (exit === undefined) return task;
+    return folded(task, [checkedAt(task, node, exit)], rules);
   }
   return folded(task, [LANDINGS[event]!], rules);
 };
@@ -353,7 +356,7 @@ const folded = <T extends Pretend>(task: T, events: ReadonlyArray<RunEvent>, rul
 
 const EXIT = "exit:";
 
-const checkedAt = (task: Pretend, block: CommandNode, ending: "passed" | "failed"): RunEvent => ({
+const checkedAt = (task: Pretend, block: CommandNode, exit: Exit): RunEvent => ({
   _tag: "Checked",
   block,
   check: {
@@ -362,7 +365,9 @@ const checkedAt = (task: Pretend, block: CommandNode, ending: "passed" | "failed
     node: block.id,
     command: typeof block.set["command"] === "string" ? block.set["command"] : "",
     commit: task.tip,
-    ending,
+    // Only the built-in check runs in this slice, so its exits are the two the
+    // check run stores. The runner names any plugin exit once it lands.
+    ending: exit.id === "failed" ? "failed" : "passed",
   },
 });
 
@@ -387,7 +392,7 @@ export const offersAt = (
       ];
     }
     case "command":
-      return ["passed", "failed"];
+      return node.exits.map((exit) => exit.name);
     case "land":
       return ["landed", "conflicted", "broke"];
     case "done":

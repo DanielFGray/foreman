@@ -5,12 +5,11 @@ import {
   EMPTY_PIPELINE,
   Drawing,
   instructionProblems,
-  isWarning,
   type Pipeline,
   problemsOf,
   type SeatOffers,
 } from "./pipeline.ts";
-import { type Plugins, pluginsOf } from "./plugins.ts";
+import { type Plugins } from "./plugins.ts";
 import { pipelinesPath } from "./paths.ts";
 import { type Read, rewrite } from "./shared-file.ts";
 
@@ -130,12 +129,12 @@ export const projectPipeline = (
   fileError: string | undefined,
   offers: SeatOffers,
   instructions: ReadonlyMap<string, string>,
-  plugins: Plugins = pluginsOf({ plugins: {} }),
+  plugins: Plugins,
 ): ProjectPipeline => {
   if (fileError !== undefined) return { _tag: "Stopped", problems: [fileError] };
   if (reading._tag === "Failed") return { _tag: "Stopped", problems: reading.problems };
   const problems = [
-    ...problemsOf(reading.pipeline, offers, plugins).filter((problem) => !isWarning(problem)),
+    ...problemsOf(reading.pipeline, offers, plugins),
     ...instructionProblems(reading.pipeline, instructions),
   ];
   return problems.length > 0

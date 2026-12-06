@@ -242,6 +242,13 @@ a:hover {
   font-size: 0.9rem;
 }
 
+.pipeline-warning-list {
+  margin: 0.65rem 0 0;
+  padding-left: 1.1rem;
+  color: #9a6700;
+  font-size: 0.9rem;
+}
+
 @media (prefers-color-scheme: dark) {
   .drag-preview.tone-green {
     color: #3fb950;
@@ -329,7 +336,8 @@ a:hover {
 /* Long names and paths wrap rather than widen the page. */
 .header .muted,
 .readings li,
-.pipeline-problem-list li {
+.pipeline-problem-list li,
+.pipeline-warning-list li {
   overflow-wrap: anywhere;
 }
 

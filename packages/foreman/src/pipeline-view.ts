@@ -97,10 +97,11 @@ export const ChoicesView = S.Struct({
 });
 export type ChoicesView = typeof ChoicesView.Type;
 
-/** A drawing with its expansion problems, as the page draws and checks it. */
+/** A drawing with its expansion problems and warnings, as the page draws and checks it. */
 export const ViewOf = S.Struct({
   pipeline: Drawing,
   problems: S.Array(S.String),
+  warnings: S.Array(S.String),
   drawing: DrawingView,
 });
 export type ViewOf = typeof ViewOf.Type;

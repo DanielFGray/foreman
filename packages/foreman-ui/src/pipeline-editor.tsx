@@ -107,6 +107,7 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
           <Toolbar
             hasDraft={view.draft !== null || queued.pending.length > 0}
             problems={base.problems}
+            warnings={base.warnings}
             message={message}
             saving={queued.pending.some(({ request }) => request._tag === "Save")}
             discarding={discarding}
@@ -151,6 +152,13 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
             <ul className="pipeline-problem-list" data-testid="pipeline-problem-list">
               {base.problems.map((problem) => (
                 <li key={problem}>{problem}</li>
+              ))}
+            </ul>
+          ) : null}
+          {base.warnings.length > 0 ? (
+            <ul className="pipeline-warning-list" data-testid="pipeline-warning-list">
+              {base.warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
               ))}
             </ul>
           ) : null}
@@ -306,6 +314,7 @@ const editorSvgOf =
 const Toolbar = ({
   hasDraft,
   problems,
+  warnings,
   message,
   saving,
   discarding,
@@ -314,6 +323,7 @@ const Toolbar = ({
 }: {
   readonly hasDraft: boolean;
   readonly problems: ReadonlyArray<string>;
+  readonly warnings: ReadonlyArray<string>;
   readonly message: Option.Option<string>;
   readonly saving: boolean;
   readonly discarding: boolean;
@@ -330,6 +340,11 @@ const Toolbar = ({
           ? "No problems"
           : `${problems.length} problem${problems.length === 1 ? "" : "s"}`}
       </span>
+      {warnings.length > 0 ? (
+        <span className="muted" data-testid="pipeline-warnings">
+          {`${warnings.length} warning${warnings.length === 1 ? "" : "s"}`}
+        </span>
+      ) : null}
       {hasDraft ? (
         <>
           <button

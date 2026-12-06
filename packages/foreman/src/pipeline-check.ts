@@ -13,6 +13,7 @@ import {
   offersOf,
   type Pipeline,
   problemsOf,
+  warningsOf,
 } from "./pipeline.ts";
 import { Paths } from "./paths.ts";
 import { readPipelines } from "./pipeline-file.ts";
@@ -38,14 +39,18 @@ export const pluginsNow = Effect.gen(function* () {
 
 /**
  * The problems that stop `pipeline` running: against the ladder and the
- * reviewers, and in the instructions files its agent blocks read.
+ * reviewers, and in the instructions files its agent blocks read. Warnings
+ * ride beside them, but never stop it.
  */
 export const problemsAgainstLadder = (pipeline: Pipeline) =>
   Effect.gen(function* () {
     const offers = yield* offersNow;
     const plugins = yield* pluginsNow;
     const texts = yield* (yield* Prompts).instructions(instructionNames(pipeline));
-    return [...problemsOf(pipeline, offers, plugins), ...instructionProblems(pipeline, texts)];
+    return {
+      problems: [...problemsOf(pipeline, offers, plugins), ...instructionProblems(pipeline, texts)],
+      warnings: warningsOf(pipeline, plugins),
+    };
   }).pipe(Effect.provide(Prompts.Default));
 
 /** What the ladder and the reviewers offer an agent block to name, as the registry holds them now. */
@@ -53,10 +58,10 @@ export const offersNow = Effect.gen(function* () {
   return offersOf({ ladder: yield* readLadder, reviewers: yield* readReviewers });
 });
 
-/** The problems that stop `drawing` running with these definitions: the expansion's, else the ladder's. */
+/** The problems and warnings that stop `drawing` running with these definitions: the expansion's, else the ladder's. */
 export const problemsOfDrawing = (drawing: Drawing, composites: Composites) =>
   Effect.gen(function* () {
     const expanded = expand(drawing, composites);
-    if (expanded._tag === "Failed") return [...expanded.problems];
+    if (expanded._tag === "Failed") return { problems: [...expanded.problems], warnings: [] };
     return yield* problemsAgainstLadder(expanded.pipeline);
   });

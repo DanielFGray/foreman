@@ -138,12 +138,17 @@ export const simulate = (input: {
 /** The pipelines a project's tasks are simulated through, with the problems that stop each. */
 export interface SimulateSources {
   readonly draft:
-    | { readonly pipeline: Pipeline; readonly problems: ReadonlyArray<string> }
+    | {
+        readonly pipeline: Pipeline;
+        readonly problems: ReadonlyArray<string>;
+        readonly warnings: ReadonlyArray<string>;
+      }
     | undefined;
   readonly live: {
     readonly pipeline: Pipeline;
     readonly drawn: boolean;
     readonly problems: ReadonlyArray<string>;
+    readonly warnings: ReadonlyArray<string>;
   };
 }
 
@@ -181,10 +186,16 @@ export const simulateReport = (
     draft:
       draft === undefined
         ? null
-        : { source: "draft", problems: draft.problems, ...played(draft.pipeline, true) },
+        : {
+            source: "draft",
+            problems: draft.problems,
+            warnings: draft.warnings,
+            ...played(draft.pipeline, true),
+          },
     saved: {
       source: live.drawn ? "saved" : "standard",
       problems: live.problems,
+      warnings: live.warnings,
       ...played(live.pipeline, live.drawn),
     },
   };
@@ -208,6 +219,7 @@ export const runSummary = (
     `runs: ${rungs || "none"}`,
     reviews === "" ? "" : `reviews: ${reviews}`,
     ...run.problems.map((problem) => `problem: ${problem}`),
+    ...run.warnings.map((warning) => `warning: ${warning}`),
   ]
     .filter((part) => part !== "")
     .join("  ");

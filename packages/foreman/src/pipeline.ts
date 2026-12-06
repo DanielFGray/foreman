@@ -18,7 +18,7 @@
  * exit's id across edits for the same reason.
  */
 import { Effect, Graph, Option, Schema as S } from "effect";
-import { type Plugins, pluginsOf, type Plugin } from "./plugins.ts";
+import { type Plugins } from "./plugins.ts";
 import { EXIT_NAME, PROCESS_ENDINGS } from "tasks/endings";
 import type { TaskStatus } from "./records.ts";
 import { mayAuthor } from "./ladder.ts";
@@ -653,21 +653,11 @@ export const offersOf = (seats: Seats): SeatOffers => ({
 });
 
 /**
- * The prefix a withholding warning carries in a problems list. A warning is
- * surfaced like a problem, but it does not refuse a drawing.
- */
-export const WARNING_PREFIX = "warning: ";
-
-/** Whether a problem row is a warning rather than a refusal. */
-export const isWarning = (problem: string): boolean => problem.startsWith(WARNING_PREFIX);
-
-/**
  * The outside blocks whose report a later land can still undo
- * (`docs/command-blocks.md`, section 4, Withholding). It warns; it does not
- * refuse the drawing, because withholding is the operator's choice at draw
- * time.
+ * (`docs/command-blocks.md`, section 4, Withholding). A warning, not a
+ * refusal: withholding is the operator's choice at draw time.
  */
-const withholdingProblems = (
+const withholdingWarnings = (
   pipeline: Pipeline,
   plugins: Plugins,
   reaches: (from: string, to: string) => boolean,
@@ -678,13 +668,24 @@ const withholdingProblems = (
           .filter((later): later is LandNode => later.kind === "land" && reaches(node.id, later.id))
           .map(
             (later) =>
-              `${WARNING_PREFIX}${node.id}: the outside plugin ${node.of} runs before ${later.id}, which can still undo what it reports`,
+              `${node.id}: the outside plugin ${node.of} runs before ${later.id}, which can still undo what it reports`,
           )
       : [],
   );
 
 /**
- * Why a pipeline cannot run, or nothing when it can.
+ * The warnings a pipeline carries, apart from its problems. A pipeline that
+ * only warns still runs, so a caller that refuses on `problemsOf` must read
+ * these itself to surface them (`docs/command-blocks.md`, section 4).
+ */
+export const warningsOf = (pipeline: Pipeline, plugins: Plugins): ReadonlyArray<string> => {
+  const wired = graphOf(pipeline);
+  return withholdingWarnings(pipeline, plugins, (from, to) => wired.reaches(from, to));
+};
+
+/**
+ * Why a pipeline cannot run, or nothing when it can. Warnings are not
+ * problems: a pipeline that only warns runs, and `warningsOf` lists them.
  *
  * A pipeline that fails is not run at all: its project takes no step. It never
  * falls back to the standard pipeline, because running a flow the operator did
@@ -693,7 +694,7 @@ const withholdingProblems = (
 export const problemsOf = (
   pipeline: Pipeline,
   offers: SeatOffers,
-  plugins: Plugins = pluginsOf({ plugins: {} }),
+  plugins: Plugins,
 ): ReadonlyArray<string> => {
   const shape = shapeProblems(pipeline, offers, plugins);
   if (shape.length > 0) return shape;
@@ -701,10 +702,7 @@ export const problemsOf = (
   const wired = graphOf(pipeline);
   const sources = pipeline.nodes.filter((node) => node.kind === "source");
   const work = pipeline.nodes.filter(isWork);
-  const problems: Array<string> = [
-    ...cycleProblems(pipeline),
-    ...withholdingProblems(pipeline, plugins, (from, to) => wired.reaches(from, to)),
-  ];
+  const problems: Array<string> = [...cycleProblems(pipeline)];
 
   const ends = pipeline.nodes.filter(
     (node) => node.kind === "land" || node.kind === "done" || node.kind === "park",
@@ -1409,6 +1407,16 @@ const commandProblems = (node: CommandNode, plugins: Plugins): ReadonlyArray<str
       );
     }
   }
+  // The runner names an exit the block holds; a declared exit the block left
+  // out gives it nowhere to go. An unwired exit stays on the block as a loose
+  // end, so presence is what matters, not the wire.
+  for (const declaredExit of plugin.exits) {
+    if (!node.exits.some((exit) => exit.id === declaredExit.id)) {
+      problems.push(
+        `${node.id}: the plugin ${node.of} declares the exit ${declaredExit.name}, and the block does not hold it`,
+      );
+    }
+  }
   for (const param of plugin.params) {
     if (node.set[param.name] === undefined) {
       if (node.of === "check" && param.name === "command") {
@@ -1504,8 +1512,9 @@ const exitProblems = (node: AgentNode | CommandNode): ReadonlyArray<string> => {
 /**
  * The author blocks and parks a task reaches from block `from` before any
  * review, on every route the routers can take while nothing fails: through a
- * command by each exit that does not return to the queue. A route ends at a
- * review, a land or a done, and at the first author or park it meets.
+ * command by each exit that does not return to the queue and does not charge a
+ * rung. A route ends at a review, a land or a done, and at the first author or
+ * park it meets.
  */
 const stopsBeforeReview = (
   nodes: ReadonlyMap<string, PipelineNode>,
@@ -1521,7 +1530,11 @@ const stopsBeforeReview = (
       found.push(node);
       return;
     }
-    for (const wire of wiresOf(node)) visit(wire.to);
+    // A command's failing exits send the task back, not on to the review, so
+    // they are not part of the claim's route.
+    for (const wire of wiresOf(node)) {
+      if (node.kind !== "command" || !wire.fails) visit(wire.to);
+    }
   };
   visit(from);
   return found;

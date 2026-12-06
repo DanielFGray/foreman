@@ -14,7 +14,7 @@ import { Option } from "effect";
 import { expand, isSettable, mapTargets, PARAM_FIELDS, unpackInstance } from "./composite.ts";
 import type { BlockSetting } from "./pipeline-edit.ts";
 import type { ChoicesView } from "./pipeline-view.ts";
-import { type Plugin, type Plugins, pluginsOf } from "./plugins.ts";
+import { type Plugin, type Plugins } from "./plugins.ts";
 import {
   AgentNode,
   type CompositeDefinition,
@@ -188,10 +188,7 @@ export type Placeable = (typeof PLACEABLE)[number];
  * composite is inserted by naming its definition (`composites`). A `command`
  * is inserted by naming its plugin (`plugins`).
  */
-export const choicesOf = (
-  composites: Composites,
-  plugins: Plugins = pluginsOf({ plugins: {} }),
-): ChoicesView => ({
+export const choicesOf = (composites: Composites, plugins: Plugins): ChoicesView => ({
   insertable: INSERTABLE.filter(
     (kind): kind is Exclude<Insertable, "composite"> => kind !== "composite",
   ),
@@ -221,9 +218,9 @@ export const insertOn = (
   pipeline: Drawing,
   wire: Pick<Wire, "from" | "port">,
   kind: Insertable,
-  of?: string,
-  composites: Composites = {},
-  plugins: Plugins = pluginsOf({ plugins: {} }),
+  of: string | undefined,
+  composites: Composites,
+  plugins: Plugins,
 ): { readonly pipeline: Drawing; readonly id: string } | undefined => {
   const output = outputOf(pipeline, wire);
   if (output === undefined) return undefined;
@@ -243,9 +240,9 @@ export const placeBlock = (
   pipeline: Drawing,
   kind: Placeable,
   id: string,
-  of?: string,
-  composites: Composites = {},
-  plugins: Plugins = pluginsOf({ plugins: {} }),
+  of: string | undefined,
+  composites: Composites,
+  plugins: Plugins,
 ): Drawing | undefined => {
   const block = newBlock(pipeline, kind, id, undefined, of, composites, plugins);
   return block === undefined
