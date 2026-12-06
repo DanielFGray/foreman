@@ -32,7 +32,7 @@ import {
   toMermaid,
 } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
-import { pipelineFor } from "./pipeline-file.ts";
+import { pipelineFor, projectPipeline } from "./pipeline-file.ts";
 
 const facts = (over: Partial<Facts> = {}): Facts => ({
   status: "open",
@@ -1303,19 +1303,26 @@ describe("a command block's plugin", () => {
   });
 
   test("warns, and does not refuse, when an outside report precedes a land", () => {
-    expect(
-      problemsOf(
-        withCommand({
-          of: "notify",
-          set: {},
-          exits: [{ id: "sent", name: "sent", to: "review-gate" }],
-        }),
-        OFFERS,
-        PLUGINS,
-      ),
-    ).toEqual([
+    const outside = withCommand({
+      of: "notify",
+      set: {},
+      exits: [{ id: "sent", name: "sent", to: "review-gate" }],
+    });
+    expect(problemsOf(outside, OFFERS, PLUGINS)).toEqual([
       "warning: lint: the outside plugin notify runs before land, which can still undo what it reports",
     ]);
+    expect(
+      projectPipeline(
+        { _tag: "Expanded", pipeline: outside, drawn: true },
+        undefined,
+        OFFERS,
+        new Map([
+          ["author", ""],
+          ["review", ""],
+        ]),
+        PLUGINS,
+      ),
+    ).toEqual({ _tag: "Runs", pipeline: outside, drawn: true });
   });
 
   test("a drawing that still holds a check loads and names its replacement", () => {
@@ -1329,9 +1336,20 @@ describe("a command block's plugin", () => {
         },
       ],
     });
-    expect(expand(drawing, {})).toEqual({
+    const expanded = expand(drawing, {});
+    expect(expanded).toEqual({
       _tag: "Failed",
       problems: ['lint: a check is deleted; draw a command block with of "check"'],
     });
+    if (expanded._tag !== "Failed") return;
+    expect(
+      projectPipeline(
+        { _tag: "Failed", problems: expanded.problems, drawn: true },
+        undefined,
+        OFFERS,
+        new Map(),
+        PLUGINS,
+      ),
+    ).toEqual({ _tag: "Stopped", problems: expanded.problems });
   });
 });
