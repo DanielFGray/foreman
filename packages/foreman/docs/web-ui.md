@@ -54,9 +54,9 @@ page (`foreman open <project>`), and it reads `state.json` as it does now.
   Virtual and Pacer duplicate atoms or answer no problem the page has.
 - **Effect runs on both sides.** The page uses Effect 4's `Atom` with
   `@effect/atom-react` for state, `AtomRpc` for the contract's client, and
-  `@effect/platform-browser` for the WebSocket. `@effect/atom-react` 4.1.2 needs
-  `effect ^4.1.2`, so the whole workspace moves from Effect 4.1.0 to 4.1.2 in
-  the first change, before any page code.
+  `@effect/platform-browser` for the WebSocket. `@effect/atom-react` needs a
+  matching `effect`, so every Effect package in the workspace is pinned to
+  4.2.0 and moves together.
 
 ## The contract
 
@@ -151,7 +151,7 @@ the page's files. `foreman serve` provides it beside `supervise`.
   connection succeeds, so it runs the code of the new serve.
 - **Stop closes open page sockets.** Bun's graceful `server.stop()` waits for
   open WebSockets forever, so Effect's BunHttpServer finalizer never finished
-  with a page connected. The workspace patches `@effect/platform-bun@4.1.2` so
+  with a page connected. The workspace patches `@effect/platform-bun@4.2.0` so
   that finalizer calls `server.stop(true)`. Closing the UI server Layer
   finishes with a page still open and closes that page's socket. The serve
   integration must close this Layer when the process stops.
@@ -450,7 +450,7 @@ Each rule below is changed by this record. The record wins in each case.
 | Each reading is written to `state.json`, which the pane reads | `src/serve.ts`, its doc comment | Still true. Readings also reach the page through the `Readings` stream. |
 | Do not run `foreman serve` to check that it starts | `AGENTS.md`, Traps | No change: the tests start the UI server Layer, never serve. |
 | Durable state beyond the policy, pipelines, drafts and instructions files is a wall | `AGENTS.md`, "The world holds the work" | No conflict: the port is an environment setting, and the page stores nothing. |
-| `effect` and `@effect/platform-bun` are pinned to 4.1.0 | `packages/foreman/package.json` | 4.1.2, for `@effect/atom-react`. |
+| `effect` and `@effect/platform-bun` are pinned to 4.1.0 | `packages/*/package.json` | Every `effect` and `@effect/*` package is pinned to 4.2.0, matching `@effect/atom-react`. |
 | An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>` is refused | this record, before vitest Browser Mode | The Layer takes the trusted page origin as an input; serve passes its own address. |
 | The server answers only requests that name `127.0.0.1:<port>` or `localhost:<port>` | this record, before `FOREMAN_UI_HOSTS` | The gate also admits each name in `FOREMAN_UI_HOSTS`, from its https origin, so a phone reaches the page through `tailscale serve`. The listen address stays `127.0.0.1`. |
 | The Playwright version matches the Chromium that is installed, so the gate does not download a browser | this record, Tests, Runner | `scripts/worktree-setup` installs the Chromium build the pinned Playwright names; the gate still downloads nothing. |
