@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import type { Run } from "tasks";
-import { planFrom, reviewable } from "./dispatcher.ts";
+import { planFrom, reviewable } from "./dispatcher/index.ts";
 import type { Ladder } from "./ladder.ts";
 import { authoredBy, reviewedBy } from "./lap.ts";
 import { DEFAULT_POLICY, type Policy } from "./policy.ts";

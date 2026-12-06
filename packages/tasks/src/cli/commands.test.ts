@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { Effect, Layer, Stdio, Stream } from "effect";
+import { Effect, Layer, ManagedRuntime, Stdio, Stream } from "effect";
 import { Command } from "effect/cli";
 import { Runs } from "../runs.ts";
 import { tasksCommand } from "./commands.ts";
@@ -18,46 +18,60 @@ const scratch = (() => {
 })();
 afterAll(scratch.cleanup);
 
-const services = (stdin?: string) =>
-  Layer.mergeAll(
-    BunServices.layer,
-    stdin === undefined
-      ? Layer.empty
-      : Stdio.layerTest({ stdin: Stream.make(new TextEncoder().encode(stdin)) }),
-    Runs.layerAt(scratch.file),
+/**
+ * One CLI runtime for a describe block: the store layer is built on first use
+ * and released after the block, so its connection and migrations are made once
+ * rather than on every command. Standard input is a per-call layer, since only
+ * the call that reads it needs the fake.
+ */
+const cli = () => {
+  const runtime = ManagedRuntime.make(
+    Layer.mergeAll(BunServices.layer, Runs.layerAt(scratch.file)),
   );
+  afterAll(() => runtime.dispose());
 
-const runCommand = (args: ReadonlyArray<string>, stdin?: string) =>
-  Command.runWith(tasksCommand, { version: "test" })(args).pipe(Effect.provide(services(stdin)));
+  const runCommand = (args: ReadonlyArray<string>, stdin?: string) => {
+    const command = Command.runWith(tasksCommand, { version: "test" })(args);
+    return stdin === undefined
+      ? command
+      : command.pipe(
+          Effect.provide(Stdio.layerTest({ stdin: Stream.make(new TextEncoder().encode(stdin)) })),
+        );
+  };
 
-/** What a command prints. */
-const run = async (args: ReadonlyArray<string>, stdin?: string): Promise<string> => {
-  const printed: Array<string> = [];
-  const original = console.log;
-  console.log = (...parts: Array<unknown>) => void printed.push(parts.join(" "));
-  try {
-    await Effect.runPromise(runCommand(args, stdin));
-  } finally {
-    console.log = original;
-  }
-  return printed.join("\n");
+  /** What a command prints. */
+  const run = async (args: ReadonlyArray<string>, stdin?: string): Promise<string> => {
+    const printed: Array<string> = [];
+    const original = console.log;
+    console.log = (...parts: Array<unknown>) => void printed.push(parts.join(" "));
+    try {
+      await runtime.runPromise(runCommand(args, stdin));
+    } finally {
+      console.log = original;
+    }
+    return printed.join("\n");
+  };
+
+  /** The one-line message of the error a refused command fails with. */
+  const refusal = (args: ReadonlyArray<string>) =>
+    runtime.runPromise(
+      runCommand(args).pipe(
+        Effect.flip,
+        Effect.map((error) =>
+          "detail" in error ? `${String(error.id)}: ${error.detail}` : String(error),
+        ),
+      ),
+    );
+
+  const created = async (...args: ReadonlyArray<string>): Promise<string> =>
+    /\b(?:ts|ep)-[0-9a-f]{6}\b/.exec(await run(["add", ...args]))![0];
+
+  return { runtime, runCommand, run, refusal, created };
 };
 
-/** The one-line message of the error a refused command fails with. */
-const refusal = (args: ReadonlyArray<string>) =>
-  Effect.runPromise(
-    runCommand(args).pipe(
-      Effect.flip,
-      Effect.map((error) =>
-        "detail" in error ? `${String(error.id)}: ${error.detail}` : String(error),
-      ),
-    ),
-  );
-
-const created = async (...args: ReadonlyArray<string>): Promise<string> =>
-  /\b(?:ts|ep)-[0-9a-f]{6}\b/.exec(await run(["add", ...args]))![0];
-
 describe("tasks add, show, list and ready", () => {
+  const { runtime, run, refusal, created } = cli();
+
   test("a new task shows with its fields and is listed and ready", async () => {
     const id = await created(
       "Write it",
@@ -126,7 +140,7 @@ describe("tasks add, show, list and ready", () => {
 
   test("show prints a task's agent runs with their rung, exit and commit", async () => {
     const task = await created("Worked", "-p", "c");
-    await Effect.runPromise(
+    await runtime.runPromise(
       Effect.gen(function* () {
         const runs = yield* Runs;
         yield* runs.openRun({
@@ -141,7 +155,7 @@ describe("tasks add, show, list and ready", () => {
           work: "build",
         });
         yield* runs.nameExit(task, { ending: "done", commit: "0123456789abcdef" });
-      }).pipe(Effect.provide(services())),
+      }),
     );
     const shown = JSON.parse(await run(["show", task, "--json"]));
     expect(shown.runs).toMatchObject([
@@ -162,6 +176,8 @@ describe("tasks add, show, list and ready", () => {
 });
 
 describe("tasks status changes", () => {
+  const { run, refusal, created } = cli();
+
   test("start and done follow the task machine, and start takes done work again", async () => {
     const id = await created("Flow", "-p", "d");
     expect(await run(["start", id])).toBe(`Started ${id}`);
@@ -235,6 +251,8 @@ describe("tasks status changes", () => {
 });
 
 describe("tasks text commands", () => {
+  const { run, refusal, created } = cli();
+
   test("desc, append, edit and log change the text, and - reads stdin", async () => {
     const id = await created("Words", "-p", "e", "-d", "first");
     await run(["append", id, "second"]);
@@ -254,6 +272,8 @@ describe("tasks text commands", () => {
 });
 
 describe("tasks log and append refuse a blank message", () => {
+  const { runtime, run, refusal, created, runCommand } = cli();
+
   test("a blank argument or empty standard input stores nothing and names the stdin form", async () => {
     const id = await created("Blank", "-p", "d");
     const before = await run(["show", id]);
@@ -263,7 +283,7 @@ describe("tasks log and append refuse a blank message", () => {
     expect(await refusal(["append", id, " "])).toBe(
       `${id}: empty message: pass the text, or read it from standard input: tasks append ${id} - <<'EOF'`,
     );
-    const emptyStdin = await Effect.runPromise(
+    const emptyStdin = await runtime.runPromise(
       runCommand(["log", id, "-"], "\n").pipe(
         Effect.flip,
         Effect.map((error) => ("detail" in error ? error.detail : String(error))),
@@ -275,6 +295,8 @@ describe("tasks log and append refuse a blank message", () => {
 });
 
 describe("tasks labels, priority and parent", () => {
+  const { run, refusal, created } = cli();
+
   test("label and unlabel change the list; priority and parent change the task", async () => {
     const epic = await created("Group", "-p", "f", "-e");
     const id = await created("Tagged", "-p", "f");
@@ -293,6 +315,8 @@ describe("tasks labels, priority and parent", () => {
 });
 
 describe("tasks dependencies", () => {
+  const { run, refusal, created } = cli();
+
   test("blocks holds a task back, shows both ways, and draws in the graph", async () => {
     const first = await created("First", "-p", "g");
     const second = await created("Second", "-p", "g");
@@ -324,6 +348,8 @@ describe("tasks dependencies", () => {
 });
 
 describe("tasks status and prime", () => {
+  const { run, created } = cli();
+
   test("status counts tasks by status, and prime prints the workflow", async () => {
     await created("Counted", "-p", "i");
     expect(await run(["status", "-p", "i"])).toContain("Tasks: 1 (open 1)");
@@ -332,6 +358,8 @@ describe("tasks status and prime", () => {
 });
 
 describe("a store that does not exist yet", () => {
+  const { run, created } = cli();
+
   test("add makes it and the task shows", async () => {
     const id = await created("First task", "-p", "fresh");
     expect(await run(["ready", "-p", "fresh"])).toContain(id);
@@ -339,6 +367,8 @@ describe("a store that does not exist yet", () => {
 });
 
 describe("tasks CLI shape", () => {
+  const { run, refusal, created } = cli();
+
   test("add prints the bare id, so $(tasks add ...) holds it", async () => {
     const printed = await run(["add", "Scripted", "-p", "j"]);
     expect(printed).toMatch(/^ts-[0-9a-f]{6}$/);

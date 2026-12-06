@@ -1,10 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option } from "effect";
 import { connectionAt, type Run } from "tasks";
+import { PathsError } from "./errors.ts";
+import { Paths, resolve } from "./paths.ts";
+import { DEFAULT_POLICY, setProjectTracker } from "./policy.ts";
 import { Records } from "./records.ts";
 import { Tracker } from "./tracker.ts";
 import { agentLog, attemptsOf, type Item, walledBy } from "./records.ts";
@@ -61,6 +64,7 @@ const record = (id: string, event: RunEvent) =>
 /** Runs `f` against foreman's records and the tracker, over one store connection. */
 const run = <A, E>(
   f: (records: Records["Service"], tracker: Tracker["Service"]) => Effect.Effect<A, E>,
+  paths: Layer.Layer<Paths, PathsError> = Paths.layer,
 ) =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -68,7 +72,12 @@ const run = <A, E>(
     }).pipe(
       Effect.provide(
         Records.layer.pipe(
-          Layer.provide(Layer.mergeAll(connectionAt(process.env.TASKS_DB!), BunServices.layer)),
+          Layer.provide(
+            Layer.mergeAll(
+              connectionAt(process.env.TASKS_DB!),
+              paths.pipe(Layer.provideMerge(BunServices.layer)),
+            ),
+          ),
         ),
       ),
     ),
@@ -292,6 +301,33 @@ describe("Records against a scratch store", () => {
   afterAll(async () => {
     delete process.env.TASKS_DB;
     await rm(directory, { recursive: true, force: true });
+  });
+
+  test("the tracker reads the policy file from the Paths service, not the environment", async () => {
+    const injected = join(directory, "injected-policy.json");
+    const saved = process.env["FOREMAN_POLICY"];
+    process.env["FOREMAN_POLICY"] = join(directory, "environment-policy.json");
+    try {
+      await writeFile(
+        injected,
+        JSON.stringify(setProjectTracker(DEFAULT_POLICY, "foreman", "linear")),
+      );
+      const paths = Layer.succeed(Paths, { ...resolve(), policy: injected });
+      const result = await run(
+        (_records, tracker) =>
+          tracker.ready("foreman").pipe(
+            Effect.match({
+              onFailure: (error) => error.detail,
+              onSuccess: () => "tasks",
+            }),
+          ),
+        paths,
+      );
+      expect(result).toContain("no Linear team and project");
+    } finally {
+      if (saved === undefined) delete process.env["FOREMAN_POLICY"];
+      else process.env["FOREMAN_POLICY"] = saved;
+    }
   });
 
   test("a returned review starts its next author without reopening the task", async () => {

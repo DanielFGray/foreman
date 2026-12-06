@@ -14,14 +14,16 @@ import {
   type Pipeline,
   problemsOf,
 } from "./pipeline.ts";
-import { pipelinesPath, readPipelines } from "./pipeline-file.ts";
+import { Paths } from "./paths.ts";
+import { readPipelines } from "./pipeline-file.ts";
 import { PipelineError } from "./errors.ts";
 import { Prompts } from "./prompt.ts";
 import { readLadder, readReviewers } from "./registry.ts";
 
 /** The pipelines file as stored. A file that does not decode stops every project. */
 export const pipelinesNow = Effect.gen(function* () {
-  const read = yield* readPipelines(pipelinesPath());
+  const paths = yield* Paths;
+  const read = yield* readPipelines(paths.pipelines);
   if (read.error !== undefined) return yield* new PipelineError({ detail: read.error });
   return read.value;
 });

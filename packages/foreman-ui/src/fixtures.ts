@@ -8,13 +8,14 @@ import { createServer } from "node:net";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EMPTY_FLEET } from "../../foreman/src/dispatcher.ts";
+import { EMPTY_FLEET } from "../../foreman/src/dispatcher/index.ts";
 import { Fleet, type Worker } from "../../foreman/src/fleet.ts";
 import { FleetError } from "../../foreman/src/errors.ts";
 import { Settings } from "../../foreman/src/config.ts";
 import { publishedOf } from "../../foreman/src/published.ts";
 import type { Published, PublishedRow } from "foreman/published-schema";
 import { Records } from "../../foreman/src/records.ts";
+import { Paths } from "../../foreman/src/paths.ts";
 import { STANDARD_PIPELINES } from "../../foreman/src/pipeline.ts";
 import { Repository } from "../../foreman/src/repository.ts";
 import { scratchStore, seed } from "../../foreman/src/scratch-store.ts";
@@ -217,7 +218,11 @@ export const startFixtureServer = async (options?: {
     fakeFleet,
     offlineHost,
     ModelCatalog.fixed(FIXTURE_CANDIDATES),
-  ).pipe(Layer.provideMerge(BunServices.layer), Layer.provideMerge(store.registry));
+  ).pipe(
+    Layer.provideMerge(Paths.layer),
+    Layer.provideMerge(BunServices.layer),
+    Layer.provideMerge(store.registry),
+  );
   const handlers = Layer.mergeAll(readings, services);
 
   const port = options?.port ?? (await freePort());

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Active, FleetState, Held, Provider } from "./dispatcher.ts";
+import type { Active, FleetState, Held, Provider } from "./dispatcher/index.ts";
 import type { Usage } from "./quota.ts";
 import type { Worker, WorkerState } from "./fleet.ts";
 import { type Item, type TaskStatus } from "./records.ts";

@@ -7,6 +7,7 @@ import {
   Effect,
   Fiber,
   Layer,
+  ManagedRuntime,
   Option,
   Queue,
   Stream,
@@ -15,13 +16,13 @@ import {
 import { HttpRouter, HttpServer } from "effect/http";
 import { RpcClient, RpcSerialization, RpcTest } from "effect/rpc";
 import { Command } from "effect/cli";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Settings } from "./config.ts";
-import { EMPTY_FLEET, Dispatcher } from "./dispatcher.ts";
+import { EMPTY_FLEET, Dispatcher } from "./dispatcher/index.ts";
 import { Fleet, type Worker } from "./fleet.ts";
-import { FleetError } from "./errors.ts";
+import { FleetError, PathsError } from "./errors.ts";
 import { publishedOf } from "./published.ts";
 import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { Records } from "./records.ts";
@@ -31,7 +32,7 @@ import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { UiContract } from "./ui-contract.ts";
 import { GRAPH_STATUSES } from "./pipeline-graph-view.ts";
 import type { TaskState } from "tasks/item";
-import { resolve } from "./paths.ts";
+import { Paths, resolve } from "./paths.ts";
 import { offlineHost } from "./offline-host.ts";
 import {
   buildPageAssets,
@@ -141,26 +142,40 @@ const testSettings = Layer.succeed(
  * and Settings cover Queue/simulate/graph; PipelineEdit under test only needs
  * the registry and files.
  */
-const services = Layer.mergeAll(
-  Records.layer,
-  testSettings,
-  Repository.Default,
-  fakeFleet,
-  offlineHost,
-  ModelCatalog.fixed([]),
-).pipe(Layer.provideMerge(BunServices.layer), Layer.provideMerge(store.registry));
-const handlers = uiHandlersLayer.pipe(Layer.provideMerge(fixedReadings), Layer.provide(services));
+const servicesFor = (paths: Layer.Layer<Paths, PathsError>) =>
+  Layer.mergeAll(
+    Records.layer,
+    testSettings,
+    Repository.Default,
+    fakeFleet,
+    offlineHost,
+    ModelCatalog.fixed([]),
+  ).pipe(
+    Layer.provideMerge(paths),
+    Layer.provideMerge(BunServices.layer),
+    Layer.provideMerge(store.registry),
+  );
+const services = servicesFor(Paths.layer);
+const handlersOn = (paths: Layer.Layer<Paths, PathsError>) =>
+  uiHandlersLayer.pipe(Layer.provideMerge(fixedReadings), Layer.provide(servicesFor(paths)));
+const handlers = handlersOn(Paths.layer);
+
+const suiteLayer = Layer.mergeAll(handlers, services);
+
+/**
+ * The handlers and the store, built once for a describe block and released
+ * after it. Each sibling `Effect.provide(handlers)` would otherwise build a
+ * second store, opening SQLite and running every migration again.
+ */
+const suiteRuntime = () => {
+  const runtime = ManagedRuntime.make(suiteLayer);
+  afterAll(() => runtime.dispose());
+  return runtime;
+};
 
 const pipelineCommand = pipelineCommandWith(
   Layer.effect(Dispatcher, Effect.die("ui tests do not run pipeline place")),
 );
-
-const platform = Layer.merge(BunServices.layer, store.registry);
-
-const runPipeline = (...args: ReadonlyArray<string>) =>
-  Effect.runPromise(
-    Command.runWith(pipelineCommand, { version: "test" })(args).pipe(Effect.provide(platform)),
-  );
 
 const change = {
   _tag: "Configure" as const,
@@ -250,6 +265,10 @@ describe("uiHosts", () => {
 });
 
 describe("UiContract handlers", () => {
+  const runtime = suiteRuntime();
+  const runPipeline = (...args: ReadonlyArray<string>) =>
+    runtime.runPromise(Command.runWith(pipelineCommand, { version: "test" })(args));
+
   test("PipelineEdit through the contract and through foreman pipeline edit leave the same drafts file", async () => {
     writeFileSync(path, JSON.stringify({ pipelines: { amux: pinned }, composites: {} }));
 
@@ -257,11 +276,11 @@ describe("UiContract handlers", () => {
     const fromCli = readFileSync(drafts, "utf8");
     rmSync(drafts, { force: true });
 
-    await Effect.runPromise(
+    await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
         yield* client.PipelineEdit({ project: "amux", change, flow: "across" });
-      }).pipe(Effect.scoped, Effect.provide(handlers)),
+      }).pipe(Effect.scoped),
     );
     const fromContract = readFileSync(drafts, "utf8");
 
@@ -269,14 +288,14 @@ describe("UiContract handlers", () => {
   });
 
   const graphOf = (statuses?: ReadonlyArray<TaskState>) =>
-    Effect.runPromise(
+    runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
         return yield* client.PipelineGraph({
           project: "graphp",
           statuses: statuses ?? GRAPH_STATUSES,
         });
-      }).pipe(Effect.scoped, Effect.provide(handlers)),
+      }).pipe(Effect.scoped),
     );
 
   test("PipelineGraph shows open and claimed work unless statuses ask for more", async () => {
@@ -301,7 +320,7 @@ describe("UiContract handlers", () => {
       (JSON.parse(text) as { grants: ReadonlyArray<{ scope: string }> }).grants.map(
         (one) => one.scope,
       );
-    await Effect.runPromise(
+    await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
         const granted = yield* client.PolicyGrant({
@@ -313,7 +332,7 @@ describe("UiContract handlers", () => {
         expect(scopes(readFileSync(policyFile, "utf8"))).toEqual(["ep-g"]);
         const revoked = yield* client.PolicyRevoke({ scope: "ep-g" });
         expect(revoked.grants).toEqual([]);
-      }).pipe(Effect.scoped, Effect.provide(handlers)),
+      }).pipe(Effect.scoped),
     );
     expect(scopes(readFileSync(policyFile, "utf8"))).toEqual([]);
   });
@@ -326,7 +345,7 @@ describe("UiContract handlers", () => {
         slots?: number;
         projects?: Record<string, { paused?: boolean }>;
       };
-    await Effect.runPromise(
+    await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
         expect((yield* client.PolicyPause({ project: Option.none() })).paused).toBe(true);
@@ -338,22 +357,22 @@ describe("UiContract handlers", () => {
         yield* client.PolicyResume({ project: Option.some("graphp") });
         expect((yield* client.PolicySlots({ count: 3 })).slots).toBe(3);
         expect(stored().slots).toBe(3);
-      }).pipe(Effect.scoped, Effect.provide(handlers)),
+      }).pipe(Effect.scoped),
     );
   });
 
   test("TaskAction runs a row action through a one-shot dispatcher, and refuses a key no row has", async () => {
-    const refusal = await Effect.runPromise(
+    const refusal = await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
         return yield* client
           .TaskAction({ id: "ts-nowhere", action: { _tag: "retry" } })
           .pipe(Effect.flip);
-      }).pipe(Effect.scoped, Effect.provide(handlers)),
+      }).pipe(Effect.scoped),
     );
     expect(refusal).toMatchObject({ _tag: "Refused" });
     expect(refusal.message).toContain("no row has that key");
-    const probe = await Effect.runPromise(
+    const probe = await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
         yield* client.TaskAction({ id: "ts-q", action: { _tag: "complete", reason: "by hand" } });
@@ -361,19 +380,18 @@ describe("UiContract handlers", () => {
           Effect.flatMap(
             (sql) => sql<{ status: string }>`SELECT status FROM items WHERE id = 'ts-q'`,
           ),
-          Effect.provide(store.layer),
         );
-      }).pipe(Effect.scoped, Effect.provide(handlers)),
+      }).pipe(Effect.scoped),
     );
     expect(probe.map((row) => row.status)).toEqual(["done"]);
   });
 
   test("Readings stream sends the fixed reading", async () => {
-    const first = await Effect.runPromise(
+    const first = await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
         return yield* client.Readings().pipe(Stream.take(1), Stream.runHead);
-      }).pipe(Effect.scoped, Effect.provide(handlers)),
+      }).pipe(Effect.scoped),
     );
     expect(Option.isSome(first)).toBe(true);
     if (Option.isSome(first)) {
@@ -384,6 +402,10 @@ describe("UiContract handlers", () => {
 });
 
 describe("UiContract over a WebSocket", () => {
+  const runtime = suiteRuntime();
+  const runPipeline = (...args: ReadonlyArray<string>) =>
+    runtime.runPromise(Command.runWith(pipelineCommand, { version: "test" })(args));
+
   test("PipelineEdit and Readings answer the page's client through the real server", async () => {
     const port = 7342;
     writeFileSync(path, JSON.stringify({ pipelines: { amux: pinned }, composites: {} }));
@@ -391,18 +413,14 @@ describe("UiContract over a WebSocket", () => {
     const fromCli = readFileSync(drafts, "utf8");
     rmSync(drafts, { force: true });
 
-    const server = Effect.runFork(
-      Layer.launch(
-        uiServerOn(port, { page: false }).pipe(Layer.provide(Layer.mergeAll(handlers, services))),
-      ),
-    );
+    const server = runtime.runFork(Layer.launch(uiServerOn(port, { page: false })));
     try {
       await new Promise((ready) => setTimeout(ready, 300));
       const clientLayer = RpcClient.layerProtocolSocket().pipe(
         Layer.provide(BunSocket.layerWebSocket(`ws://127.0.0.1:${port}/rpc`)),
         Layer.provide(RpcSerialization.layerJson),
       );
-      const first = await Effect.runPromise(
+      const first = await runtime.runPromise(
         Effect.gen(function* () {
           const client = yield* RpcClient.make(UiContract);
           yield* client.PipelineEdit({ project: "amux", change, flow: "across" });
@@ -418,9 +436,7 @@ describe("UiContract over a WebSocket", () => {
 
   test("stopping the server with a connected page completes and closes the socket", async () => {
     const port = 7343;
-    const server = Effect.runFork(
-      Layer.launch(uiServerOn(port).pipe(Layer.provide(Layer.mergeAll(handlers, services)))),
-    );
+    const server = runtime.runFork(Layer.launch(uiServerOn(port)));
     // A page that keeps Readings open — the hang Bun's graceful stop had.
     const page = Effect.runFork(
       Effect.gen(function* () {
@@ -464,12 +480,14 @@ describe("UiContract over a WebSocket", () => {
 });
 
 describe("page assets", () => {
+  const runtime = suiteRuntime();
+
   test("the page entry is found and built from a cwd outside the checkout", async () => {
     const before = process.cwd();
     process.chdir(tmpdir());
     try {
       expect(resolvePageEntrypoint()).toMatch(/foreman-ui\/src\/main\.tsx$/);
-      const assets = await Effect.runPromise(buildPageAssets);
+      const assets = await runtime.runPromise(buildPageAssets);
       expect(assets.has("/")).toBe(true);
     } finally {
       process.chdir(before);
@@ -478,11 +496,7 @@ describe("page assets", () => {
 
   test("Bun.build page is served at every path that names no file, and a missing file is a 404", async () => {
     const port = 7343;
-    const server = Effect.runFork(
-      Layer.launch(
-        uiServerOn(port, { page: true }).pipe(Layer.provide(Layer.mergeAll(handlers, services))),
-      ),
-    );
+    const server = runtime.runFork(Layer.launch(uiServerOn(port, { page: true })));
     try {
       const deadline = Date.now() + 20_000;
       let home: Response | undefined;
@@ -517,14 +531,20 @@ describe("page assets", () => {
 });
 
 describe("Origin and Host checks", () => {
+  // Each test awaits `runtime.context()` before `toWebHandler`, so the shared
+  // memoMap already holds the handlers under the runtime's scope; the web
+  // handler's own `dispose` then releases only what it built.
+  const runtime = suiteRuntime();
+
   test("an upgrade with Origin http://example.com and a request with a foreign Host each get 403", async () => {
     const port = 7341;
+    await runtime.context();
     const { handler, dispose } = HttpRouter.toWebHandler(
       uiRoutesLayer(serveGate(port)).pipe(
         Layer.provide(handlers),
         Layer.provide(HttpServer.layerServices),
       ),
-      { disableLogger: true },
+      { disableLogger: true, memoMap: runtime.memoMap },
     );
     try {
       const foreignHost = await handler(
@@ -557,12 +577,13 @@ describe("Origin and Host checks", () => {
   test("with one trusted page origin, another loopback port gets 403 on a request and an upgrade", async () => {
     const port = 7344;
     const trusted = "http://127.0.0.1:17342";
+    await runtime.context();
     const { handler, dispose } = HttpRouter.toWebHandler(
       uiRoutesLayer({ ...serveGate(port), origins: [trusted] }).pipe(
         Layer.provide(handlers),
         Layer.provide(HttpServer.layerServices),
       ),
-      { disableLogger: true },
+      { disableLogger: true, memoMap: runtime.memoMap },
     );
     const host = `127.0.0.1:${port}`;
     const plain = (origin: string) =>
@@ -613,8 +634,10 @@ const secondValueAfter = <A, E, R>(
   });
 
 describe("Pipeline and Queue streams", () => {
+  const runtime = suiteRuntime();
+
   test("Pipeline sends again when the pipelines file changes", async () => {
-    const second = await Effect.runPromise(
+    const second = await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
         return yield* secondValueAfter(
@@ -623,27 +646,149 @@ describe("Pipeline and Queue streams", () => {
             writeFileSync(path, JSON.stringify({ pipelines: { amux: pinned }, composites: {} })),
           ),
         );
-      }).pipe(Effect.scoped, Effect.provide(handlers)),
+      }).pipe(Effect.scoped),
     );
     expect(second.drawn).toBe(true);
   });
 
+  test("Pipeline reads the same files it watches when Paths is injected", async () => {
+    const injected = mkdtempSync(join(tmpdir(), "foreman-ui-paths-"));
+    const injectedPipelines = join(injected, "pipelines.json");
+    try {
+      const paths = Layer.succeed(Paths, {
+        ...resolve(),
+        configDirectory: injected,
+        pipelines: injectedPipelines,
+        drafts: join(injected, "pipelines.draft.json"),
+      });
+      const second = await Effect.runPromise(
+        Effect.gen(function* () {
+          const client = yield* RpcTest.makeClient(UiContract);
+          return yield* secondValueAfter(
+            client.Pipeline({ project: "amux", flow: "across" }),
+            Effect.sync(() =>
+              writeFileSync(
+                injectedPipelines,
+                JSON.stringify({ pipelines: { amux: pinned }, composites: {} }),
+              ),
+            ),
+          );
+        }).pipe(Effect.scoped, Effect.provide(handlersOn(paths))),
+      );
+      expect(second.drawn).toBe(true);
+    } finally {
+      rmSync(injected, { recursive: true, force: true });
+    }
+  });
+
+  test("PipelineEdit, Save and Discard read and write the injected files", async () => {
+    const injected = mkdtempSync(join(tmpdir(), "foreman-ui-paths-edit-"));
+    const injectedPipelines = join(injected, "pipelines.json");
+    const injectedDrafts = join(injected, "pipelines.draft.json");
+    try {
+      writeFileSync(
+        injectedPipelines,
+        JSON.stringify({ pipelines: { amux: pinned }, composites: {} }),
+      );
+      const paths = Layer.succeed(Paths, {
+        ...resolve(),
+        configDirectory: injected,
+        pipelines: injectedPipelines,
+        drafts: injectedDrafts,
+      });
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const client = yield* RpcTest.makeClient(UiContract);
+          const edited = yield* client.PipelineEdit({
+            project: "amux",
+            change,
+            flow: "across",
+          });
+          const draftAfterEdit = existsSync(injectedDrafts);
+          const environmentAfterEdit = existsSync(drafts);
+          const saved = yield* client.PipelineSave({ project: "amux" });
+          const draftAfterSave =
+            JSON.parse(readFileSync(injectedDrafts, "utf8")).drafts.amux !== undefined;
+          const afterSave = yield* client.PipelineShow({ project: "amux", flow: "across" });
+          yield* client.PipelineEdit({ project: "amux", change, flow: "across" });
+          yield* client.PipelineDiscard({ project: "amux" });
+          const afterDiscard = yield* client.PipelineShow({ project: "amux", flow: "across" });
+          return {
+            edited,
+            draftAfterEdit,
+            environmentAfterEdit,
+            saved,
+            draftAfterSave,
+            afterSave,
+            afterDiscard,
+          };
+        }).pipe(Effect.scoped, Effect.provide(handlersOn(paths))),
+      );
+      expect(result.edited.draft).not.toBeNull();
+      expect(result.draftAfterEdit).toBe(true);
+      expect(result.environmentAfterEdit).toBe(false);
+      expect(result.saved).toBe("amux");
+      expect(result.draftAfterSave).toBe(false);
+      expect(result.afterSave.draft).toBeNull();
+      expect(result.afterDiscard.draft).toBeNull();
+    } finally {
+      rmSync(injected, { recursive: true, force: true });
+    }
+  });
+
+  test("Pipeline reads instructions from the injected config directory", async () => {
+    const injected = mkdtempSync(join(tmpdir(), "foreman-ui-paths-prompts-"));
+    const injectedPipelines = join(injected, "pipelines.json");
+    try {
+      mkdirSync(join(injected, "prompts"), { recursive: true });
+      writeFileSync(join(injected, "prompts", "review-custom.md"), "Review the branch.");
+      const drawing = {
+        nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+          node.id === "review" && node.kind === "agent"
+            ? { ...node, instructions: "review-custom" }
+            : node,
+        ),
+      };
+      writeFileSync(
+        injectedPipelines,
+        JSON.stringify({ pipelines: { amux: drawing }, composites: {} }),
+      );
+      const paths = Layer.succeed(Paths, {
+        ...resolve(),
+        configDirectory: injected,
+        pipelines: injectedPipelines,
+        drafts: join(injected, "pipelines.draft.json"),
+      });
+      const shown = await Effect.runPromise(
+        Effect.gen(function* () {
+          const client = yield* RpcTest.makeClient(UiContract);
+          return yield* client.PipelineShow({ project: "amux", flow: "across" });
+        }).pipe(Effect.scoped, Effect.provide(handlersOn(paths))),
+      );
+      expect(
+        shown.problems.some((problem) => problem.includes("no readable instructions file")),
+      ).toBe(false);
+    } finally {
+      rmSync(injected, { recursive: true, force: true });
+    }
+  });
+
   test("Pipeline sends again when a contract edit changes the drafts file", async () => {
-    const second = await Effect.runPromise(
+    const second = await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
         return yield* secondValueAfter(
           client.Pipeline({ project: "amux", flow: "across" }),
           client.PipelineEdit({ project: "amux", change, flow: "across" }),
         );
-      }).pipe(Effect.scoped, Effect.provide(handlers)),
+      }).pipe(Effect.scoped),
     );
     expect(second.draft).not.toBeNull();
   });
 
   test("Pipeline sends again when a file in the instructions folder changes", async () => {
     const folderOfPrompts = join(resolve().configDirectory, "prompts");
-    const second = await Effect.runPromise(
+    const second = await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
         return yield* secondValueAfter(
@@ -653,13 +798,13 @@ describe("Pipeline and Queue streams", () => {
             writeFileSync(join(folderOfPrompts, "author.md"), "instructions");
           }),
         );
-      }).pipe(Effect.scoped, Effect.provide(handlers)),
+      }).pipe(Effect.scoped),
     );
     expect(second.project).toBe("amux");
   });
 
   test("Queue sends again when a reading changes", async () => {
-    const second = await Effect.runPromise(
+    const second = await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
         const readings = yield* ReadingsRef;
@@ -667,7 +812,7 @@ describe("Pipeline and Queue streams", () => {
           client.Queue({ project: "amux" }),
           SubscriptionRef.set(readings, publishedOf(EMPTY_FLEET, Option.none())),
         );
-      }).pipe(Effect.scoped, Effect.provide(handlers)),
+      }).pipe(Effect.scoped),
     );
     expect(Array.isArray(second)).toBe(true);
   });

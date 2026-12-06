@@ -59,10 +59,12 @@ instead of orphaning them.
 
 The policy file (`src/policy-file.ts`, Schemas and pure rules in `src/policy.ts`),
 the pipelines file (`src/pipeline-file.ts`), the drafts file beside it
-(`src/pipeline-draft.ts`) and the instructions files in `prompts/` beside them
-(`src/prompt.ts`) are the only durable things foreman holds, because nothing in
-the world records the operator's intention. The policy holds `paused`,
-`slots`, a default for each spending step (`author`, `climb`, `review`, `publish`, `land`)
+(`src/pipeline-draft.ts`), the plugins file beside them (`src/plugins-file.ts`,
+Schemas and pure rules in `src/plugins.ts`) and the instructions files in
+`prompts/` beside them (`src/prompt.ts`) are the only durable things foreman
+holds, because nothing in the world records the operator's intention. The
+policy holds `paused`, `slots`, a default for each spending step
+(`author`, `climb`, `review`, `publish`, `land`)
 (`on` runs it, `ask` holds it for one approval per task, `off` does nothing),
 grants that widen the default for one task or epic, and `projects`: a
 project's own `paused`, its own mode for any step, which replace the
@@ -82,9 +84,12 @@ sits in the policy file's directory, and both are written through `rewrite` in
 the pipeline the operator is still drawing for a project, with the drawn
 pipeline the draft began from. The files are `{ pipelines, composites }` and `{ drafts, composites }`:
 the composite definitions sit beside the pipelines, and definition drafts beside
-the project drafts (`docs/composite-blocks.md`). A pipelines file that does not
-decode stops every project. A definition that decodes but fails expansion or
-validation stops only the projects that use it. A draft may not run yet, so the
+the project drafts (`docs/composite-blocks.md`). The plugins file
+(`{ plugins }`, beside them) holds the named command-block kinds a pipeline may
+name (`docs/command-blocks.md`); a file with no `check` entry still runs the
+built-in check. A pipelines file that does not decode stops every project. A
+definition that decodes but fails expansion or validation stops only the
+projects that use it. A draft may not run yet, so the
 dispatcher never reads it. `foreman pipeline edit` changes it one `PipelineChange`
 (`src/pipeline-edit.ts`) at a time, and `foreman pipeline save` checks it and
 writes it through the same `runPipeline` as `set`, refusing when the drawn
@@ -132,15 +137,15 @@ as a decision with the error on the row. The tally is in-process, not durable â€
 a restart forgets it and costs two attempts to relearn â€” because the count is a
 property of foreman's attempts, not of the task, and the task store has no
 place for it. The tasks themselves stay safe in the queue either way.
-`nextFailure` in `src/dispatcher.ts` is the pure counting; `recordFailure`
+`nextFailure` in `src/dispatcher/fleet-state.ts` is the pure counting; `recordFailure`
 writes the one log line per failure instead of one per tick.
 
 The wake queue beside it holds no state: it only ends the poll wait early, after
 `commanded` in the dispatcher's own process. A one-shot command in another
 process does not wake it: the dispatcher reads its change on the next poll.
 
-**Durable state beyond the policy, pipelines, drafts and instructions files and
-foreman's own records is a wall.** Foreman's own records are what it writes about its
+**Durable state beyond the policy, pipelines, drafts, plugins and instructions
+files and foreman's own records is a wall.** Foreman's own records are what it writes about its
 runs, in its database beside the task store and keyed by task id: the runs, the
 charges (a rung charged with failing a task) and the parks (a task waiting for
 the operator), so a tracker carries only task state. Needing any other state
@@ -180,7 +185,7 @@ reads git's record of the branch too, so a worktree whose agents already ended i
 removed rather than orphaned.
 
 The roster is every foreman terminal on the hc server, plus every live terminal
-with a task label and no fleet label. `ours` in `src/dispatcher.ts` keeps the workers whose `fm.repo` checkout is a managed
+with a task label and no fleet label. `ours` in `src/dispatcher/fleet-state.ts` keeps the workers whose `fm.repo` checkout is a managed
 project, so ownership is settled before the store is asked anything.
 
 A terminal with `fm.task` and no `fm.fleet` is a hand worker: foreman reads it as the task's worker and never acts on it.
@@ -1172,7 +1177,7 @@ not to have been earned.
   that writes them changes the live fleet. Write them only through
   `foreman log`, `foreman add` without `--dispatch`, and `foreman exit` for
   your own task. Otherwise point `TASKS_DB`, `FOREMAN_STATE`, `FOREMAN_POLICY`,
-  `FOREMAN_PIPELINES` and `FOREMAN_CONFIG` at scratch paths. To read real data, copy the store first:
+  `FOREMAN_PIPELINES`, `FOREMAN_PLUGINS` and `FOREMAN_CONFIG` at scratch paths. To read real data, copy the store first:
   `sqlite3 ~/.tasks/tasks.db ".backup <scratch>/tasks.db"`.
 - **oxfmt runs from `packages/foreman`.** Its config is
   `packages/foreman/.oxfmtrc.json`.

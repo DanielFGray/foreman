@@ -18,7 +18,7 @@ import {
   performUnassign,
   rowFor,
 } from "./actions.ts";
-import { Dispatcher, type FleetState, freeSlots, notAuthored } from "./dispatcher.ts";
+import { Dispatcher, type FleetState, freeSlots, notAuthored } from "./dispatcher/index.ts";
 import { Fleet, untilNotWorking } from "./fleet.ts";
 import { roundsOf } from "./lap.ts";
 import { callerReference, REF, Records } from "./records.ts";

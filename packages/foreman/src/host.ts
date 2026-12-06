@@ -9,8 +9,8 @@
 import { ModelCatalog } from "./model-candidates.ts";
 import { BunServices } from "@effect/platform-bun";
 import { Context, Effect, Layer, Option } from "effect";
-import { settings, Settings } from "./config.ts";
-import { Dispatcher, EMPTY_FLEET, type FleetState } from "./dispatcher.ts";
+import { settingsLayer, Settings } from "./config.ts";
+import { Dispatcher, EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import { Fleet } from "./fleet.ts";
 import { HcFleet } from "./hc.ts";
 import { logging } from "./log.ts";
@@ -18,8 +18,9 @@ import { Records } from "./records.ts";
 import { store } from "tasks";
 import { openCheckouts, projectSet } from "./projects.ts";
 import { Prompts } from "./prompt.ts";
+import { Paths } from "./paths.ts";
 import { publishedOf, publishedQueue } from "./published.ts";
-import { policyPath, readPolicy } from "./policy-file.ts";
+import { readPolicy } from "./policy-file.ts";
 import { Machine } from "./machine.ts";
 import { Quota } from "./quota.ts";
 import { queueFrom } from "./queue.ts";
@@ -50,7 +51,7 @@ export const services = Layer.provideMerge(
   Dispatcher.Default,
   Layer.mergeAll(
     HcFleet,
-    settings,
+    settingsLayer,
     Registry.layerSql,
     Records.layer,
     Prompts.Default,
@@ -58,18 +59,22 @@ export const services = Layer.provideMerge(
     Machine.Default,
     Repository.Default,
     logging(),
-    telemetry.pipe(Layer.provide(settings)),
-  ),
+    telemetry.pipe(Layer.provide(settingsLayer)),
+  ).pipe(Layer.provideMerge(Paths.layer)),
 ).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
 
 /** What the store reads need: the task store, and the open spaces for the queue's projects. */
 export const storeServices = Layer.mergeAll(
   Records.layer,
-  settings,
+  settingsLayer,
   HcFleet,
   Repository.Default,
   Registry.layerSql,
-).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
+).pipe(
+  Layer.provideMerge(Paths.layer),
+  Layer.provideMerge(BunServices.layer),
+  Layer.provide(store),
+);
 
 /**
  * Services the UI server's handlers need for the life of serve. No long-lived
@@ -82,7 +87,7 @@ export const storeServices = Layer.mergeAll(
  */
 export const uiServices = Layer.mergeAll(
   Records.layer,
-  settings,
+  settingsLayer,
   HcFleet,
   Repository.Default,
   Prompts.Default,
@@ -90,7 +95,11 @@ export const uiServices = Layer.mergeAll(
   Machine.Default,
   Registry.layerSql,
   ModelCatalog.Default,
-).pipe(Layer.provideMerge(BunServices.layer), Layer.provideMerge(store));
+).pipe(
+  Layer.provideMerge(Paths.layer),
+  Layer.provideMerge(BunServices.layer),
+  Layer.provideMerge(store),
+);
 
 /**
  * The queue in the order the fleet would dispatch it, for one project or for
@@ -208,10 +217,14 @@ let loadedCommit: string | undefined;
  * fleet would do once it starts again.
  */
 export const publishedFailure = (last: Option.Option<FleetState>, detail: string) =>
-  Option.match(last, {
-    onSome: (state) => Effect.succeed(state),
-    onNone: () =>
-      readPolicy(policyPath()).pipe(
-        Effect.map(({ policy, error }) => ({ ...EMPTY_FLEET, policy, policyError: error })),
-      ),
-  }).pipe(Effect.map((state) => publishedOf(state, Option.some({ state: "failed", detail }))));
+  Effect.gen(function* () {
+    const paths = yield* Paths;
+    const state = yield* Option.match(last, {
+      onSome: (state) => Effect.succeed(state),
+      onNone: () =>
+        readPolicy(paths.policy).pipe(
+          Effect.map(({ policy, error }) => ({ ...EMPTY_FLEET, policy, policyError: error })),
+        ),
+    });
+    return publishedOf(state, Option.some({ state: "failed", detail }));
+  });

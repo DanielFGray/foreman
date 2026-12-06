@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { compositeCommand } from "./composite-command.ts";
 import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
-import { Dispatcher } from "./dispatcher.ts";
+import { Paths } from "./paths.ts";
+import { Dispatcher } from "./dispatcher/index.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-composite-command-"));
@@ -38,7 +39,10 @@ await Effect.runPromise(
   `).pipe(Effect.provide(store.layer)),
 );
 
-const platform = Layer.merge(BunServices.layer, store.registry);
+const platform = Layer.merge(
+  store.registry,
+  Paths.layer.pipe(Layer.provideMerge(BunServices.layer)),
+);
 
 const runComposite = (...args: ReadonlyArray<string>) =>
   Effect.runPromise(

@@ -49,10 +49,14 @@ const runWith = <A>(
     }
     // "hang" is a wait that never answers: no exit, no output.
     const answer = out === "hang" ? undefined : out;
+    const exitCode = answer
+      ? Effect.succeed(ChildProcessSpawner.ExitCode(answer.code))
+      : Effect.never;
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: answer ? Effect.succeed(ChildProcessSpawner.ExitCode(answer.code)) : Effect.never,
+        exitCode,
+        exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited" as const, code })),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: undefined as never,

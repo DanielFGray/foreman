@@ -2,7 +2,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Option, Schema as S } from "effect";
+import { BunServices } from "@effect/platform-bun";
+import { Effect, Layer, Option, Schema as S } from "effect";
+import { Paths } from "./paths.ts";
 import { Policy, schedulesOf } from "./policy.ts";
 import {
   type AgentNode,
@@ -24,8 +26,12 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 // Prompts are prose wrapped at about 85 columns; the tests check what a rule says,
 // not where a line happens to break, so whitespace runs read as one space.
+const promptsLayer = Prompts.Default.pipe(
+  Layer.provideMerge(Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
+);
+
 const run = (f: (prompts: Prompts["Service"]) => Effect.Effect<string, unknown>) =>
-  Effect.runPromise(Prompts.use(f).pipe(Effect.provide(Prompts.Default))).then((prompt) =>
+  Effect.runPromise(Prompts.use(f).pipe(Effect.provide(promptsLayer))).then((prompt) =>
     prompt.replace(/\s+/g, " "),
   );
 
@@ -450,7 +456,7 @@ describe("Prompts", () => {
             trunk: "develop",
             pipeline: undefined,
           }),
-        ).pipe(Effect.flip, Effect.provide(Prompts.Default)),
+        ).pipe(Effect.flip, Effect.provide(promptsLayer)),
       );
       expect(failure.message).toContain("{{ title }} is no placeholder");
     } finally {
@@ -587,7 +593,7 @@ describe("a schedule's template read through the real reader", () => {
     Effect.runPromise(
       Prompts.use((prompts) =>
         prompts.template(template, { project: "alpha", since: "2026-01-01T00:00:00.000Z" }),
-      ).pipe(Effect.provide(Prompts.Default)),
+      ).pipe(Effect.provide(promptsLayer)),
     );
 
   test("the operator's copy named by a policy entry's .md wins over the shipped file", async () => {

@@ -21,7 +21,7 @@ import type { Repository } from "./repository.ts";
  * A project that leaves both sets with mid-pipeline tasks still in the store
  * is not finished by foreman: it surfaces as a stranded attention row so the
  * operator can reopen a space. Authored claims outside the managed set are
- * that signal (`strandedOf` in `src/dispatcher.ts`).
+ * that signal (`strandedOf` in `src/dispatcher/placement.ts`).
  */
 export interface Project {
   readonly name: string;
