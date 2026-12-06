@@ -120,24 +120,33 @@ export const publishedPath = (): string => resolve().published;
 export const checkoutsDirectory = (): string => resolve().checkouts;
 
 /**
- * Where a task's worktree lives. In foreman's checkouts folder rather than inside
- * the repository: an in-tree worktree would mean editing .gitignore in every
- * project foreman touches, and a stray checkout is far more confusing inside a
- * repo than outside it.
+ * Where a task's worktree lives under `checkouts`.
+ *
+ * In foreman's checkouts folder rather than inside the repository: an in-tree
+ * worktree would mean editing .gitignore in every project foreman touches, and
+ * a stray checkout is far more confusing inside a repo than outside it.
  */
-export const directoryFor = (project: string, task: string): string =>
-  `${checkoutsDirectory()}/worktrees/${project}/${task}`;
+export const worktreeIn = (checkouts: string, project: string, task: string): string =>
+  `${checkouts}/worktrees/${project}/${task}`;
 
 /**
- * Where a project's landings are proved before they are applied.
+ * Where a project's landings are proved under `checkouts`.
  *
  * One per project, not one per task: it is a scratch checkout, and landings
  * are serialised by the tick anyway. Reusing it is what lets the project's
  * installed dependencies survive between landings, which is the difference
  * between a verification run and a full cold install every time.
  */
+export const verifyIn = (checkouts: string, project: string): string =>
+  `${checkouts}/verify/${project}`;
+
+/** `worktreeIn` under the process's checkouts directory. */
+export const directoryFor = (project: string, task: string): string =>
+  worktreeIn(checkoutsDirectory(), project, task);
+
+/** `verifyIn` under the process's checkouts directory. */
 export const verifyDirectoryFor = (project: string): string =>
-  `${checkoutsDirectory()}/verify/${project}`;
+  verifyIn(checkoutsDirectory(), project);
 
 /** Linear OAuth token beside the config. */
 export const tokenPath = (): string => resolve().linearToken;

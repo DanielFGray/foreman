@@ -1,5 +1,6 @@
 import { Console, Effect } from "effect";
 import { newWorkspace } from "./dispatcher/index.ts";
+import { Paths } from "./paths.ts";
 import { routeTarget, routeWorkspace, type Pipeline } from "./pipeline.ts";
 import { PipelineError } from "./errors.ts";
 import { factsOf } from "./pipeline-facts.ts";
@@ -16,6 +17,7 @@ import { Prompts } from "./prompt.ts";
  */
 export const agentPrompt = (project: string, pipeline: Pipeline, block: string, where: string) =>
   Effect.gen(function* () {
+    const paths = yield* Paths;
     const node = pipeline.nodes.find((one) => one.id === block);
     if (node?.kind !== "agent")
       return yield* new PipelineError({ detail: `${where} has no agent block named ${block}` });
@@ -28,7 +30,12 @@ export const agentPrompt = (project: string, pipeline: Pipeline, block: string, 
     return yield* (yield* Prompts).agent(node, {
       task,
       worktree:
-        newWorkspace(workspace, { name: project, directory: repository }, task.id) ?? repository,
+        newWorkspace(
+          paths.checkouts,
+          workspace,
+          { name: project, directory: repository },
+          task.id,
+        ) ?? repository,
       repository,
       workspace,
       base: "<base>",

@@ -4,7 +4,7 @@ import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "
 import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
 import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
 import { type CheckNode, type DoneNode, type LandNode, QUEUE } from "../pipeline.ts";
-import { verifyDirectoryFor } from "../paths.ts";
+import { Paths, verifyIn } from "../paths.ts";
 import { type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { Repository } from "../repository.ts";
@@ -32,6 +32,7 @@ export const makeLanding = Effect.gen(function* () {
   const tracker = yield* Tracker;
   const repository = yield* Repository;
   const github = yield* Github;
+  const paths = yield* Paths;
   const dispatcherState = yield* DispatcherState;
   const state = dispatcherState.fleet;
   const repoOf = dispatcherState.repoOf;
@@ -272,7 +273,7 @@ export const makeLanding = Effect.gen(function* () {
         labelFor(task.id),
         approved,
         project.verify,
-        verifyDirectoryFor(project.name),
+        verifyIn(paths.checkouts, project.name),
         `Merge ${labelFor(task.id)}: ${task.title}`,
         how,
       );
@@ -401,7 +402,7 @@ export const makeLanding = Effect.gen(function* () {
         tip,
         base,
         block.command,
-        verifyDirectoryFor(project.name),
+        verifyIn(paths.checkouts, project.name),
       );
       if (result._tag === "Held") {
         return yield* Effect.logWarning(

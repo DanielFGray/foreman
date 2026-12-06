@@ -3,10 +3,10 @@ import { Github, pullRequestsOf, requiredChecksOf } from "../github.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
 import { Prompts } from "../prompt.ts";
 import { type Policy, pullRequestOf, scopesOf, trackerOf } from "../policy.ts";
-import { policyPath, readPolicy } from "../policy-file.ts";
+import { Paths } from "../paths.ts";
+import { readPolicy } from "../policy-file.ts";
 import {
   readPipelines,
-  pipelinesPath,
   type ProjectPipeline,
   pipelineFor,
   projectPipeline,
@@ -47,6 +47,7 @@ export const makeWorld = Effect.gen(function* () {
   const repository = yield* Repository;
   const prompts = yield* Prompts;
   const github = yield* Github;
+  const paths = yield* Paths;
   const dispatcherState = yield* DispatcherState;
   const platform = dispatcherState.platform;
   const signedOut = dispatcherState.signedOut;
@@ -80,7 +81,7 @@ export const makeWorld = Effect.gen(function* () {
 
       // The operator's policy, read every pass so an edit takes effect on the
       // next one.
-      const { policy, error: policyError } = yield* readPolicy(policyPath()).pipe(
+      const { policy, error: policyError } = yield* readPolicy(paths.policy).pipe(
         Effect.provideContext(platform),
       );
 
@@ -268,7 +269,7 @@ export const makeWorld = Effect.gen(function* () {
 
       // Each project's pipeline, read with the policy and checked against the
       // ladder on every pass: a ladder edit can make a drawing invalid.
-      const drawings = yield* readPipelines(pipelinesPath()).pipe(Effect.provideContext(platform));
+      const drawings = yield* readPipelines(paths.pipelines).pipe(Effect.provideContext(platform));
       const offers = offersOf(seats);
       // One expansion per project: instruction names come from those readings.
       const projectReadings = projects.map(

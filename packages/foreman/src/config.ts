@@ -1,6 +1,5 @@
 import { Context, Effect, Layer, Schema } from "effect";
 import { Paths } from "./paths.ts";
-import { PathsError } from "./errors.ts";
 
 /** Everything foreman needs to know before it can dispatch anything. */
 export class Settings extends Context.Service<Settings, SettingsShape>()("Settings") {}
@@ -49,12 +48,13 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
   },
 );
 
-/** Settings over a `Paths` the caller provides, so tests can freshen paths. */
-export const settingsLayer = Layer.effect(Settings, loadSettings);
-
-/** Settings over the process config file. The ladder is not here: it is read from the registry each tick. */
-export const settings: Layer.Layer<Settings, ConfigError | PathsError> = settingsLayer.pipe(
-  Layer.provide(Paths.layer),
+/**
+ * Settings over the `Paths` the caller provides, so a host reads the config
+ * file through the same paths it gives every other service.
+ */
+export const settingsLayer: Layer.Layer<Settings, ConfigError, Paths> = Layer.effect(
+  Settings,
+  loadSettings,
 );
 
 interface SettingsShape {

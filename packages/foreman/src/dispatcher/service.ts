@@ -2,8 +2,8 @@ import { Context, Duration, Effect, Layer, Option, Queue, Ref } from "effect";
 import { Settings } from "../config.ts";
 import { Fleet, type Worker } from "../fleet.ts";
 import { Github } from "../github.ts";
+import { Paths } from "../paths.ts";
 import { expire, modeOf } from "../policy.ts";
-import { policyPath } from "../policy-file.ts";
 import { makeCommands } from "./commands.ts";
 import { makeDispatch } from "./dispatch.ts";
 import { makeMaintenance } from "./maintenance.ts";
@@ -26,6 +26,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
     const settings = yield* Settings;
     const fleet = yield* Fleet;
     const github = yield* Github;
+    const paths = yield* Paths;
     // The process state the world cannot record: the published reading, the
     // wake queue and the policy file's file system.
     const dispatcherState = yield* makeDispatcherState;
@@ -135,7 +136,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
       ) =>
         Effect.gen(function* () {
           yield* Effect.logInfo(
-            `foreman up: over the open spaces' projects, polling every ${settings.pollInterval}s, policy in ${policyPath()}`,
+            `foreman up: over the open spaces' projects, polling every ${settings.pollInterval}s, policy in ${paths.policy}`,
           );
           yield* github.run(["auth", "status"]).pipe(
             Effect.as(Option.none<string>()),

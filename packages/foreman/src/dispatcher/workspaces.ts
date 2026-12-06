@@ -1,7 +1,7 @@
 import { DateTime, Effect, Option, SubscriptionRef } from "effect";
 import { directBase } from "../lap.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
-import { directoryFor } from "../paths.ts";
+import { Paths, worktreeIn } from "../paths.ts";
 import { type AgentNode, type Pipeline, targetsOf } from "../pipeline.ts";
 import { Prompts } from "../prompt.ts";
 import { openCheckouts, type Project, projectSet } from "../projects.ts";
@@ -26,6 +26,7 @@ export const makeWorkspaces = Effect.gen(function* () {
   const tracker = yield* Tracker;
   const repository = yield* Repository;
   const prompts = yield* Prompts;
+  const paths = yield* Paths;
   const state = (yield* DispatcherState).fleet;
 
   /** The workspace the task's route gives it, from the published reading. */
@@ -154,7 +155,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     Effect.gen(function* () {
       // The task's route chooses where a new workspace goes. One that
       // exists is adopted wherever git has the branch out.
-      const directory = newWorkspace(yield* routeOf(task), project, task.id);
+      const directory = newWorkspace(paths.checkouts, yield* routeOf(task), project, task.id);
       return directory === undefined
         ? yield* fleet.attach({ task: task.id, repository: project.directory })
         : yield* fleet.open({
@@ -276,7 +277,7 @@ export const makeWorkspaces = Effect.gen(function* () {
             committed
               ? Effect.succeed(true)
               : repository
-                  .holdsWork(directoryFor(task.project, task.id), labelFor(task.id))
+                  .holdsWork(worktreeIn(paths.checkouts, task.project, task.id), labelFor(task.id))
                   .pipe(Effect.orElseSucceed(() => false)),
           ),
         );

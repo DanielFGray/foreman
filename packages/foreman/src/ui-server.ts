@@ -74,7 +74,7 @@ import {
 import type { RowAction } from "./ui-contract.ts";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
-import { draftsPath, pipelinesPath, resolve } from "./paths.ts";
+import { Paths } from "./paths.ts";
 import { type Published } from "./published-schema.ts";
 import { UiContract } from "./ui-contract.ts";
 
@@ -250,14 +250,15 @@ const pipelineChanges = (project: string, flow: "across" | "down") =>
   Stream.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const paths = yield* Paths;
       const show = infraAsDefects(pipelineShow({ project, flow }));
       // Pipelines file, drafts file and prompts folder: create each directory
       // so the watch can attach, then merge their events into one pulse stream.
       const dirs = [
         ...new Set([
-          dirname(pipelinesPath()),
-          dirname(draftsPath()),
-          join(resolve().configDirectory, "prompts"),
+          dirname(paths.pipelines),
+          dirname(paths.drafts),
+          join(paths.configDirectory, "prompts"),
         ]),
       ];
       for (const dir of dirs) {

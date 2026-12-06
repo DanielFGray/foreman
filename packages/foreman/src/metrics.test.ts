@@ -6,6 +6,7 @@ import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { connectionAt } from "tasks";
+import { Paths } from "./paths.ts";
 import { metricsRuns } from "./metrics-command.ts";
 import {
   endingsByRung,
@@ -113,6 +114,7 @@ describe("metricsRuns", () => {
   const directory = mkdtempSync(join(tmpdir(), "foreman-metrics-"));
   afterAll(() => rmSync(directory, { recursive: true, force: true }));
   const store = Layer.mergeAll(connectionAt(join(directory, "tasks.db")), BunServices.layer);
+  const platform = Layer.mergeAll(store, Paths.layer.pipe(Layer.provide(store)));
 
   test("reads the window's closed agent runs, without its checks, timed start to close", async () => {
     const runs = await Effect.runPromise(
@@ -125,7 +127,7 @@ describe("metricsRuns", () => {
         yield* sql`INSERT INTO runs (project, task, slice, work, closed_at, ending)
           VALUES ('p', 'ts-1', 's', 'check', datetime('now', '-1 day'), 'passed')`;
         return yield* metricsRuns(30);
-      }).pipe(Effect.provide(Layer.merge(Records.layer.pipe(Layer.provide(store)), store))),
+      }).pipe(Effect.provide(Layer.merge(Records.layer.pipe(Layer.provide(platform)), platform))),
     );
     expect(runs.map(({ task, work, wallMinutes }) => ({ task, work, wallMinutes }))).toEqual([
       { task: "ts-1", work: "build", wallMinutes: 30 },

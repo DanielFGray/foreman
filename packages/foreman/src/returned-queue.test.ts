@@ -8,6 +8,7 @@ import { connectionAt } from "tasks";
 import type { Ladder } from "./ladder.ts";
 import { queueFrom } from "./queue.ts";
 import { STANDARD_PIPELINES } from "./pipeline.ts";
+import { Paths } from "./paths.ts";
 import { Records } from "./records.ts";
 import { newRunFor } from "./run-record.ts";
 import { type RunEvent, stepOf, type StepRules } from "./run-step.ts";
@@ -108,7 +109,12 @@ const run = <A, E>(
     }).pipe(
       Effect.provide(
         Records.layer.pipe(
-          Layer.provide(Layer.mergeAll(connectionAt(process.env.TASKS_DB!), BunServices.layer)),
+          Layer.provide(
+            Layer.mergeAll(
+              connectionAt(process.env.TASKS_DB!),
+              Paths.layer.pipe(Layer.provideMerge(BunServices.layer)),
+            ),
+          ),
         ),
       ),
     ),
