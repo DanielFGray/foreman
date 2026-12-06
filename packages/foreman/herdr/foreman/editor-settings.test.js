@@ -18,7 +18,7 @@ describe("instructionsOf", () => {
   test("an agent reads the instructions it names, else its role's, and another block reads none", () => {
     expect(instructionsOf({ kind: "agent", role: "review", instructions: "careful" })).toBe("careful");
     expect(instructionsOf({ kind: "agent", role: "review" })).toBe("review");
-    expect(instructionsOf({ kind: "check", command: "true" })).toBeUndefined();
+    expect(instructionsOf({ kind: "command", of: "check" })).toBeUndefined();
     expect(instructionsOf(undefined)).toBeUndefined();
   });
 });

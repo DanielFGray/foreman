@@ -63,11 +63,12 @@ describe("exitRows", () => {
         exits: [{ id: "returned", name: "returned", to: "climb", fails: "author" }],
       })[0],
     ).toMatchObject({ fails: "author", charges: ["none", "author"], empties: [] }));
-  test("a check's exits keep their names", () =>
+  test("a command's exits keep their names", () =>
     expect(
       exitRows({
-        kind: "check",
+        kind: "command",
         id: "lint",
+        of: "check",
         exits: [{ id: "passed", name: "passed", to: "land" }],
       })[0],
     ).toMatchObject({ fixed: true, charges: ["none", "author"], empties: [] }));
