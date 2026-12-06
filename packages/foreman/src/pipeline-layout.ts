@@ -149,6 +149,7 @@ const leastSizeOf = (kind: Cell["node"]["kind"]): { readonly w: number; readonly
     case "source":
       return { w: 100, h: 44 };
     case "agent":
+    case "command":
     case "check":
     case "park":
     case "composite":
@@ -556,6 +557,7 @@ export const KIND_ICON: Record<DrawnNode["kind"], string> = {
   router: "⑂",
   gate: "◧",
   agent: "⚙",
+  command: "✓",
   check: "✓",
   land: "⤓",
   park: "⏸",
@@ -591,6 +593,12 @@ export const summaryOf = (node: DrawnNode): string => {
       return `holds for ${node.step}`;
     case "agent":
       return `${node.role} · ${node.model}${node.slots === undefined ? "" : ` ×${node.slots}`}`;
+    case "command": {
+      const command = node.set["command"];
+      return typeof command === "string" && command !== ""
+        ? `runs ${command}`
+        : `the ${node.of} plugin`;
+    }
     case "check":
       return node.command === "" ? "names no command" : `runs ${node.command}`;
     case "branch":

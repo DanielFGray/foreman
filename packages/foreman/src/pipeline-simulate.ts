@@ -163,7 +163,7 @@ export const simulateReport = (
     simulate({ world, pipeline, drawn, rates, rules, ...request });
   const { draft, live } = sources;
   const checks = [...(draft?.pipeline.nodes ?? []), ...live.pipeline.nodes].flatMap((node) =>
-    node.kind === "check" ? [node.id] : [],
+    node.kind === "command" ? [node.id] : [],
   );
   return {
     project: world.project,

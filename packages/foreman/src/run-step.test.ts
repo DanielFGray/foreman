@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option } from "effect";
 import { connectionAt } from "tasks";
-import type { CheckNode } from "./pipeline.ts";
+import type { CommandNode } from "./pipeline.ts";
 import { QUEUE, STANDARD_PIPELINES } from "./pipeline.ts";
 import { Paths } from "./paths.ts";
 import { type Item, Records } from "./records.ts";
@@ -53,10 +53,11 @@ const rules: StepRules = {
   pipeline: STANDARD_PIPELINES.worktree,
 };
 
-const lint: CheckNode = {
-  kind: "check",
+const lint: CommandNode = {
+  kind: "command",
   id: "lint",
-  command: "bun run lint",
+  of: "check",
+  set: { command: "bun run lint" },
   exits: [
     { id: "passed", name: "passed", to: "review-gate" },
     { id: "failed", name: "failed", to: QUEUE, fails: "author" },
@@ -79,7 +80,14 @@ const started = (id: string, role: "author" | "review", rung: string, commit?: s
 const checked = (id: string, ending: "passed" | "failed", commit: string): RunEvent => ({
   _tag: "Checked",
   block: lint,
-  check: { project: "foreman", task: id, node: lint.id, command: lint.command, commit, ending },
+  check: {
+    project: "foreman",
+    task: id,
+    node: lint.id,
+    command: String(lint.set["command"]),
+    commit,
+    ending,
+  },
 });
 
 const authorOn = (rung: string) => (id: string) =>

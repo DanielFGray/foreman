@@ -7,6 +7,7 @@ import {
   EMPTY_PIPELINE,
   describeStandard,
   Drawing,
+  isWarning,
   LANDINGS,
   type Placement,
   type Standard,
@@ -26,6 +27,7 @@ import {
 import {
   offersNow,
   pipelinesNow,
+  pluginsNow,
   problemsAgainstLadder,
   problemsOfDrawing,
 } from "./pipeline-check.ts";
@@ -153,7 +155,8 @@ export const pipelineEdit = (input: {
     const file = yield* pipelinesNow;
     const draft = (yield* draftsNow)[input.project] ?? (yield* freshDraft(input.project));
     const composites = { ...file.composites, ...draft.composites };
-    const result = applyChange(draft.pipeline, input.change, composites);
+    const plugins = yield* pluginsNow;
+    const result = applyChange(draft.pipeline, input.change, composites, new Set(), plugins);
     if (result._tag === "Refused") return yield* new PipelineError({ detail: result.reason });
     yield* updateDrafts(paths.drafts, (drafts) => ({
       ...drafts,
@@ -775,7 +778,9 @@ const readingOf = (drawing: Drawing, composites: Composites) =>
 const checkedDrawing = (drawing: Drawing, composites?: Composites) =>
   Effect.gen(function* () {
     const file = yield* pipelinesNow;
-    const problems = yield* problemsOfDrawing(drawing, composites ?? file.composites);
+    const problems = (yield* problemsOfDrawing(drawing, composites ?? file.composites)).filter(
+      (problem) => !isWarning(problem),
+    );
     if (problems.length > 0) return yield* refuse(problems);
   });
 
@@ -814,6 +819,7 @@ const runPipeline = (project: string, drawing: Drawing, addedComposites: Composi
 const shownOf = (project: string, flow: Flow) =>
   Effect.gen(function* () {
     const file = yield* pipelinesNow;
+    const plugins = yield* pluginsNow;
     const { drawing: written, drawn } = yield* drawnPipeline(project);
     const reading = pipelineFor(file, project);
     const draft = (yield* draftsNow)[project];
@@ -832,11 +838,12 @@ const shownOf = (project: string, flow: Flow) =>
       project,
       drawn,
       choices: {
-        ...choicesOf(available),
+        ...choicesOf(available, plugins),
         // Definitions this project's draft made. `composite show` reads only stored ones, so the pane refuses to open these until the draft is saved.
         unsaved: Object.keys(draft?.composites ?? {}).sort(),
       },
       composites: available,
+      plugins,
       offers: yield* offersNow,
       ...viewOf(written, problems, available, flow),
       draft: draftJson,

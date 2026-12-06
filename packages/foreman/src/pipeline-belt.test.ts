@@ -17,6 +17,7 @@ import {
   addSource,
   beltOf,
   chargeExit,
+  choicesOf,
   configure,
   makeComposite,
   rejoin,
@@ -27,6 +28,8 @@ import {
   setEmpty,
   swapEnd,
 } from "./pipeline-belt.ts";
+import { pluginsOf, PluginsFile } from "./plugins.ts";
+import { Schema as S } from "effect";
 
 const OFFERS: SeatOffers = {
   rungs: ["cheap", "strong"].map((name) => ({ name, author: true })),
@@ -38,7 +41,9 @@ const gateSteps = (pipeline: Drawing) =>
   pipeline.nodes.flatMap((one) => (one.kind === "gate" ? [one.step] : []));
 const exitsOf = (pipeline: Drawing, id: string) => {
   const found = node(pipeline, id);
-  return found?.kind === "agent" || found?.kind === "check" ? found.exits : [];
+  return found?.kind === "agent" || found?.kind === "command" || found?.kind === "check"
+    ? found.exits
+    : [];
 };
 const at = (pipeline: Drawing) =>
   Object.fromEntries(beltOf(pipeline).cells.map((cell) => [cell.node.id, [cell.column, cell.row]]));
@@ -96,16 +101,18 @@ describe("belt edits", () => {
     ]);
   });
 
-  test("a check put on a wire names no command until the operator sets one", () => {
+  test("a command put on a wire names no command until the operator sets one", () => {
     const { pipeline, id } = insertedOn(
       STANDARD_PIPELINES.worktree,
       { from: "author", port: "exit:done" },
+      "command",
       "check",
     );
     expect(node(pipeline, id)).toEqual({
-      kind: "check",
+      kind: "command",
       id,
-      command: "",
+      of: "check",
+      set: {},
       exits: [
         { id: "passed", name: "passed", to: "review-gate" },
         { id: "failed", name: "failed", to: "queue", fails: "author" },
@@ -114,17 +121,39 @@ describe("belt edits", () => {
     expect(problemsOf(pipelineOf(pipeline), OFFERS)).toEqual([
       `${id}: a check runs a command, and it names none`,
     ]);
-    const named = configure(pipeline, id, { kind: "check", command: "bun run lint" });
+    const named = configure(pipeline, id, {
+      kind: "command",
+      set: { command: "bun run lint" },
+    });
     expect(node(named, id)).toMatchObject({
-      command: "bun run lint",
+      set: { command: "bun run lint" },
       exits: [
         { id: "passed", name: "passed", to: "review-gate" },
         { id: "failed", name: "failed", to: "queue" },
       ],
     });
-    expect(problemsOf(pipelineOf(named), OFFERS)).toEqual([
-      `a route from author reaches ${id} through no gate`,
-    ]);
+    expect(problemsOf(pipelineOf(named), OFFERS)).toEqual([]);
+  });
+
+  test("the palette offers each plugin as a command, and no check kind", () => {
+    const plugins = pluginsOf(
+      S.decodeSync(PluginsFile)({
+        plugins: {
+          notify: {
+            command: ["notify.sh"],
+            boundary: "outside",
+            ground: "none",
+            idempotent: true,
+            exits: [{ id: "sent", name: "sent" }],
+            params: [],
+          },
+        },
+      }),
+    );
+    const choices = choicesOf({}, plugins);
+    expect(choices.insertable).toContain("command");
+    expect(choices.insertable).not.toContain("check");
+    expect(choices.plugins.map((plugin) => plugin.name)).toEqual(["check", "notify"]);
   });
 
   test("new blocks never reuse an id", () => {

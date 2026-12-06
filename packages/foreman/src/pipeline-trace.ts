@@ -11,7 +11,7 @@ import { wallAccountOf } from "./harness.ts";
 import { providerOf, type Seat } from "./ladder.ts";
 import {
   type AgentNode,
-  type CheckNode,
+  type CommandNode,
   type Exit,
   type Pipeline,
   type Placement,
@@ -32,7 +32,7 @@ export type PretendTask = TraceRequest["task"];
 /**
  * What the operator pretends happened at the block the task stands at, in the
  * words `offers` lists: `exit:<name>`, `stop`, and `wall` where one shows, at
- * an agent; `passed` or `failed` at a check; `landed`, `conflicted` or
+ * an agent; `passed` or `failed` at a command; `landed`, `conflicted` or
  * `broke` at a land; and `landed` at a done.
  */
 export type TraceEvent = string;
@@ -275,7 +275,7 @@ export const afterEvent = <T extends Pretend>(
   if (placement._tag !== "At") return task;
   const { node } = placement;
   if (node.kind === "agent") return atAgent(task, node, event, rules);
-  if (node.kind === "check") {
+  if (node.kind === "command") {
     const ending = event === "passed" ? "passed" : "failed";
     return folded(task, [checkedAt(task, node, ending)], rules);
   }
@@ -353,14 +353,14 @@ const folded = <T extends Pretend>(task: T, events: ReadonlyArray<RunEvent>, rul
 
 const EXIT = "exit:";
 
-const checkedAt = (task: Pretend, block: CheckNode, ending: "passed" | "failed"): RunEvent => ({
+const checkedAt = (task: Pretend, block: CommandNode, ending: "passed" | "failed"): RunEvent => ({
   _tag: "Checked",
   block,
   check: {
     project: task.project,
     task: task.id,
     node: block.id,
-    command: block.command,
+    command: typeof block.set["command"] === "string" ? block.set["command"] : "",
     commit: task.tip,
     ending,
   },
@@ -386,7 +386,7 @@ export const offersAt = (
         ...(named ? ["wall"] : []),
       ];
     }
-    case "check":
+    case "command":
       return ["passed", "failed"];
     case "land":
       return ["landed", "conflicted", "broke"];

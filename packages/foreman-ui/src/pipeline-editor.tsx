@@ -127,6 +127,7 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
           />
           <Palette
             composites={view.choices.composites}
+            plugins={view.choices.plugins}
             empty={base.pipeline.nodes.length === 0}
             onEdit={queueEdit}
           />

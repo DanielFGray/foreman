@@ -20,24 +20,28 @@ type Edit = (change: PipelineChange) => void;
  */
 export const Palette = ({
   composites,
+  plugins,
   empty,
   onEdit,
 }: {
   readonly composites: ReadonlyArray<string>;
+  readonly plugins: ChoicesView["plugins"];
   readonly empty: boolean;
   readonly onEdit: Edit;
 }) => {
   const kinds = PLACEABLE.filter((kind) => kind !== "composite" || composites.length > 0);
   const [kind, setKind] = useState<Placeable>("gate");
   const [of, setOf] = useState(composites[0] ?? "");
+  const [plugin, setPlugin] = useState(plugins[0]?.name ?? "");
   const [id, setId] = useState("");
   const [standard, setStandard] = useState<WorkspaceChoice>("checkout");
   const name = id.trim();
+  const chosenOf = kind === "composite" ? of : kind === "command" ? plugin : undefined;
 
   const place = (event: FormEvent) => {
     event.preventDefault();
     if (name === "") return;
-    onEdit({ _tag: "Place", kind, id: name, ...(kind === "composite" ? { of } : {}) });
+    onEdit({ _tag: "Place", kind, id: name, ...(chosenOf === undefined ? {} : { of: chosenOf }) });
     setId("");
   };
 
@@ -89,6 +93,20 @@ export const Palette = ({
           {composites.map((one) => (
             <option key={one} value={one}>
               {one}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      {kind === "command" ? (
+        <select
+          aria-label="Plugin"
+          data-testid="palette-plugin"
+          value={plugin}
+          onChange={(event) => setPlugin(event.target.value)}
+        >
+          {plugins.map((one) => (
+            <option key={one.name} value={one.name}>
+              {one.name}
             </option>
           ))}
         </select>
@@ -169,7 +187,9 @@ const Forms = ({
   <>
     <Settings node={node} choices={choices} offers={offers} onEdit={onEdit} />
     {node.kind === "router" ? <Routes node={node} onEdit={onEdit} /> : null}
-    {node.kind === "agent" || node.kind === "check" ? <Exits node={node} onEdit={onEdit} /> : null}
+    {node.kind === "agent" || node.kind === "command" || node.kind === "check" ? (
+      <Exits node={node} onEdit={onEdit} />
+    ) : null}
   </>
 );
 
@@ -197,17 +217,12 @@ const Settings = ({
           }
         />
       );
+    case "command": {
+      const plugin = choices.plugins.find((one) => one.name === node.of);
+      return <CommandSetting node={node} params={plugin?.params ?? []} onEdit={onEdit} />;
+    }
     case "check":
-      return (
-        <TextSetting
-          label="Command"
-          testId="inspector-command"
-          initial={node.command}
-          onSet={(command) =>
-            onEdit({ _tag: "Configure", id: node.id, setting: { kind: "check", command } })
-          }
-        />
-      );
+      return null;
     case "gate":
       return <GateSetting node={node} steps={choices.steps} onEdit={onEdit} />;
     case "agent":
@@ -388,14 +403,52 @@ const Routes = ({
   );
 };
 
-/** An agent's or a check's exits: each renamed, marked or charged on its own, and a form that adds one. */
+/** A command block's parameters, one field per parameter its plugin declares. */
+const CommandSetting = ({
+  node,
+  params,
+  onEdit,
+}: {
+  readonly node: Extract<DrawnNode, { kind: "command" }>;
+  readonly params: ReadonlyArray<string>;
+  readonly onEdit: Edit;
+}) => {
+  const [set, setSet] = useState<Record<string, string>>(
+    Object.fromEntries(
+      params.map((name) => [
+        name,
+        typeof node.set[name] === "string" ? String(node.set[name]) : "",
+      ]),
+    ),
+  );
+  return (
+    <SettingForm
+      onSet={() => onEdit({ _tag: "Configure", id: node.id, setting: { kind: "command", set } })}
+    >
+      <p className="muted">the {node.of} plugin</p>
+      {params.map((name) => (
+        <label key={name}>
+          {name}
+          <input
+            data-testid={`inspector-param-${name}`}
+            value={set[name] ?? ""}
+            onChange={(event) => setSet({ ...set, [name]: event.target.value })}
+          />
+        </label>
+      ))}
+    </SettingForm>
+  );
+};
+
+/** An agent's or a command's exits: each renamed, marked or charged on its own, and a form that adds one. */
 const Exits = ({
   node,
   onEdit,
 }: {
-  readonly node: Extract<DrawnNode, { kind: "agent" | "check" }>;
+  readonly node: Extract<DrawnNode, { kind: "agent" | "command" | "check" }>;
   readonly onEdit: Edit;
 }) => {
+  const fixed = node.kind !== "agent";
   const [added, setAdded] = useState("");
   const add = (event: FormEvent) => {
     event.preventDefault();
@@ -406,21 +459,23 @@ const Exits = ({
     <div className="inspector-list">
       <ul>
         {node.exits.map((exit) => (
-          <ExitRow key={exit.id} block={node.id} exit={exit} onEdit={onEdit} />
+          <ExitRow key={exit.id} block={node.id} exit={exit} fixed={fixed} onEdit={onEdit} />
         ))}
       </ul>
-      <form className="inspector-row" onSubmit={add}>
-        <input
-          aria-label="New exit name"
-          data-testid="inspector-exit-add-name"
-          placeholder="exit name"
-          value={added}
-          onChange={(event) => setAdded(event.target.value)}
-        />
-        <button type="submit" data-testid="inspector-exit-add" disabled={added.trim() === ""}>
-          Add exit
-        </button>
-      </form>
+      {fixed ? null : (
+        <form className="inspector-row" onSubmit={add}>
+          <input
+            aria-label="New exit name"
+            data-testid="inspector-exit-add-name"
+            placeholder="exit name"
+            value={added}
+            onChange={(event) => setAdded(event.target.value)}
+          />
+          <button type="submit" data-testid="inspector-exit-add" disabled={added.trim() === ""}>
+            Add exit
+          </button>
+        </form>
+      )}
     </div>
   );
 };
@@ -428,10 +483,12 @@ const Exits = ({
 const ExitRow = ({
   block,
   exit,
+  fixed,
   onEdit,
 }: {
   readonly block: string;
   readonly exit: Extract<DrawnNode, { kind: "agent" }>["exits"][number];
+  readonly fixed: boolean;
   readonly onEdit: Edit;
 }) => {
   const [name, setName] = useState(exit.name);
@@ -443,17 +500,21 @@ const ExitRow = ({
   };
   return (
     <li className="inspector-exit" data-testid={testId}>
-      <form className="inspector-row" onSubmit={rename}>
-        <input
-          aria-label={`Name of exit ${exit.name}`}
-          data-testid={`${testId}-name`}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-        <button type="submit" data-testid={`${testId}-rename`}>
-          Rename
-        </button>
-      </form>
+      {fixed ? (
+        <strong>{exit.name}</strong>
+      ) : (
+        <form className="inspector-row" onSubmit={rename}>
+          <input
+            aria-label={`Name of exit ${exit.name}`}
+            data-testid={`${testId}-name`}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <button type="submit" data-testid={`${testId}-rename`}>
+            Rename
+          </button>
+        </form>
+      )}
       <div className="inspector-row">
         <Choice
           label="Empty branch"
@@ -485,13 +546,15 @@ const ExitRow = ({
             })
           }
         />
-        <button
-          type="button"
-          data-testid={`${testId}-remove`}
-          onClick={() => onEdit({ _tag: "RemoveExit", id: block, name: exit.name })}
-        >
-          Remove
-        </button>
+        {fixed ? null : (
+          <button
+            type="button"
+            data-testid={`${testId}-remove`}
+            onClick={() => onEdit({ _tag: "RemoveExit", id: block, name: exit.name })}
+          >
+            Remove
+          </button>
+        )}
       </div>
     </li>
   );

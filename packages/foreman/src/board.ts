@@ -21,9 +21,9 @@ export const LANDED_HOURS = 24;
  *   no agent works on.
  * - `queue`: it waits for an author and no verdict has sent it back.
  * - `authoring`: an author runs on it, and no verdict has sent it back.
- * - `fixing`: it is back at an author after a review or a check gave a
+ * - `fixing`: it is back at an author after a review or a command gave a
  *   verdict since it last landed, whether an author runs on it yet or not.
- * - `review`: it waits for or runs at a review, a check or a landing.
+ * - `review`: it waits for or runs at a review, a command or a landing.
  * - `landed`: it stands at a done block, which the next reading settles.
  */
 export const columnOf = (
@@ -45,7 +45,7 @@ export const columnOf = (
       if (node.role === "review") return "review";
       if (sinceLanded(task).some(sentBack)) return "fixing";
       return state === "waiting" ? "queue" : "authoring";
-    case "check":
+    case "command":
     case "land":
       return "review";
     case "done":
@@ -68,7 +68,7 @@ export const recentlyLanded = (
 };
 
 /**
- * Whether a run gave a verdict on the work: a check, or a review that named an
+ * Whether a run gave a verdict on the work: a command, or a review that named an
  * exit. A task back at an author after a verdict was sent back by it or by a
  * later block. A review that foreman ended (released, stopped and the rest)
  * gave no verdict.

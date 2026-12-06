@@ -12,13 +12,13 @@ import type { DrawingView, Flow, ShownPipeline, ViewOf } from "foreman/pipeline-
 type WirePort = WireRef["port"];
 type Point = readonly [number, number];
 
-/** The definitions and offers the server checks a pipeline with, as the Pipeline stream sends them. */
-export type CheckInputs = Pick<ShownPipeline, "composites" | "offers">;
+/** The definitions, plugins and offers the server checks a pipeline with, as the Pipeline stream sends them. */
+export type CheckInputs = Pick<ShownPipeline, "composites" | "offers" | "plugins">;
 
 /** The parts of the server's view the editor draws from. */
 export type ServerView = Pick<
   ShownPipeline,
-  "pipeline" | "problems" | "drawing" | "draft" | "composites" | "offers"
+  "pipeline" | "problems" | "drawing" | "draft" | "composites" | "offers" | "plugins"
 >;
 
 /**
@@ -51,14 +51,24 @@ export const frameAfter = (
   const view = viewOf(shown);
   const replayed = unanswered.reduce(
     (state: { readonly pipeline: Drawing; readonly composites: Composites }, change) => {
-      const result = applyChange(state.pipeline, change, state.composites);
+      const result = applyChange(
+        state.pipeline,
+        change,
+        state.composites,
+        new Set(),
+        shown.plugins,
+      );
       return result._tag === "Refused"
         ? state
         : { pipeline: result.pipeline, composites: { ...state.composites, ...result.composites } };
     },
     { pipeline: view.pipeline, composites: shown.composites },
   );
-  const checks: CheckInputs = { composites: replayed.composites, offers: shown.offers };
+  const checks: CheckInputs = {
+    composites: replayed.composites,
+    offers: shown.offers,
+    plugins: shown.plugins,
+  };
   const problems =
     unanswered.length === 0 ? view.problems : problemsOfExpansion(replayed.pipeline, checks);
   return frameOf(replayed.pipeline, problems, checks, flow);
@@ -84,7 +94,7 @@ export const problemsOfExpansion = (
 ): ReadonlyArray<string> => {
   const expanded = expand(pipeline, checks.composites);
   if (expanded._tag === "Failed") return expanded.problems;
-  return problemsOf(expanded.pipeline, checks.offers);
+  return problemsOf(expanded.pipeline, checks.offers, checks.plugins);
 };
 
 /** Frame for a drawing with nothing pending. */
@@ -147,7 +157,7 @@ export const rejoinFrames = (
     typeof wire.port === "string" && wire.port.startsWith("exit:") ? [...blocks, "queue"] : blocks;
   return targets.flatMap((to): ReadonlyArray<EditorFrame> => {
     const change: PipelineChange = { _tag: "Rejoin", wire, to };
-    const result = applyChange(pipeline, change, checks.composites);
+    const result = applyChange(pipeline, change, checks.composites, new Set(), checks.plugins);
     return result._tag === "Refused"
       ? []
       : [

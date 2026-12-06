@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { makeComposite } from "foreman/pipeline-belt";
 import { STANDARD_PIPELINES, type Drawing, type SeatOffers } from "foreman/pipeline";
+import { pluginsOf } from "foreman/plugins";
 import { writtenDrawingOf } from "foreman/pipeline-layout";
 import { Option } from "effect";
 import {
@@ -15,7 +16,8 @@ import {
 } from "./pipeline-preview.ts";
 
 const LADDER_OFFERS: SeatOffers = { rungs: [{ name: "cheap", author: true }], reviewers: [] };
-const CHECKS: CheckInputs = { composites: {}, offers: LADDER_OFFERS };
+const PLUGINS = pluginsOf({ plugins: {} });
+const CHECKS: CheckInputs = { composites: {}, offers: LADDER_OFFERS, plugins: PLUGINS };
 const BRANCH_NEXT = { from: "branch", port: "next" } as const;
 
 /** The block `branch.next` leads to in the drawing as written: the candidate that changes nothing. */
@@ -96,6 +98,7 @@ describe("rejoinFrames", () => {
     const checks: CheckInputs = {
       composites: { "review-loop": made.definition },
       offers: { rungs: [], reviewers: ["codex"] },
+      plugins: PLUGINS,
     };
     const frames = rejoinFrames(made.pipeline, BRANCH_NEXT, checks, "across");
     const unchanged = frames.find((frame) => rejoinsTo(frame, currentTarget(made.pipeline)));

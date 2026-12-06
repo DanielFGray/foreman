@@ -46,8 +46,9 @@ import {
   unpack,
 } from "./pipeline-belt.ts";
 import { STEPS } from "./policy.ts";
+import { type Plugins, pluginsOf } from "./plugins.ts";
 
-/** One way out of a block, as `pipeline-belt` names it: `next`, a router's `else`, route `n`, or an agent's or check's `exit:<name>`. */
+/** One way out of a block, as `pipeline-belt` names it: `next`, a router's `else`, route `n`, or an agent's or command's `exit:<name>`. */
 export const WirePort = S.Union([
   S.Literals(["next", "else"]),
   S.Int,
@@ -73,7 +74,7 @@ export const BlockSetting = S.Union([
     vars: AgentNode.fields.vars,
   }),
   S.Struct({ kind: S.Literal("router"), route: S.Int, when: S.String }),
-  S.Struct({ kind: S.Literal("check"), command: S.String }),
+  S.Struct({ kind: S.Literal("command"), set: S.Record(S.String, ParamValue) }),
   S.Struct({ kind: S.Literal("land"), how: S.Literals(LANDINGS), onto: LandNode.fields.onto }),
 ]);
 export type BlockSetting = typeof BlockSetting.Type;
@@ -156,8 +157,8 @@ export type ApplyDefinitionResult =
  * is not returned. A change the pipeline cannot take answers `refused`: a
  * rejoin that names a
  * block the pipeline lacks, a setting for another kind of block, a new exit
- * name the block already has, an exit added, renamed or removed on a check,
- * whose exits are passed and failed, a claim on a block that is no author, an
+ * name the block already has, an exit added, renamed or removed on a command,
+ * whose exits are its plugin's, a claim on a block that is no author, an
  * insert on a way out the pipeline lacks, a removal of a block it lacks, or a
  * placed block whose id is taken or holds a `/`, or a start from a standard on
  * a drawing that already has blocks. Any other change that names
@@ -166,6 +167,7 @@ export type ApplyDefinitionResult =
  * `composites` are the definitions the drawing may use: InsertOn of a
  * composite, Unpack and landing-gate placement read them; MakeComposite
  * refuses a name that is already among them and returns the new definition.
+ * `plugins` are the command plugins a command block may name.
  *
  * `outs` are exit ids a definition draft may wire to as `out:<id>`.
  */
@@ -174,6 +176,7 @@ export const applyChange = (
   change: PipelineChange,
   composites: Composites = {},
   outs: ReadonlySet<string> = new Set(),
+  plugins: Plugins = pluginsOf({ plugins: {} }),
 ): ApplyResult => {
   const changed = (next: Drawing, added?: string, created: Composites = {}) =>
     ({
@@ -191,9 +194,9 @@ export const applyChange = (
             reason: `the drawing has blocks, so it cannot start from ${change.standard}: discard the draft or remove its blocks first`,
           };
     case "InsertOn": {
-      const unknown = definitionProblem(change._tag, change.kind, change.of, composites);
+      const unknown = choiceProblem(change._tag, change.kind, change.of, composites, plugins);
       if (unknown !== undefined) return { _tag: "Refused", reason: unknown };
-      const inserted = insertOn(pipeline, change.wire, change.kind, change.of, composites);
+      const inserted = insertOn(pipeline, change.wire, change.kind, change.of, composites, plugins);
       return inserted === undefined
         ? {
             _tag: "Refused",
@@ -202,7 +205,7 @@ export const applyChange = (
         : changed(inserted.pipeline, inserted.id);
     }
     case "Place": {
-      const unknown = definitionProblem(change._tag, change.kind, change.of, composites);
+      const unknown = choiceProblem(change._tag, change.kind, change.of, composites, plugins);
       if (unknown !== undefined) return { _tag: "Refused", reason: unknown };
       if (change.id.trim() === "" || change.id.includes("/")) {
         return { _tag: "Refused", reason: `"${change.id}" is no block id: name it, with no "/"` };
@@ -210,9 +213,9 @@ export const applyChange = (
       if (pipeline.nodes.some((node) => node.id === change.id)) {
         return { _tag: "Refused", reason: `the pipeline already has a block ${change.id}` };
       }
-      const placed = placeBlock(pipeline, change.kind, change.id, change.of, composites);
+      const placed = placeBlock(pipeline, change.kind, change.id, change.of, composites, plugins);
       return placed === undefined
-        ? { _tag: "Refused", reason: `the definition ${change.of} is unknown` }
+        ? { _tag: "Refused", reason: `the block ${change.id} cannot be placed` }
         : changed(placed, change.id);
     }
     case "Remove":
@@ -297,6 +300,7 @@ export const applyDefinitionChange = (
   definition: CompositeDefinition,
   change: CompositeChange,
   composites: Composites = {},
+  plugins: Plugins = pluginsOf({ plugins: {} }),
 ): ApplyDefinitionResult => {
   // Removing a block an entry names would leave the entry at nothing, which no
   // later edit can repair without first pointing the entry elsewhere.
@@ -387,7 +391,7 @@ export const applyDefinitionChange = (
       };
     default: {
       const outs = new Set(definition.exits.map((exit) => exit.id));
-      const result = applyChange({ nodes: definition.blocks }, change, composites, outs);
+      const result = applyChange({ nodes: definition.blocks }, change, composites, outs, plugins);
       if (result._tag === "Refused") return result;
       return {
         _tag: "Changed",
@@ -441,29 +445,39 @@ const followed = (
 
 /**
  * Why an exit cannot be added, renamed to `name`, or (with no name) removed on
- * block `id`: a check's exits are fixed, and two exits of one block may not
- * share a name, since a port names its exit by name.
+ * block `id`: a command's exits are its plugin's, a legacy check's are fixed,
+ * and two exits of one block may not share a name, since a port names its exit
+ * by name.
  */
 const exitRefusal = (pipeline: Drawing, id: string, name: string | undefined) => {
   const node = pipeline.nodes.find((one) => one.id === id);
-  if (node?.kind === "check") return `${id} is a check, and a check's exits are passed and failed`;
+  if (node?.kind === "command") {
+    return `${id} is a command, and its exits are the plugin's`;
+  }
+  if (node?.kind === "check") {
+    return `${id} is a check, which is deleted; draw a command block with of "check"`;
+  }
   if (node?.kind === "agent" && node.exits.some((exit) => exit.name === name)) {
     return `${id} already has an exit named ${name}`;
   }
   return undefined;
 };
 
-/** Why a new composite block cannot be made: no definition named, or one that is unknown. */
-const definitionProblem = (
+/** Why a new block cannot be made: no definition or plugin named, or one that is unknown. */
+const choiceProblem = (
   verb: "InsertOn" | "Place",
   kind: string,
   of: string | undefined,
   composites: Composites,
-): string | undefined =>
-  kind !== "composite"
-    ? undefined
-    : of === undefined
-      ? `${verb} of a composite needs of`
-      : composites[of] === undefined
-        ? `the definition ${of} is unknown`
-        : undefined;
+  plugins: Plugins,
+): string | undefined => {
+  if (kind === "composite") {
+    if (of === undefined) return `${verb} of a composite needs of`;
+    return composites[of] === undefined ? `the definition ${of} is unknown` : undefined;
+  }
+  if (kind === "command") {
+    if (of === undefined) return `${verb} of a command needs of`;
+    return plugins[of] === undefined ? `the plugin ${of} is unknown` : undefined;
+  }
+  return undefined;
+};

@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { Option } from "effect";
+import { Option, Schema as S } from "effect";
 import type { Run } from "tasks";
 import { authorDone, authorRun, charged, checkRun, reviewRun, stoppedRun } from "./task-fixture.ts";
+import { expand } from "./composite.ts";
+import { type Plugins, pluginsOf, PluginsFile } from "./plugins.ts";
 import {
   type AgentNode,
-  type CheckNode,
+  type CommandNode,
+  Drawing,
   type Exit,
   type Facts,
   matches,
@@ -66,7 +69,7 @@ const OFFERS: SeatOffers = {
 };
 
 /** The block with each exit that does not return to the queue wired to `to`. */
-const onward = <N extends AgentNode | CheckNode>(node: N, to: string): N => ({
+const onward = <N extends AgentNode | CommandNode>(node: N, to: string): N => ({
   ...node,
   exits: node.exits.map((exit) => (exit.to === QUEUE ? exit : { ...exit, to })),
 });
@@ -717,9 +720,10 @@ describe("a check block", () => {
             onward(node, "lint-gate"),
             { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
             {
-              kind: "check",
+              kind: "command",
               id: "lint",
-              command: "bun run lint",
+              of: "check",
+              set: { command: "bun run lint" },
               exits: [
                 { id: "passed", name: "passed", to: "review-gate" },
                 { id: "failed", name: "failed", to: "queue", fails: "author" },
@@ -781,7 +785,7 @@ describe("a check block", () => {
       nodes: checked.nodes
         .filter((node) => node.id !== "review" && node.id !== "review-gate")
         .map((node) =>
-          node.id === "lint" && node.kind === "check" ? onward(node, "land-gate") : node,
+          node.id === "lint" && node.kind === "command" ? onward(node, "land-gate") : node,
         ),
     };
     expect(problemsOf(unreviewed, OFFERS)).toEqual([
@@ -790,7 +794,7 @@ describe("a check block", () => {
     ]);
   });
 
-  test("needs a gate before it, an author before it and a command", () => {
+  test("needs an author before it and a command", () => {
     const ungated: Pipeline = {
       nodes: checked.nodes
         .filter((node) => node.id !== "lint-gate")
@@ -798,9 +802,7 @@ describe("a check block", () => {
           node.id === "author" && node.kind === "agent" ? onward(node, "lint") : node,
         ),
     };
-    expect(problemsOf(ungated, OFFERS)).toEqual([
-      "a route from author reaches lint through no gate",
-    ]);
+    expect(problemsOf(ungated, OFFERS)).toEqual([]);
 
     const first: Pipeline = {
       nodes: [
@@ -808,9 +810,10 @@ describe("a check block", () => {
         { kind: "worktree", id: "worktree", next: "g0" },
         { kind: "gate", id: "g0", step: "author", next: "lint" },
         {
-          kind: "check",
+          kind: "command",
           id: "lint",
-          command: "bun run lint",
+          of: "check",
+          set: { command: "bun run lint" },
           exits: [
             { id: "passed", name: "passed", to: "start" },
             { id: "failed", name: "failed", to: "queue", fails: "author" },
@@ -826,7 +829,11 @@ describe("a check block", () => {
     ]);
 
     const silent: Pipeline = {
-      nodes: checked.nodes.map((node) => (node.id === "lint" ? { ...node, command: " " } : node)),
+      nodes: checked.nodes.map((node) =>
+        node.id === "lint" && node.kind === "command"
+          ? { ...node, set: { ...node.set, command: " " } }
+          : node,
+      ),
     };
     expect(problemsOf(silent, OFFERS)).toEqual(["lint: a check runs a command, and it names none"]);
   });
@@ -1217,5 +1224,114 @@ describe("the branch a task lands on", () => {
       inCheckout: ["develop"],
     });
     expect(targetsOf(STANDARD_PIPELINES.checkout)).toEqual({ named: [], inCheckout: [] });
+  });
+});
+
+describe("a command block's plugin", () => {
+  const NOTIFY = {
+    command: ["notify.sh"],
+    boundary: "outside" as const,
+    ground: "none" as const,
+    idempotent: true,
+    exits: [{ id: "sent", name: "sent" }],
+    params: [],
+  };
+  const NOTIFY_UNSAFE = { ...NOTIFY, idempotent: undefined };
+  const PLUGINS: Plugins = pluginsOf(
+    S.decodeSync(PluginsFile)({ plugins: { notify: NOTIFY, "notify-unsafe": NOTIFY_UNSAFE } }),
+  );
+
+  /** The forward pipeline with a command called `lint` between the author and the review. */
+  const withCommand = (over: Partial<CommandNode> = {}): Pipeline => ({
+    nodes: forwardPipeline.nodes.flatMap((node): ReadonlyArray<PipelineNode> =>
+      node.kind === "agent" && node.id === "author"
+        ? [
+            onward(node, "lint-gate"),
+            { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
+            {
+              kind: "command",
+              id: "lint",
+              of: "check",
+              set: { command: "bun run lint" },
+              exits: [
+                { id: "passed", name: "passed", to: "review-gate" },
+                { id: "failed", name: "failed", to: QUEUE, fails: "author" },
+              ],
+              ...over,
+            },
+          ]
+        : [node],
+    ),
+  });
+
+  test("must name a plugin in the plugins file", () => {
+    expect(problemsOf(withCommand({ of: "missing" }), OFFERS, PLUGINS)).toEqual([
+      "lint: the plugin missing is not in the plugins file",
+    ]);
+  });
+
+  test("wires only exits the plugin declares", () => {
+    const exits = [
+      { id: "passed", name: "passed", to: "review-gate" },
+      { id: "other", name: "other", to: QUEUE },
+    ];
+    expect(problemsOf(withCommand({ exits }), OFFERS, PLUGINS)).toEqual([
+      "lint: the exit other is not declared by the plugin check",
+    ]);
+  });
+
+  test("sets each required parameter", () => {
+    expect(problemsOf(withCommand({ set: {} }), OFFERS, PLUGINS)).toEqual([
+      "lint: a check runs a command, and it names none",
+    ]);
+  });
+
+  test("refuses an outside plugin that does not say whether a retry is safe", () => {
+    expect(
+      problemsOf(
+        withCommand({
+          of: "notify-unsafe",
+          set: {},
+          exits: [{ id: "sent", name: "sent", to: "review-gate" }],
+        }),
+        OFFERS,
+        PLUGINS,
+      ),
+    ).toEqual([
+      "lint: the outside plugin notify-unsafe does not say whether a retry is safe (idempotent)",
+    ]);
+  });
+
+  test("warns, and does not refuse, when an outside report precedes a land", () => {
+    expect(
+      problemsOf(
+        withCommand({
+          of: "notify",
+          set: {},
+          exits: [{ id: "sent", name: "sent", to: "review-gate" }],
+        }),
+        OFFERS,
+        PLUGINS,
+      ),
+    ).toEqual([
+      "warning: lint: the outside plugin notify runs before land, which can still undo what it reports",
+    ]);
+  });
+
+  test("a drawing that still holds a check loads and names its replacement", () => {
+    const drawing: Drawing = S.decodeSync(Drawing)({
+      nodes: [
+        {
+          kind: "check",
+          id: "lint",
+          command: "bun run lint",
+          exits: [{ id: "passed", name: "passed", to: "queue" }],
+        },
+      ],
+    });
+    expect(expand(drawing, {})).toEqual({
+      _tag: "Failed",
+      problems: ['lint: a check is deleted; draw a command block with of "check"'],
+    });
   });
 });

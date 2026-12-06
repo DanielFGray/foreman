@@ -158,7 +158,7 @@ export const makeSettle = Effect.gen(function* () {
       { discard: true },
     );
 
-    // One at a time, after the landings: a check and a landing share the
+    // One at a time, after the landings: a command and a landing share the
     // project's proving ground.
     yield* Effect.forEach(
       current.checks,
@@ -245,7 +245,7 @@ export const makeSettle = Effect.gen(function* () {
           (node) => run !== undefined && Option.contains(run.node, node.id),
         );
         const exit =
-          block?.kind === "agent" || block?.kind === "check"
+          block?.kind === "agent" || block?.kind === "command"
             ? block.exits.find(
                 (candidate) => run !== undefined && Option.contains(run.ending, candidate.id),
               )

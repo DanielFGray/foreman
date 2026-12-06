@@ -141,9 +141,10 @@ describe("simulate", () => {
           exits: [{ id: "done", name: "done", to: "lint" }],
         },
         {
-          kind: "check",
+          kind: "command",
           id: "lint",
-          command: "false",
+          of: "check",
+          set: { command: "false" },
           exits: [
             { id: "passed", name: "passed", to: "land" },
             { id: "failed", name: "failed", to: "lint" },

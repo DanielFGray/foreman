@@ -101,7 +101,7 @@ export const planFrom = (
     }
     // A check runs on the branch tip, so a live pane that can still commit
     // waits for its turn to end, as it does at a landing.
-    if (node.kind === "check" && (held(task) || (worker && isBusy(worker)))) continue;
+    if (node.kind === "command" && (held(task) || (worker && isBusy(worker)))) continue;
 
     // A pull-request landing takes the step its PR calls for. Publish answers
     // to the publish gates and the merge to the others, because either can be
@@ -172,7 +172,7 @@ export const planFrom = (
     if (node.kind === "land" || node.kind === "done") {
       for (const given of permits) admitting(given, task.id);
       lands.push({ task, worker, permits, block: node, pullRequest: undefined });
-    } else if (node.kind === "check") {
+    } else if (node.kind === "command") {
       for (const given of permits) admitting(given, task.id);
       checks.push({ task, permits, block: node });
     } else if (free > 0 && running.roomAt(task.project, node)) {

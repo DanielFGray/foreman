@@ -8,6 +8,7 @@
 import { Schema as S } from "effect";
 import { CompositeDefinition, Composites, LANDINGS, Drawing } from "./pipeline.ts";
 import { STEPS } from "./policy.ts";
+import { Plugins } from "./plugins.ts";
 import { WirePort } from "./pipeline-edit.ts";
 
 /** Which way work moves through a drawing: left to right, or top to bottom. */
@@ -24,6 +25,7 @@ export const BlockView = S.Struct({
     "router",
     "gate",
     "agent",
+    "command",
     "check",
     "branch",
     "worktree",
@@ -80,8 +82,15 @@ export type DrawingView = typeof DrawingView.Type;
 
 /** What an editor offers for a block's settings (`choicesOf`). */
 export const ChoicesView = S.Struct({
-  insertable: S.Array(S.Literals(["branch", "worktree", "gate", "agent", "check", "router"])),
+  insertable: S.Array(S.Literals(["branch", "worktree", "gate", "agent", "command", "router"])),
   composites: S.Array(S.String),
+  plugins: S.Array(
+    S.Struct({
+      name: S.String,
+      exits: S.Array(S.Struct({ id: S.String, name: S.String })),
+      params: S.Array(S.String),
+    }),
+  ),
   steps: S.Array(S.Literals(STEPS)),
   roles: S.Array(S.Literals(["author", "review"])),
   landings: S.Array(S.Literals(LANDINGS)),
@@ -116,6 +125,7 @@ export const ShownPipeline = S.Struct({
     unsaved: S.Array(S.String),
   }),
   composites: Composites,
+  plugins: Plugins,
   offers: SeatOffersView,
   ...ViewOf.fields,
   draft: S.NullOr(ViewOf),

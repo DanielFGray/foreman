@@ -9,7 +9,7 @@ import type { Charge, CheckRun, Ending, NewRunInput, Run } from "tasks";
 import { authoredBy, lapOf, reviewedBy, reviewFailedBy } from "./lap.ts";
 import { authorFor, type Choice, type Ladder, levelSpent, levelPeers } from "./ladder.ts";
 import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts";
-import type { AgentNode, CheckNode, Exit, Pipeline } from "./pipeline.ts";
+import type { AgentNode, CommandNode, Exit, Pipeline } from "./pipeline.ts";
 import { QUEUE } from "./pipeline.ts";
 import { attemptsOf, failuresOf, isResearch, type Item, type TaskStatus } from "./records.ts";
 
@@ -59,8 +59,8 @@ export type RunEvent =
   | { readonly _tag: "Stopped"; readonly ending: "stopped" | "vanished" }
   /** An agent stopped on its account's usage wall. */
   | { readonly _tag: "Walled"; readonly role: "author" | "review" }
-  /** A check block's command ran on the task's tip; `check` is the run it records. */
-  | { readonly _tag: "Checked"; readonly block: CheckNode; readonly check: CheckRun }
+  /** A command block's command ran on the task's tip; `check` is the run it records. */
+  | { readonly _tag: "Checked"; readonly block: CommandNode; readonly check: CheckRun }
   /** The task's work is in the operator's checkout: merged, already present, or done. */
   | { readonly _tag: "Landed" }
   /** The branch would not merge because the trunk moved after the branch was cut from it. */

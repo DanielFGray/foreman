@@ -14,6 +14,7 @@ import { Option } from "effect";
 import { expand, isSettable, mapTargets, PARAM_FIELDS, unpackInstance } from "./composite.ts";
 import type { BlockSetting } from "./pipeline-edit.ts";
 import type { ChoicesView } from "./pipeline-view.ts";
+import { type Plugin, type Plugins, pluginsOf } from "./plugins.ts";
 import {
   AgentNode,
   type CompositeDefinition,
@@ -49,7 +50,7 @@ export interface Cell {
 
 /**
  * One way out of a block: its `next`, its router's `else`, route `n` of its
- * router, or the exit of an agent or a check that it names. A return to the
+ * router, or the exit of an agent or a command that it names. A return to the
  * queue is no wire.
  */
 export type Port = "next" | "else" | number | `exit:${string}`;
@@ -171,7 +172,7 @@ export const INSERTABLE = [
   "worktree",
   "gate",
   "agent",
-  "check",
+  "command",
   "router",
   "composite",
 ] as const;
@@ -184,13 +185,24 @@ export type Placeable = (typeof PLACEABLE)[number];
 /**
  * What an editor that cannot load foreman's modules offers for a block's
  * settings, read from the schemas. `composite` is not a bare choice: a
- * composite is inserted by naming its definition (`composites`).
+ * composite is inserted by naming its definition (`composites`). A `command`
+ * is inserted by naming its plugin (`plugins`).
  */
-export const choicesOf = (composites: Composites): ChoicesView => ({
+export const choicesOf = (
+  composites: Composites,
+  plugins: Plugins = pluginsOf({ plugins: {} }),
+): ChoicesView => ({
   insertable: INSERTABLE.filter(
     (kind): kind is Exclude<Insertable, "composite"> => kind !== "composite",
   ),
   composites: Object.keys(composites).sort(),
+  plugins: Object.entries(plugins)
+    .map(([name, plugin]) => ({
+      name,
+      exits: plugin.exits,
+      params: plugin.params.map((param) => param.name),
+    }))
+    .sort((one, other) => one.name.localeCompare(other.name)),
   steps: STEPS,
   roles: AgentNode.fields.role.literals,
   landings: LANDINGS,
@@ -211,11 +223,12 @@ export const insertOn = (
   kind: Insertable,
   of?: string,
   composites: Composites = {},
+  plugins: Plugins = pluginsOf({ plugins: {} }),
 ): { readonly pipeline: Drawing; readonly id: string } | undefined => {
   const output = outputOf(pipeline, wire);
   if (output === undefined) return undefined;
   const id = freshId(pipeline, kind === "composite" ? (of ?? kind) : kind);
-  const block = newBlock(pipeline, kind, id, output.to, of, composites);
+  const block = newBlock(pipeline, kind, id, output.to, of, composites, plugins);
   if (block === undefined) return undefined;
   return { pipeline: { nodes: [...retargeted(pipeline, wire, id).nodes, block] }, id };
 };
@@ -232,8 +245,9 @@ export const placeBlock = (
   id: string,
   of?: string,
   composites: Composites = {},
+  plugins: Plugins = pluginsOf({ plugins: {} }),
 ): Drawing | undefined => {
-  const block = newBlock(pipeline, kind, id, undefined, of, composites);
+  const block = newBlock(pipeline, kind, id, undefined, of, composites, plugins);
   return block === undefined
     ? undefined
     : { nodes: [...pipeline.nodes, mapTargets(block, () => undefined)] };
@@ -242,11 +256,11 @@ export const placeBlock = (
 /**
  * A new block of `kind`, its way on leading to `to`. A new router sends
  * everything to `else` until a route is added; a new agent authors from the
- * ladder; a new gate holds for `author`; a new check names no command, which
- * validation reports until the operator names one; a new source takes every
- * ready task. A branch, a worktree and an end have nothing to set. A
- * composite instance's first exit leads to `to` and the others return to the
- * queue. The operator sets each one after.
+ * ladder; a new gate holds for `author`; a new command names its plugin and
+ * wires the plugin's exits; a new source takes every ready task. A branch, a
+ * worktree and an end have nothing to set. A composite instance's first exit
+ * leads to `to` and the others return to the queue. The operator sets each one
+ * after.
  */
 const newBlock = (
   pipeline: Drawing,
@@ -255,6 +269,7 @@ const newBlock = (
   to: string | undefined,
   of: string | undefined,
   composites: Composites,
+  plugins: Plugins,
 ): DrawnNode | undefined => {
   switch (kind) {
     case "composite": {
@@ -269,6 +284,11 @@ const newBlock = (
         exits: definition.exits.map((exit, at) => ({ id: exit.id, to: at === 0 ? to : QUEUE })),
       };
     }
+    case "command": {
+      const plugin = of === undefined ? undefined : plugins[of];
+      if (of === undefined || plugin === undefined) return undefined;
+      return { kind, id, of, set: {}, exits: commandExits(of, plugin, to) };
+    }
     case "gate":
       return { kind, id, step: "author", next: to };
     case "agent":
@@ -279,8 +299,6 @@ const newBlock = (
         model: "ladder",
         exits: freshExits(pipeline, standardExits({ kind, role: "author" }, to)),
       };
-    case "check":
-      return { kind, id, command: "", exits: standardExits({ kind }, to) };
     case "router":
       return { kind, id, routes: [], else: to };
     case "source":
@@ -294,6 +312,19 @@ const newBlock = (
       return { kind, id };
   }
 };
+
+/**
+ * The exits a new command block for plugin `of` gets: the plugin's exits, the
+ * first leading on and the others back to the queue. The built-in check's
+ * `failed` charges the author's rung, as a check always has.
+ */
+const commandExits = (of: string, plugin: Plugin, to: string | undefined): ReadonlyArray<Exit> =>
+  plugin.exits.map((exit, at) => ({
+    id: exit.id,
+    name: exit.name,
+    to: at === 0 ? to : QUEUE,
+    ...(of === "check" && exit.id === "failed" ? { fails: "author" as const } : {}),
+  }));
 
 /**
  * Saves the selected blocks as a new composite definition and replaces them
@@ -436,6 +467,7 @@ const exitNameOf = (
   if (source === undefined) return undefined;
   switch (source.kind) {
     case "agent":
+    case "command":
     case "check":
       return source.exits.find((exit) => exit.to === to)?.name;
     case "composite": {
@@ -673,7 +705,7 @@ export const blockOf = (target: string): string => splitTarget(target)[0];
 
 /**
  * Takes a block out, and no other. The wires into it run on to where it went:
- * a router's `else`, an agent's or a check's first wired exit that does not
+ * a router's `else`, an agent's or a command's first wired exit that does not
  * return the task, or a block's `next`. When it went nowhere (an end, or a
  * block whose way on is loose), the wires into it become loose ends. The
  * blocks only this one reached stay, and take no task.
@@ -782,7 +814,7 @@ export const addExit = (pipeline: Drawing, id: string, name: string): Drawing =>
 export const renameExit = (pipeline: Drawing, id: string, name: string, to: string): Drawing => {
   const named = (candidate: Drawing) =>
     candidate.nodes.flatMap((node) =>
-      node.kind === "agent" || node.kind === "check"
+      node.kind === "agent" || node.kind === "command" || node.kind === "check"
         ? node.exits.filter((exit) => exit.name === name).map(() => node.id)
         : [],
     );
@@ -917,8 +949,8 @@ const settled = (node: DrawnNode, setting: BlockSetting): DrawnNode => {
       return node.kind === "source" ? { ...node, filter: setting.filter } : node;
     case "gate":
       return node.kind === "gate" ? { ...node, step: setting.step } : node;
-    case "check":
-      return node.kind === "check" ? { ...node, command: setting.command } : node;
+    case "command":
+      return node.kind === "command" ? { ...node, set: setting.set } : node;
     case "land":
       return node.kind === "land" ? { ...node, how: setting.how, onto: setting.onto } : node;
     case "agent": {
@@ -1015,6 +1047,7 @@ const returnsOf = (pipeline: Drawing): ReadonlyArray<BeltStub> =>
   pipeline.nodes.flatMap((node): ReadonlyArray<BeltStub> => {
     switch (node.kind) {
       case "agent":
+      case "command":
       case "check":
         return node.exits.flatMap((exit): ReadonlyArray<BeltStub> =>
           exit.to === QUEUE
@@ -1045,6 +1078,7 @@ const outputsOf = (pipeline: Drawing): ReadonlyArray<Output> =>
       case "worktree":
         return [{ from: node.id, port: "next", to: node.next, label: "" }];
       case "agent":
+      case "command":
       case "check":
         return node.exits.flatMap((exit) =>
           exit.to === QUEUE
@@ -1108,7 +1142,7 @@ const retargeted = (pipeline: Drawing, wire: Pick<Wire, "from" | "port">, to: st
     if (wire.port === "else" && node.kind === "router") return { ...node, else: to };
     if (typeof wire.port === "string" && wire.port.startsWith("exit:")) {
       const name = wire.port.slice("exit:".length);
-      if (node.kind === "agent" || node.kind === "check") {
+      if (node.kind === "agent" || node.kind === "command" || node.kind === "check") {
         return {
           ...node,
           exits: node.exits.map((exit) => (exit.name === name ? { ...exit, to } : exit)),
@@ -1148,7 +1182,9 @@ const mapExits = (
   change: (exits: ReadonlyArray<Exit>) => ReadonlyArray<Exit>,
 ): Drawing =>
   mapNode(pipeline, id, (node) =>
-    node.kind === "agent" || node.kind === "check" ? { ...node, exits: change(node.exits) } : node,
+    node.kind === "agent" || node.kind === "command" || node.kind === "check"
+      ? { ...node, exits: change(node.exits) }
+      : node,
   );
 
 /**
@@ -1162,7 +1198,9 @@ const freshExitId = (pipeline: Drawing, also: ReadonlyArray<string> = []): strin
   const taken = new Set([
     ...also,
     ...pipeline.nodes.flatMap((node) =>
-      node.kind === "agent" || node.kind === "check" ? node.exits.map((exit) => exit.id) : [],
+      node.kind === "agent" || node.kind === "command" || node.kind === "check"
+        ? node.exits.map((exit) => exit.id)
+        : [],
     ),
   ]);
   for (;;) {
@@ -1222,6 +1260,7 @@ const onwardOf = (node: DrawnNode): string | undefined => {
     case "router":
       return node.else;
     case "agent":
+    case "command":
     case "check":
       return node.exits.find((exit) => exit.to !== undefined && exit.to !== QUEUE)?.to;
     case "composite":
