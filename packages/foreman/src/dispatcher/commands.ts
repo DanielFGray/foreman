@@ -3,7 +3,8 @@ import { type AgentRole, type CloseOptions, labelFor, Fleet } from "../fleet.ts"
 import { dispatchable as dispatchableRungs } from "../ladder.ts";
 import { Prompts } from "../prompt.ts";
 import { agentLog, type DiagnosticIntent, type Item, isOnboarding, Records } from "../records.ts";
-import { policyPath, updatePolicy } from "../policy-file.ts";
+import { Paths } from "../paths.ts";
+import { updatePolicy } from "../policy-file.ts";
 import { grant } from "../policy.ts";
 import { openAgentOf } from "../run-step.ts";
 import { isUnderReview, place } from "../pipeline.ts";
@@ -34,6 +35,7 @@ export const makeCommands = Effect.gen(function* () {
   const records = yield* Records;
   const tracker = yield* Tracker;
   const prompts = yield* Prompts;
+  const paths = yield* Paths;
   const dispatcherState = yield* DispatcherState;
   const state = dispatcherState.fleet;
   const platform = dispatcherState.platform;
@@ -122,7 +124,8 @@ export const makeCommands = Effect.gen(function* () {
         if (block === undefined) return undefined;
         const { pipelines } = yield* SubscriptionRef.get(state);
         const workspace = workspaceOf(pipelines, task);
-        const worktree = newWorkspace(workspace, project, task.id) ?? project.directory;
+        const worktree =
+          newWorkspace(paths.checkouts, workspace, project, task.id) ?? project.directory;
         const base =
           role === "author" ? yield* authorBaseOf(task, project) : yield* baseOf(task, project);
         if (!base) return undefined;
@@ -374,7 +377,7 @@ export const makeCommands = Effect.gen(function* () {
      */
     approve: (ask: Ask) =>
       commanded(
-        updatePolicy(policyPath(), (policy) => grant(policy, ask.task.id, [ask.step], 1)).pipe(
+        updatePolicy(paths.policy, (policy) => grant(policy, ask.task.id, [ask.step], 1)).pipe(
           Effect.provideContext(platform),
           Effect.asVoid,
         ),

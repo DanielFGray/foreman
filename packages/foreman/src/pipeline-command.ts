@@ -40,14 +40,14 @@ import { GRAPH_STATUSES } from "./pipeline-graph-view.ts";
 import { Tracker } from "./tracker.ts";
 import {
   type Draft,
-  draftsPath,
   readDrafts,
   sameDefinition,
   sameDrawing,
   updateDrafts,
 } from "./pipeline-draft.ts";
 import { PipelineError } from "./errors.ts";
-import { Settings, settings } from "./config.ts";
+import { Settings, settingsLayer } from "./config.ts";
+import { Paths } from "./paths.ts";
 import { readLadder, readReviewers } from "./registry.ts";
 import { traceReport } from "./pipeline-trace.ts";
 import type { TraceStepView } from "./pipeline-trace-view.ts";
@@ -149,12 +149,13 @@ export const pipelineEdit = (input: {
   readonly flow: Flow;
 }) =>
   Effect.gen(function* () {
+    const paths = yield* Paths;
     const file = yield* pipelinesNow;
     const draft = (yield* draftsNow)[input.project] ?? (yield* freshDraft(input.project));
     const composites = { ...file.composites, ...draft.composites };
     const result = applyChange(draft.pipeline, input.change, composites);
     if (result._tag === "Refused") return yield* new PipelineError({ detail: result.reason });
-    yield* updateDrafts(draftsPath(), (drafts) => ({
+    yield* updateDrafts(paths.drafts, (drafts) => ({
       ...drafts,
       [input.project]: {
         ...draft,
@@ -202,6 +203,7 @@ const edit = Command.make(
 /** Check a project's draft and make it the pipeline the project runs. */
 export const pipelineSave = (input: { readonly project: string }) =>
   Effect.gen(function* () {
+    const paths = yield* Paths;
     const draft = (yield* draftsNow)[input.project];
     if (draft === undefined)
       return yield* new PipelineError({ detail: `${input.project} has no draft open` });
@@ -223,7 +225,7 @@ export const pipelineSave = (input: { readonly project: string }) =>
       });
     }
     yield* runPipeline(input.project, draft.pipeline, draft.composites);
-    yield* updateDrafts(draftsPath(), ({ [input.project]: _saved, ...others }) => others);
+    yield* updateDrafts(paths.drafts, ({ [input.project]: _saved, ...others }) => others);
     return input.project;
   });
 
@@ -240,9 +242,11 @@ const save = Command.make("save", { project }, ({ project }) =>
 
 /** Drop a project's draft; the pipeline it runs stays as it is. */
 export const pipelineDiscard = (input: { readonly project: string }) =>
-  updateDrafts(draftsPath(), ({ [input.project]: _dropped, ...others }) => others).pipe(
-    Effect.as(input.project),
-  );
+  Effect.gen(function* () {
+    const paths = yield* Paths;
+    yield* updateDrafts(paths.drafts, ({ [input.project]: _dropped, ...others }) => others);
+    return input.project;
+  });
 
 const discard = Command.make("discard", { project }, ({ project }) =>
   Effect.gen(function* () {
@@ -253,7 +257,8 @@ const discard = Command.make("discard", { project }, ({ project }) =>
 
 const clear = Command.make("clear", { project }, ({ project }) =>
   Effect.gen(function* () {
-    yield* updatePipelines(pipelinesPath(), ({ [project]: _dropped, ...others }) => others);
+    const paths = yield* Paths;
+    yield* updatePipelines(paths.pipelines, ({ [project]: _dropped, ...others }) => others);
     yield* Console.log(`${project} runs an empty pipeline`);
   }),
 ).pipe(
@@ -609,8 +614,11 @@ export const pipelineCommand = <E>(services: Layer.Layer<Dispatcher, E>) =>
       clear,
       prompt,
       instructions,
-      Command.provide(trace, settings),
-      Command.provide(simulate, Layer.mergeAll(Records.layer, settings)),
+      Command.provide(trace, settingsLayer.pipe(Layer.provide(Paths.layer))),
+      Command.provide(
+        simulate,
+        Layer.mergeAll(Records.layer, settingsLayer).pipe(Layer.provide(Paths.layer)),
+      ),
       Command.provide(graph, Records.layer),
       Command.provide(place, services),
     ]),
@@ -688,7 +696,8 @@ const expandedLive = (project: string) =>
   );
 
 const draftsNow = Effect.gen(function* () {
-  const read = yield* readDrafts(draftsPath());
+  const paths = yield* Paths;
+  const read = yield* readDrafts(paths.drafts);
   if (read.error !== undefined) return yield* new PipelineError({ detail: read.error });
   return read.value;
 });
@@ -777,6 +786,7 @@ const checkedDrawing = (drawing: Drawing, composites?: Composites) =>
  */
 const runPipeline = (project: string, drawing: Drawing, addedComposites: Composites = {}) =>
   Effect.gen(function* () {
+    const paths = yield* Paths;
     const file = yield* pipelinesNow;
     // A draft's new name was free when the draft began; another project's save may have taken it since.
     const taken = Object.keys(addedComposites).filter(
@@ -789,7 +799,7 @@ const runPipeline = (project: string, drawing: Drawing, addedComposites: Composi
     }
     const composites = { ...file.composites, ...addedComposites };
     yield* checkedDrawing(drawing, composites);
-    yield* updatePipelinesFile(pipelinesPath(), (current) => ({
+    yield* updatePipelinesFile(paths.pipelines, (current) => ({
       pipelines: { ...current.pipelines, [project]: drawing },
       composites: { ...current.composites, ...addedComposites },
     }));

@@ -5,7 +5,8 @@ import { CliError, Command, Flag } from "effect/cli";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Cause, Console, Effect, FileSystem, Layer, Logger, Runtime } from "effect";
 import { Runs, store } from "tasks";
-import { settings, Settings } from "./config.ts";
+import { settingsLayer, Settings } from "./config.ts";
+import { Paths } from "./paths.ts";
 import { Registry, readLadder, readReviewers } from "./registry.ts";
 import { resetsLabel, quotaJson, usedLabel } from "./format.ts";
 import { dispatchable, providerOf, providersOf, rungsOn } from "./ladder.ts";
@@ -110,7 +111,10 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     }
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(Quota.Default, settings, Registry.layerSql).pipe(Layer.provide(store)),
+      Layer.mergeAll(Quota.Default, settingsLayer, Registry.layerSql).pipe(
+        Layer.provide(Paths.layer),
+        Layer.provide(store),
+      ),
     ),
   ),
 ).pipe(
@@ -160,8 +164,8 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     policyCommand,
     scheduleCommand,
     linearCommand,
-    Command.provide(pipelineCommand(services), Registry.layer),
-    Command.provide(compositeCommand, Registry.layer),
+    Command.provide(pipelineCommand(services), Layer.merge(Registry.layer, Paths.layer)),
+    Command.provide(compositeCommand, Layer.merge(Registry.layer, Paths.layer)),
     ...subcommands(services),
   ]),
 );

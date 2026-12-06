@@ -187,10 +187,7 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
     } as const;
   }),
 }) {
-  static readonly Default = Layer.effect(this, this.make).pipe(
-    Layer.provide(Paths.layer),
-    Layer.provide(BunServices.layer),
-  );
+  static readonly Default = Layer.effect(this, this.make).pipe(Layer.provide(BunServices.layer));
 }
 
 /**

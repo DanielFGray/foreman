@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Path, Queue, Stream, SubscriptionRef } from "effect";
+import { Paths } from "../paths.ts";
 import { admit, type Permit, type Policy } from "../policy.ts";
-import { policyPath, readPolicy, updatePolicy } from "../policy-file.ts";
-import { pipelinesPath } from "../pipeline-file.ts";
+import { readPolicy, updatePolicy } from "../policy-file.ts";
 import { DispatcherState } from "./state.ts";
 
 /**
@@ -17,6 +17,7 @@ import { DispatcherState } from "./state.ts";
  */
 export const makePolicyModule = Effect.gen(function* () {
   const state = yield* DispatcherState;
+  const paths = yield* Paths;
   const platform = state.platform;
 
   const nudge = Queue.offer(state.wake, undefined).pipe(Effect.asVoid);
@@ -27,7 +28,7 @@ export const makePolicyModule = Effect.gen(function* () {
 
   /** Rewrites the policy file, logging and dropping a failed write. */
   const writePolicy = (change: (policy: Policy) => Policy) =>
-    updatePolicy(policyPath(), change).pipe(
+    updatePolicy(paths.policy, change).pipe(
       Effect.provideContext(platform),
       Effect.asVoid,
       Effect.catchCause(Effect.logWarning),
@@ -41,7 +42,7 @@ export const makePolicyModule = Effect.gen(function* () {
    * for the decisions it makes.
    */
   const publishPolicy = Effect.gen(function* () {
-    const { policy, error } = yield* readPolicy(policyPath()).pipe(Effect.provideContext(platform));
+    const { policy, error } = yield* readPolicy(paths.policy).pipe(Effect.provideContext(platform));
     const text = (p: Policy, e: string | undefined) => JSON.stringify([p, e]);
     const before = yield* SubscriptionRef.get(state.fleet);
     if (text(before.policy, before.policyError) === text(policy, error)) return false;
@@ -61,14 +62,14 @@ export const makePolicyModule = Effect.gen(function* () {
    */
   const watchPolicy = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const paths = yield* Path.Path;
-    const file = policyPath();
-    const drawn = paths.basename(pipelinesPath());
-    yield* fs.makeDirectory(paths.dirname(file), { recursive: true });
-    yield* fs.watch(paths.dirname(file)).pipe(
+    const path = yield* Path.Path;
+    const file = paths.policy;
+    const drawn = path.basename(paths.pipelines);
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fs.watch(path.dirname(file)).pipe(
       Stream.runForEach((event) => {
-        const name = paths.basename(event.path);
-        if (name === paths.basename(file)) {
+        const name = path.basename(event.path);
+        if (name === path.basename(file)) {
           return publishPolicy.pipe(Effect.flatMap((changed) => (changed ? nudge : Effect.void)));
         }
         return name === drawn ? nudge : Effect.void;

@@ -9,6 +9,7 @@ import { STANDARD_PIPELINES, standardOf, standardPipeline, WORKSPACE_CHOICES } f
 import { Dispatcher } from "./dispatcher/index.ts";
 import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { readPipelines } from "./pipeline-file.ts";
+import { Paths } from "./paths.ts";
 import { Registry } from "./registry.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
 
@@ -42,7 +43,10 @@ await Effect.runPromise(
   `).pipe(Effect.provide(store.layer)),
 );
 
-const platform = Layer.merge(BunServices.layer, store.registry);
+const platform = Layer.merge(
+  store.registry,
+  Paths.layer.pipe(Layer.provideMerge(BunServices.layer)),
+);
 
 const run = (...args: ReadonlyArray<string>) =>
   Effect.runPromise(
