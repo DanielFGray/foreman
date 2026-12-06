@@ -33,7 +33,6 @@ import { graphSearchOf, graphStateOf, searchOf, type SetGraphState } from "./gra
 import { PipelineEditor } from "./pipeline-editor.tsx";
 import { outcomeOf, setPipelineCalls } from "./pipeline-queue.ts";
 import { connectionAtom, readingsAtom, UiRpc } from "./rpc.ts";
-
 import { TaskGraph } from "./task-graph.tsx";
 
 type UiClient = Parameters<Parameters<typeof UiRpc.use>[0]>[0];

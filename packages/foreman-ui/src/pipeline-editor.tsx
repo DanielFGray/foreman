@@ -78,8 +78,7 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
         if (event._tag === "Edit answered") {
           apply(Option.some(event.answer));
         } else {
-          // A discard leaves the drawn pipeline as it was, so the page can drop
-          // its draft now; an edit queued after it replays over that pipeline.
+          // Clear the draft while the next stream subscription reads the server state.
           Option.map(readingRef.current, (view) => apply(Option.some({ ...view, draft: null })));
         }
       }),

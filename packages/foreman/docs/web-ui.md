@@ -192,10 +192,10 @@ the page's files. `foreman serve` provides it beside `supervise`.
   and any Save behind them, because that save would write an incomplete set,
   but a Discard does not depend on the drops and still runs. While a Discard
   waits, the canvas offers no drop and the palette and inspector are disabled:
-  the drawing a new edit would change is about to go. The checks use the composites and offers the `Pipeline` stream
-  carries, the ones the server checks with. Save is disabled while the drawing
-  has problems. A loose end is no problem (`docs/pipeline-engine.md`, "Loose
-  ends").
+  the drawing a new edit would change is about to go. The checks use the
+  composites and offers the `Pipeline` stream carries, the ones the server
+  checks with. Save is disabled while the drawing has problems. A loose end is
+  no problem (`docs/pipeline-engine.md`, "Loose ends").
 - **Building a pipeline.** A project with no drawing shows an empty canvas,
   and the operator builds its pipeline from blocks. While the drawing has no
   blocks, the palette also offers Start from: pick checkout, worktree or direct
