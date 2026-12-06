@@ -34,6 +34,14 @@ const EditRequest = Schema.fromJsonString(
 );
 const editRequestOf = Schema.decodeUnknownOption(EditRequest);
 
+/** The id and project of every PipelineEdit frame the page sent, as the server answers by id. */
+const editRequestIds = (project: string) =>
+  sent.flatMap((frame) =>
+    Option.toArray(editRequestOf(frame)).flatMap((request) =>
+      request.payload.project === project ? [String(JSON.parse(frame).id)] : [],
+    ),
+  );
+
 /** The verb tag of any request frame the page sends. */
 const RequestTag = Schema.fromJsonString(Schema.Struct({ tag: Schema.String }));
 const requestTagOf = Schema.decodeUnknownOption(RequestTag);
@@ -83,6 +91,21 @@ class RecordingWebSocket extends NativeWebSocket {
     const held = this.held;
     this.held = [];
     held.forEach((event) => this.dispatchEvent(event));
+  }
+
+  /** Sends on the held messages `wanted` accepts, and keeps the others held. */
+  deliverMatching(wanted: (data: string) => boolean): void {
+    const [now, later] = [
+      this.held.filter((event) => wanted(String(event.data))),
+      this.held.filter((event) => !wanted(String(event.data))),
+    ];
+    this.held = later;
+    delivering = true;
+    try {
+      now.forEach((event) => this.dispatchEvent(event));
+    } finally {
+      delivering = false;
+    }
   }
 
   /** Sends on every message held now, while new ones keep stopping here. */
@@ -670,6 +693,80 @@ describe("pipeline editor queue", () => {
 
     await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
     expect(editRequests()).toHaveLength(1);
+  });
+
+  it("draws a discard another writer made while the queue is idle", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    releaseOver("climb");
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .not.toBeInTheDocument();
+
+    // The pipelines and drafts return to the checkout's own, as an operator's CLI discard would.
+    await commands.resetPipelines();
+
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+  });
+
+  it("disables the palette while a discard waits, so a placed block is not lost", async () => {
+    mountProject();
+    await userEvent.selectOptions(page.getByTestId("palette-kind"), "gate");
+    await userEvent.fill(page.getByTestId("palette-id"), "extra-gate");
+    hold();
+    await userEvent.click(page.getByTestId("palette-place"));
+    await expect.poll(() => editRequests().length).toBe(1);
+
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+
+    await expect.element(page.getByTestId("palette-place")).toBeDisabled();
+    await expect.element(page.getByTestId("palette-id")).toBeDisabled();
+    release();
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("answers each project's request with its own reply", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect.poll(() => editRequestIds(PROJECT).length).toBe(1);
+    await userEvent.click(page.getByTestId("pipeline-save"));
+
+    // Another project's editor sends its own edit while amux's answer is held.
+    await userEvent.click(page.getByText("← dashboard"));
+    await userEvent.click(page.getByRole("link", { name: UNDRAWN, exact: true }));
+    // Stream frames reach the new editor; only request answers stay held.
+    await expect
+      .poll(() => {
+        sockets.forEach((socket) =>
+          socket.deliverMatching((data) => !data.includes('"_tag":"Exit"')),
+        );
+        return document.querySelector('[data-testid="palette-standard"]') !== null;
+      })
+      .toBe(true);
+    await userEvent.selectOptions(page.getByTestId("palette-standard"), "worktree");
+    await userEvent.click(page.getByTestId("palette-start"));
+    await expect.poll(() => editRequestIds(UNDRAWN).length).toBe(1);
+
+    // Only the other project's answer arrives. amux's edit is still unanswered,
+    // so its Save must wait.
+    const [other] = editRequestIds(UNDRAWN);
+    sockets.forEach((socket) =>
+      socket.deliverMatching((data) => data.includes(`"requestId":"${other}"`)),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(requestTags()).not.toContain("PipelineSave");
+
+    release();
+    await expect
+      .poll(async () => nextOf(await commands.savedPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
   });
 });
 

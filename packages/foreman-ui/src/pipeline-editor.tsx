@@ -11,8 +11,9 @@
  * replayed over the view (`frameAfter`). Edits, Save and Discard go to the
  * server one at a time, in the order the operator asked for them, so the
  * replay matches what the server applies and Save or Discard takes in every
- * drop before it. Nothing else holds a drawing, so a view that differs from
- * what the page dropped is drawn as soon as it arrives.
+ * drop before it. A stream frame that arrives while requests are
+ * unanswered is not drawn; one that arrives when the queue is empty is, so a
+ * change another writer made is drawn as it arrives.
  */
 import { useAtomValue } from "@effect/atom-react";
 import { type Draggable, DraggableRenderer, translate } from "dragology";
@@ -46,13 +47,6 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
   const queued = useSyncExternalStore(queue.subscribe, queue.snapshot);
   /** The requests this editor queued, so it applies only their answers. */
   const mine = useRef(new Set<number>());
-  /**
-   * Every drawing already applied, by JSON, with the order it arrived. The
-   * Pipeline stream can deliver a frame it read before an edit after that
-   * edit's answer; such a frame must not redraw the drawing it displaced.
-   */
-  const seen = useRef(new Map<string, number>());
-  const newest = useRef(0);
   const readingRef = useRef<Option.Option<ShownPipeline>>(Option.none());
 
   const [reading, setReading] = useState<Option.Option<ShownPipeline>>(Option.none());
@@ -62,26 +56,24 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
   const [selected, setSelected] = useState<Option.Option<string>>(Option.none());
   const draggable = useMemo(() => editorSvgOf(selected, setSelected), [selected]);
 
-  /** Draws `next` and remembers its drawing as the newest applied. */
+  /** Draws `next`, and keeps it where an event handler can read it. */
   const apply = (next: Option.Option<ShownPipeline>) => {
-    Option.map(next, (shown) => {
-      newest.current += 1;
-      seen.current.set(JSON.stringify(viewOf(shown).pipeline), newest.current);
-    });
     readingRef.current = next;
     setReading(next);
   };
 
-  /** Whether `shown` is not older than any drawing already applied. */
-  const isFresh = (shown: ShownPipeline): boolean => {
-    const at = seen.current.get(JSON.stringify(viewOf(shown).pipeline));
-    return at === undefined || at === newest.current;
-  };
-
+  // A frame that arrives while requests are unanswered is not drawn: the
+  // server may have read it before an edit and delivered it after that edit's
+  // answer, and drawing it would undo the edit. The answers carry the view the
+  // page draws then, and the next frame after the queue empties is drawn.
   useEffect(() => {
-    if (!AsyncResult.isSuccess(streamed)) return;
-    if (isFresh(streamed.value)) apply(Option.some(streamed.value));
-  }, [streamed]);
+    if (
+      AsyncResult.isSuccess(streamed) &&
+      (queue.snapshot().pending.length === 0 || Option.isNone(readingRef.current))
+    ) {
+      apply(Option.some(streamed.value));
+    }
+  }, [streamed, queue]);
 
   useEffect(
     () =>
@@ -165,11 +157,13 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
               mine.current.add(queue.enqueue({ _tag: "Discard" }, flow));
             }}
           />
-          <Palette
-            composites={view.choices.composites}
-            empty={base.pipeline.nodes.length === 0}
-            onEdit={queueEdit}
-          />
+          <fieldset className="editor-controls" disabled={discarding}>
+            <Palette
+              composites={view.choices.composites}
+              empty={base.pipeline.nodes.length === 0}
+              onEdit={queueEdit}
+            />
+          </fieldset>
           {Option.match(hint, {
             onNone: () => null,
             onSome: (shownHint) => (
@@ -203,16 +197,18 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
               ))}
             </ul>
           ) : null}
-          <Inspector
-            node={Option.getOrUndefined(
-              Option.flatMap(selected, (id) =>
-                Option.fromNullishOr(base.pipeline.nodes.find((node) => node.id === id)),
-              ),
-            )}
-            choices={view.choices}
-            offers={view.offers}
-            onEdit={queueEdit}
-          />
+          <fieldset className="editor-controls" disabled={discarding}>
+            <Inspector
+              node={Option.getOrUndefined(
+                Option.flatMap(selected, (id) =>
+                  Option.fromNullishOr(base.pipeline.nodes.find((node) => node.id === id)),
+                ),
+              )}
+              choices={view.choices}
+              offers={view.offers}
+              onEdit={queueEdit}
+            />
+          </fieldset>
         </div>
       );
     },

@@ -5,7 +5,10 @@
  * metrics of closed agent runs at `/metrics`, and the ladder and reviewers at
  * `/models`.
  */
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { Effect } from "effect";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
   createRootRoute,
   createRoute,
@@ -30,6 +33,8 @@ import { graphSearchOf, graphStateOf, searchOf, type SetGraphState } from "./gra
 import { PipelineEditor } from "./pipeline-editor.tsx";
 import { outcomeOf, setPipelineCalls } from "./pipeline-queue.ts";
 import { connectionAtom, readingsAtom, UiRpc } from "./rpc.ts";
+
+type UiClient = Parameters<Parameters<typeof UiRpc.use>[0]>[0];
 import { TaskGraph } from "./task-graph.tsx";
 
 /**
@@ -38,16 +43,27 @@ import { TaskGraph } from "./task-graph.tsx";
  * the server after its editor leaves the page.
  */
 const usePipelineCalls = () => {
-  const edit = useAtomSet(UiRpc.mutation("PipelineEdit"), { mode: "promiseExit" });
-  const save = useAtomSet(UiRpc.mutation("PipelineSave"), { mode: "promiseExit" });
-  const discard = useAtomSet(UiRpc.mutation("PipelineDiscard"), { mode: "promiseExit" });
+  const registry = use(RegistryContext);
   useEffect(() => {
+    // Each call runs the client on its own. A mutation atom would hand one
+    // settled result to every caller waiting on it, so one project's answer
+    // could release another project's queue.
+    const run = <A, E extends { readonly message: string }>(
+      call: (client: UiClient) => Effect.Effect<A, E>,
+    ) =>
+      Effect.runPromiseExit(
+        Atom.getResult(UiRpc.runtime).pipe(
+          Effect.flatMap((context) => UiRpc.use(call).pipe(Effect.provideContext(context))),
+          Effect.provideService(AtomRegistry.AtomRegistry, registry),
+        ),
+      ).then(outcomeOf);
     setPipelineCalls({
-      edit: (project, change, flow) => edit({ payload: { project, change, flow } }).then(outcomeOf),
-      save: (project) => save({ payload: { project } }).then(outcomeOf),
-      discard: (project) => discard({ payload: { project } }).then(outcomeOf),
+      edit: (project, change, flow) =>
+        run((client) => client("PipelineEdit", { project, change, flow })),
+      save: (project) => run((client) => client("PipelineSave", { project })),
+      discard: (project) => run((client) => client("PipelineDiscard", { project })),
     });
-  }, [edit, save, discard]);
+  }, [registry]);
 };
 
 /** The page. Each mount makes its own router over the browser's history. */
