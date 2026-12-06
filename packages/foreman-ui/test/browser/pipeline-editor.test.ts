@@ -21,10 +21,8 @@ import { portKey } from "../../src/pipeline-preview.ts";
 import { pageInputsAtom } from "../../src/rpc.ts";
 import "../../src/styles.css";
 
-const RequestId = Schema.Union([Schema.String, Schema.Number]);
-const Answer = Schema.fromJsonString(
-  Schema.Struct({ _tag: Schema.Literal("Exit"), requestId: RequestId }),
-);
+const RequestId = Schema.Union([Schema.String, Schema.Finite]);
+const Answer = Schema.fromJsonString(Schema.TaggedStruct("Exit", { requestId: RequestId }));
 const answerOf = Schema.decodeUnknownOption(Answer);
 
 /**
