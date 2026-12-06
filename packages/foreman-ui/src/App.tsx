@@ -34,8 +34,9 @@ import { PipelineEditor } from "./pipeline-editor.tsx";
 import { outcomeOf, setPipelineCalls } from "./pipeline-queue.ts";
 import { connectionAtom, readingsAtom, UiRpc } from "./rpc.ts";
 
-type UiClient = Parameters<Parameters<typeof UiRpc.use>[0]>[0];
 import { TaskGraph } from "./task-graph.tsx";
+
+type UiClient = Parameters<Parameters<typeof UiRpc.use>[0]>[0];
 
 /**
  * Installs the pipeline queue's RPC calls above the routes. Unlike an editor,

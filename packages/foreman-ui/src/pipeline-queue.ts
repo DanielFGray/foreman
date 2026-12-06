@@ -53,6 +53,8 @@ export type PipelineCalls = {
 export type QueueState = {
   readonly pending: ReadonlyArray<QueuedRequest>;
   readonly message: string | null;
+  /** Identifies a fresh stream subscription after the queue drains. */
+  readonly revision: number;
 };
 
 /**
@@ -75,7 +77,12 @@ class ProjectQueue {
   private nextId = 0;
   private draining = false;
   private message: string | null = null;
-  private state: QueueState = { pending: this.queue, message: this.message };
+  private revision = 0;
+  private state: QueueState = {
+    pending: this.queue,
+    message: this.message,
+    revision: this.revision,
+  };
   private readonly listeners = new Set<Listener>();
   private readonly eventListeners = new Set<EventListener>();
 
@@ -110,7 +117,7 @@ class ProjectQueue {
   }
 
   private emit(): void {
-    this.state = { pending: this.queue, message: this.message };
+    this.state = { pending: this.queue, message: this.message, revision: this.revision };
     for (const listener of Array.from(this.listeners)) listener();
   }
 
@@ -166,6 +173,10 @@ class ProjectQueue {
       }
     } finally {
       this.draining = false;
+      if (this.queue.length === 0) {
+        this.revision += 1;
+        this.emit();
+      }
     }
   }
 }

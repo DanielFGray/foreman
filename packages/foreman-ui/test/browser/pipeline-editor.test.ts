@@ -21,6 +21,12 @@ import { portKey } from "../../src/pipeline-preview.ts";
 import { pageInputsAtom } from "../../src/rpc.ts";
 import "../../src/styles.css";
 
+const RequestId = Schema.Union([Schema.String, Schema.Number]);
+const Answer = Schema.fromJsonString(
+  Schema.Struct({ _tag: Schema.Literal("Exit"), requestId: RequestId }),
+);
+const answerOf = Schema.decodeUnknownOption(Answer);
+
 /**
  * A PipelineEdit request, decoded with the JSON codec the RPC protocol encodes
  * it with (an absent optional field is sent as null). Every other frame the
@@ -28,6 +34,7 @@ import "../../src/styles.css";
  */
 const EditRequest = Schema.fromJsonString(
   Schema.TaggedStruct("Request", {
+    id: RequestId,
     tag: Schema.Literal("PipelineEdit"),
     payload: Schema.toCodecJson(PipelineEdit.payloadSchema),
   }),
@@ -38,7 +45,7 @@ const editRequestOf = Schema.decodeUnknownOption(EditRequest);
 const editRequestIds = (project: string) =>
   sent.flatMap((frame) =>
     Option.toArray(editRequestOf(frame)).flatMap((request) =>
-      request.payload.project === project ? [String(JSON.parse(frame).id)] : [],
+      request.payload.project === project ? [String(request.id)] : [],
     ),
   );
 
@@ -598,6 +605,9 @@ describe("pipeline editor queue", () => {
       .toEqual(Option.some("climb"));
     expect(nextOf(await commands.savedPipeline(PROJECT), "branch")).toEqual(Option.some("start"));
     await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
   });
 
   it("still discards when an earlier edit is refused", async () => {
@@ -662,9 +672,16 @@ describe("pipeline editor queue", () => {
     await userEvent.click(page.getByTestId("graph-link"));
     await expect.element(page.getByTestId("graph-page-amux")).toBeInTheDocument();
 
+    // Remount before the held answer arrives; the durable queue still owns it.
+    await userEvent.click(page.getByRole("link", { name: "← amux", exact: true }));
+    await expect.element(page.getByTestId("project-page-amux")).toBeInTheDocument();
+
     release();
 
     await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
   });
 
   it("accepts no drop while a discard waits in the queue", async () => {
@@ -714,6 +731,37 @@ describe("pipeline editor queue", () => {
       .toBeInTheDocument();
   });
 
+  it("reads an external discard made before the last edit answer arrives", async () => {
+    mountProject();
+    await dragNextExitOver("start", "climb");
+    hold();
+    releaseOver("climb");
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+
+    await commands.resetPipelines();
+    // Deliver the edit answer, but leave all earlier stream frames held. The
+    // fresh subscription must read the external discard without seeing a frame
+    // that matches the edit answer first.
+    const [id] = editRequestIds(PROJECT);
+    holding = false;
+    sockets.forEach((socket) =>
+      socket.deliverMatching((data) =>
+        Option.exists(answerOf(data), (answer) => String(answer.requestId) === id),
+      ),
+    );
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+
+    // Late frames from the previous subscription cannot reopen the draft.
+    release();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+  });
+
   it("disables the palette while a discard waits, so a placed block is not lost", async () => {
     mountProject();
     await userEvent.selectOptions(page.getByTestId("palette-kind"), "gate");
@@ -758,7 +806,9 @@ describe("pipeline editor queue", () => {
     // so its Save must wait.
     const [other] = editRequestIds(UNDRAWN);
     sockets.forEach((socket) =>
-      socket.deliverMatching((data) => data.includes(`"requestId":"${other}"`)),
+      socket.deliverMatching((data) =>
+        Option.exists(answerOf(data), (answer) => String(answer.requestId) === other),
+      ),
     );
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(requestTags()).not.toContain("PipelineSave");

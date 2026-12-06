@@ -11,9 +11,8 @@
  * replayed over the view (`frameAfter`). Edits, Save and Discard go to the
  * server one at a time, in the order the operator asked for them, so the
  * replay matches what the server applies and Save or Discard takes in every
- * drop before it. The stream is drawn when the queue is empty, once it
- * shows the last answer, so a change another writer made is drawn as it
- * arrives.
+ * drop before it. When the queue drains, a fresh stream subscription reads
+ * the current state and follows changes made by other writers.
  */
 import { useAtomValue } from "@effect/atom-react";
 import { type Draggable, DraggableRenderer, translate } from "dragology";
@@ -31,7 +30,6 @@ import {
   movesWire,
   portKey,
   rejoinFrames,
-  viewOf,
   type EditorFrame,
 } from "./pipeline-preview.ts";
 import { pipelineQueue } from "./pipeline-queue.ts";
@@ -42,9 +40,9 @@ import { useFlow, useWidth } from "./screen.ts";
 export const PipelineEditor = ({ project }: { readonly project: string }) => {
   const flow = useFlow();
   const [canvasWidth, canvasRef] = useWidth();
-  const streamed = useAtomValue(pipelineAtom(project)(flow));
   const queue = useMemo(() => pipelineQueue(project), [project]);
   const queued = useSyncExternalStore(queue.subscribe, queue.snapshot);
+  const streamed = useAtomValue(pipelineAtom(project)(flow)(queued.revision));
   /** The requests this editor queued, so it applies only their answers. */
   const mine = useRef(new Set<number>());
   const readingRef = useRef<Option.Option<ShownPipeline>>(Option.none());
@@ -56,41 +54,18 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
   const [selected, setSelected] = useState<Option.Option<string>>(Option.none());
   const draggable = useMemo(() => editorSvgOf(selected, setSelected), [selected]);
 
-  /**
-   * The state the server must reach in the stream before the page draws the
-   * stream again, or null. A frame the server read before an answered edit can
-   * arrive after that edit's answer, and the stream delivers frames in the
-   * order of the writes behind them, so every frame before the first one that
-   * shows the answered state is stale. The page skips them.
-   */
-  const awaiting = useRef<string | null>(null);
-  /** The newest frame's state, whether or not the page drew it. */
-  const newestFrame = useRef<string | null>(null);
-
   /** Draws `next`, and keeps it where an event handler can read it. */
   const apply = (next: Option.Option<ShownPipeline>) => {
     readingRef.current = next;
     setReading(next);
   };
 
-  /** Draws `view` as the server's answer, and waits for the stream to show it. */
-  const applyAnswer = (view: ShownPipeline) => {
-    const state = stateOf(view);
-    awaiting.current = state === newestFrame.current ? null : state;
-    apply(Option.some(view));
-  };
-
-  // Frames that arrive while requests are unanswered are not drawn: the answers
-  // carry the view the page draws then.
+  // While requests wait, their answers own the drawing. Once the queue drains,
+  // its revision starts a fresh subscription with an initial read after those
+  // answers. No frame from the old subscription can then replace the drawing.
   useEffect(() => {
     if (!AsyncResult.isSuccess(streamed)) return;
-    const state = stateOf(streamed.value);
-    newestFrame.current = state;
     if (queue.snapshot().pending.length > 0 && Option.isSome(readingRef.current)) return;
-    if (awaiting.current !== null) {
-      if (state !== awaiting.current) return;
-      awaiting.current = null;
-    }
     apply(Option.some(streamed.value));
   }, [streamed, queue]);
 
@@ -101,11 +76,11 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
         // earlier mount; the stream already carries the server's view.
         if (!mine.current.delete(event.id)) return;
         if (event._tag === "Edit answered") {
-          applyAnswer(event.answer);
+          apply(Option.some(event.answer));
         } else {
           // A discard leaves the drawn pipeline as it was, so the page can drop
           // its draft now; an edit queued after it replays over that pipeline.
-          Option.map(readingRef.current, (view) => applyAnswer({ ...view, draft: null }));
+          Option.map(readingRef.current, (view) => apply(Option.some({ ...view, draft: null })));
         }
       }),
     [queue],
@@ -243,10 +218,6 @@ const hintOf = (count: number) => ({
       ? "Drop here: the result passes the drawing check."
       : `Drop here: the result has ${count} problem${count === 1 ? "" : "s"}.`,
 });
-
-/** What a view shows: its drawn pipeline, and whether a draft is open. */
-const stateOf = (shown: ShownPipeline): string =>
-  JSON.stringify([viewOf(shown).pipeline, shown.draft !== null]);
 
 const sameDrawing = (a: Drawing, b: Drawing): boolean => JSON.stringify(a) === JSON.stringify(b);
 

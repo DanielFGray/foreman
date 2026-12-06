@@ -178,10 +178,12 @@ the page's files. `foreman serve` provides it beside `supervise`.
   answered replayed over it. It sends those requests one at a time, in the order
   the operator asked for them, so the replay matches what the server applies,
   and a refused edit drops the edits after it. The page does not draw a
-  stream frame while requests wait, nor one that comes before the first frame
-  showing the last answer: the server can send a frame it read before an edit
-  after that edit's answer, and frames arrive in the order of the writes behind
-  them. Later frames are drawn, so a change another writer made shows.
+  stream frame while requests wait. When the queue drains, the page starts a
+  fresh `Pipeline` subscription. Its initial read happens after all the queued
+  answers, so delayed frames from the earlier subscription cannot replace it.
+  The subscription follows subsequent changes made by other writers. File-watch
+  events can combine several writes; the page does not wait for a frame whose
+  contents match an earlier answer.
   The toolbar's Save and Discard join that same queue: each waits for every edit
   already dropped, so Save writes a pipeline that holds all of them and a
   queued edit cannot recreate a discarded draft. The queue lives outside the
@@ -492,10 +494,14 @@ Each rule below is changed by this record. The record wins in each case.
 - With the server's answers held, two drops then Discard send both edits before
   the discard, and the drafts file stays empty; two drops then Save write a
   pipelines file that holds both edits. The toolbar action is still not sent
-  while the second edit's answer is held.
+  while the second edit's answer is held. Both actions close the draft on the page.
 - A Discard queued behind an edit the server refuses still runs, and a pending
   Discard refuses a new drop. A Save or Discard queued behind an in-flight edit
-  still reaches the server after the editor unmounts.
+  still reaches the server after the editor unmounts. A remounted editor shows
+  no draft after the queued Discard completes.
+- An external discard made before the last edit answer arrives shows on the
+  page even when all earlier stream frames stay held. Releasing those old
+  frames cannot reopen the draft.
 - On a project with no drawing, the palette, drags and the inspector send the
   changes of `CHECKOUT_BUILD` in order, and Save writes the standard checkout
   pipeline, all but its exit ids.
