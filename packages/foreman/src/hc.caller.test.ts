@@ -21,16 +21,14 @@ const terminal = (labels: Record<string, string>) => ({
 const ask = (env: Record<string, string>, reply: string) => {
   const ran: Array<ReadonlyArray<CommandLine.Word>> = [];
   const encode = (text: string) => Stream.make(new TextEncoder().encode(text));
+  const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(0));
   const spawner = ChildProcessSpawner.make((command) => {
     ran.push(ChildProcess.isStandardCommand(command) ? command.args : []);
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({
-          _tag: "Exited" as const,
-          code: ChildProcessSpawner.ExitCode(0),
-        }),
+        exitCode,
+        exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited" as const, code })),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
