@@ -181,7 +181,9 @@ the page's files. `foreman serve` provides it beside `supervise`.
   drops the edits after it. While requests wait, only their answers change the
   kept view: a stream frame may already hold an edit still in flight, and
   replaying that edit over it would apply it twice. An editor that mounts while
-  requests wait draws the same kept view. When the queue drains, the page starts a
+  requests wait draws the same kept view. With no request waiting and no
+  editor open, the queue keeps no view, so a later visit waits for a fresh
+  stream frame instead of drawing a stale one. When the queue drains, the page starts a
   fresh `Pipeline` subscription. Its initial read happens after all the queued
   answers, so delayed frames from the earlier subscription cannot replace it.
   The subscription follows subsequent changes made by other writers. File-watch

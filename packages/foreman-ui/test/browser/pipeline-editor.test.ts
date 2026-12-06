@@ -723,6 +723,34 @@ describe("pipeline editor queue", () => {
       .toEqual(["attempts>=1"]);
   });
 
+  it("draws nothing from an earlier visit when it mounts on an idle queue", async () => {
+    mountProject();
+    await selectBlock("retry");
+    await userEvent.fill(page.getByTestId("inspector-route-when"), "size>=3");
+    await userEvent.click(page.getByTestId("inspector-route-add"));
+    await expect
+      .poll(async () => routeWhens(await commands.draftPipeline(PROJECT)))
+      .toEqual(["failed", "attempts>=1", "size>=3"]);
+    await expect.element(page.getByTestId("pipeline-toolbar-message")).not.toBeInTheDocument();
+    await expect.element(page.getByTestId("pipeline-save")).toBeEnabled();
+
+    await userEvent.click(page.getByTestId("graph-link"));
+    await expect.element(page.getByTestId("graph-page-amux")).toBeInTheDocument();
+    hold();
+    await commands.resetPipelines();
+    await userEvent.click(page.getByRole("link", { name: "← amux", exact: true }));
+
+    // The draft this page drew last time is gone; until the server answers,
+    // the editor draws nothing an edit could act on.
+    await expect.element(page.getByTestId("pipeline-loading")).toBeInTheDocument();
+    expect(document.querySelector('[data-testid="select-retry"]')).toBeNull();
+
+    release();
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+  });
+
   it("accepts no drop while a discard waits in the queue", async () => {
     mountProject();
     // A draft-only gate whose place the server has not answered yet.

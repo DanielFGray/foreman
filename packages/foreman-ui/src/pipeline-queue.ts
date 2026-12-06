@@ -55,7 +55,8 @@ export type QueueState = {
   /**
    * The newest server view the pending edits replay over: the last answer
    * while requests wait, else the last stream frame. It holds none of the
-   * pending edits, because only an answer moves it past one.
+   * pending edits, because only an answer moves it past one. An idle queue
+   * with no editor watching keeps none, since no stream frame keeps it current.
    */
   readonly base: ShownPipeline | null;
   readonly message: string | null;
@@ -87,7 +88,10 @@ class ProjectQueue {
 
   readonly subscribe = (listener: Listener): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return () => {
+      this.listeners.delete(listener);
+      this.forgetUnwatched();
+    };
   };
 
   /**
@@ -174,9 +178,22 @@ class ProjectQueue {
       this.draining = false;
       if (this.queue.length === 0) {
         this.revision += 1;
+        this.forgetUnwatched();
         this.emit();
       }
     }
+  }
+
+  /**
+   * Drops the view when no request waits and no editor watches. The revision
+   * moves too, since the stream atom of the old one may still hold its last
+   * frame when the next editor mounts.
+   */
+  private forgetUnwatched(): void {
+    if (this.queue.length > 0 || this.listeners.size > 0 || this.base === null) return;
+    this.base = null;
+    this.revision += 1;
+    this.emit();
   }
 }
 
