@@ -11,9 +11,9 @@
  * replayed over the view (`frameAfter`). Edits, Save and Discard go to the
  * server one at a time, in the order the operator asked for them, so the
  * replay matches what the server applies and Save or Discard takes in every
- * drop before it. A stream frame that arrives while requests are
- * unanswered is not drawn; one that arrives when the queue is empty is, so a
- * change another writer made is drawn as it arrives.
+ * drop before it. The stream is drawn when the queue is empty, once it
+ * shows the last answer, so a change another writer made is drawn as it
+ * arrives.
  */
 import { useAtomValue } from "@effect/atom-react";
 import { type Draggable, DraggableRenderer, translate } from "dragology";
@@ -56,23 +56,42 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
   const [selected, setSelected] = useState<Option.Option<string>>(Option.none());
   const draggable = useMemo(() => editorSvgOf(selected, setSelected), [selected]);
 
+  /**
+   * The state the server must reach in the stream before the page draws the
+   * stream again, or null. A frame the server read before an answered edit can
+   * arrive after that edit's answer, and the stream delivers frames in the
+   * order of the writes behind them, so every frame before the first one that
+   * shows the answered state is stale. The page skips them.
+   */
+  const awaiting = useRef<string | null>(null);
+  /** The newest frame's state, whether or not the page drew it. */
+  const newestFrame = useRef<string | null>(null);
+
   /** Draws `next`, and keeps it where an event handler can read it. */
   const apply = (next: Option.Option<ShownPipeline>) => {
     readingRef.current = next;
     setReading(next);
   };
 
-  // A frame that arrives while requests are unanswered is not drawn: the
-  // server may have read it before an edit and delivered it after that edit's
-  // answer, and drawing it would undo the edit. The answers carry the view the
-  // page draws then, and the next frame after the queue empties is drawn.
+  /** Draws `view` as the server's answer, and waits for the stream to show it. */
+  const applyAnswer = (view: ShownPipeline) => {
+    const state = stateOf(view);
+    awaiting.current = state === newestFrame.current ? null : state;
+    apply(Option.some(view));
+  };
+
+  // Frames that arrive while requests are unanswered are not drawn: the answers
+  // carry the view the page draws then.
   useEffect(() => {
-    if (
-      AsyncResult.isSuccess(streamed) &&
-      (queue.snapshot().pending.length === 0 || Option.isNone(readingRef.current))
-    ) {
-      apply(Option.some(streamed.value));
+    if (!AsyncResult.isSuccess(streamed)) return;
+    const state = stateOf(streamed.value);
+    newestFrame.current = state;
+    if (queue.snapshot().pending.length > 0 && Option.isSome(readingRef.current)) return;
+    if (awaiting.current !== null) {
+      if (state !== awaiting.current) return;
+      awaiting.current = null;
     }
+    apply(Option.some(streamed.value));
   }, [streamed, queue]);
 
   useEffect(
@@ -82,11 +101,11 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
         // earlier mount; the stream already carries the server's view.
         if (!mine.current.delete(event.id)) return;
         if (event._tag === "Edit answered") {
-          apply(Option.some(event.answer));
+          applyAnswer(event.answer);
         } else {
           // A discard leaves the drawn pipeline as it was, so the page can drop
           // its draft now; an edit queued after it replays over that pipeline.
-          apply(Option.map(readingRef.current, (view) => ({ ...view, draft: null })));
+          Option.map(readingRef.current, (view) => applyAnswer({ ...view, draft: null }));
         }
       }),
     [queue],
@@ -224,6 +243,10 @@ const hintOf = (count: number) => ({
       ? "Drop here: the result passes the drawing check."
       : `Drop here: the result has ${count} problem${count === 1 ? "" : "s"}.`,
 });
+
+/** What a view shows: its drawn pipeline, and whether a draft is open. */
+const stateOf = (shown: ShownPipeline): string =>
+  JSON.stringify([viewOf(shown).pipeline, shown.draft !== null]);
 
 const sameDrawing = (a: Drawing, b: Drawing): boolean => JSON.stringify(a) === JSON.stringify(b);
 
