@@ -177,9 +177,11 @@ the page's files. `foreman serve` provides it beside `supervise`.
   sent, a `Pipeline` stream frame or an edit's answer, with the edits it has not
   answered replayed over it. It sends those requests one at a time, in the order
   the operator asked for them, so the replay matches what the server applies,
-  and a refused edit drops the edits after it. A stream frame whose drawing is
-  older than one already drawn is ignored: with the queue answering quickly,
-  the server can send a frame it read before an edit after that edit's answer.
+  and a refused edit drops the edits after it. The page does not draw a
+  stream frame while requests wait, nor one that comes before the first frame
+  showing the last answer: the server can send a frame it read before an edit
+  after that edit's answer, and frames arrive in the order of the writes behind
+  them. Later frames are drawn, so a change another writer made shows.
   The toolbar's Save and Discard join that same queue: each waits for every edit
   already dropped, so Save writes a pipeline that holds all of them and a
   queued edit cannot recreate a discarded draft. The queue lives outside the
@@ -187,8 +189,8 @@ the page's files. `foreman serve` provides it beside `supervise`.
   navigates away from the page. A refused edit drops the edits drawn over it
   and any Save behind them, because that save would write an incomplete set,
   but a Discard does not depend on the drops and still runs. While a Discard
-  waits, the canvas offers no drop: the drawing a new edit would change is
-  about to go. The checks use the composites and offers the `Pipeline` stream
+  waits, the canvas offers no drop and the palette and inspector are disabled:
+  the drawing a new edit would change is about to go. The checks use the composites and offers the `Pipeline` stream
   carries, the ones the server checks with. Save is disabled while the drawing
   has problems. A loose end is no problem (`docs/pipeline-engine.md`, "Loose
   ends").
