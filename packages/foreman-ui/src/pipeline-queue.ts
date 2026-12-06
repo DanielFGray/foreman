@@ -1,8 +1,9 @@
 /**
- * The ordered queue of pipeline requests for one project. It lives outside the
- * editor's React tree, so a Save or Discard the operator pressed still reaches
- * the server after the project route unmounts. The editor only mirrors the
- * queue's state and hears about the answers while it is mounted.
+ * The ordered queue of pipeline requests for one project, and the server view
+ * its waiting edits replay over. It lives outside the editor's React tree, so a
+ * Save or Discard the operator pressed still reaches the server after the
+ * project route unmounts, and an editor that mounts while requests wait draws
+ * the same view the earlier mount drew. The editor only mirrors this state.
  */
 import { Exit } from "effect";
 import type { PipelineChange } from "foreman/pipeline-edit";
@@ -17,7 +18,6 @@ export type PipelineRequest =
 
 /** A queued request, with the flow the edit was dropped in. */
 export type QueuedRequest = {
-  readonly id: number;
   readonly request: PipelineRequest;
   readonly flow: Flow;
 };
@@ -52,39 +52,34 @@ export type PipelineCalls = {
 /** What the editor draws from the queue. */
 export type QueueState = {
   readonly pending: ReadonlyArray<QueuedRequest>;
+  /**
+   * The newest server view the pending edits replay over: the last answer
+   * while requests wait, else the last stream frame. It holds none of the
+   * pending edits, because only an answer moves it past one.
+   */
+  readonly base: ShownPipeline | null;
   readonly message: string | null;
   /** Identifies a fresh stream subscription after the queue drains. */
   readonly revision: number;
 };
 
-/**
- * What the queue tells a mounted editor after an answer. The id is the queued
- * request's, so an editor applies only the answers to requests it queued and a
- * later mount ignores an answer that was in flight when it mounted.
- */
-export type QueueEvent = { readonly id: number } & (
-  | { readonly _tag: "Edit answered"; readonly answer: ShownPipeline }
-  | { readonly _tag: "Discarded" }
-);
-
 type Listener = () => void;
-type EventListener = (event: QueueEvent) => void;
 
 const EMPTY: ReadonlyArray<QueuedRequest> = [];
 
 class ProjectQueue {
   private queue: ReadonlyArray<QueuedRequest> = EMPTY;
-  private nextId = 0;
   private draining = false;
   private message: string | null = null;
   private revision = 0;
+  private base: ShownPipeline | null = null;
   private state: QueueState = {
     pending: this.queue,
+    base: this.base,
     message: this.message,
     revision: this.revision,
   };
   private readonly listeners = new Set<Listener>();
-  private readonly eventListeners = new Set<EventListener>();
 
   constructor(private readonly project: string) {}
 
@@ -95,20 +90,24 @@ class ProjectQueue {
     return () => this.listeners.delete(listener);
   };
 
-  readonly onEvent = (listener: EventListener): (() => void) => {
-    this.eventListeners.add(listener);
-    return () => this.eventListeners.delete(listener);
-  };
+  /**
+   * Takes a Pipeline stream frame from the subscription `revision` names. A
+   * frame may be read before or after a pending edit was applied, so while
+   * requests wait only their answers move the base. A frame from an earlier
+   * subscription may predate the last answer, so it is ignored too.
+   */
+  observe(revision: number, view: ShownPipeline): void {
+    if (this.queue.length > 0 || revision !== this.revision) return;
+    this.base = view;
+    this.emit();
+  }
 
   /** Adds a request; the drain loop sends it after every request before it. */
-  enqueue(request: PipelineRequest, flow: Flow): number {
-    const id = this.nextId;
-    this.queue = [...this.queue, { id, request, flow }];
-    this.nextId += 1;
+  enqueue(request: PipelineRequest, flow: Flow): void {
+    this.queue = [...this.queue, { request, flow }];
     this.message = null;
     this.emit();
     void this.drain();
-    return id;
   }
 
   /** Starts the loop after the calls arrive, for requests queued before then. */
@@ -117,12 +116,13 @@ class ProjectQueue {
   }
 
   private emit(): void {
-    this.state = { pending: this.queue, message: this.message, revision: this.revision };
+    this.state = {
+      pending: this.queue,
+      base: this.base,
+      message: this.message,
+      revision: this.revision,
+    };
     for (const listener of Array.from(this.listeners)) listener();
-  }
-
-  private emitEvent(event: QueueEvent): void {
-    for (const listener of Array.from(this.eventListeners)) listener(event);
   }
 
   private async drain(): Promise<void> {
@@ -137,11 +137,7 @@ class ProjectQueue {
             const outcome = await calls.edit(this.project, head.request.change, head.flow);
             if (outcome._tag === "Ok") {
               this.queue = this.queue.slice(1);
-              this.emitEvent({
-                _tag: "Edit answered",
-                answer: outcome.value,
-                id: head.id,
-              });
+              this.base = outcome.value;
               this.emit();
             } else {
               // The edits after a refused one were drawn over it, so they go.
@@ -165,8 +161,11 @@ class ProjectQueue {
             this.queue = this.queue.slice(1);
             this.message =
               outcome._tag === "Ok" ? "Discarded." : `Discard not done: ${outcome.reason}`;
+            // Edits queued after the discard apply to the saved pipeline, so
+            // they replay over the base without its draft.
+            if (outcome._tag === "Ok" && this.base !== null)
+              this.base = { ...this.base, draft: null };
             this.emit();
-            if (outcome._tag === "Ok") this.emitEvent({ _tag: "Discarded", id: head.id });
             break;
           }
         }

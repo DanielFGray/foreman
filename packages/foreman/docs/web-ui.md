@@ -173,12 +173,15 @@ the page's files. `foreman serve` provides it beside `supervise`.
   give, as `PipelineChange` values. The page checks each one with `problemsOf`
   on the expansion, in the browser, and colours the preview green when it has no
   problem and amber with the count when it has some. On drop the page sends
-  that change through `PipelineEdit`. The page draws the newest view the server
-  sent, a `Pipeline` stream frame or an edit's answer, with the edits it has not
-  answered replayed over it. It sends those requests one at a time, in the order
-  the operator asked for them, so the replay matches what the server applies,
-  and a refused edit drops the edits after it. The page does not draw a
-  stream frame while requests wait. When the queue drains, the page starts a
+  that change through `PipelineEdit`. The project's request queue keeps the
+  newest view the server sent, a `Pipeline` stream frame or an edit's answer,
+  and the page draws the edits not yet answered replayed over it. The queue
+  sends those requests one at a time, in the order the operator asked for
+  them, so the replay matches what the server applies, and a refused edit
+  drops the edits after it. While requests wait, only their answers change the
+  kept view: a stream frame may already hold an edit still in flight, and
+  replaying that edit over it would apply it twice. An editor that mounts while
+  requests wait draws the same kept view. When the queue drains, the page starts a
   fresh `Pipeline` subscription. Its initial read happens after all the queued
   answers, so delayed frames from the earlier subscription cannot replace it.
   The subscription follows subsequent changes made by other writers. File-watch
@@ -498,7 +501,9 @@ Each rule below is changed by this record. The record wins in each case.
 - A Discard queued behind an edit the server refuses still runs, and a pending
   Discard refuses a new drop. A Save or Discard queued behind an in-flight edit
   still reaches the server after the editor unmounts. A remounted editor shows
-  no draft after the queued Discard completes.
+  no draft after the queued Discard completes. An editor remounted while an
+  edit's answer is held draws that edit once, so a later edit acts on the
+  route it shows. While a Discard waits, a drag draws no candidate wire.
 - An external discard made before the last edit answer arrives shows on the
   page even when all earlier stream frames stay held. Releasing those old
   frames cannot reopen the draft.

@@ -6,13 +6,13 @@
  * green with no problem and amber with the count from problemsOf on the
  * expansion.
  *
- * The page holds the newest view the server sent (a Pipeline stream frame or an
- * edit's answer) and the requests it has not answered, and draws the edits
- * replayed over the view (`frameAfter`). Edits, Save and Discard go to the
- * server one at a time, in the order the operator asked for them, so the
+ * The project's request queue (`pipeline-queue`) holds the newest view the
+ * server sent and the requests it has not answered; the page draws the waiting
+ * edits replayed over that view (`frameAfter`). Edits, Save and Discard go to
+ * the server one at a time, in the order the operator asked for them, so the
  * replay matches what the server applies and Save or Discard takes in every
- * drop before it. When the queue drains, a fresh stream subscription reads
- * the current state and follows changes made by other writers.
+ * drop before it. When the queue drains, a fresh stream subscription reads the
+ * current state and follows changes made by other writers.
  */
 import { useAtomValue } from "@effect/atom-react";
 import { type Draggable, DraggableRenderer, translate } from "dragology";
@@ -20,8 +20,7 @@ import { Option } from "effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { Drawing } from "foreman/pipeline";
 import type { PipelineChange, WireRef } from "foreman/pipeline-edit";
-import type { ShownPipeline } from "foreman/pipeline-view";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Inspector, Palette } from "./pipeline-blocks.tsx";
 import {
   frameAfter,
@@ -42,50 +41,23 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
   const [canvasWidth, canvasRef] = useWidth();
   const queue = useMemo(() => pipelineQueue(project), [project]);
   const queued = useSyncExternalStore(queue.subscribe, queue.snapshot);
-  const streamed = useAtomValue(pipelineAtom(project)(flow)(queued.revision));
-  /** The requests this editor queued, so it applies only their answers. */
-  const mine = useRef(new Set<number>());
-  const readingRef = useRef<Option.Option<ShownPipeline>>(Option.none());
-
-  const [reading, setReading] = useState<Option.Option<ShownPipeline>>(Option.none());
+  const revision = queued.revision;
+  const streamed = useAtomValue(pipelineAtom(project)(flow)(revision));
   /** The frame dragology reports while a drag is under way. */
   const [dragFrame, setDragFrame] = useState<Option.Option<EditorFrame>>(Option.none());
   /** The block the inspector sets, by id. */
   const [selected, setSelected] = useState<Option.Option<string>>(Option.none());
-  const draggable = useMemo(() => editorSvgOf(selected, setSelected), [selected]);
-
-  /** Draws `next`, and keeps it where an event handler can read it. */
-  const apply = (next: Option.Option<ShownPipeline>) => {
-    readingRef.current = next;
-    setReading(next);
-  };
-
-  // While requests wait, their answers own the drawing. Once the queue drains,
-  // its revision starts a fresh subscription with an initial read after those
-  // answers. No frame from the old subscription can then replace the drawing.
-  useEffect(() => {
-    if (!AsyncResult.isSuccess(streamed)) return;
-    if (queue.snapshot().pending.length > 0 && Option.isSome(readingRef.current)) return;
-    apply(Option.some(streamed.value));
-  }, [streamed, queue]);
-
-  useEffect(
-    () =>
-      queue.onEvent((event) => {
-        // An answer to a request this editor did not queue belongs to an
-        // earlier mount; the stream already carries the server's view.
-        if (!mine.current.delete(event.id)) return;
-        if (event._tag === "Edit answered") {
-          apply(Option.some(event.answer));
-        } else {
-          // Clear the draft while the next stream subscription reads the server state.
-          Option.map(readingRef.current, (view) => apply(Option.some({ ...view, draft: null })));
-        }
-      }),
-    [queue],
+  const discarding = queued.pending.some(({ request }) => request._tag === "Discard");
+  const draggable = useMemo(
+    () => editorSvgOf(selected, setSelected, !discarding),
+    [selected, discarding],
   );
 
-  const discarding = queued.pending.some(({ request }) => request._tag === "Discard");
+  useEffect(() => {
+    if (AsyncResult.isSuccess(streamed)) queue.observe(revision, streamed.value);
+  }, [streamed, queue, revision]);
+
+  const reading = Option.fromNullishOr(queued.base);
   const message = Option.fromNullishOr(queued.message);
 
   /** The edits waiting or in flight, which the page replays over the server's view. */
@@ -95,10 +67,7 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
   const shown = Option.map(reading, (view) => frameAfter(view, unanswered, flow));
 
   const queueEdit = (change: PipelineChange) => {
-    // A pending discard will remove the drawing an edit would change, so the
-    // drop is refused here rather than sent to a drawing that no longer exists.
-    if (discarding) return;
-    mine.current.add(queue.enqueue({ _tag: "Edit", change }, flow));
+    queue.enqueue({ _tag: "Edit", change }, flow);
     if (change._tag === "Place") setSelected(Option.some(change.id));
   };
 
@@ -130,13 +99,9 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
     ),
     onSome: ({ base, view }) => {
       const display = Option.getOrElse(dragFrame, () => base);
-      // A pending discard closes the drawing to new drops, so the preview must
-      // not offer one.
-      const hint = discarding
-        ? Option.none()
-        : Option.flatMap(dragFrame, (frame) =>
-            Option.map(frame.pending, () => hintOf(frame.problems.length)),
-          );
+      const hint = Option.flatMap(dragFrame, (frame) =>
+        Option.map(frame.pending, () => hintOf(frame.problems.length)),
+      );
       return (
         <div className="pipeline-editor" data-testid="pipeline-editor">
           <Toolbar
@@ -146,9 +111,7 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
             saving={queued.pending.some(({ request }) => request._tag === "Save")}
             discarding={discarding}
             onSave={() => queue.enqueue({ _tag: "Save" }, flow)}
-            onDiscard={() => {
-              mine.current.add(queue.enqueue({ _tag: "Discard" }, flow));
-            }}
+            onDiscard={() => queue.enqueue({ _tag: "Discard" }, flow)}
           />
           <fieldset className="editor-controls" disabled={discarding}>
             <Palette
@@ -231,11 +194,14 @@ const WIRE_WARN = "#9a6700";
 /**
  * The drawing, with `selected` outlined. A click on a block selects it for the
  * inspector; a click is below dragology's drag threshold, so it reaches the block.
+ * Without `droppable` (a discard waits, and will remove the drawing an edit
+ * would change) a drag offers no rejoin, so it previews and drops nothing.
  */
 const editorSvgOf =
   (
     selected: Option.Option<string>,
     onSelect: (id: Option.Option<string>) => void,
+    droppable: boolean,
   ): Draggable<EditorFrame> =>
   ({ state, d, draggedId }) => {
     const { drawing, problems, pending } = state;
@@ -322,7 +288,9 @@ const editorSvgOf =
                 dragologyZIndex={draggedId === id ? "/1" : false}
                 dragologyOnDrag={() => {
                   const committed: EditorFrame = { ...state, pending: Option.none() };
-                  const frames = rejoinFrames(committed.pipeline, ref, state.checks, state.flow);
+                  const frames = droppable
+                    ? rejoinFrames(committed.pipeline, ref, state.checks, state.flow)
+                    : [];
                   const options = frames.length === 0 ? [committed] : frames;
                   return d.closest(options).whenFar(committed, { gap: 160 }).withFloating();
                 }}

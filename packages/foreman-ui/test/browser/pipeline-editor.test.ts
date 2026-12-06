@@ -682,6 +682,47 @@ describe("pipeline editor queue", () => {
       .toBeInTheDocument();
   });
 
+  it("draws a remounted editor from the queue's last answer, so a later edit hits the route it shows", async () => {
+    mountProject();
+    await selectBlock("retry");
+    await userEvent.fill(page.getByTestId("inspector-route-when"), "size>=3");
+    await userEvent.click(page.getByTestId("inspector-route-add"));
+    await expect
+      .poll(async () => routeWhens(await commands.draftPipeline(PROJECT)))
+      .toEqual(["failed", "attempts>=1", "size>=3"]);
+
+    hold();
+    await userEvent.click(page.getByTestId("inspector-route-remove-0"));
+    await expect
+      .poll(async () => routeWhens(await commands.draftPipeline(PROJECT)))
+      .toEqual(["attempts>=1", "size>=3"]);
+
+    await userEvent.click(page.getByTestId("graph-link"));
+    await expect.element(page.getByTestId("graph-page-amux")).toBeInTheDocument();
+    await userEvent.click(page.getByRole("link", { name: "← amux", exact: true }));
+    // Stream frames reach the new editor, which already show the removal; the
+    // edit's own answer stays held.
+    await expect
+      .poll(() => {
+        sockets.forEach((socket) =>
+          socket.deliverMatching((data) => !data.includes('"_tag":"Exit"')),
+        );
+        return document.querySelector('[data-testid="select-retry"]') !== null;
+      })
+      .toBe(true);
+    await selectBlock("retry");
+    await expect.element(page.getByTestId("inspector-route-remove-1")).toBeInTheDocument();
+    await expect.element(page.getByTestId("inspector-route-remove-2")).not.toBeInTheDocument();
+
+    // Index 1 is size>=3 in the drawing the server holds.
+    await userEvent.click(page.getByTestId("inspector-route-remove-1"));
+    release();
+
+    await expect
+      .poll(async () => routeWhens(await commands.draftPipeline(PROJECT)))
+      .toEqual(["attempts>=1"]);
+  });
+
   it("accepts no drop while a discard waits in the queue", async () => {
     mountProject();
     // A draft-only gate whose place the server has not answered yet.
@@ -701,6 +742,8 @@ describe("pipeline editor queue", () => {
       { keys: "[MouseLeft>]", target: page.getByTestId("exit-start-next") },
       { target: page.getByTestId("block-extra-gate") },
     ]);
+    await expect.element(page.getByTestId("drag-preview")).not.toBeInTheDocument();
+    expect(wireOf("start").getAttribute("stroke")).toBe(WIRE_DEFAULT);
     releaseOver("extra-gate");
     await expect.element(page.getByTestId("drag-preview")).not.toBeInTheDocument();
 
@@ -799,16 +842,26 @@ describe("pipeline editor queue", () => {
     await userEvent.selectOptions(page.getByTestId("palette-standard"), "worktree");
     await userEvent.click(page.getByTestId("palette-start"));
     await expect.poll(() => editRequestIds(UNDRAWN).length).toBe(1);
+    // A second edit waits behind the first, so its send shows the page took
+    // the first edit's answer.
+    await userEvent.selectOptions(page.getByTestId("palette-kind"), "gate");
+    await userEvent.fill(page.getByTestId("palette-id"), "extra-gate");
+    await userEvent.click(page.getByTestId("palette-place"));
+    expect(editRequestIds(UNDRAWN)).toHaveLength(1);
 
     // Only the other project's answer arrives. amux's edit is still unanswered,
     // so its Save must wait.
     const [other] = editRequestIds(UNDRAWN);
-    sockets.forEach((socket) =>
-      socket.deliverMatching((data) =>
-        Option.exists(answerOf(data), (answer) => String(answer.requestId) === other),
-      ),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await expect
+      .poll(() => {
+        sockets.forEach((socket) =>
+          socket.deliverMatching((data) =>
+            Option.exists(answerOf(data), (answer) => String(answer.requestId) === other),
+          ),
+        );
+        return editRequestIds(UNDRAWN).length;
+      })
+      .toBe(2);
     expect(requestTags()).not.toContain("PipelineSave");
 
     release();
@@ -817,6 +870,15 @@ describe("pipeline editor queue", () => {
       .toEqual(Option.some("climb"));
   });
 });
+
+/** The `when` of each route on the checkout pipeline's retry router. */
+const routeWhens = (drawing: Drawing | null): ReadonlyArray<string> =>
+  drawing?.nodes.flatMap((node) =>
+    node.kind === "router" && node.id === "retry" ? node.routes.map((route) => route.when) : [],
+  ) ?? [];
+
+/** The stroke of a wire no drag is moving. */
+const WIRE_DEFAULT = "#656d76";
 
 /** A drawing with each exit's id left out: the page's edits give a new exit a random one. */
 const withoutExitIds = (drawing: Drawing | null) =>
