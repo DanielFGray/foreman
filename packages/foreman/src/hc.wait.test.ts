@@ -53,6 +53,12 @@ const runWith = <A>(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: answer ? Effect.succeed(ChildProcessSpawner.ExitCode(answer.code)) : Effect.never,
+        exitStatus: answer
+          ? Effect.succeed({
+              _tag: "Exited" as const,
+              code: ChildProcessSpawner.ExitCode(answer.code),
+            })
+          : Effect.never,
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: undefined as never,
