@@ -1,4 +1,4 @@
-// The exits of an agent or a check as the inspector lists them, and what each
+// The exits of an agent or a command as the inspector lists them, and what each
 // may be changed to. This module uses no herdr-app globals, so `bun test` runs it.
 
 // The `to` of an exit that returns the task to the queue, as foreman's
@@ -8,10 +8,10 @@ export const QUEUE = "queue";
 // Each exit of `node`: its name, where it leads (or that it returns the task to
 // the queue), the rung it charges and the charges it may take, what an empty
 // branch on it means and the meanings it may take, and whether its name is
-// fixed. Only an author's exit may charge `self`: a reviewer and a check have
+// fixed. Only an author's exit may charge `self`: a reviewer and a command have
 // no rung. Only an author's branch can be empty of its own
 // work, so only an author's exit may be the claim that trunk already does the
-// task. A check's exits are always passed and failed.
+// task. A command's exits are its plugin's.
 export const exitRows = (node) => {
   const author = node.kind === "agent" && node.role === "author";
   const charges = author ? ["none", "author", "self"] : ["none", "author"];
@@ -23,7 +23,7 @@ export const exitRows = (node) => {
     charges,
     empty: exit.empty ?? "unfinished",
     empties: author ? ["unfinished", "claim"] : [],
-    fixed: node.kind === "check",
+    fixed: node.kind === "command" || node.kind === "check",
   }));
 };
 

@@ -11,7 +11,7 @@ import { wallAccountOf } from "./harness.ts";
 import { providerOf, type Seat } from "./ladder.ts";
 import {
   type AgentNode,
-  type CheckNode,
+  type CommandNode,
   type Exit,
   type Pipeline,
   type Placement,
@@ -32,7 +32,7 @@ export type PretendTask = TraceRequest["task"];
 /**
  * What the operator pretends happened at the block the task stands at, in the
  * words `offers` lists: `exit:<name>`, `stop`, and `wall` where one shows, at
- * an agent; `passed` or `failed` at a check; `landed`, `conflicted` or
+ * an agent; `passed` or `failed` at a command; `landed`, `conflicted` or
  * `broke` at a land; and `landed` at a done.
  */
 export type TraceEvent = string;
@@ -275,9 +275,17 @@ export const afterEvent = <T extends Pretend>(
   if (placement._tag !== "At") return task;
   const { node } = placement;
   if (node.kind === "agent") return atAgent(task, node, event, rules);
-  if (node.kind === "check") {
-    const ending = event === "passed" ? "passed" : "failed";
-    return folded(task, [checkedAt(task, node, ending)], rules);
+  if (node.kind === "command") {
+    // A command names one of its block's exits; the dispatcher refuses an exit
+    // the block does not declare, and records nothing.
+    const exit = node.exits.find((candidate) => candidate.name === event);
+    if (exit === undefined) return task;
+    // Only the built-in check plugin runs in this build; a drawn command of any
+    // other plugin leaves the task at the block and records nothing, exactly as
+    // the dispatcher's runCheck does. Recording a check run here would give the
+    // block an ending it does not hold.
+    if (node.of !== "check") return task;
+    return folded(task, [checkedAt(task, node, exit)], rules);
   }
   return folded(task, [LANDINGS[event]!], rules);
 };
@@ -353,16 +361,18 @@ const folded = <T extends Pretend>(task: T, events: ReadonlyArray<RunEvent>, rul
 
 const EXIT = "exit:";
 
-const checkedAt = (task: Pretend, block: CheckNode, ending: "passed" | "failed"): RunEvent => ({
+const checkedAt = (task: Pretend, block: CommandNode, exit: Exit): RunEvent => ({
   _tag: "Checked",
   block,
   check: {
     project: task.project,
     task: task.id,
     node: block.id,
-    command: block.command,
+    command: typeof block.set["command"] === "string" ? block.set["command"] : "",
     commit: task.tip,
-    ending,
+    // Only the built-in check reaches here; its exits are `passed` and `failed`,
+    // the two endings a check run stores.
+    ending: exit.id === "failed" ? "failed" : "passed",
   },
 });
 
@@ -386,8 +396,8 @@ export const offersAt = (
         ...(named ? ["wall"] : []),
       ];
     }
-    case "check":
-      return ["passed", "failed"];
+    case "command":
+      return node.exits.map((exit) => exit.name);
     case "land":
       return ["landed", "conflicted", "broke"];
     case "done":

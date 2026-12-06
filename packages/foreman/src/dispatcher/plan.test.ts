@@ -155,7 +155,7 @@ describe("the policy gate on dispatch", () => {
     });
   });
 
-  test("a check takes no slot and runs once its gate permits it", () => {
+  test("a command takes no slot and runs once its gate permits it", () => {
     const checked = STANDARD_PIPELINES.worktree.nodes.flatMap(
       (node): ReadonlyArray<PipelineNode> =>
         node.kind === "agent" && node.id === "author"
@@ -163,9 +163,10 @@ describe("the policy gate on dispatch", () => {
               { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
               { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
               {
-                kind: "check",
+                kind: "command",
                 id: "lint",
-                command: "bun run lint",
+                of: "check",
+                set: { command: "bun run lint" },
                 exits: [
                   { id: "passed", name: "passed", to: "review-gate" },
                   { id: "failed", name: "failed", to: "queue", fails: "author" },

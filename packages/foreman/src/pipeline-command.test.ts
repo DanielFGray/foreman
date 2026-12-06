@@ -246,7 +246,12 @@ describe("drawing a draft", () => {
     await run(
       "edit",
       "amux",
-      change({ _tag: "InsertOn", wire: { from: "queue", port: "next" }, kind: "check" }),
+      change({
+        _tag: "InsertOn",
+        wire: { from: "queue", port: "next" },
+        kind: "command",
+        of: "check",
+      }),
     );
     expect(await refusal("save", "amux")).toMatch(/cannot run/);
     expect(JSON.parse(readFileSync(path, "utf8")).pipelines.amux).toEqual(
@@ -319,7 +324,7 @@ describe("drawing a draft", () => {
     ).toHaveLength(2);
   });
 
-  test("an exit name the block has, or an exit on a check, is refused", async () => {
+  test("an exit name the block has, or an exit on a command, is refused", async () => {
     expect(
       await refusal("edit", "amux", change({ _tag: "AddExit", id: "author", name: "done" })),
     ).toMatch(/author already has an exit named done/);
@@ -334,14 +339,19 @@ describe("drawing a draft", () => {
     await run(
       "edit",
       "amux",
-      change({ _tag: "InsertOn", wire: { from: "author", port: "exit:done" }, kind: "check" }),
+      change({
+        _tag: "InsertOn",
+        wire: { from: "author", port: "exit:done" },
+        kind: "command",
+        of: "check",
+      }),
     );
     const check = draftOf().pipeline.nodes.find(
-      (node: { kind: string }) => node.kind === "check",
+      (node: { kind: string }) => node.kind === "command",
     ).id;
     expect(
       await refusal("edit", "amux", change({ _tag: "RemoveExit", id: check, name: "failed" })),
-    ).toMatch(/a check's exits are passed and failed/);
+    ).toMatch(/a command, and its exits are the plugin's/);
     expect(
       await refusal(
         "edit",
@@ -400,9 +410,13 @@ describe("drawing a draft", () => {
     const refused = await refusal(
       "edit",
       "amux",
-      change({ _tag: "Configure", id: "queue", setting: { kind: "check", command: "bun test" } }),
+      change({
+        _tag: "Configure",
+        id: "queue",
+        setting: { kind: "command", set: { command: "bun test" } },
+      }),
     );
-    expect(refused).toMatch(/queue is a source, so it takes no check setting/);
+    expect(refused).toMatch(/queue is a source, so it takes no command setting/);
     expect(existsSync(drafts)).toBe(false);
   });
 

@@ -11,6 +11,7 @@ import {
   pipelineFor,
   projectPipeline,
 } from "../pipeline-file.ts";
+import { readPlugins } from "../plugins-file.ts";
 import { instructionNames, isUnderReview, offersOf } from "../pipeline.ts";
 import { type PullRequestReading, readingOf } from "../pull-request-landing.ts";
 import type { Seats } from "../reviewers.ts";
@@ -270,6 +271,8 @@ export const makeWorld = Effect.gen(function* () {
       // Each project's pipeline, read with the policy and checked against the
       // ladder on every pass: a ladder edit can make a drawing invalid.
       const drawings = yield* readPipelines(paths.pipelines).pipe(Effect.provideContext(platform));
+      const plugins = (yield* readPlugins(paths.plugins).pipe(Effect.provideContext(platform)))
+        .value.plugins;
       const offers = offersOf(seats);
       // One expansion per project: instruction names come from those readings.
       const projectReadings = projects.map(
@@ -286,7 +289,7 @@ export const makeWorld = Effect.gen(function* () {
       const pipelines: ReadonlyMap<string, ProjectPipeline> = new Map(
         projectReadings.map(([name, reading]) => [
           name,
-          projectPipeline(reading, drawings.error, offers, instructions),
+          projectPipeline(reading, drawings.error, offers, instructions, plugins),
         ]),
       );
       const targetHolds = yield* Effect.forEach(projects, (project) => {

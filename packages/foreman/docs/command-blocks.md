@@ -253,12 +253,13 @@ side it is on:
 
 ### Withholding
 
-`problemsOf` **warns** when an `outside` block stands on a route where a later
-block can still undo the state the outside report describes. The usual case is
-a message or issue posted before a land: the land can still fail, and the
-message already left. The warning names the outside block and the later undoing
-block. It does not refuse the drawing. Compensation covers abandon; withholding
-is the operator's choice at draw time, surfaced rather than silent.
+`warningsOf` (beside `problemsOf`, which returns only hard problems) warns
+when an `outside` block stands on a route where a later block can still undo
+the state the outside report describes. The usual case is a message or issue
+posted before a land: the land can still fail, and the message already left.
+The warning names the outside block and the later undoing block. It does not
+refuse the drawing. Compensation covers abandon; withholding is the operator's
+choice at draw time, surfaced rather than silent.
 
 ### Compensation
 
@@ -475,8 +476,8 @@ Filed later, from sections 9 and 10, also as drafts:
 
 - A drawing with `kind: "check"` loads with one problem row naming
   `command` with `of: "check"`, and runs nothing.
-- `problemsOf` on a pipeline that posts outside before a land returns one
-  withholding warning and no hard problem.
+- `problemsOf` on a pipeline that posts outside before a land returns no hard
+  problem, and `warningsOf` returns one withholding warning.
 - Killing the process of an `inside` command in a `worktree` between start and
   end leaves the branch at the tip recorded before the run, and the next tick
   runs it again.

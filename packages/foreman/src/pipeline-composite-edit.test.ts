@@ -10,6 +10,7 @@ import {
 } from "./pipeline.ts";
 import { makeComposite, setParam, unpack } from "./pipeline-belt.ts";
 import { writtenDrawingOf } from "./pipeline-layout.ts";
+import { PLUGINS } from "./pipeline-fixture.ts";
 
 const OFFERS: SeatOffers = {
   rungs: [
@@ -31,7 +32,7 @@ const sameExpansion = (before: Drawing, after: Drawing, composites: Composites) 
   const left = expansionOf(before, {});
   const right = expansionOf(after, composites);
   expect(idsOf(right)).toEqual(idsOf(left));
-  expect(problemsOf(right, OFFERS)).toEqual(problemsOf(left, OFFERS));
+  expect(problemsOf(right, OFFERS, PLUGINS)).toEqual(problemsOf(left, OFFERS, PLUGINS));
   expect(JSON.stringify(right.nodes.toSorted((a, b) => a.id.localeCompare(b.id)))).toEqual(
     JSON.stringify(left.nodes.toSorted((a, b) => a.id.localeCompare(b.id))),
   );
@@ -107,7 +108,7 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
     const drawing: Drawing = { nodes: [...nodes, second] };
     const expanded = expansionOf(drawing, { authors: made.definition });
     expect(expanded.nodes.map((node) => node.id)).toContain("again.author");
-    expect(problemsOf(expanded, OFFERS)).toEqual([]);
+    expect(problemsOf(expanded, OFFERS, PLUGINS)).toEqual([]);
   });
 
   test("a block id holding a slash is a validation problem", () => {
@@ -117,7 +118,7 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
         node.id === "review" ? { ...node, id: "re/view" } : node,
       ),
     };
-    expect(problemsOf(renamed, OFFERS).join("\n")).toContain('a block id holds no "/"');
+    expect(problemsOf(renamed, OFFERS, PLUGINS).join("\n")).toContain('a block id holds no "/"');
   });
 
   test("Rejoin to <instance>/<entry id> is allowed, and to an unknown entry is not", () => {
@@ -133,12 +134,16 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
       made.pipeline,
       { _tag: "Rejoin", wire, to: "authors/entry-start" },
       composites,
+      new Set(),
+      PLUGINS,
     );
     expect(ok._tag).toBe("Changed");
     const bad = applyChange(
       made.pipeline,
       { _tag: "Rejoin", wire, to: "authors/entry-nowhere" },
       composites,
+      new Set(),
+      PLUGINS,
     );
     expect(bad._tag).toBe("Refused");
   });
@@ -208,6 +213,8 @@ describe("SetParam and InsertOn composite through applyChange", () => {
         of: "review-loop",
       },
       composites,
+      new Set(),
+      PLUGINS,
     );
     expect(result._tag).toBe("Changed");
     if (result._tag !== "Changed") return;
@@ -221,11 +228,17 @@ describe("SetParam and InsertOn composite through applyChange", () => {
   });
 
   test("MakeComposite through applyChange returns the definition", () => {
-    const result = applyChange(STANDARD_PIPELINES.checkout, {
-      _tag: "MakeComposite",
-      ids: ["author"],
-      name: "author-step",
-    });
+    const result = applyChange(
+      STANDARD_PIPELINES.checkout,
+      {
+        _tag: "MakeComposite",
+        ids: ["author"],
+        name: "author-step",
+      },
+      {},
+      new Set(),
+      PLUGINS,
+    );
     expect(result._tag).toBe("Changed");
     if (result._tag !== "Changed") return;
     expect(result.composites?.["author-step"]).toBeDefined();
@@ -394,7 +407,7 @@ describe("the entry verbs on a definition", () => {
     return made.definition;
   };
   const apply = (definition: ReturnType<typeof authors>, change: CompositeChange) =>
-    applyDefinitionChange(definition, change);
+    applyDefinitionChange(definition, change, {}, PLUGINS);
 
   test("AddEntry, RenameEntry and SetEntry change one entry; wires name entries by id", () => {
     const added = apply(authors(), { _tag: "AddEntry", block: "author", name: "direct" });
@@ -466,6 +479,7 @@ describe("the entry verbs on a definition", () => {
       outer,
       { _tag: "Unpack", id: "nested" },
       { authors: inner },
+      PLUGINS,
     );
     if (unpacked._tag !== "Changed") throw new Error("expected Changed");
     expect(unpacked.definition.entries.map((entry) => entry.block)).toEqual(["n.climb", "n.start"]);
@@ -495,10 +509,15 @@ describe("a standard pipeline is no start for a definition", () => {
   test("StartFrom is refused, so the definition keeps its blocks and gains no source", () => {
     const made = makeComposite(STANDARD_PIPELINES.checkout, ["author"], "solo");
     if (made._tag !== "Made") throw new Error("expected Made");
-    const result = applyDefinitionChange(made.definition, {
-      _tag: "StartFrom",
-      standard: "direct",
-    });
+    const result = applyDefinitionChange(
+      made.definition,
+      {
+        _tag: "StartFrom",
+        standard: "direct",
+      },
+      {},
+      PLUGINS,
+    );
     expect(result._tag).toBe("Refused");
   });
 });

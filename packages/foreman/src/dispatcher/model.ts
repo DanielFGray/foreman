@@ -7,7 +7,7 @@ import type { ProjectPipeline } from "../pipeline-file.ts";
 import type { PullRequestReading } from "../pull-request-landing.ts";
 import type { EpicProgress, Item } from "../records.ts";
 import type { ProjectHoldReason } from "../repository.ts";
-import type { AgentNode, CheckNode, DoneNode, LandNode, Placement } from "../pipeline.ts";
+import type { AgentNode, CommandNode, DoneNode, LandNode, Placement } from "../pipeline.ts";
 import type { Usage } from "../quota.ts";
 
 /** Everything the dashboard draws, and everything the loop decided from. */
@@ -358,7 +358,7 @@ export interface Interpretation extends FleetState {
  * in the queue never holds back a granted task behind it. Author asks are
  * capped at the policy's `slots`, so an `ask` author step does not list the
  * whole queue. Approving an ask grants the step, and the granted dispatch then
- * waits for a free slot like any other. A landing and a check run no agent, so
+ * waits for a free slot like any other. A landing and a command run no agent, so
  * neither takes a slot.
  *
  * An agent block with `slots` runs at most that many of its tasks at once,
@@ -491,11 +491,11 @@ export interface PullRequestLanding {
   readonly merge: boolean;
 }
 
-/** A check the plan runs on the task's branch tip, with the permit each gate on its route gave. */
+/** A command block the plan runs on the task's branch tip, with the permit each gate on its route gave. */
 export interface PlannedCheck {
   readonly task: Item;
   readonly permits: ReadonlyArray<Permit>;
-  readonly block: CheckNode;
+  readonly block: CommandNode;
 }
 
 /** A task the tick hands to the operator, and the reason it gives them. */

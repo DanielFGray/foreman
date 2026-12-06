@@ -2,7 +2,7 @@
  * A project's pipeline: the graph of blocks a task moves through, from the
  * queue to a landing.
  *
- * An agent or a check ends its run by naming an exit, and each exit is a wire
+ * An agent or a command ends its run by naming an exit, and each exit is a wire
  * to the block that comes next, or to `queue`: a return, which sends the task
  * back to wait in priority order with the evidence it earned (the rungs that
  * failed it, its attempts). Routers at the entry send it on by that evidence.
@@ -17,7 +17,8 @@
  * goes then is the operator's decision. The editor keeps a block's id and an
  * exit's id across edits for the same reason.
  */
-import { Graph, Option, Schema as S } from "effect";
+import { Effect, Graph, Option, Schema as S } from "effect";
+import { type Plugins } from "./plugins.ts";
 import { EXIT_NAME, PROCESS_ENDINGS } from "tasks/endings";
 import type { TaskStatus } from "./records.ts";
 import { mayAuthor } from "./ladder.ts";
@@ -45,7 +46,7 @@ export const splitTarget = (target: string): readonly [string, string | undefine
  * `id` is the exit's identity: a run that names the exit stores it, and
  * placement looks it up. It is never reused within the pipeline. `name` is the
  * word an agent types and the pane shows, so a rename changes the name alone.
- * A check's exits are `passed` and `failed`, as id and name, because foreman
+ * A command's exits are the plugin's, id and name alike, because the plugin
  * names them.
  *
  * `fails` charges a rung when the exit is named: `author` the rung of the
@@ -119,11 +120,35 @@ export const AgentNode = S.Struct({
 });
 
 /**
- * Runs `command` on the task's branch tip, and names `passed` or `failed` by
- * its exit status. It passes that one commit: a later commit places the task
- * at the check again.
+ * A parameter value: every settable field is a string, a string literal or an
+ * int (`docs/composite-blocks.md`).
  */
-export const CheckNode = S.Struct({
+export const ParamValue = S.Union([S.String, S.Int]);
+export type ParamValue = typeof ParamValue.Type;
+
+/**
+ * Runs a plugin's command as a step on the task's route
+ * (`docs/command-blocks.md`, sections 1 and 3).
+ *
+ * `of` names the plugin in the plugins file, `set` fills its parameters, and
+ * `exits` wires each exit the plugin declares. The plugin, not the block,
+ * says where the command runs, what it needs, and what its exits mean.
+ */
+export const CommandNode = S.Struct({
+  kind: S.Literal("command"),
+  id: S.String,
+  of: S.String,
+  set: S.Record(S.String, ParamValue).pipe(S.withDecodingDefault(Effect.succeed({}))),
+  exits: S.Array(Exit),
+});
+export type CommandNode = typeof CommandNode.Type;
+
+/**
+ * A check block from before command blocks. It decodes so a drawing that
+ * still holds one loads and can name its replacement; the engine never runs
+ * it, and expansion refuses it.
+ */
+export const LegacyCheckNode = S.Struct({
   kind: S.Literal("check"),
   id: S.String,
   command: S.String,
@@ -184,13 +209,6 @@ export const DoneNode = S.Struct({ kind: S.Literal("done"), id: S.String });
 export const ParkNode = S.Struct({ kind: S.Literal("park"), id: S.String });
 
 /**
- * A parameter value: every settable field is a string, a string literal or an
- * int (`docs/composite-blocks.md`).
- */
-export const ParamValue = S.Union([S.String, S.Int]);
-export type ParamValue = typeof ParamValue.Type;
-
-/**
  * An instance of a saved composite in a drawing. It names its definition
  * (`of`), wires each exit by id, and gives a value to each parameter (`set`).
  * `prefix` is stored on the instance so expanded block ids do not move when
@@ -215,7 +233,7 @@ export const PipelineNode = S.Union([
   RouterNode,
   GateNode,
   AgentNode,
-  CheckNode,
+  CommandNode,
   BranchNode,
   WorktreeNode,
   LandNode,
@@ -224,14 +242,18 @@ export const PipelineNode = S.Union([
 ]);
 export type PipelineNode = typeof PipelineNode.Type;
 export type AgentNode = typeof AgentNode.Type;
-export type CheckNode = typeof CheckNode.Type;
 export type GateNode = typeof GateNode.Type;
 export type LandNode = typeof LandNode.Type;
 export type DoneNode = typeof DoneNode.Type;
 
-/** A block in a drawing: an engine block or a composite instance. */
-export const DrawnNode = S.Union([PipelineNode, CompositeNode]);
+/**
+ * A block in a drawing: an engine block, a composite instance, or a check
+ * block this version refuses. The last decodes only so the drawing can say
+ * what replaces it; expansion never returns it.
+ */
+export const DrawnNode = S.Union([PipelineNode, CompositeNode, LegacyCheckNode]);
 export type DrawnNode = typeof DrawnNode.Type;
+export type LegacyCheckNode = typeof LegacyCheckNode.Type;
 
 /**
  * A composite definition: name, blocks, entries, exits and parameters. One
@@ -265,7 +287,7 @@ export const Composites = S.Record(S.String, CompositeDefinition);
 export type Composites = typeof Composites.Type;
 
 /** A block a task stops at: it runs something, or ends the task. The others decide at once. */
-export type WorkNode = AgentNode | CheckNode | LandNode | DoneNode;
+export type WorkNode = AgentNode | CommandNode | LandNode | DoneNode;
 
 /**
  * Where the blocks before a work block put the task: `none` is the operator's
@@ -363,7 +385,7 @@ export const Placement = S.Union([
   }),
   S.Struct({
     _tag: S.Literal("At"),
-    node: S.Union([AgentNode, CheckNode, LandNode, DoneNode]),
+    node: S.Union([AgentNode, CommandNode, LandNode, DoneNode]),
     state: RunState,
     /** The gates between the last block it passed and this one. */
     gates: S.Array(S.Struct({ id: S.String, step: S.Literals(STEPS) })),
@@ -401,7 +423,7 @@ export const blockOf = (placement: Placement): string | undefined =>
  *
  * An exit holds for the commit it was named on. A check passes one commit, and
  * a land or a done takes the commit the exit before it was named on, so an
- * exit at a check, or one whose walk reaches a land or a done, is void once
+ * exit at a command block, or one whose walk reaches a land or a done, is void once
  * the tip has moved: the task is placed by the exit before it, which stands
  * it at the block that named the void one.
  *
@@ -443,7 +465,7 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
     // that names none, or names one the tip has moved past, binds nothing.
     const moved = exit.commit === undefined || exit.commit !== facts.tip;
     const binds =
-      nodes.get(exit.node)?.kind === "check" ||
+      nodes.get(exit.node)?.kind === "command" ||
       target.node?.kind === "land" ||
       target.node?.kind === "done";
     if (moved && binds) continue;
@@ -608,7 +630,7 @@ export const nextAgent = (
   for (let steps = 0; steps <= pipeline.nodes.length; steps++) {
     if (node?.kind === "agent" && node.role === role) return node;
     const advance: WiredExit | undefined =
-      node?.kind === "agent" || node?.kind === "check" ? advanceOf(node) : undefined;
+      node?.kind === "agent" || node?.kind === "command" ? advanceOf(node) : undefined;
     if (advance === undefined) return undefined;
     node = walk(nodes, advance.to, facts, pipeline.nodes.length).node;
   }
@@ -631,14 +653,50 @@ export const offersOf = (seats: Seats): SeatOffers => ({
 });
 
 /**
- * Why a pipeline cannot run, or nothing when it can.
+ * The outside blocks whose report a later land can still undo
+ * (`docs/command-blocks.md`, section 4, Withholding). A warning, not a
+ * refusal: withholding is the operator's choice at draw time.
+ */
+const withholdingWarnings = (
+  pipeline: Pipeline,
+  plugins: Plugins,
+  reaches: (from: string, to: string) => boolean,
+): ReadonlyArray<string> =>
+  pipeline.nodes.flatMap((node) =>
+    node.kind === "command" && plugins[node.of]?.boundary === "outside"
+      ? pipeline.nodes
+          .filter((later): later is LandNode => later.kind === "land" && reaches(node.id, later.id))
+          .map(
+            (later) =>
+              `${node.id}: the outside plugin ${node.of} runs before ${later.id}, which can still undo what it reports`,
+          )
+      : [],
+  );
+
+/**
+ * The warnings a pipeline carries, apart from its problems. A pipeline that
+ * only warns still runs, so a caller that refuses on `problemsOf` must read
+ * these itself to surface them (`docs/command-blocks.md`, section 4).
+ */
+export const warningsOf = (pipeline: Pipeline, plugins: Plugins): ReadonlyArray<string> => {
+  const wired = graphOf(pipeline);
+  return withholdingWarnings(pipeline, plugins, (from, to) => wired.reaches(from, to));
+};
+
+/**
+ * Why a pipeline cannot run, or nothing when it can. Warnings are not
+ * problems: a pipeline that only warns runs, and `warningsOf` lists them.
  *
  * A pipeline that fails is not run at all: its project takes no step. It never
  * falls back to the standard pipeline, because running a flow the operator did
  * not draw is worse than stopping.
  */
-export const problemsOf = (pipeline: Pipeline, offers: SeatOffers): ReadonlyArray<string> => {
-  const shape = shapeProblems(pipeline, offers);
+export const problemsOf = (
+  pipeline: Pipeline,
+  offers: SeatOffers,
+  plugins: Plugins,
+): ReadonlyArray<string> => {
+  const shape = shapeProblems(pipeline, offers, plugins);
   if (shape.length > 0) return shape;
 
   const wired = graphOf(pipeline);
@@ -694,9 +752,9 @@ export const problemsOf = (pipeline: Pipeline, offers: SeatOffers): ReadonlyArra
     problems.push(`a route from ${source.id} reaches ${target.id} with no branch before it`);
   }
   // Every agent on a route works in one workspace, so a branch or a worktree
-  // after an agent or a check would move the work away from the agent that
+  // after an agent or a command would move the work away from the agent that
   // wrote it. A cycle therefore stays inside one workspace.
-  for (const from of work.filter((node) => node.kind === "agent" || node.kind === "check")) {
+  for (const from of work.filter((node) => node.kind === "agent" || node.kind === "command")) {
     for (const block of pipeline.nodes.filter(
       (node) => node.kind === "branch" || node.kind === "worktree",
     )) {
@@ -745,7 +803,7 @@ export const problemsOf = (pipeline: Pipeline, offers: SeatOffers): ReadonlyArra
     pipeline,
     isRole("author"),
     sources,
-    work.filter((node) => node.kind === "check"),
+    work.filter((node) => node.kind === "command" && node.of === "check"),
   )) {
     problems.push(`a route from ${source.id} reaches ${check.id} with no author before it`);
   }
@@ -762,7 +820,7 @@ export const problemsOf = (pipeline: Pipeline, offers: SeatOffers): ReadonlyArra
   for (const from of [...sources, ...work]) {
     for (const { to } of wiresOf(from)) {
       if (nodes.get(to)?.kind === "gate") continue;
-      for (const target of work) {
+      for (const target of work.filter((node) => node.kind !== "command")) {
         if (ungated.reaches(to, target.id)) {
           problems.push(`a route from ${from.id} reaches ${target.id} through no gate`);
         }
@@ -796,7 +854,7 @@ export const pullRequestLands = (pipeline: Pipeline): ReadonlyArray<LandNode> =>
   );
 
 /**
- * Each route from a source, an agent or a check that reaches one of `targets`
+ * Each route from a source, an agent or a command that reaches one of `targets`
  * with no gate of `step` after its last work block, as its first and last block.
  */
 export const routesWithoutGate = (
@@ -808,7 +866,7 @@ export const routesWithoutGate = (
     pipeline,
     (node) => node.kind === "gate" && node.step === step,
     pipeline.nodes.filter(
-      (node) => node.kind === "source" || node.kind === "agent" || node.kind === "check",
+      (node) => node.kind === "source" || node.kind === "agent" || node.kind === "command",
     ),
     targets,
   );
@@ -849,7 +907,7 @@ const cycleProblems = (pipeline: Pipeline): ReadonlyArray<string> => {
     const ids = new Set(blocks.map((node) => node.id));
     const named = new Set(
       blocks.flatMap((node) =>
-        node.kind === "agent" || node.kind === "check"
+        node.kind === "agent" || node.kind === "command"
           ? node.exits.flatMap((exit) => [exit.name, `${node.id}/${exit.name}`])
           : [],
       ),
@@ -989,27 +1047,21 @@ const isRole =
  * The exits each kind of block has when the drawing names none, each with its
  * name as its id: an author's `done` and `already-done` advance, and
  * `already-done` is the claim; a reviewer's `approved` advances and `returned`
- * sends the task back to the queue charged to its author; a check's `passed`
- * and `failed` do the same.
+ * sends the task back to the queue charged to its author.
  */
 export const standardExits = (
-  node: { readonly kind: "agent"; readonly role: AgentNode["role"] } | { readonly kind: "check" },
+  node: { readonly kind: "agent"; readonly role: AgentNode["role"] },
   next: string | undefined,
 ): ReadonlyArray<Exit> =>
-  node.kind === "check"
+  node.role === "author"
     ? [
-        { id: "passed", name: "passed", to: next },
-        { id: "failed", name: "failed", to: QUEUE, fails: "author" },
+        { id: "done", name: "done", to: next },
+        { id: "already-done", name: "already-done", to: next, empty: "claim" },
       ]
-    : node.role === "author"
-      ? [
-          { id: "done", name: "done", to: next },
-          { id: "already-done", name: "already-done", to: next, empty: "claim" },
-        ]
-      : [
-          { id: "approved", name: "approved", to: next },
-          { id: "returned", name: "returned", to: QUEUE, fails: "author" },
-        ];
+    : [
+        { id: "approved", name: "approved", to: next },
+        { id: "returned", name: "returned", to: QUEUE, fails: "author" },
+      ];
 
 /**
  * Where a standard pipeline puts its agents (docs/workspace-blocks.md):
@@ -1085,7 +1137,7 @@ export const EMPTY_PIPELINE: Pipeline = { nodes: [] };
 export const standardOf = (drawing: Drawing): Option.Option<Standard> => {
   const nodes: Array<PipelineNode> = [];
   for (const node of drawing.nodes) {
-    if (node.kind === "composite") return Option.none();
+    if (node.kind === "composite" || node.kind === "check") return Option.none();
     nodes.push(node);
   }
   const pipeline: Pipeline = { nodes };
@@ -1281,8 +1333,8 @@ const isExitRef = (text: string) => {
     (ref.block === undefined || exit.node === ref.block);
 };
 
-/** The checks that need no walk: names, wires, exits, filters and models. */
-const shapeProblems = (pipeline: Pipeline, offers: SeatOffers): Array<string> => {
+/** The checks that need no walk: names, wires, exits, filters, models and plugins. */
+const shapeProblems = (pipeline: Pipeline, offers: SeatOffers, plugins: Plugins): Array<string> => {
   const problems: Array<string> = [];
   const ids = new Set<string>();
   for (const node of pipeline.nodes) {
@@ -1292,7 +1344,7 @@ const shapeProblems = (pipeline: Pipeline, offers: SeatOffers): Array<string> =>
   }
   const declared = new Set(
     pipeline.nodes.flatMap((node) =>
-      node.kind === "agent" || node.kind === "check" ? node.exits.map((exit) => exit.name) : [],
+      node.kind === "agent" || node.kind === "command" ? node.exits.map((exit) => exit.name) : [],
     ),
   );
   const byId = indexOf(pipeline);
@@ -1318,7 +1370,7 @@ const shapeProblems = (pipeline: Pipeline, offers: SeatOffers): Array<string> =>
             `${node.id}: the filter counts the exit ${name} at ${block}, which is no block`,
           );
         } else if (
-          (target.kind !== "agent" && target.kind !== "check") ||
+          (target.kind !== "agent" && target.kind !== "command") ||
           !target.exits.some((exit) => exit.name === name)
         ) {
           problems.push(
@@ -1327,11 +1379,66 @@ const shapeProblems = (pipeline: Pipeline, offers: SeatOffers): Array<string> =>
         }
       }
     }
-    if (node.kind === "agent" || node.kind === "check") problems.push(...exitProblems(node));
+    if (node.kind === "agent" || node.kind === "command") problems.push(...exitProblems(node));
     if (node.kind === "agent") problems.push(...modelProblems(node, offers), ...varProblems(node));
-    if (node.kind === "check" && node.command.trim() === "") {
-      problems.push(`${node.id}: a check runs a command, and it names none`);
+    if (node.kind === "command") problems.push(...commandProblems(node, plugins));
+  }
+  return problems;
+};
+
+/**
+ * Why a command block cannot run its plugin: the plugin is not in the file,
+ * it does not declare everything the block wires, the block leaves a required
+ * parameter unset, or an outside plugin does not say whether a retry is safe
+ * (`docs/command-blocks.md`, section 3).
+ */
+const commandProblems = (node: CommandNode, plugins: Plugins): ReadonlyArray<string> => {
+  const plugin = plugins[node.of];
+  if (plugin === undefined) return [`${node.id}: the plugin ${node.of} is not in the plugins file`];
+  const problems: Array<string> = [];
+  const declared = new Map(plugin.exits.map((exit) => [exit.id, exit.name]));
+  for (const exit of node.exits) {
+    const name = declared.get(exit.id);
+    if (name === undefined) {
+      problems.push(`${node.id}: the exit ${exit.id} is not declared by the plugin ${node.of}`);
+    } else if (name !== exit.name) {
+      problems.push(
+        `${node.id}: the exit ${exit.id} is named ${exit.name}, and the plugin names it ${name}`,
+      );
     }
+  }
+  // The runner names an exit the block holds; a declared exit the block left
+  // out gives it nowhere to go. An unwired exit stays on the block as a loose
+  // end, so presence is what matters, not the wire.
+  for (const declaredExit of plugin.exits) {
+    if (!node.exits.some((exit) => exit.id === declaredExit.id)) {
+      problems.push(
+        `${node.id}: the plugin ${node.of} declares the exit ${declaredExit.name}, and the block does not hold it`,
+      );
+    }
+  }
+  for (const param of plugin.params) {
+    if (node.set[param.name] === undefined) {
+      if (node.of === "check" && param.name === "command") {
+        problems.push(`${node.id}: a check runs a command, and it names none`);
+      } else {
+        problems.push(`${node.id}: the plugin ${node.of} needs the parameter ${param.name}`);
+      }
+    }
+  }
+  const command = node.set["command"];
+  if (plugin.command === undefined) {
+    if (!plugin.params.some((param) => param.name === "command") && command === undefined) {
+      problems.push(`${node.id}: the plugin ${node.of} runs a command, and it names none`);
+    }
+  }
+  if (typeof command === "string" && command.trim() === "" && node.of === "check") {
+    problems.push(`${node.id}: a check runs a command, and it names none`);
+  }
+  if (plugin.boundary === "outside" && plugin.idempotent === undefined) {
+    problems.push(
+      `${node.id}: the outside plugin ${node.of} does not say whether a retry is safe (idempotent)`,
+    );
   }
   return problems;
 };
@@ -1348,7 +1455,7 @@ const varProblems = (node: AgentNode): ReadonlyArray<string> =>
       : [];
   });
 
-const exitProblems = (node: AgentNode | CheckNode): ReadonlyArray<string> => {
+const exitProblems = (node: AgentNode | CommandNode): ReadonlyArray<string> => {
   const problems: Array<string> = [];
   const names = node.exits.map((exit) => exit.name);
   const ids = node.exits.map((exit) => exit.id);
@@ -1356,13 +1463,6 @@ const exitProblems = (node: AgentNode | CheckNode): ReadonlyArray<string> => {
   const endings: ReadonlyArray<string> = PROCESS_ENDINGS;
   if (node.kind === "agent" && names.length === 0) {
     problems.push(`${node.id}: an agent names an exit to end its run, and it declares none`);
-  }
-  if (
-    node.kind === "check" &&
-    ([...ids].sort().join(" ") !== "failed passed" ||
-      node.exits.some((exit) => exit.id !== exit.name))
-  ) {
-    problems.push(`${node.id}: a check's exits are passed and failed`);
   }
   for (const [at, exit] of node.exits.entries()) {
     if (names.indexOf(exit.name) !== at) {
@@ -1412,9 +1512,9 @@ const exitProblems = (node: AgentNode | CheckNode): ReadonlyArray<string> => {
 /**
  * The author blocks and parks a task reaches from block `from` before any
  * review, on every route the routers can take while nothing fails: through a
- * check by its `passed` exit, since a failed check sends the claim where the
- * drawing says. A route ends at a review, a land or a done, and at the first
- * author or park it meets.
+ * command by each exit that does not return to the queue and does not charge a
+ * rung. A route ends at a review, a land or a done, and at the first author or
+ * park it meets.
  */
 const stopsBeforeReview = (
   nodes: ReadonlyMap<string, PipelineNode>,
@@ -1430,21 +1530,20 @@ const stopsBeforeReview = (
       found.push(node);
       return;
     }
-    if (node.kind === "check") {
-      const passed = node.exits.find((exit) => exit.id === "passed");
-      if (passed?.to !== undefined) visit(passed.to);
-      return;
+    // A command's failing exits send the task back, not on to the review, so
+    // they are not part of the claim's route.
+    for (const wire of wiresOf(node)) {
+      if (node.kind !== "command" || !wire.fails) visit(wire.to);
     }
-    for (const wire of wiresOf(node)) visit(wire.to);
   };
   visit(from);
   return found;
 };
 
 /** Why a block has no rung for `fails: self` to charge; nothing for an author block. */
-const unseatedBy = (node: AgentNode | CheckNode): string | undefined =>
-  node.kind === "check"
-    ? "a check runs on no rung"
+const unseatedBy = (node: AgentNode | CommandNode): string | undefined =>
+  node.kind === "command"
+    ? "a command runs on no rung"
     : node.role === "review"
       ? "a reviewer is no rung"
       : undefined;
@@ -1522,7 +1621,7 @@ const outputsOf = (
     case "worktree":
       return [{ port: "next", label: "", to: node.next }];
     case "agent":
-    case "check":
+    case "command":
       return node.exits.map((exit) => ({
         port: `exit ${exit.name}`,
         label: exit.name,
@@ -1607,7 +1706,7 @@ const filtersOf = (node: PipelineNode): ReadonlyArray<string> =>
       : [];
 
 const isWork = (node: PipelineNode): node is WorkNode =>
-  node.kind === "agent" || node.kind === "check" || node.kind === "land" || node.kind === "done";
+  node.kind === "agent" || node.kind === "command" || node.kind === "land" || node.kind === "done";
 
 const indexOf = (pipeline: Pipeline): ReadonlyMap<string, PipelineNode> =>
   new Map(pipeline.nodes.map((node) => [node.id, node]));
@@ -1632,7 +1731,7 @@ export const exitAt = (
   exit: string | undefined,
 ): Exit | undefined => {
   const block = pipeline.nodes.find((candidate) => candidate.id === node);
-  return block?.kind === "agent" || block?.kind === "check"
+  return block?.kind === "agent" || block?.kind === "command"
     ? block.exits.find((candidate) => candidate.id === exit)
     : undefined;
 };
@@ -1655,7 +1754,7 @@ const wireOf = (
   | { readonly _tag: "Gone" } => {
   const node = nodes.get(named.node);
   const exit =
-    node?.kind === "agent" || node?.kind === "check"
+    node?.kind === "agent" || node?.kind === "command"
       ? node.exits.find((candidate) => candidate.id === named.id)
       : undefined;
   if (node === undefined || exit === undefined) return { _tag: "Gone" };
@@ -1670,7 +1769,7 @@ const wireOf = (
 type WiredExit = Exit & { readonly to: string };
 
 const advanceOf = (node: WorkNode): WiredExit | undefined =>
-  node.kind === "agent" || node.kind === "check"
+  node.kind === "agent" || node.kind === "command"
     ? node.exits.find((exit): exit is WiredExit => exit.to !== undefined && exit.to !== QUEUE)
     : undefined;
 
@@ -1779,8 +1878,10 @@ const describe = (node: PipelineNode): string => {
       return `${node.id}: ${node.step}`;
     case "agent":
       return `${node.id}: ${node.role} on ${node.model}`;
-    case "check":
-      return `${node.id}: runs ${node.command}`;
+    case "command": {
+      const command = node.set["command"];
+      return `${node.id}: ${typeof command === "string" ? `runs ${command}` : `the ${node.of} plugin`}`;
+    }
     case "land":
       return `${node.id}: ${node.how ?? "merge"}${node.onto === undefined ? "" : ` onto ${node.onto}`}`;
     case "branch":
@@ -1796,7 +1897,7 @@ const SHAPES: Record<PipelineNode["kind"], Graph.MermaidNodeShape> = {
   router: "diamond",
   gate: "hexagon",
   agent: "rectangle",
-  check: "rounded",
+  command: "rounded",
   branch: "cylindrical",
   worktree: "cylindrical",
   land: "subroutine",

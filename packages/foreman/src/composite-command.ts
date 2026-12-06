@@ -1,6 +1,7 @@
 import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, Schema as S } from "effect";
 import { type Composites, type CompositeDefinition, type Drawing } from "./pipeline.ts";
+import type { Plugins } from "./plugins.ts";
 import { applyDefinitionChange, CompositeChange } from "./pipeline-edit.ts";
 import {
   type CompositeDraft,
@@ -9,7 +10,7 @@ import {
   sameDefinition,
   updateCompositeDrafts,
 } from "./pipeline-draft.ts";
-import { pipelinesNow, problemsOfDrawing } from "./pipeline-check.ts";
+import { pipelinesNow, pluginsNow, problemsOfDrawing } from "./pipeline-check.ts";
 import { pipelinesPath, updatePipelinesFile, type PipelinesFile } from "./pipeline-file.ts";
 import { Paths } from "./paths.ts";
 import { PipelineError } from "./errors.ts";
@@ -39,6 +40,7 @@ const shownDefinition = (
   name: string,
   definition: CompositeDefinition,
   composites: Composites,
+  plugins: Plugins,
   flow: Flow,
   draft: CompositeDraft | undefined,
   live: CompositeDefinition | null,
@@ -48,7 +50,7 @@ const shownDefinition = (
   pipeline: { nodes: definition.blocks },
   drawing: writtenDrawingOf({ nodes: definition.blocks }, composites, flow),
   choices: {
-    ...choicesOf(composites),
+    ...choicesOf(composites, plugins),
     outs: definition.exits.map((exit) => ({ id: exit.id, name: exit.name })),
   },
   entries: definition.entries,
@@ -71,7 +73,16 @@ export const compositeShow = (input: { readonly name: string; readonly flow: Flo
       ...(draft?.composites ?? {}),
       [input.name]: definition,
     };
-    return shownDefinition(input.name, definition, composites, input.flow, draft, live ?? null);
+    const plugins = yield* pluginsNow;
+    return shownDefinition(
+      input.name,
+      definition,
+      composites,
+      plugins,
+      input.flow,
+      draft,
+      live ?? null,
+    );
   });
 
 const show = Command.make("show", { name, json, flow }, ({ name, json, flow }) =>
@@ -113,7 +124,12 @@ export const compositeEdit = (input: {
       ...draft.composites,
       [input.name]: draft.definition,
     };
-    const result = applyDefinitionChange(draft.definition, input.change, composites);
+    const result = applyDefinitionChange(
+      draft.definition,
+      input.change,
+      composites,
+      yield* pluginsNow,
+    );
     if (result._tag === "Refused") return yield* new PipelineError({ detail: result.reason });
     const next: CompositeDraft = {
       ...draft,
@@ -131,6 +147,7 @@ export const compositeEdit = (input: {
         input.name,
         next.definition,
         available,
+        yield* pluginsNow,
         input.flow,
         next,
         file.composites[input.name] ?? null,
@@ -271,7 +288,9 @@ export const compositePrompt = (input: { readonly name: string; readonly block: 
     const definition = draft?.definition ?? file.composites[input.name];
     if (definition === undefined) return yield* missingDefinition(input.name, inProjectDraft);
     // A nested instance is not a block a prompt reads; its agents are named in its own definition.
-    const nodes = definition.blocks.flatMap((one) => (one.kind === "composite" ? [] : [one]));
+    const nodes = definition.blocks.flatMap((one) =>
+      one.kind === "composite" || one.kind === "check" ? [] : [one],
+    );
     return yield* agentPrompt(input.name, { nodes }, input.block, `composite ${input.name}`);
   });
 
@@ -360,7 +379,7 @@ const projectsBrokenBy = (
     const broken: Array<{ project: string; problems: ReadonlyArray<string> }> = [];
     for (const [project, drawing] of Object.entries(pipelines)) {
       if (!referencesDefinition(drawing, name, composites)) continue;
-      const problems = yield* problemsOfDrawing(drawing, composites);
+      const { problems } = yield* problemsOfDrawing(drawing, composites);
       if (problems.length > 0) broken.push({ project, problems });
     }
     return broken;

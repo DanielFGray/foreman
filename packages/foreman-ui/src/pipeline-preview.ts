@@ -4,7 +4,7 @@
  */
 import { Option } from "effect";
 import { expand } from "foreman/composite";
-import { problemsOf, type Composites, type Drawing } from "foreman/pipeline";
+import { problemsOf, warningsOf, type Composites, type Drawing } from "foreman/pipeline";
 import { applyChange, type PipelineChange, type WireRef } from "foreman/pipeline-edit";
 import { writtenDrawingOf } from "foreman/pipeline-layout";
 import type { DrawingView, Flow, ShownPipeline, ViewOf } from "foreman/pipeline-view";
@@ -12,23 +12,24 @@ import type { DrawingView, Flow, ShownPipeline, ViewOf } from "foreman/pipeline-
 type WirePort = WireRef["port"];
 type Point = readonly [number, number];
 
-/** The definitions and offers the server checks a pipeline with, as the Pipeline stream sends them. */
-export type CheckInputs = Pick<ShownPipeline, "composites" | "offers">;
+/** The definitions, plugins and offers the server checks a pipeline with, as the Pipeline stream sends them. */
+export type CheckInputs = Pick<ShownPipeline, "composites" | "offers" | "plugins">;
 
 /** The parts of the server's view the editor draws from. */
 export type ServerView = Pick<
   ShownPipeline,
-  "pipeline" | "problems" | "drawing" | "draft" | "composites" | "offers"
+  "pipeline" | "problems" | "warnings" | "drawing" | "draft" | "composites" | "offers" | "plugins"
 >;
 
 /**
- * One frame the editor draws: pipeline, its layout, and problems of the expansion.
- * `checks` are the inputs those problems were checked with, so a drag from this
- * frame checks its candidates the same way.
+ * One frame the editor draws: pipeline, its layout, and problems and warnings
+ * of the expansion. `checks` are the inputs those problems were checked with,
+ * so a drag from this frame checks its candidates the same way.
  */
 export type EditorFrame = {
   readonly pipeline: Drawing;
   readonly problems: ReadonlyArray<string>;
+  readonly warnings: ReadonlyArray<string>;
   readonly drawing: DrawingView;
   readonly checks: CheckInputs;
   /** The direction `drawing` is laid out in. */
@@ -51,24 +52,39 @@ export const frameAfter = (
   const view = viewOf(shown);
   const replayed = unanswered.reduce(
     (state: { readonly pipeline: Drawing; readonly composites: Composites }, change) => {
-      const result = applyChange(state.pipeline, change, state.composites);
+      const result = applyChange(
+        state.pipeline,
+        change,
+        state.composites,
+        new Set(),
+        shown.plugins,
+      );
       return result._tag === "Refused"
         ? state
         : { pipeline: result.pipeline, composites: { ...state.composites, ...result.composites } };
     },
     { pipeline: view.pipeline, composites: shown.composites },
   );
-  const checks: CheckInputs = { composites: replayed.composites, offers: shown.offers };
-  const problems =
-    unanswered.length === 0 ? view.problems : problemsOfExpansion(replayed.pipeline, checks);
-  return frameOf(replayed.pipeline, problems, checks, flow);
+  const checks: CheckInputs = {
+    composites: replayed.composites,
+    offers: shown.offers,
+    plugins: shown.plugins,
+  };
+  const { problems, warnings } =
+    unanswered.length === 0 ? view : problemsOfExpansion(replayed.pipeline, checks);
+  return frameOf(replayed.pipeline, problems, warnings, checks, flow);
 };
 
 /** The draft the server shows, else the pipeline the project runs. */
 export const viewOf = (shown: ServerView): ViewOf =>
   shown.draft !== null
     ? shown.draft
-    : { pipeline: shown.pipeline, problems: shown.problems, drawing: shown.drawing };
+    : {
+        pipeline: shown.pipeline,
+        problems: shown.problems,
+        warnings: shown.warnings,
+        drawing: shown.drawing,
+      };
 
 /** Stable key for a wire port in test ids and SVG element ids. */
 export const portKey = (port: WirePort): string =>
@@ -77,25 +93,30 @@ export const portKey = (port: WirePort): string =>
 /** Whether two wire ports are the same. */
 export const samePort = (a: WirePort, b: WirePort): boolean => a === b;
 
-/** Problems of a drawing after expand, as the page checks a drag candidate. */
+/** Problems and warnings of a drawing after expand, as the page checks a drag candidate. */
 export const problemsOfExpansion = (
   pipeline: Drawing,
   checks: CheckInputs,
-): ReadonlyArray<string> => {
+): { readonly problems: ReadonlyArray<string>; readonly warnings: ReadonlyArray<string> } => {
   const expanded = expand(pipeline, checks.composites);
-  if (expanded._tag === "Failed") return expanded.problems;
-  return problemsOf(expanded.pipeline, checks.offers);
+  if (expanded._tag === "Failed") return { problems: expanded.problems, warnings: [] };
+  return {
+    problems: problemsOf(expanded.pipeline, checks.offers, checks.plugins),
+    warnings: warningsOf(expanded.pipeline, checks.plugins),
+  };
 };
 
 /** Frame for a drawing with nothing pending. */
 export const frameOf = (
   pipeline: Drawing,
   problems: ReadonlyArray<string>,
+  warnings: ReadonlyArray<string>,
   checks: CheckInputs,
   flow: Flow,
 ): EditorFrame => ({
   pipeline,
   problems,
+  warnings,
   drawing: writtenDrawingOf(pipeline, checks.composites, flow),
   checks,
   flow,
@@ -147,19 +168,20 @@ export const rejoinFrames = (
     typeof wire.port === "string" && wire.port.startsWith("exit:") ? [...blocks, "queue"] : blocks;
   return targets.flatMap((to): ReadonlyArray<EditorFrame> => {
     const change: PipelineChange = { _tag: "Rejoin", wire, to };
-    const result = applyChange(pipeline, change, checks.composites);
-    return result._tag === "Refused"
-      ? []
-      : [
-          {
-            pipeline: result.pipeline,
-            problems: problemsOfExpansion(result.pipeline, checks),
-            drawing: drawingWithRejoin(base, wire, to, flow),
-            checks,
-            flow,
-            pending: Option.some(change),
-          },
-        ];
+    const result = applyChange(pipeline, change, checks.composites, new Set(), checks.plugins);
+    if (result._tag === "Refused") return [];
+    const problems = problemsOfExpansion(result.pipeline, checks);
+    return [
+      {
+        pipeline: result.pipeline,
+        problems: problems.problems,
+        warnings: problems.warnings,
+        drawing: drawingWithRejoin(base, wire, to, flow),
+        checks,
+        flow,
+        pending: Option.some(change),
+      },
+    ];
   });
 };
 

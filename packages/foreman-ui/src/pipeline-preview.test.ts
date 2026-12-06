@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { makeComposite } from "foreman/pipeline-belt";
 import { STANDARD_PIPELINES, type Drawing, type SeatOffers } from "foreman/pipeline";
+import { pluginsOf } from "foreman/plugins";
 import { writtenDrawingOf } from "foreman/pipeline-layout";
 import { Option } from "effect";
 import {
@@ -15,7 +16,8 @@ import {
 } from "./pipeline-preview.ts";
 
 const LADDER_OFFERS: SeatOffers = { rungs: [{ name: "cheap", author: true }], reviewers: [] };
-const CHECKS: CheckInputs = { composites: {}, offers: LADDER_OFFERS };
+const PLUGINS = pluginsOf({ plugins: {} });
+const CHECKS: CheckInputs = { composites: {}, offers: LADDER_OFFERS, plugins: PLUGINS };
 const BRANCH_NEXT = { from: "branch", port: "next" } as const;
 
 /** The block `branch.next` leads to in the drawing as written: the candidate that changes nothing. */
@@ -57,7 +59,7 @@ describe("rejoinFrames", () => {
   });
 
   it("keeps the committed block positions so closest can hit the visible target", () => {
-    const committed = frameOf(STANDARD_PIPELINES.checkout, [], CHECKS, "across");
+    const committed = frameOf(STANDARD_PIPELINES.checkout, [], [], CHECKS, "across");
     const frames = rejoinFrames(STANDARD_PIPELINES.checkout, BRANCH_NEXT, CHECKS, "across");
     const toStart = frames.find((frame) => rejoinsTo(frame, "start"));
     const toClimb = frames.find((frame) => rejoinsTo(frame, "climb"));
@@ -96,6 +98,7 @@ describe("rejoinFrames", () => {
     const checks: CheckInputs = {
       composites: { "review-loop": made.definition },
       offers: { rungs: [], reviewers: ["codex"] },
+      plugins: PLUGINS,
     };
     const frames = rejoinFrames(made.pipeline, BRANCH_NEXT, checks, "across");
     const unchanged = frames.find((frame) => rejoinsTo(frame, currentTarget(made.pipeline)));
@@ -118,6 +121,7 @@ describe("frameAfter", () => {
   const view: ServerView = {
     pipeline: STANDARD_PIPELINES.checkout,
     problems: ["as the server reports it"],
+    warnings: ["as the server warns it"],
     drawing: writtenDrawingOf(STANDARD_PIPELINES.checkout, {}, "across"),
     draft: null,
     ...CHECKS,
@@ -128,10 +132,11 @@ describe("frameAfter", () => {
     to: "climb",
   } as const;
 
-  it("draws the server's view and its problems when no edit waits", () => {
+  it("draws the server's view and its problems and warnings when no edit waits", () => {
     const frame = frameAfter(view, [], "across");
     assert.deepStrictEqual(frame.pipeline, STANDARD_PIPELINES.checkout);
     assert.deepStrictEqual(frame.problems, ["as the server reports it"]);
+    assert.deepStrictEqual(frame.warnings, ["as the server warns it"]);
   });
 
   it("replays the unanswered edits over the server's view, and checks the result itself", () => {

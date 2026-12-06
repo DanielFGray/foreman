@@ -671,12 +671,14 @@ export default class Foreman extends View {
     const at = byBlock(this.fleet.placements() ?? this.placements(), drawing.blocks);
     const editing = this.editor.on;
     const draftProblems = this.definition === null ? (draft?.problems ?? []) : [];
+    const draftWarnings = this.definition === null ? (draft?.warnings ?? []) : [];
     return root
       .child(this.toolbar(t, at))
       .when(editing, (el) => el.child(this.editor.toolbar(t)))
       .when(this.definition === null && this.sim.on, (el) => el.child(this.sim.toolbar(t)))
       .when(this.definition === null && this.fleet.on, (el) => el.child(this.fleet.toolbar(t)))
       .when(draftProblems.length > 0, (el) => el.child(problemsView(t, draftProblems)))
+      .when(draftWarnings.length > 0, (el) => el.child(warningsView(t, draftWarnings)))
       .when(this.problem !== null, (el) => el.child(problemsView(t, [this.problem])))
       .child(
         div()
@@ -741,6 +743,7 @@ export default class Foreman extends View {
   // The bar over the drawing: which pipeline or definition it is, and its tools.
   toolbar(t, at) {
     const problems = this.shown.problems ?? [];
+    const warnings = this.shown.warnings ?? [];
     const placed = [...at.values()].reduce((sum, tasks) => sum + tasks.length, 0);
     const draftOpen = this.shown.draft !== null;
     if (this.definition !== null) {
@@ -805,6 +808,13 @@ export default class Foreman extends View {
           div()
             .text_color(t.blocked)
             .child(`${problems.length} problem${problems.length === 1 ? "" : "s"}`),
+        ),
+      )
+      .when(warnings.length > 0, (el) =>
+        el.child(
+          div()
+            .text_color(t.muted)
+            .child(`${warnings.length} warning${warnings.length === 1 ? "" : "s"}`),
         ),
       )
       .when(draftOpen, (el) =>
@@ -1114,6 +1124,20 @@ const problemsView = (t, problems) =>
     .border_color(t.border)
     .child(div().text_color(t.blocked).child("the draft cannot run yet:"))
     .children(problems.map((problem) => div().text_color(t.muted).child(problem)));
+
+const warningsView = (t, warnings) =>
+  v_flex()
+    .id("warnings")
+    .max_h(90)
+    .overflow_y_scrollbar()
+    .px(10)
+    .py(4)
+    .gap(2)
+    .bg(t.surface)
+    .border_b(1)
+    .border_color(t.border)
+    .child(div().text_color(t.muted).child("the draft warns:"))
+    .children(warnings.map((warning) => div().text_color(t.muted).child(warning)));
 
 // A task's runs in a line, newest last: the block (or the role, for a run that
 // names none), the rung, and how it ended.

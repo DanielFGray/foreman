@@ -89,6 +89,7 @@ export const SimulateAssumes = S.Struct({
 
 const PlayedFields = {
   problems: S.Array(S.String),
+  warnings: S.Array(S.String),
   ...SimulatedRun.fields,
 };
 

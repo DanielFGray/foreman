@@ -141,9 +141,10 @@ describe("simulate", () => {
           exits: [{ id: "done", name: "done", to: "lint" }],
         },
         {
-          kind: "check",
+          kind: "command",
           id: "lint",
-          command: "false",
+          of: "check",
+          set: { command: "false" },
           exits: [
             { id: "passed", name: "passed", to: "land" },
             { id: "failed", name: "failed", to: "lint" },
@@ -181,7 +182,7 @@ describe("simulate", () => {
         world(4),
         {
           draft: undefined,
-          live: { pipeline: STANDARD_PIPELINES.worktree, drawn: false, problems: [] },
+          live: { pipeline: STANDARD_PIPELINES.worktree, drawn: false, problems: [], warnings: [] },
         },
         ratesOf(measured),
         RULES,
@@ -252,8 +253,8 @@ describe("simulateReport", () => {
     const report = simulateReport(
       world(3),
       {
-        draft: { pipeline: NO_REVIEW, problems: [] },
-        live: { pipeline: STANDARD_PIPELINES.worktree, drawn: true, problems: [] },
+        draft: { pipeline: NO_REVIEW, problems: [], warnings: [] },
+        live: { pipeline: STANDARD_PIPELINES.worktree, drawn: true, problems: [], warnings: [] },
       },
       ratesOf(always("returned")),
       RULES,
@@ -272,7 +273,7 @@ describe("simulateReport", () => {
       world(1),
       {
         draft: undefined,
-        live: { pipeline: STANDARD_PIPELINES.worktree, drawn: false, problems: [] },
+        live: { pipeline: STANDARD_PIPELINES.worktree, drawn: false, problems: [], warnings: [] },
       },
       ratesOf(always("approved")),
       RULES,
@@ -312,12 +313,4 @@ describe("simulate over a pipeline built from nothing", () => {
     };
     expect(played(pipelineOf(built), measured).landed).toBe(5);
   });
-});
-test("probe", () => {
-  const b = played(pipelineOf(CHECKOUT_STAGES.at(-1)!), always("approved"));
-  console.log("PROBE", JSON.stringify(b.frames.map((f) => f.moves)).slice(0, 2500));
-  console.log(
-    "EXITS",
-    JSON.stringify(CHECKOUT_STAGES.at(-1)!.nodes.filter((n) => n.kind === "agent")),
-  );
 });

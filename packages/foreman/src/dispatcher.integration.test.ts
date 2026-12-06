@@ -2828,9 +2828,10 @@ describe("a route's workspace blocks", () => {
               { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
               { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
               {
-                kind: "check",
+                kind: "command",
                 id: "lint",
-                command: "bun run lint",
+                of: "check",
+                set: { command: "bun run lint" },
                 exits: [
                   { id: "passed", name: "passed", to: "review-gate" },
                   { id: "failed", name: "failed", to: "queue", fails: "author" },
@@ -3675,9 +3676,10 @@ describe("a drawn pipeline", () => {
           { ...author, exits: author.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
           { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
           {
-            kind: "check",
+            kind: "command",
             id: "lint",
-            command: "bun run lint",
+            of: "check",
+            set: { command: "bun run lint" },
             exits: [
               { id: "passed", name: "passed", to: "review-gate" },
               { id: "failed", name: "failed", to: "queue", fails: "author" },
@@ -4050,9 +4052,10 @@ describe("foreman pipeline trace", () => {
         { ...author, exits: author.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
         { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
         {
-          kind: "check",
+          kind: "command",
           id: "lint",
-          command: "bun run lint",
+          of: "check",
+          set: { command: "bun run lint" },
           exits: [
             { id: "passed", name: "passed", to: "review-gate" },
             { id: "failed", name: "failed", to: "queue", fails: "author" },

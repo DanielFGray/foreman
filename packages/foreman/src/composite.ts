@@ -34,7 +34,6 @@ const OUT = "out:";
  */
 export const PARAM_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
   agent: ["model", "instructions", "slots", "stopped"],
-  check: ["command"],
   gate: ["step"],
   land: ["how", "onto"],
 };
@@ -108,6 +107,10 @@ const expandList = (
   for (const node of nodes) {
     if (node.kind === "composite") {
       blocks.push(...expandInstance(node, composites, stack, problems));
+      continue;
+    }
+    if (node.kind === "check") {
+      problems.push(`${node.id}: a check is deleted; draw a command block with of "check"`);
       continue;
     }
     blocks.push(node);
@@ -488,6 +491,7 @@ export const mapTargets = (
     case "worktree":
       return { ...node, next: f(node.next) };
     case "agent":
+    case "command":
     case "check":
       return { ...node, exits: node.exits.map((exit) => ({ ...exit, to: f(exit.to) })) };
     case "composite":

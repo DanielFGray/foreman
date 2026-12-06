@@ -492,7 +492,7 @@ describe("the instructions foreman ships for agent blocks", () => {
   const exitNames = new Set(
     Object.values(STANDARD_PIPELINES).flatMap((pipeline) =>
       pipeline.nodes.flatMap((node) =>
-        node.kind === "agent" || node.kind === "check" ? node.exits.map((exit) => exit.name) : [],
+        node.kind === "agent" || node.kind === "command" ? node.exits.map((exit) => exit.name) : [],
       ),
     ),
   );

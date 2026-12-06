@@ -10,8 +10,8 @@ gives what each block does for each ending.
 ## Terms
 
 - **exit**: a name that ends a run, with a wire to the block that comes next.
-  An agent names its exit, such as `approved`. A check's exits are `passed` and
-  `failed`, and foreman names them.
+  An agent names its exit, such as `approved`. A command block's exits are its
+  plugin's, such as a check's `passed` and `failed`.
 - **exit id**: the exit's identity. A run stores the id, and placement looks the
   id up. A rename changes the name, not the id. A new exit gets a random id of
   the form `exit-<letters>`. An id has the form of a name (`[a-z-]+`), because
@@ -45,8 +45,8 @@ An agent block has `role`, `model` and `slots`, and an `exits` list. It also has
 - `to` is a block id, or `queue` for a return.
 - `fails` charges a rung when the exit is named. `author` charges the rung of
   the task's last author run. `self` charges the rung of this author block. A
-  block with no rung, such as a reviewer or a check, may not name `self`. An
-  exit with no `fails` charges no rung.
+  block with no rung, such as a reviewer or a command block, may not name
+  `self`. An exit with no `fails` charges no rung.
 - `stopped: retry` keeps the task at the block. The block's model rule then
   picks the next seat: `ladder` counts an attempt and climbs when the level is
   spent, and `reviewers` passes over every reviewer that stopped. `stopped:
@@ -54,11 +54,15 @@ An agent block has `role`, `model` and `slots`, and an `exits` list. It also has
 - `instructions` names a file in the prompts directory. The name uses `a-z`,
   `0-9` and `-`.
 
-**Check block.** It has the exits `passed` and `failed`, wired like an agent's
-exits. The standard pipeline has no check block. Saved pipelines may wire
-`failed` to `queue` with `fails: author`.
+**Command block.** It names a plugin (`of`), fills its parameters (`set`), and
+wires the exits the plugin declares. The built-in `check` plugin has the exits
+`passed` and `failed`. The standard pipeline has no command block. Saved
+pipelines may wire a check's `failed` to `queue` with `fails: author`
+(`docs/command-blocks.md`).
 
-**Router.** A router reads the exits and counts of a task (rule 4).
+**Router.** A router reads the exits and counts of a task (rule 4). A command
+block may also choose a route when the choice needs a process; a router stays
+the way to choose one from facts alone.
 
 **Land and done.** A land and a done have no exits. A conflict or a broken
 verification is a process outcome of the land, not an exit.
@@ -107,8 +111,9 @@ it fixes, so the round does not move the task. The limit is `MAX_ROUNDS` in
      rung has failed parks.
 
    A smaller loop inside the cycle that passes neither can run forever, so
-   validation names it. A gate stands before every work block in a cycle, so
-   the policy can stop a loop at any time.
+   validation names it. A gate stands before every agent, land and done in a
+   cycle, so the policy can stop a loop at any time; a command block is itself
+   the permission.
 6. **The prompt's contract section comes from the drawing.** Foreman makes the
    prompt from four sections, in this order:
    - the task: id, title, project, and how to read it (`tasks show`);
@@ -144,7 +149,8 @@ it fixes, so the round does not move the task. The limit is `MAX_ROUNDS` in
 
 - An open agent run places the task at its block.
 - Otherwise the last named exit is followed. An exit is **void** when the tip is
-  not the commit it was named on, and either the exit was named at a check or
+  not the commit it was named on, and either the exit was named at a command
+  block or
   its walk reaches a land or a done. An exit with no commit counts as moved. A
   void exit drops back to the exit before it.
 - A run that named an exit is `ended` until settle closes it once its pane is
@@ -186,14 +192,17 @@ ago and merged after the date still counts.
 
 ## The page
 
-The Foreman pane's inspector lists an agent's or a check's exits from the block.
+The Foreman pane's inspector lists an agent's or a command's exits from the block.
 Each exit shows where it leads and the rung it charges.
 
-The operator adds, renames and removes an agent's exits. The operator charges an
+The operator adds, renames and removes an agent's exits. A command block's
+exits are its plugin's, so the operator wires and charges them but does not add,
+rename or remove them. The operator charges an
 exit, and leads an exit to any block, an earlier one included, or to the queue.
 Each action is a `PipelineChange` (`AddExit`, `RenameExit`, `RemoveExit`,
 `ChargeExit`, `Rejoin`, `Place`, `MakeComposite`, `Unpack`, `SetParam`, and
-`InsertOn` for kind `composite`), sent through `foreman pipeline edit`. A definition is
+`InsertOn` for kind `composite` or `command`), sent through `foreman pipeline
+edit`. A definition is
 edited through `foreman composite edit` with the same verbs on its blocks
 (with `out:<exit id>` as a wire end) plus `AddParam`, `RemoveParam`,
 `RenameCompositeExit` and the entry verbs `AddEntry`, `RemoveEntry`,
@@ -217,17 +226,18 @@ A pipeline with any of these problems does not run:
   the block, and its name matches `[a-z-]+`;
 - `empty: claim` appears only on an author exit. An author block has at most
   one claim, and the claim does not return to the queue. Its route reaches a
-  review before any other author block or a park. A check may stand between
-  them;
+  review before any other author block or a park. A command block may stand
+  between them;
 - an agent block has at least one exit;
 - every cycle can end (rule 5);
 - a router filter that counts an exit names one that some block declares;
 - every block is reachable from a source. From every block, some route reaches a
   land, a done or a park;
-- a gate stands before every work block on every wire into it, cycles included;
+- a gate stands before every agent, land and done on every wire into it, cycles
+  included; a command block takes no gate;
 - the workspace rules in `docs/workspace-blocks.md` hold. A route from a branch
   reaches a land or a park. No branch or worktree block stands after an agent or
-  a check. A cycle therefore stays inside one workspace.
+  a command. A cycle therefore stays inside one workspace.
 
 ## State
 

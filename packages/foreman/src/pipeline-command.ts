@@ -26,6 +26,7 @@ import {
 import {
   offersNow,
   pipelinesNow,
+  pluginsNow,
   problemsAgainstLadder,
   problemsOfDrawing,
 } from "./pipeline-check.ts";
@@ -153,7 +154,8 @@ export const pipelineEdit = (input: {
     const file = yield* pipelinesNow;
     const draft = (yield* draftsNow)[input.project] ?? (yield* freshDraft(input.project));
     const composites = { ...file.composites, ...draft.composites };
-    const result = applyChange(draft.pipeline, input.change, composites);
+    const plugins = yield* pluginsNow;
+    const result = applyChange(draft.pipeline, input.change, composites, new Set(), plugins);
     if (result._tag === "Refused") return yield* new PipelineError({ detail: result.reason });
     yield* updateDrafts(paths.drafts, (drafts) => ({
       ...drafts,
@@ -467,14 +469,14 @@ export const pipelineSimulate = (input: {
     const { attemptsPerLevel, pollInterval } = yield* Settings;
     const ladder = yield* readLadder;
     const reviewers = yield* readReviewers;
+    const liveProblems =
+      live._tag === "Failed"
+        ? { problems: live.problems, warnings: [] as ReadonlyArray<string> }
+        : yield* problemsAgainstLadder(live.pipeline);
     const liveForSim =
       live._tag === "Failed"
-        ? { pipeline: EMPTY_PIPELINE, drawn: live.drawn, problems: live.problems }
-        : {
-            pipeline: live.pipeline,
-            drawn: live.drawn,
-            problems: yield* problemsAgainstLadder(live.pipeline),
-          };
+        ? { pipeline: EMPTY_PIPELINE, drawn: live.drawn, ...liveProblems }
+        : { pipeline: live.pipeline, drawn: live.drawn, ...liveProblems };
     const draftExpanded =
       draft === undefined
         ? undefined
@@ -483,8 +485,16 @@ export const pipelineSimulate = (input: {
       draftExpanded === undefined
         ? undefined
         : draftExpanded._tag === "Failed"
-          ? { pipeline: EMPTY_PIPELINE, problems: draftExpanded.problems }
-          : { pipeline: draftExpanded.pipeline, problems: draftExpanded.problems };
+          ? {
+              pipeline: EMPTY_PIPELINE,
+              problems: draftExpanded.problems,
+              warnings: [] as ReadonlyArray<string>,
+            }
+          : {
+              pipeline: draftExpanded.pipeline,
+              problems: draftExpanded.problems,
+              warnings: draftExpanded.warnings,
+            };
     return simulateReport(
       {
         project: input.project,
@@ -758,12 +768,18 @@ const readingOf = (drawing: Drawing, composites: Composites) =>
   Effect.gen(function* () {
     const result = expand(drawing, composites);
     if (result._tag === "Failed") {
-      return { _tag: "Failed" as const, problems: result.problems };
+      return {
+        _tag: "Failed" as const,
+        problems: result.problems,
+        warnings: [] as ReadonlyArray<string>,
+      };
     }
+    const reading = yield* problemsAgainstLadder(result.pipeline);
     return {
       _tag: "Expanded" as const,
       pipeline: result.pipeline,
-      problems: yield* problemsAgainstLadder(result.pipeline),
+      problems: reading.problems,
+      warnings: reading.warnings,
     };
   });
 
@@ -775,7 +791,7 @@ const readingOf = (drawing: Drawing, composites: Composites) =>
 const checkedDrawing = (drawing: Drawing, composites?: Composites) =>
   Effect.gen(function* () {
     const file = yield* pipelinesNow;
-    const problems = yield* problemsOfDrawing(drawing, composites ?? file.composites);
+    const { problems } = yield* problemsOfDrawing(drawing, composites ?? file.composites);
     if (problems.length > 0) return yield* refuse(problems);
   });
 
@@ -814,6 +830,7 @@ const runPipeline = (project: string, drawing: Drawing, addedComposites: Composi
 const shownOf = (project: string, flow: Flow) =>
   Effect.gen(function* () {
     const file = yield* pipelinesNow;
+    const plugins = yield* pluginsNow;
     const { drawing: written, drawn } = yield* drawnPipeline(project);
     const reading = pipelineFor(file, project);
     const draft = (yield* draftsNow)[project];
@@ -823,22 +840,25 @@ const shownOf = (project: string, flow: Flow) =>
         ? null
         : yield* readingOf(draft.pipeline, available).pipe(
             Effect.map((draftReading) =>
-              viewOf(draft.pipeline, draftReading.problems, available, flow),
+              viewOf(draft.pipeline, draftReading.problems, draftReading.warnings, available, flow),
             ),
           );
     const problems =
-      reading._tag === "Failed" ? reading.problems : yield* problemsAgainstLadder(reading.pipeline);
+      reading._tag === "Failed"
+        ? { problems: reading.problems, warnings: [] as ReadonlyArray<string> }
+        : yield* problemsAgainstLadder(reading.pipeline);
     return {
       project,
       drawn,
       choices: {
-        ...choicesOf(available),
+        ...choicesOf(available, plugins),
         // Definitions this project's draft made. `composite show` reads only stored ones, so the pane refuses to open these until the draft is saved.
         unsaved: Object.keys(draft?.composites ?? {}).sort(),
       },
       composites: available,
+      plugins,
       offers: yield* offersNow,
-      ...viewOf(written, problems, available, flow),
+      ...viewOf(written, problems.problems, problems.warnings, available, flow),
       draft: draftJson,
     };
   });
@@ -851,8 +871,14 @@ const shownOf = (project: string, flow: Flow) =>
 const viewOf = (
   drawing: Drawing,
   problems: ReadonlyArray<string>,
+  warnings: ReadonlyArray<string>,
   composites: Composites,
   flow: Flow,
 ) => {
-  return { pipeline: drawing, problems, drawing: writtenDrawingOf(drawing, composites, flow) };
+  return {
+    pipeline: drawing,
+    problems,
+    warnings,
+    drawing: writtenDrawingOf(drawing, composites, flow),
+  };
 };

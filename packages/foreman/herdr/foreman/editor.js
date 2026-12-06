@@ -172,7 +172,9 @@ export class Editor {
       case "filter":
         return configure({ filter: value });
       case "command":
-        return configure({ command: value });
+        return node.kind === "command"
+          ? configure({ set: { ...node.set, command: value } })
+          : configure({ command: value });
       case "onto":
         return configure({
           how: node.how ?? "merge",
@@ -242,15 +244,27 @@ export class Editor {
       .border_color(t.border);
     if (this.inserting !== null) {
       const { from, port, to } = this.inserting;
-      const { insertable = [], composites = [] } = this.pane.shown.choices;
+      const { insertable = [], composites = [], plugins = [] } = this.pane.shown.choices;
       return bar
         .child(div().text_color(t.muted).child(`put on ${from} → ${to}:`))
         .children(
-          insertable.map((kind) =>
-            chip(t, kind, `insert-${kind}`, (cx) => {
-              this.inserting = null;
-              this.pane.change({ _tag: "InsertOn", wire: { from, port }, kind }, cx);
-            }),
+          insertable.flatMap((kind) =>
+            kind === "command"
+              ? plugins.map((plugin) =>
+                  chip(t, plugin.name, `insert-command-${plugin.name}`, (cx) => {
+                    this.inserting = null;
+                    this.pane.change(
+                      { _tag: "InsertOn", wire: { from, port }, kind: "command", of: plugin.name },
+                      cx,
+                    );
+                  }),
+                )
+              : [
+                  chip(t, kind, `insert-${kind}`, (cx) => {
+                    this.inserting = null;
+                    this.pane.change({ _tag: "InsertOn", wire: { from, port }, kind }, cx);
+                  }),
+                ],
           ),
         )
         .children(
@@ -492,8 +506,27 @@ export class Editor {
           .when(this.route !== null, (el) => el.child(this.field(t, "when", `route ${this.route}`)))
           .child(this.field(t, "newRoute"))
           .child(actions);
-      case "check":
-        return box.child(this.field(t, "command")).child(actions);
+      case "command": {
+        const plugin = (this.pane.shown.choices.plugins ?? []).find(
+          (one) => one.name === node.of,
+        );
+        const canSetCommand = (plugin?.params ?? []).includes("command");
+        return box
+          .child(div().text_color(t.muted).child(`of ${node.of}`))
+          .when(canSetCommand, (el) => el.child(this.field(t, "command")))
+          .children(
+            Object.entries(node.set ?? {})
+              .filter(([name]) => name !== "command")
+              .map(([name, value]) =>
+                h_flex()
+                  .gap(6)
+                  .items_center()
+                  .child(div().w(64).text_color(t.muted).child(name))
+                  .child(div().flex_1().truncate().child(String(value))),
+              ),
+          )
+          .child(actions);
+      }
       case "land":
         // `configure` sets a land's how and onto together; an empty onto clears it.
         return box
@@ -540,10 +573,10 @@ export class Editor {
   }
 
   // The ways out of the selected block, each with a way to point it at another
-  // block. An agent's or a check's exits are listed from the block itself, so a
+  // block. An agent's or a command's exits are listed from the block itself, so a
   // return to the queue, which the drawing has no wire for, is listed too.
   exits(t, drawing, node) {
-    if (node.kind === "agent" || node.kind === "check") return this.exitList(t, node);
+    if (node.kind === "agent" || node.kind === "command") return this.exitList(t, node);
     if (node.kind === "composite") return this.instanceExits(t, drawing, node);
     return v_flex()
       .gap(3)
@@ -620,8 +653,8 @@ export class Editor {
       );
   }
 
-  // An agent's or a check's exits: where each leads, the rung it charges, what
-  // an author's empty branch on it means, and the changes it takes. A check's
+  // An agent's or a command's exits: where each leads, the rung it charges, what
+  // an author's empty branch on it means, and the changes it takes. A command's
   // exits keep their names.
   exitList(t, node) {
     const change = (one, cx) => this.pane.change(one, cx);

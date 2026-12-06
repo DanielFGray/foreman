@@ -3,8 +3,9 @@ import { Fleet, labelFor, type Worker } from "../fleet.ts";
 import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
 import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
 import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
-import { type CheckNode, type DoneNode, type LandNode, QUEUE } from "../pipeline.ts";
+import { type CommandNode, type DoneNode, type LandNode, QUEUE } from "../pipeline.ts";
 import { Paths, verifyIn } from "../paths.ts";
+import { readPlugins } from "../plugins-file.ts";
 import { type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { Repository } from "../repository.ts";
@@ -20,12 +21,12 @@ import { makeWorkspaces } from "./workspaces.ts";
 import { reviewToken } from "./world.ts";
 
 /**
- * Landing a finished branch, and running a check block.
+ * Landing a finished branch, and running a command block.
  *
  * Landing is the only code path that moves the operator's branch. No agent
  * holds merge rights, reviewer or author, so every branch passes the same
- * clean-checkout and verification gate. A check runs on the branch tip in the
- * project's proving ground and records its run.
+ * clean-checkout and verification gate. A command block runs on the branch tip
+ * in the project's proving ground and records its run.
  */
 export const makeLanding = Effect.gen(function* () {
   const fleet = yield* Fleet;
@@ -36,6 +37,7 @@ export const makeLanding = Effect.gen(function* () {
   const dispatcherState = yield* DispatcherState;
   const state = dispatcherState.fleet;
   const repoOf = dispatcherState.repoOf;
+  const platform = dispatcherState.platform;
   const { record } = yield* makeRunActions;
   const { park } = yield* makeDispatch;
   const { projectFor, tipOf, baseOf, teardown } = yield* makeWorkspaces;
@@ -370,7 +372,7 @@ export const makeLanding = Effect.gen(function* () {
   });
 
   /**
-   * Runs a check block's command on the task's branch tip, in the project's
+   * Runs a command block's command on the task's branch tip, in the project's
    * proving ground, and records the run against that commit.
    *
    * A pass advances the task past the block for as long as the tip stays
@@ -380,8 +382,24 @@ export const makeLanding = Effect.gen(function* () {
    * neither does a tip that moved while the command ran, so neither records
    * a run, and a later reading checks again.
    */
-  const runCheck = Effect.fn("foreman.check")(function* (task: Item, block: CheckNode) {
+  const runCheck = Effect.fn("foreman.check")(function* (task: Item, block: CommandNode) {
     yield* Effect.gen(function* () {
+      const plugins = (yield* readPlugins(paths.plugins).pipe(Effect.provideContext(platform)))
+        .value.plugins;
+      const plugin = plugins[block.of];
+      if (plugin === undefined) {
+        return yield* Effect.logWarning(
+          `checking ${task.id} at ${block.id}: the plugin ${block.of} is not in the plugins file`,
+        );
+      }
+      const command = typeof block.set["command"] === "string" ? block.set["command"] : undefined;
+      if (block.of !== "check" || command === undefined) {
+        // The command runner is its own build slice; until it lands, only the
+        // built-in check plugin runs here.
+        return yield* Effect.logWarning(
+          `checking ${task.id} at ${block.id}: the ${block.of} plugin has no command this build runs`,
+        );
+      }
       const project = yield* projectFor(task.project);
       if (!project) return;
       const tip = yield* tipOf(task, project);
@@ -401,7 +419,7 @@ export const makeLanding = Effect.gen(function* () {
         project.directory,
         tip,
         base,
-        block.command,
+        command,
         verifyIn(paths.checkouts, project.name),
       );
       if (result._tag === "Held") {
@@ -411,7 +429,7 @@ export const makeLanding = Effect.gen(function* () {
       }
       if ((yield* tipOf(task, project)) !== tip) {
         return yield* Effect.logWarning(
-          `checking ${task.id} at ${block.id}: its work moved while ${block.command} ran`,
+          `checking ${task.id} at ${block.id}: its work moved while ${command} ran`,
         );
       }
 
@@ -420,7 +438,7 @@ export const makeLanding = Effect.gen(function* () {
         project: task.project,
         task: task.id,
         node: block.id,
-        command: block.command,
+        command,
         commit: tip,
         ending: passed ? "passed" : "failed",
       } as const;
@@ -429,7 +447,7 @@ export const makeLanding = Effect.gen(function* () {
         if (!result.verified) {
           yield* tracker.log(
             task.id,
-            `foreman: \`${block.command}\` fails at the commit its work started from as well, so it says nothing about this work, and the check ${block.id} passes it.`,
+            `foreman: \`${command}\` fails at the commit its work started from as well, so it says nothing about this work, and the check ${block.id} passes it.`,
           );
         }
         return;
@@ -441,7 +459,7 @@ export const makeLanding = Effect.gen(function* () {
       yield* Effect.logWarning(`${task.id} failed the check ${block.id}`);
       yield* tracker.log(
         task.id,
-        `foreman: the check ${block.id} ran \`${block.command}\` at ${tip}, and it failed${returns ? ", so the task is back in the queue" : ""}.\n\n${result.output}`,
+        `foreman: the check ${block.id} ran \`${command}\` at ${tip}, and it failed${returns ? ", so the task is back in the queue" : ""}.\n\n${result.output}`,
       );
       if (returns) {
         yield* fleet.notify("Check failed", `${task.id} failed ${block.id} — back in the queue`);
