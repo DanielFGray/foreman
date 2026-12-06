@@ -1,0 +1,453 @@
+import { Effect, Match, SubscriptionRef } from "effect";
+import { Fleet, labelFor, type Worker } from "../fleet.ts";
+import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
+import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
+import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
+import { type CheckNode, type DoneNode, type LandNode, QUEUE } from "../pipeline.ts";
+import { Paths, verifyIn } from "../paths.ts";
+import { type Item, isResearch } from "../records.ts";
+import type { Project } from "../projects.ts";
+import { Repository } from "../repository.ts";
+import { routedCommit } from "../lap.ts";
+import { Tracker } from "../tracker.ts";
+import { makeAgents } from "./agents.ts";
+import { makeDispatch } from "./dispatch.ts";
+import { claimsAlreadyDone } from "./placement.ts";
+import { type PullRequestLanding } from "./model.ts";
+import { makeRunActions } from "./run-actions.ts";
+import { DispatcherState } from "./state.ts";
+import { makeWorkspaces } from "./workspaces.ts";
+import { reviewToken } from "./world.ts";
+
+/**
+ * Landing a finished branch, and running a check block.
+ *
+ * Landing is the only code path that moves the operator's branch. No agent
+ * holds merge rights, reviewer or author, so every branch passes the same
+ * clean-checkout and verification gate. A check runs on the branch tip in the
+ * project's proving ground and records its run.
+ */
+export const makeLanding = Effect.gen(function* () {
+  const fleet = yield* Fleet;
+  const tracker = yield* Tracker;
+  const repository = yield* Repository;
+  const github = yield* Github;
+  const paths = yield* Paths;
+  const dispatcherState = yield* DispatcherState;
+  const state = dispatcherState.fleet;
+  const repoOf = dispatcherState.repoOf;
+  const { record } = yield* makeRunActions;
+  const { park } = yield* makeDispatch;
+  const { projectFor, tipOf, baseOf, teardown } = yield* makeWorkspaces;
+  const { stopAgents } = yield* makeAgents;
+
+  /**
+   * Takes the one step a pull-request landing's reading calls for
+   * (docs/issue-trackers.md, section 3). `merge` says the land step permits
+   * the merge; every other step was gated by the plan, or takes no gate.
+   *
+   * The local proving ground does not run: the repo's required checks are
+   * the verification, and the operator's checkout is never written.
+   */
+  const landPullRequest = Effect.fn("foreman.landPullRequest")(function* (
+    task: Item,
+    worker: Worker | undefined,
+    project: Project,
+    block: LandNode,
+    { reading, merge }: PullRequestLanding,
+    policy: Policy,
+  ) {
+    const branch = labelFor(task.id);
+    const approved = routedCommit(task);
+    if (approved === undefined) return;
+    const settings = pullRequestOf(policy, task.project);
+    switch (reading._tag) {
+      case "Unreadable":
+        return;
+
+      // Push first: a publish that stopped after the push finds no PR on
+      // the next reading, pushes the same commit again (a no-op) and opens
+      // the PR then. An open PR behind the approved commit only takes the push.
+      case "Unpublished": {
+        const repo = yield* repoOf(task.project);
+        yield* repository.push(project.directory, approved, branch);
+        if (reading.open !== undefined) {
+          return yield* Effect.logInfo(`pushed ${task.id} to PR #${reading.open.number}`);
+        }
+        const closes = closingLine(task.id, trackerOf(policy, task.project));
+        const number = yield* createPullRequest(repo, {
+          head: branch,
+          base: yield* repository.trunkBranch(project.directory, branch),
+          title: task.title,
+          body: [`foreman: ${task.id}, reviewed and approved at ${block.id}.`, closes]
+            .filter((line) => line !== undefined)
+            .join("\n\n"),
+        });
+        yield* tracker.log(task.id, `foreman: opened pull request #${number} in ${repo}.`);
+        return yield* Effect.logInfo(`opened PR #${number} for ${task.id} (${project.name})`);
+      }
+
+      // Somebody pushed to the PR. The head is the task's tip, so the
+      // approval is void and placement sends the task to review again.
+      case "Moved": {
+        const fetched = yield* repository.fetchBranch(project.directory, branch);
+        if (fetched === "Updated") {
+          return yield* tracker.log(
+            task.id,
+            `foreman: pull request #${reading.pr.number} has a new head, ${reading.pr.head}, which the review did not read. It is fetched into ${branch} for the next review.`,
+          );
+        }
+        return yield* park({
+          task,
+          worker,
+          why: `pull request #${reading.pr.number} was rewritten: its head ${reading.pr.head} does not descend from ${branch}`,
+        });
+      }
+
+      case "Merged": {
+        yield* tracker.log(
+          task.id,
+          `foreman: pull request #${reading.pr.number} is merged, so the work is on the remote trunk.`,
+        );
+        yield* Effect.logInfo(`landed ${task.id} (${project.name}) by PR #${reading.pr.number}`);
+        yield* record(task, { _tag: "Landed" }, undefined);
+        yield* fleet.notify("Task landed", `${task.id} ${task.title}`);
+        yield* teardown(task);
+        // The commits are on the remote trunk, which the checkout has not
+        // pulled, so `remove` keeps the branch as unmerged work.
+        return yield* repository.dropBranch(project.directory, branch);
+      }
+
+      case "Closed":
+        return yield* Match.value(settings.closed).pipe(
+          Match.when("park", () =>
+            park({
+              task,
+              worker,
+              why: `pull request #${reading.pr.number} was closed without a merge`,
+            }),
+          ),
+          Match.when("requeue", () =>
+            tracker
+              .log(
+                task.id,
+                `foreman: pull request #${reading.pr.number} was closed without a merge. Returned to the queue at the same rung; the next publish opens a new pull request.`,
+              )
+              .pipe(Effect.andThen(record(task, { _tag: "Withdrawn" }, undefined))),
+          ),
+          Match.when("cancel", () =>
+            tracker
+              .log(
+                task.id,
+                `foreman: pull request #${reading.pr.number} was closed without a merge, so the task is canceled.`,
+              )
+              .pipe(Effect.andThen(tracker.cancel(task.id))),
+          ),
+          Match.exhaustive,
+        );
+
+      case "Open": {
+        const { pr, checks } = reading;
+        const repo = yield* repoOf(task.project);
+        if (pr.mergeState === "DIRTY") {
+          yield* tracker.log(
+            task.id,
+            `foreman: pull request #${pr.number} no longer merges into its base, because the trunk moved after the branch was cut. Returned to the queue at the same rung. Merge the current trunk into ${branch} and resolve the conflicts before anything else.`,
+          );
+          yield* record(task, { _tag: "Conflicted" }, undefined);
+          return yield* fleet.notify("Landing failed", `${task.id}: PR #${pr.number} conflicts`);
+        }
+        if (checks.verdict === "fail") {
+          yield* tracker.log(
+            task.id,
+            `foreman: a required check failed on pull request #${pr.number}, so it was not merged and the task is back in the queue.\n\n${checks.output}`,
+          );
+          yield* record(task, { _tag: "Broke" }, undefined);
+          return yield* fleet.notify("Landing failed", `${task.id}: PR #${pr.number} check failed`);
+        }
+        // The review run's verdict goes on the PR once per approved commit.
+        if (!pr.reviewed.includes(approved)) {
+          const token = reviewToken(settings.reviewTokenEnv);
+          yield* reviewPullRequest(
+            repo,
+            pr.number,
+            settings.review === "approve" && token !== undefined
+              ? { kind: "approve", token }
+              : { kind: "comment" },
+            yield* reviewSummary(task),
+          );
+        }
+        if (!merge || checks.verdict === "pending") return;
+        if (!MERGEABLE.has(pr.mergeState)) {
+          // A review GitHub still wants clears when the operator gives it;
+          // a branch that must be brought up to date does not clear by itself.
+          if (pr.mergeState === "BEHIND") {
+            yield* Effect.logWarning(
+              `PR #${pr.number} of ${task.id} must be brought up to date with its base before it merges`,
+            );
+          }
+          return;
+        }
+        if (checks.verdict === "none") {
+          yield* tracker.log(
+            task.id,
+            `foreman: ${repo} requires no checks, so pull request #${pr.number} merges on review alone.`,
+          );
+        }
+        yield* mergePullRequest(repo, pr.number, approved);
+        return yield* Effect.logInfo(`merged PR #${pr.number} of ${task.id} (${project.name})`);
+      }
+    }
+  });
+
+  /**
+   * The verdict a reviewer left in the task's log: its latest entry that
+   * foreman did not write.
+   */
+  const reviewSummary = (task: Item) =>
+    tracker
+      .logs(task.id)
+      .pipe(
+        Effect.map(
+          (logs) =>
+            logs.findLast((entry) => !entry.message.startsWith("foreman:"))?.message ??
+            `foreman: approved at ${routedCommit(task) ?? "?"}.`,
+        ),
+      );
+
+  const land = Effect.fn("foreman.land")(function* (
+    task: Item,
+    worker: Worker | undefined,
+    block: LandNode | DoneNode,
+    pullRequest: PullRequestLanding | undefined,
+    policy: Policy,
+  ) {
+    yield* Effect.gen(function* () {
+      const project = yield* projectFor(task.project);
+      if (!project) return;
+
+      // A done block ends a route with no branch: the author committed onto
+      // the operator's branch, and the reviewer approved what it read there.
+      // Nothing is left to merge or prove, but the approval holds only while
+      // the checkout is still at the commit the reviewer read: a later commit
+      // voids it, and the next review reads the new one.
+      if (block.kind === "done") {
+        const approved = routedCommit(task);
+        const head = yield* repository.head(project.directory);
+        if (approved === undefined || head !== approved) {
+          return yield* Effect.logWarning(
+            `completing ${task.id} (${project.name}) refused: the checkout moved after its approval`,
+          );
+        }
+        yield* tracker.log(
+          task.id,
+          `foreman: completed at ${block.id}. The work was committed onto ${project.name}'s branch, so nothing was merged.`,
+        );
+        yield* Effect.logInfo(`completed ${task.id} (${project.name}) at ${block.id}`);
+        yield* record(task, { _tag: "Landed" }, undefined);
+        yield* fleet.notify("Task done", `${task.id} ${task.title}`);
+        return yield* teardown(task);
+      }
+
+      // The plan reads the PR of every pull-request landing it makes.
+      const how = block.how ?? "merge";
+      if (how === "pull-request") {
+        if (pullRequest === undefined) return;
+        return yield* landPullRequest(task, worker, project, block, pullRequest, policy).pipe(
+          Effect.provideService(Github, github),
+        );
+      }
+
+      // The commit the reviewer read is the commit that lands. A tip that moved
+      // since the approval voids it, and the next review reads the new one.
+      const approved = routedCommit(task);
+      const tip = yield* repository.tip(project.directory, labelFor(task.id));
+      if (approved === undefined || tip !== approved) {
+        return yield* Effect.logWarning(
+          `landing ${task.id} (${project.name}) refused: ${labelFor(task.id)} moved after its approval`,
+        );
+      }
+
+      const result = yield* repository.merge(
+        project.directory,
+        labelFor(task.id),
+        approved,
+        project.verify,
+        verifyIn(paths.checkouts, project.name),
+        `Merge ${labelFor(task.id)}: ${task.title}`,
+        how,
+      );
+      // The approval is a run that names the commit it read, so a later tick
+      // lands from it with no pane at all — and a project can stay dirty for hours.
+      if (result._tag === "Held") {
+        // An operator editing, or another task's branch out in the checkout,
+        // clears itself and is not worth a line every poll. Any other hold — a missing landing target, a machine foreman
+        // could not run — never clears and must not retry in silence.
+        if (result.reason !== "dirty" && result.reason !== "busy" && result.detail) {
+          yield* Effect.logWarning(`landing ${task.id} (${project.name}) held: ${result.detail}`);
+        }
+        return yield* stopAgents(worker);
+      }
+
+      // A conflict is not evidence about the model, so it does not climb.
+      // Every author branches from the trunk's tip, so a branch whose tip
+      // has not moved fast-forwards and cannot conflict at all: a conflict
+      // therefore means the trunk moved after this branch was cut, which no
+      // model is stronger or weaker at avoiding. Spending a better one on
+      // the retry buys nothing, and it is the resolution — not the work —
+      // that is outstanding. A task that genuinely cannot get past it still
+      // ends stopped, and `retryAttempt` is what bounds that.
+      if (result._tag === "Rejected") {
+        yield* Effect.logWarning(`landing ${task.id} (${project.name}) rejected: ${result.detail}`);
+        yield* tracker.log(
+          task.id,
+          `foreman: this branch no longer merges into ${project.name}'s checkout, because the trunk moved after the branch was cut:\n\n${result.detail}\n\nReturned to the queue at the same rung. Merge the current trunk into this branch and resolve those paths before anything else — the work already on the branch may have been overtaken, so read what the trunk did to those files before assuming the branch's version is the one to keep.`,
+        );
+        yield* record(task, { _tag: "Conflicted" }, undefined);
+        return yield* fleet.notify(
+          "Landing failed",
+          `${task.id} is behind ${project.name} — back in the queue to rebase`,
+        );
+      }
+
+      // The branch broke the project. Nothing reached the checkout, so what
+      // the task needs is the output — the next author's whole job is the
+      // failure below.
+      if (result._tag === "Broke") {
+        yield* Effect.annotateCurrentSpan("verification", "broken");
+        yield* Effect.logWarning(`landing ${task.id} broke ${project.name}'s verification`);
+        yield* tracker.log(
+          task.id,
+          `foreman: merging this branch fails ${project.name}'s verification, so it was not landed and the task is back in the queue.\n\n${result.output}`,
+        );
+        yield* record(task, { _tag: "Broke" }, undefined);
+        return yield* fleet.notify(
+          "Landing reverted",
+          `${task.id} broke ${project.name} — back in the queue`,
+        );
+      }
+
+      // Both remaining verdicts end the task, and differ only in what foreman
+      // may honestly say it did. `Present` wrote nothing and ran nothing, so
+      // it claims neither a merge nor a verification. Two things reach it:
+      // an interrupted landing whose merge had already gone in, and a branch
+      // whose author named its claim exit and whose
+      // reviewer confirmed it. The verdict cannot tell them apart — an empty
+      // branch is contained by any checkout — so the label the author left
+      // is what names the one in the log.
+      if (result._tag === "Present") {
+        yield* Effect.logInfo(
+          `${task.id} (${project.name}) was already in the checkout; completing`,
+        );
+        yield* tracker.log(
+          task.id,
+          claimsAlreadyDone((yield* SubscriptionRef.get(state)).pipelines, task)
+            ? `foreman: ${project.name}'s trunk already does what this task asked, and the reviewer confirmed it. Nothing was merged and nothing was verified — the backlog had outlived the work.`
+            : isResearch(task)
+              ? `foreman: this task's deliverable was a report, and the reviewer confirmed it against its evidence in the log. Nothing was merged and nothing was verified — there was no code to land.`
+              : `foreman: ${project.name}'s checkout already contained this branch, so there was nothing to merge. An earlier landing put the commits in without reaching this step.`,
+        );
+      } else {
+        if (!result.verified) {
+          yield* tracker.log(
+            task.id,
+            `foreman: landed on git's exit code alone — ${project.name} names no verification command, or its checkout was already failing before the merge.`,
+          );
+        }
+
+        // The one line in this file that records a write to a directory a
+        // person also works in. Everything else foreman does happens in a
+        // worktree it owns and can throw away.
+        yield* Effect.logInfo(
+          `landed ${task.id} (${project.name})${result.verified ? "" : ", unverified"}`,
+        );
+      }
+
+      yield* record(task, { _tag: "Landed" }, undefined);
+      yield* fleet.notify("Task landed", `${task.id} ${task.title}`);
+      yield* teardown(task);
+    }).pipe(Effect.catch((error) => Effect.logWarning(`landing ${task.id} failed: ${error}`)));
+  });
+
+  /**
+   * Runs a check block's command on the task's branch tip, in the project's
+   * proving ground, and records the run against that commit.
+   *
+   * A pass advances the task past the block for as long as the tip stays
+   * there. A failure returns it to the queue a rung up with the output in its
+   * log, as broken verification does at a landing: the next author's job is
+   * the failure. A ground that is not ready says nothing about the branch, and
+   * neither does a tip that moved while the command ran, so neither records
+   * a run, and a later reading checks again.
+   */
+  const runCheck = Effect.fn("foreman.check")(function* (task: Item, block: CheckNode) {
+    yield* Effect.gen(function* () {
+      const project = yield* projectFor(task.project);
+      if (!project) return;
+      const tip = yield* tipOf(task, project);
+      if (tip === undefined) {
+        return yield* Effect.logWarning(
+          `checking ${task.id} at ${block.id}: ${labelFor(task.id)} is gone`,
+        );
+      }
+      const base = yield* baseOf(task, project);
+      if (base === undefined) {
+        return yield* Effect.logWarning(
+          `checking ${task.id} at ${block.id}: no commit its work started from`,
+        );
+      }
+
+      const result = yield* repository.check(
+        project.directory,
+        tip,
+        base,
+        block.command,
+        verifyIn(paths.checkouts, project.name),
+      );
+      if (result._tag === "Held") {
+        return yield* Effect.logWarning(
+          `checking ${task.id} at ${block.id} held: ${result.detail}`,
+        );
+      }
+      if ((yield* tipOf(task, project)) !== tip) {
+        return yield* Effect.logWarning(
+          `checking ${task.id} at ${block.id}: its work moved while ${block.command} ran`,
+        );
+      }
+
+      const passed = result._tag === "Passed";
+      const check = {
+        project: task.project,
+        task: task.id,
+        node: block.id,
+        command: block.command,
+        commit: tip,
+        ending: passed ? "passed" : "failed",
+      } as const;
+      yield* record(task, { _tag: "Checked", block, check }, undefined);
+      if (passed) {
+        if (!result.verified) {
+          yield* tracker.log(
+            task.id,
+            `foreman: \`${block.command}\` fails at the commit its work started from as well, so it says nothing about this work, and the check ${block.id} passes it.`,
+          );
+        }
+        return;
+      }
+
+      // The step wrote what the block's `failed` exit says; this reports it.
+      const exit = block.exits.find((candidate) => candidate.id === "failed");
+      const returns = exit?.to === QUEUE;
+      yield* Effect.logWarning(`${task.id} failed the check ${block.id}`);
+      yield* tracker.log(
+        task.id,
+        `foreman: the check ${block.id} ran \`${block.command}\` at ${tip}, and it failed${returns ? ", so the task is back in the queue" : ""}.\n\n${result.output}`,
+      );
+      if (returns) {
+        yield* fleet.notify("Check failed", `${task.id} failed ${block.id} — back in the queue`);
+      }
+    }).pipe(Effect.catch((error) => Effect.logWarning(`checking ${task.id} failed: ${error}`)));
+  });
+
+  return { landPullRequest, reviewSummary, land, runCheck };
+});

@@ -16,10 +16,11 @@ import {
   type Plan,
   planFrom,
   workspaceOf,
-} from "./dispatcher.ts";
+} from "./dispatcher/index.ts";
 import { labelFor, type Worker } from "./fleet.ts";
 import { isEnabled, mayAuthor } from "./ladder.ts";
 import {
+  blockOf,
   type Exit,
   isUnderReview,
   type Pipeline,
@@ -404,7 +405,7 @@ const planOf = (sim: Sim) => {
     scopes: new Map(),
     pipelines,
     placed: tasks.map((task) => ({ task, placement: placementOf(sim, task) })),
-    dirty: new Set(),
+    changes: new Map(),
     // The simulation reads no GitHub, so a pull-request landing never takes a step in it.
     pullRequests: new Map(),
   });
@@ -496,7 +497,9 @@ const snapshot = (sim: Sim, now: number) => {
           ? "parked"
           : placement._tag === "ExitGone"
             ? "gone"
-            : "outside";
+            : placement._tag === "Idle"
+              ? "idle"
+              : "outside";
     return { task: id, node: nodeOf(placement), state };
   });
   const last = sim.frames.at(-1);
@@ -560,17 +563,14 @@ const workerOf = (sim: Sim, task: Item): Worker | undefined =>
         repository: undefined,
         state: "working",
         since: undefined,
+        owner: "foreman",
         roles: new Map(),
       }
     : undefined;
 
 /** The block a placement names, if any. */
 const nodeOf = (placement: Placement): string | null =>
-  placement._tag === "At"
-    ? placement.stands
-    : placement._tag === "Parked" || placement._tag === "ExitGone"
-      ? placement.node
-      : null;
+  placement._tag === "At" ? placement.stands : (blockOf(placement) ?? null);
 
 const hoursOf = (hours: number): number => Math.round(hours * 100) / 100;
 

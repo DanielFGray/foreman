@@ -63,7 +63,7 @@ export type RunEvent =
   | { readonly _tag: "Checked"; readonly block: CheckNode; readonly check: CheckRun }
   /** The task's work is in the operator's checkout: merged, already present, or done. */
   | { readonly _tag: "Landed" }
-  /** The branch would not merge because the trunk moved after it was cut. */
+  /** The branch would not merge because the trunk moved after the branch was cut from it. */
   | { readonly _tag: "Conflicted" }
   /**
    * The operator closed the task's pull request without a merge, and the
@@ -266,7 +266,10 @@ export const openAgentOf = (
  */
 export const ranAt = (task: Pick<Item, "runs" | "charges">, ladder: Ladder): string => {
   const next = authorFor(ladder, failuresOf(task));
-  return authoredBy(task) ?? (next._tag === "Dispatch" ? next.rung.name : ladder[0].name);
+  const bottom = ladder[0];
+  // A dispatch only reaches here with rungs to name, so an empty ladder is a caller's bug.
+  if (bottom === undefined) throw new Error("ranAt read an empty ladder");
+  return authoredBy(task) ?? (next._tag === "Dispatch" ? next.rung.name : bottom.name);
 };
 
 /** The row of an event that writes nothing. */

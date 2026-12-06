@@ -3,13 +3,14 @@ import { BunServices } from "@effect/platform-bun";
 import { Array as Arr, Context, Effect, FileSystem, Layer, Path, Schema, Stream } from "effect";
 import { RepositoryError } from "./errors.ts";
 
-export { RepositoryError };
-
 /** The namespace `labelFor` puts every branch foreman authors under. */
 const ours = "foreman/";
 
 /** Why a checkout is not free to work against. */
 export type HoldReason = "dirty" | "noBranch" | "busy" | "unreadable" | "ambiguous";
+
+/** Why a project is held: a checkout reason, a tracker that did not answer, or a ladder that cannot dispatch. */
+export type ProjectHoldReason = HoldReason | "unreachable" | "ladder";
 
 /**
  * Whether a checkout is free to work against, and if not, why.
@@ -72,14 +73,17 @@ const dirtyPaths = (status: string): ReadonlyArray<string> => {
  * The script a project may keep to make a fresh worktree usable. A path rather
  * than a config field: the project is what knows how to build itself, and
  * saying it twice lets the two drift.
+ *
+ * The project scripts carry no extension, like git hooks: the role is the name,
+ * and the file's `#!` line picks the language.
  */
-const SETUP_SCRIPT = "scripts/worktree-setup.sh";
+const SETUP_SCRIPT = "scripts/worktree-setup";
 
 /** The script a project keeps to decide whether it works; see `scriptsOf`. */
-const VERIFY_SCRIPT = "scripts/verify.sh";
+const VERIFY_SCRIPT = "scripts/verify";
 
 /** The script a project keeps to serve a worktree for a look; see `scriptsOf`. */
-const PREVIEW_SCRIPT = "scripts/preview.sh";
+const PREVIEW_SCRIPT = "scripts/preview";
 
 /**
  * The checkout a project's tasks branch from and merge back into.
@@ -426,20 +430,20 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       fs.makeDirectory(path.dirname(proving), { recursive: true }).pipe(Effect.ignore);
 
     /**
-     * Installs a proving ground's dependencies, the same way a task worktree
-     * gets them.
+     * Installs a directory's dependencies via the project's setup script, the
+     * same way a task worktree gets them.
      *
      * A checkout of source alone cannot run a test suite, and a verification
      * that could not run must never read as green — that is the one gate the
-     * whole landing rests on. So a failed setup holds the project: it is the
-     * machine's fault or the project's, never the branch's.
+     * whole landing rests on. A failed setup holds the landing because it is
+     * the machine's fault or the project's, never the branch's.
      */
-    const prepare = (proving: string) =>
+    const prepare = (directory: string) =>
       Effect.gen(function* () {
-        const script = `${proving}/${SETUP_SCRIPT}`;
+        const script = `${directory}/${SETUP_SCRIPT}`;
         const present = yield* fs.exists(script).pipe(Effect.orElseSucceed(() => false));
         if (!present) return undefined;
-        const result = yield* check(proving, `./${SETUP_SCRIPT}`);
+        const result = yield* check(directory, `./${SETUP_SCRIPT}`);
         return result.passed
           ? undefined
           : ({ _tag: "Held", detail: `proving ground setup failed:\n${result.output}` } as const);
@@ -771,13 +775,15 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       leaveBranch,
 
       /**
-       * Whether the checkout has uncommitted changes, untracked files included.
-       * A task starts in the operator's checkout only from a clean tree: git
-       * carries edits across a branch switch, and an agent on the operator's
-       * branch would commit them as its own.
+       * The paths with uncommitted changes, untracked files included; empty
+       * when the tree is clean. A task starts in the operator's checkout only
+       * from a clean tree: git carries edits across a branch switch, and an
+       * agent on the operator's branch would commit them as its own.
        */
-      dirty: (directory: string) =>
-        status(directory, "all").pipe(Effect.map((text) => text !== "")),
+      changes: (directory: string) =>
+        gitRaw(directory, "status", "--porcelain", "-z", "--untracked-files=all").pipe(
+          Effect.map(dirtyPaths),
+        ),
 
       /** The commit HEAD names: the operator's branch tip, where a direct task works. */
       head: (directory: string) => gitOutput(directory, "rev-parse", "HEAD"),
@@ -903,6 +909,114 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           Effect.map((sha) => (sha === "" ? undefined : sha)),
           Effect.orElseSucceed(() => undefined),
         ),
+
+      /**
+       * How many commits `branch` has taken since `since`, or nothing when git
+       * cannot say (no such branch, or no commit on it that old).
+       *
+       * Counted from the commit the branch's first-parent line stood at then,
+       * not with `--since`: `--since` filters by each commit's own date, so a
+       * month-old commit merged yesterday would be left out of what the branch
+       * took after the date. A fast-forward of old commits onto the line can
+       * still undercount, since those commits keep their own dates.
+       */
+      commitsSince: (directory: string, branch: string, since: Date) =>
+        Effect.gen(function* () {
+          const ref = `refs/heads/${branch}`;
+          const then = yield* gitOutput(
+            directory,
+            "rev-list",
+            "-1",
+            "--first-parent",
+            `--before=${since.toISOString()}`,
+            ref,
+          );
+          if (then === "") return undefined;
+          return Number(yield* gitOutput(directory, "rev-list", "--count", `${then}..${ref}`));
+        }).pipe(Effect.orElseSucceed(() => undefined)),
+
+      /**
+       * Brings a task's branch up to its target in the task's own worktree,
+       * before an author starts there, and says what it did.
+       *
+       * An author on a branch cut weeks ago works against code that has moved,
+       * and its branch is likelier to conflict at landing the longer it waits.
+       * Taking the target in has one right answer when git can do it alone, so
+       * foreman does it, and only hands the author what needs judgement:
+       *
+       * - A branch with commits of its own takes the target as a merge commit.
+       *   Never a rebase: a rebase writes commits nobody reviewed. The merge
+       *   moves the branch's fork point to the target's tip, so the reviewer's
+       *   `git diff <base> HEAD` still shows only the task's own change.
+       * - A branch with no commits the target lacks is cut again at the
+       *   target's tip. Deleting it
+       *   first starts a new reflog, so `branches` still reads it as `empty`:
+       *   a fast-forward would move the tip off the commit the reflog says it
+       *   was created at, and an untouched branch would read as work.
+       * - A merge that would conflict is not started (`merge-tree` reads no
+       *   index and takes no lock), and neither is one over uncommitted work:
+       *   both come back for the author's prompt, with the worktree untouched.
+       *
+       * Called only on a worktree foreman made; the operator's checkout is
+       * never merged into here.
+       */
+      catchUp: (worktree: string, branch: string) =>
+        Effect.gen(function* () {
+          const target = yield* landsOn(worktree, branch);
+          const trunk = `refs/heads/${target}`;
+          const behind = Number(
+            yield* gitOutput(worktree, "rev-list", "--count", `${branch}..${trunk}`),
+          );
+          if (behind === 0) return { _tag: "Current" } as const;
+          if ((yield* status(worktree, "all")) !== "") {
+            return { _tag: "Uncommitted", target, behind } as const;
+          }
+          const ahead = Number(
+            yield* gitOutput(worktree, "rev-list", "--count", `${trunk}..${branch}`),
+          );
+          if (ahead === 0) {
+            yield* gitOutput(worktree, "switch", "--quiet", "--detach", trunk);
+            yield* gitOutput(worktree, "branch", "--quiet", "-D", branch);
+            // `--track` records the target as upstream in the same command,
+            // so the branch never stands without one.
+            yield* gitOutput(worktree, "switch", "--quiet", "--create", branch, "--track", trunk);
+            return { _tag: "Recut", target, behind } as const;
+          }
+          const trial = yield* git(worktree, "merge-tree", "--write-tree", branch, trunk);
+          if (trial.exitCode === 1) {
+            return {
+              _tag: "Conflicts",
+              target,
+              behind,
+              paths: conflictsOf(trial.stdout).paths,
+            } as const;
+          }
+          const merged = yield* git(
+            worktree,
+            "merge",
+            "--no-ff",
+            "-m",
+            `Merge ${target} into ${branch}`,
+            trunk,
+          );
+          if (merged.exitCode !== 0) {
+            // merge-tree said it merges, so this is the machine or a hook, not
+            // the content. Leave the worktree as the author would find it.
+            yield* git(worktree, "merge", "--abort");
+            return {
+              _tag: "Refused",
+              target,
+              behind,
+              detail: (merged.stderr || merged.stdout).trim(),
+            } as const;
+          }
+          return {
+            _tag: "Merged",
+            target,
+            behind,
+            commit: yield* gitOutput(worktree, "rev-parse", "HEAD"),
+          } as const;
+        }),
 
       /**
        * Every branch foreman owns in this checkout, and the three facts git
@@ -1194,7 +1308,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
        * testing anything in it.
        *
        * `proving` is a scratch checkout of the same project — see
-       * `verifyDirectoryFor`. The merge is made there and `verify`, the
+       * `verifyIn`. The merge is made there and `verify`, the
        * project's own command for deciding whether it works, is run there;
        * only a clean answer is applied to the target, and only if its tip has
        * not moved in the meantime. So the target is written exactly once per
@@ -1221,7 +1335,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         proving: string,
         message: string,
         how: How,
-      ) =>
+      ): Effect.Effect<Landing, RepositoryError> =>
         Effect.gen(function* () {
           // A branch-mode task has its branch out in this checkout. Landing it
           // starts by checking the operator's branch out again, so every step
@@ -1334,6 +1448,33 @@ export interface Branch {
 }
 
 /** Why an unmerged branch would not land, and the problem that blocks it. */
+/**
+ * What `catchUp` did to a task's branch before an author started on it.
+ * `behind` is how many of the target's commits the branch lacked.
+ */
+export type CatchUp =
+  | { readonly _tag: "Current" }
+  | {
+      readonly _tag: "Merged";
+      readonly target: string;
+      readonly behind: number;
+      readonly commit: string;
+    }
+  | { readonly _tag: "Recut"; readonly target: string; readonly behind: number }
+  | {
+      readonly _tag: "Conflicts";
+      readonly target: string;
+      readonly behind: number;
+      readonly paths: ReadonlyArray<string>;
+    }
+  | { readonly _tag: "Uncommitted"; readonly target: string; readonly behind: number }
+  | {
+      readonly _tag: "Refused";
+      readonly target: string;
+      readonly behind: number;
+      readonly detail: string;
+    };
+
 export interface Stale {
   /** The paths both branches change, which a rebase would have to reconcile. */
   readonly paths: ReadonlyArray<string>;
@@ -1343,7 +1484,7 @@ export interface Stale {
    *
    * A modify/delete conflict needs a different answer from a content conflict:
    * the target deleted a path the branch changed, so the branch's change is
-   * either superseded or must be re-expressed against what replaced the path.
+   * either overtaken or must be carried onto what takes the path's place.
    */
   readonly modifyDelete: boolean;
 }

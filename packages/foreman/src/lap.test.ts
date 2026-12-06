@@ -21,6 +21,7 @@ import { place, STANDARD_PIPELINES } from "./pipeline.ts";
 import { renameExit, setEmpty } from "./pipeline-belt.ts";
 import { pipelineOf } from "./pipeline-fixture.ts";
 import { factsOf } from "./pipeline-facts.ts";
+import { Paths } from "./paths.ts";
 import { Records } from "./records.ts";
 import { Tracker } from "./tracker.ts";
 import { type RunEvent, stepOf } from "./run-step.ts";
@@ -193,7 +194,12 @@ describe("the readers against a scratch store", () => {
         }).pipe(
           Effect.provide(
             Records.layer.pipe(
-              Layer.provide(Layer.mergeAll(connectionAt(process.env.TASKS_DB!), BunServices.layer)),
+              Layer.provide(
+                Layer.mergeAll(
+                  connectionAt(process.env.TASKS_DB!),
+                  Paths.layer.pipe(Layer.provideMerge(BunServices.layer)),
+                ),
+              ),
             ),
           ),
         ),

@@ -27,21 +27,19 @@ Agents work where the blocks before them put the task:
 | Blocks before the agent | The agent works in | On |
 |---|---|---|
 | branch, worktree | a separate worktree | the task's branch (`worktree`) |
-| branch | your checkout | the task's branch (`checkout`, the default) |
+| branch | your checkout | the task's branch (`checkout`) |
 | none | your checkout | your current branch (`direct`) |
 
-A project with no drawn pipeline runs the `checkout` choice. `foreman pipeline
-use <checkout|worktree|direct> [--land merge|fast-forward|pull-request] [--onto
-<branch>] --project <name>` draws the standard pipeline of that workspace as the
-project's pipeline, through the same file code as the pipeline editor. `--land`
-is the land's `how` (default `merge`). `--onto` is its `onto` (default none: the
-branch your checkout has out). A pull-request land comes with its publish gate.
-A direct route lands nothing, so `use direct` refuses `--land` and `--onto`. It
-also refuses when the project already has a drawing that is no standard pipeline,
-so a hand-drawn pipeline is never lost.
+A project with no drawn pipeline runs the empty pipeline and takes no task. An
+empty drawing can start from the standard pipeline of one of these workspaces:
+the palette's Start from on the project's page, or `foreman pipeline edit` with
+`{"_tag":"StartFrom","standard":"worktree"}` (or `checkout`, `direct`). The
+start goes into the draft like any edit, so the operator changes the land's
+`how` and `onto` there and saves. A start is refused on a drawing that has
+blocks, so a hand-drawn pipeline is never lost.
 
 A worktree task can be served for a look. `foreman preview <task>` runs the
-project's `scripts/preview.sh` in the task's worktree, in the hc terminal
+project's `scripts/preview` in the task's worktree, in the hc terminal
 `preview-<task>`, and prints that terminal's address. A preview terminal that is
 still live is used again. The `preview` action shows only on a row whose task has
 a worktree, in a project that keeps the script. A task in your checkout needs no
@@ -117,6 +115,18 @@ preview: your own dev server serves it.
   target that moved after the branch was cut returns the task to the queue at the
   same rung, as a conflict does. Foreman never rebases: a rebase makes a commit
   the reviewer did not read.
+- **An author's worktree branch takes in its target before the author starts.**
+  `Repository.catchUp` runs after the worktree opens and before setup, so setup
+  installs what the merged tree needs. A branch with commits of its own takes the
+  target as a merge commit. The merge moves the branch's fork point to the
+  target's tip, so the reviewer's `git diff <base> HEAD` still shows only the
+  task's own change. A branch with no commits is deleted and cut again at the
+  target's tip, so its reflog still reads it as empty. Foreman starts no merge
+  that `merge-tree` says conflicts, and no merge over uncommitted work. Each of
+  those comes back to the author's Workspace section, which tells it to merge the
+  target first. A reviewer's workspace is not merged into: the merge would move
+  the tip the reviewer approves. Your checkout is never merged into, so branch
+  and direct routes skip this.
 - **Empty-branch detection reads the branch's own history.** After a fast-forward
   landing, the tip can be on the trunk's first-parent line and still contain
   commits from the task branch.

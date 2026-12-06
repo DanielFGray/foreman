@@ -50,7 +50,7 @@ a claim made by hand.
 | How many tries has this rung had? | its author runs on the rung that ended `stopped` or `vanished` since the rung's last charge                                                                                                                                            |
 | Is this one waiting on a person?  | every configured rung has failed it, or it has a park                                                                                                                                                                                  |
 | Is this task mine to review?      | it has an author run                                                                                                                                                                                                                   |
-| Is this worker mine?              | the checkout in its terminals' `fm.repo` label                                                                                                                                                                                         |
+| Is this worker mine?              | the `fm.fleet` label marks foreman's; a foreman terminal's `fm.repo` checkout scopes it; a hand terminal (`fm.task` only) is read and never acted on                                                                                   |
 | Which projects are in play?       | the git checkouts of the operator's open herdr-app spaces                                                                                                                                                                              |
 | Is this project free to work in?  | `git` in its checkout                                                                                                                                                                                                                  |
 
@@ -59,10 +59,12 @@ instead of orphaning them.
 
 The policy file (`src/policy-file.ts`, Schemas and pure rules in `src/policy.ts`),
 the pipelines file (`src/pipeline-file.ts`), the drafts file beside it
-(`src/pipeline-draft.ts`) and the instructions files in `prompts/` beside them
-(`src/prompt.ts`) are the only durable things foreman holds, because nothing in
-the world records the operator's intention. The policy holds `paused`,
-`slots`, a default for each spending step (`author`, `climb`, `review`, `publish`, `land`)
+(`src/pipeline-draft.ts`), the plugins file beside them (`src/plugins-file.ts`,
+Schemas and pure rules in `src/plugins.ts`) and the instructions files in
+`prompts/` beside them (`src/prompt.ts`) are the only durable things foreman
+holds, because nothing in the world records the operator's intention. The
+policy holds `paused`, `slots`, a default for each spending step
+(`author`, `climb`, `review`, `publish`, `land`)
 (`on` runs it, `ask` holds it for one approval per task, `off` does nothing),
 grants that widen the default for one task or epic, and `projects`: a
 project's own `paused`, its own mode for any step, which replace the
@@ -82,9 +84,12 @@ sits in the policy file's directory, and both are written through `rewrite` in
 the pipeline the operator is still drawing for a project, with the drawn
 pipeline the draft began from. The files are `{ pipelines, composites }` and `{ drafts, composites }`:
 the composite definitions sit beside the pipelines, and definition drafts beside
-the project drafts (`docs/composite-blocks.md`). A pipelines file that does not
-decode stops every project. A definition that decodes but fails expansion or
-validation stops only the projects that use it. A draft may not run yet, so the
+the project drafts (`docs/composite-blocks.md`). The plugins file
+(`{ plugins }`, beside them) holds the named command-block kinds a pipeline may
+name (`docs/command-blocks.md`); a file with no `check` entry still runs the
+built-in check. A pipelines file that does not decode stops every project. A
+definition that decodes but fails expansion or validation stops only the
+projects that use it. A draft may not run yet, so the
 dispatcher never reads it. `foreman pipeline edit` changes it one `PipelineChange`
 (`src/pipeline-edit.ts`) at a time, and `foreman pipeline save` checks it and
 writes it through the same `runPipeline` as `set`, refusing when the drawn
@@ -132,15 +137,15 @@ as a decision with the error on the row. The tally is in-process, not durable �
 a restart forgets it and costs two attempts to relearn — because the count is a
 property of foreman's attempts, not of the task, and the task store has no
 place for it. The tasks themselves stay safe in the queue either way.
-`nextFailure` in `src/dispatcher.ts` is the pure counting; `recordFailure`
+`nextFailure` in `src/dispatcher/fleet-state.ts` is the pure counting; `recordFailure`
 writes the one log line per failure instead of one per tick.
 
 The wake queue beside it holds no state: it only ends the poll wait early, after
 `commanded` in the dispatcher's own process. A one-shot command in another
 process does not wake it: the dispatcher reads its change on the next poll.
 
-**Durable state beyond the policy, pipelines, drafts and instructions files and
-foreman's own records is a wall.** Foreman's own records are what it writes about its
+**Durable state beyond the policy, pipelines, drafts, plugins and instructions
+files and foreman's own records is a wall.** Foreman's own records are what it writes about its
 runs, in its database beside the task store and keyed by task id: the runs, the
 charges (a rung charged with failing a task) and the parks (a task waiting for
 the operator), so a tracker carries only task state. Needing any other state
@@ -157,7 +162,7 @@ under way. When a project leaves both sets while authored tasks are still
 mid-pipeline, attention shows one stranded row for that project — surface,
 don't finish; reopening a space resumes the pipeline. Two checkouts with one
 name are held as `ambiguous`, because a task names a project, not a directory. A project's verify command is its own
-`scripts/verify.sh`, and its preview command is its own `scripts/preview.sh`:
+`scripts/verify`, and its preview command is its own `scripts/preview`:
 `foreman preview <task>` runs it in a task's worktree, in the hc terminal
 `preview-<task>`, which carries no fleet label, so the roster never reads it as
 an agent.
@@ -165,8 +170,8 @@ an agent.
 ### One workspace per task
 
 The task's route says where it works (see "Workspace blocks" below): the
-operator's checkout by default, or a worktree of its own when the project draws
-the `worktree` choice with `foreman pipeline use`.
+operator's checkout, or a worktree of its own when the project's pipeline
+draws a `worktree` block.
 
 `foreman/<task-id>` is the git branch. Each of the task's agents runs in an hc
 terminal labelled with the task (`fm.task`) and its role (`fm.role`), in
@@ -179,9 +184,11 @@ worktree git still has registered for the branch, else creating both. Teardown
 reads git's record of the branch too, so a worktree whose agents already ended is
 removed rather than orphaned.
 
-The roster is every foreman terminal on the hc server. `ours` in
-`src/dispatcher.ts` keeps the workers whose `fm.repo` checkout is a managed
+The roster is every foreman terminal on the hc server, plus every live terminal
+with a task label and no fleet label. `ours` in `src/dispatcher/fleet-state.ts` keeps the workers whose `fm.repo` checkout is a managed
 project, so ownership is settled before the store is asked anything.
+
+A terminal with `fm.task` and no `fm.fleet` is a hand worker: foreman reads it as the task's worker and never acts on it.
 
 The checkout, not the task's project. The task's project answers the same
 question right up until the task is deleted — which is exactly when ownership
@@ -208,12 +215,19 @@ that exited cleanly **and** one a human closed to take over, and nothing tells
 them apart, so foreman does not try. Treating it as failure means closing an
 agent to stop a run spends money on the next rung.
 
-A vanished worker becomes a **decision** in `FleetState`, surfaced in
-attention, and the task stays claimed until someone answers. After
+A vanished author's task returns to the queue at the same level, and its
+worktree is kept so the next author continues from it; the vanish counts as an
+attempt, never a charge. A vanished reviewer is a **decision** in `FleetState`,
+surfaced in attention: the task stays claimed at review until the operator
+answers. Settle handles a vanish once, while the task is claimed; a queued
+task's kept worktree also reads as a gone worker, and waits for its next
+author. After
 `staleAfterHours` of no activity the claim is released with a log line — only a
 claim foreman's own agent made, which its author run records. A claim made by
 hand or by another session is its owner's to give up: foreman cannot tell an
-abandoned one from one whose owner is away.
+abandoned one from one whose owner is away. So such a claim shows as working, with
+how long it has been idle, and is never a decision: its work sits on that
+session's own branch, which no foreman answer would continue.
 
 A lost exit is a decision too. A run stores the id of the exit it named, and a
 rename changes only the name, so a rename leaves the task where it was. When
@@ -232,7 +246,16 @@ branch whose tip has not moved fast-forwards and cannot conflict — a conflict
 therefore means the trunk moved afterwards, which no model is stronger at
 avoiding. It returns to the queue at the same rung, with the conflicting paths
 on its log, and the ordinary attempt count still bounds a task that cannot
-get past it. An agent that merely stopped without
+get past it. While its approved branch stands and git or the pull request still
+shows why it will not land, the task is also a `landing returned` decision, in
+any project the reading knows, so a closed space cannot hide it while a foreman
+terminal still runs in that checkout. With none, the project is not in the
+reading and the task is not listed. The mark is
+derived, not stored: `requeueFresh` deletes the branch and worktree, which voids
+the approval and leaves plain queued work; `cancel` does that and cancels the
+task; `intervene` sends an author to the branch. The two deletes read the task again
+and refuse, changing nothing, once it is claimed or an agent works on it, or
+while the checkout has the branch out on a dirty tree. An agent that merely stopped without
 finishing has said nothing about its model — a crash and a timeout end the same
 way — so the task stays at the level and is tried again, on the peer whose turn
 it is. The count of those endings is the task's runs on any rung of the level
@@ -323,7 +346,7 @@ the agent is there.
 The pipeline says where a task works, not the policy (`docs/workspace-blocks.md`).
 A `branch` block makes `foreman/<id>` from the tip of its target; a `worktree` block puts
 it in a directory of its own. `routeWorkspace` reads the shape off the task's
-route, and `workspaceFor` opens it: a worktree, the operator's checkout on the
+route, and `openWorkspace` opens it: a worktree, the operator's checkout on the
 task's branch (branch only), or the operator's checkout on the operator's own
 branch (direct, no branch). Both blocks are walked through like gates, and git
 records whether they are passed, so tasks in flight place as before.
@@ -344,9 +367,12 @@ records whether they are passed, so tasks in flight place as before.
   branch is absent from the checkout, holds nothing. The hold covers every other task in the
   project, landings included. A dispatch the
   planner sends into a free checkout takes it in the same pass, and needs a clean
-  tree (`Repository.dirty`), because git carries uncommitted edits into the
-  agent's commits. That dirty tree is not a held row: a row would hold
-  the project's worktree tasks too, which uncommitted work must not do.
+  tree (`Repository.changes` is empty), because git carries uncommitted edits
+  into the agent's commits. A checkout with changes is a `dirty` hold while a
+  waiting agent step starts in it and no task holds it; the hold names the
+  changed paths. Its gates hold only starts into the checkout: worktree tasks,
+  parks, checks and landings are not held by it (a landing answers a dirty tree
+  per path in `merge`).
 - **Branch-only routes use checkout git operations.** `Fleet.open` with the
   checkout as the directory runs `Repository.checkoutBranch`, which sets the
   branch it left as the upstream; `trunkOf` reads that upstream as the trunk while
@@ -366,8 +392,7 @@ records whether they are passed, so tasks in flight place as before.
   target that moved returns the task like a conflict. Foreman never rebases: a
   rebase makes a commit the reviewer did not read. `pull-request` needs a
   publish gate besides its land gate, so a change of `how` brings or takes out
-  the publish gate in the same edit, and `foreman pipeline use --land
-pull-request` draws it.
+  the publish gate in the same edit.
 
 ### Onboarding salvages the operator's checkout
 
@@ -407,8 +432,8 @@ with one right answer, written as prose in a prompt, is the worst of both: it
 costs tokens every dispatch, a cheap model can skip it, and the failure it causes
 gets charged to the task rather than to the setup.
 
-`scripts/worktree-setup.sh` is that split made concrete. A worktree does not
-share the checkout's installed dependencies, so `workspaceFor` runs the script
+`scripts/worktree-setup` is that split made concrete. A worktree does not
+share the checkout's installed dependencies, so `setUp` runs the script
 before every dispatch and refuses to hand over a worktree whose setup failed —
 that failure is the project's or the machine's, never the task's.
 
@@ -672,14 +697,17 @@ already being collected. What the reviewer uniquely catches is a stub, or a test
 weakened to get the suite green — neither of which is found by running tests,
 since a green suite is what both produce. So it reads what the diff does to the
 tests and runs only those covering the code it touched. The review prompt's workspace section renders
-the project's `scripts/verify.sh` into the prompt; a project with none has no landing
+the project's `scripts/verify` into the prompt; a project with none has no landing
 gate, and there the full run is the reviewer's after all.
 
 **The ladder is the registry's.** `src/registry.ts` reads the `ladder` and
 `models` tables of the task store (`TASKS_DB`, else `~/.tasks/tasks.db`), through
-the SqlClient the process shares with `Records`; `config.jsonc` has no ladder. A
-store with no rungs is a startup error, not a fallback, because a
-fallback is a second ladder that can drift. The model row carries the harness.
+the SqlClient the process shares with `Records`; `config.jsonc` has no ladder. The
+tick reads the ladder and reviewers again on every pass, so `foreman ladder disable`
+takes effect on the next one with no restart. A store with no rungs, or with none
+enabled, holds every open project with the reason on its held row, and dispatches
+nothing; there is no fallback ladder, because a fallback is a second ladder that can
+drift. The model row carries the harness.
 Each ladder row and each reviewer row carries its own thinking level, and
 `launchArguments` in `src/harness.ts` turns it into the harness's flag; the
 model has none, so a seat's level has one source. An absent level passes no
@@ -764,7 +792,7 @@ The proving ground is reset from the target's tip on the next landing anyway,
 so nothing there ever needs undoing.
 
 The ground is per project, not per task — landings are serialised by the tick,
-and reusing it is what lets `scripts/worktree-setup.sh` keep its installed
+and reusing it is what lets `scripts/worktree-setup` keep its installed
 dependencies between landings instead of paying for a cold install every time. A
 ground whose setup fails holds the project: a verification that could not run
 must never read as green.
@@ -800,7 +828,7 @@ A local landing also runs `verify`. Only a ground that was green and reproducibl
 is the branch's fault: the output is logged and the task returns to the queue.
 A checkout already red still accepts the merge, because a branch cannot be
 blamed for damage that predates it and one broken test would otherwise freeze the
-whole fleet. A project with no `scripts/verify.sh` lands on the merge's success alone, and
+whole fleet. A project with no `scripts/verify` lands on the merge's success alone, and
 the task log says so.
 
 **The baseline is lazy, and that is not an optimisation.** The merged ground is
@@ -965,20 +993,28 @@ Nothing above that file knows which endpoint or which client says so.
 
 To change how foreman works, edit one of these.
 
-| To change                           | Edit                                                                                                                            |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| where tasks come from               | write a `Tracker` (`src/tracker.ts`); `TasksTracker` is the example                                                             |
-| where agents run                    | write a `Fleet` (`src/fleet.ts`); `HcFleet` in `src/hc.ts` is the example                                                       |
-| the steps a task goes through       | `standardPipeline` in `src/pipeline.ts` (`foreman pipeline use` draws one, with `--land` and `--onto`), or draw one on the page |
-| what an agent is told               | the files in `~/.config/foreman/prompts/`                                                                                       |
-| which models run, and in what order | the ladder, with `foreman ladder edit` (`src/registry.ts`)                                                                      |
-| which models review                 | the reviewers, with `foreman reviewers add` and `remove` (`src/registry.ts`)                                                    |
-| what runs without asking            | the policy file (author, climb, review, publish, land)                                                                          |
+| To change                           | Edit                                                                                                                                                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| where tasks come from               | write a `Tracker` (`src/tracker.ts`); `TasksTracker` is the example                                                                                                                                           |
+| where agents run                    | write a `Fleet` (`src/fleet.ts`); `HcFleet` in `src/hc.ts` is the example                                                                                                                                     |
+| the steps a task goes through       | the project's drawing, built from blocks on the page or with `foreman pipeline edit`, or started from a standard pipeline while it has no blocks (an undrawn project runs `EMPTY_PIPELINE` and takes no task) |
+| what an agent is told               | the files in `~/.config/foreman/prompts/`                                                                                                                                                                     |
+| which models run, and in what order | the ladder, with `foreman ladder edit` (`src/registry.ts`)                                                                                                                                                    |
+| which models review                 | the reviewers, with `foreman reviewers add` and `remove` (`src/registry.ts`)                                                                                                                                  |
+| what runs without asking            | the policy file (author, climb, review, publish, land)                                                                                                                                                        |
 
 Keep `Records` and `Repository` as they are: the runs and git are how foreman
 knows what happened, whatever the workflow.
 
 ## Front ends
+
+The operator's page is `packages/foreman-ui`, served by `foreman serve`. Its
+behaviour is in `docs/web-ui.md`. The page replaces the herdr-app Foreman pane
+(`herdr/foreman/`): every pane feature moves to it, one slice at a time, and the
+pane is removed once the page does all of it. Until then the pane gets no new
+features and no fixes, except that its Pipeline tab runs `foreman open
+<project>` (`src/open-command.ts`), which opens the project's page in the
+browser.
 
 `foreman serve` writes every reading to `state.json` (`src/published.ts`).
 The herdr-app Foreman pane (`herdr/foreman/main.js`) shows the project of the shown space. It
@@ -1022,9 +1058,12 @@ actions each row takes, with no renderer, which is why its test is plain
 assertions. `src/actions.ts` holds one `perform<Action>` function per action,
 which turns that action on a row into a dispatcher command, and
 `src/commands.ts` exposes each action as an exported verb and a subcommand. A
-new action is an entry in `ACTIONS_LIST` and the column tables in
+new action is an entry in `ACTIONS_LIST` (`src/view-names.ts`, with
+`KEY_ONLY_ACTIONS` when it takes only the key), the column tables in
 `src/view.ts`, a `perform<Action>` function in `src/actions.ts`, an exported
-verb in `src/commands.ts`, and a line in `ACTION_HELP`.
+verb in `src/commands.ts`, a line in `ACTION_HELP`, and a case in the UI
+server's `runRowAction` (`src/ui-server.ts`), with a `RowAction` member in the
+contract when it takes more than the key.
 
 A one-shot command runs `Dispatcher.read` — a tick's observation, acting on
 nothing — then finds the row its id keys. It does not talk to the dispatcher:
@@ -1064,7 +1103,7 @@ read to decide what the queue under it should do next. An epic row takes no
 action: it has no branch and no worker.
 
 Attention combines the exceptional states in urgency order: decisions
-(vanished workers, failed dispatches and lost exits), yours, stranded
+(vanished workers, failed dispatches, lost exits and returned landings), yours, stranded
 projects (authored mid-pipeline work outside the managed set), stale reviews,
 unreviewed branches, orphaned workers, held projects, and last the spent
 accounts. Each row keeps its source kind, so
@@ -1083,8 +1122,9 @@ dispatch gate; `slots` still meters concurrency.
 
 Each source kind allows only the actions that make sense there, and `rowFor`
 finds no row for an action the row cannot take, so `runAction` refuses it. Decisions are named from the task's
-status: only the status — neither claimed nor under review — marks a worker as
-residue.
+status, except the kinds whose cause names them (a failed dispatch, a lost exit,
+a returned landing): only the status — neither claimed nor under review — marks a
+worker as residue.
 
 The two corrections follow the records, not the views. `descend` forgives the
 charges at the highest charged level, because a charge is only ever as good as
@@ -1137,7 +1177,7 @@ not to have been earned.
   that writes them changes the live fleet. Write them only through
   `foreman log`, `foreman add` without `--dispatch`, and `foreman exit` for
   your own task. Otherwise point `TASKS_DB`, `FOREMAN_STATE`, `FOREMAN_POLICY`,
-  `FOREMAN_PIPELINES` and `FOREMAN_CONFIG` at scratch paths. To read real data, copy the store first:
+  `FOREMAN_PIPELINES`, `FOREMAN_PLUGINS` and `FOREMAN_CONFIG` at scratch paths. To read real data, copy the store first:
   `sqlite3 ~/.tasks/tasks.db ".backup <scratch>/tasks.db"`.
 - **oxfmt runs from `packages/foreman`.** Its config is
   `packages/foreman/.oxfmtrc.json`.
@@ -1153,6 +1193,10 @@ not to have been earned.
   deleting a concept, not adding one. Report a blocker instead.
 - Use `tasks` for task tracking.
 - Bun, not node. Effect-TS throughout.
+- Run tests with `./scripts/test-changed.sh` (repository root), not the full
+  suite: it tests only the workspace packages changed since the merge-base with
+  develop, and every package when a root file changed. The landing's
+  `scripts/verify` still runs everything.
 - Edit only this repository. When a sweep reaches another project the operator
   owns, list those files and file the work with `tasks -p <project> add`. A
   project the operator does not own gets no task of its own.

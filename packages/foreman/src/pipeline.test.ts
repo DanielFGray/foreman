@@ -23,12 +23,13 @@ import {
   type Standard,
   standardOf,
   standardPipeline,
-  DEFAULT_PIPELINE,
+  EMPTY_PIPELINE,
   STANDARD_PIPELINES,
   WORKSPACE_CHOICES,
   toMermaid,
 } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
+import { pipelineFor } from "./pipeline-file.ts";
 
 const facts = (over: Partial<Facts> = {}): Facts => ({
   status: "open",
@@ -448,11 +449,13 @@ describe("validation", () => {
     });
   });
 
-  test("the default pipeline works in the operator's checkout on the task's branch", () => {
-    expect(DEFAULT_PIPELINE).toBe(STANDARD_PIPELINES.checkout);
-    const kinds = DEFAULT_PIPELINE.nodes.map((node) => node.kind);
-    expect(kinds).toContain("branch");
-    expect(kinds).not.toContain("worktree");
+  test("a project with no drawing runs the empty pipeline, which is valid and takes no task", () => {
+    expect(pipelineFor({ pipelines: {}, composites: {} }, "amux")).toEqual({
+      _tag: "Expanded",
+      pipeline: EMPTY_PIPELINE,
+      drawn: false,
+    });
+    expect(problemsOf(EMPTY_PIPELINE, OFFERS)).toEqual([]);
   });
 
   test("each standard pipeline is valid, and is named by its blocks", () => {
@@ -482,7 +485,7 @@ describe("validation", () => {
     expect(kinds).not.toContain("branch");
     expect(kinds).toContain("done");
     const pinned = {
-      nodes: DEFAULT_PIPELINE.nodes.map((node) =>
+      nodes: STANDARD_PIPELINES.checkout.nodes.map((node) =>
         node.id === "author" ? { ...node, model: "cheap" } : node,
       ),
     };
@@ -608,7 +611,7 @@ describe("validation", () => {
       OFFERS,
     );
     expect(problems[0]).toMatch(/^the wires loop through .*author.*nothing ends the loop/);
-    expect(problems).toContain("no source reaches land");
+    expect(problems).toContain("no route from queue reaches a land, a done, a park or a loose end");
   });
 
   test("refuses a route to a land that skips review", () => {
@@ -618,8 +621,6 @@ describe("validation", () => {
         OFFERS,
       ),
     ).toEqual([
-      "no source reaches review",
-      "no source reaches land-gate",
       "a route from queue reaches land with no review after it",
       "a route from author reaches land with no review after it",
     ]);
@@ -676,7 +677,7 @@ describe("validation", () => {
         }),
         OFFERS,
       ),
-    ).toEqual(["no source reaches land-gate", "a route from review reaches land through no gate"]);
+    ).toEqual(["a route from review reaches land through no gate"]);
     expect(
       problemsOf(
         {
@@ -688,7 +689,7 @@ describe("validation", () => {
         },
         OFFERS,
       ),
-    ).toEqual(["no source reaches retry", "no source reaches climb"]);
+    ).toEqual([]);
   });
 
   test("a router does not stand in for a gate", () => {

@@ -95,8 +95,10 @@ Foreman pane. Both write the file the same way, and the dispatcher reads it on e
 tick. With no file the fleet takes no step. A file that does not decode pauses
 the fleet, and the Foreman pane shows why.
 
-`foreman dispatch` and `foreman add --dispatch` are not gated by the policy: each
-starts the author you asked for. They are the operator's: each refuses a caller
+`foreman dispatch` and `foreman add --dispatch` ignore the step settings and
+grants, but not `slots`: each starts the author you asked for when a slot is free,
+and refuses when the busy agents already fill the limit, so `slots` bounds every
+agent foreman starts. They are the operator's: each refuses a caller
 in a fleet worker's terminal, and a worker files with `foreman add` alone.
 
 The poll interval is how long foreman waits to notice something nobody told it
@@ -111,14 +113,20 @@ beside it.
 
 Every dashboard key is also a subcommand, and so are the steps an agent
 coordinator needs: `foreman status`, `foreman dispatch <id>`, `foreman wait
-<id>`, `foreman prompt author|review <id>`. Each one reads the world once,
-does one thing and exits, so it works with or without the dispatcher running.
-`foreman --skill` prints how to use them.
+<id>`, `foreman watch <id> --json`, and `foreman prompt author|review <id>`.
+The one-shot commands read the world once and exit. You can use them with or
+without the dispatcher running.
+
+`foreman watch` prints the task's first state. It prints one newline-delimited
+JSON (NDJSON) line for each state change. It exits when the task returns, is
+canceled, or is done. Each line includes the step, active model or rung, hc
+terminal and attach command when present, approval command, last exit, caller
+reference, and timestamp. `foreman --skill` prints the command reference.
 
 To file a task and start its author in one command, pipe the brief in:
 
 ```sh
-foreman add "<title>" -p <project> -l size:2 -d - --dispatch [--rung <name>] <<'EOF'
+foreman add "<title>" -p <project> -l size:2 --ref <caller-id> -d - --dispatch [--rung <name>] <<'EOF'
 <the brief>
 EOF
 ```
@@ -126,6 +134,9 @@ EOF
 It prints the id, then the rung it started the author on and how to wait on
 it. When no author starts, it says why; the task stays filed, and the refusal
 names its id.
+`--ref` stores a caller's identifier as the `ref:<text>` task label.
+`foreman show <id> --json` and every watch line include it as
+`callerReference`.
 
 ## Projects you are working in
 
@@ -168,9 +179,9 @@ fix instead of offering the run. The task carries an `onboard` label so the
 queue never starts one on its own.
 
 Where else an agent works is the project's pipeline: in your checkout on the
-task's branch (the default), in a worktree of its own under
-`$XDG_DATA_HOME/foreman/worktrees/`, or directly on your branch (`foreman
-pipeline use`). A task branch starts at the tip of the branch it lands on. In a
+task's branch, in a worktree of its own under
+`$XDG_DATA_HOME/foreman/worktrees/`, or directly on your branch, as its
+workspace blocks say. A task branch starts at the tip of the branch it lands on. In a
 worktree, the author prompt forbids touching the main checkout or switching
 branches.
 Landing is foreman's own work, not an agent's, so no prompt anywhere hands out
@@ -198,9 +209,11 @@ the pane, so the next role picks up where the last one stopped, and the
 workspace closes when its last pane does.
 
 A fresh worktree holds committed files only. Before each dispatch, foreman
-runs the project's `scripts/worktree-setup.sh` there when the project has one,
-and refuses a worktree whose setup failed. The script must be safe to run
-again.
+runs the project's `scripts/worktree-setup` there when the project has one,
+and refuses a worktree whose setup failed. Before `foreman serve` exits for a
+restart on a new commit, it runs the same script on the operator's checkout.
+If setup fails, serve publishes the failure and keeps running its loaded code.
+The script must be safe to run again.
 
 The branch outlives the workspace only as long as it is the only copy of the
 work. Every tick deletes foreman's merged branches from each project, so a
@@ -347,11 +360,10 @@ target. A target that does not exist holds the project, and the held row names
 it. A route in your checkout with no worktree needs the target out there, or the
 project is held with a row that names both branches.
 
-`foreman pipeline use <checkout|worktree> --land <merge|fast-forward|pull-request>
---onto <branch> --project <name>` draws the standard pipeline with that landing;
-both flags are optional, and the default is a merge onto the branch your checkout
-has out. A pull-request landing takes a `publish` gate as well as a `land` gate,
-and the standard pipeline draws both. Changing a land's `how` in the editor or
+A land block's `how` is merge, fast-forward or pull-request, and its `onto`
+names the branch it lands on; with no `onto`, a task lands on the branch your
+checkout has out. A pull-request landing takes a `publish` gate as well as a
+`land` gate. Changing a land's `how` in the editor or
 with `foreman pipeline edit` adds or takes out the publish gate in the same
 change, so the draft stays valid.
 
@@ -364,7 +376,10 @@ pre-merge tree to establish whether it was red already — only after a confirme
 failure, since that is the only time the question is live. A project that was
 already red still takes the merge, because one broken test would otherwise hold
 every task in the fleet. A project names the command by keeping an executable
-`scripts/verify.sh`; without one, a landing rests on the merge alone.
+`scripts/verify`; without one, a landing rests on the merge alone. Each project script
+(`verify`, `worktree-setup`, `preview`) has no extension and may be in any language: its
+`#!` line picks the interpreter, as in a git hook. It must be executable: one without the
+executable bit fails, and that failure holds the landing.
 
 The reviewers are a list of their own, apart from the ladder: the ladder says
 who writes, and the reviewers say who reads. A reviewer is a model with its own
@@ -671,6 +686,40 @@ What it starts by itself is the policy's to say; see above.
 
 foreman opens workspaces in the session it is running in, so serve must
 reach that hc server.
+
+### The page
+
+serve also serves the operator's page at `http://127.0.0.1:7341`
+(`FOREMAN_UI_PORT` sets the port). `foreman open <project>` opens a project's
+page. The server listens on this machine only, and it refuses a request that
+names a host it does not know. This stops a web page from reaching it through
+DNS rebinding.
+
+The page can dispatch agents and land code, and it has no login. To use it
+from a phone, reach it through [Tailscale](https://tailscale.com), which admits
+only your own devices:
+
+1. Serve the page over HTTPS to your tailnet:
+
+   ```bash
+   tailscale serve --bg --https=7443 http://127.0.0.1:7341
+   ```
+
+   `tailscale serve status` prints the address, for example
+   `https://box.tailnet.ts.net:7443`.
+
+2. Tell serve to accept that name, exactly as the address writes it (with no
+   port when you serve on 443), in a drop-in for the unit:
+
+   ```bash
+   printf '[Service]\nEnvironment=FOREMAN_UI_HOSTS=box.tailnet.ts.net:7443\n' \
+     > ~/.config/systemd/user/foreman.service.d/hosts.conf
+   systemctl --user daemon-reload && systemctl --user restart foreman.service
+   ```
+
+   `FOREMAN_UI_HOSTS` takes several names, separated by commas.
+
+3. Open the address on any device in your tailnet.
 
 ## Ports
 

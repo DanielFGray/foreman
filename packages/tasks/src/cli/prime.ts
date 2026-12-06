@@ -37,16 +37,18 @@ with no task needs no \`tasks\` entry.
 
 ## Filing conventions
 
-- Scoped work awaiting authorisation: \`tasks add --status proposed\`. Work still being
-  scoped: \`tasks add --status draft\`. A first-line apology does not keep a task out of
+- Work the user asked for, or confirmed at the end of a design talk, is authorised: file
+  it at \`open\` (the default). File at \`--status proposed\` only work an agent thought of
+  that the user has not approved; file at \`--status draft\` work still being scoped. A
+  first-line apology does not keep a task out of
   \`tasks ready\`: it filters on status, never on the description. Promote with
   \`tasks open <id>\`; reject with \`tasks cancel <id>\`; return scoped work with
   \`tasks propose <id>\`.
 - An unresolved decision is a task with \`-l question\`, never prose in a description.
   \`tasks status\` lists questions under "Questions (open decisions)", and
   \`tasks list -l question\` lists them per project. A question is never ready work at
-  any status, so keep it at proposed until it is answered. Answer it with
-  \`tasks done <id>\`, and gate follow-on work with \`tasks blocks <question> <task>\`.
+  any status, so file it at \`open\` (the default). Answer it with \`tasks done <id>\`,
+  and gate follow-on work with \`tasks blocks <question> <task>\`.
 - Record each prerequisite as an edge: \`tasks blocks <first> <second>\` means <second>
   cannot start until <first> is done. Text in a description is invisible to
   \`tasks ready\`; only an edge keeps a task out of it.
@@ -62,6 +64,9 @@ with no task needs no \`tasks\` entry.
 - Pass \`-\` as any text argument to read it from standard input, so never shell-quote a
   long note: \`tasks log <id> -\`, \`tasks desc <id> -\`, \`tasks append <id> -\`,
   \`tasks add "t" -p proj -d -\`, \`tasks edit <id> --dod -\`.
+- A text value that starts with \`-\` (a bullet list) must join its flag with \`=\`, as in
+  \`tasks edit <id> --dod="- item"\`, or come from standard input. As a separate argument
+  the parser reads it as short flags.
 - \`-p <project>\` scopes a command, before or after the command name:
   \`tasks -p proj list\` and \`tasks list -p proj\` are the same.
 
@@ -81,7 +86,7 @@ proposed, draft, open, in_progress, done, canceled.
 not a status: foreman derives it from the task's last exit and the drawing.
 
 A status change that the rules do not allow gives an error that names the status and
-the command. An epic's status comes from its tasks. Only \`done\` and \`cancel\` close an
+the commands that reach the change, in order, such as \`tasks open <id>\` then \`tasks done <id>\`. An epic's status comes from its tasks. Only \`done\` and \`cancel\` close an
 epic by hand.
 
 ## Essential commands
@@ -98,7 +103,7 @@ epic by hand.
     tasks log <id> "message"     # log a result or a decision
     tasks done <id>              # mark as done
     tasks open <id>              # reopen a task, or authorise a proposal or draft
-    tasks cancel <id> [reason]   # cancel without completing
+    tasks cancel <id>... [reason] # cancel without completing
     tasks propose <id>           # return to proposed
     tasks draft <id>             # return to draft
 

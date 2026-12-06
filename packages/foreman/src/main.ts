@@ -1,10 +1,13 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
+// --no-env-file: foreman runs from any folder, and bun would load that folder's
+// .env into process.env, which every setup and verify child then inherits.
 import { CliError, Command, Flag } from "effect/cli";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Cause, Console, Effect, FileSystem, Layer, Logger, Runtime } from "effect";
 import { Runs, store } from "tasks";
-import { settings, Settings } from "./config.ts";
-import { Registry } from "./registry.ts";
+import { settingsLayer, Settings } from "./config.ts";
+import { Paths } from "./paths.ts";
+import { Registry, readLadder, readReviewers } from "./registry.ts";
 import { resetsLabel, quotaJson, usedLabel } from "./format.ts";
 import { dispatchable, providerOf, providersOf, rungsOn } from "./ladder.ts";
 import { exhausted, freeAt, Quota } from "./quota.ts";
@@ -28,6 +31,7 @@ import {
 import { scheduleCommand } from "./schedule-command.ts";
 import { services, storeServices } from "./host.ts";
 import { serveCommand } from "./serve.ts";
+import { openCommand } from "./open-command.ts";
 
 /**
  * The command line. `foreman serve` runs the dispatcher (`serve.ts`); every
@@ -48,16 +52,17 @@ const json = Flag.Boolean("json").pipe(
 
 const quotaCommand = Command.make("quota", { json }, ({ json }) =>
   Effect.gen(function* () {
-    const config = yield* Settings;
+    const ladder = yield* readLadder;
+    const reviewers = yield* readReviewers;
     const quota = yield* Quota;
 
-    const blind = dispatchable(config.ladder)
+    const blind = dispatchable(ladder)
       .filter((rung) => providerOf(rung) === undefined)
       .map((rung) => rung.name);
-    const rungsOf = (provider: string) => rungsOn(config.ladder, provider);
+    const rungsOf = (provider: string) => rungsOn(ladder, provider);
 
     const readings = yield* Effect.forEach(
-      providersOf(config.ladder, config.reviewers),
+      providersOf(ladder, reviewers),
       (provider) =>
         quota.usage(provider).pipe(
           Effect.map((usage) => ({ _tag: "usage", provider, usage }) as const),
@@ -104,7 +109,14 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
         yield* Console.log(`${reading.provider}  unreadable: ${reading.detail}`);
       }
     }
-  }).pipe(Effect.provide(Layer.mergeAll(Quota.Default, settings).pipe(Layer.provide(store)))),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(Quota.Default, settingsLayer, Registry.layerSql).pipe(
+        Layer.provide(Paths.layer),
+        Layer.provide(store),
+      ),
+    ),
+  ),
 ).pipe(
   Command.withDescription(
     "Report how much of each provider's allowance the ladder has left, and which rungs are stopped",
@@ -138,6 +150,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
 ).pipe(
   Command.withSubcommands([
     serveCommand,
+    openCommand,
     quotaCommand,
     Command.provide(ladderCommand, Registry.layerSql.pipe(Layer.provideMerge(Runs.layer))),
     Command.provide(modelsCommand, Registry.layer),
@@ -151,8 +164,8 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     policyCommand,
     scheduleCommand,
     linearCommand,
-    Command.provide(pipelineCommand(services), Registry.layer),
-    Command.provide(compositeCommand, Registry.layer),
+    Command.provide(pipelineCommand(services), Layer.merge(Registry.layer, Paths.layer)),
+    Command.provide(compositeCommand, Layer.merge(Registry.layer, Paths.layer)),
     ...subcommands(services),
   ]),
 );

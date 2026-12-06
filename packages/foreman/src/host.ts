@@ -6,10 +6,11 @@
  * builds a `Host` in a scope, runs its `run` supervised, and writes each
  * reading to `state.json`.
  */
+import { ModelCatalog } from "./model-candidates.ts";
 import { BunServices } from "@effect/platform-bun";
 import { Context, Effect, Layer, Option } from "effect";
-import { settings, Settings } from "./config.ts";
-import { Dispatcher, EMPTY_FLEET, type FleetState } from "./dispatcher.ts";
+import { settingsLayer, Settings } from "./config.ts";
+import { Dispatcher, EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import { Fleet } from "./fleet.ts";
 import { HcFleet } from "./hc.ts";
 import { logging } from "./log.ts";
@@ -17,12 +18,15 @@ import { Records } from "./records.ts";
 import { store } from "tasks";
 import { openCheckouts, projectSet } from "./projects.ts";
 import { Prompts } from "./prompt.ts";
+import { Paths } from "./paths.ts";
 import { publishedOf, publishedQueue } from "./published.ts";
-import { policyPath, readPolicy } from "./policy-file.ts";
+import { readPolicy } from "./policy-file.ts";
 import { Machine } from "./machine.ts";
 import { Quota } from "./quota.ts";
 import { queueFrom } from "./queue.ts";
+import { Registry, readLadder } from "./registry.ts";
 import { Repository } from "./repository.ts";
+import { RepositoryError } from "./errors.ts";
 import { telemetry } from "./telemetry.ts";
 
 /**
@@ -47,24 +51,55 @@ export const services = Layer.provideMerge(
   Dispatcher.Default,
   Layer.mergeAll(
     HcFleet,
-    settings,
+    settingsLayer,
+    Registry.layerSql,
     Records.layer,
     Prompts.Default,
     Quota.Default,
     Machine.Default,
     Repository.Default,
     logging(),
-    telemetry.pipe(Layer.provide(settings)),
-  ),
+    telemetry.pipe(Layer.provide(settingsLayer)),
+  ).pipe(Layer.provideMerge(Paths.layer)),
 ).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
 
 /** What the store reads need: the task store, and the open spaces for the queue's projects. */
 export const storeServices = Layer.mergeAll(
   Records.layer,
-  settings,
+  settingsLayer,
   HcFleet,
   Repository.Default,
-).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
+  Registry.layerSql,
+).pipe(
+  Layer.provideMerge(Paths.layer),
+  Layer.provideMerge(BunServices.layer),
+  Layer.provide(store),
+);
+
+/**
+ * Services the UI server's handlers need for the life of serve. No long-lived
+ * Dispatcher: a second one would race the supervised one. A row action builds a
+ * one-shot Dispatcher for its call from these services, as `foreman <action>`
+ * does in its own process. Lives as long as the process, so a
+ * dispatcher restart does not tear the page's sockets down. `store` is
+ * provideMerged so SqlClient and Registry stay visible to verb Effects that
+ * yield them (the page tests build the same shape).
+ */
+export const uiServices = Layer.mergeAll(
+  Records.layer,
+  settingsLayer,
+  HcFleet,
+  Repository.Default,
+  Prompts.Default,
+  Quota.Default,
+  Machine.Default,
+  Registry.layerSql,
+  ModelCatalog.Default,
+).pipe(
+  Layer.provideMerge(Paths.layer),
+  Layer.provideMerge(BunServices.layer),
+  Layer.provideMerge(store),
+);
 
 /**
  * The queue in the order the fleet would dispatch it, for one project or for
@@ -89,7 +124,7 @@ export const queueOf = (project: Option.Option<string>) =>
     const epics = yield* records.epicsOver(ready);
     const { queue } = queueFrom({
       ready,
-      ladder: (yield* Settings).ladder,
+      ladder: yield* readLadder,
       projects,
       epics,
       failed: new Set(),
@@ -115,25 +150,21 @@ export const buildHost = Effect.gen(function* () {
   const dispatcher = Context.get(context, Dispatcher);
   const repository = Context.get(context, Repository);
   const headOfCode = repository.head(import.meta.dir).pipe(Effect.option);
-  loadedCommit ??= Option.getOrUndefined(yield* headOfCode);
-  const loaded = loadedCommit;
+  if (loadedCommit === undefined) {
+    const head = yield* headOfCode;
+    if (Option.isSome(head)) loadedCommit = head.value;
+  }
+  const codeMoved = codeMovedFrom(repository, loadedCommit, import.meta.dir);
   return {
     /** Each reading of the world, replaced whole. */
     state: dispatcher.state,
     /**
      * Ticks until interrupted, until a tick fails, or until the checkout this
-     * process loaded foreman from has a new commit. It returns only in the
-     * last case, and the host then starts a new process on the new code.
+     * process loaded foreman from has a new commit whose setup succeeded. It
+     * returns only in the last case, and the host then starts a new process
+     * on the new code.
      */
-    run: dispatcher
-      .run(
-        headOfCode.pipe(
-          Effect.map(
-            (head) => loaded !== undefined && Option.isSome(head) && head.value !== loaded,
-          ),
-        ),
-      )
-      .pipe(Effect.provideContext(context)),
+    run: dispatcher.run(codeMoved).pipe(Effect.provideContext(context)),
     /** Asks for a reading now, after a command changed the world. */
     wake: dispatcher.wake,
     /** The ranked queue for one project or every open one, as published rows. */
@@ -145,9 +176,37 @@ export const buildHost = Effect.gen(function* () {
 export type Host = Effect.Success<typeof buildHost>;
 
 /**
- * The commit of foreman's own checkout when this process first built a host:
- * the code it runs. Kept per process, not per host, because a host built
- * again after a failure still runs the code the process loaded.
+ * True only when the checkout at `directory` has moved past `loaded` and that
+ * checkout's setup has succeeded on the new commit. A landing can move HEAD and
+ * still leave dependencies on the older lockfile; exiting before setup would
+ * make the service restart onto a tree that cannot run. A setup failure fails
+ * the effect so supervise logs and publishes it, and the process stays on the
+ * code it already loaded until a later tick's setup passes.
+ */
+const codeMovedFrom = (
+  repository: Repository["Service"],
+  loaded: string | undefined,
+  directory: string,
+): Effect.Effect<boolean, RepositoryError> =>
+  Effect.gen(function* () {
+    const head = yield* repository.head(directory).pipe(Effect.option);
+    if (loaded === undefined || Option.isNone(head) || head.value === loaded) return false;
+    const checkout = yield* repository.checkoutOf(directory);
+    if (checkout === undefined) return true;
+    const setup = yield* repository.setup(checkout);
+    if (setup !== undefined && !setup.passed) {
+      return yield* new RepositoryError({
+        directory: checkout,
+        detail: `checkout setup failed:\n${setup.output}`,
+      });
+    }
+    return true;
+  });
+
+/**
+ * The commit of foreman's checkout when this process first built a host:
+ * the code the process runs. Kept per process, not per host, because a
+ * host built again after a failure still runs the code the process loaded.
  */
 let loadedCommit: string | undefined;
 
@@ -158,10 +217,14 @@ let loadedCommit: string | undefined;
  * fleet would do once it starts again.
  */
 export const publishedFailure = (last: Option.Option<FleetState>, detail: string) =>
-  Option.match(last, {
-    onSome: (state) => Effect.succeed(state),
-    onNone: () =>
-      readPolicy(policyPath()).pipe(
-        Effect.map(({ policy, error }) => ({ ...EMPTY_FLEET, policy, policyError: error })),
-      ),
-  }).pipe(Effect.map((state) => publishedOf(state, Option.some({ state: "failed", detail }))));
+  Effect.gen(function* () {
+    const paths = yield* Paths;
+    const state = yield* Option.match(last, {
+      onSome: (state) => Effect.succeed(state),
+      onNone: () =>
+        readPolicy(paths.policy).pipe(
+          Effect.map(({ policy, error }) => ({ ...EMPTY_FLEET, policy, policyError: error })),
+        ),
+    });
+    return publishedOf(state, Option.some({ state: "failed", detail }));
+  });

@@ -1,8 +1,10 @@
-import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Option, Schema as S } from "effect";
+import { BunServices } from "@effect/platform-bun";
+import { Effect, Layer, Option, Schema as S } from "effect";
+import { Paths } from "./paths.ts";
 import { Policy, schedulesOf } from "./policy.ts";
 import {
   type AgentNode,
@@ -13,14 +15,23 @@ import {
 } from "./pipeline.ts";
 import { renameExit } from "./pipeline-belt.ts";
 import { pipelineOf } from "./pipeline-fixture.ts";
-import { Prompts } from "./prompt.ts";
+import { Prompts, STALE_BRIEF_COMMITS } from "./prompt.ts";
 import type { Item } from "./records.ts";
+import type { CatchUp } from "./repository.ts";
 import { authorRun } from "./task-fixture.ts";
+
+// Each test makes its own config folder under this one, so one afterAll removes them all.
+const scratch = mkdtempSync(join(tmpdir(), "foreman-prompts-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 // Prompts are prose wrapped at about 85 columns; the tests check what a rule says,
 // not where a line happens to break, so whitespace runs read as one space.
+const promptsLayer = Prompts.Default.pipe(
+  Layer.provideMerge(Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
+);
+
 const run = (f: (prompts: Prompts["Service"]) => Effect.Effect<string, unknown>) =>
-  Effect.runPromise(Prompts.use(f).pipe(Effect.provide(Prompts.Default))).then((prompt) =>
+  Effect.runPromise(Prompts.use(f).pipe(Effect.provide(promptsLayer))).then((prompt) =>
     prompt.replace(/\s+/g, " "),
   );
 
@@ -365,7 +376,7 @@ describe("Prompts", () => {
   // The operator draws the contract: a new exit, a park on a stop and their
   // own instructions file all reach the agent with no change to foreman.
   test("an operator's drawing and instructions file make the prompt", async () => {
-    const config = mkdtempSync(join(tmpdir(), "foreman-prompts-"));
+    const config = mkdtempSync(join(scratch, "prompts-"));
     mkdirSync(join(config, "foreman", "prompts"), { recursive: true });
     writeFileSync(
       join(config, "foreman", "prompts", "careful.md"),
@@ -428,7 +439,7 @@ describe("Prompts", () => {
       ),
     ).toEqual([]);
 
-    const config = mkdtempSync(join(tmpdir(), "foreman-prompts-"));
+    const config = mkdtempSync(join(scratch, "prompts-"));
     mkdirSync(join(config, "foreman", "prompts"), { recursive: true });
     writeFileSync(join(config, "foreman", "prompts", "typo.md"), "Read {{ title }}.");
     const previous = process.env["XDG_CONFIG_HOME"];
@@ -445,7 +456,7 @@ describe("Prompts", () => {
             trunk: "develop",
             pipeline: undefined,
           }),
-        ).pipe(Effect.flip, Effect.provide(Prompts.Default)),
+        ).pipe(Effect.flip, Effect.provide(promptsLayer)),
       );
       expect(failure.message).toContain("{{ title }} is no placeholder");
     } finally {
@@ -455,7 +466,7 @@ describe("Prompts", () => {
   });
 
   test("an operator's file wins over the instructions foreman ships", async () => {
-    const config = mkdtempSync(join(tmpdir(), "foreman-prompts-"));
+    const config = mkdtempSync(join(scratch, "prompts-"));
     mkdirSync(join(config, "foreman", "prompts"), { recursive: true });
     writeFileSync(join(config, "foreman", "prompts", "author.md"), "Operator text for {{ task }}.");
     const previous = process.env["XDG_CONFIG_HOME"];
@@ -551,7 +562,7 @@ describe("the instructions foreman ships for agent blocks", () => {
 
 describe("a schedule's template read through the real reader", () => {
   const withConfigDirectory = async <A>(files: Record<string, string>, f: () => Promise<A>) => {
-    const root = mkdtempSync(join(tmpdir(), "foreman-config-"));
+    const root = mkdtempSync(join(scratch, "config-"));
     mkdirSync(join(root, "foreman", "prompts"), { recursive: true });
     for (const [name, text] of Object.entries(files)) {
       writeFileSync(join(root, "foreman", "prompts", `${name}.md`), text);
@@ -582,7 +593,7 @@ describe("a schedule's template read through the real reader", () => {
     Effect.runPromise(
       Prompts.use((prompts) =>
         prompts.template(template, { project: "alpha", since: "2026-01-01T00:00:00.000Z" }),
-      ).pipe(Effect.provide(Prompts.Default)),
+      ).pipe(Effect.provide(promptsLayer)),
     );
 
   test("the operator's copy named by a policy entry's .md wins over the shipped file", async () => {
@@ -617,7 +628,7 @@ describe("vars", () => {
   });
 
   test("a var's value reaches the rendered prompt", async () => {
-    const config = mkdtempSync(join(tmpdir(), "foreman-prompts-"));
+    const config = mkdtempSync(join(scratch, "prompts-"));
     mkdirSync(join(config, "foreman", "prompts"), { recursive: true });
     writeFileSync(join(config, "foreman", "prompts", "focused.md"), "Look at {{ focus }}.");
     const previous = process.env["XDG_CONFIG_HOME"];
@@ -639,5 +650,56 @@ describe("vars", () => {
       if (previous === undefined) delete process.env["XDG_CONFIG_HOME"];
       else process.env["XDG_CONFIG_HOME"] = previous;
     }
+  });
+});
+
+describe("an author on old work", () => {
+  const author = (extra: { briefAge?: { days: number; commits: number }; catchUp?: CatchUp }) =>
+    run((prompts) =>
+      prompts.agent(blockOf("author"), {
+        task: ready,
+        worktree: "/tmp/worktree",
+        repository: "/tmp/repository",
+        workspace: "worktree",
+        base: "abc1234",
+        trunk: "develop",
+        pipeline: STANDARD_PIPELINES.worktree,
+        ...extra,
+      }),
+    );
+
+  test("is told to check a brief trunk has moved far past, and how to claim it done", async () => {
+    const prompt = await author({ briefAge: { days: 40, commits: STALE_BRIEF_COMMITS } });
+    expect(prompt).toContain(
+      `filed 40 days ago, and develop has taken ${STALE_BRIEF_COMMITS} commits since`,
+    );
+    expect(prompt).toContain("foreman log ts-123456 -");
+    expect(prompt).toContain("name `already-done`");
+  });
+
+  test("is not warned about a brief trunk has barely moved past", async () => {
+    const prompt = await author({ briefAge: { days: 40, commits: STALE_BRIEF_COMMITS - 1 } });
+    expect(prompt).not.toContain("days ago");
+  });
+
+  test("is told what foreman merged into its branch", async () => {
+    const prompt = await author({
+      catchUp: { _tag: "Merged", target: "develop", behind: 12, commit: "0123456789abcdef" },
+    });
+    expect(prompt).toContain("foreman/ts-123456 was 12 commits behind develop");
+    expect(prompt).toContain("(0123456)");
+  });
+
+  test("merges a conflicting trunk itself first, and never rebases", async () => {
+    const prompt = await author({
+      catchUp: { _tag: "Conflicts", target: "develop", behind: 3, paths: ["a.ts", "b.ts"] },
+    });
+    expect(prompt).toContain("conflicts in a.ts, b.ts");
+    expect(prompt).toContain("run `git merge develop`");
+    expect(prompt).toContain("Never rebase");
+  });
+
+  test("hears nothing about a branch that was already current", async () => {
+    expect(await author({ catchUp: { _tag: "Current" } })).toBe(await author({}));
   });
 });

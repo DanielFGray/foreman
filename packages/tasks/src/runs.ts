@@ -6,29 +6,76 @@ import { Context, Effect, Layer, Option, Schema as S } from "effect";
 import { SqlClient } from "effect/sql";
 import { connectionAt, store } from "./connection.ts";
 import { Ending, isExit } from "./endings.ts";
-import {
-  AgentWork,
-  AUTHOR_WORK,
-  Charge,
-  outcomeOf,
-  Outcome,
-  Role,
-  Run,
-  RunRecord,
-  roleOf,
-  Work,
-} from "./run-record.ts";
 import { TaskEvent } from "./item.ts";
+import { AGENT_WORK, AUTHOR_WORK, DEFECT_KINDS, OUTCOMES, WORK } from "./run-values.ts";
 import { Tasks, TaskError } from "./store.ts";
-import { parseStored } from "./time.ts";
+import { formatGo, parseStored } from "./time.ts";
 
 export { Ending, isExit } from "./endings.ts";
-export * from "./run-record.ts";
 
 /** A check run is written closed: its command exited 0, or it did not. */
 export const CHECK_ENDINGS = ["passed", "failed"] as const;
 export const CheckEnding = S.Literals(CHECK_ENDINGS);
 export type CheckEnding = typeof CheckEnding.Type;
+
+/** The registry's four words for how a run went. */
+export const Outcome = S.Literals(OUTCOMES);
+export type Outcome = typeof Outcome.Type;
+
+/**
+ * What part a run plays on its task. An author writes the branch, a reviewer
+ * reads it, and a check runs a pipeline block's command on it. A check runs no
+ * agent.
+ */
+export const Role = S.Literals(["author", "review", "check"]);
+export type Role = typeof Role.Type;
+
+/** The `work` column: an author's run says what kind of work it was. */
+export const Work = S.Literals(WORK);
+export type Work = typeof Work.Type;
+
+/** An agent's work: a check is written by `recordCheck`, never opened. */
+const AgentWork = S.Literals(AGENT_WORK);
+
+/** A defect a review recorded against a run. */
+export const DefectKind = S.Literals(DEFECT_KINDS);
+export type DefectKind = typeof DefectKind.Type;
+
+export const roleOf = (work: Work): Role =>
+  work === "review" || work === "check" ? work : "author";
+
+/** One row of `runs`, as foreman reads it. */
+export const Run = S.Struct({
+  id: S.Int,
+  task: S.String,
+  role: Role,
+  rung: S.Option(S.String),
+  node: S.Option(S.String),
+  commit: S.Option(S.String),
+  /**
+   * An author on the operator's branch: the commit it started from. Absent for
+   * a run on a task branch, whose fork point git keeps.
+   */
+  base: S.Option(S.String),
+  /** Absent while the run is open, and for a run foreman did not settle. */
+  ending: S.Option(Ending),
+  rounds: S.Option(S.Int),
+  /** A run is open until it closes. */
+  open: S.Boolean,
+  /** The author run foreman landed when the task completed. */
+  landed: S.Boolean,
+});
+export type Run = typeof Run.Type;
+
+/**
+ * The registry outcome a closing run is written with.
+ *
+ * Stored with the ending, not derived in a view: a run launched by hand has an
+ * outcome and no ending. Landing later sets the author run's outcome to
+ * `committed` or `answered`.
+ */
+export const outcomeOf = (ending: Ending): Outcome =>
+  ending === "canceled" ? "dropped" : "handed-off";
 
 /** A new run as callers write it; decoded once at `openRun`. */
 export const NewRun = S.Struct({
@@ -52,6 +99,31 @@ export const NewRun = S.Struct({
 });
 export type NewRun = typeof NewRun.Type;
 export type NewRunInput = typeof NewRun.Encoded;
+
+/**
+ * An agent run recorded after it ended, by someone who ran it outside the
+ * dispatcher. Foreman writes its own runs open and closes them later; a hand
+ * run has no rung, node or ending, so it is written closed in one step.
+ */
+export const HandRun = S.Struct({
+  project: S.String,
+  task: S.String,
+  slice: S.String,
+  kind: S.String,
+  pool: S.String,
+  model: S.String,
+  work: AgentWork,
+  outcome: Outcome,
+  startedAt: S.Date,
+  closedAt: S.Date,
+  rounds: S.Int,
+  size: S.Int,
+  reportAccurate: S.Boolean,
+  notes: S.OptionFromOptional(S.String),
+  defects: S.Array(S.Struct({ kind: DefectKind, detail: S.String })),
+});
+export type HandRun = typeof HandRun.Type;
+export type HandRunInput = typeof HandRun.Encoded;
 
 /** A check block's run: its command ran on the branch at `commit`. */
 export const CheckRun = S.Struct({
@@ -107,6 +179,19 @@ export const NamedExit = S.Struct({
 export type NamedExit = typeof NamedExit.Type;
 export type NamedExitInput = typeof NamedExit.Encoded;
 
+/**
+ * A rung charged with failing a task: an exit that `fails` named it, or a rung
+ * spent by its stopped runs, or an operator's floor under a chosen rung.
+ */
+export const Charge = S.Struct({
+  rung: S.String,
+  /** The newest run on the task when the charge was written; absent when it had none. */
+  run: S.Option(S.Int),
+  /** The operator took the charge back. */
+  forgiven: S.Boolean,
+});
+export type Charge = typeof Charge.Type;
+
 export class RunError extends S.TaggedError<RunError>()("RunError", {
   id: S.Number,
   detail: S.String,
@@ -143,6 +228,45 @@ const runOf = (row: typeof RunRow.Type): Run => ({
   ),
 });
 
+/**
+ * One run as a history reader sees it: the whole row with its times, for a
+ * report, a trace or a task's record. Placement reads `Run`, which leaves the
+ * times out.
+ */
+export const RunRecord = S.Struct({
+  id: S.Int,
+  project: S.String,
+  task: S.String,
+  work: Work,
+  rung: S.OptionFromNullOr(S.String),
+  model: S.OptionFromNullOr(S.String),
+  node: S.OptionFromNullOr(S.String),
+  commit: S.OptionFromNullOr(S.String),
+  ending: S.OptionFromNullOr(S.String),
+  outcome: S.OptionFromNullOr(Outcome),
+  rounds: S.OptionFromNullOr(S.Int),
+  /** The notes the run's exit carried. */
+  notes: S.OptionFromNullOr(S.String),
+  /** Absent for a run recorded before starts were kept. */
+  startedAt: S.OptionFromNullOr(S.Date),
+  /** Absent while the run is open. */
+  closedAt: S.OptionFromNullOr(S.Date),
+  costUsd: S.OptionFromNullOr(S.Finite),
+  /** The minutes the harness reported its agent active; absent where it reported none. */
+  activeMinutes: S.OptionFromNullOr(S.Finite),
+  /** Input, cache and output tokens together; absent where the harness reported none. */
+  tokens: S.OptionFromNullOr(S.Int),
+});
+export type RunRecord = typeof RunRecord.Type;
+
+/** How long a closed run took, in milliseconds; absent without both times. */
+export const durationOf = (run: RunRecord): Option.Option<number> =>
+  Option.zipWith(
+    run.startedAt,
+    run.closedAt,
+    (started, closed) => closed.getTime() - started.getTime(),
+  );
+
 /** A `runs` row with the columns a `RunRecord` reads, times as stored. */
 const RecordRow = S.Struct({
   id: S.Int,
@@ -160,15 +284,19 @@ const RecordRow = S.Struct({
   started_at: S.OptionFromNullOr(S.String),
   closed_at: S.OptionFromNullOr(S.String),
   actual_cost_usd: S.OptionFromNullOr(S.Finite),
+  active_minutes: S.OptionFromNullOr(S.Finite),
+  tokens: S.OptionFromNullOr(S.Int),
 });
 
 const recordOf = ({
   started_at,
   closed_at,
   actual_cost_usd,
+  active_minutes,
   ...row
 }: typeof RecordRow.Type): RunRecord => ({
   ...row,
+  activeMinutes: active_minutes,
   startedAt: Option.flatMap(started_at, parseStored),
   closedAt: Option.flatMap(closed_at, parseStored),
   costUsd: actual_cost_usd,
@@ -372,7 +500,10 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       });
 
     const RECORD_COLUMNS = sql.literal(`id, project, task, work, rung, model, node, "commit",
-      ending, outcome, rounds, notes, started_at, closed_at, actual_cost_usd`);
+      ending, outcome, rounds, notes, started_at, closed_at, actual_cost_usd, active_minutes,
+      CASE WHEN input_tokens IS NULL THEN NULL
+        ELSE input_tokens + coalesce(cache_read_tokens, 0) + coalesce(cache_write_tokens, 0)
+          + coalesce(output_tokens, 0) END AS tokens`);
 
     /** The history of these tasks' runs, oldest first. */
     const recordsOf = (ids: ReadonlyArray<string>) =>
@@ -499,8 +630,33 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         return new Map(rows.map((row) => [row.task, row.reason])) as ReadonlyMap<string, string>;
       });
 
+    /**
+     * Writes a hand run and its defects as one transaction, so a run never
+     * exists without the defects its review recorded. Answers the run's id.
+     */
+    const recordHandRun = (input: HandRunInput) =>
+      Effect.gen(function* () {
+        const run = yield* S.decodeEffect(HandRun)(input).pipe(Effect.orDie);
+        const rows = yield* sql`INSERT INTO runs
+          (project, task, slice, kind, pool, model, work, outcome, started_at, closed_at,
+           rounds, size, report_accurate, notes)
+          VALUES (${run.project}, ${run.task}, ${run.slice}, ${run.kind}, ${run.pool},
+                  ${run.model}, ${run.work}, ${run.outcome},
+                  ${formatGo(run.startedAt)}, ${formatGo(run.closedAt)},
+                  ${run.rounds}, ${run.size}, ${run.reportAccurate ? 1 : 0},
+                  ${Option.getOrNull(run.notes)})
+          RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
+        const created = yield* Effect.fromOption(Option.fromIterable(rows)).pipe(Effect.orDie);
+        for (const defect of run.defects) {
+          yield* sql`INSERT INTO defects (run_id, kind, detail)
+            VALUES (${created.id}, ${defect.kind}, ${defect.detail})`;
+        }
+        return created.id;
+      }).pipe(sql.withTransaction);
+
     return {
       openRun,
+      recordHandRun,
       recordCheck,
       closeRun,
       deleteOpenRun,

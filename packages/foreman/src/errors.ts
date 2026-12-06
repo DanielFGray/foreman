@@ -82,8 +82,17 @@ export class PageBuildError extends S.TaggedError<PageBuildError>()("PageBuildEr
   }
 }
 
-/** A policy file write that lost a race or could not decode. */
+/** A policy file that could not be rewritten: the detail is what the operator reads. */
 export class PolicyError extends S.TaggedError<PolicyError>()("PolicyError", {
+  detail: S.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
+/** The models.dev catalog could not be fetched, read or decoded. */
+export class CatalogError extends S.TaggedError<CatalogError>()("CatalogError", {
   detail: S.String,
 }) {
   override get message() {
@@ -100,7 +109,7 @@ export class Refused extends S.TaggedError<Refused>()("Refused", {
   }
 }
 
-/** A git checkout foreman could not read or change. */
+/** A git command that failed in a checkout. */
 export class RepositoryError extends S.TaggedError<RepositoryError>()("RepositoryError", {
   directory: S.String,
   detail: S.String,

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { Effect, Layer, Stdio, Stream } from "effect";
+import { Effect, Layer, ManagedRuntime, Stdio, Stream } from "effect";
 import { Command } from "effect/cli";
 import { Runs } from "../runs.ts";
 import { tasksCommand } from "./commands.ts";
@@ -18,46 +18,60 @@ const scratch = (() => {
 })();
 afterAll(scratch.cleanup);
 
-const services = (stdin?: string) =>
-  Layer.mergeAll(
-    BunServices.layer,
-    stdin === undefined
-      ? Layer.empty
-      : Stdio.layerTest({ stdin: Stream.make(new TextEncoder().encode(stdin)) }),
-    Runs.layerAt(scratch.file),
+/**
+ * One CLI runtime for a describe block: the store layer is built on first use
+ * and released after the block, so its connection and migrations are made once
+ * rather than on every command. Standard input is a per-call layer, since only
+ * the call that reads it needs the fake.
+ */
+const cli = () => {
+  const runtime = ManagedRuntime.make(
+    Layer.mergeAll(BunServices.layer, Runs.layerAt(scratch.file)),
   );
+  afterAll(() => runtime.dispose());
 
-const runCommand = (args: ReadonlyArray<string>, stdin?: string) =>
-  Command.runWith(tasksCommand, { version: "test" })(args).pipe(Effect.provide(services(stdin)));
+  const runCommand = (args: ReadonlyArray<string>, stdin?: string) => {
+    const command = Command.runWith(tasksCommand, { version: "test" })(args);
+    return stdin === undefined
+      ? command
+      : command.pipe(
+          Effect.provide(Stdio.layerTest({ stdin: Stream.make(new TextEncoder().encode(stdin)) })),
+        );
+  };
 
-/** What a command prints. */
-const run = async (args: ReadonlyArray<string>, stdin?: string): Promise<string> => {
-  const printed: Array<string> = [];
-  const original = console.log;
-  console.log = (...parts: Array<unknown>) => void printed.push(parts.join(" "));
-  try {
-    await Effect.runPromise(runCommand(args, stdin));
-  } finally {
-    console.log = original;
-  }
-  return printed.join("\n");
+  /** What a command prints. */
+  const run = async (args: ReadonlyArray<string>, stdin?: string): Promise<string> => {
+    const printed: Array<string> = [];
+    const original = console.log;
+    console.log = (...parts: Array<unknown>) => void printed.push(parts.join(" "));
+    try {
+      await runtime.runPromise(runCommand(args, stdin));
+    } finally {
+      console.log = original;
+    }
+    return printed.join("\n");
+  };
+
+  /** The one-line message of the error a refused command fails with. */
+  const refusal = (args: ReadonlyArray<string>) =>
+    runtime.runPromise(
+      runCommand(args).pipe(
+        Effect.flip,
+        Effect.map((error) =>
+          "detail" in error ? `${String(error.id)}: ${error.detail}` : String(error),
+        ),
+      ),
+    );
+
+  const created = async (...args: ReadonlyArray<string>): Promise<string> =>
+    /\b(?:ts|ep)-[0-9a-f]{6}\b/.exec(await run(["add", ...args]))![0];
+
+  return { runtime, runCommand, run, refusal, created };
 };
 
-/** The one-line message of the error a refused command fails with. */
-const refusal = (args: ReadonlyArray<string>) =>
-  Effect.runPromise(
-    runCommand(args).pipe(
-      Effect.flip,
-      Effect.map((error) =>
-        "detail" in error ? `${String(error.id)}: ${error.detail}` : String(error),
-      ),
-    ),
-  );
-
-const created = async (...args: ReadonlyArray<string>): Promise<string> =>
-  /\b(?:ts|ep)-[0-9a-f]{6}\b/.exec(await run(["add", ...args]))![0];
-
 describe("tasks add, show, list and ready", () => {
+  const { runtime, run, refusal, created } = cli();
+
   test("a new task shows with its fields and is listed and ready", async () => {
     const id = await created(
       "Write it",
@@ -126,7 +140,7 @@ describe("tasks add, show, list and ready", () => {
 
   test("show prints a task's agent runs with their rung, exit and commit", async () => {
     const task = await created("Worked", "-p", "c");
-    await Effect.runPromise(
+    await runtime.runPromise(
       Effect.gen(function* () {
         const runs = yield* Runs;
         yield* runs.openRun({
@@ -141,7 +155,7 @@ describe("tasks add, show, list and ready", () => {
           work: "build",
         });
         yield* runs.nameExit(task, { ending: "done", commit: "0123456789abcdef" });
-      }).pipe(Effect.provide(services())),
+      }),
     );
     const shown = JSON.parse(await run(["show", task, "--json"]));
     expect(shown.runs).toMatchObject([
@@ -162,6 +176,8 @@ describe("tasks add, show, list and ready", () => {
 });
 
 describe("tasks status changes", () => {
+  const { run, refusal, created } = cli();
+
   test("start and done follow the task machine, and start takes done work again", async () => {
     const id = await created("Flow", "-p", "d");
     expect(await run(["start", id])).toBe(`Started ${id}`);
@@ -177,7 +193,9 @@ describe("tasks status changes", () => {
   test("a refused move names the status and the command", async () => {
     const id = await created("Stuck", "-p", "d");
     await run(["start", id]);
-    expect(await refusal(["start", id])).toBe(`${id}: cannot start an item that is in_progress`);
+    expect(await refusal(["start", id])).toBe(
+      `${id}: cannot start an item that is in_progress; run tasks open ${id}, then tasks start ${id}`,
+    );
     expect(await refusal(["start", "ts-000000"])).toBe("ts-000000: item not found: ts-000000");
   });
 
@@ -192,9 +210,49 @@ describe("tasks status changes", () => {
     expect(shown).toContain("Status:      canceled");
     expect(shown).toContain("Canceled: no longer needed");
   });
+
+  test("cancel takes many ids, logs the flag's reason on each, and applies all or none", async () => {
+    const first = await created("Dup one", "-p", "d");
+    const second = await created("Dup two", "-p", "d");
+    expect(await run(["cancel", first, second, "--reason", "superseded"])).toBe(
+      `Canceled ${first}: superseded\nCanceled ${second}: superseded`,
+    );
+    expect(await run(["show", first])).toContain("Canceled: superseded");
+    expect(await run(["show", second])).toContain("Status:      canceled");
+
+    const kept = await created("Kept", "-p", "d");
+    expect(await refusal(["cancel", kept, "ts-000000"])).toBe(
+      "ts-000000: item not found: ts-000000",
+    );
+    expect(await refusal(["cancel", kept, first])).toBe(
+      `${first}: cannot cancel an item that is canceled; run tasks open ${first}, then tasks cancel ${first}`,
+    );
+    expect(await run(["show", kept])).toContain("Status:      open");
+  });
+
+  test("cancel reads leading ids as the list and the words after them as the reason", async () => {
+    const first = await created("Bulk one", "-p", "d");
+    const second = await created("Bulk two", "-p", "d");
+    await run(["cancel", first, second]);
+    expect(await run(["show", first])).toContain("Status:      canceled");
+    expect(await run(["show", second])).toContain("Status:      canceled");
+
+    const single = await created("Single", "-p", "d");
+    expect(await run(["cancel", single, "went", "elsewhere"])).toBe(
+      `Canceled ${single}: went elsewhere`,
+    );
+
+    const third = await created("Bulk three", "-p", "d");
+    const fourth = await created("Bulk four", "-p", "d");
+    expect(await run(["cancel", third, fourth, "duplicate", "of", first])).toBe(
+      `Canceled ${third}: duplicate of ${first}\nCanceled ${fourth}: duplicate of ${first}`,
+    );
+  });
 });
 
 describe("tasks text commands", () => {
+  const { run, refusal, created } = cli();
+
   test("desc, append, edit and log change the text, and - reads stdin", async () => {
     const id = await created("Words", "-p", "e", "-d", "first");
     await run(["append", id, "second"]);
@@ -213,7 +271,32 @@ describe("tasks text commands", () => {
   });
 });
 
+describe("tasks log and append refuse a blank message", () => {
+  const { runtime, run, refusal, created, runCommand } = cli();
+
+  test("a blank argument or empty standard input stores nothing and names the stdin form", async () => {
+    const id = await created("Blank", "-p", "d");
+    const before = await run(["show", id]);
+    expect(await refusal(["log", id, "   "])).toBe(
+      `${id}: empty message: pass the text, or read it from standard input: tasks log ${id} - <<'EOF'`,
+    );
+    expect(await refusal(["append", id, " "])).toBe(
+      `${id}: empty message: pass the text, or read it from standard input: tasks append ${id} - <<'EOF'`,
+    );
+    const emptyStdin = await runtime.runPromise(
+      runCommand(["log", id, "-"], "\n").pipe(
+        Effect.flip,
+        Effect.map((error) => ("detail" in error ? error.detail : String(error))),
+      ),
+    );
+    expect(emptyStdin).toContain("empty message");
+    expect(await run(["show", id])).toBe(before);
+  });
+});
+
 describe("tasks labels, priority and parent", () => {
+  const { run, refusal, created } = cli();
+
   test("label and unlabel change the list; priority and parent change the task", async () => {
     const epic = await created("Group", "-p", "f", "-e");
     const id = await created("Tagged", "-p", "f");
@@ -232,6 +315,8 @@ describe("tasks labels, priority and parent", () => {
 });
 
 describe("tasks dependencies", () => {
+  const { run, refusal, created } = cli();
+
   test("blocks holds a task back, shows both ways, and draws in the graph", async () => {
     const first = await created("First", "-p", "g");
     const second = await created("Second", "-p", "g");
@@ -263,6 +348,8 @@ describe("tasks dependencies", () => {
 });
 
 describe("tasks status and prime", () => {
+  const { run, created } = cli();
+
   test("status counts tasks by status, and prime prints the workflow", async () => {
     await created("Counted", "-p", "i");
     expect(await run(["status", "-p", "i"])).toContain("Tasks: 1 (open 1)");
@@ -271,6 +358,8 @@ describe("tasks status and prime", () => {
 });
 
 describe("a store that does not exist yet", () => {
+  const { run, created } = cli();
+
   test("add makes it and the task shows", async () => {
     const id = await created("First task", "-p", "fresh");
     expect(await run(["ready", "-p", "fresh"])).toContain(id);
@@ -278,6 +367,8 @@ describe("a store that does not exist yet", () => {
 });
 
 describe("tasks CLI shape", () => {
+  const { run, refusal, created } = cli();
+
   test("add prints the bare id, so $(tasks add ...) holds it", async () => {
     const printed = await run(["add", "Scripted", "-p", "j"]);
     expect(printed).toMatch(/^ts-[0-9a-f]{6}$/);
@@ -304,6 +395,12 @@ describe("tasks CLI shape", () => {
     );
     const piped = await run(["add", "Piped", "-p", "l", "-d", "-"], "from stdin\n");
     expect(await run(["show", piped])).toContain("from stdin");
+    expect(await refusal(["add", "Both", "-p", "l", "-d", "-", "--dod", "-"])).toContain(
+      "cannot both read standard input",
+    );
+    expect(await refusal(["edit", piped, "--description", "-", "--dod", "-"])).toContain(
+      "cannot both read standard input",
+    );
   });
 
   test("list and ready print JSON with stable field names", async () => {

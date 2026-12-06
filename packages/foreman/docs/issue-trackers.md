@@ -424,7 +424,7 @@ tracker CLI.
 | `src/repository.ts` | `push` (a commit to a remote branch) and `fetchBranch` (the PR head into the task branch) |
 | `src/pipeline.ts` | `LANDINGS`, and the validation of a PR landing: a `publish` gate and a `land` gate, and a GitHub repo |
 | `src/policy.ts`, `src/policy-command.ts` | `STEPS`, `projects.<name>.tracker`, the Linear team and project, and `pullRequest` (`review`, `reviewTokenEnv`, `closed`); the `policy tracker` and `policy pull-request` commands |
-| `src/dispatcher.ts` | `land` branches on `how: pull-request` to publish, read the PR and merge; a project whose tracker did not answer takes no step |
+| `src/dispatcher/landing.ts` | `land` branches on `how: pull-request` to publish, read the PR and merge; a project whose tracker did not answer takes no step |
 | `src/prompt.ts`, `prompts/*.md` | `foreman show` and `foreman log` |
 | `src/store-commands.ts` | `foreman show`, `foreman log <id> -` |
 | `src/published.ts`, `src/view.ts` | `url`, `pr`, project `tracker`, `repo`, `unreachable` (section 2) |

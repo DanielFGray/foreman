@@ -1,17 +1,17 @@
 import { Argument, Command, Flag } from "effect/cli";
 import { Clock, Console, DateTime, Effect, Option, Schema } from "effect";
 import { durationOf, type Item, prose, RunRecord } from "tasks";
-import { notesLines, summarizeRuns } from "./run-summary.ts";
-import { Records } from "./records.ts";
+import { notesLines, RunSummary, summarizeRuns } from "./run-summary.ts";
+import { callerReference, Records } from "./records.ts";
+import { recordCommand } from "./runs-record.ts";
 import { Tracker } from "./tracker.ts";
 import { PublishedRow } from "./published-schema.ts";
 import { queueOf, queueRowsOf } from "./host.ts";
 import { Refused } from "./errors.ts";
-import { place, type Placement } from "./pipeline.ts";
+import { blockOf, place } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { pipelineFor, pipelinesPath, readPipelines } from "./pipeline-file.ts";
 import { runTitles } from "./run-titles.ts";
-import { type RunSummary, TaskShowView } from "./task-view.ts";
 
 /**
  * Reads of the task store that a client makes every few seconds, and the
@@ -64,14 +64,6 @@ export const queueCommand = Command.make("queue", { json, project }, (args) =>
 ).pipe(Command.withDescription("Print the ready queue in the order the fleet would dispatch it"));
 
 const id = Argument.String("id").pipe(Argument.withDescription("A task id"));
-
-/** The block placement puts the task at, named for a human reader. */
-const stepOf = (placement: Placement): string | undefined =>
-  placement._tag === "At"
-    ? placement.node.id
-    : placement._tag === "Parked" || placement._tag === "ExitGone"
-      ? placement.node
-      : undefined;
 
 const MINUTES = (minutes: number) => minutes.toFixed(1);
 
@@ -154,12 +146,12 @@ export const taskShow = (input: { readonly id: string }) =>
     // there is no block to name.
     const step =
       reading._tag === "Expanded"
-        ? stepOf(place(reading.pipeline, factsOf(task, reading.pipeline)))
+        ? blockOf(place(reading.pipeline, factsOf(task, reading.pipeline)))
         : undefined;
     const history = yield* records.history(task.id);
     const now = new Date(yield* Clock.currentTimeMillis);
     const summary = summarizeRuns(history, task.status, now);
-    return { task, step: step ?? null, history, summary } satisfies TaskShowView;
+    return { task, step, history, summary };
   });
 
 /** One task whole: its fields, what done means, its step, its runs and its log. */
@@ -167,22 +159,18 @@ export const showCommand = Command.make("show", { id, json }, (args) =>
   Effect.gen(function* () {
     const { task, step, history, summary } = yield* taskShow({ id: args.id });
     if (args.json) {
-      // Flat shape the pane's detail strip parses: task fields at the root, then
-      // step / history / summary. An absent parent, definition or step prints no key.
-      const encoded = yield* Schema.encodeEffect(TaskShowView)({ task, step, history, summary });
       return yield* Console.log(
         JSON.stringify({
-          ...encoded.task,
-          parent: encoded.task.parent ?? undefined,
-          definitionOfDone: encoded.task.definitionOfDone ?? undefined,
-          step: encoded.step ?? undefined,
-          history: encoded.history,
-          summary: encoded.summary,
+          ...plainOptions(task),
+          callerReference: callerReference(task.labels) ?? null,
+          step,
+          history: yield* Schema.encodeEffect(Schema.Array(RunRecord))(history),
+          summary: yield* Schema.encodeEffect(RunSummary)(summary),
         }),
       );
     }
     yield* Console.log(
-      `${task.id} [${task.project}] ${task.status}${step === null ? "" : ` at ${step}`} p${task.priority} ${task.title}`,
+      `${task.id} [${task.project}] ${task.status}${step === undefined ? "" : ` at ${step}`} p${task.priority} ${task.title}`,
     );
     if (task.labels.length > 0) yield* Console.log(task.labels.join(" "));
     if (task.description) yield* Console.log(`\n${task.description}`);
@@ -290,4 +278,7 @@ export const runsCommand = Command.make(
         for (const line of rows) yield* Console.log(line);
       }
     }),
-).pipe(Command.withDescription("Print a project's closed runs, oldest first"));
+).pipe(
+  Command.withDescription("Print a project's closed runs, oldest first"),
+  Command.withSubcommands([recordCommand]),
+);

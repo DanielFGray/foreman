@@ -12,7 +12,6 @@ import { DEFAULT_POLICY, Policy, type Policy as PolicyType } from "./policy.ts";
 import { rewrite } from "./shared-file.ts";
 
 export { policyPath };
-export { PolicyError };
 
 /**
  * The policy as the file states it.

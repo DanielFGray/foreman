@@ -7,6 +7,7 @@
  * are marked `quoteUnreliable`.
  */
 
+import { CatalogError } from "./errors.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { BunServices } from "@effect/platform-bun";
 import { Clock, Effect, FileSystem, Layer, Option, Schema as S } from "effect";
@@ -42,24 +43,20 @@ const ModelCost = S.Struct({
 });
 
 const ModelEntry = S.Struct({
+  name: S.optional(S.String),
+  tool_call: S.optional(S.Boolean),
+  status: S.optional(S.String),
   cost: S.optional(S.NullOr(ModelCost)),
 });
 
 const ProviderEntry = S.Struct({
+  name: S.optional(S.String),
   models: S.optional(S.Record(S.String, ModelEntry)),
 });
 
 const CatalogSchema = S.Record(S.String, ProviderEntry);
 
 export type Catalog = S.Schema.Type<typeof CatalogSchema>;
-
-export class CatalogError extends S.TaggedError<CatalogError>()("CatalogError", {
-  detail: S.String,
-}) {
-  override get message() {
-    return this.detail;
-  }
-}
 
 export const LoadedCatalog = S.Struct({
   catalog: CatalogSchema,

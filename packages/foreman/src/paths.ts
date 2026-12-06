@@ -18,6 +18,8 @@ export class Paths extends Context.Service<
     readonly policy: string;
     readonly pipelines: string;
     readonly drafts: string;
+    /** Plugin definitions (`FOREMAN_PLUGINS`, else `plugins.json` in the config directory). */
+    readonly plugins: string;
     /** Published reading (`FOREMAN_STATE`, else under `$XDG_STATE_HOME/foreman`). */
     readonly published: string;
     /**
@@ -73,6 +75,7 @@ export class Paths extends Context.Service<
       policy: override("FOREMAN_POLICY", path.join(configDirectory, "policy.json")),
       pipelines,
       drafts,
+      plugins: override("FOREMAN_PLUGINS", path.join(configDirectory, "plugins.json")),
       published: override("FOREMAN_STATE", path.join(stateDirectory, "state.json")),
       checkouts,
       linearToken: path.join(configDirectory, "linear-token.json"),
@@ -92,6 +95,7 @@ export const resolve = (): {
   readonly policy: string;
   readonly pipelines: string;
   readonly drafts: string;
+  readonly plugins: string;
   readonly published: string;
   readonly checkouts: string;
   readonly linearToken: string;
@@ -106,6 +110,9 @@ export const pipelinesPath = (): string => resolve().pipelines;
 /** Draft pipelines: `$FOREMAN_DRAFTS`, else beside the live pipelines file. */
 export const draftsPath = (): string => resolve().drafts;
 
+/** `$FOREMAN_PLUGINS`, else `plugins.json` under the config directory. */
+export const pluginsPath = (): string => resolve().plugins;
+
 /** `$FOREMAN_STATE`, else under `$XDG_STATE_HOME/foreman`. */
 export const publishedPath = (): string => resolve().published;
 
@@ -113,24 +120,33 @@ export const publishedPath = (): string => resolve().published;
 export const checkoutsDirectory = (): string => resolve().checkouts;
 
 /**
- * Where a task's worktree lives. In foreman's checkouts folder rather than inside
- * the repository: an in-tree worktree would mean editing .gitignore in every
- * project foreman touches, and a stray checkout is far more confusing inside a
- * repo than outside it.
+ * Where a task's worktree lives under `checkouts`.
+ *
+ * In foreman's checkouts folder rather than inside the repository: an in-tree
+ * worktree would mean editing .gitignore in every project foreman touches, and
+ * a stray checkout is far more confusing inside a repo than outside it.
  */
-export const directoryFor = (project: string, task: string): string =>
-  `${checkoutsDirectory()}/worktrees/${project}/${task}`;
+export const worktreeIn = (checkouts: string, project: string, task: string): string =>
+  `${checkouts}/worktrees/${project}/${task}`;
 
 /**
- * Where a project's landings are proved before they are applied.
+ * Where a project's landings are proved under `checkouts`.
  *
  * One per project, not one per task: it is a scratch checkout, and landings
  * are serialised by the tick anyway. Reusing it is what lets the project's
  * installed dependencies survive between landings, which is the difference
  * between a verification run and a full cold install every time.
  */
+export const verifyIn = (checkouts: string, project: string): string =>
+  `${checkouts}/verify/${project}`;
+
+/** `worktreeIn` under the process's checkouts directory. */
+export const directoryFor = (project: string, task: string): string =>
+  worktreeIn(checkoutsDirectory(), project, task);
+
+/** `verifyIn` under the process's checkouts directory. */
 export const verifyDirectoryFor = (project: string): string =>
-  `${checkoutsDirectory()}/verify/${project}`;
+  verifyIn(checkoutsDirectory(), project);
 
 /** Linear OAuth token beside the config. */
 export const tokenPath = (): string => resolve().linearToken;

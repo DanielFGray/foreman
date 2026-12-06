@@ -17,7 +17,8 @@ import { Linear } from "./linear.ts";
 import { linearTracker } from "./linear-tracker.ts";
 import { Repository } from "./repository.ts";
 import { trackerOf, type Policy, type TrackerName } from "./policy.ts";
-import { policyPath, readPolicy } from "./policy-file.ts";
+import { Paths } from "./paths.ts";
+import { readPolicy } from "./policy-file.ts";
 import { TrackerError } from "./errors.ts";
 
 export const TaskAddStatus = S.Literals(["open", "proposed"]);
@@ -193,8 +194,9 @@ export const ProjectTracker = Layer.effect(
   Effect.gen(function* () {
     const tasks = yield* TasksTracker;
     const fs = yield* FileSystem.FileSystem;
+    const paths = yield* Paths;
     const github = yield* githubTracker(yield* checkoutRepo(yield* Fleet, yield* Repository));
-    const choices = readPolicy(policyPath()).pipe(
+    const choices = readPolicy(paths.policy).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.map(({ policy }) => policy),
     );

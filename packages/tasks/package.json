@@ -8,7 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./endings": "./src/endings.ts",
-    "./schemas": "./src/schemas.ts"
+    "./graph": "./src/graph.ts",
+    "./item": "./src/item.ts"
   },
   "scripts": {
     "test": "run-s format:check lint typecheck test:unit",
@@ -19,9 +20,9 @@
     "format:check": "oxfmt --check src"
   },
   "dependencies": {
-    "@effect/platform-bun": "4.1.2",
-    "@effect/sql-sqlite-bun": "4.1.2",
-    "effect": "4.1.2"
+    "@effect/platform-bun": "4.2.0",
+    "@effect/sql-sqlite-bun": "4.2.0",
+    "effect": "4.2.0"
   },
   "devDependencies": {
     "@effect/tsgo": "0.63.0",

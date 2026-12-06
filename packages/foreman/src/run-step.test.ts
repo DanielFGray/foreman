@@ -7,6 +7,7 @@ import { Effect, Layer, Option } from "effect";
 import { connectionAt } from "tasks";
 import type { CheckNode } from "./pipeline.ts";
 import { QUEUE, STANDARD_PIPELINES } from "./pipeline.ts";
+import { Paths } from "./paths.ts";
 import { type Item, Records } from "./records.ts";
 import { newRunFor } from "./run-record.ts";
 import { applyRow, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
@@ -181,7 +182,12 @@ const run = <A, E>(
     }).pipe(
       Effect.provide(
         Records.layer.pipe(
-          Layer.provide(Layer.mergeAll(connectionAt(process.env.TASKS_DB!), BunServices.layer)),
+          Layer.provide(
+            Layer.mergeAll(
+              connectionAt(process.env.TASKS_DB!),
+              Paths.layer.pipe(Layer.provideMerge(BunServices.layer)),
+            ),
+          ),
         ),
       ),
     ),

@@ -24,35 +24,36 @@ stopped, paused or idle, nothing reviews or lands the task for you.
 
 Run `foreman <command> --help` for the options.
 
-| Command                                                                                               | Does                                                                                                                 |
-| ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `foreman queue [--project P] [--json]`                                                                | Prints ready tasks in dispatch order, from the task store only                                                       |
-| `foreman show <id> [--json]`                                                                          | Prints one task with its definition of done and its log                                                              |
-| `foreman log <id> <message\|->`                                                                       | Appends to the task's log in its project's tracker; `-` reads stdin                                                  |
-| `foreman list -p <project> [--json]`                                                                  | Prints every task of a project from its tracker, any status                                                          |
-| `foreman runs -p <project> [--since <iso>] [--work <work>] [--notes] [--json]`                        | Prints closed runs oldest first, with notes indented; `--notes` keeps only runs that carry notes                     |
-| `foreman add "<title>" -p <project> [-l L]... [-d <text>\|-] [--proposed] [--dispatch [--rung R]]`    | Files a task and prints its id; `--proposed` holds it out of ready work until opened; `--dispatch` starts its author |
-| `foreman schedule list [project] [--json]`                                                            | Prints the schedules in the policy file                                                                              |
-| `foreman schedule add <project> <name> --every-landed N --title <t> --template <file> [--label L]...` | Adds or replaces a schedule that files a task from a template after N landings                                       |
-| `foreman schedule remove <project> <name>`                                                            | Removes one schedule of a project                                                                                    |
-| `foreman status [--json]`                                                                             | Prints every row and the commands each takes; `--json` is the shape written to `state.json`                          |
-| `foreman exit <id> <exit> [notes\|-]`                                                                 | Names the exit that ends the agent's run, with the notes the next agent reads in `foreman show`; `-` reads stdin     |
-| `foreman dispatch <id> [--rung R]`                                                                    | Starts a queued task's author now                                                                                    |
-| `foreman wait <id> [--role R]`                                                                        | Blocks until the task's agents (or one role) stop working, then prints its status                                    |
-| `foreman wait --asks`                                                                                 | Blocks until a new step waits for your approval, then prints its task and the approve command                        |
-| `foreman approve <id>`                                                                                | Lets the step that task waits on run once, for that task alone                                                       |
-| `foreman say <id> [--role R] <text>`                                                                  | Sends a message to a task's live agent                                                                               |
-| `foreman correct <id> <findings>`                                                                     | Sends the author a correction round (two at most), and counts it                                                     |
-| `foreman prompt author\|review <id>`                                                                  | Prints the prompt foreman sends that role                                                                            |
-| `foreman quota`                                                                                       | Prints what each account has left                                                                                    |
-| `foreman policy <subcommand>`                                                                         | Prints or changes what the dispatcher may do without you                                                             |
-| `foreman ladder [edit\|enable\|disable\|suggest]`                                                     | Prints, checks (`drift`, `size`), advises (`suggest`), or edits the model ladder                                     |
-| `foreman pipeline <subcommand>`                                                                       | Reads, checks and edits each project's pipeline and its draft                                                        |
-| `foreman composite edit\|save\|discard\|show <name>`                                                  | Edits a composite definition as a draft of its own; save checks every project that uses it                           |
+| Command                                                                                                         | Does                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `foreman queue [--project P] [--json]`                                                                          | Prints ready tasks in dispatch order, from the task store only                                                                                             |
+| `foreman show <id> [--json]`                                                                                    | Prints one task with its definition of done, caller reference and log                                                                                      |
+| `foreman log <id> <message\|->`                                                                                 | Appends to the task's log in its project's tracker; `-` reads stdin                                                                                        |
+| `foreman list -p <project> [--json]`                                                                            | Prints every task of a project from its tracker, any status                                                                                                |
+| `foreman runs -p <project> [--since <iso>] [--work <work>] [--notes] [--json]`                                  | Prints closed runs oldest first, with notes indented; `--notes` keeps only runs that carry notes                                                           |
+| `foreman add "<title>" -p <project> [-l L]... [-d <text>\|-] [--ref TEXT] [--proposed] [--dispatch [--rung R]]` | Files a task and prints its id; `--ref` stores a caller reference as `ref:<text>`; `--proposed` holds it out of ready work; `--dispatch` starts its author |
+| `foreman schedule list [project] [--json]`                                                                      | Prints the schedules in the policy file                                                                                                                    |
+| `foreman schedule add <project> <name> --every-landed N --title <t> --template <file> [--label L]...`           | Adds or replaces a schedule that files a task from a template after N landings                                                                             |
+| `foreman schedule remove <project> <name>`                                                                      | Removes one schedule of a project                                                                                                                          |
+| `foreman status [--json]`                                                                                       | Prints every row and the commands each takes; `--json` is the shape written to `state.json`                                                                |
+| `foreman exit <id> <exit> [notes\|-]`                                                                           | Names the exit that ends the agent's run, with the notes the next agent reads in `foreman show`; `-` reads stdin                                           |
+| `foreman dispatch <id> [--rung R]`                                                                              | Starts a queued task's author now, when a slot is free                                                                                                     |
+| `foreman wait <id> [--role R]`                                                                                  | Blocks until the task's agents (or one role) stop working, then prints its status                                                                          |
+| `foreman watch <id> --json [--interval N]`                                                                      | Prints one JSON line at start and after each state change; exits when the task is returned, canceled or done                                               |
+| `foreman wait --asks`                                                                                           | Blocks until a new step waits for your approval, then prints its task and the approve command                                                              |
+| `foreman approve <id>`                                                                                          | Lets the step that task waits on run once, for that task alone                                                                                             |
+| `foreman say <id> [--role R] <text>`                                                                            | Sends a message to a task's live agent                                                                                                                     |
+| `foreman correct <id> <findings>`                                                                               | Sends the author a correction round (two at most), and counts it                                                                                           |
+| `foreman prompt author\|review <id>`                                                                            | Prints the prompt foreman sends that role                                                                                                                  |
+| `foreman quota`                                                                                                 | Prints what each account has left                                                                                                                          |
+| `foreman policy <subcommand>`                                                                                   | Prints or changes what the dispatcher may do without you                                                                                                   |
+| `foreman ladder [edit\|enable\|disable\|suggest]`                                                               | Prints, checks (`drift`, `size`), advises (`suggest`), or edits the model ladder                                                                           |
+| `foreman pipeline <subcommand>`                                                                                 | Reads, checks and edits each project's pipeline and its draft                                                                                              |
+| `foreman composite edit\|save\|discard\|show <name>`                                                            | Edits a composite definition as a draft of its own; save checks every project that uses it                                                                 |
 
 Each row action is a command that takes the id of a row in `foreman status`:
 
-`retry`, `release`, `close`, `take-over`, `focus`, `descend`,
+`retry`, `release`, `requeue-fresh`, `cancel`, `close`, `take-over`, `focus`, `descend`,
 `unassign`, `onboard`, `adopt`, `complete --reason`, `kill [--reason]`,
 `intervene --how continue|diagnose|review [--rung R]`.
 
@@ -110,8 +111,9 @@ ready` reads edges, never the text of a description.
   only, and `clear --project <name>` returns it to the default. The
   dispatcher reads the file on its next tick. A paused fleet, or one with no
   step on and no grant, writes nothing at all. `foreman dispatch` and
-  `foreman add --dispatch` are not gated by the policy: each starts the author
-  you asked for.
+  `foreman add --dispatch` ignore the step settings and grants, but not
+  `slots`: each starts the author you asked for when a slot is free, and
+  refuses when the busy agents already fill the limit.
   They refuse a caller in a fleet worker's terminal: workers file, you dispatch.
 - A schedule files a task from a template on a cadence. Enable the shipped
   retro with

@@ -1,10 +1,10 @@
 import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, FileSystem, Layer, Option, Schema as S, SubscriptionRef } from "effect";
-import { Dispatcher } from "./dispatcher.ts";
+import { Dispatcher } from "./dispatcher/index.ts";
 import { expand } from "./composite.ts";
 import {
   type Composites,
-  DEFAULT_PIPELINE,
+  EMPTY_PIPELINE,
   describeStandard,
   Drawing,
   LANDINGS,
@@ -23,7 +23,12 @@ import {
   updatePipelines,
   updatePipelinesFile,
 } from "./pipeline-file.ts";
-import { pipelinesNow, problemsAgainstLadder, problemsOfDrawing } from "./pipeline-check.ts";
+import {
+  offersNow,
+  pipelinesNow,
+  problemsAgainstLadder,
+  problemsOfDrawing,
+} from "./pipeline-check.ts";
 import { writtenDrawingOf } from "./pipeline-layout.ts";
 import type { Flow } from "./pipeline-view.ts";
 import { applyChange, PipelineChange } from "./pipeline-edit.ts";
@@ -31,23 +36,26 @@ import { choicesOf } from "./pipeline-belt.ts";
 import { scopesOf } from "./policy.ts";
 import { policyPath, readPolicy } from "./policy-file.ts";
 import { graphReport } from "./pipeline-graph.ts";
+import { GRAPH_STATUSES } from "./pipeline-graph-view.ts";
 import { Tracker } from "./tracker.ts";
 import {
   type Draft,
-  draftsPath,
   readDrafts,
   sameDefinition,
   sameDrawing,
   updateDrafts,
 } from "./pipeline-draft.ts";
 import { PipelineError } from "./errors.ts";
-import { Settings, settings } from "./config.ts";
+import { Settings, settingsLayer } from "./config.ts";
+import { Paths } from "./paths.ts";
+import { readLadder, readReviewers } from "./registry.ts";
 import { traceReport } from "./pipeline-trace.ts";
 import type { TraceStepView } from "./pipeline-trace-view.ts";
 import { TraceRequest } from "./trace-request.ts";
 import { runSummary, simulateReport } from "./pipeline-simulate.ts";
 import { Records } from "./records.ts";
 import { prose } from "tasks";
+import { TaskState } from "tasks/item";
 import { readMeasured, ratesOf } from "./run-rates.ts";
 
 export { PipelineError };
@@ -102,7 +110,7 @@ const show = Command.make("show", { project, json, flow }, ({ project, json, flo
       const { mermaid: _m, label: _l, ...body } = shown;
       return yield* Console.log(JSON.stringify(body, null, 2));
     }
-    yield* Console.log(`${project} runs ${shown.label}${shown.drawn ? "" : " (the default)"}:`);
+    yield* Console.log(`${project} runs ${shown.label}${shown.drawn ? "" : " (none drawn)"}:`);
     if (shown.mermaid !== null) yield* Console.log(shown.mermaid);
     for (const problem of shown.problems) yield* Console.error(`problem: ${problem}`);
     if (shown.draft !== null)
@@ -130,59 +138,6 @@ const set = Command.make("set", { project, source }, ({ project, source }) =>
   }),
 ).pipe(Command.withDescription("Check a pipeline, then make it the one a project runs"));
 
-const use = Command.make(
-  "use",
-  {
-    workspace: Argument.Literals("workspace", WORKSPACE_CHOICES).pipe(
-      Argument.withDescription(
-        "checkout (your checkout, on the task's branch), worktree (a worktree of the task's own) or direct (your checkout, on your branch)",
-      ),
-    ),
-    project: Flag.String("project"),
-    land: Flag.Literals("land", LANDINGS).pipe(
-      Flag.optional,
-      Flag.withDescription(
-        "How the task's branch lands: merge (a merge commit; the default), fast-forward, or pull-request (with a publish gate). Not with direct",
-      ),
-    ),
-    onto: Flag.String("onto").pipe(
-      Flag.optional,
-      Flag.withDescription(
-        "The branch the task lands on; absent, the branch your checkout has out. Not with direct",
-      ),
-    ),
-  },
-  ({ workspace, project, land, onto }) =>
-    Effect.gen(function* () {
-      if (workspace === "direct" && (Option.isSome(land) || Option.isSome(onto)))
-        return yield* new PipelineError({
-          detail:
-            "a direct route commits onto your branch and lands nothing, so it takes no --land or --onto",
-        });
-      const standard: Standard =
-        workspace === "direct"
-          ? { workspace }
-          : {
-              workspace,
-              how: Option.getOrElse(land, () => "merge" as const),
-              onto: Option.getOrUndefined(onto),
-            };
-      const { drawing, drawn } = yield* drawnPipeline(project);
-      // Only a standard variant is replaced, so a pipeline the operator drew by hand is never lost.
-      // standardOf reads the drawing as written, so a pipeline with an instance is not standard.
-      if (drawn && Option.isNone(standardOf(drawing)))
-        return yield* new PipelineError({
-          detail: `${project} runs its own drawn pipeline, so use leaves it as it is: see it with foreman pipeline show ${project}, and drop it with foreman pipeline clear ${project}`,
-        });
-      yield* runPipeline(project, standardPipeline(standard));
-      yield* Console.log(`${project} now runs ${describeStandard(standard)}`);
-    }),
-).pipe(
-  Command.withDescription(
-    "Draw a standard pipeline for a project: its agents work in your checkout, in a worktree, or directly on your branch, and a task on a branch lands as --land and --onto say",
-  ),
-);
-
 /**
  * Apply one change to a project's draft (starting one from the live pipeline
  * when none is open). Returns the draft view `show --json` would print, with
@@ -194,12 +149,13 @@ export const pipelineEdit = (input: {
   readonly flow: Flow;
 }) =>
   Effect.gen(function* () {
+    const paths = yield* Paths;
     const file = yield* pipelinesNow;
     const draft = (yield* draftsNow)[input.project] ?? (yield* freshDraft(input.project));
     const composites = { ...file.composites, ...draft.composites };
     const result = applyChange(draft.pipeline, input.change, composites);
     if (result._tag === "Refused") return yield* new PipelineError({ detail: result.reason });
-    yield* updateDrafts(draftsPath(), (drafts) => ({
+    yield* updateDrafts(paths.drafts, (drafts) => ({
       ...drafts,
       [input.project]: {
         ...draft,
@@ -247,6 +203,7 @@ const edit = Command.make(
 /** Check a project's draft and make it the pipeline the project runs. */
 export const pipelineSave = (input: { readonly project: string }) =>
   Effect.gen(function* () {
+    const paths = yield* Paths;
     const draft = (yield* draftsNow)[input.project];
     if (draft === undefined)
       return yield* new PipelineError({ detail: `${input.project} has no draft open` });
@@ -268,7 +225,7 @@ export const pipelineSave = (input: { readonly project: string }) =>
       });
     }
     yield* runPipeline(input.project, draft.pipeline, draft.composites);
-    yield* updateDrafts(draftsPath(), ({ [input.project]: _saved, ...others }) => others);
+    yield* updateDrafts(paths.drafts, ({ [input.project]: _saved, ...others }) => others);
     return input.project;
   });
 
@@ -285,9 +242,11 @@ const save = Command.make("save", { project }, ({ project }) =>
 
 /** Drop a project's draft; the pipeline it runs stays as it is. */
 export const pipelineDiscard = (input: { readonly project: string }) =>
-  updateDrafts(draftsPath(), ({ [input.project]: _dropped, ...others }) => others).pipe(
-    Effect.as(input.project),
-  );
+  Effect.gen(function* () {
+    const paths = yield* Paths;
+    yield* updateDrafts(paths.drafts, ({ [input.project]: _dropped, ...others }) => others);
+    return input.project;
+  });
 
 const discard = Command.make("discard", { project }, ({ project }) =>
   Effect.gen(function* () {
@@ -298,10 +257,13 @@ const discard = Command.make("discard", { project }, ({ project }) =>
 
 const clear = Command.make("clear", { project }, ({ project }) =>
   Effect.gen(function* () {
-    yield* updatePipelines(pipelinesPath(), ({ [project]: _dropped, ...others }) => others);
-    yield* Console.log(`${project} runs the default pipeline`);
+    const paths = yield* Paths;
+    yield* updatePipelines(paths.pipelines, ({ [project]: _dropped, ...others }) => others);
+    yield* Console.log(`${project} runs an empty pipeline`);
   }),
-).pipe(Command.withDescription("Drop a project's own pipeline, so it runs the default one"));
+).pipe(
+  Command.withDescription("Drop a project's pipeline, so it runs an empty one and takes no task"),
+);
 
 /**
  * The prompt an agent block of the draft, else of the pipeline the project
@@ -312,7 +274,7 @@ export const pipelinePrompt = (input: { readonly project: string; readonly block
     const file = yield* pipelinesNow;
     const draft = (yield* draftsNow)[input.project];
     const pipeline = yield* expandedOf(
-      draft?.pipeline ?? file.pipelines[input.project] ?? DEFAULT_PIPELINE,
+      draft?.pipeline ?? file.pipelines[input.project] ?? EMPTY_PIPELINE,
       { ...file.composites, ...draft?.composites },
     );
     return yield* agentPrompt(input.project, pipeline, input.block, `${input.project}'s pipeline`);
@@ -430,7 +392,9 @@ export const pipelineTrace = (input: {
       draft === undefined
         ? undefined
         : yield* expandedOf(draft.pipeline, { ...file.composites, ...draft.composites });
-    const { ladder, reviewers, attemptsPerLevel } = yield* Settings;
+    const { attemptsPerLevel } = yield* Settings;
+    const ladder = yield* readLadder;
+    const reviewers = yield* readReviewers;
     return traceReport(
       input.project,
       {
@@ -500,10 +464,12 @@ export const pipelineSimulate = (input: {
     const file = yield* pipelinesNow;
     const draft = (yield* draftsNow)[input.project];
     const live = pipelineFor(file, input.project);
-    const { ladder, reviewers, attemptsPerLevel, pollInterval } = yield* Settings;
+    const { attemptsPerLevel, pollInterval } = yield* Settings;
+    const ladder = yield* readLadder;
+    const reviewers = yield* readReviewers;
     const liveForSim =
       live._tag === "Failed"
-        ? { pipeline: DEFAULT_PIPELINE, drawn: live.drawn, problems: live.problems }
+        ? { pipeline: EMPTY_PIPELINE, drawn: live.drawn, problems: live.problems }
         : {
             pipeline: live.pipeline,
             drawn: live.drawn,
@@ -517,7 +483,7 @@ export const pipelineSimulate = (input: {
       draftExpanded === undefined
         ? undefined
         : draftExpanded._tag === "Failed"
-          ? { pipeline: DEFAULT_PIPELINE, problems: draftExpanded.problems }
+          ? { pipeline: EMPTY_PIPELINE, problems: draftExpanded.problems }
           : { pipeline: draftExpanded.pipeline, problems: draftExpanded.problems };
     return simulateReport(
       {
@@ -567,14 +533,17 @@ const simulate = Command.make(
 );
 
 /**
- * A project's open and claimed tasks and epics in columns by what they wait
- * for, with the grant that covers each.
+ * A project's tasks and epics in the statuses asked for, in columns by what
+ * they wait for, with the grant that covers each.
  */
-export const pipelineGraph = (input: { readonly project: string }) =>
+export const pipelineGraph = (input: {
+  readonly project: string;
+  readonly statuses: ReadonlyArray<TaskState>;
+}) =>
   Effect.gen(function* () {
     const tracker = yield* Tracker;
     const records = yield* Records;
-    const items = (yield* Effect.forEach(["open", "in_progress"] as const, (status) =>
+    const items = (yield* Effect.forEach(new Set(input.statuses), (status) =>
       tracker.list({ project: input.project, status }),
     )).flat();
     const dependencies = yield* tracker.dependencies(input.project);
@@ -596,9 +565,19 @@ export const pipelineGraph = (input: { readonly project: string }) =>
     });
   });
 
-const graph = Command.make("graph", { project, json }, ({ project, json }) =>
+const statuses = Flag.Literals("status", TaskState.literals).pipe(
+  Flag.withDescription(
+    `Show items in this status; repeat it for more. Without it: ${GRAPH_STATUSES.join(", ")}`,
+  ),
+  Flag.atLeast(0),
+);
+
+const graph = Command.make("graph", { project, json, statuses }, ({ project, json, statuses }) =>
   Effect.gen(function* () {
-    const report = yield* pipelineGraph({ project });
+    const report = yield* pipelineGraph({
+      project,
+      statuses: statuses.length === 0 ? GRAPH_STATUSES : statuses,
+    });
     if (json) return yield* Console.log(JSON.stringify(report));
     for (const item of report.items) {
       const waits = item.waitsFor.length === 0 ? "" : `  waits for ${item.waitsFor.join(", ")}`;
@@ -613,7 +592,7 @@ const graph = Command.make("graph", { project, json }, ({ project, json }) =>
   }),
 ).pipe(
   Command.withDescription(
-    "Print a project's open and claimed tasks and epics in columns by what they wait for, with the grant that covers each and the steps a grant gives. Writes nothing",
+    "Print a project's tasks and epics, open and claimed unless --status says otherwise, in columns by what they wait for, with the grant that covers each and the steps a grant gives. Writes nothing",
   ),
 );
 
@@ -629,15 +608,17 @@ export const pipelineCommand = <E>(services: Layer.Layer<Dispatcher, E>) =>
       show,
       check,
       set,
-      use,
       edit,
       save,
       discard,
       clear,
       prompt,
       instructions,
-      Command.provide(trace, settings),
-      Command.provide(simulate, Layer.mergeAll(Records.layer, settings)),
+      Command.provide(trace, settingsLayer.pipe(Layer.provide(Paths.layer))),
+      Command.provide(
+        simulate,
+        Layer.mergeAll(Records.layer, settingsLayer).pipe(Layer.provide(Paths.layer)),
+      ),
       Command.provide(graph, Records.layer),
       Command.provide(place, services),
     ]),
@@ -651,7 +632,9 @@ const whereIs = (placement: Placement): string =>
       ? `parked at ${placement.node}`
       : placement._tag === "ExitGone"
         ? `waiting for the operator: ${placement.reason}`
-        : `at ${placement.node.id} ${placement.state}  gates: ${placement.gates.map((gate) => `${gate.id} (${gate.step})`).join(", ") || "none"}  ahead: ${placement.ahead}`;
+        : placement._tag === "Idle"
+          ? `idle before ${placement.node}: wire ${placement.loose.join(", ")}`
+          : `at ${placement.node.id} ${placement.state}  gates: ${placement.gates.map((gate) => `${gate.id} (${gate.step})`).join(", ") || "none"}  ahead: ${placement.ahead}`;
 
 /** A trace step in words: the event, where the task stands, and what comes next. */
 const traceLine = (step: TraceStepView): string =>
@@ -697,7 +680,7 @@ const drawnPipeline = (project: string) =>
     Effect.map((file) => {
       const drawn = file.pipelines[project];
       return drawn === undefined
-        ? { drawing: DEFAULT_PIPELINE as Drawing, drawn: false as const }
+        ? { drawing: EMPTY_PIPELINE, drawn: false as const }
         : { drawing: drawn, drawn: true as const };
     }),
   );
@@ -713,7 +696,8 @@ const expandedLive = (project: string) =>
   );
 
 const draftsNow = Effect.gen(function* () {
-  const read = yield* readDrafts(draftsPath());
+  const paths = yield* Paths;
+  const read = yield* readDrafts(paths.drafts);
   if (read.error !== undefined) return yield* new PipelineError({ detail: read.error });
   return read.value;
 });
@@ -723,7 +707,7 @@ const freshDraft = (project: string) =>
   Effect.gen(function* () {
     const file = yield* pipelinesNow;
     const drawn = file.pipelines[project];
-    const drawing = drawn ?? (DEFAULT_PIPELINE as Drawing);
+    const drawing = drawn ?? EMPTY_PIPELINE;
     return {
       base: drawn === undefined ? null : drawing,
       pipeline: drawing,
@@ -802,6 +786,7 @@ const checkedDrawing = (drawing: Drawing, composites?: Composites) =>
  */
 const runPipeline = (project: string, drawing: Drawing, addedComposites: Composites = {}) =>
   Effect.gen(function* () {
+    const paths = yield* Paths;
     const file = yield* pipelinesNow;
     // A draft's new name was free when the draft began; another project's save may have taken it since.
     const taken = Object.keys(addedComposites).filter(
@@ -814,7 +799,7 @@ const runPipeline = (project: string, drawing: Drawing, addedComposites: Composi
     }
     const composites = { ...file.composites, ...addedComposites };
     yield* checkedDrawing(drawing, composites);
-    yield* updatePipelinesFile(pipelinesPath(), (current) => ({
+    yield* updatePipelinesFile(paths.pipelines, (current) => ({
       pipelines: { ...current.pipelines, [project]: drawing },
       composites: { ...current.composites, ...addedComposites },
     }));
@@ -851,6 +836,8 @@ const shownOf = (project: string, flow: Flow) =>
         // Definitions this project's draft made. `composite show` reads only stored ones, so the pane refuses to open these until the draft is saved.
         unsaved: Object.keys(draft?.composites ?? {}).sort(),
       },
+      composites: available,
+      offers: yield* offersNow,
       ...viewOf(written, problems, available, flow),
       draft: draftJson,
     };

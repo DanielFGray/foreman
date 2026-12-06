@@ -6,7 +6,7 @@
  * Browser-safe: this module imports pure schema modules only, never I/O.
  */
 import { Schema as S } from "effect";
-import { CompositeDefinition, LANDINGS, Drawing } from "./pipeline.ts";
+import { CompositeDefinition, Composites, LANDINGS, Drawing } from "./pipeline.ts";
 import { STEPS } from "./policy.ts";
 import { WirePort } from "./pipeline-edit.ts";
 
@@ -39,7 +39,7 @@ export const BlockView = S.Struct({
   /** A composite instance's ways in: each entry's name, and the wire target that reaches it. */
   entries: S.optional(S.Array(S.Struct({ id: S.String, name: S.String, target: S.String }))),
   /** A composite instance's exits by the definition's names, including those with no wire. */
-  exits: S.optional(S.Array(S.Struct({ id: S.String, name: S.String, to: S.String }))),
+  exits: S.optional(S.Array(S.Struct({ id: S.String, name: S.String, to: S.optional(S.String) }))),
   x: S.Finite,
   y: S.Finite,
   w: S.Finite,
@@ -51,7 +51,8 @@ export type BlockView = typeof BlockView.Type;
 export const WireView = S.Struct({
   from: S.String,
   port: WirePort,
-  to: S.String,
+  /** The block the wire enters, or the queue; absent for a loose end, drawn as a stub off its way out. */
+  to: S.optional(S.String),
   label: S.String,
   /** The entry id the wire enters a composite instance by, when it names one. */
   entry: S.optional(S.String),
@@ -95,7 +96,18 @@ export const ViewOf = S.Struct({
 });
 export type ViewOf = typeof ViewOf.Type;
 
-/** A project's pipeline as `pipeline show` prints it, and the view every edit returns. */
+/** What an agent block may name: the rungs, each with whether it may author, and the reviewers. */
+export const SeatOffersView = S.Struct({
+  rungs: S.Array(S.Struct({ name: S.String, author: S.Boolean })),
+  reviewers: S.Array(S.String),
+});
+export type SeatOffersView = typeof SeatOffersView.Type;
+
+/**
+ * A project's pipeline as `pipeline show` prints it, and the view every edit returns.
+ * `composites` and `offers` are the inputs the server checks the pipeline with, so a
+ * page checks a candidate drawing with the same `problemsOf` inputs.
+ */
 export const ShownPipeline = S.Struct({
   project: S.String,
   drawn: S.Boolean,
@@ -103,6 +115,8 @@ export const ShownPipeline = S.Struct({
     ...ChoicesView.fields,
     unsaved: S.Array(S.String),
   }),
+  composites: Composites,
+  offers: SeatOffersView,
   ...ViewOf.fields,
   draft: S.NullOr(ViewOf),
 });

@@ -1,5 +1,5 @@
-import { Match, Option } from "effect";
-import { VIEWS, type ViewName } from "./view-names.ts";
+import { DateTime, Match, Option } from "effect";
+import { VIEWS, type Action, type ViewName } from "./view-names.ts";
 import type {
   Active,
   Ask,
@@ -11,10 +11,11 @@ import type {
   StaleRow,
   Stranded,
   Unreviewed,
-} from "./dispatcher.ts";
+} from "./dispatcher/index.ts";
 import { reviewedBy } from "./lap.ts";
+import { blockOf } from "./pipeline.ts";
 import { exhausted, type Allowance } from "./quota.ts";
-import { resetsLabel, usedLabel } from "./format.ts";
+import { idleLabel, resetsLabel, usedLabel } from "./format.ts";
 import type { Worker } from "./fleet.ts";
 import { diagnosticIntent, failuresOf, needsYou, type EpicProgress, type Item } from "./records.ts";
 
@@ -50,7 +51,8 @@ export type DecisionKind =
   | "reviewer vanished"
   | "orphaned workspace"
   | "dispatch failed"
-  | "exit gone";
+  | "exit gone"
+  | "landing returned";
 
 /**
  * Which kind of decision a row is, from the task's status.
@@ -59,9 +61,10 @@ export type DecisionKind =
  * carries its by-* label while its task sits back in the queue, so naming from
  * the labels alone would call it an author that vanished; the task's status —
  * neither claimed nor under review — is what makes it residue. A dispatch
- * failure and a lost exit are the kinds status cannot name: a failed task is
- * ordinary queue work, and a task whose last exit the drawing lost is an
- * ordinary claim, so the cause itself is what marks the row.
+ * failure, a lost exit and a returned landing are the kinds status cannot
+ * name: a failed task and a returned one are ordinary queue work, and a task
+ * whose last exit the drawing lost is an ordinary claim, so the cause itself
+ * is what marks the row.
  */
 export const decisionKind = (
   task: Item,
@@ -71,11 +74,13 @@ export const decisionKind = (
     ? "dispatch failed"
     : cause?._tag === "ExitGone"
       ? "exit gone"
-      : reviewedBy(task) !== undefined
-        ? "reviewer vanished"
-        : task.status === "in_progress"
-          ? "author vanished"
-          : "orphaned workspace";
+      : cause?._tag === "LandingReturned"
+        ? "landing returned"
+        : reviewedBy(task) !== undefined
+          ? "reviewer vanished"
+          : task.status === "in_progress"
+            ? "author vanished"
+            : "orphaned workspace";
 
 /**
  * Whether an open review run has no live reviewer behind it, so it is stale.
@@ -94,7 +99,8 @@ export const staleReview = (
 ): boolean =>
   reviewedBy(task) !== undefined &&
   (task.status === undefined || task.status === "open") &&
-  (worker === undefined || worker.state === "gone" || worker.state === "settled");
+  (worker === undefined ||
+    (worker.owner === "foreman" && (worker.state === "gone" || worker.state === "settled")));
 
 /** One selectable line in any column, with the targets its actions need. */
 export interface ColumnRow {
@@ -134,26 +140,6 @@ export interface ColumnRow {
   readonly hasWork: boolean;
   readonly committed: boolean;
 }
-
-export const ACTIONS_LIST = [
-  "complete",
-  "retry",
-  "release",
-  "close",
-  "takeOver",
-  "focus",
-  "kill",
-  "intervene",
-  "descend",
-  "unassign",
-  "onboard",
-  "adopt",
-  "approve",
-  "preview",
-] as const;
-
-/** Something an operator does to one row. */
-export type Action = (typeof ACTIONS_LIST)[number];
 
 /**
  * Which keys mean something in which column.
@@ -223,6 +209,9 @@ const DECISION_ACTIONS: Record<DecisionKind, ReadonlyArray<Action>> = {
   // No retry: nothing says which block the task would go to. The operator
   // releases it to the queue, or sends an agent at it by hand.
   "exit gone": ["release", "intervene"],
+  // The branch is approved but will not land. An agent can merge the trunk into
+  // it, or the operator can drop the branch and start over or stop.
+  "landing returned": ["intervene", "requeueFresh", "cancel"],
 };
 
 /** The commands that are meaningful for this exact row, not just its column. */
@@ -237,6 +226,11 @@ export const actionsFor = (
     column === "decisions" && row.task
       ? DECISION_ACTIONS[decisionKind(row.task, row.cause)]
       : ACTIONS[column];
+  // A hand-started agent belongs to the coordinator: every action that ends,
+  // restarts or releases the claim is left out. Looking at its pane is not.
+  if (row.worker?.owner === "hand") {
+    return actions.filter((action) => action === "focus" || action === "takeOver");
+  }
 
   return actions.filter((action) =>
     Match.value(action).pipe(
@@ -262,6 +256,8 @@ export const actionsFor = (
       ),
       Match.when("retry", () => row.task !== undefined),
       Match.when("release", () => row.task !== undefined),
+      Match.when("requeueFresh", () => row.task !== undefined),
+      Match.when("cancel", () => row.task !== undefined),
       // Closing takes down a workspace, so the workspace is what it needs —
       // an orphan's task has been deleted out of the store and there is none.
       Match.when("close", () => row.worker !== undefined),
@@ -404,9 +400,9 @@ const epicRow = ({ epic, children }: EpicProgress): ColumnRow => ({
   committed: false,
 });
 
-// A parked task with a branch behind it is a resumption: an earlier author
-// committed and the task came back. Marked rather than counted, because the
-// commit count is a read per branch per tick to say what "resume" already says.
+// A parked task with a branch behind it is a resumption: the author committed
+// and the task returned. Marked rather than counted, because the commit count
+// is a read per branch per tick to say what "resume" already says.
 const yoursRow = (task: Item, state: FleetState): ColumnRow => ({
   ...queueRow(task),
   column: "yours",
@@ -423,17 +419,18 @@ const activeRow = (
   state: FleetState,
 ): ColumnRow => {
   const placement = state.placed.find((entry) => entry.task.id === task.id)?.placement;
-  const step =
-    placement?._tag === "At"
-      ? placement.node.id
-      : placement?._tag === "Parked" || placement?._tag === "ExitGone"
-        ? placement.node
-        : undefined;
+  const step = placement === undefined ? undefined : blockOf(placement);
   return {
     column,
     key: task.id,
-    label: `${diagnosticIntent(task) ?? kind ?? "?"}  ${task.title}`,
-    detail: step === undefined ? undefined : `at ${step}`,
+    // A claim with no rung was made by hand or by another session.
+    label: `${diagnosticIntent(task) ?? kind ?? "outside foreman"}  ${task.title}`,
+    // With no worker to watch, how long the task has been still is the one
+    // sign of whether anybody is on it.
+    detail: joined([
+      step === undefined ? undefined : `at ${step}`,
+      worker === undefined ? idleOf(task, state) : undefined,
+    ]),
     task,
     ready: undefined,
     worker,
@@ -477,19 +474,17 @@ const landedRow = (task: Item, state: FleetState): ColumnRow => ({
 const decisionRow = ({ task, worker, kind, cause }: Active, state: FleetState): ColumnRow => ({
   column: "decisions",
   key: task.id,
-  // The kind leads: it is the question the column exists to answer. What is
-  // behind it goes on the row's second line, so a narrow pane truncates
-  // neither. An orphaned workspace names its status rather than the kind that
-  // left it: done and canceled are pure cleanup, a queued task will be
-  // dispatched again into a fresh workspace once this one is closed. A
-  // dispatch failure names the error, because that is what the operator must
-  // clear before retrying, and a lost exit names which exit and block. A claim with no rung was made outside foreman.
-  label: decisionKind(task, cause),
-  detail:
-    cause?.detail ??
-    (task.status === "done" || task.status === "canceled" || task.status === "open"
-      ? task.status
-      : (kind ?? "claimed outside foreman")),
+  // The kind leads: it is the question the column exists to answer. The title
+  // follows, so a row says which task it asks about. What is behind it goes on
+  // the row's second line, so a narrow pane truncates neither.
+  label: `${decisionKind(task, cause)}  ${task.title}`,
+  detail: joined([
+    decisionWhy(task, kind, cause),
+    idleOf(task, state),
+    // Only positive evidence: the commits are read off foreman's own branch or
+    // the operator's checkout, so a claim worked on another branch reads as none.
+    state.committed.has(task.id) ? "has commits" : undefined,
+  ]),
   task,
   ready: undefined,
   worker,
@@ -504,6 +499,35 @@ const decisionRow = ({ task, worker, kind, cause }: Active, state: FleetState): 
   hasWork: worker !== undefined || state.resumable.has(task.id),
   committed: state.committed.has(task.id),
 });
+
+/**
+ * What is behind a decision. An orphaned workspace names its status rather
+ * than the kind that left it: done and canceled are pure cleanup, a queued task
+ * will be dispatched again into a fresh workspace once this one is closed. A
+ * dispatch failure names the error, because that is what the operator must
+ * clear before retrying, and a lost exit names which exit and block. A vanished
+ * worker names its rung.
+ */
+const decisionWhy = (
+  task: Item,
+  kind: string | undefined,
+  cause: DecisionCause | undefined,
+): string | undefined =>
+  cause?.detail ??
+  (task.status === "done" || task.status === "canceled" || task.status === "open"
+    ? task.status
+    : kind);
+
+const idleOf = (task: Item, state: FleetState): string | undefined =>
+  state.observedAt === undefined
+    ? undefined
+    : `idle ${idleLabel(task.lastActivityAt, DateTime.toDateUtc(state.observedAt))}`;
+
+/** The parts of a row's second line that are known, or none. */
+const joined = (parts: ReadonlyArray<string | undefined>): string | undefined => {
+  const present = parts.filter((part) => part !== undefined);
+  return present.length === 0 ? undefined : present.join(" · ");
+};
 
 /**
  * A workspace in one of foreman's projects whose task the store has deleted.

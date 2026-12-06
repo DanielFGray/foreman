@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DateTime, Option, Schema as S } from "effect";
 import type { BoardColumn } from "./board-columns.ts";
-import { EMPTY_FLEET, placementIn, type FleetState } from "./dispatcher.ts";
+import { EMPTY_FLEET, placementIn, type FleetState } from "./dispatcher/index.ts";
 import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { Policy } from "./policy.ts";
 import { publishedOf } from "./published.ts";
@@ -133,11 +133,10 @@ describe("the task board", () => {
       decisions: [{ task: claimed, worker: undefined, kind: undefined }],
     });
     expect(columns(published)).toEqual({ "ts-claimed": "needs-you" });
-    // The report says why, and retry sends an agent to it.
+    // The report names the kind and the task, and retry sends an agent to it.
     expect(published.rows.find((row) => row.key === "ts-claimed")).toMatchObject({
       view: "attention",
-      label: "author vanished",
-      detail: "claimed outside foreman",
+      label: expect.stringMatching(/^author vanished {2}\S/),
       actions: expect.arrayContaining(["retry"]),
     });
   });

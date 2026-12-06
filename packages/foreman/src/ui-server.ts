@@ -1,12 +1,17 @@
 /**
- * The UI server Layer: HTTP on this machine only, the contract's handlers on a
+ * The UI server Layer: HTTP on 127.0.0.1, the contract's handlers on a
  * WebSocket route, Origin and Host checks, and the page's Bun.build outputs
  * served from memory (`docs/web-ui.md`).
  *
- * Handlers call the verb functions; they hold no logic of their own. The
- * trusted page origin is an input of this Layer: serve passes its own address;
- * page tests pass vitest's browser-page origin.
+ * Handlers call the pipeline and composite verb functions; they hold no logic
+ * of their own. The gate is an input of this Layer: serve passes its own
+ * address and the names in `FOREMAN_UI_HOSTS`; page tests pass vitest's
+ * browser-page origin.
  */
+import { metricsRuns } from "./metrics-command.ts";
+import { ladderDocument } from "./ladder-command.ts";
+import { ModelCatalog } from "./model-candidates.ts";
+import { modelsWrite } from "./models-command.ts";
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import {
   Config,
@@ -23,23 +28,6 @@ import { RpcSerialization, RpcServer } from "effect/rpc";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
-  taskAdopt,
-  taskApprove,
-  taskClose,
-  taskComplete,
-  taskDescend,
-  taskDispatch,
-  taskFocus,
-  taskIntervene,
-  taskKill,
-  taskOnboard,
-  taskPreview,
-  taskRelease,
-  taskRetry,
-  taskTakeOver,
-  taskUnassign,
-} from "./commands.ts";
-import {
   compositeDiscard,
   compositeEdit,
   compositePrompt,
@@ -47,16 +35,6 @@ import {
   compositeShow,
 } from "./composite-command.ts";
 import { queueRowsOf } from "./host.ts";
-import {
-  ladderAdd,
-  ladderDisable,
-  ladderDocument,
-  ladderEnable,
-  ladderLevel,
-  ladderList,
-  ladderMove,
-  ladderThinking,
-} from "./ladder-command.ts";
 import {
   pipelineDiscard,
   pipelineEdit,
@@ -73,14 +51,31 @@ import {
   policyPause,
   policyResume,
   policyRevoke,
-  policySet,
   policySlots,
 } from "./policy-command.ts";
+import {
+  taskAdopt,
+  taskApprove,
+  taskClose,
+  taskComplete,
+  taskDescend,
+  taskFocus,
+  taskIntervene,
+  taskKill,
+  taskOnboard,
+  taskPreview,
+  taskCancel,
+  taskRelease,
+  taskRequeueFresh,
+  taskRetry,
+  taskTakeOver,
+  taskUnassign,
+} from "./commands.ts";
+import type { RowAction } from "./ui-contract.ts";
+import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
-import { draftsPath, pipelinesPath, resolve } from "./paths.ts";
+import { Paths } from "./paths.ts";
 import { type Published } from "./published-schema.ts";
-import { reviewersAdd, reviewersRemove, reviewersThinking } from "./reviewers-command.ts";
-import { taskShow } from "./store-commands.ts";
 import { UiContract } from "./ui-contract.ts";
 
 /** Default listen port when `FOREMAN_UI_PORT` is unset. */
@@ -101,56 +96,69 @@ export class ReadingsRef extends Context.Service<
 /** `FOREMAN_UI_PORT` through Config, default 7341. */
 export const uiPort = Config.Int("FOREMAN_UI_PORT").pipe(Config.withDefault(DEFAULT_UI_PORT));
 
-/** Host values this server accepts for the given listen port. */
-export const allowedHosts = (port: number): ReadonlySet<string> =>
-  new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+/**
+ * Extra names the page is reached by, such as a Tailscale name, from
+ * `FOREMAN_UI_HOSTS`: comma separated, each exactly as the browser sends it in
+ * `Host` (`box.tailnet.ts.net`, or `box.tailnet.ts.net:8443` off port 443).
+ */
+export const uiHosts = Config.String("FOREMAN_UI_HOSTS").pipe(
+  Config.map((list) =>
+    list
+      .split(",")
+      .map((name) => name.trim())
+      .filter((name) => name !== ""),
+  ),
+  Config.withDefault<ReadonlyArray<string>>([]),
+);
 
 /**
- * Origins serve trusts by default: its own listen address under both names.
- * Page tests pass the origin of vitest's browser page instead.
+ * What the server admits: the `Host` values a request may name, and the
+ * `Origin` values a browser page may send.
  */
-export const serveOrigins = (port: number): ReadonlyArray<string> => [
-  `http://127.0.0.1:${port}`,
-  `http://localhost:${port}`,
-];
-
-/**
- * Whether a request's Host and Origin are allowed for this listen port.
- * Missing Origin is allowed (non-browser clients); a foreign Origin or Host is not.
- * `trustedOrigins` is the exact trusted page origin set the Layer was given.
- */
-export const localRequest = (
-  port: number,
-  headers: { readonly host: string | undefined; readonly origin: string | undefined },
-  trustedOrigins: ReadonlyArray<string> = serveOrigins(port),
-): boolean => {
-  const host = headers.host;
-  if (host === undefined || !allowedHosts(port).has(host)) return false;
-  const origin = headers.origin;
-  return origin === undefined || trustedOrigins.includes(origin);
+export type Gate = {
+  readonly hosts: ReadonlySet<string>;
+  readonly origins: ReadonlyArray<string>;
 };
+
+/**
+ * The gate serve uses: its listen address under both loopback names, over
+ * http, and each extra name over https. An extra name is reached through a
+ * proxy such as `tailscale serve`, which serves only https.
+ */
+export const serveGate = (port: number, names: ReadonlyArray<string> = []): Gate => ({
+  hosts: new Set([`127.0.0.1:${port}`, `localhost:${port}`, ...names]),
+  origins: [
+    `http://127.0.0.1:${port}`,
+    `http://localhost:${port}`,
+    ...names.map((name) => `https://${name}`),
+  ],
+});
+
+/**
+ * Whether the gate admits a request. Missing Origin is admitted (navigation
+ * and non-browser clients); the Host check covers them.
+ */
+export const admits = (
+  gate: Gate,
+  headers: { readonly host: string | undefined; readonly origin: string | undefined },
+): boolean =>
+  headers.host !== undefined &&
+  gate.hosts.has(headers.host) &&
+  (headers.origin === undefined || gate.origins.includes(headers.origin));
 
 /** 403 with no body for a foreign Host or Origin. */
 const refuse = HttpServerResponse.empty({ status: 403 });
 
 /**
- * Global middleware: every request and WebSocket upgrade must name this
- * machine's listen address, and when Origin is present it must be one of the
- * trusted page origins. Returns 403 with no body otherwise.
+ * Global middleware: every request and WebSocket upgrade the gate does not
+ * admit gets 403 with no body.
  */
-export const localOnlyMiddleware = (port: number, trustedOrigins: ReadonlyArray<string>) =>
+export const gateMiddleware = (gate: Gate) =>
   HttpRouter.middleware(
     (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        return localRequest(
-          port,
-          {
-            host: request.headers.host,
-            origin: request.headers.origin,
-          },
-          trustedOrigins,
-        )
+        return admits(gate, { host: request.headers.host, origin: request.headers.origin })
           ? yield* httpEffect
           : refuse;
       }),
@@ -158,11 +166,19 @@ export const localOnlyMiddleware = (port: number, trustedOrigins: ReadonlyArray<
   );
 
 /** The tags of failures no page can answer (see infraAsDefects). */
-const INFRA_TAGS: ReadonlyArray<string> = ["PlatformError", "SchemaError", "SqlError"];
+const INFRA_TAGS: ReadonlyArray<string> = [
+  "PlatformError",
+  "SchemaError",
+  "SqlError",
+  "RegistryError",
+];
 
 const isInfra = <E>(
   error: E,
-): error is Extract<E, { readonly _tag: "PlatformError" | "SchemaError" | "SqlError" }> =>
+): error is Extract<
+  E,
+  { readonly _tag: "PlatformError" | "SchemaError" | "SqlError" | "RegistryError" }
+> =>
   typeof error === "object" &&
   error !== null &&
   "_tag" in error &&
@@ -171,7 +187,7 @@ const isInfra = <E>(
 
 /**
  * Failures no page can answer: a file the OS would not open, a store that
- * would not answer, a stored file that no longer decodes. They end the call as
+ * would not answer, a stored file that fails to decode. They end the call as
  * a defect. The refusals a verb names stay in the contract as their tagged
  * errors, the ones the CLI prints.
  */
@@ -185,6 +201,7 @@ const infraAsDefects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 export const uiHandlersLayer = UiContract.toLayer(
   Effect.gen(function* () {
     const readings = yield* ReadingsRef;
+    const catalog = yield* ModelCatalog;
     return UiContract.of({
       Readings: () => SubscriptionRef.changes(readings),
       Pipeline: (payload) => pipelineChanges(payload.project, payload.flow),
@@ -202,44 +219,24 @@ export const uiHandlersLayer = UiContract.toLayer(
       PipelineTrace: (payload) => infraAsDefects(pipelineTrace(payload)),
       PipelineSimulate: (payload) => infraAsDefects(pipelineSimulate(payload)),
       PipelineGraph: (payload) => infraAsDefects(pipelineGraph(payload)),
+      Metrics: (payload) => infraAsDefects(metricsRuns(payload.days)),
+      Models: () => infraAsDefects(ladderDocument()),
+      ModelsCandidates: () => catalog.candidates,
+      ModelsWrite: (payload) => infraAsDefects(modelsWrite(payload.write)),
+      PolicyGrant: (payload) => infraAsDefects(policyGrant(payload)),
+      PolicyRevoke: (payload) => infraAsDefects(policyRevoke(payload)),
+      PolicyPause: (payload) => infraAsDefects(policyPause(payload)),
+      PolicyResume: (payload) => infraAsDefects(policyResume(payload)),
+      PolicySlots: (payload) => infraAsDefects(policySlots(payload)),
+      TaskAction: (payload) =>
+        infraAsDefects(runRowAction(payload.id, payload.action)).pipe(
+          Effect.provide(Dispatcher.Default),
+        ),
       CompositeShow: (payload) => infraAsDefects(compositeShow(payload)),
       CompositeEdit: (payload) => infraAsDefects(compositeEdit(payload)),
       CompositeSave: (payload) => infraAsDefects(compositeSave(payload)),
       CompositeDiscard: (payload) => infraAsDefects(compositeDiscard(payload)),
       CompositePrompt: (payload) => infraAsDefects(compositePrompt(payload)),
-      PolicySet: (payload) => infraAsDefects(policySet(payload)),
-      PolicyPause: (payload) => infraAsDefects(policyPause(payload)),
-      PolicyResume: (payload) => infraAsDefects(policyResume(payload)),
-      PolicySlots: (payload) => infraAsDefects(policySlots(payload)),
-      PolicyGrant: (payload) => infraAsDefects(policyGrant(payload)),
-      PolicyRevoke: (payload) => infraAsDefects(policyRevoke(payload)),
-      LadderList: () => infraAsDefects(ladderList()),
-      LadderDocument: () => infraAsDefects(ladderDocument()),
-      LadderAdd: (payload) => infraAsDefects(ladderAdd(payload)),
-      LadderMove: (payload) => infraAsDefects(ladderMove(payload)),
-      LadderLevel: (payload) => infraAsDefects(ladderLevel(payload)),
-      LadderEnable: (payload) => infraAsDefects(ladderEnable(payload)),
-      LadderDisable: (payload) => infraAsDefects(ladderDisable(payload)),
-      LadderThinking: (payload) => infraAsDefects(ladderThinking(payload)),
-      ReviewersAdd: (payload) => infraAsDefects(reviewersAdd(payload)),
-      ReviewersRemove: (payload) => infraAsDefects(reviewersRemove(payload)),
-      ReviewersThinking: (payload) => infraAsDefects(reviewersThinking(payload)),
-      TaskShow: (payload) => infraAsDefects(taskShow(payload)),
-      TaskDispatch: (payload) => infraAsDefects(taskDispatch(payload)),
-      TaskComplete: (payload) => infraAsDefects(taskComplete(payload)),
-      TaskRetry: (payload) => infraAsDefects(taskRetry(payload)),
-      TaskRelease: (payload) => infraAsDefects(taskRelease(payload)),
-      TaskClose: (payload) => infraAsDefects(taskClose(payload)),
-      TaskTakeOver: (payload) => infraAsDefects(taskTakeOver(payload)),
-      TaskFocus: (payload) => infraAsDefects(taskFocus(payload)),
-      TaskKill: (payload) => infraAsDefects(taskKill(payload)),
-      TaskIntervene: (payload) => infraAsDefects(taskIntervene(payload)),
-      TaskDescend: (payload) => infraAsDefects(taskDescend(payload)),
-      TaskUnassign: (payload) => infraAsDefects(taskUnassign(payload)),
-      TaskOnboard: (payload) => infraAsDefects(taskOnboard(payload)),
-      TaskAdopt: (payload) => infraAsDefects(taskAdopt(payload)),
-      TaskApprove: (payload) => infraAsDefects(taskApprove(payload)),
-      TaskPreview: (payload) => infraAsDefects(taskPreview(payload)),
     });
   }),
 );
@@ -253,14 +250,15 @@ const pipelineChanges = (project: string, flow: "across" | "down") =>
   Stream.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const paths = yield* Paths;
       const show = infraAsDefects(pipelineShow({ project, flow }));
       // Pipelines file, drafts file and prompts folder: create each directory
       // so the watch can attach, then merge their events into one pulse stream.
       const dirs = [
         ...new Set([
-          dirname(pipelinesPath()),
-          dirname(draftsPath()),
-          join(resolve().configDirectory, "prompts"),
+          dirname(paths.pipelines),
+          dirname(paths.drafts),
+          join(paths.configDirectory, "prompts"),
         ]),
       ];
       for (const dir of dirs) {
@@ -275,11 +273,12 @@ const pipelineChanges = (project: string, flow: "across" | "down") =>
   );
 
 /**
- * Options for {@link uiServerOn} / {@link uiRoutesLayer}: the trusted page
- * origin(s) and whether to Bun.build and serve the page.
+ * Options for {@link uiServerOn}: the gate, and whether to Bun.build and serve
+ * the page.
  */
 export type UiServerOptions = {
-  readonly trustedOrigins?: ReadonlyArray<string>;
+  /** Default: {@link serveGate} for the port, with no extra names. */
+  readonly gate?: Gate;
   /** When false, skip the page build (contract-only tests). Default true. */
   readonly page?: boolean;
 };
@@ -365,13 +364,16 @@ ${cssLink}
       : new PageBuildError({ detail: cause instanceof Error ? cause.message : String(cause) }),
 });
 
-/** Serves built page assets; unknown paths fall through to the SPA shell at `/`. */
+/**
+ * Serves built page assets, and the page itself at every other path that names
+ * no file, where the page's router takes over and answers a path it has no
+ * route for. A missing file is a 404.
+ */
 export const pageRoutesLayer = (assets: PageAssets) =>
   HttpRouter.add("GET", "*", (request) => {
     // Bun's request.url is the path (e.g. `/main.js`), not an absolute URL.
     const path = request.url.split("?")[0] ?? request.url;
-    const asset =
-      assets.get(path) ?? (path.startsWith("/p/") || path === "/" ? assets.get("/") : undefined);
+    const asset = assets.get(path) ?? (isPageRoute(path) ? assets.get("/") : undefined);
     if (asset === undefined) {
       return Effect.succeed(HttpServerResponse.empty({ status: 404 }));
     }
@@ -388,28 +390,29 @@ export const pageRoutesLayer = (assets: PageAssets) =>
  * Callers provide `uiHandlersLayer` (and its services) and this Layer provides
  * the HTTP router wiring.
  */
-export const uiRoutesLayer = (
-  port: number,
-  trustedOrigins: ReadonlyArray<string> = serveOrigins(port),
-) =>
+export const uiRoutesLayer = (gate: Gate) =>
   Layer.mergeAll(
     RpcServer.layerHttp({ group: UiContract, path: UI_RPC_PATH, protocol: "websocket" }),
     // Global middleware is itself a Layer (route middleware would use `.layer`).
-    localOnlyMiddleware(port, trustedOrigins),
+    gateMiddleware(gate),
   ).pipe(Layer.provide(RpcSerialization.layerJson));
 
 /**
  * One Layer: listen on `127.0.0.1` at `FOREMAN_UI_PORT` (default 7341), serve
- * the contract over WebSocket, refuse foreign Host and Origin, and serve the
- * page's Bun.build outputs. Requires `ReadingsRef`, handler services, and the
- * services the verbs need.
+ * the contract over WebSocket, refuse a Host or Origin outside the gate
+ * (`FOREMAN_UI_HOSTS` adds names), and serve the page's Bun.build outputs.
+ * Requires `ReadingsRef`, handler services, and the services the verbs need.
+ * `foreman serve` provides this beside supervise.
  */
 export const uiServerLayer = Layer.unwrap(
   Effect.gen(function* () {
     const port = yield* uiPort;
-    return uiServerOn(port);
+    return uiServerOn(port, { gate: serveGate(port, yield* uiHosts) });
   }),
 );
+
+/** A path the page's router answers: its last segment names no file. */
+const isPageRoute = (path: string) => !(path.split("/").at(-1) ?? "").includes(".");
 
 /**
  * Builds the UI server Layer for an already-known port (tests pick a free one
@@ -417,20 +420,16 @@ export const uiServerLayer = Layer.unwrap(
  *
  * Stop uses `@effect/platform-bun`'s patched `server.stop(true)` so an open
  * page WebSocket does not hold the Layer open (see patches/ and web-ui.md).
- * `trustedOrigins` defaults to the server's own address; page tests pass
- * vitest's page origin.
+ * Page tests pass a gate whose origin is vitest's page.
  */
 export const uiServerOn = (port: number, options?: UiServerOptions) => {
-  const trustedOrigins = options?.trustedOrigins ?? serveOrigins(port);
+  const gate = options?.gate ?? serveGate(port);
   const withPage = options?.page !== false;
   return Layer.unwrap(
     Effect.gen(function* () {
       const routes = withPage
-        ? Layer.mergeAll(
-            uiRoutesLayer(port, trustedOrigins),
-            pageRoutesLayer(yield* buildPageAssets),
-          )
-        : uiRoutesLayer(port, trustedOrigins);
+        ? Layer.mergeAll(uiRoutesLayer(gate), pageRoutesLayer(yield* buildPageAssets))
+        : uiRoutesLayer(gate);
       return HttpRouter.serve(routes.pipe(Layer.provide(uiHandlersLayer)), {
         disableLogger: true,
       }).pipe(
@@ -440,3 +439,42 @@ export const uiServerOn = (port: number, options?: UiServerOptions) => {
     }),
   );
 };
+
+/** The CLI verb for a row action, so `TaskAction` and `foreman <action> <id>` share one path. */
+const runRowAction = (id: string, action: RowAction) =>
+  Effect.gen(function* () {
+    switch (action._tag) {
+      case "complete":
+        return yield* Effect.asVoid(taskComplete({ id, reason: action.reason }));
+      case "kill":
+        return yield* Effect.asVoid(taskKill({ id, reason: action.reason }));
+      case "intervene":
+        return yield* Effect.asVoid(taskIntervene({ id, how: action.how, rung: action.rung }));
+      case "retry":
+        return yield* Effect.asVoid(taskRetry({ id }));
+      case "release":
+        return yield* Effect.asVoid(taskRelease({ id }));
+      case "requeueFresh":
+        return yield* Effect.asVoid(taskRequeueFresh({ id }));
+      case "cancel":
+        return yield* Effect.asVoid(taskCancel({ id }));
+      case "close":
+        return yield* Effect.asVoid(taskClose({ id }));
+      case "takeOver":
+        return yield* Effect.asVoid(taskTakeOver({ id }));
+      case "focus":
+        return yield* Effect.asVoid(taskFocus({ id }));
+      case "descend":
+        return yield* Effect.asVoid(taskDescend({ id }));
+      case "unassign":
+        return yield* Effect.asVoid(taskUnassign({ id }));
+      case "onboard":
+        return yield* Effect.asVoid(taskOnboard({ id }));
+      case "adopt":
+        return yield* Effect.asVoid(taskAdopt({ id }));
+      case "approve":
+        return yield* Effect.asVoid(taskApprove({ id }));
+      case "preview":
+        return yield* Effect.asVoid(taskPreview({ id }));
+    }
+  });

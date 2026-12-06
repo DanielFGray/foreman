@@ -3,13 +3,20 @@ import { Effect, Option, Stdio, Stream, SubscriptionRef } from "effect";
 import {
   type Caller,
   dispatchQueued,
+  notQueued,
   fileTask,
+  followChanges,
   type Dispatching,
   type Filing,
 } from "./commands.ts";
-import { type Authored, EMPTY_FLEET, type FleetState } from "./dispatcher.ts";
+import { type Authored, EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
+import type { Worker } from "./fleet.ts";
 import type { Item } from "./records.ts";
 import type { Tracker } from "./tracker.ts";
+import { publishedOf } from "./published.ts";
+import type { Published, PublishedRow } from "./published-schema.ts";
+import { statusLines } from "./commands.ts";
+import { SERVE_NOT_RUNNING } from "./serve-notice.ts";
 
 const FILED = "ts-new";
 
@@ -38,6 +45,12 @@ type Added = Parameters<Tracker["Service"]["add"]>[0];
 interface Setup {
   readonly stdin?: string;
   readonly queued?: ReadonlyArray<Item>;
+  /** Projects whose checkout has an open space. */
+  readonly open?: ReadonlyArray<string>;
+  readonly parked?: ReadonlyArray<Item>;
+  /** The policy's slot limit, and how many of the fleet's agents are working. */
+  readonly slots?: number;
+  readonly busy?: number;
   /** Whether the caller runs in a fleet worker's terminal. */
   readonly worker?: boolean;
   /** What the dispatcher's author answers; it starts the rung asked for, else `cheap`. */
@@ -61,6 +74,18 @@ const doubles = (setup: Setup) =>
       state: yield* SubscriptionRef.make<FleetState>({
         ...EMPTY_FLEET,
         queue: setup.queued ?? [],
+        yours: setup.parked ?? [],
+        policy: { ...EMPTY_FLEET.policy, slots: setup.slots ?? EMPTY_FLEET.policy.slots },
+        workers: Array.from({ length: setup.busy ?? 0 }, (_, index) =>
+          busyWorker(`ts-busy${index}`),
+        ),
+        projects: (setup.open ?? []).map((name) => ({
+          name,
+          directory: `/build/${name}`,
+          verify: undefined,
+          preview: undefined,
+          open: true,
+        })),
       }),
       author: (queued, rung) =>
         Effect.sync((): Authored => {
@@ -102,6 +127,7 @@ const file = (filing: Partial<Filing>, setup: Setup) =>
         project: "fibrae",
         description: "",
         labels: [],
+        reference: Option.none(),
         dispatch: false,
         rung: Option.none(),
         status: "open",
@@ -116,6 +142,18 @@ const file = (filing: Partial<Filing>, setup: Setup) =>
 /** Runs `foreman dispatch <id>`. */
 const dispatch = (id: string, setup: Setup) =>
   run(setup, ({ dispatcher, caller }) => dispatchQueued(dispatcher, caller, id, Option.none()));
+
+/** A workspace whose author is working, so it holds one slot. */
+const busyWorker = (id: string): Worker => ({
+  task: id,
+  directory: `/worktrees/${id}`,
+  repository: "/build/fibrae",
+  worktree: `/worktrees/${id}`,
+  state: "working",
+  since: undefined,
+  owner: "foreman",
+  roles: new Map([["author", { state: "working", since: undefined }]]),
+});
 
 const NO_BLOCK: Authored = { _tag: "NoAuthorBlock", project: "fibrae" };
 const NO_BLOCK_REASON = "fibrae's pipeline is stopped, or the task's route has no author block";
@@ -154,6 +192,12 @@ describe("foreman add", () => {
     ]);
   });
 
+  test("--ref is stored as a task label", async () => {
+    const { refused, added } = await file({ reference: Option.some("thread-42") }, {});
+    expect(refused).toEqual(Option.none());
+    expect(added[0]?.labels).toEqual(["ref:thread-42"]);
+  });
+
   test("--rung without --dispatch is refused before anything is filed", async () => {
     const { refused, added } = await file({ rung: Option.some("cheap") }, {});
     expect(refused).toEqual(
@@ -175,7 +219,7 @@ describe("foreman add", () => {
     const { refused, added, authored } = await file({ dispatch: true }, { queued: [] });
     expect(refused).toEqual(
       Option.some(
-        `${FILED} is filed but not dispatched: ${FILED} is not in the queue; see foreman queue`,
+        `${FILED} is filed but not dispatched: ${notQueued(FILED, { projects: [], yours: [] })}`,
       ),
     );
     expect(added).toHaveLength(1);
@@ -226,6 +270,23 @@ describe("foreman add", () => {
   });
 });
 
+describe("foreman watch", () => {
+  test("prints one row per change and ends on the returned state", async () => {
+    const states = ["author", "author", "review", "returned"];
+    const printed: Array<string> = [];
+    await Effect.runPromise(
+      followChanges({
+        interval: 0,
+        read: () => Effect.sync(() => states.shift() ?? "returned"),
+        key: (state) => state,
+        ended: (state) => state === "returned",
+        print: (state) => Effect.sync(() => void printed.push(state)),
+      }),
+    );
+    expect(printed).toEqual(["author", "review", "returned"]);
+  });
+});
+
 describe("foreman dispatch", () => {
   test("the operator starts a queued task's author", async () => {
     const { refused, authored } = await dispatch("ts-1", { queued: [task("ts-1")] });
@@ -242,8 +303,89 @@ describe("foreman dispatch", () => {
     expect(authored).toEqual([]);
   });
 
+  test("a task outside the queue is refused with the projects whose space is open", async () => {
+    const { refused, authored } = await dispatch("ts-1", { open: ["setlist", "fibrae"] });
+    expect(refused).toEqual(
+      Option.some(
+        "ts-1 is not in the queue, which holds ready tasks of the projects with an open space (setlist, fibrae). If it is ready and its project is not listed, open a space on the project's checkout.",
+      ),
+    );
+    expect(authored).toEqual([]);
+  });
+
+  test("a dispatch that would pass the slot limit is refused, and no author is asked", async () => {
+    const { refused, authored } = await dispatch("ts-1", {
+      queued: [task("ts-1")],
+      slots: 2,
+      busy: 2,
+    });
+    expect(refused).toEqual(
+      Option.some(
+        "no free slot: 2 agents are busy and the policy allows 2. Wait for one to finish, or raise the limit with foreman policy slots <n>.",
+      ),
+    );
+    expect(authored).toEqual([]);
+  });
+
+  test("a dispatch with a free slot starts the author", async () => {
+    const { refused, authored } = await dispatch("ts-1", {
+      queued: [task("ts-1")],
+      slots: 2,
+      busy: 1,
+    });
+    expect(refused).toEqual(Option.none());
+    expect(authored).toEqual([{ task: "ts-1", rung: Option.none() }]);
+  });
+
+  test("a parked task is refused with the way to unpark it", async () => {
+    const { refused } = await dispatch("ts-1", { parked: [task("ts-1")] });
+    expect(refused).toEqual(
+      Option.some(
+        "ts-1 is parked for you: write the decision into the task, then foreman descend ts-1",
+      ),
+    );
+  });
+
   test("an author that starts nothing is refused with its reason, not reported dispatched", async () => {
     const { refused } = await dispatch("ts-1", { queued: [task("ts-1")], answer: NO_BLOCK });
     expect(refused).toEqual(Option.some(NO_BLOCK_REASON));
+  });
+});
+
+describe("foreman status output", () => {
+  const row: PublishedRow = {
+    view: "queue",
+    key: "ts-1",
+    label: "a queued task",
+    detail: null,
+    project: "foreman",
+    parent: null,
+    epic: false,
+    actions: ["dispatch"],
+    url: null,
+    pr: null,
+  };
+  const reading = (rows: ReadonlyArray<PublishedRow>): Published => ({
+    ...publishedOf(EMPTY_FLEET, Option.none()),
+    rows,
+  });
+
+  test("leads with the notice when no serve runs, before the rows", () => {
+    const lines = statusLines(reading([row]), Option.some(SERVE_NOT_RUNNING));
+    expect(lines[0]).toBe(SERVE_NOT_RUNNING);
+    expect(lines[1]).toContain("ts-1");
+  });
+
+  test("carries no warning while serve runs", () => {
+    const lines = statusLines(reading([row]), Option.none());
+    expect(lines.some((line) => line.includes("serve is not running"))).toBe(false);
+    expect(lines[0]).toContain("ts-1");
+  });
+
+  test("with no rows and no serve, the notice comes before the empty message", () => {
+    expect(statusLines(reading([]), Option.some(SERVE_NOT_RUNNING))).toEqual([
+      SERVE_NOT_RUNNING,
+      "nothing queued, working or waiting",
+    ]);
   });
 });

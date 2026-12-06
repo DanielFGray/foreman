@@ -5,20 +5,27 @@
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Fiber, Layer, Option, SubscriptionRef } from "effect";
 import { createServer } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EMPTY_FLEET } from "../../foreman/src/dispatcher.ts";
+import { EMPTY_FLEET } from "../../foreman/src/dispatcher/index.ts";
 import { Fleet, type Worker } from "../../foreman/src/fleet.ts";
 import { FleetError } from "../../foreman/src/errors.ts";
-import type { Ladder } from "../../foreman/src/ladder.ts";
 import { Settings } from "../../foreman/src/config.ts";
 import { publishedOf } from "../../foreman/src/published.ts";
-import type { Published } from "foreman/published-schema";
+import type { Published, PublishedRow } from "foreman/published-schema";
 import { Records } from "../../foreman/src/records.ts";
+import { Paths } from "../../foreman/src/paths.ts";
+import { STANDARD_PIPELINES } from "../../foreman/src/pipeline.ts";
 import { Repository } from "../../foreman/src/repository.ts";
 import { scratchStore, seed } from "../../foreman/src/scratch-store.ts";
-import { ReadingsRef, serveOrigins, uiServerOn, type UiServerOptions } from "foreman/ui-server";
+import { ReadingsRef, serveGate, uiServerOn, type UiServerOptions } from "foreman/ui-server";
+import { offlineHost } from "../../foreman/src/offline-host.ts";
+import { ModelCatalog } from "../../foreman/src/model-candidates.ts";
+import type { Candidate } from "foreman/models-board";
+
+/** The pipelines file the fixture server starts with: amux runs the standard checkout. */
+export const FIXTURE_PIPELINES = { amux: STANDARD_PIPELINES.checkout };
 
 /** A free TCP port on 127.0.0.1. */
 export const freePort = (): Promise<number> =>
@@ -64,21 +71,32 @@ export const fixtureReading = (): Published => {
   return {
     ...base,
     rows: [
-      {
-        view: "working",
-        key: "ts-demo",
-        label: "Wire the page",
-        detail: null,
-        project: "amux",
-        parent: null,
-        epic: false,
-        actions: [],
-        url: null,
-        pr: null,
-      },
+      fixtureRow("working", "ts-demo", "Wire the page", ["focus", "kill", "release"]),
+      fixtureRow("attention", "ts-ask", "asks  Land the page", ["approve"]),
+      fixtureRow("landed", "ts-old", "Read the store once", []),
     ],
   };
 };
+
+/** The catalog offers one model the registry lacks, and haiku, which it has. */
+const FIXTURE_CANDIDATES: ReadonlyArray<Candidate> = [
+  {
+    model: "opencode-go/kimi-k3",
+    harness: "opencode",
+    provider: "opencode-go",
+    pool: "OpenCode Go",
+    modelsDev: "opencode-go/kimi-k3",
+    name: "Kimi K3",
+  },
+  {
+    model: "haiku",
+    harness: "claude",
+    provider: "anthropic",
+    pool: "Anthropic",
+    modelsDev: "anthropic/claude-haiku",
+    name: "Claude Haiku",
+  },
+];
 
 const fakeFleet = Layer.succeed(
   Fleet,
@@ -103,19 +121,6 @@ const fakeFleet = Layer.succeed(
 const testSettings = Layer.succeed(
   Settings,
   Settings.of({
-    ladder: [
-      {
-        name: "cheap",
-        harness: "test",
-        level: 0,
-        model: undefined,
-        provider: undefined,
-        enabled: true,
-        author: true,
-        unmetered: false,
-      },
-    ] satisfies Ladder,
-    reviewers: [],
     otlpEndpoint: "http://localhost:4318",
     pollInterval: 60,
     staleAfter: 24,
@@ -149,29 +154,81 @@ export const startFixtureServer = async (options?: {
 }): Promise<FixtureServer> => {
   const folder = mkdtempSync(join(tmpdir(), "foreman-ui-fixtures-"));
   process.env["FOREMAN_PIPELINES"] = join(folder, "pipelines.json");
+  // amux has drawn the checkout pipeline, which the editor's tests edit; foreman
+  // has drawn none, so it runs the empty one.
+  writeFileSync(join(folder, "pipelines.json"), JSON.stringify({ pipelines: FIXTURE_PIPELINES }));
   process.env["XDG_CONFIG_HOME"] = folder;
+  process.env["FOREMAN_POLICY"] = join(folder, "policy.json");
 
   const store = scratchStore();
   await Effect.runPromise(
     seed(`
-      INSERT INTO pools (pool, harness, provider_default) VALUES ('Pool', 'pi', 'prov');
-      INSERT INTO models (model, provider, pool, harness, limit_scope) VALUES ('m1', 'prov', 'Pool', 'pi', 'pool');
-      INSERT INTO ladder (rank, level, rung, model) VALUES (1, 1, 'cheap', 'm1');
+      -- Two levels of enabled rungs with a disabled one between them, one
+      -- reviewer, and haiku registered but seated nowhere, for the Models page.
+      INSERT INTO pools (pool, harness, provider_default) VALUES
+        ('Pool', 'pi', 'prov'), ('Anthropic', 'claude', 'anthropic'), ('OpenAI', 'codex', 'openai-codex');
+      INSERT INTO models (model, provider, pool, harness, limit_scope, models_dev) VALUES
+        ('m1', 'prov', 'Pool', 'pi', 'pool', NULL),
+        ('sonnet', 'anthropic', 'Anthropic', 'claude', 'pool', 'anthropic/claude-sonnet'),
+        ('opus', 'anthropic', 'Anthropic', 'claude', 'pool', 'anthropic/claude-opus'),
+        ('haiku', 'anthropic', 'Anthropic', 'claude', 'pool', 'anthropic/claude-haiku'),
+        ('gpt-6.1-sol', 'openai-codex', 'OpenAI', 'codex', 'pool', 'openai/gpt-6.1-sol');
+      INSERT INTO ladder (rank, level, rung, model, enabled, thinking) VALUES
+        (1, 1, 'cheap', 'm1', 1, NULL), (2, 1, 'sonnet', 'sonnet', 1, 'low'),
+        (3, 2, 'sol', 'gpt-6.1-sol', 0, NULL), (4, 3, 'strong', 'opus', 1, 'high');
+      INSERT INTO reviewers (reviewer, model, thinking, provider) VALUES ('opus', 'opus', 'high', 'anthropic');
+      INSERT INTO items (id, project, type, title, status, priority, parent_id) VALUES
+        ('ep-graph', 'amux', 'epic', 'Draw the task graph', 'in_progress', 2, NULL),
+        ('ts-g1', 'amux', 'task', 'Place each item one past its blockers', 'open', 1, 'ep-graph'),
+        ('ts-g2', 'amux', 'task', 'Fold an epic into one card', 'open', 2, 'ep-graph'),
+        ('ts-g3', 'amux', 'task', 'Send picked cards through', 'open', 2, NULL),
+        ('ts-g4', 'amux', 'task', 'Read the store once', 'done', 2, NULL);
+      INSERT INTO deps (item_id, depends_on) VALUES
+        ('ts-g2', 'ts-g1'), ('ts-g3', 'ts-g2'), ('ts-g1', 'ts-g4');
+      -- Closed runs over the last 40 days, for the metrics page. Every fifth is
+      -- launched by hand, so it has no rung and no ending; every third reports
+      -- no tokens, and only every fourth a billed cost, as the harnesses do.
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 160)
+      INSERT INTO runs (project, task, slice, kind, pool, model, rung, work, started_at,
+        closed_at, outcome, ending, active_minutes, input_tokens, output_tokens, actual_cost_usd)
+      SELECT 'amux', 'ts-g' || (i % 4 + 1), 'fixture', 'pi', 'Pool',
+        CASE i % 6 WHEN 0 THEN 'opus' WHEN 1 THEN 'sonnet' WHEN 2 THEN 'm1'
+          WHEN 3 THEN 'gpt-6.1-sol' WHEN 4 THEN 'm1' ELSE 'haiku' END,
+        CASE WHEN i % 5 = 0 THEN NULL WHEN i % 2 = 0 THEN 'cheap' ELSE 'strong' END,
+        CASE WHEN i % 3 = 0 THEN 'review' ELSE 'build' END,
+        datetime('now', printf('-%d minutes', i * 360 + 1 + (i * i * 7) % 90)),
+        datetime('now', printf('-%d minutes', i * 360)),
+        'committed',
+        CASE WHEN i % 5 = 0 THEN NULL WHEN i % 7 = 0 THEN 'stopped' WHEN i % 11 = 0 THEN 'vanished'
+          ELSE 'done' END,
+        CASE WHEN i % 3 = 0 THEN NULL ELSE ((i * i * 7) % 90) * 0.6 END,
+        CASE WHEN i % 3 = 0 THEN NULL ELSE 20000 + (i * 7919) % 400000 END,
+        CASE WHEN i % 3 = 0 THEN NULL ELSE 1000 + (i * 31) % 9000 END,
+        CASE WHEN i % 4 = 0 THEN 0.05 + ((i * 13) % 40) / 100.0 ELSE NULL END
+      FROM n;
     `).pipe(Effect.provide(store.layer)),
   );
 
   const reading = fixtureReading();
   const readings = Layer.effect(ReadingsRef, SubscriptionRef.make(reading));
-  const services = Layer.mergeAll(Records.layer, testSettings, Repository.Default, fakeFleet).pipe(
+  const services = Layer.mergeAll(
+    Records.layer,
+    testSettings,
+    Repository.Default,
+    fakeFleet,
+    offlineHost,
+    ModelCatalog.fixed(FIXTURE_CANDIDATES),
+  ).pipe(
+    Layer.provideMerge(Paths.layer),
     Layer.provideMerge(BunServices.layer),
     Layer.provideMerge(store.registry),
   );
   const handlers = Layer.mergeAll(readings, services);
 
   const port = options?.port ?? (await freePort());
-  const trustedOrigins = options?.trustedOrigins ?? serveOrigins(port);
+  const gate = serveGate(port);
   const serverOptions: UiServerOptions = {
-    trustedOrigins,
+    gate: { ...gate, origins: options?.trustedOrigins ?? gate.origins },
     page: options?.page,
   };
 
@@ -207,3 +264,22 @@ export const startFixtureServer = async (options?: {
     },
   };
 };
+
+/** A row of the fixture reading in project amux. */
+const fixtureRow = (
+  view: PublishedRow["view"],
+  key: string,
+  label: string,
+  actions: ReadonlyArray<string>,
+): PublishedRow => ({
+  view,
+  key,
+  label,
+  detail: null,
+  project: "amux",
+  parent: null,
+  epic: false,
+  actions,
+  url: null,
+  pr: null,
+});

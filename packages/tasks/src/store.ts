@@ -13,7 +13,6 @@ import { connectionAt, store } from "./connection.ts";
 import {
   epicStatus,
   Item,
-  LogEntry,
   ItemType,
   Status,
   TASK_MACHINE,
@@ -21,7 +20,7 @@ import {
   TaskState,
 } from "./item.ts";
 import { cycleIn, type Dependency } from "./graph.ts";
-import { transition } from "./machine.ts";
+import { routeTo, transition } from "./machine.ts";
 import { rank } from "./rank.ts";
 import { formatGo, parseStored } from "./time.ts";
 
@@ -72,6 +71,12 @@ export const ItemEdit = S.Struct({
 export type ItemEdit = typeof ItemEdit.Type;
 export type ItemEditInput = typeof ItemEdit.Encoded;
 
+export const LogEntry = S.Struct({
+  message: S.String,
+  createdAt: S.Date,
+});
+export type LogEntry = typeof LogEntry.Type;
+
 export class Tasks extends Context.Service<Tasks>()("Tasks", {
   make: Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -105,7 +110,9 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
           epics.length === 0
             ? ([] as ReadonlyArray<typeof ChildRow.Type>)
             : yield* retrying(
-                sql`SELECT parent_id, status FROM items WHERE ${sql.in("parent_id", epics)}`,
+                sql`SELECT parent_id, status, EXISTS (SELECT 1 FROM item_labels il JOIN labels l ON il.label_id = l.id
+                  WHERE il.item_id = items.id AND l.name = 'question') AS question
+                  FROM items WHERE ${sql.in("parent_id", epics)}`,
               ).pipe(
                 Effect.flatMap((raw) =>
                   S.decodeUnknownEffect(S.Array(ChildRow))(raw).pipe(Effect.orDie),
@@ -260,7 +267,7 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
             Effect.fail(
               new TaskError({
                 id,
-                detail: `cannot ${event} an item that is ${current.status}`,
+                detail: `cannot ${event} an item that is ${current.status}${refusalHint(id, current.type, current.status, event)}`,
               }),
             ),
           onSome: Effect.succeed,
@@ -277,6 +284,28 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
         }
         return next;
       });
+
+    /**
+     * Cancels each item in one transaction, logging the reason on each when one
+     * is given. An unknown id or a refused move fails the whole call, so no item
+     * changes unless every item does.
+     */
+    const cancelAll = (ids: ReadonlyArray<string>, reason: Option.Option<string>) =>
+      sql.withTransaction(
+        Effect.forEach(
+          ids,
+          (id) =>
+            send(id, "cancel").pipe(
+              Effect.andThen(
+                Option.match(reason, {
+                  onNone: () => Effect.void,
+                  onSome: (why) => log(id, `Canceled: ${why}`),
+                }),
+              ),
+            ),
+          { discard: true },
+        ),
+      );
 
     /**
      * Rewrites an item's labels in one transaction: `change` gets the labels it
@@ -553,6 +582,7 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
       setParent,
       logs,
       send,
+      cancelAll,
       relabel,
       label,
       unlabel,
@@ -597,6 +627,7 @@ const LabelRow = S.Struct({
 const ChildRow = S.Struct({
   parent_id: S.String,
   status: Status,
+  question: S.BooleanFromBit,
 });
 
 const ProgressRow = S.Struct({
@@ -638,7 +669,7 @@ const itemOf = (
       row.type === "epic"
         ? epicStatus(
             row.status,
-            children.filter((child) => child.parent_id === row.id).map((child) => child.status),
+            children.filter((child) => child.parent_id === row.id),
           )
         : row.status,
     priority: row.priority,
@@ -655,6 +686,19 @@ const itemOf = (
 
 /** A stored time; an unreadable one reads as the epoch, which sorts oldest. */
 const storedDate = (text: string): Date => Option.getOrElse(parseStored(text), () => new Date(0));
+
+/**
+ * The end of a refusal that names the moves reaching the event, such as `; run
+ * tasks open <id>, then tasks done <id>`. Epics get none: their status is
+ * derived, so no route of task moves applies to them.
+ */
+const refusalHint = (id: string, type: ItemType, status: TaskState, event: TaskEvent): string => {
+  if (type === "epic") return "";
+  return Option.match(routeTo(TASK_MACHINE, status, event), {
+    onNone: () => "",
+    onSome: (run) => `; run ${run.map((step) => `tasks ${step} ${id}`).join(", then ")}`,
+  });
+};
 
 const hex = (bytes: number): string =>
   [...crypto.getRandomValues(new Uint8Array(bytes))]

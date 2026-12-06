@@ -2,11 +2,17 @@
 // what each block shows (`sizeOf`), so the renderer measures nothing: a
 // column is as wide as its widest block, a row as tall as its tallest, and a
 // wire's route is a list of points that the view draws as a path.
-import type { DrawnNode, Drawing as PipelineDrawing, Landing, Pipeline } from "./pipeline.ts";
+import {
+  type DrawnNode,
+  type Drawing as PipelineDrawing,
+  type Landing,
+  type Pipeline,
+} from "./pipeline.ts";
 import { coversOf } from "./composite.ts";
 import type { Composites } from "./pipeline.ts";
 import {
   type Belt,
+  type BeltStub,
   type BeltWire,
   beltOf,
   type Cell,
@@ -25,7 +31,8 @@ export interface Box {
 export type Point = readonly [number, number];
 
 export interface PlacedWire {
-  readonly wire: BeltWire;
+  /** The wire, or a stub off a way out that ends at no block: `to` is then the queue, or none for a loose end. */
+  readonly wire: Omit<BeltWire, "to"> & { readonly to: string | undefined };
   /** The corners of the wire's route, from the block it leaves to the block it enters. */
   readonly points: ReadonlyArray<Point>;
   /** Where the wire's label sits, and how wide it may draw there. */
@@ -69,7 +76,7 @@ export const drawingOf = (pipeline: PipelineDrawing, flow: Flow): DrawingView =>
     wires: layout.wires.map(({ wire, points, anchor, plus }) => ({
       from: wire.from,
       port: wire.port,
-      to: wire.to,
+      ...(wire.to === undefined ? {} : { to: wire.to }),
       label: wire.label,
       ...(wire.entry === undefined ? {} : { entry: wire.entry }),
       back: wire.back,
@@ -95,6 +102,8 @@ const PLUS = 14;
 const PLUS_ROOM = PLUS + 4;
 /** How far apart the return lanes run past the last lane, one per back wire. */
 const RETURN_SPACING = 10;
+/** How far a return to the queue runs out from its exit before it ends. */
+const RETURN_STUB = 28;
 
 /**
  * How big a block draws before its exits widen it: gates and routers are chips,
@@ -203,11 +212,15 @@ export const layoutOf = (belt: Belt, flow: Flow): Layout => {
   const trackOf = (sizes: ReadonlyArray<number>, gaps: ReadonlyArray<number>) =>
     sizes.flatMap((size, index) => (index < sizes.length - 1 ? [size, gaps[index]!] : [size]));
   const last = belt.rows - 1;
-  const wires = belt.wires.flatMap((wire, index) => placedWireOf(grid, wire, index));
+  const wires = [
+    ...belt.wires.flatMap((wire, index) => placedWireOf(grid, wire, index)),
+    ...belt.stubs.flatMap((stub) => placedStubOf(grid, stub)),
+  ];
   // The drawing holds every block and every wire, a back wire's return lane included.
   const reach = (axis: 0 | 1) =>
     Math.max(0, ...wires.flatMap(({ points }) => points.map((point) => point[axis] + PAD)));
-  const along = grid.layerStart[belt.columns - 1]! + layerLength[belt.columns - 1]! + PAD;
+  const along =
+    (grid.layerStart[belt.columns - 1] ?? PAD) + (layerLength[belt.columns - 1] ?? 0) + PAD;
   const beside = (laneStart[last] ?? PAD) + (laneWidth[last] ?? 0) + (laneGap[last] ?? 0) / 2 + PAD;
   const alongTracks = trackOf(layerLength, gap);
   const besideTracks = trackOf(laneWidth, laneGap);
@@ -305,16 +318,43 @@ const lengthsOf = (
   return down ? { la: h, lb: Math.max(w, exits) } : { la: w, lb: Math.max(h, exits) };
 };
 
-const exitsOf = (belt: Belt, id: string) => belt.wires.filter((wire) => wire.from === id);
+/** A block's exits, wires and returns alike, so each keeps its own slot along the block. */
+const exitsOf = (belt: Belt, id: string): ReadonlyArray<BeltStub | Wire> => [
+  ...belt.wires.filter((wire) => wire.from === id),
+  ...belt.stubs.filter((stub) => stub.from === id),
+];
 
 /**
  * The room an exit takes across its block: down, its label stands on the exit
  * with its "+" beside it, so their widths.
  */
-const slotOf = (wire: Wire, down: boolean) =>
+const slotOf = (exit: { readonly label: string }, down: boolean) =>
   down
-    ? Math.max(EXIT_SPACING, labelWidth(wire.label) + 12 + (wire.label === "" ? 0 : PLUS_ROOM))
+    ? Math.max(EXIT_SPACING, labelWidth(exit.label) + 12 + (exit.label === "" ? 0 : PLUS_ROOM))
     : EXIT_SPACING;
+
+/**
+ * The stub a way out that ends at no block draws: its slot leads out to a
+ * short run, so the way out has a handle to drag.
+ */
+const placedStubOf = (grid: Grid, ret: BeltStub): ReadonlyArray<PlacedWire> => {
+  const { down, spans } = grid;
+  const span = spans.get(ret.from);
+  if (span === undefined) return [];
+  const b0 = exitOf(grid, ret, span);
+  const edge = span.a + span.la;
+  const at = (a: number): Point => (down ? [b0, a] : [a, b0]);
+  const middle = at(edge + RETURN_STUB / 2);
+  return [
+    {
+      wire: { from: ret.from, port: ret.port, to: ret.to, label: ret.label, back: false },
+      points: [at(edge), at(edge + RETURN_STUB)],
+      anchor: middle,
+      room: RETURN_STUB,
+      plus: middle,
+    },
+  ];
+};
 
 /** A wire runs on a lane when a block stands in its own row between its two ends. */
 const onLane = (belt: Belt, cellOf: ReadonlyMap<string, Cell>, wire: Wire) => {
@@ -414,10 +454,10 @@ const placedWireOf = (grid: Grid, wire: BeltWire, index: number): ReadonlyArray<
 };
 
 /** Where a wire leaves its block across the flow: the middle of its slot, with the slots centred on the block. */
-const exitOf = (grid: Grid, wire: Wire, span: Span): number => {
-  const siblings = exitsOf(grid.belt, wire.from);
+const exitOf = (grid: Grid, exit: Pick<Wire, "from" | "port">, span: Span): number => {
+  const siblings = exitsOf(grid.belt, exit.from);
   const slots = siblings.map((other) => slotOf(other, grid.down));
-  const at = siblings.findIndex((other) => other.port === wire.port);
+  const at = siblings.findIndex((other) => other.port === exit.port);
   const sum = (sizes: ReadonlyArray<number>) => sizes.reduce((total, size) => total + size, 0);
   return span.b + (span.lb - sum(slots)) / 2 + sum(slots.slice(0, at)) + slots[at]! / 2;
 };

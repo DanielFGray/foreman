@@ -11,21 +11,14 @@
  * `JSON.stringify` makes of the state.
  */
 import { DateTime, Effect, FileSystem, Option, Path, Schema as S } from "effect";
-import type { FleetState } from "./dispatcher.ts";
+import type { FleetState } from "./dispatcher/index.ts";
 import type { EpicProgress, Item } from "./records.ts";
 import type { Placement } from "./pipeline.ts";
 import { columnOf, recentlyLanded } from "./board.ts";
 import { coveringOf, gatedSteps } from "./pipeline-graph.ts";
 import { modeOf, stepModesFor, trackerOf } from "./policy.ts";
-import type { ViewName } from "./view-names.ts";
-import {
-  actionsFor,
-  pullRequestView,
-  queueRows,
-  rowsForView,
-  type Action,
-  type ColumnRow,
-} from "./view.ts";
+import { commandName, type ViewName } from "./view-names.ts";
+import { actionsFor, pullRequestView, queueRows, rowsForView, type ColumnRow } from "./view.ts";
 import {
   DispatcherStatus,
   PUBLISHED_VERSION,
@@ -123,6 +116,30 @@ export const publishedOf = (
   };
 };
 
+/** The dashboard row for one task, including its exact display and actions. */
+export const taskRowOf = (state: FleetState, task: string) => {
+  const views = PUBLISHED_VIEWS.flatMap((view) =>
+    rowsForView(view, state).map((row) => ({ view, row })),
+  );
+  const found = views.find(
+    ({ row }) => row.task?.id === task || row.ready?.id === task || row.ask?.task.id === task,
+  );
+  const queued =
+    found ??
+    queueRows(state.queue, state.epics)
+      .map((row) => ({ view: "queue" as const, row }))
+      .find(({ row }) => row.ready?.id === task);
+  if (queued === undefined) return undefined;
+  const published = publishedRow(queued.view, state)(queued.row);
+  return {
+    column: queued.row.column,
+    label: published.label,
+    detail: published.detail,
+    actions: published.actions,
+    ask: queued.row.ask,
+  };
+};
+
 const placementOf = (
   placement: Exclude<Placement, { readonly _tag: "Outside" }>,
 ): Pick<PublishedPlacement, "node" | "stands" | "state" | "gates"> => {
@@ -131,6 +148,8 @@ const placementOf = (
       return { node: placement.node, stands: placement.node, state: "parked", gates: [] };
     case "ExitGone":
       return { node: placement.node, stands: placement.node, state: "gone", gates: [] };
+    case "Idle":
+      return { node: placement.node, stands: placement.node, state: "idle", gates: [] };
     case "At":
       return {
         node: placement.node.id,
@@ -175,9 +194,6 @@ export const publishedQueue = (
   epics: ReadonlyArray<EpicProgress>,
 ): ReadonlyArray<PublishedRow> => queueRows(queue, epics).map(publishedRow("queue", undefined));
 /** An action as a command line writes it: `takeOver` is `take-over`. */
-export const commandName = (action: Action): string =>
-  action.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-
 /**
  * Replaces the published file whole.
  *

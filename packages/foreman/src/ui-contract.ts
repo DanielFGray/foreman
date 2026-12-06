@@ -7,6 +7,7 @@
 import { Effect, Schema as S } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
+  CatalogError,
   FleetError,
   PathsError,
   PipelineError,
@@ -19,17 +20,10 @@ import {
   RewriteError,
   TrackerError,
 } from "./errors.ts";
-import {
-  LadderDocument,
-  LadderLeveled,
-  LadderPlaced,
-  LadderThinkingResult,
-  ReviewerThinkingResult,
-  RungPlace,
-  RungStatus,
-} from "./ladder-view.ts";
 import { PipelineChange, CompositeChange } from "./pipeline-edit.ts";
 import { GraphView } from "./pipeline-graph-view.ts";
+import { Policy, STEPS } from "./policy.ts";
+import { TaskState } from "tasks/item";
 import { TraceReportView } from "./pipeline-trace-view.ts";
 import { SimulateReportView } from "./pipeline-simulate-view.ts";
 import {
@@ -41,24 +35,11 @@ import {
   PipelineShowView,
   ShownPipeline,
 } from "./pipeline-view.ts";
-import { Policy, STEPS, STEP_MODES } from "./policy.ts";
-import { Intervention, TaskDispatchResult, TaskShowView } from "./task-view.ts";
 import { TraceRequest } from "./trace-request.ts";
+import { MetricsRun } from "./metrics.ts";
+import { Candidate, ModelBoard, ModelWrite } from "./models-board.ts";
 import { Published, PublishedRow } from "./published-schema.ts";
-
-const Step = S.Literals(STEPS);
-const StepMode = S.Literals(STEP_MODES);
-const optionalString = S.OptionFromOptionalNullOr(S.String);
-const taskErrors = S.Union([
-  Refused,
-  FleetError,
-  RecordsError,
-  TrackerError,
-  PolicyError,
-  PathsError,
-  PromptError,
-  RepositoryError,
-]);
+import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
 
 const flowField = Flow.pipe(S.withDecodingDefault(Effect.succeed("across" as const)));
 
@@ -139,9 +120,102 @@ export const PipelineSimulate = Rpc.make("PipelineSimulate", {
 });
 
 export const PipelineGraph = Rpc.make("PipelineGraph", {
-  payload: { project: S.String },
+  payload: {
+    project: S.String,
+    statuses: S.Array(TaskState),
+  },
   success: GraphView,
   error: S.Union([PipelineError, RecordsError, TrackerError]),
+});
+
+/** The closed agent runs of the last `days` days, or of all time for null. */
+export const Metrics = Rpc.make("Metrics", {
+  payload: { days: S.NullOr(S.Int) },
+  success: S.Array(MetricsRun),
+  error: S.Union([RecordsError, TrackerError]),
+});
+
+/** The ladder, the registered models and the reviewers, in one registry read. */
+export const Models = Rpc.make("Models", { success: ModelBoard });
+
+/**
+ * The catalog models the operator's logins could run. Apart from `Models`
+ * because it reads the network and may fail while the registry answers.
+ */
+export const ModelsCandidates = Rpc.make("ModelsCandidates", {
+  success: S.Array(Candidate),
+  error: S.Union([CatalogError]),
+});
+
+/** Sends one write of a Models board drop; a rule the write breaks is `Refused`. */
+export const ModelsWrite = Rpc.make("ModelsWrite", {
+  payload: { write: ModelWrite },
+  error: S.Union([Refused]),
+});
+
+/** Policy verbs: one Rpc per exported Effect in `policy-command.ts`. */
+export const PolicyGrant = Rpc.make("PolicyGrant", {
+  payload: {
+    scope: S.String,
+    steps: S.Array(S.Literals(STEPS)),
+    remaining: S.OptionFromOptional(S.Int),
+  },
+  success: Policy,
+  error: S.Union([PolicyError]),
+});
+
+export const PolicyRevoke = Rpc.make("PolicyRevoke", {
+  payload: { scope: S.String },
+  success: Policy,
+  error: S.Union([PolicyError]),
+});
+
+export const PolicyPause = Rpc.make("PolicyPause", {
+  payload: { project: S.OptionFromOptional(S.String) },
+  success: Policy,
+  error: S.Union([PolicyError]),
+});
+
+export const PolicyResume = Rpc.make("PolicyResume", {
+  payload: { project: S.OptionFromOptional(S.String) },
+  success: Policy,
+  error: S.Union([PolicyError]),
+});
+
+export const PolicySlots = Rpc.make("PolicySlots", {
+  payload: { count: S.Int.check(S.isGreaterThan(0)) },
+  success: Policy,
+  error: S.Union([PolicyError]),
+});
+
+/**
+ * A row action and what it takes beyond the row's key: `complete` a reason for
+ * the task log, `kill` an optional one, and `intervene` how to resume and,
+ * except for a review, the rung.
+ */
+export const RowAction = S.Union([
+  S.TaggedStruct("complete", { reason: S.String }),
+  S.TaggedStruct("kill", { reason: S.OptionFromOptional(S.String) }),
+  S.TaggedStruct("intervene", {
+    how: S.Literals(INTERVENTIONS),
+    rung: S.OptionFromOptional(S.String),
+  }),
+  S.Struct({ _tag: S.Literals(KEY_ONLY_ACTIONS) }),
+]);
+export type RowAction = typeof RowAction.Type;
+
+/** Runs one row action, as `foreman <action> <id>` does: one Rpc for every verb in `ACTIONS_LIST`. */
+export const TaskAction = Rpc.make("TaskAction", {
+  payload: { id: S.String, action: RowAction },
+  error: S.Union([
+    Refused,
+    FleetError,
+    PolicyError,
+    PromptError,
+    RecordsError,
+    RepositoryError,
+    TrackerError,
+  ]),
 });
 
 /** Composite verbs: one Rpc per exported Effect in `composite-command.ts`. */
@@ -175,222 +249,6 @@ export const CompositePrompt = Rpc.make("CompositePrompt", {
   error: S.Union([PathsError, PipelineError, PromptError]),
 });
 
-/** Policy verbs: one Rpc per exported Effect in `policy-command.ts`. */
-export const PolicySet = Rpc.make("PolicySet", {
-  payload: { step: Step, setting: StepMode, project: optionalString },
-  success: Policy,
-  error: PolicyError,
-});
-
-export const PolicyPause = Rpc.make("PolicyPause", {
-  payload: { project: optionalString },
-  success: Policy,
-  error: PolicyError,
-});
-
-export const PolicyResume = Rpc.make("PolicyResume", {
-  payload: { project: optionalString },
-  success: Policy,
-  error: PolicyError,
-});
-
-export const PolicySlots = Rpc.make("PolicySlots", {
-  payload: { count: S.Int },
-  success: Policy,
-  error: PolicyError,
-});
-
-export const PolicyGrant = Rpc.make("PolicyGrant", {
-  payload: {
-    scope: S.String,
-    steps: S.Array(Step),
-    remaining: S.OptionFromOptionalNullOr(S.Int),
-  },
-  success: Policy,
-  error: PolicyError,
-});
-
-export const PolicyRevoke = Rpc.make("PolicyRevoke", {
-  payload: { scope: S.String },
-  success: Policy,
-  error: PolicyError,
-});
-
-/** Ladder verbs: one Rpc per exported Effect in `ladder-command.ts`. */
-export const LadderList = Rpc.make("LadderList", {
-  success: S.Array(RungStatus),
-  error: RegistryError,
-});
-
-export const LadderDocumentShow = Rpc.make("LadderDocument", {
-  success: LadderDocument,
-  error: RegistryError,
-});
-
-export const LadderAdd = Rpc.make("LadderAdd", {
-  payload: {
-    rung: S.String,
-    model: S.String,
-    thinking: optionalString,
-    enabled: S.Boolean.pipe(S.withDecodingDefault(Effect.succeed(true))),
-    note: optionalString,
-    place: RungPlace,
-  },
-  success: LadderPlaced,
-  error: RegistryError,
-});
-
-export const LadderMove = Rpc.make("LadderMove", {
-  payload: { rung: S.String, place: RungPlace },
-  success: LadderPlaced,
-  error: RegistryError,
-});
-
-export const LadderLevel = Rpc.make("LadderLevel", {
-  payload: { rung: S.String, level: S.Int },
-  success: LadderLeveled,
-  error: RegistryError,
-});
-
-export const LadderEnable = Rpc.make("LadderEnable", {
-  payload: { rung: S.String },
-  success: S.String,
-  error: RegistryError,
-});
-
-export const LadderDisable = Rpc.make("LadderDisable", {
-  payload: { rung: S.String },
-  success: S.String,
-  error: RegistryError,
-});
-
-export const LadderThinking = Rpc.make("LadderThinking", {
-  payload: { rung: S.String, thinking: optionalString },
-  success: LadderThinkingResult,
-  error: RegistryError,
-});
-
-/** Reviewer verbs: one Rpc per exported Effect in `reviewers-command.ts`. */
-export const ReviewersAdd = Rpc.make("ReviewersAdd", {
-  payload: {
-    name: S.String,
-    model: S.String,
-    thinking: optionalString,
-    provider: optionalString,
-  },
-  success: S.String,
-  error: RegistryError,
-});
-
-export const ReviewersRemove = Rpc.make("ReviewersRemove", {
-  payload: { name: S.String },
-  success: S.String,
-  error: RegistryError,
-});
-
-export const ReviewersThinking = Rpc.make("ReviewersThinking", {
-  payload: { name: S.String, thinking: optionalString },
-  success: ReviewerThinkingResult,
-  error: RegistryError,
-});
-
-/** Task verbs: show, dispatch, and each row action in ACTIONS_LIST. */
-export const TaskShow = Rpc.make("TaskShow", {
-  payload: { id: S.String },
-  success: TaskShowView,
-  error: S.Union([Refused, PathsError, PipelineError, RecordsError, TrackerError, RegistryError]),
-});
-
-export const TaskDispatch = Rpc.make("TaskDispatch", {
-  payload: { id: S.String, rung: optionalString },
-  success: TaskDispatchResult,
-  error: taskErrors,
-});
-
-export const TaskComplete = Rpc.make("TaskComplete", {
-  payload: { id: S.String, reason: S.String },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskRetry = Rpc.make("TaskRetry", {
-  payload: { id: S.String },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskRelease = Rpc.make("TaskRelease", {
-  payload: { id: S.String },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskClose = Rpc.make("TaskClose", {
-  payload: { id: S.String },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskTakeOver = Rpc.make("TaskTakeOver", {
-  payload: { id: S.String },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskFocus = Rpc.make("TaskFocus", {
-  payload: { id: S.String },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskKill = Rpc.make("TaskKill", {
-  payload: { id: S.String, reason: optionalString },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskIntervene = Rpc.make("TaskIntervene", {
-  payload: { id: S.String, how: Intervention, rung: optionalString },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskDescend = Rpc.make("TaskDescend", {
-  payload: { id: S.String },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskUnassign = Rpc.make("TaskUnassign", {
-  payload: { id: S.String },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskOnboard = Rpc.make("TaskOnboard", {
-  payload: { id: S.String },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskAdopt = Rpc.make("TaskAdopt", {
-  payload: { id: S.String },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskApprove = Rpc.make("TaskApprove", {
-  payload: { id: S.String },
-  success: S.Void,
-  error: taskErrors,
-});
-
-export const TaskPreview = Rpc.make("TaskPreview", {
-  payload: { id: S.String },
-  success: S.String,
-  error: taskErrors,
-});
-
 /** The contract the page and the UI server share. */
 export const UiContract = RpcGroup.make(
   Readings,
@@ -405,42 +263,19 @@ export const UiContract = RpcGroup.make(
   PipelineTrace,
   PipelineSimulate,
   PipelineGraph,
+  Metrics,
+  Models,
+  ModelsCandidates,
+  ModelsWrite,
+  PolicyGrant,
+  PolicyRevoke,
+  PolicyPause,
+  PolicyResume,
+  PolicySlots,
+  TaskAction,
   CompositeShow,
   CompositeEdit,
   CompositeSave,
   CompositeDiscard,
   CompositePrompt,
-  PolicySet,
-  PolicyPause,
-  PolicyResume,
-  PolicySlots,
-  PolicyGrant,
-  PolicyRevoke,
-  LadderList,
-  LadderDocumentShow,
-  LadderAdd,
-  LadderMove,
-  LadderLevel,
-  LadderEnable,
-  LadderDisable,
-  LadderThinking,
-  ReviewersAdd,
-  ReviewersRemove,
-  ReviewersThinking,
-  TaskShow,
-  TaskDispatch,
-  TaskComplete,
-  TaskRetry,
-  TaskRelease,
-  TaskClose,
-  TaskTakeOver,
-  TaskFocus,
-  TaskKill,
-  TaskIntervene,
-  TaskDescend,
-  TaskUnassign,
-  TaskOnboard,
-  TaskAdopt,
-  TaskApprove,
-  TaskPreview,
 );

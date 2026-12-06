@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import type { Run } from "tasks";
-import { planFrom, reviewable } from "./dispatcher.ts";
+import { planFrom, reviewable } from "./dispatcher/index.ts";
 import type { Ladder } from "./ladder.ts";
 import { authoredBy, reviewedBy } from "./lap.ts";
 import { DEFAULT_POLICY, type Policy } from "./policy.ts";
@@ -255,8 +255,8 @@ const ASKING: Policy = {
 const at = (placement: Placement): string =>
   placement._tag === "Outside"
     ? "outside"
-    : placement._tag === "Parked" || placement._tag === "ExitGone"
-      ? `${placement._tag === "Parked" ? "parked" : "exit gone"} at ${placement.node}`
+    : placement._tag !== "At"
+      ? `${{ Parked: "parked", ExitGone: "exit gone", Idle: "idle" }[placement._tag]} at ${placement.node}`
       : [
           placement.node.id,
           placement.state,
@@ -299,7 +299,7 @@ const placedStep = (item: Item): string => {
       ["foreman", { _tag: "Runs", pipeline: STANDARD_PIPELINES.worktree, drawn: false }],
     ]),
     placed: [],
-    dirty: new Set<string>(),
+    changes: new Map(),
     pullRequests: new Map(),
   }).asks.map(({ step }) => step);
   return steps.length === 0 ? "none" : steps.join(",");

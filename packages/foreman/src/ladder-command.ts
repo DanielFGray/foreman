@@ -19,11 +19,10 @@ import {
   readRows,
   readStatus,
   sizeSummary,
-  type RungStatus,
   renderRows,
-  type RungPlace,
   writeRows,
 } from "./registry.ts";
+import type { RungPlace, RungStatus } from "./models-board.ts";
 import { RegistryError } from "./errors.ts";
 import { reviewerJson } from "./reviewers-command.ts";
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Active, FleetState, Held, Provider } from "./dispatcher.ts";
+import type { Active, FleetState, Held, Provider } from "./dispatcher/index.ts";
 import type { Usage } from "./quota.ts";
 import type { Worker, WorkerState } from "./fleet.ts";
 import { type Item, type TaskStatus } from "./records.ts";
@@ -19,12 +19,13 @@ import {
   publishedOf,
   publishedQueue,
   publishedRow,
+  taskRowOf,
   statusOf,
   writePublished,
 } from "./published.ts";
 import { Published, type DispatcherStatus } from "./published-schema.ts";
 import { BunServices } from "@effect/platform-bun";
-import { Effect, Option, Schema as S } from "effect";
+import { DateTime, Effect, Option, Schema as S } from "effect";
 import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
@@ -75,6 +76,7 @@ const worker = (task: string, state: WorkerState): Worker => ({
   worktree: `/tmp/wt-${task}`,
   state,
   since: undefined,
+  owner: "foreman",
   roles: new Map([["author", { state, since: undefined }]]),
 });
 
@@ -114,6 +116,7 @@ const state: FleetState = {
   merging: new Set(),
   providers: [],
   orphans: [],
+  workers: [],
   queue: [ready("ts-q1", [], LONG_DESCRIPTION), { ...ready("ts-q2"), charges: [charged("pro")] }],
   yours: [{ ...ready("ts-y1"), parked: "needs a decision" }],
   stranded: [
@@ -204,6 +207,46 @@ describe("decisionKind", () => {
         detail: "no worktree",
       }),
     ).toBe("dispatch failed");
+  });
+});
+
+describe("a decision row", () => {
+  test("names the task, how long it has been idle, and commits only when there are some", () => {
+    const claimed = {
+      ...authoredOn(task("ts-h1", "in_progress", []), "flash"),
+      lastActivityAt: new Date("2026-11-18T09:00:00Z"),
+    };
+    const reading = (committed: ReadonlySet<string>) => ({
+      ...state,
+      observedAt: DateTime.makeUnsafe(new Date("2026-11-22T12:00:00Z")),
+      committed,
+      decisions: [active(claimed, undefined)],
+    });
+    const found = (committed: ReadonlySet<string>) =>
+      rowsForView("attention", reading(committed)).find((each) => each.key === "ts-h1");
+    expect(found(new Set())).toMatchObject({
+      label: "author vanished  task ts-h1",
+      detail: "flash · idle 4d",
+    });
+    expect(found(new Set(["ts-h1"]))?.detail).toBe("flash · idle 4d · has commits");
+  });
+});
+
+describe("a claim made outside foreman", () => {
+  test("is working, says so, and says how long it has been idle", () => {
+    const claimed = {
+      ...task("ts-h2", "in_progress", []),
+      lastActivityAt: new Date("2026-11-22T07:00:00Z"),
+    };
+    const reading = {
+      ...state,
+      observedAt: DateTime.makeUnsafe(new Date("2026-11-22T12:00:00Z")),
+      working: [active(claimed, undefined)],
+    };
+    expect(rowsForView("working", reading).find((each) => each.key === "ts-h2")).toMatchObject({
+      label: "outside foreman  task ts-h2",
+      detail: "idle 5h",
+    });
   });
 });
 
@@ -322,7 +365,7 @@ describe("actionsFor", () => {
       ],
     };
     const gone = rowsForView("attention", lost).find((each) => each.key === "ts-g1");
-    expect(gone?.label).toBe("exit gone");
+    expect(gone?.label).toBe("exit gone  task ts-g1");
     expect(actionsFor("decisions", gone)).toEqual(["release", "intervene"]);
   });
 
@@ -345,10 +388,10 @@ describe("actionsFor", () => {
 
   test("offers preview only for a task with a worktree in a project that keeps the script", () => {
     const fibrae = { name: "fibrae", directory: "/build/fibrae", verify: undefined, open: true };
-    const served = { ...state, projects: [{ ...fibrae, preview: "./scripts/preview.sh" }] };
+    const served = { ...state, projects: [{ ...fibrae, preview: "./scripts/preview" }] };
     const inWorktree = rowsForView("working", served).find((each) => each.key === "ts-w1");
     expect(actionsFor("working", inWorktree)).toContain("preview");
-    expect(inWorktree?.preview).toBe("./scripts/preview.sh");
+    expect(inWorktree?.preview).toBe("./scripts/preview");
 
     const noScript = { ...state, projects: [{ ...fibrae, preview: undefined }] };
     const unserved = rowsForView("working", noScript).find((each) => each.key === "ts-w1");
@@ -382,6 +425,17 @@ describe("actionsFor", () => {
     };
     const alone = rowsForView("working", settled).find((each) => each.key === "ts-w2");
     expect(actionsFor("working", alone)).not.toContain("kill");
+  });
+
+  // A hand-started agent is the coordinator's: the row may show its pane, but
+  // no answer that ends, restarts or releases the claim.
+  test("a hand-started worker's row offers the look at its pane and nothing else", () => {
+    const byHand = {
+      ...row("working", "ts-w1"),
+      worker: { ...worker("ts-w1", "working"), owner: "hand" as const },
+    };
+    expect(actionsFor("working", byHand)).toEqual(["focus"]);
+    expect(actionsFor("decisions", byHand)).toEqual(["takeOver"]);
   });
 
   // A stale row's answers are the corrections and the release that sends the
@@ -516,6 +570,34 @@ describe("orphaned workspaces", () => {
   test("takes only the close key", () => {
     const found = rowsForView("attention", orphaned).find((each) => each.key === "ts-gone");
     expect(found && actionsFor(found.column, found)).toEqual(["close"]);
+  });
+});
+
+describe("taskRowOf", () => {
+  test("uses the dashboard actions for approval and returned landing rows", () => {
+    const ask = {
+      task: { id: "ts-ask", title: "task ts-ask", project: "fibrae" },
+      step: "land" as const,
+      rung: "pro",
+    };
+    const approval = taskRowOf({ ...state, asks: [ask] }, ask.task.id);
+    expect(approval).toMatchObject({
+      column: "asks",
+      label: "land  task ts-ask",
+      detail: "reviewed by pro and approved; approve to land it",
+      actions: ["approve"],
+    });
+
+    const returned = {
+      ...active(task("ts-returned", "in_progress", []), undefined),
+      cause: { _tag: "LandingReturned" as const, detail: "pull request closed" },
+    };
+    const landing = taskRowOf({ ...state, decisions: [returned] }, returned.task.id);
+    expect(landing).toMatchObject({
+      column: "decisions",
+      label: "landing returned  task ts-returned",
+      actions: ["intervene", "requeue-fresh", "cancel"],
+    });
   });
 });
 

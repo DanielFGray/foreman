@@ -7,11 +7,15 @@ import { Console, Effect, Layer, Option, Schedule, Schema as S, SubscriptionRef 
 import { publishedOf } from "./published.ts";
 import { Published } from "./published-schema.ts";
 import { Command } from "effect/cli";
+import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
-import { Dispatcher } from "./dispatcher.ts";
+import { Dispatcher, type DecisionCause } from "./dispatcher/index.ts";
+import { performCancel, performIntervene, performRequeueFresh, rowFor } from "./actions.ts";
+import type { ColumnRow } from "./view.ts";
+import type { Action } from "./view-names.ts";
 import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
-import { FleetError } from "./errors.ts";
-import { directoryFor } from "./paths.ts";
+import { FleetError, PathsError, RepositoryError } from "./errors.ts";
+import { directoryFor, Paths, resolve } from "./paths.ts";
 import { Settings } from "./config.ts";
 import { attemptsOf, failuresOf, Records, walledBy, type Endings, type Item } from "./records.ts";
 import { applyRow, NO_WRITES, openAgentOf, type Row } from "./run-step.ts";
@@ -21,7 +25,14 @@ import type { Run } from "tasks";
 import { type AgentRun, Prompts } from "./prompt.ts";
 import { Machine } from "./machine.ts";
 import { Quota } from "./quota.ts";
-import { Repository, type Branch, type Checked, type Hold, type Landing } from "./repository.ts";
+import {
+  Repository,
+  type Branch,
+  type CatchUp,
+  type Checked,
+  type Hold,
+  type Landing,
+} from "./repository.ts";
 import type { Ending, NewRunInput, Role, RunRecord } from "tasks";
 import { authoredBy, reviewFailedBy } from "./lap.ts";
 import { authorRun, authorDone, charged, reviewRun, stoppedRun, withRuns } from "./task-fixture.ts";
@@ -37,7 +48,7 @@ import {
 } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { traceOf, type TraceEvent } from "./pipeline-trace.ts";
-import { scratchStore } from "./scratch-store.ts";
+import { registryOf, scratchStore } from "./scratch-store.ts";
 import { fakeGh } from "./github-fixture.ts";
 import type { GhOptions, GhResult } from "./github.ts";
 import { scheduleLabel } from "./records.ts";
@@ -69,10 +80,8 @@ const testReviewer = (name: string, extra: Partial<Reviewer> = {}): Reviewer => 
 });
 
 /** Poll/window numbers shared by every dispatcher layer in this file. */
-const testSettings = (ladder: Ladder, reviewers: ReadonlyArray<Reviewer> = []) =>
+const testSettings = () =>
   ({
-    ladder,
-    reviewers,
     otlpEndpoint: "http://localhost:4318",
     pollInterval: 60,
     staleAfter: 24,
@@ -81,6 +90,10 @@ const testSettings = (ladder: Ladder, reviewers: ReadonlyArray<Reviewer> = []) =
     landedWindow: 7,
     attemptsPerLevel: 2,
   }) as const;
+
+/** Settings, and the registry holding these rungs and reviewers as a tick reads them. */
+const seatsLayer = (ladder: Ladder, reviewers: ReadonlyArray<Reviewer> = []) =>
+  Layer.merge(Layer.succeed(Settings, testSettings()), registryOf(ladder, reviewers));
 
 const item = (
   id: string,
@@ -136,6 +149,7 @@ const worker = (task: string, role: "author" | "review", state: WorkerState): Wo
   worktree: `/worktree/${task}`,
   state,
   since: undefined,
+  owner: "foreman",
   roles: new Map([[role, { state, since: undefined }]]),
 });
 
@@ -184,6 +198,8 @@ class World {
   checkedOut: string | undefined = undefined;
   /** Whether the checkout has uncommitted changes, which a start in the checkout refuses. */
   treeDirty = false;
+  /** What git says when it refuses `branch -D`, for a delete that fails whatever the checkout holds. */
+  dropRefusal: string | undefined = undefined;
   /** The commit the checkout's HEAD names. */
   headCommit = "h0";
   /** Each push a landing made: the branch and the commit. */
@@ -225,6 +241,11 @@ class World {
   readonly checkBases: string[] = [];
   /** The commit message each landing passed to `Repository.merge`. */
   readonly mergeMessages: string[] = [];
+  /** What every `catchUp` answers, and the worktree of every call, in order. */
+  catchingUp: CatchUp = { _tag: "Current" };
+  readonly caughtUp: string[] = [];
+  /** What `commitsSince` answers: how far every trunk moved since any date. */
+  trunkMoved: number | undefined = undefined;
 
   constructor(...items: ReadonlyArray<Item>) {
     for (const task of items) this.tasks.set(task.id, task);
@@ -242,6 +263,7 @@ class World {
       worktree: directory === repository ? undefined : directory,
       state: "gone",
       since: undefined,
+      owner: "foreman",
       roles: new Map(),
     };
     this.workers.set(task, created);
@@ -505,6 +527,8 @@ class World {
     countRound: () => this.write("records.countRound", () => 1),
     // The fake keeps no run times, so it has no history to read.
     history: () => Effect.succeed([]),
+    // Hand runs come from `foreman runs record`, never from the dispatcher.
+    recordHandRun: () => Effect.die("the dispatcher does not record hand runs"),
     closedSince: (since: Date) =>
       Effect.sync(() =>
         this.closedRuns.filter((run) =>
@@ -522,12 +546,12 @@ class World {
     isFree: () =>
       Effect.succeed<Hold>(
         this.clean === "held"
-          ? { _tag: "Held", reason: "dirty", detail: "held" }
+          ? { _tag: "Held", reason: "noBranch", detail: "held" }
           : this.checkedOut !== undefined
             ? { _tag: "Held", reason: "busy", detail: "busy", branch: this.checkedOut }
             : { _tag: "Clean" },
       ),
-    dirty: () => Effect.sync(() => this.treeDirty),
+    changes: () => Effect.sync(() => (this.treeDirty ? ["uncommitted.txt"] : [])),
     head: () => Effect.sync(() => this.headCommit),
     holdsWork: (directory: string) => Effect.sync(() => this.dirty.has(directory)),
     commitWork: (directory: string, _branch: string, message: string) =>
@@ -536,6 +560,12 @@ class World {
         this.dirty.delete(directory);
       }),
     base: () => Effect.succeed("base"),
+    commitsSince: () => Effect.succeed<number | undefined>(this.trunkMoved),
+    catchUp: (worktree: string) =>
+      this.write("repository.catchUp", () => {
+        this.caughtUp.push(worktree);
+        return this.catchingUp;
+      }),
     tip: (_directory: string, branch: string) =>
       Effect.succeed(this.movedTips.get(branch) ?? this.branches.get(branch)?.tip),
     branches: () => Effect.succeed([...this.branches.values()]),
@@ -544,7 +574,6 @@ class World {
         this.removed.push(branch);
         return this.branches.delete(branch);
       }),
-    // `setup` answers `undefined` when the project has no setup script; `Effect.void` would not type as that answer.
     setup: () => this.write("repository.setup", () => undefined),
     merge: (
       _directory: string,
@@ -593,11 +622,21 @@ class World {
       }),
     descends: (_directory: string, ancestor: string, descendant: string) =>
       Effect.sync(() => this.ancestors.has(`${ancestor}..${descendant}`)),
-    dropBranch: (_directory: string, branch: string) =>
-      this.write("repository.dropBranch", () => {
-        this.removed.push(branch);
-        this.branches.delete(branch);
-      }),
+    // git refuses to delete a branch a checkout has out.
+    dropBranch: (directory: string, branch: string) =>
+      Effect.suspend(() =>
+        this.checkedOut === branch || this.dropRefusal !== undefined
+          ? Effect.fail(
+              new RepositoryError({
+                directory,
+                detail: this.dropRefusal ?? `cannot delete branch '${branch}' used by worktree`,
+              }),
+            )
+          : this.write("repository.dropBranch", () => {
+              this.removed.push(branch);
+              this.branches.delete(branch);
+            }),
+      ),
     trunkBranch: () => Effect.succeed("main"),
     // The operator's branch is `main`; `checkedOut` holds a task's branch out.
     checkedOut: () => Effect.sync(() => this.checkedOut ?? "main"),
@@ -670,7 +709,7 @@ class World {
   }
 }
 
-const prompts = Layer.succeed(Prompts, {
+const promptText = Layer.succeed(Prompts, {
   read: () => Effect.succeed(""),
   fill: (text: string, values: Record<string, string>) =>
     Effect.succeed(
@@ -687,6 +726,8 @@ const prompts = Layer.succeed(Prompts, {
   diagnose: () => Effect.succeed("diagnose"),
 });
 
+const prompts = Layer.merge(Paths.layer, promptText);
+
 /** A policy that lets the fleet take every step by itself, one agent at a time. */
 const ALLOWED = {
   slots: 1,
@@ -694,8 +735,8 @@ const ALLOWED = {
 };
 
 /**
- * Points the dispatcher at a fresh policy file. The path is read from the
- * environment on every pass, and the tests in a file run one at a time.
+ * Points the next dispatcher at a fresh policy file. Its Paths layer reads
+ * the environment when the dispatcher is built.
  */
 const policies = mkdtempSync(join(tmpdir(), "foreman-policy-"));
 let written = 0;
@@ -726,12 +767,18 @@ afterAll(() => {
   else process.env["FOREMAN_PIPELINES"] = operatorPipelines;
 });
 
-const layerFor = (world: World) =>
+const layerFor = (
+  world: World,
+  // A reviewer with the rung's name, on no account either.
+  seats = seatsLayer([testRung("cheap")], [testReviewer("cheap")]),
+  // The config paths the dispatcher reads. A test that names its own proves the
+  // dispatcher takes them from the service rather than the process environment.
+  paths: Layer.Layer<Paths, PathsError> = Paths.layer,
+) =>
   Layer.provideMerge(
     Dispatcher.Default,
     Layer.mergeAll(
-      // A reviewer with the rung's name, on no account either.
-      Layer.succeed(Settings, testSettings([testRung("cheap")], [testReviewer("cheap")])),
+      seats,
       Layer.succeed(Fleet, world.fleet),
       Layer.succeed(Records, world.records),
       Layer.succeed(Tracker, world.tracker),
@@ -742,7 +789,7 @@ const layerFor = (world: World) =>
       // a ladder foreman cannot read quota for dispatches exactly as before.
       Quota.Default,
       Machine.Default,
-      prompts,
+      Layer.merge(promptText, paths),
       BunServices.layer,
     ),
   );
@@ -829,6 +876,26 @@ describe("Dispatcher tick", () => {
     expect(world.tasks.get(task.id)?.charges).toEqual([]);
     expect(reviewerOf(world, task.id)).toBe("cheap");
     expect(world.spawned).toEqual([[task.id, "review"]]);
+  });
+
+  test("never stops a hand-started author whose turn ended", async () => {
+    const task = item("ts-hand", "in_progress", [], "test", [authorDone("cheap")]);
+    const world = new World(task);
+    world.workers.set(task.id, { ...worker(task.id, "author", "settled"), owner: "hand" });
+    world.branches.set(`foreman/${task.id}`, {
+      branch: `foreman/${task.id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+
+    await tick(world);
+
+    expect(world.stopped).toEqual([]);
+    expect(world.closed).toEqual([]);
+    expect(world.tasks.get(task.id)?.status).toBe("in_progress");
+    expect(world.tasks.get(task.id)?.labels).toEqual([]);
   });
 
   test("allows a settled role to receive the next dispatch", async () => {
@@ -1210,6 +1277,250 @@ describe("Dispatcher tick", () => {
     expect(world.merged).toEqual(["c1"]);
     expect(world.tasks.get(task.id)?.runs.some((run) => run.open)).toBe(false);
   });
+
+  test("a rejected landing returns the task, and a grant dispatches its author at the same rung", async () => {
+    const quiet = { author: "off", climb: "off", review: "off", land: "on" } as const;
+    usePolicy({ slots: 1, default: quiet });
+    writeFileSync(
+      join(policies, "pipelines.json"),
+      JSON.stringify({ pipelines: { test: STANDARD_PIPELINES.checkout } }),
+    );
+    const task = item("ts-conflict", "in_progress", [], "test", [
+      authorDone("cheap"),
+      reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+    ]);
+    const world = new World(task);
+    world.branches.set(`foreman/${task.id}`, {
+      branch: `foreman/${task.id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    world.landing = { _tag: "Rejected", detail: "CONFLICT (content): src/a.ts" };
+    world.workers.set(task.id, worker(task.id, "review", "settled"));
+
+    await tick(world);
+
+    expect(world.tasks.get(task.id)?.status).toBe("open");
+    expect(world.spawned).toEqual([]);
+
+    usePolicy({
+      slots: 1,
+      default: quiet,
+      grants: [{ scope: task.id, steps: ["author"], remaining: 1, admitted: [] }],
+    });
+    await tick(world);
+
+    expect(world.spawned).toEqual([[task.id, "author"]]);
+    expect(world.tasks.get(task.id)?.runs.at(-1)?.rung).toEqual(Option.some("cheap"));
+  });
+});
+
+describe("a landing that returned its task", () => {
+  const quiet = { author: "off", climb: "off", review: "off", land: "on" } as const;
+
+  /** The reading a tick publishes. */
+  const readingOf = (world: World) =>
+    Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.read.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(layerFor(world))),
+    );
+
+  const decisionsOf = async (world: World) =>
+    (await readingOf(world)).decisions.map((decision) => [decision.task.id, decision.cause]);
+
+  /** Answers the task's row as `foreman <action> <id>` does: on a fresh reading, through `rowFor`. */
+  const answer = <E>(
+    world: World,
+    id: string,
+    action: Action,
+    perform: (
+      dispatcher: Dispatcher["Service"],
+      row: ColumnRow,
+    ) => Effect.Effect<unknown, E> | undefined,
+    // What changes in the world after the row is read and before the command runs.
+    meanwhile: () => void = () => {},
+  ) =>
+    Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.read;
+          const row = rowFor(yield* SubscriptionRef.get(dispatcher.state), id, action);
+          meanwhile();
+          const command = row === undefined ? undefined : perform(dispatcher, row);
+          if (command === undefined) return yield* Effect.die(`no row of ${id} takes ${action}`);
+          return yield* command;
+        }),
+      ).pipe(Effect.provide(layerFor(world))),
+    );
+
+  /**
+   * An approved branch whose landing conflicted, in a project whose space the
+   * operator closed: only the reviewer's terminal keeps the project in the reading.
+   */
+  const returnedInClosedSpace = async (pipeline: "worktree" | "checkout") => {
+    usePolicy({ slots: 1, default: quiet });
+    writeFileSync(
+      join(policies, "pipelines.json"),
+      JSON.stringify({ pipelines: { test: STANDARD_PIPELINES[pipeline] } }),
+    );
+    const task = item("ts-conflict", "in_progress", [], "test", [
+      authorDone("cheap"),
+      reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+    ]);
+    const world = new World(task);
+    world.branches.set(`foreman/${task.id}`, {
+      branch: `foreman/${task.id}`,
+      merged: false,
+      empty: false,
+      // git's merge-tree reading of the branch against its target.
+      stale: { paths: ["src/a.ts"], modifyDelete: false },
+      tip: "c1",
+    });
+    world.landing = { _tag: "Rejected", detail: "CONFLICT (content): src/a.ts" };
+    world.spaces.length = 0;
+    world.workers.set(task.id, {
+      ...worker(task.id, "review", "settled"),
+      repository: "/build/test",
+    });
+    await tick(world);
+    return { world, task: world.tasks.get(task.id)! };
+  };
+
+  /** The teardown writes made since `from`, in order. */
+  const teardownOf = (world: World, from: number) =>
+    world.writes
+      .slice(from)
+      .filter((write) => write === "fleet.close" || write === "repository.dropBranch");
+
+  const conflicted: [string, DecisionCause] = [
+    "ts-conflict",
+    {
+      _tag: "LandingReturned",
+      detail: "the branch conflicts with its target in src/a.ts",
+    },
+  ];
+
+  test("is a decision in a closed space, and a grant does not dispatch it there", async () => {
+    const { world, task } = await returnedInClosedSpace("worktree");
+    expect(task.status).toBe("open");
+    expect(await decisionsOf(world)).toEqual([conflicted]);
+
+    usePolicy({
+      slots: 1,
+      default: quiet,
+      grants: [{ scope: task.id, steps: ["author"], remaining: 1, admitted: [] }],
+    });
+    await tick(world);
+
+    expect(world.spawned).toEqual([]);
+    expect(await decisionsOf(world)).toEqual([conflicted]);
+  });
+
+  test("requeue fresh deletes the branch and worktree, and the task is plain queued work", async () => {
+    const { world, task } = await returnedInClosedSpace("worktree");
+    const before = world.writes.length;
+
+    await answer(world, task.id, "requeueFresh", performRequeueFresh);
+
+    expect(world.removed).toEqual([`foreman/${task.id}`]);
+    expect(teardownOf(world, before)).toEqual(["fleet.close", "repository.dropBranch"]);
+    expect(world.tasks.get(task.id)?.status).toBe("open");
+    expect(await decisionsOf(world)).toEqual([]);
+  });
+
+  test("cancel deletes the branch and worktree, and cancels the task", async () => {
+    const { world, task } = await returnedInClosedSpace("checkout");
+    // The operator's checkout has the branch out, on a clean tree.
+    world.checkedOut = `foreman/${task.id}`;
+    const before = world.writes.length;
+
+    await answer(world, task.id, "cancel", performCancel);
+
+    expect(world.removed).toEqual([`foreman/${task.id}`]);
+    expect(world.checkedOut).toBeUndefined();
+    expect(teardownOf(world, before)).toEqual(["fleet.close", "repository.dropBranch"]);
+    expect(world.tasks.get(task.id)?.status).toBe("canceled");
+    expect(await decisionsOf(world)).toEqual([]);
+  });
+
+  test("requeue fresh is refused, with nothing taken down, when a tick claimed the task after the row was read", async () => {
+    const { world, task } = await returnedInClosedSpace("worktree");
+    const before = world.writes.length;
+
+    const answered = answer(world, task.id, "requeueFresh", performRequeueFresh, () => {
+      world.tasks.set(task.id, { ...world.tasks.get(task.id)!, status: "in_progress" });
+    });
+
+    await expect(answered).rejects.toThrow("is in_progress now");
+    expect(world.branches.has(`foreman/${task.id}`)).toBe(true);
+    expect(teardownOf(world, before)).toEqual([]);
+  });
+
+  test("cancel is refused, with nothing taken down, while an agent works on the task", async () => {
+    const { world, task } = await returnedInClosedSpace("worktree");
+    const before = world.writes.length;
+
+    const answered = answer(world, task.id, "cancel", performCancel, () => {
+      world.workers.set(task.id, {
+        ...worker(task.id, "author", "working"),
+        repository: "/build/test",
+      });
+    });
+
+    await expect(answered).rejects.toThrow("an agent is working on");
+    expect(world.tasks.get(task.id)?.status).toBe("open");
+    expect(teardownOf(world, before)).toEqual([]);
+  });
+
+  test("requeue fresh is refused before teardown while the checkout has the branch out on a dirty tree", async () => {
+    const { world, task } = await returnedInClosedSpace("checkout");
+    world.checkedOut = `foreman/${task.id}`;
+    world.treeDirty = true;
+    const before = world.writes.length;
+
+    await expect(answer(world, task.id, "requeueFresh", performRequeueFresh)).rejects.toThrow(
+      "uncommitted changes in uncommitted.txt",
+    );
+    expect(teardownOf(world, before)).toEqual([]);
+  });
+
+  test("a delete git refuses after teardown is logged to the task", async () => {
+    const { world, task } = await returnedInClosedSpace("worktree");
+    world.dropRefusal = "the disk is read-only";
+
+    await expect(answer(world, task.id, "cancel", performCancel)).rejects.toThrow(
+      "the disk is read-only",
+    );
+
+    expect(world.tasks.get(task.id)?.status).toBe("open");
+    expect(world.logs).toContainEqual([
+      task.id,
+      `foreman: took down the agents and worktree of ${task.id}, but git would not delete foreman/${task.id}: /build/test: the disk is read-only`,
+    ]);
+  });
+
+  test("intervene sends an author to the branch, which clears the decision", async () => {
+    const { world, task } = await returnedInClosedSpace("worktree");
+
+    await answer(world, task.id, "intervene", (dispatcher, row) =>
+      performIntervene(dispatcher, row, "continue", "cheap"),
+    );
+
+    expect(world.spawned).toEqual([[task.id, "author"]]);
+    expect(world.tasks.get(task.id)?.status).toBe("in_progress");
+    expect(await decisionsOf(world)).toEqual([]);
+  });
+
+  test("a branch whose landing broke verification is ordinary queued work", async () => {
+    const { world } = await returnedInClosedSpace("worktree");
+    const branch = world.branches.get("foreman/ts-conflict")!;
+    world.branches.set(branch.branch, { ...branch, stale: undefined });
+
+    expect(await decisionsOf(world)).toEqual([]);
+  });
 });
 
 describe("naming an exit", () => {
@@ -1288,6 +1599,21 @@ describe("naming an exit", () => {
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
   });
 
+  test("reads the checkouts directory from the Paths service it is given", async () => {
+    const base = resolve();
+    const paths = Layer.succeed(Paths, { ...base, checkouts: "/scratch/checkouts" });
+    const task = item("ts-paths", "open", []);
+    const world = new World(task);
+
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) => dispatcher.tick).pipe(
+        Effect.provide(layerFor(world, undefined, paths)),
+      ),
+    );
+
+    expect(world.opened[0]).toBe("/scratch/checkouts/worktrees/test/ts-paths");
+  });
+
   test("an author's done sends the task to review", async () => {
     const task = item("ts-done", "in_progress", [], "test", [authorRun("cheap")]);
     const world = new World(task);
@@ -1318,6 +1644,16 @@ const author = (world: World, task: Item, rung: Option.Option<string>) =>
   );
 
 describe("starting an author by hand", () => {
+  test("merges nothing into a worktree while an agent is working there", async () => {
+    const task = item("ts-twice", "open", []);
+    const world = new World(task);
+    await author(world, task, Option.some("cheap"));
+    expect(world.caughtUp).toEqual([directoryFor("test", task.id)]);
+
+    await author(world, world.tasks.get(task.id) ?? task, Option.some("cheap")).catch(() => {});
+    expect(world.caughtUp).toEqual([directoryFor("test", task.id)]);
+  });
+
   test("starts a queued task on the rung a tick would choose, and names it", async () => {
     const task = item("ts-hand", "open", []);
     const world = new World(task);
@@ -1523,8 +1859,16 @@ describe("a fleet that is not running", () => {
       ...item("ts-ours", "in_progress", [], "test", [authorRun("cheap")]),
       lastActivityAt: old,
     };
-    const byHand = { ...item("ts-by-hand", "in_progress", []), lastActivityAt: old };
+    // Foreman authored this task earlier, so its claim is one foreman's agent
+    // made; a coordinator now works it by hand.
+    const byHand = {
+      ...item("ts-by-hand", "in_progress", [], "test", [authorRun("cheap")]),
+      lastActivityAt: old,
+    };
     const world = new World(ours, byHand);
+    // The coordinator's agent exited: reclaim reads a gone worker as a vanished
+    // one, but a hand-started worker is never foreman's to reclaim.
+    world.workers.set(byHand.id, { ...worker(byHand.id, "author", "gone"), owner: "hand" });
 
     await tick(world);
 
@@ -1573,7 +1917,7 @@ describe("quota probing", () => {
       Dispatcher.Default,
       Layer.mergeAll(
         // A rung whose model names its provider is one the gate can ask about.
-        Layer.succeed(Settings, testSettings([testRung("cheap", { model: "openai/gpt" })])),
+        seatsLayer([testRung("cheap", { model: "openai/gpt" })]),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
         Layer.succeed(Tracker, world.tracker),
@@ -1643,18 +1987,15 @@ describe("a spent account and the reviewers", () => {
       Dispatcher.Default,
       Layer.mergeAll(
         // One reviewer on each account; "cheap" shares the author's model.
-        Layer.succeed(
-          Settings,
-          testSettings(
-            [
-              testRung("cheap", { model: "openai/gpt" }),
-              testRung("dear", { level: 1, model: "anthropic/claude" }),
-            ],
-            [
-              testReviewer("cheap", { model: "openai/gpt" }),
-              testReviewer("dear", { model: "anthropic/claude" }),
-            ],
-          ),
+        seatsLayer(
+          [
+            testRung("cheap", { model: "openai/gpt" }),
+            testRung("dear", { level: 1, model: "anthropic/claude" }),
+          ],
+          [
+            testReviewer("cheap", { model: "openai/gpt" }),
+            testReviewer("dear", { model: "anthropic/claude" }),
+          ],
         ),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
@@ -2053,7 +2394,7 @@ describe("a usage wall", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
-        Layer.succeed(Settings, testSettings(ladder, reviewers)),
+        seatsLayer(ladder, reviewers),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
         Layer.succeed(Tracker, world.tracker),
@@ -2208,6 +2549,33 @@ describe("a usage wall", () => {
     );
   });
 
+  test("past the stall grace an author whose exits are wired to nothing is still stopped", async () => {
+    writeFileSync(
+      join(policies, "pipelines.json"),
+      JSON.stringify({
+        pipelines: {
+          test: {
+            nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+              node.kind === "agent" && node.id === "author"
+                ? { ...node, exits: node.exits.map(({ to: _, ...exit }) => exit) }
+                : node,
+            ),
+          },
+        },
+      }),
+    );
+    const world = stoppedOn("ts-stalled-idle", "all done\n  ctrl+p commands", true);
+    idleFor(world, "ts-stalled-idle", 10);
+
+    await tick(world);
+
+    expect(world.stopped).toContainEqual(["ts-stalled-idle", "author"]);
+    expect(world.tasks.get("ts-stalled-idle")?.runs[0]).toMatchObject({
+      open: false,
+      ending: Option.some("stopped"),
+    });
+  });
+
   test("past the stall grace an empty worktree is removed", async () => {
     const world = stoppedOn("ts-stalled-empty", "all done\n  ctrl+p commands", false);
     idleFor(world, "ts-stalled-empty", 10);
@@ -2359,6 +2727,12 @@ describe("a route's workspace blocks", () => {
     expect(world.prompts).toEqual(["author", "review from base"]);
     expect(world.merged).toEqual(["c1"]);
     expect(authorRuns(world, task.id)[0]?.base).toEqual(Option.none());
+    // Only the author's branch takes its target in, before setup installs
+    // what the merged tree needs; the reviewer reads the tip it was sent.
+    expect(world.caughtUp).toEqual([directoryFor("test", task.id)]);
+    expect(world.writes.indexOf("repository.catchUp")).toBeLessThan(
+      world.writes.indexOf("repository.setup"),
+    );
   });
 
   test("a landing whose completion failed after its records is completed by the next landing", async () => {
@@ -2419,6 +2793,8 @@ describe("a route's workspace blocks", () => {
 
     expect(world.opened[0]).toBe("/build/test");
     expect(world.workers.get(task.id)?.worktree).toBeUndefined();
+    // The operator's checkout is never merged into.
+    expect(world.caughtUp).toEqual([]);
     expect(world.merged).toEqual(["c1"]);
   });
 
@@ -2729,6 +3105,71 @@ describe("a route's workspace blocks", () => {
     expect(world.merged).toEqual(["c1"]);
   });
 
+  test("a dirty checkout holds a checkout start, and does not hold an approved worktree task's landing", async () => {
+    // Tasks labelled `direct` take a route with no branch; the rest take the standard one.
+    draw([
+      { kind: "source", id: "queue", filter: "", next: "which" },
+      {
+        kind: "router",
+        id: "which",
+        routes: [{ when: "label:direct", to: "d-start" }],
+        else: "branch",
+      },
+      ...STANDARD_PIPELINES.worktree.nodes.filter((node) => node.kind !== "source"),
+      { kind: "gate", id: "d-start", step: "author", next: "d-author" },
+      {
+        kind: "agent",
+        id: "d-author",
+        role: "author",
+        model: "ladder",
+        exits: [
+          { id: "done", name: "done", to: "d-review-gate" },
+          { id: "already-done", name: "already-done", to: "d-review-gate" },
+        ],
+      },
+      { kind: "gate", id: "d-review-gate", step: "review", next: "d-review" },
+      {
+        kind: "agent",
+        id: "d-review",
+        role: "review",
+        model: "reviewers",
+        exits: [
+          { id: "approved", name: "approved", to: "d-land-gate" },
+          { id: "returned", name: "returned", to: "queue", fails: "author" },
+        ],
+      },
+      { kind: "gate", id: "d-land-gate", step: "land", next: "d-done" },
+      { kind: "done", id: "d-done" },
+    ]);
+    const waiting = item("ts-direct-waiting", "open", ["direct"]);
+    const approved = item("ts-worktree-approved", "in_progress", [], "test", [
+      authorDone("cheap"),
+      reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+    ]);
+    const world = new World(waiting, approved);
+    world.treeDirty = true;
+    world.workers.set(approved.id, worker(approved.id, "review", "settled"));
+    world.branches.set(`foreman/${approved.id}`, {
+      branch: `foreman/${approved.id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+
+    const state = await reading(world);
+
+    expect(world.spawned).toEqual([]);
+    expect(state.held).toEqual([
+      {
+        project: "test",
+        reason: "dirty",
+        detail: "uncommitted changes to uncommitted.txt; a start in the checkout waits for them",
+      },
+    ]);
+    expect(world.merged).toEqual(["c1"]);
+  });
+
   test("a dirty checkout holds a start there, and not a worktree start", async () => {
     draw(DIRECT);
     const direct = item("ts-dirty", "open", []);
@@ -2740,6 +3181,50 @@ describe("a route's workspace blocks", () => {
 
     draw(STANDARD_PIPELINES.worktree.nodes);
     await tick(world);
+    expect(world.spawned).toEqual([[direct.id, "author"]]);
+  });
+
+  test("a dirty checkout publishes a dirty hold naming the changed file, and starts nothing there", async () => {
+    draw(DIRECT);
+    const direct = item("ts-dirty-hold", "open", []);
+    const world = new World(direct);
+    world.treeDirty = true;
+
+    const state = await reading(world);
+
+    expect(world.spawned).toEqual([]);
+    expect(state.held).toEqual([
+      {
+        project: "test",
+        reason: "dirty",
+        detail: "uncommitted changes to uncommitted.txt; a start in the checkout waits for them",
+      },
+    ]);
+  });
+
+  test("a dirty worktree project publishes no hold, and the worktree start goes ahead", async () => {
+    draw(STANDARD_PIPELINES.worktree.nodes);
+    const task = item("ts-dirty-worktree", "open", []);
+    const world = new World(task);
+    world.treeDirty = true;
+
+    const state = await reading(world);
+
+    expect(state.held).toEqual([]);
+    expect(world.spawned).toEqual([[task.id, "author"]]);
+  });
+
+  test("the dirty hold clears on the first tick after the tree is clean, and the start goes ahead", async () => {
+    draw(DIRECT);
+    const direct = item("ts-dirty-clears", "open", []);
+    const world = new World(direct);
+    world.treeDirty = true;
+    expect((await reading(world)).held.map((entry) => entry.reason)).toEqual(["dirty"]);
+
+    world.treeDirty = false;
+    const state = await reading(world);
+
+    expect(state.held).toEqual([]);
     expect(world.spawned).toEqual([[direct.id, "author"]]);
   });
 
@@ -2766,16 +3251,13 @@ describe("a reviewer that stops without naming an exit, and one that names retur
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
-        Layer.succeed(
-          Settings,
-          testSettings(
-            [
-              testRung("low", { model: "a/low" }),
-              testRung("mid", { level: 1, model: "b/mid" }),
-              testRung("high", { level: 2, model: "c/high" }),
-            ],
-            [testReviewer("mid", { model: "b/mid" }), testReviewer("high", { model: "c/high" })],
-          ),
+        seatsLayer(
+          [
+            testRung("low", { model: "a/low" }),
+            testRung("mid", { level: 1, model: "b/mid" }),
+            testRung("high", { level: 2, model: "c/high" }),
+          ],
+          [testReviewer("mid", { model: "b/mid" }), testReviewer("high", { model: "c/high" })],
         ),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
@@ -2913,7 +3395,9 @@ describe("a reviewer that stops without naming an exit, and one that names retur
           ...console,
           log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),
         }),
-        Effect.provide(Layer.merge(BunServices.layer, store.registry)),
+        Effect.provide(
+          Layer.merge(store.registry, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
+        ),
         Effect.ensuring(Effect.sync(store.cleanup)),
       ),
     );
@@ -3065,6 +3549,50 @@ describe("a drawn pipeline", () => {
     expect(reading.queue.map((task) => task.id)).not.toContain("ts-lost");
   });
 
+  /** The standard pipeline with the author's gate and the review's gate wired to nothing. */
+  const IDLE_GATES = STANDARD_PIPELINES.worktree.nodes.map((node): PipelineNode =>
+    node.kind === "gate" && (node.id === "start" || node.id === "review-gate")
+      ? { kind: "gate", id: node.id, step: node.step }
+      : node,
+  );
+
+  test("a task before an idle block takes no step: an open one is not claimed, a claimed one keeps its claim", async () => {
+    draw(IDLE_GATES);
+    const world = handedOver("ts-idle-claimed");
+    world.tasks.set("ts-idle-open", item("ts-idle-open", "open", [], "test"));
+    await tick(world);
+
+    expect(world.spawned).toEqual([]);
+    expect(world.writes).not.toContain("records.release");
+    expect(world.tasks.get("ts-idle-claimed")?.status).toBe("in_progress");
+    expect(world.tasks.get("ts-idle-open")?.status).toBe("open");
+    expect([...world.branches.keys()]).toEqual(["foreman/ts-idle-claimed"]);
+    const reading = await readingOf(world);
+    expect(
+      reading.placed
+        .map(({ task, placement }) => [task.id, placement])
+        .sort(([one], [other]) => String(one).localeCompare(String(other))),
+    ).toEqual([
+      ["ts-idle-claimed", { _tag: "Idle", node: "review-gate", loose: ["next"] }],
+      ["ts-idle-open", { _tag: "Idle", node: "start", loose: ["next"] }],
+    ]);
+  });
+
+  test("a task before an idle block keeps its claim past the stale window", async () => {
+    draw(IDLE_GATES);
+    const world = handedOver("ts-idle-stale");
+    const task = world.tasks.get("ts-idle-stale")!;
+    world.tasks.set("ts-idle-stale", {
+      ...task,
+      lastActivityAt: new Date(task.lastActivityAt.getTime() - 48 * 60 * 60 * 1000),
+    });
+    world.workers.delete("ts-idle-stale");
+    await tick(world);
+
+    expect(world.writes).not.toContain("records.release");
+    expect(world.tasks.get("ts-idle-stale")?.status).toBe("in_progress");
+  });
+
   test("a task whose last exit the drawing lost keeps its claim past the stale window", async () => {
     draw(authorDoneAs("done", "exit-qzvmktrwpa"));
     const world = handedOver("ts-lost-stale");
@@ -3088,10 +3616,7 @@ describe("a drawn pipeline", () => {
           Layer.provideMerge(
             Dispatcher.Default,
             Layer.mergeAll(
-              Layer.succeed(
-                Settings,
-                testSettings([testRung("cheap"), testRung("dear", { level: 1 })]),
-              ),
+              seatsLayer([testRung("cheap"), testRung("dear", { level: 1 })]),
               Layer.succeed(Fleet, world.fleet),
               Layer.succeed(Records, world.records),
               Layer.succeed(Tracker, world.tracker),
@@ -3246,12 +3771,26 @@ describe("foreman pipeline place", () => {
     const printed: Array<string> = [];
 
     await Effect.runPromise(
-      Command.runWith(pipelineCommand(layerFor(world)), { version: "test" })(["place"]).pipe(
+      // Named models: a seat with no provider logs a blind-seat warning, which would reach the printed output.
+      Command.runWith(
+        pipelineCommand(
+          layerFor(
+            world,
+            seatsLayer(
+              [testRung("cheap", { model: "openai/gpt" })],
+              [testReviewer("cheap", { model: "openai/gpt" })],
+            ),
+          ),
+        ),
+        { version: "test" },
+      )(["place"]).pipe(
         Effect.provideService(Console.Console, {
           ...console,
           log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),
         }),
-        Effect.provide(Layer.merge(BunServices.layer, store.registry)),
+        Effect.provide(
+          Layer.merge(store.registry, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
+        ),
         Effect.ensuring(Effect.sync(store.cleanup)),
       ),
     );
@@ -3344,7 +3883,7 @@ describe("foreman pipeline trace", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
-        Layer.succeed(Settings, testSettings(ladder, reviewersOf(ladder))),
+        seatsLayer(ladder, reviewersOf(ladder)),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
         Layer.succeed(Tracker, world.tracker),
@@ -3642,6 +4181,17 @@ describe("a pull-request landing", () => {
   };
   const verbs = (world: World) =>
     world.ghCalls.filter(([noun]) => noun === "pr").map(([, verb]) => verb);
+  /** The returned-landing decisions a fresh reading lists, with their reasons. */
+  const returnedOf = async (world: World) =>
+    (
+      await Effect.runPromise(
+        Dispatcher.use((dispatcher) =>
+          dispatcher.read.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+        ).pipe(Effect.provide(layerFor(world))),
+      )
+    ).decisions.flatMap(({ task, cause }) =>
+      cause?._tag === "LandingReturned" ? [[task.id, cause.detail]] : [],
+    );
 
   test("publish pushes the approved commit and opens a pull request", async () => {
     steps({ publish: "on", land: "off" });
@@ -3863,6 +4413,9 @@ describe("a pull-request landing", () => {
     expect(world.tasks.get("ts-pr")?.status).toBe("open");
     expect(world.tasks.get("ts-pr")?.charges).toEqual([]);
     expect(verbs(world)).not.toContain("merge");
+    expect(await returnedOf(world)).toEqual([
+      ["ts-pr", "pull request #7 no longer merges into its base"],
+    ]);
   });
 
   test("a failed required check returns the task a rung up, with the checks in its log", async () => {
@@ -3900,6 +4453,9 @@ describe("a pull-request landing", () => {
     expect(task.status).toBe("open");
     expect(task.parked).toBeUndefined();
     expect(task.charges).toEqual([]);
+    expect(await returnedOf(world)).toEqual([
+      ["ts-pr", "pull request #7 was closed without a merge"],
+    ]);
   });
 
   test("closed: cancel cancels the task", async () => {
@@ -3948,7 +4504,7 @@ describe("ladder levels", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
-        Layer.succeed(Settings, testSettings(LEVELS)),
+        seatsLayer(LEVELS),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
         Layer.succeed(Tracker, world.tracker),
@@ -4034,6 +4590,8 @@ const landedRun = (
   startedAt: Option.some(closedAt),
   closedAt: Option.some(closedAt),
   costUsd: Option.none(),
+  activeMinutes: Option.none(),
+  tokens: Option.none(),
 });
 
 describe("Dispatcher schedules", () => {
@@ -4231,12 +4789,34 @@ describe("work outside the managed set", () => {
   test("reopening the space resumes the pipeline: the row clears and the approved task lands", async () => {
     const world = closedProject();
     world.spaces.push("/build/pg");
+    writeFileSync(
+      join(policies, "pipelines.json"),
+      JSON.stringify({
+        pipelines: { test: STANDARD_PIPELINES.worktree, pg: STANDARD_PIPELINES.checkout },
+      }),
+    );
 
     const state = await readState(world);
 
     expect(state.stranded).toEqual([]);
     expect(world.closed).toContain("ts-pg-approved");
     expect(world.tasks.get("ts-pg-approved")?.status).toBe("done");
+  });
+
+  test("a project with no drawing takes no step: its claimed task keeps its claim and its open task waits", async () => {
+    const world = new World(
+      item("ts-bare-claimed", "in_progress", [], "bare", [authorDone("cheap")]),
+      item("ts-bare-open", "open", [], "bare"),
+    );
+    world.spaces.push("/build/bare");
+
+    await tick(world);
+
+    expect(world.tasks.get("ts-bare-claimed")?.status).toBe("in_progress");
+    expect(world.tasks.get("ts-bare-open")?.status).toBe("open");
+    expect(world.spawned).toEqual([]);
+    expect(world.stopped).toEqual([]);
+    expect([...world.closed, ...world.removed, ...world.merged]).toEqual([]);
   });
 
   test("an open project whose tracker does not answer is held, not stranded", async () => {
@@ -4259,5 +4839,120 @@ describe("work outside the managed set", () => {
 
     expect(state.held.map((held) => [held.project, held.reason])).toEqual([["test", "ambiguous"]]);
     expect(state.stranded).toEqual([]);
+  });
+});
+
+/**
+ * A dispatcher over one registry. The layer is built once by the caller, so
+ * the registry it holds outlives each tick and a test can change it between
+ * ticks.
+ */
+const ladderLayer = (world: World, ladder: Ladder) =>
+  Layer.provideMerge(
+    Dispatcher.Default,
+    Layer.mergeAll(
+      seatsLayer(ladder),
+      Layer.succeed(Fleet, world.fleet),
+      Layer.succeed(Records, world.records),
+      Layer.succeed(Tracker, world.tracker),
+      Layer.succeed(Repository, world.repository),
+      world.github,
+      Quota.Default,
+      Machine.Default,
+      prompts,
+      BunServices.layer,
+    ),
+  );
+
+describe("the ladder a tick reads", () => {
+  test("a rung disabled between two ticks is skipped by the next tick", async () => {
+    usePolicy({ ...ALLOWED, slots: 3 });
+    const world = new World(item("ts-first", "open", []));
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* Layer.build(
+            ladderLayer(world, [testRung("cheap"), testRung("dear", { level: 1 })]),
+          );
+          const tick = Dispatcher.use((dispatcher) => dispatcher.tick).pipe(
+            Effect.provideContext(context),
+          );
+          const sql = yield* SqlClient.SqlClient.pipe(Effect.provideContext(context));
+
+          yield* tick;
+          expect(authoredBy(world.tasks.get("ts-first")!)).toBe("cheap");
+
+          yield* sql`UPDATE ladder SET enabled = 0 WHERE rung = 'cheap'`;
+          world.tasks.set("ts-second", item("ts-second", "open", []));
+          yield* tick;
+          expect(authoredBy(world.tasks.get("ts-second")!)).toBe("dear");
+        }),
+      ),
+    );
+  });
+
+  test("an all-disabled ladder dispatches nothing, holds each open project with the reason, and the next tick still runs", async () => {
+    const world = new World(item("ts-held", "open", []));
+    // Retiring a model is how a rung leaves the ladder: its rungs read as disabled.
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* Layer.build(
+            ladderLayer(world, [testRung("cheap"), testRung("dear", { level: 1 })]),
+          );
+          const sql = yield* SqlClient.SqlClient.pipe(Effect.provideContext(context));
+          const tick = Dispatcher.use((dispatcher) => dispatcher.tick).pipe(
+            Effect.provideContext(context),
+          );
+          const state = Dispatcher.use((dispatcher) => SubscriptionRef.get(dispatcher.state)).pipe(
+            Effect.provideContext(context),
+          );
+
+          yield* sql`UPDATE models SET retired = 1`;
+          yield* tick;
+          yield* tick;
+          const held = yield* state;
+          const spawnedWhileHeld = world.spawned.length;
+
+          yield* sql`UPDATE models SET retired = 0`;
+          yield* tick;
+          return { held, spawnedWhileHeld, after: yield* state };
+        }),
+      ),
+    );
+
+    expect(seen.spawnedWhileHeld).toBe(0);
+    expect(seen.held.held.map((row) => row.reason)).toEqual(["ladder"]);
+    expect(seen.held.held[0]?.detail).toContain("disabled");
+    // Re-enabled: the next tick dispatches, and the hold is gone with the reason it named.
+    expect(world.spawned).toEqual([["ts-held", "author"]]);
+    expect(seen.after.held.map((row) => row.reason)).not.toContain("ladder");
+  });
+
+  test("an unreadable registry holds each open project, naming the read, and the next tick still runs", async () => {
+    const world = new World(item("ts-unreadable", "open", []));
+    const state = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* Layer.build(ladderLayer(world, [testRung("cheap")]));
+          const sql = yield* SqlClient.SqlClient.pipe(Effect.provideContext(context));
+          // A store whose ladder table is gone: the registry's read fails with a SQL error.
+          yield* sql`DROP TABLE ladder`;
+          yield* Dispatcher.use((dispatcher) => dispatcher.tick).pipe(
+            Effect.provideContext(context),
+          );
+          yield* Dispatcher.use((dispatcher) => dispatcher.tick).pipe(
+            Effect.provideContext(context),
+          );
+          return yield* Dispatcher.use((dispatcher) => SubscriptionRef.get(dispatcher.state)).pipe(
+            Effect.provideContext(context),
+          );
+        }),
+      ),
+    );
+
+    expect(world.spawned).toEqual([]);
+    expect(state.held.map((row) => row.reason)).toEqual(["ladder"]);
+    expect(state.held[0]?.detail).toMatch(/^registry unreadable: /);
   });
 });

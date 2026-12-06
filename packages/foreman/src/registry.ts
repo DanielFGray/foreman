@@ -1,9 +1,10 @@
 import { Array as Arr, Context, Effect, Layer, Option, Order, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { store } from "tasks";
-import type { Ladder, Rung } from "./ladder.ts";
+import type { Rung } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
-import { RegistryError } from "./errors.ts";
+import type { ModelEntry, RungPlace, RungStatus } from "./models-board.ts";
+import { Refused, RegistryError } from "./errors.ts";
 
 /**
  * The model registry: the ladder, and the facts about each model on it.
@@ -44,31 +45,6 @@ export interface LadderRow {
   readonly thinking: string | null;
 }
 
-/** One rung with the record the registry holds for its model. */
-export interface RungStatus {
-  readonly rung: string;
-  readonly level: number;
-  readonly harness: string;
-  readonly model: string;
-  readonly thinking: string | null;
-  readonly enabled: boolean;
-  /** `retired`, `disabled`, or the model's derived `proven` / `trial`. */
-  readonly state: string;
-  readonly author: boolean;
-  readonly slices: number;
-  readonly succeeded: number;
-  readonly avgRounds: number | null;
-}
-
-/** One model with its harness, for a pane that draws the lists. */
-export interface ModelEntry {
-  readonly model: string;
-  readonly harness: string;
-  /** The account it bills, as `foreman models add --provider` stored it. */
-  readonly provider: string;
-  readonly retired: boolean;
-}
-
 /** A reviewer as `foreman reviewers add` states it. */
 export interface NewReviewer {
   readonly name: string;
@@ -86,25 +62,11 @@ export interface NewModel {
   readonly provider: string;
   readonly pool: string;
   readonly limitScope: "pool" | "model";
+  /** The catalog identity (`provider/model`), when the model has one. */
+  readonly modelsDev: Option.Option<string>;
 }
 
-/** How an empty ladder tells the operator to seed the registry. */
-export const EMPTY_LADDER =
-  "the ladder table has no rungs; seed one with `foreman models add <model> --harness <kind> --provider <id> --pool <name>`, then `foreman ladder add <rung> <model>`, then `foreman reviewers add <model>`";
-
 const PoolNameRow = Schema.Struct({ pool: Schema.String });
-
-/**
- * Where a rung goes: in a level of its own just above or below a named rung's
- * level, or below the lowest level, which is the cheapest place; or into a
- * numbered level, beside the rungs already there. Adding one by appending a
- * row would put it above every paid rung.
- */
-export type RungPlace =
-  | { readonly _tag: "Bottom" }
-  | { readonly _tag: "Above"; readonly rung: string }
-  | { readonly _tag: "Below"; readonly rung: string }
-  | { readonly _tag: "Level"; readonly level: number };
 
 /** SQLite keeps a flag as 0 or 1; a row that holds anything else is a defect. */
 const EditableRow = Schema.Struct({
@@ -129,6 +91,7 @@ const RungRow = Schema.Struct({
   unmetered: Schema.BooleanFromBit,
   harness: Schema.String,
   thinking: Schema.OptionFromNullOr(Schema.String),
+  retired: Schema.BooleanFromBit,
 });
 
 const StatusRow = Schema.Struct({
@@ -150,10 +113,13 @@ const ModelRow = Schema.Struct({
   model: Schema.String,
   harness: Schema.String,
   provider: Schema.String,
+  models_dev: Schema.NullOr(Schema.String),
   retired: Schema.BooleanFromBit,
 });
 
 const ModelIdRow = Schema.Struct({ model: Schema.String });
+
+const PoolRow = Schema.Struct({ pool: Schema.String, harness: Schema.String });
 
 const ReviewerRow = Schema.Struct({
   reviewer: Schema.String,
@@ -178,28 +144,28 @@ export class Registry extends Context.Service<Registry>()("Registry", {
   make: Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
 
-    /** The ladder, cheapest level first, with each rung's harness from its model. */
+    /**
+     * The ladder, cheapest level first, with each rung's harness from its model.
+     * A rung whose model is retired reads as disabled: retirement is how a model
+     * leaves for quality, and it must leave dispatch with it.
+     */
     const readLadder = Effect.gen(function* () {
       const rungs = yield* sql`SELECT l.rung, l.level, l.model, l.enabled, l.author, l.provider,
-            l.unmetered, l.thinking, m.harness
+            l.unmetered, l.thinking, m.harness, m.retired
        FROM ladder l JOIN models m USING (model)
       ORDER BY l.level, l.rank`.pipe(Effect.flatMap(rowsOf(RungRow)));
-      const [bottom, ...rest] = rungs.map((row): Rung => ({
+      return rungs.map((row): Rung => ({
         name: row.rung,
         harness: row.harness,
         level: row.level,
         model: row.model,
         provider: Option.getOrUndefined(row.provider),
-        enabled: row.enabled,
+        enabled: row.enabled && !row.retired,
         author: row.author,
         unmetered: row.unmetered,
         thinking: Option.getOrUndefined(row.thinking),
       }));
-      if (bottom === undefined) {
-        return yield* new RegistryError({ detail: EMPTY_LADDER });
-      }
-      return [bottom, ...rest] as Ladder;
-    }).pipe(Effect.mapError(registryError("reading the ladder")));
+    }).pipe(storeStep("reading the ladder"));
 
     /** The ladder joined to `model_status`, for `foreman ladder` to print. */
     const readStatus = Effect.gen(function* () {
@@ -222,22 +188,31 @@ export class Registry extends Context.Service<Registry>()("Registry", {
         succeeded: row.succeeded,
         avgRounds: Option.getOrNull(row.avg_rounds),
       }));
-    }).pipe(Effect.mapError(registryError("reading the ladder's record")));
+    }).pipe(storeStep("reading the ladder's record"));
 
     /** Every model id the registry knows, for drift checks. */
     const knownModels = Effect.gen(function* () {
       const rows = yield* sql`SELECT model FROM models`.pipe(Effect.flatMap(rowsOf(ModelIdRow)));
       return new Set(rows.map((row) => row.model)) as ReadonlySet<string>;
-    }).pipe(Effect.mapError(registryError("reading the models")));
+    }).pipe(storeStep("reading the models"));
 
     /** Every model the registry knows, by model id. */
     const readModels = Effect.gen(function* () {
       const rows =
-        yield* sql`SELECT model, harness, provider, retired FROM models ORDER BY model`.pipe(
+        yield* sql`SELECT model, harness, provider, retired, models_dev FROM models ORDER BY model`.pipe(
           Effect.flatMap(rowsOf(ModelRow)),
         );
-      return rows.map((row): ModelEntry => ({ ...row }));
-    }).pipe(Effect.mapError(registryError("reading the models")));
+      return rows.map(({ models_dev, ...row }): ModelEntry => ({ ...row, modelsDev: models_dev }));
+    }).pipe(storeStep("reading the models"));
+
+    /** The pool and harness a model's row names, or none when the model has no row. */
+    const poolOf = (model: string) =>
+      Effect.gen(function* () {
+        const rows = yield* sql`SELECT pool, harness FROM models WHERE model = ${model}`.pipe(
+          Effect.flatMap(rowsOf(PoolRow)),
+        );
+        return Option.fromIterable(rows);
+      }).pipe(storeStep("reading the models"));
 
     /**
      * The reviewers, by name. A reviewer whose model is retired is left out: it
@@ -256,7 +231,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
         unmetered: false,
         thinking: Option.getOrUndefined(row.thinking),
       }));
-    }).pipe(Effect.mapError(registryError("reading the reviewers")));
+    }).pipe(storeStep("reading the reviewers"));
 
     /** The failure for a reviewer name that is not listed: it names the ones that are. */
     const noReviewer = (name: string) =>
@@ -265,7 +240,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
           SELECT reviewer FROM reviewers ORDER BY reviewer`.pipe(
           Effect.flatMap(rowsOf(ReviewerNameRow)),
         );
-        return yield* new RegistryError({
+        return yield* new Refused({
           detail: `no reviewer ${name}; reviewers: ${names.map((one) => one.reviewer).join(", ") || "none"}`,
         });
       });
@@ -281,7 +256,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
           Effect.flatMap(rowsOf(ModelIdRow)),
         );
         if (taken.length > 0) {
-          return yield* new RegistryError({
+          return yield* new Refused({
             detail: `model ${entry.model} is already listed`,
           });
         }
@@ -295,12 +270,12 @@ export class Registry extends Context.Service<Registry>()("Registry", {
               yield* sql`INSERT INTO pools (pool, harness, provider_default)
                 VALUES (${entry.pool}, ${entry.harness}, ${entry.provider})`;
             }
-            yield* sql`INSERT INTO models (model, provider, pool, harness, limit_scope)
+            yield* sql`INSERT INTO models (model, provider, pool, harness, limit_scope, models_dev)
               VALUES (${entry.model}, ${entry.provider}, ${entry.pool},
-                      ${entry.harness}, ${entry.limitScope})`;
+                      ${entry.harness}, ${entry.limitScope}, ${Option.getOrNull(entry.modelsDev)})`;
           }),
         );
-      }).pipe(Effect.mapError(registryError("adding a model")));
+      }).pipe(storeStep("adding a model"));
 
     /** Adds a reviewer. Its model must have a row, and its name must be new. */
     const addReviewer = (reviewer: NewReviewer) =>
@@ -310,7 +285,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
           Effect.flatMap(rowsOf(ModelIdRow)),
         );
         if (model.length === 0) {
-          return yield* new RegistryError({
+          return yield* new Refused({
             detail: `model "${reviewer.model}" has no row in the models table`,
           });
         }
@@ -319,7 +294,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
           Effect.flatMap(rowsOf(ReviewerNameRow)),
         );
         if (taken.length > 0) {
-          return yield* new RegistryError({
+          return yield* new Refused({
             detail: `reviewer ${reviewer.name} is already listed`,
           });
         }
@@ -327,7 +302,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
           VALUES (${reviewer.name}, ${reviewer.model},
                   ${Option.getOrNull(reviewer.thinking)},
                   ${Option.getOrNull(reviewer.provider)})`;
-      }).pipe(Effect.mapError(registryError("adding a reviewer")));
+      }).pipe(storeStep("adding a reviewer"));
 
     /**
      * Sets the thinking level the reviewer named `name` starts at; none passes no
@@ -342,7 +317,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
           Effect.flatMap(rowsOf(ReviewerNameRow)),
         );
         if (changed.length === 0) return yield* noReviewer(name);
-      }).pipe(Effect.mapError(registryError("setting a reviewer's thinking level")));
+      }).pipe(storeStep("setting a reviewer's thinking level"));
 
     /** Removes the reviewer named `name`, or fails naming the reviewers there are. */
     const removeReviewer = (name: string) =>
@@ -352,7 +327,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
           Effect.flatMap(rowsOf(ReviewerNameRow)),
         );
         if (removed.length === 0) return yield* noReviewer(name);
-      }).pipe(Effect.mapError(registryError("removing a reviewer")));
+      }).pipe(storeStep("removing a reviewer"));
 
     /** Landed slices, rounds and cost per success, by model and size. */
     const sizeSummary = Effect.gen(function* () {
@@ -360,7 +335,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
         SELECT * FROM size_summary ORDER BY size, cost_per_success_usd`.pipe(
         Effect.flatMap(rowsOf(SummaryRow)),
       )) as ReadonlyArray<Record<string, unknown>>;
-    }).pipe(Effect.mapError(registryError("reading the size summary")));
+    }).pipe(storeStep("reading the size summary"));
 
     /** The ladder as editable rows, for `foreman ladder` and its editor. */
     const readRows = Effect.gen(function* () {
@@ -373,14 +348,14 @@ export class Registry extends Context.Service<Registry>()("Registry", {
         note: Option.getOrNull(row.note),
         thinking: Option.getOrNull(row.thinking),
       }));
-    }).pipe(Effect.mapError(registryError("reading the ladder rows")));
+    }).pipe(storeStep("reading the ladder rows"));
 
     /**
      * Replaces the ladder with these rows, sorted by level; inside a level they
      * keep the order given.
      *
      * Rung names are the identity tasks record, so a renamed rung is a different
-     * rung, and a task that recorded the former name positions nothing. Ranks are
+     * rung, and a task that recorded the other name positions nothing. Ranks are
      * rewritten from the sorted list, so the stored rank is the order of the rows
      * by (level, rank). Everything is validated before anything is written, and
      * the write is one transaction, so a bad edit leaves the ladder unchanged.
@@ -410,7 +385,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
             .map((row) => `rung "${row.rung}" has level ${row.level}, which is not an integer`),
           ...(rows.some((row) => row.enabled) ? [] : ["every rung is disabled"]),
         ];
-        if (problems.length > 0) return yield* new RegistryError({ detail: problems.join("; ") });
+        if (problems.length > 0) return yield* new Refused({ detail: problems.join("; ") });
 
         yield* sql.withTransaction(
           Effect.gen(function* () {
@@ -429,14 +404,14 @@ export class Registry extends Context.Service<Registry>()("Registry", {
             );
           }),
         );
-      }).pipe(Effect.mapError(registryError("writing the ladder")));
+      }).pipe(storeStep("writing the ladder"));
 
     /** Adds `row` to the ladder at `place`, in one validated write. */
     const addRow = (row: Omit<LadderRow, "level">, place: RungPlace) =>
       Effect.gen(function* () {
         const rows = yield* readRows;
         if (rows.some((other) => other.rung === row.rung)) {
-          return yield* new RegistryError({ detail: `rung ${row.rung} is already on the ladder` });
+          return yield* new Refused({ detail: `rung ${row.rung} is already on the ladder` });
         }
         yield* writeRows(yield* placed(rows, row, place));
       });
@@ -447,7 +422,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
         const rows = yield* readRows;
         const row = yield* rowOf(rows, rung);
         if ((place._tag === "Above" || place._tag === "Below") && place.rung === rung) {
-          return yield* new RegistryError({ detail: `${rung} cannot move next to itself` });
+          return yield* new Refused({ detail: `${rung} cannot move next to itself` });
         }
         const rest = rows.filter((other) => other.rung !== rung);
         yield* writeRows(yield* placed(rest, row, place));
@@ -466,6 +441,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
       readStatus,
       knownModels,
       readModels,
+      poolOf,
       addModel,
       readReviewers,
       addReviewer,
@@ -544,7 +520,7 @@ const rowOf = (rows: ReadonlyArray<LadderRow>, rung: string) => {
   const row = rows.find((other) => other.rung === rung);
   return row === undefined
     ? Effect.fail(
-        new RegistryError({
+        new Refused({
           detail: `no rung ${rung}; rungs: ${rows.map((other) => other.rung).join(", ")}`,
         }),
       )
@@ -642,10 +618,20 @@ export function reasonOf(error: unknown): string {
   return cause === undefined ? String(error) : String(cause);
 }
 
-/** Names the step a store failure came from; a `RegistryError` passes through. */
-export function registryError(step: string) {
-  return (cause: unknown): RegistryError =>
-    cause instanceof RegistryError
-      ? cause
-      : new RegistryError({ detail: `${step} in the task store: ${reasonOf(cause)}` });
-}
+/**
+ * Turns a store failure into a `RegistryError` that names the step it came
+ * from. A `RegistryError` from a step inside passes through, and so does a
+ * `Refused`: a write that breaks a ladder rule is the operator's to fix, not a
+ * store that failed, so a page shows it as an answer.
+ */
+export const storeStep =
+  (step: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.catchIf(isStoreFailure, (cause) =>
+        Effect.fail(new RegistryError({ detail: `${step} in the task store: ${reasonOf(cause)}` })),
+      ),
+    );
+
+const isStoreFailure = <E>(error: E): error is Exclude<E, RegistryError | Refused> =>
+  !(error instanceof RegistryError || error instanceof Refused);

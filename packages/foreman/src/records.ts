@@ -5,6 +5,7 @@ import {
   Tasks,
   type Charge,
   type Ending,
+  type HandRunInput,
   type Item as TaskItem,
   type LogEntry,
   type Role,
@@ -240,6 +241,9 @@ export class Records extends Context.Service<Records>()("Records", {
       /** The runs that closed at or after `since`: see `Runs.closedSince`. */
       closedSince: (since: Date) => runs.closedSince(since).pipe(as("read closed runs")),
 
+      /** A run a person or agent ran outside the dispatcher, closed and with its defects: see `Runs.recordHandRun`. */
+      recordHandRun: (run: HandRunInput) => runs.recordHandRun(run).pipe(as("record run")),
+
       /** A task with its log, for a reader showing it whole. */
       detail: (task: string) =>
         Effect.all([lookup(task), tracker.logs(task)]).pipe(
@@ -292,10 +296,10 @@ export class Records extends Context.Service<Records>()("Records", {
        * Every claimed task the trackers can see, across projects.
        *
        * The reading that finds mid-pipeline work in a project whose last
-       * space has closed: that project is no longer in the managed set, so
-       * a per-project claim query never asks for it. The tasks store answers
-       * for every local project in one join; other trackers ride
-       * `policy.projects` the same way `ready` does.
+       * space has closed: that project is outside the managed set, so a
+       * per-project claim query never asks for it. The
+       * tasks store answers for every local project in one join; other
+       * trackers ride `policy.projects` the same way `ready` does.
        */
       claimedEverywhere: tracker
         .list({ status: "in_progress", type: "task" })
@@ -518,6 +522,13 @@ const valuesOfKind = (labels: ReadonlyArray<string>, kind: string): ReadonlyArra
     const value = valueOf(label, kind);
     return value === undefined ? [] : [value];
   });
+
+/** The label prefix foreman uses to store a caller's task reference. */
+export const REF = "ref:";
+
+/** The caller's task reference, if its label is present. */
+export const callerReference = (labels: ReadonlyArray<string>): string | undefined =>
+  labels.find((label) => label.startsWith(REF))?.slice(REF.length);
 
 /**
  * How big a slice is, as the coordinator judged it when filing: `size:1` one

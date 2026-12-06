@@ -1,8 +1,6 @@
 import { Argument, Command, Flag } from "effect/cli";
-import { Console, Duration, Effect, type Layer, Option, SubscriptionRef } from "effect";
+import { Clock, Console, Duration, Effect, type Layer, Option, SubscriptionRef } from "effect";
 import {
-  ACTION_HELP,
-  INTERVENTIONS,
   performAdopt,
   performApprove,
   performClose,
@@ -13,25 +11,37 @@ import {
   performKill,
   performOnboard,
   performPreview,
+  performCancel,
   performRelease,
+  performRequeueFresh,
   performRetry,
   performUnassign,
   rowFor,
-  type Intervention,
 } from "./actions.ts";
-import { Dispatcher, notAuthored } from "./dispatcher.ts";
+import { Dispatcher, type FleetState, freeSlots, notAuthored } from "./dispatcher/index.ts";
 import { Fleet, untilNotWorking } from "./fleet.ts";
 import { roundsOf } from "./lap.ts";
-import { Records } from "./records.ts";
-import { ACTIONS_LIST, actionsFor, rowsForView, type Action, type ColumnRow } from "./view.ts";
-import { VIEWS } from "./view-names.ts";
-import { commandName, publishedOf } from "./published.ts";
+import { callerReference, REF, Records } from "./records.ts";
+import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
+import {
+  ACTION_HELP,
+  ACTIONS_LIST,
+  commandName,
+  INTERVENTIONS,
+  VIEWS,
+  type Action,
+  type Intervention,
+} from "./view-names.ts";
+import { publishedOf, taskRowOf } from "./published.ts";
+import type { Published } from "./published-schema.ts";
+import { publishedPath } from "./paths.ts";
+import { serveNotice } from "./serve-notice.ts";
 import { Settings } from "./config.ts";
 import { Tracker } from "./tracker.ts";
-import { prose } from "tasks";
+import { prose, type RunRecord } from "tasks";
 import { Refused } from "./errors.ts";
-
-export { Refused };
+import { taskShow } from "./store-commands.ts";
+import { QUEUE } from "./pipeline.ts";
 
 /**
  * The lifecycle as one-shot commands.
@@ -53,21 +63,35 @@ const id = Argument.String("id").pipe(
 
 const json = Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Emit JSON"));
 
+/**
+ * The lines `foreman status` prints: the serve notice first when no serve
+ * runs, then every row with the actions each one takes.
+ */
+export const statusLines = (published: Published, notice: Option.Option<string>): string[] => {
+  const rows = published.rows;
+  const body =
+    rows.length === 0
+      ? ["nothing queued, working or waiting"]
+      : rows.flatMap((row) => [
+          `${row.view.padEnd(9)} ${row.key}  ${row.label}${row.actions.length > 0 ? `  [${row.actions.join(" ")}]` : ""}`,
+          ...(row.detail ? [`${" ".repeat(10)}${row.detail}`] : []),
+        ]);
+  return [...Option.toArray(notice), ...body];
+};
+
 /** Every row of every view, with the actions each one takes. */
 const status = Command.make("status", { json }, ({ json }) =>
   Effect.gen(function* () {
     const dispatcher = yield* Dispatcher;
     yield* dispatcher.read;
     const published = publishedOf(yield* SubscriptionRef.get(dispatcher.state), Option.none());
-    if (json) return yield* Console.log(JSON.stringify(published, null, 2));
-    const rows = published.rows;
-    if (rows.length === 0) return yield* Console.log("nothing queued, working or waiting");
-    for (const row of rows) {
-      yield* Console.log(
-        `${row.view.padEnd(9)} ${row.key}  ${row.label}${row.actions.length > 0 ? `  [${row.actions.join(" ")}]` : ""}`,
-      );
-      if (row.detail) yield* Console.log(`${" ".repeat(10)}${row.detail}`);
+    const notice = yield* serveNotice(publishedPath());
+    if (json) {
+      // stdout stays valid JSON, so the notice goes to stderr.
+      yield* Option.match(notice, { onNone: () => Effect.void, onSome: Console.error });
+      return yield* Console.log(JSON.stringify(published, null, 2));
     }
+    for (const line of statusLines(published, notice)) yield* Console.log(line);
   }),
 ).pipe(
   Command.withDescription("List every row the dashboard would show, with the commands each takes"),
@@ -106,41 +130,55 @@ const runAction = <A, E>(
     return yield* command;
   });
 
-/** The line a row action leaves when it has nothing to report. */
+/**
+ * The line a row action leaves when it has nothing to report, then the serve
+ * notice: the action only writes the world, and a tick settles it.
+ */
 const printDone = (action: Action, key: string) =>
-  Console.log(`${commandName(action)} ${key}: done`);
+  Console.log(`${commandName(action)} ${key}: done`).pipe(
+    Effect.andThen(serveNotice(publishedPath())),
+    Effect.flatMap((notice) =>
+      Option.match(notice, { onNone: () => Effect.void, onSome: Console.log }),
+    ),
+  );
 
 /** Close a queued task by hand. */
 export const taskComplete = (input: { readonly id: string; readonly reason: string }) =>
   runAction("complete", input.id, (dispatcher, row) =>
     performComplete(dispatcher, row, input.reason),
-  ).pipe(Effect.asVoid);
+  );
 
 /** Start a fresh agent where a worker vanished or a dispatch failed. */
 export const taskRetry = (input: { readonly id: string }) =>
-  runAction("retry", input.id, performRetry).pipe(Effect.asVoid);
+  runAction("retry", input.id, performRetry);
 
 /** Hand a claimed task back to the queue and take its workspace down. */
 export const taskRelease = (input: { readonly id: string }) =>
-  runAction("release", input.id, performRelease).pipe(Effect.asVoid);
+  runAction("release", input.id, performRelease);
+
+/** Delete a returned task's branch and worktree, so its next author starts from the trunk. */
+export const taskRequeueFresh = (input: { readonly id: string }) =>
+  runAction("requeueFresh", input.id, performRequeueFresh);
+
+/** Delete a returned task's branch and worktree, and cancel the task. */
+export const taskCancel = (input: { readonly id: string }) =>
+  runAction("cancel", input.id, performCancel);
 
 /** Take down a workspace whose task nothing owns. */
 export const taskClose = (input: { readonly id: string }) =>
-  runAction("close", input.id, performClose).pipe(Effect.asVoid);
+  runAction("close", input.id, performClose);
 
 /** Focus a vanished worker's pane so you can continue by hand. */
 export const taskTakeOver = (input: { readonly id: string }) =>
-  runAction("takeOver", input.id, performFocus).pipe(Effect.asVoid);
+  runAction("takeOver", input.id, performFocus);
 
 /** Focus the pane of a task's live agent. */
 export const taskFocus = (input: { readonly id: string }) =>
-  runAction("focus", input.id, performFocus).pipe(Effect.asVoid);
+  runAction("focus", input.id, performFocus);
 
 /** Stop a live attempt, log why, and requeue the task on the same rung. */
 export const taskKill = (input: { readonly id: string; readonly reason: Option.Option<string> }) =>
-  runAction("kill", input.id, (dispatcher, row) => performKill(dispatcher, row, input.reason)).pipe(
-    Effect.asVoid,
-  );
+  runAction("kill", input.id, (dispatcher, row) => performKill(dispatcher, row, input.reason));
 
 /**
  * Resume a task at a rung, or send an agent to diagnose or review its last
@@ -154,27 +192,27 @@ export const taskIntervene = (input: {
 }) =>
   runAction("intervene", input.id, (dispatcher, row) =>
     performIntervene(dispatcher, row, input.how, Option.getOrUndefined(input.rung)),
-  ).pipe(Effect.asVoid);
+  );
 
 /** Take back the last recorded failure, moving the task one rung down. */
 export const taskDescend = (input: { readonly id: string }) =>
-  runAction("descend", input.id, performDescend).pipe(Effect.asVoid);
+  runAction("descend", input.id, performDescend);
 
 /** End an open review run that no reviewer is behind. */
 export const taskUnassign = (input: { readonly id: string }) =>
-  runAction("unassign", input.id, performUnassign).pipe(Effect.asVoid);
+  runAction("unassign", input.id, performUnassign);
 
 /** Send an agent to salvage the uncommitted work holding a project. */
 export const taskOnboard = (input: { readonly id: string }) =>
-  runAction("onboard", input.id, performOnboard).pipe(Effect.asVoid);
+  runAction("onboard", input.id, performOnboard);
 
 /** Put an unread branch in front of a reviewer. */
 export const taskAdopt = (input: { readonly id: string }) =>
-  runAction("adopt", input.id, performAdopt).pipe(Effect.asVoid);
+  runAction("adopt", input.id, performAdopt);
 
 /** Allow the step a task is waiting on, once, for that task alone. */
 export const taskApprove = (input: { readonly id: string }) =>
-  runAction("approve", input.id, performApprove).pipe(Effect.asVoid);
+  runAction("approve", input.id, performApprove);
 
 /** Run the project's preview script in a task's worktree; returns the terminal it runs in. */
 export const taskPreview = (input: { readonly id: string }) =>
@@ -236,6 +274,10 @@ const actionCommand = <E>(action: Action, services: Services<E>) => {
       return keyOnly(taskRetry);
     case "release":
       return keyOnly(taskRelease);
+    case "requeueFresh":
+      return keyOnly(taskRequeueFresh);
+    case "cancel":
+      return keyOnly(taskCancel);
     case "close":
       return keyOnly(taskClose);
     case "takeOver":
@@ -264,7 +306,7 @@ const dispatch = Command.make("dispatch", { id, rung }, (args) =>
   }),
 ).pipe(
   Command.withDescription(
-    "Start a queued task's author now, on the rung a tick would choose or on --rung; the operator's, never a worker's",
+    "Start a queued task's author now, when the policy has a free slot, on the rung a tick would choose or on --rung; the operator's, never a worker's",
   ),
 );
 
@@ -290,16 +332,31 @@ export const dispatchQueued = Effect.fn("dispatchQueued")(function* (
 });
 
 /**
- * Starts a queued task's author. The CLI and the UI contract both call this;
- * it resolves Dispatcher and Fleet from the environment.
+ * Why a task the operator named is not in the dispatcher's queue.
+ *
+ * The queue holds only the ready tasks of projects with an open space, so a
+ * task that `tasks ready` lists can still be missing from it. The refusal names
+ * the projects that do take work, because "not in the queue" alone sends the
+ * operator to `foreman queue -p`, which lists the task.
  */
-export const taskDispatch = (input: {
-  readonly id: string;
-  readonly rung: Option.Option<string>;
-}) =>
-  Effect.gen(function* () {
-    return yield* dispatchQueued(yield* Dispatcher, yield* Fleet, input.id, input.rung);
-  });
+export const notQueued = (id: string, state: Pick<FleetState, "projects" | "yours">): string => {
+  if (state.yours.some((parked) => parked.id === id))
+    return `${id} is parked for you: write the decision into the task, then foreman descend ${id}`;
+  const open = state.projects.filter((project) => project.open).map((project) => project.name);
+  return `${id} is not in the queue, which holds ready tasks of the projects with an open space (${
+    open.length > 0 ? open.join(", ") : "none"
+  }). If it is ready and its project is not listed, open a space on the project's checkout.`;
+};
+
+/**
+ * Why a dispatch found no slot. A hand dispatch counts against the same
+ * limit as the tick, so the operator's `slots` bounds every agent foreman
+ * starts, not only the ones it starts by itself.
+ */
+export const noFreeSlot = (state: Pick<FleetState, "workers" | "policy">): string => {
+  const busy = state.policy.slots - freeSlots(state);
+  return `no free slot: ${busy} agent${busy === 1 ? " is" : "s are"} busy and the policy allows ${state.policy.slots}. Wait for one to finish, or raise the limit with foreman policy slots <n>.`;
+};
 
 /** Refuses a caller that runs inside a fleet worker's terminal. */
 const operatorOnly = (caller: Caller) =>
@@ -325,10 +382,10 @@ const startAuthor = Effect.fn("startAuthor")(function* (
   rung: Option.Option<string>,
 ) {
   yield* dispatcher.read;
-  const task = (yield* SubscriptionRef.get(dispatcher.state)).queue.find(
-    (candidate) => candidate.id === id,
-  );
-  if (!task) return yield* new Refused({ detail: `${id} is not in the queue; see foreman queue` });
+  const state = yield* SubscriptionRef.get(dispatcher.state);
+  const task = state.queue.find((candidate) => candidate.id === id);
+  if (!task) return yield* new Refused({ detail: notQueued(id, state) });
+  if (freeSlots(state) <= 0) return yield* new Refused({ detail: noFreeSlot(state) });
   const authored = yield* dispatcher.author(task, rung);
   if (authored._tag !== "Started") return yield* new Refused({ detail: notAuthored(authored) });
   return { id, rung: authored.rung };
@@ -351,6 +408,11 @@ const labels = Flag.String("label").pipe(
   Flag.withAlias("l"),
   Flag.withDescription("A label, such as size:2; repeat it for more"),
   Flag.atLeast(0),
+);
+
+const reference = Flag.String("ref").pipe(
+  Flag.withDescription("Caller reference stored as the task label ref:<text>"),
+  Flag.optional,
 );
 
 const dispatchNow = Flag.Boolean("dispatch").pipe(
@@ -378,6 +440,7 @@ export interface Filing {
   readonly project: string;
   readonly description: string;
   readonly labels: ReadonlyArray<string>;
+  readonly reference: Option.Option<string>;
   readonly status: "open" | "proposed";
   readonly dispatch: boolean;
   readonly rung: Option.Option<string>;
@@ -403,12 +466,18 @@ export const fileTask = Effect.fn("fileTask")(function* (
       detail: "--rung names the rung of a dispatch, so it needs --dispatch",
     });
   }
+  if (Option.isSome(filing.reference) && filing.reference.value.trim() === "") {
+    return yield* new Refused({ detail: "--ref needs non-empty text" });
+  }
   if (filing.dispatch) yield* operatorOnly(caller);
   const id = yield* tracker.add({
     project: filing.project,
     title: filing.title,
     description: yield* prose(filing.description),
-    labels: filing.labels,
+    labels: [
+      ...filing.labels,
+      ...Option.toArray(Option.map(filing.reference, (value) => `${REF}${value}`)),
+    ],
     status: filing.status,
   });
   yield* Console.log(id);
@@ -425,7 +494,16 @@ export const fileTask = Effect.fn("fileTask")(function* (
 
 const add = Command.make(
   "add",
-  { title, project, description, labels, dispatch: dispatchNow, rung: dispatchRung, proposed },
+  {
+    title,
+    project,
+    description,
+    labels,
+    reference,
+    dispatch: dispatchNow,
+    rung: dispatchRung,
+    proposed,
+  },
   ({ proposed: asProposed, ...filing }) =>
     Effect.gen(function* () {
       yield* fileTask(
@@ -437,7 +515,7 @@ const add = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    "File a task in a project's tracker and print its id; --proposed holds it out of ready work; --dispatch also starts its author, and a fleet worker may not pass it",
+    "File a task in a project's tracker and print its id; --ref stores a caller reference as a label; --proposed holds it out of ready work; --dispatch also starts its author, and a fleet worker may not pass it",
   ),
 );
 
@@ -553,7 +631,7 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
 );
 
 const interval = Flag.Int("interval").pipe(
-  Flag.withDescription("Seconds between readings, for --asks"),
+  Flag.withDescription("Seconds between readings, for --asks or watch"),
   Flag.withDefault(10),
 );
 
@@ -644,6 +722,112 @@ const wait = Command.make(
   ),
 );
 
+/** One caller-facing reading of a task, including the dispatcher facts a client needs to follow it. */
+const watchLine = (
+  task: Effect.Success<ReturnType<typeof taskShow>>["task"],
+  state: FleetState,
+  step: string | undefined,
+  history: ReadonlyArray<RunRecord>,
+  at: string,
+) => {
+  const pipeline = state.pipelines.get(task.project);
+  const drawing = pipeline?._tag === "Runs" ? pipeline.pipeline : undefined;
+  const node = drawing?.nodes.find((candidate) => candidate.id === step);
+  const dashboardRow = taskRowOf(state, task.id);
+  const worker = state.workers.find((candidate) => candidate.task === task.id);
+  const terminal =
+    worker?.roles.get("author")?.address ??
+    [...(worker?.roles.values() ?? [])].find((role) => role.address !== undefined)?.address;
+  const last = history.at(-1);
+  const running = history.findLast((run) => Option.isNone(run.closedAt));
+  const exitId = last === undefined ? Option.none() : last.ending;
+  const exit = Option.isSome(exitId)
+    ? drawing?.nodes
+        .flatMap((candidate) => ("exits" in candidate ? candidate.exits : []))
+        .find((candidate) => candidate.id === exitId.value)
+    : undefined;
+  return {
+    task: task.id,
+    project: task.project,
+    column: dashboardRow?.column ?? null,
+    label: dashboardRow?.label ?? null,
+    detail: dashboardRow?.detail ?? null,
+    actions: dashboardRow?.actions ?? [],
+    step: node === undefined ? null : { id: node.id, kind: node.kind },
+    model: running === undefined ? null : Option.getOrNull(running.model),
+    rung: running === undefined ? null : Option.getOrNull(running.rung),
+    hcTerminal: terminal ?? null,
+    attachCommand: terminal === undefined ? null : `hc attach ${terminal}`,
+    waitingForApproval:
+      dashboardRow?.ask === undefined
+        ? null
+        : {
+            step: dashboardRow.ask.step,
+            choices: dashboardRow.actions,
+          },
+    lastExit: exit?.name ?? Option.getOrNull(exitId),
+    returnedToQueue: exit?.to === QUEUE,
+    callerReference: callerReference(task.labels) ?? null,
+    timestamp: at,
+    status: task.status,
+  };
+};
+
+/** A row ends the stream when the task has left active work or has returned to its caller. */
+const watchEnded = (line: ReturnType<typeof watchLine>): boolean =>
+  line.status === "done" || line.status === "canceled" || line.returnedToQueue;
+
+/** Polls the task projection and prints only a new state, stopping on its terminal row. */
+export const followChanges = <A, E, R, E2, R2>(input: {
+  readonly interval: number;
+  readonly read: () => Effect.Effect<A, E, R>;
+  readonly key: (state: A) => string;
+  readonly ended: (state: A) => boolean;
+  readonly print: (state: A) => Effect.Effect<void, E2, R2>;
+}) =>
+  Effect.gen(function* () {
+    let previous: string | undefined;
+    while (true) {
+      const current = yield* input.read();
+      const key = input.key(current);
+      if (key !== previous) {
+        yield* input.print(current);
+        previous = key;
+      }
+      if (input.ended(current)) return;
+      yield* Effect.sleep(Duration.seconds(input.interval));
+    }
+  });
+
+const watch = Command.make("watch", { id, json, interval }, (args) =>
+  args.json
+    ? followChanges({
+        interval: args.interval,
+        read: () =>
+          Effect.gen(function* () {
+            const dispatcher = yield* Dispatcher;
+            yield* dispatcher.read;
+            const state = yield* SubscriptionRef.get(dispatcher.state);
+            const { task, step, history } = yield* taskShow({ id: args.id });
+            return watchLine(
+              task,
+              state,
+              step,
+              history,
+              new Date(yield* Clock.currentTimeMillis).toISOString(),
+            );
+          }),
+        key: (line) => JSON.stringify({ ...line, timestamp: undefined }),
+        ended: watchEnded,
+        print: (line) => Console.log(JSON.stringify(line)),
+      })
+    : Effect.fail(new Refused({ detail: "watch requires --json" })),
+).pipe(
+  Command.withDescription(
+    "Print one JSON line each time a task changes pipeline state, then exit when it leaves the pipeline",
+  ),
+);
+
 /**
  * Every one-shot command, each given the services it reads. Provided per
  * command rather than around the whole program, so `foreman --skill` and the
@@ -658,6 +842,7 @@ export const subcommands = <E>(services: Services<E>) => [
   Command.provide(add, services),
   Command.provide(prompt, services),
   Command.provide(wait, services),
+  Command.provide(watch, services),
   ...ACTIONS_LIST.map((action) => actionCommand(action, services)),
 ];
 

@@ -1,9 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { ModelCatalog } from "./model-candidates.ts";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import {
+  Cause,
   DateTime,
   Deferred,
   Duration,
@@ -11,16 +13,26 @@ import {
   Exit,
   Fiber,
   Layer,
+  Logger,
   Option,
   Ref,
   Stream,
   SubscriptionRef,
 } from "effect";
 import { TestClock } from "effect/testing";
-import { EMPTY_FLEET, type FleetState } from "./dispatcher.ts";
+import { Settings } from "./config.ts";
+import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
+import { Fleet, type Worker } from "./fleet.ts";
+import { FleetError, PageBuildError } from "./errors.ts";
+import { Paths } from "./paths.ts";
 import { publishedOf } from "./published.ts";
 import { type Published } from "./published-schema.ts";
-import { holdLock, ServeRunning, supervise } from "./serve.ts";
+import { Records } from "./records.ts";
+import { Repository } from "./repository.ts";
+import { scratchStore, seed } from "./scratch-store.ts";
+import { holdLock, isolateUiServer, ServeRunning, supervise } from "./serve.ts";
+import { ReadingsRef, uiServerOn } from "./ui-server.ts";
+import { offlineHost } from "./offline-host.ts";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "foreman-serve-"));
 
@@ -64,7 +76,7 @@ describe("supervise", () => {
           yield* TestClock.adjust(Duration.seconds(1));
           expect(Exit.isSuccess(yield* Fiber.await(fiber))).toBe(true);
           return yield* Ref.get(builds);
-        }).pipe(Effect.provide(Layer.merge(TestClock.layer(), BunServices.layer))),
+        }).pipe(Effect.provide(Layer.mergeAll(TestClock.layer(), BunServices.layer, Paths.layer))),
       );
       expect(builds).toBe(2);
     } finally {
@@ -119,7 +131,7 @@ describe("supervise", () => {
           expect(finalPublished.observedAt).toBe(DateTime.formatIso(DateTime.makeUnsafe(0)));
 
           return yield* Ref.get(seen);
-        }).pipe(Effect.provide(Layer.merge(TestClock.layer(), BunServices.layer))),
+        }).pipe(Effect.provide(Layer.mergeAll(TestClock.layer(), BunServices.layer, Paths.layer))),
       );
 
       const states = seen.map((published) => published.dispatcher?.state);
@@ -155,7 +167,7 @@ describe("supervise", () => {
           });
           yield* supervise(build, path, readings);
           return yield* SubscriptionRef.get(readings);
-        }).pipe(Effect.provide(BunServices.layer)),
+        }).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, Paths.layer))),
       );
       const newest = DateTime.formatIso(DateTime.makeUnsafe(count));
       expect(ref.observedAt).toBe(newest);
@@ -180,6 +192,138 @@ describe("holdLock", () => {
       const after = await Effect.runPromise(Effect.scoped(holdLock(lock)).pipe(Effect.option));
       expect(Option.isSome(after)).toBe(true);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("UI server beside supervise", () => {
+  test("a page that does not build stops only the UI server; the dispatcher side still runs", async () => {
+    const dir = scratch();
+    const path = join(dir, "state.json");
+    const store = scratchStore();
+    const priorConfig = process.env["XDG_CONFIG_HOME"];
+    process.env["XDG_CONFIG_HOME"] = dir;
+    // The page build is the external boundary that fails: Bun.build reports a
+    // broken page. The dispatcher waits for that failure, so a reading that
+    // reaches state.json proves the dispatcher ran after the UI server stopped.
+    const order: Array<string> = [];
+    const pageFailed = Promise.withResolvers<void>();
+    const build = spyOn(Bun, "build").mockImplementation(async () => {
+      order.push("page build failed");
+      pageFailed.resolve();
+      return {
+        success: false,
+        logs: [{ message: "Unexpected token" }],
+        outputs: [],
+      } as unknown as Awaited<ReturnType<typeof Bun.build>>;
+    });
+    const stopped: Array<unknown> = [];
+    // A log call with a message and extra values carries an array as its message.
+    const capture = Logger.make((options) => {
+      const message = Array.isArray(options.message) ? options.message[0] : options.message;
+      if (message === "foreman's UI server stopped") {
+        stopped.push(Cause.squash(options.cause));
+      }
+    });
+    try {
+      await Effect.runPromise(
+        seed(`
+          INSERT INTO pools (pool, harness, provider_default) VALUES ('Pool', 'pi', 'prov');
+          INSERT INTO models (model, provider, pool, harness, limit_scope) VALUES ('m1', 'prov', 'Pool', 'pi', 'pool');
+          INSERT INTO ladder (rank, level, rung, model) VALUES (1, 1, 'cheap', 'm1');
+        `).pipe(Effect.provide(store.layer)),
+      );
+      const handlers = Layer.mergeAll(
+        offlineHost,
+        Records.layer,
+        Layer.succeed(
+          Settings,
+          Settings.of({
+            otlpEndpoint: "http://localhost:4318",
+            pollInterval: 60,
+            staleAfter: 24,
+            coachWindow: 60,
+            stallGrace: 5,
+            landedWindow: 7,
+            attemptsPerLevel: 2,
+          }),
+        ),
+        Repository.Default,
+        Layer.succeed(
+          Fleet,
+          Fleet.of({
+            open: () => Effect.fail(new FleetError({ operation: "open", detail: "unused" })),
+            attach: () => Effect.fail(new FleetError({ operation: "attach", detail: "unused" })),
+            spawn: () => Effect.fail(new FleetError({ operation: "spawn", detail: "unused" })),
+            roster: Effect.succeed([] as ReadonlyArray<Worker>),
+            awaitTurn: () => Effect.void,
+            spaces: Effect.succeed([] as ReadonlyArray<string>),
+            say: () => Effect.void,
+            screen: () => Effect.succeedNone,
+            preview: () => Effect.succeed("preview"),
+            focus: () => Effect.void,
+            stop: () => Effect.void,
+            close: () => Effect.void,
+            notify: () => Effect.void,
+            inWorker: Effect.succeed(false),
+          }),
+        ),
+        ModelCatalog.fixed([]),
+      ).pipe(
+        Layer.provideMerge(Paths.layer),
+        Layer.provideMerge(BunServices.layer),
+        Layer.provideMerge(store.registry),
+      );
+
+      const uiExit = await Effect.runPromise(
+        Effect.gen(function* () {
+          const readings = yield* emptyReadings();
+          // Same composition serve uses: the UI Layer forked beside supervise,
+          // wrapped in isolateUiServer.
+          const ui = yield* Effect.forkChild(
+            isolateUiServer(
+              Layer.launch(
+                uiServerOn(17345).pipe(
+                  Layer.provide(Layer.mergeAll(Layer.succeed(ReadingsRef, readings), handlers)),
+                ),
+              ),
+            ),
+          );
+          const dispatcher = Effect.gen(function* () {
+            const state = yield* SubscriptionRef.make<FleetState>(EMPTY_FLEET);
+            return {
+              state,
+              run: Effect.promise(() => pageFailed.promise).pipe(
+                Effect.andThen(Effect.sync(() => order.push("dispatcher ran"))),
+                Effect.andThen(SubscriptionRef.set(state, reading)),
+              ),
+            };
+          });
+          yield* supervise(dispatcher, path, readings);
+          return yield* Fiber.await(ui);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              BunServices.layer,
+              Paths.layer,
+              Logger.layer([capture], { mergeWithExisting: false }),
+            ),
+          ),
+        ),
+      );
+      expect(Exit.isSuccess(uiExit)).toBe(true);
+      expect(build).toHaveBeenCalledTimes(1);
+      expect(order).toEqual(["page build failed", "dispatcher ran"]);
+      expect(stopped).toHaveLength(1);
+      expect(stopped[0]).toBeInstanceOf(PageBuildError);
+      const published = JSON.parse(readFileSync(path, "utf8"));
+      expect(published.dispatcher).toEqual({ state: "idle" });
+    } finally {
+      build.mockRestore();
+      if (priorConfig === undefined) delete process.env["XDG_CONFIG_HOME"];
+      else process.env["XDG_CONFIG_HOME"] = priorConfig;
+      store.cleanup();
       rmSync(dir, { recursive: true, force: true });
     }
   });

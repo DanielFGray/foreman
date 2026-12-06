@@ -7,13 +7,26 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./composite": "./src/composite.ts",
     "./pipeline": "./src/pipeline.ts",
     "./pipeline-belt": "./src/pipeline-belt.ts",
+    "./pipeline-draft": "./src/pipeline-draft.ts",
     "./pipeline-edit": "./src/pipeline-edit.ts",
+    "./pipeline-file": "./src/pipeline-file.ts",
+    "./pipeline-fixture": "./src/pipeline-fixture.ts",
     "./pipeline-layout": "./src/pipeline-layout.ts",
+    "./pipeline-view": "./src/pipeline-view.ts",
     "./published-schema": "./src/published-schema.ts",
     "./ui-contract": "./src/ui-contract.ts",
-    "./ui-server": "./src/ui-server.ts"
+    "./ui-server": "./src/ui-server.ts",
+    "./pipeline-graph": "./src/pipeline-graph.ts",
+    "./pipeline-graph-view": "./src/pipeline-graph-view.ts",
+    "./board-columns": "./src/board-columns.ts",
+    "./view-names": "./src/view-names.ts",
+    "./policy": "./src/policy.ts",
+    "./policy-file": "./src/policy-file.ts",
+    "./metrics": "./src/metrics.ts",
+    "./models-board": "./src/models-board.ts"
   },
   "scripts": {
     "test": "run-s format:check lint typecheck test:unit",
@@ -24,8 +37,8 @@
     "format:check": "oxfmt --check src"
   },
   "dependencies": {
-    "@effect/platform-bun": "4.1.2",
-    "effect": "4.1.2",
+    "@effect/platform-bun": "4.2.0",
+    "effect": "4.2.0",
     "npm-run-all": "^4.1.5",
     "tasks": "workspace:*"
   },

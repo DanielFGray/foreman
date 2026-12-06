@@ -1,13 +1,26 @@
-import { Option } from "effect";
+import { Option, Schema as S } from "effect";
 import { durationOf, roleOf, type RunRecord } from "tasks";
 import type { TaskStatus } from "./records.ts";
-import type { RunSummary } from "./task-view.ts";
 
 /**
  * A task's run history reduced to the numbers `foreman show` reports under
  * its run table. Pure: the caller passes the runs `Records.history` read, the
  * task's status and the clock, so every number is fixed by its inputs.
  */
+
+/** The summary; an absent value is null in JSON and `Option.none` here. */
+export const RunSummary = S.Struct({
+  /** From the first run's start to the last run's close when the task is done, else to `now`. */
+  elapsedMinutes: S.OptionFromNullOr(S.Finite),
+  /** The durations of author and review runs, summed. */
+  agentMinutes: S.OptionFromNullOr(S.Finite),
+  authorRuns: S.Int,
+  /** Review runs that ended `returned`. */
+  returned: S.Int,
+  /** The rounds of the author runs, summed. */
+  rounds: S.OptionFromNullOr(S.Int),
+});
+export type RunSummary = typeof RunSummary.Type;
 
 const MS_PER_MINUTE = 60_000;
 
