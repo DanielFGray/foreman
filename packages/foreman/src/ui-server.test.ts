@@ -386,6 +386,47 @@ describe("UiContract handlers", () => {
     expect(probe.map((row) => row.status)).toEqual(["done"]);
   });
 
+  test("ModelsWrite runs a ladder write and a reviewers write, and the registry holds both", async () => {
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        yield* client.ModelsWrite({
+          write: { _tag: "LadderAdd", rung: "dear", model: "m1", place: { _tag: "Bottom" } },
+        });
+        yield* client.ModelsWrite({
+          write: { _tag: "ReviewersAdd", model: "m1", thinking: null },
+        });
+      }).pipe(Effect.scoped),
+    );
+    const held = await runtime.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const ladder = yield* sql<{ rung: string; model: string }>`
+          SELECT rung, model FROM ladder WHERE rung = 'dear'`;
+        const reviewers = yield* sql<{ reviewer: string; model: string }>`
+          SELECT reviewer, model FROM reviewers WHERE reviewer = 'm1'`;
+        return { ladder, reviewers };
+      }).pipe(Effect.scoped),
+    );
+    expect(held.ladder).toEqual([{ rung: "dear", model: "m1" }]);
+    expect(held.reviewers).toEqual([{ reviewer: "m1", model: "m1" }]);
+  });
+
+  test("ModelsWrite returns Refused for a write that breaks a ladder rule", async () => {
+    const refusal = await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        return yield* client
+          .ModelsWrite({
+            write: { _tag: "LadderAdd", rung: "cheap", model: "m1", place: { _tag: "Bottom" } },
+          })
+          .pipe(Effect.flip);
+      }).pipe(Effect.scoped),
+    );
+    expect(refusal).toMatchObject({ _tag: "Refused" });
+    expect(refusal.message).toContain("already on the ladder");
+  });
+
   test("Readings stream sends the fixed reading", async () => {
     const first = await runtime.runPromise(
       Effect.gen(function* () {
