@@ -326,8 +326,31 @@ describe("production blocks", () => {
       NOW,
     );
     expect(view.blocks).toEqual([
-      { project: "p", node: "author", passed: 1, perHour: 1 },
-      { project: "p", node: "test", passed: 1, perHour: 1 },
+      { project: "p", node: "author", passed: 1, perHour: 1, time: null },
+      { project: "p", node: "test", passed: 1, perHour: 1, time: null },
+    ]);
+  });
+
+  test("a block's time is over every run that closed at it, failed ones too", () => {
+    const minute = 60_000;
+    const view = production(
+      runs(
+        { node: Option.some("test"), work: "check", closed: 1000, started: 1000 + 4 * minute },
+        {
+          node: Option.some("test"),
+          work: "check",
+          ending: Option.some("failed"),
+          closed: 1000,
+          started: 1000 + 10 * minute,
+        },
+        { node: Option.some("test"), work: "check", closed: 1000 },
+      ),
+      [],
+      query(),
+      NOW,
+    );
+    expect(view.blocks.map((block) => block.time)).toEqual([
+      { p50: 4, p90: 10, coverage: { covered: 2, of: 3 } },
     ]);
   });
 });

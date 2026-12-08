@@ -293,18 +293,21 @@ export const PRODUCTION = {
       node: "author",
       passed: 24,
       perHour: 1.0,
+      time: { p50: 18.5, p90: 52.0, coverage: { covered: 24, of: 24 } },
     },
     {
       project: "foreman",
       node: "review",
       passed: 19,
       perHour: 0.792,
+      time: { p50: 9.0, p90: 21.5, coverage: { covered: 19, of: 19 } },
     },
     {
       project: "pg-sourcerer",
       node: "author",
       passed: 6,
       perHour: 0.25,
+      time: null,
     },
   ],
 };
