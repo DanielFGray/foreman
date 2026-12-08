@@ -400,7 +400,7 @@ describe("handsOf", () => {
   });
 
   test("a folder that only shares a name prefix is not inside the checkout", () => {
-    const hands = handsOf(boxes, [space("s1", "/work/app-two")], [pane("t1", "tab-s1")], []);
+    const hands = handsOf(boxes, [space("s1", "/work/app-two")], [pane("t1", "tab-s1", { cwd: "/work/app-two" })], []);
     expect(hands.byProject.size).toBe(0);
     expect(hands.unplaced.map((tile) => tile.name)).toEqual(["s1"]);
   });
@@ -418,7 +418,7 @@ describe("handsOf", () => {
 
   test("the deepest checkout wins when one holds another", () => {
     const nested = [dir("app", "/work/app"), dir("inner", "/work/app/inner")];
-    const hands = handsOf(nested, [space("s1", "/work/app/inner/x")], [pane("t1", "tab-s1")], []);
+    const hands = handsOf(nested, [space("s1", "/work/app")], [pane("t1", "tab-s1", { cwd: "/work/app/inner/x" })], []);
     expect([...hands.byProject.keys()]).toEqual(["inner"]);
   });
 
@@ -426,7 +426,7 @@ describe("handsOf", () => {
     const hands = handsOf(
       boxes,
       [space("s9", "/home/me", ["a", "b"], "notes")],
-      [pane("t1", "a"), pane("t2", "b")],
+      [pane("t1", "a", { cwd: "/home/me" }), pane("t2", "b", { cwd: "/home/me/notes" })],
       [],
     );
     expect(hands.unplaced).toEqual([
@@ -473,6 +473,20 @@ describe("handsOf", () => {
     expect(chipOf({ name: "mine" }, [agent])).toMatchObject({ name: "mine", since: 42 });
     expect(chipOf({}, [agent])).toMatchObject({ name: "fixing bug", since: 42 });
     expect(chipOf({}, [])).toMatchObject({ name: "zsh", since: null });
+  });
+
+  test("a terminal goes by its own folder, not by a space folder that names another project", () => {
+    const two = [dir("app", "/work/app"), dir("other", "/work/other")];
+    const hands = handsOf(
+      two,
+      [space("s1", "/work/other")],
+      [pane("t1", "tab-s1", { cwd: "/work/app" }), pane("t2", "tab-s1", { cwd: "/tmp" })],
+      [],
+    );
+    expect(hands.byProject.get("app").map((chip) => chip.terminal)).toEqual(["t1"]);
+    expect(hands.byProject.has("other")).toBe(false);
+    expect(hands.spaceIds.get("app")).toEqual(["s1"]);
+    expect(hands.unplaced.map((tile) => tile.chips.map((chip) => chip.terminal))).toEqual([["t2"]]);
   });
 
   test("a terminal with no live folder falls back to its space's folder", () => {

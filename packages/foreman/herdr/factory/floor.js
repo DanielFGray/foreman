@@ -47,6 +47,12 @@ export const handsOf = (boxes, spaces, panes, skip, agents = []) => {
   const spaceIds = new Map();
   const unplaced = [];
   const projects = boxes.filter((box) => box.directory !== null);
+  // The deepest checkout holding `folder`, or null.
+  const homeOf = (folder) =>
+    projects
+      .filter((box) => within(box.directory, folder))
+      .reduce((deepest, box) => (deepest === null || box.directory.length > deepest.directory.length ? box : deepest), null);
+  const add = (map, key, items) => map.set(key, [...(map.get(key) ?? []), ...items]);
   for (const space of spaces) {
     const tabs = new Set(space.tabs.map((tab) => tab.id));
     const chips = panes
@@ -63,15 +69,26 @@ export const handsOf = (boxes, spaces, panes, skip, agents = []) => {
         title: pane.title,
         folder: pane.cwd ?? space.folder,
       }));
-    const home = projects
-      .filter((box) => within(box.directory, space.folder))
-      .reduce((deepest, box) => (deepest === null || box.directory.length > deepest.directory.length ? box : deepest), null);
-    if (home === null)
-      unplaced.push({ key: space.id, name: space.name, chips, space: space.id, folder: space.folder });
-    else {
-      byProject.set(home.project, [...(byProject.get(home.project) ?? []), ...chips]);
-      spaceIds.set(home.project, [...(spaceIds.get(home.project) ?? []), space.id]);
+    // A space's folder is where it was opened and can name another project
+    // entirely, so each terminal goes by its own live folder. The space's
+    // folder places only a space with no terminals.
+    const homes = new Set();
+    const left = [];
+    for (const chip of chips) {
+      const home = homeOf(chip.folder);
+      if (home === null) left.push(chip);
+      else {
+        add(byProject, home.project, [chip]);
+        homes.add(home.project);
+      }
     }
+    if (chips.length === 0) {
+      const home = homeOf(space.folder);
+      if (home !== null) homes.add(home.project);
+    }
+    for (const project of homes) add(spaceIds, project, [space.id]);
+    if (left.length > 0 || (chips.length === 0 && homes.size === 0))
+      unplaced.push({ key: space.id, name: space.name, chips: left, space: space.id, folder: space.folder });
   }
   return { byProject, spaceIds, unplaced };
 };
