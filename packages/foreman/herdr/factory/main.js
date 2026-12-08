@@ -16,6 +16,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import {
+  agents,
   checking,
   closeOverlay,
   hc,
@@ -37,6 +38,7 @@ import {
   floorOf,
   handsOf,
   LANE_NAMES,
+  needsYouOf,
   placeOf,
   ridePath,
   startCommand,
@@ -406,6 +408,16 @@ export default class Factory extends View {
       .child(h_flex().flex_1().min_h(0).child(this.floorArea(t)).child(this.side(t)));
   }
 
+  // Foreman's alerts and the herdr agents that wait on the operator (`needsYouOf`).
+  needsYou() {
+    const f = this.factory;
+    return needsYouOf(
+      f.alerts,
+      agents(),
+      f.boxes.flatMap((box) => box.tokens.map((token) => token.terminal)),
+    );
+  }
+
   // The floor's scroll area with its overview. The area holds two children:
   // the lines (child 0) and, while a view change is pending, an invisible
   // anchor at the rectangle to show (child 1). A scroll handle can only reveal
@@ -686,6 +698,7 @@ export default class Factory extends View {
           .child(live ? "waiting for the first reading" : this.connection),
       );
     const state = f.dispatcher === null ? "no dispatcher" : f.dispatcher.state;
+    const needs = this.needsYou();
     return bar
       .child(
         div()
@@ -694,6 +707,9 @@ export default class Factory extends View {
           .child(state),
       )
       .when(!live, (el) => el.child(div().text_color(t.blocked).child(this.connection)))
+      .when(needs.count > 0, (el) =>
+        el.child(div().text_color(t.blocked).child(`${needs.count} need you`)),
+      )
       .child(
         chip(t, f.paused ? "resume" : "pause", "pause", (cx) =>
           this.run(
@@ -1114,6 +1130,7 @@ export default class Factory extends View {
       .gap(10);
     const f = this.factory;
     if (f === null) return panel;
+    const needs = this.needsYou();
     const token = this.selectedToken();
     return panel
       .when(this.flash !== null, (el) =>
@@ -1129,10 +1146,28 @@ export default class Factory extends View {
       .child(
         div()
           .font_semibold()
-          .child(f.alerts.length === 0 ? "nothing needs you" : `needs you (${f.alerts.length})`),
+          .child(needs.count === 0 ? "nothing needs you" : `needs you (${needs.count})`),
       )
       .children(
-        f.alerts.map((alert, index) =>
+        needs.agents.map((agent) =>
+          v_flex()
+            .id(`needs-${agent.terminal}`)
+            .gap(2)
+            .p(6)
+            .rounded(4)
+            .border(1)
+            .border_color(t.blocked)
+            .hover((s) => s.bg(t.hover))
+            .tooltip("Show this terminal")
+            .on_click(() =>
+              this.showTerminal({ terminal: agent.terminal, title: agent.title, status: "blocked" }),
+            )
+            .child(div().child(`${agent.program}: ${agent.title}`))
+            .child(div().text_color(t.muted).text_size(11).child(agent.space)),
+        ),
+      )
+      .children(
+        needs.alerts.map((alert, index) =>
           v_flex()
             .gap(4)
             .p(6)

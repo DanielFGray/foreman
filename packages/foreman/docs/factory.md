@@ -199,6 +199,11 @@ reading.
   tag on its corner. Every seat its model rule may use is on a spent account.
   The tooltip names the accounts. A block with one seat that can pay has no tag
   (`starvedBlocks` in `src/starved.ts`).
+- **Needs you** counts foreman's alerts and every herdr agent in state
+  `blocked` that is no token's agent (`needsYouOf` in `herdr/factory/floor.js`).
+  The top bar shows the count; the side panel lists each such agent as a row,
+  longest waiting first, and a click shows its terminal where `factory_terminals`
+  says.
 - **The side panel** shows the selected block, the selected token and the alerts, each with its
   actions. An action that ends or discards work (`cancel`, `close`, `kill`,
   `complete`, `release`, `requeue-fresh`) asks for a second click.
