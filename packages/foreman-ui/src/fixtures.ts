@@ -151,6 +151,8 @@ export const startFixtureServer = async (options?: {
   readonly port?: number;
   readonly trustedOrigins?: ReadonlyArray<string>;
   readonly page?: boolean;
+  /** The reading the server holds; the fixture reading when absent. */
+  readonly reading?: Published;
 }): Promise<FixtureServer> => {
   const folder = mkdtempSync(join(tmpdir(), "foreman-ui-fixtures-"));
   process.env["FOREMAN_PIPELINES"] = join(folder, "pipelines.json");
@@ -209,7 +211,7 @@ export const startFixtureServer = async (options?: {
     `).pipe(Effect.provide(store.layer)),
   );
 
-  const reading = fixtureReading();
+  const reading = options?.reading ?? fixtureReading();
   const readings = Layer.effect(ReadingsRef, SubscriptionRef.make(reading));
   const services = Layer.mergeAll(
     Records.layer,

@@ -1,0 +1,137 @@
+// A client of foreman's UI contract (`src/ui-contract.ts`) over the UI
+// server's WebSocket, speaking Effect RPC's JSON messages by hand: a mod
+// cannot load foreman's modules, so it cannot use Effect's own client.
+//
+// The messages: the client sends `Request {id, tag, payload, headers}` and,
+// for each `Chunk` of a stream, an `Ack` with that request's id, which lets
+// the server send the next chunk. The server answers a call with one `Exit`,
+// and a stream with `Chunk`s and, when it ends, an `Exit`. A `Defect` is a
+// failure of the connection itself.
+//
+// Streams survive a reconnect: `run` sends each open stream's request again
+// on every new socket, so a restarted `foreman serve` feeds the same views.
+import { WebSocket } from "websocket";
+
+export class UiClient {
+  constructor(url) {
+    this.url = url;
+    this.socket = null;
+    this.next = 1;
+    this.closed = false;
+    // Open streams by request id: tag, payload and what each value is handed to.
+    this.streams = new Map();
+    // Calls waiting for their Exit, by request id.
+    this.calls = new Map();
+  }
+
+  // Connects, and reconnects every 2 seconds after a loss, until `close`.
+  // `onState` hears "live" on each connect and "lost: <why>" on each loss.
+  async run(cx, onState) {
+    while (!this.closed) {
+      try {
+        this.socket = await WebSocket.connect(this.url);
+        onState("live");
+        for (const [id, stream] of this.streams) await this.request(id, stream.tag, stream.payload);
+        for (;;) this.receive(JSON.parse(String(await this.socket.read())));
+      } catch (error) {
+        this.socket = null;
+        for (const call of this.calls.values()) call.reject(new Error("the connection closed"));
+        this.calls.clear();
+        if (this.closed) return;
+        onState(`lost: ${reasonOf(error)}`);
+        await cx.sleep(2000);
+      }
+    }
+  }
+
+  // Opens a stream; each value goes to `onValue`, and an end to `onEnd(reason)`.
+  stream(tag, payload, onValue, onEnd) {
+    const id = String(this.next++);
+    this.streams.set(id, { tag, payload, onValue, onEnd });
+    if (this.socket !== null) this.request(id, tag, payload).catch(() => {});
+    return id;
+  }
+
+  // Ends a stream this client opened.
+  stop(id) {
+    if (!this.streams.delete(id) || this.socket === null) return;
+    this.send({ _tag: "Interrupt", requestId: id }).catch(() => {});
+  }
+
+  // Runs one call: resolves with its value, rejects with the reason it failed.
+  call(tag, payload) {
+    if (this.socket === null) return Promise.reject(new Error("foreman's UI server is not connected"));
+    const id = String(this.next++);
+    return new Promise((resolve, reject) => {
+      this.calls.set(id, { resolve, reject });
+      this.request(id, tag, payload).catch(reject);
+    });
+  }
+
+  async close() {
+    this.closed = true;
+    const socket = this.socket;
+    this.socket = null;
+    if (socket !== null) await socket.close();
+  }
+
+  receive(message) {
+    if (Array.isArray(message)) {
+      for (const one of message) this.receive(one);
+      return;
+    }
+    switch (message._tag) {
+      case "Chunk": {
+        const stream = this.streams.get(String(message.requestId));
+        if (stream === undefined) return;
+        for (const value of message.values) stream.onValue(value);
+        this.send({ _tag: "Ack", requestId: message.requestId }).catch(() => {});
+        return;
+      }
+      case "Exit": {
+        const id = String(message.requestId);
+        const call = this.calls.get(id);
+        if (call !== undefined) {
+          this.calls.delete(id);
+          if (message.exit._tag === "Success") call.resolve(message.exit.value);
+          else call.reject(new Error(causeReason(message.exit.cause)));
+          return;
+        }
+        const stream = this.streams.get(id);
+        if (stream === undefined) return;
+        this.streams.delete(id);
+        stream.onEnd(message.exit._tag === "Success" ? "ended" : causeReason(message.exit.cause));
+        return;
+      }
+      case "Defect":
+        throw new Error(reasonOf(message.defect));
+    }
+  }
+
+  request(id, tag, payload) {
+    return this.send({ _tag: "Request", id, tag, payload, headers: [] });
+  }
+
+  send(message) {
+    if (this.socket === null) return Promise.reject(new Error("not connected"));
+    return this.socket.write(JSON.stringify(message));
+  }
+}
+
+// The words a failed Exit's cause gives: a tagged error's detail or message,
+// a defect, or an interruption.
+export const causeReason = (cause) => {
+  const reasons = (Array.isArray(cause) ? cause : [cause]).map((part) => {
+    if (part?._tag === "Fail") return reasonOf(part.error);
+    if (part?._tag === "Die") return reasonOf(part.defect);
+    if (part?._tag === "Interrupt") return "interrupted";
+    return reasonOf(part);
+  });
+  return reasons.join("; ") || "failed";
+};
+
+export const reasonOf = (error) => {
+  if (typeof error === "string") return error;
+  if (error === null || typeof error !== "object") return String(error);
+  return error.detail ?? error.message ?? error.reason ?? JSON.stringify(error);
+};
