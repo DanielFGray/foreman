@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { placementOf, windowMoves, windowSpec } from "./windows.js";
+import { placementOf, terminalWindowSpec, windowMoves, windowSpec } from "./windows.js";
 
 const token = (key, terminal, lane = "authoring") => ({
   key,
@@ -67,5 +67,34 @@ describe("placementOf", () => {
     expect(placementOf({ factory_terminals: "tab" })).toBe("tab");
     expect(placementOf({})).toBe("window");
     expect(placementOf({ factory_terminals: "sideways" })).toBe("window");
+  });
+});
+
+describe("terminalWindowSpec", () => {
+  const spec = terminalWindowSpec({ terminal: "t5", title: "vim notes", folder: "/work/app" });
+
+  test("is keyed by terminal and kept across a restart", () => {
+    expect(spec.kind).toBe("window");
+    expect(spec.key).toBe("factory/terminal/t5");
+    expect(spec.keep).toBe(true);
+  });
+
+  test("has a title bar with no task over the terminal", () => {
+    const [bar, term] = spec.layout.children;
+    expect(bar.content).toEqual({
+      mod: "factory",
+      props: { part: "window", task: null, label: "vim notes", terminal: "t5" },
+    });
+    expect(term.content).toEqual({ terminal: "t5" });
+  });
+
+  test("shares its size and layout shape with a task's window", () => {
+    const task = windowSpec(token("a", "t7"));
+    expect([spec.width, spec.height, spec.layout.type]).toEqual([
+      task.width,
+      task.height,
+      task.layout.type,
+    ]);
+    expect(task.keep).toBeUndefined();
   });
 });

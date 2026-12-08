@@ -69,6 +69,8 @@ export const FactoryBox = S.Struct({
   column: S.Int,
   row: S.Int,
   outside: S.Boolean,
+  /** The project's checkout, or null for an outside project (no open space). */
+  directory: S.NullOr(S.String),
   /** Why the project's pipeline cannot run, or empty when it runs. */
   stopped: S.Array(S.String),
   /** Why the project's tracker did not answer, or null. */

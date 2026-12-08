@@ -1,5 +1,5 @@
 // Small pieces the Foreman pane's views draw.
-import { div, PathBuilder } from "gpui-kit";
+import { div, image, PathBuilder, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 
 // Every wire as one stroked path over the whole drawing, with its label at its
@@ -81,3 +81,52 @@ export const picker = (t, label, choices, current, onPick) =>
 // A wire's way out of its block in words: its label, or the port foreman names it by.
 export const portName = (wire) =>
   wire.label || (typeof wire.port === "number" ? `route ${wire.port}` : String(wire.port));
+
+// A strip of small chips, one per terminal that is not a task's agent
+// (`handsOf` in `floor.js`): the program's icon, else its name, with the
+// terminal's status as the colour of its border and dot. A click opens the
+// terminal in a window; the tooltip gives its title and folder.
+export const handStrip = (t, chips, z, onOpen) =>
+  h_flex()
+    .flex_wrap()
+    .items_center()
+    .gap(4 * z)
+    .children(
+      chips.map((chip) => {
+        const colour = statusColour(t, chip.status);
+        return h_flex()
+          .id(`hand-${chip.terminal}`)
+          .items_center()
+          .gap(3 * z)
+          .px(5 * z)
+          .rounded(4)
+          .border(1)
+          .border_color(colour)
+          .text_size(10 * z)
+          .text_color(t.muted)
+          .hover((s) => s.bg(t.hover))
+          .tooltip(`${chip.title}\n${chip.folder}`)
+          .on_click((_event, cx) => onOpen(chip, cx))
+          .child(div().size(6 * z).rounded(3).bg(colour))
+          .child(
+            chip.icon === null
+              ? chip.program
+              : chip.tint
+                ? svg(chip.icon).size(11 * z).text_color(t.foreground)
+                : image(chip.icon).w(11 * z).h(11 * z),
+          );
+      }),
+    );
+
+const statusColour = (t, status) => {
+  switch (status) {
+    case "working":
+      return t.working;
+    case "blocked":
+      return t.blocked;
+    case "done":
+      return t.done;
+    default:
+      return t.idle;
+  }
+};

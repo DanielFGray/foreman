@@ -21,30 +21,39 @@ import {
   hc,
   layoutOptions,
   openOverlay,
+  panes,
   props,
   run,
   setShared,
   shared,
+  spaces,
   theme,
 } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
 import {
   alertMarksOf,
   floorOf,
+  handsOf,
   LANE_NAMES,
   placeOf,
   ridePath,
   starvedAt,
   tokensByBlock,
 } from "./floor.js";
-import { chip } from "./parts.js";
+import { chip, handStrip } from "./parts.js";
 import { lastLines } from "./screen.js";
 import { INITIAL_PICKS, toggled } from "./chart.js";
 import { productionPage } from "./production.js";
 import { choicesOf } from "./actions.js";
 import { projectDrawing } from "./drawing.js";
 import { Desk } from "./desk.js";
-import { placementOf, windowMoves, windowSpec, WINDOWS_KEY } from "./windows.js";
+import {
+  placementOf,
+  terminalWindowSpec,
+  windowMoves,
+  windowSpec,
+  WINDOWS_KEY,
+} from "./windows.js";
 import { windowBar } from "./window-bar.js";
 
 const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
@@ -217,6 +226,12 @@ export default class Factory extends View {
     const wanted = wantedWindows();
     if (!wanted.includes(token.key)) setShared(WINDOWS_KEY, [...wanted, token.key]);
     this.openWindow(token);
+  }
+
+  // Shows any other terminal in a window. herdr keeps it by its key
+  // (`terminalWindowSpec`), so the floor holds nothing for it.
+  showTerminal(chip) {
+    openOverlay(terminalWindowSpec(chip));
   }
 
   openWindow(token) {
@@ -444,6 +459,16 @@ export default class Factory extends View {
     const f = this.factory;
     if (f === null) return div();
     const floor = floorOf(f);
+    const hands = handsOf(
+      f.boxes,
+      spaces(),
+      panes(),
+      f.boxes.flatMap((box) => box.tokens.map((token) => token.terminal)),
+    );
+    const tiles = [
+      ...floor.idle.map((name) => ({ key: name, name, chips: hands.byProject.get(name) ?? [] })),
+      ...hands.unplaced,
+    ];
     return v_flex()
       .gap(16 * this.zoom)
       .child(
@@ -451,20 +476,44 @@ export default class Factory extends View {
           .flex_wrap()
           .items_start()
           .gap(16 * this.zoom)
-          .children(floor.lines.map((line) => this.line(t, line))),
+          .children(
+            floor.lines.map((line) =>
+              this.line(t, line, hands.byProject.get(line.box.project) ?? []),
+            ),
+          ),
       )
-      .when(floor.idle.length > 0, (el) =>
+      .when(tiles.length > 0, (el) =>
         el.child(
-          div()
-            .text_color(t.muted)
-            .child(`idle: ${floor.idle.join(" · ")}`),
+          h_flex()
+            .flex_wrap()
+            .items_start()
+            .gap(8 * this.zoom)
+            .children(tiles.map((tile) => this.tile(t, tile))),
         ),
+      );
+  }
+
+  // An idle project, or a space in no project: its name over its terminals.
+  tile(t, { key, name, chips }) {
+    const z = this.zoom;
+    return v_flex()
+      .id(`tile-${key}`)
+      .flex_none()
+      .gap(4 * z)
+      .p(6 * z)
+      .rounded(6)
+      .border(1)
+      .border_color(t.border)
+      .text_size(11 * z)
+      .child(div().text_color(t.muted).child(name))
+      .when(chips.length > 0, (el) =>
+        el.child(handStrip(t, chips, z, (chip) => this.showTerminal(chip))),
       );
   }
 
   // One project's production line: its name and trouble, the projects it
   // waits for, and its drawing with its tokens.
-  line(t, { box, waitsFor }) {
+  line(t, { box, waitsFor }, chips) {
     const z = this.zoom;
     const counts = `${box.tokens.length} task${box.tokens.length === 1 ? "" : "s"}`;
     const trouble =
@@ -541,6 +590,11 @@ export default class Factory extends View {
           .children(
             waitsFor.map((wait) =>
               div().text_color(t.blocked).child(`waits for ${wait.project} (${wait.count})`),
+            ),
+          )
+          .when(chips.length > 0, (el) =>
+            el.child(
+              handStrip(t, chips, z, (chip) => this.showTerminal(chip)),
             ),
           ),
       )

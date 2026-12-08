@@ -6,6 +6,7 @@ import {
   beltSlots,
   blockStatsOf,
   floorOf,
+  handsOf,
   agentAt,
   starvedAt,
   RIDE_SPEED,
@@ -343,5 +344,90 @@ describe("placeOf", () => {
   test("another node or another wire is another place", () => {
     expect(placeOf(token("gate"))).not.toBe(placeOf(token("review")));
     expect(placeOf(token("gate"))).not.toBe(placeOf(token("gate", { from: "a", port: "q" })));
+  });
+});
+
+describe("handsOf", () => {
+  const dir = (project, directory) => box(project, 0, 0, [], { directory });
+  const space = (id, folder, tabs = ["tab-" + id], name = id) => ({
+    id,
+    name,
+    folder,
+    tabs: tabs.map((tab) => ({ id: tab })),
+  });
+  const pane = (terminal, tab, extra = {}) => ({
+    pane: "p-" + terminal,
+    terminal,
+    tab,
+    title: `title ${terminal}`,
+    cwd: "/work/app/src",
+    status: null,
+    program: { name: "zsh", icon: "icons/zsh.svg", tint: true },
+    ...extra,
+  });
+  const boxes = [dir("app", "/work/app"), dir("far", null)];
+
+  test("a space inside a project's checkout puts its terminals on that project", () => {
+    const hands = handsOf(boxes, [space("s1", "/work/app/packages/ui")], [pane("t1", "tab-s1")], []);
+    expect(hands.byProject.get("app").map((chip) => chip.terminal)).toEqual(["t1"]);
+    expect(hands.unplaced).toEqual([]);
+  });
+
+  test("a folder that only shares a name prefix is not inside the checkout", () => {
+    const hands = handsOf(boxes, [space("s1", "/work/app-two")], [pane("t1", "tab-s1")], []);
+    expect(hands.byProject.size).toBe(0);
+    expect(hands.unplaced.map((tile) => tile.name)).toEqual(["s1"]);
+  });
+
+  test("the deepest checkout wins when one holds another", () => {
+    const nested = [dir("app", "/work/app"), dir("inner", "/work/app/inner")];
+    const hands = handsOf(nested, [space("s1", "/work/app/inner/x")], [pane("t1", "tab-s1")], []);
+    expect([...hands.byProject.keys()]).toEqual(["inner"]);
+  });
+
+  test("a space in no project is a tile of its own, with its terminals as chips", () => {
+    const hands = handsOf(
+      boxes,
+      [space("s9", "/home/me", ["a", "b"], "notes")],
+      [pane("t1", "a"), pane("t2", "b")],
+      [],
+    );
+    expect(hands.unplaced).toEqual([
+      { key: "s9", name: "notes", chips: expect.any(Array) },
+    ]);
+    expect(hands.unplaced[0].chips.map((chip) => chip.terminal)).toEqual(["t1", "t2"]);
+  });
+
+  test("a task's agent terminal is left out, and so is a mod pane", () => {
+    const hands = handsOf(
+      boxes,
+      [space("s1", "/work/app")],
+      [pane("t1", "tab-s1"), pane("t2", "tab-s1"), pane(null, "tab-s1", { mod: "factory" })],
+      ["t2"],
+    );
+    expect(hands.byProject.get("app").map((chip) => chip.terminal)).toEqual(["t1"]);
+  });
+
+  test("a chip carries program, status and a tooltip of title and folder", () => {
+    const hands = handsOf(
+      boxes,
+      [space("s1", "/work/app")],
+      [pane("t1", "tab-s1", { status: "working", program: { name: "Claude Code", icon: null, tint: false } })],
+      [],
+    );
+    expect(hands.byProject.get("app")[0]).toEqual({
+      terminal: "t1",
+      program: "Claude Code",
+      icon: null,
+      tint: false,
+      status: "working",
+      title: "title t1",
+      folder: "/work/app/src",
+    });
+  });
+
+  test("a terminal with no live folder falls back to its space's folder", () => {
+    const hands = handsOf(boxes, [space("s1", "/work/app")], [pane("t1", "tab-s1", { cwd: null })], []);
+    expect(hands.byProject.get("app")[0].folder).toBe("/work/app");
   });
 });

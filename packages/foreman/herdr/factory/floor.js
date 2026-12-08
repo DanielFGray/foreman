@@ -32,6 +32,42 @@ export const floorOf = (factory) => {
   };
 };
 
+// The terminals that are not a task's agent, grouped by project. A space
+// belongs to the project whose checkout holds the space's folder (the deepest,
+// when one holds another); `byProject` maps a project name to its chips. A
+// space in no project is an `unplaced` tile with its terminals as chips.
+// `skip` is the terminals the floor already shows as tokens. A chip is what the
+// floor draws for one terminal: program, status, and the title and folder for
+// its tooltip. A mod pane has no terminal and gets no chip.
+export const handsOf = (boxes, spaces, panes, skip) => {
+  const skipped = new Set(skip);
+  const byProject = new Map();
+  const unplaced = [];
+  const projects = boxes.filter((box) => box.directory !== null);
+  for (const space of spaces) {
+    const tabs = new Set(space.tabs.map((tab) => tab.id));
+    const chips = panes
+      .filter((pane) => pane.terminal !== null && tabs.has(pane.tab) && !skipped.has(pane.terminal))
+      .map((pane) => ({
+        terminal: pane.terminal,
+        program: pane.program.name,
+        icon: pane.program.icon,
+        tint: pane.program.tint,
+        status: pane.status,
+        title: pane.title,
+        folder: pane.cwd ?? space.folder,
+      }));
+    const home = projects
+      .filter((box) => within(box.directory, space.folder))
+      .reduce((deepest, box) => (deepest === null || box.directory.length > deepest.directory.length ? box : deepest), null);
+    if (home === null) unplaced.push({ key: space.id, name: space.name, chips });
+    else byProject.set(home.project, [...(byProject.get(home.project) ?? []), ...chips]);
+  }
+  return { byProject, unplaced };
+};
+
+const within = (directory, folder) => folder === directory || folder.startsWith(`${directory}/`);
+
 // Which alerts the floor marks where they stand, by the scope the server
 // gives each (`FactoryAlert.scope`): `tasks` maps a token's key to its alerts,
 // `lines` a project to the alerts that mark its line header. Floor-scope

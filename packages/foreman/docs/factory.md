@@ -65,6 +65,15 @@ reading.
   four tokens (`MIN_GAP` in `src/pipeline-layout.ts`). A block's rate label
   still counts every waiting token at it, queued or not
   (`herdr/factory/drawing.js`, `floor.js`).
+- **Every terminal shows on the floor** (`handsOf` in `herdr/factory/floor.js`).
+  A herdr space belongs to the project whose checkout holds the space's folder
+  (`FactoryBox.directory`; the deepest, when one holds another). The terminals
+  of that space that are not a task's agent (shells, agents started by hand)
+  show as a strip of small chips on the line's header: the program's icon or
+  name, and the status as the chip's colour (working, blocked, done, idle). A
+  space in no project on the floor is a tile in the idle row, beside the idle
+  projects' tiles, with its terminals as the same chips. A chip's tooltip gives
+  the terminal's title and folder; a click opens it in a window.
 - **Zoom.** Ctrl+wheel or a pinch zooms the floor; a plain wheel scrolls it.
   GPUI has no transform that scales an element, so the drawing multiplies its
   own coordinates by the zoom.
@@ -101,6 +110,11 @@ reading.
   tab; `×` closes the window (`herdr/factory/windows.js`). A terminal has one
   size, so while a window shows it the agent's own pane takes the window's
   size.
+  A chip's window is bound to its terminal, not to a task: it is keyed
+  `factory/terminal/<address>`, is not in `factory.windows`, is not followed,
+  and herdr opens it again after a restart (`keep`). Its title bar shows the
+  terminal's live title, has no `tab` button, and `×` closes only the window
+  (`terminalWindowSpec`).
 - **Thumbnails show an agent's screen.** Hovering a token with an agent reads
   its terminal once (`hc read`) and adds the last 8 non-blank lines to the
   tooltip. The selected token's side-panel detail shows the last 16 lines in a

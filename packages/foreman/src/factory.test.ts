@@ -74,6 +74,14 @@ describe("factoryOf", () => {
     expect(boxOf(factory, "app").outside).toBe(false);
   });
 
+  test("gives each box its checkout, or null for an outside project", () => {
+    const factory = factoryOf(reading({ projects: ["app"] }), [
+      blocked("ts-1", "app", [blocker("ts-x", "far")]),
+    ]);
+    expect(boxOf(factory, "app").directory).toBe("/work/app");
+    expect(boxOf(factory, "far").directory).toBeNull();
+  });
+
   test("alerts on attention rows with their actions, stopped pipelines and unreachable trackers", () => {
     const factory = factoryOf(
       reading({
