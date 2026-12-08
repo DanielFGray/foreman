@@ -152,11 +152,14 @@ export const formatCount = (n) => trim(n);
 
 const trim = (n) => (n >= 100 || Number.isInteger(n) ? String(Math.round(n)) : n.toFixed(1));
 
-/** The range's start or end for the graph's x axis: a clock within a day, a date and clock beyond. */
+/**
+ * The range's start or end for the graph's x axis: a clock for a range shorter
+ * than a day, with the date from a day up, where the two ends share a clock.
+ */
 export const timeLabel = (ms, range) => {
   const date = new Date(ms);
   const clock = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return range === "1h" || range === "6h" || range === "24h"
+  return range === "1h" || range === "6h"
     ? clock
     : `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${clock}`;
 };
@@ -170,7 +173,7 @@ export const detailLines = (view, picked) => {
     const bits = step.parts.map((part) => `${part.name} ${part.total}`);
     if (step.time !== null)
       bits.push(`run p50 ${formatMinutes(step.time.p50)} · p90 ${formatMinutes(step.time.p90)}`);
-    lines.push(`${step.item}: ${bits.length === 0 ? "no parts" : bits.join(" · ")}`);
+    if (bits.length > 0) lines.push(`${step.item}: ${bits.join(" · ")}`);
   }
   if (picked.has(WASTE_KEY))
     lines.push(

@@ -83,10 +83,11 @@ export default class Factory extends View {
       this.client.run(cx, (state) => {
         this.connection = state;
         cx.notify();
+        // A call made while the socket is down fails at once, so each connect asks again.
+        if (state === "live") this.fetchProduction();
       }),
     );
     cx.timer.every(PRODUCTION_REFRESH_MS, () => this.fetchProduction());
-    this.fetchProduction();
   }
 
   // Asks for production under the tab's filters. An answer to an older

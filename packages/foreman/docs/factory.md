@@ -77,6 +77,28 @@ reading.
   switches to that terminal's space and tab. The side panel's `agent` button
   does the same for the selected token, and for each task at the selected
   block.
+- **Each block shows its rate and its queue.** Under the production tab's
+  range, a block shows the runs that closed at it per hour and the tokens
+  waiting at it (`blockStatsOf` in `herdr/factory/floor.js`). A composite
+  sums the blocks it covers. The bottleneck of a line is the agent or check
+  block whose queue would take longest to clear at its rate, a queue at a
+  block with no rate the longest. Gates and landings record no runs, so their
+  rate says nothing, and they are never the bottleneck. The queue is counted
+  from the live tokens, so a label agrees with the tokens under it.
+- **The production tab.** The top bar switches between the floor and the
+  production tab (`herdr/factory/production.js`, pure geometry in
+  `chart.js`). Tasks are the items, blocks the machines, and models spend
+  tokens and money as fuel. Production rows are what each kind of step turned
+  out over the range (authored, reviewed, checked, landed) and the waste
+  (runs that ended stopped, vanished or walled); consumption rows are what
+  each model spent, as cost, tokens or minutes. A click puts a row on the
+  graph; a picked step row shows its parts and its run time (p50, p90), and
+  the waste row its split by rung. The range, who launched the runs and the
+  project are filters; focusing a line sets the project. Foreman folds the
+  runs (`src/production.ts`, the `Production` verb; `src/production-view.ts`
+  holds the Schemas), and the mod only draws. The mod asks again on each
+  filter change and every minute, on either page, because the block labels
+  read the same answer.
 - **Requests go one at a time per draft** (`herdr/factory/requests.js`), in
   the order the operator made them, so each edit acts on the drawing the one
   before it left. While one waits, only its answers move the drawing; a stream

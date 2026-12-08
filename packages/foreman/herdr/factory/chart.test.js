@@ -14,6 +14,7 @@ import {
   productionRows,
   seriesPoints,
   toggled,
+  timeLabel,
 } from "./chart.js";
 
 describe("niceCeil", () => {
@@ -100,5 +101,12 @@ describe("rows over the fixture", () => {
     expect(lines[0]).toContain("approved 50");
     expect(lines[0]).toContain("p50");
     expect(lines[1].startsWith("waste:")).toBe(true);
+  });
+});
+
+describe("timeLabel", () => {
+  test("the two ends of a 24h range read differently", () => {
+    const to = Date.UTC(2026, 11, 8, 15, 3);
+    expect(timeLabel(to - 24 * 3600 * 1000, "24h")).not.toBe(timeLabel(to, "24h"));
   });
 });
