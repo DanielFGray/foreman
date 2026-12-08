@@ -1,6 +1,7 @@
 // Small pieces the Foreman pane's views draw.
 import { div, image, PathBuilder, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { ageText } from "./menu.js";
 import { buttonFill, buttonHover, fade } from "./style.js";
 
 // Every wire as one stroked path over the whole drawing, with its label at its
@@ -153,21 +154,22 @@ export const portName = (wire) =>
   wire.label || (typeof wire.port === "number" ? `route ${wire.port}` : String(wire.port));
 
 // A strip of small chips, one per terminal that is not a task's agent
-// (`handsOf` in `floor.js`): the program's icon, else its name, with the
-// terminal's status as the colour of its border and dot (a hover rings it in the accent). A click opens the
-// terminal in a window; the tooltip gives its title and folder. A right-click
-// calls `onEnd` (the caller arms, then ends the terminal on the second click);
-// the chip whose terminal is `armed` asks "end?" and a click on it calls `onEnd`.
-export const handStrip = (t, chips, z, onOpen, { armed, onEnd, badges }) =>
+// (`handsOf` in `floor.js`): the status as a dot and the border colour (a
+// hover rings it in the accent), the terminal's name, how long its state has
+// lasted, and its RAM badge. A click calls `onOpen`; a right-click calls
+// `onMenu` (it opens the chip's menu, `menu.js`). Hovering calls `onHover` and
+// shows `preview(chip)`, the terminal's last screen lines, under the tooltip.
+export const handStrip = (t, chips, z, { onOpen, onMenu, onHover, preview, badges, now }) =>
   h_flex()
     .flex_wrap()
     .items_center()
     .gap(4 * z)
     .children(
       chips.map((chip) => {
-        const asking = armed === chip.terminal;
-        const colour = asking ? t.blocked : statusColour(t, chip.status);
+        const colour = statusColour(t, chip.status);
         const badge = badges?.get(chip.terminal);
+        const age = ageText(chip.since, now);
+        const screen = preview(chip);
         return h_flex()
           .id(`hand-${chip.terminal}`)
           .items_center()
@@ -181,21 +183,27 @@ export const handStrip = (t, chips, z, onOpen, { armed, onEnd, badges }) =>
           .cursor_pointer()
           .hover((s) => s.bg(t.hover).border_color(t.accent))
           .tooltip(
-            `${chip.title}\n${chip.folder}${badge === undefined ? "" : `\n${badge.tip}`}\nright-click: end this terminal`,
+            `${chip.title}\n${chip.folder}${badge === undefined ? "" : `\n${badge.tip}`}\nright-click: menu${screen === "" ? "" : `\n\n${screen}`}`,
           )
-          .on_mouse_down("right", (_event, cx) => onEnd(chip, cx))
-          .on_click((_event, cx) => (asking ? onEnd(chip, cx) : onOpen(chip, cx)))
+          .on_hover((hovered) => {
+            if (hovered) onHover(chip);
+          })
+          .on_mouse_down("right", (_event, cx) => {
+            cx.stop_propagation();
+            onMenu(chip, cx);
+          })
+          .on_click((_event, cx) => onOpen(chip, cx))
           .child(div().size(6 * z).rounded(3).bg(colour))
-          .child(
-            asking
-              ? "end?"
-              : chip.icon === null
-              ? chip.program
-              : chip.tint
+          .when(chip.icon !== null, (el) =>
+            el.child(
+              chip.tint
                 ? svg(chip.icon).size(11 * z).text_color(t.foreground)
                 : image(chip.icon).w(11 * z).h(11 * z),
+            ),
           )
-          .when(badge !== undefined && !asking, (el) =>
+          .child(div().max_w(120 * z).truncate().text_color(t.foreground).child(chip.name))
+          .when(age !== "", (el) => el.child(age))
+          .when(badge !== undefined, (el) =>
             el.child(div().text_color(toneColour(t, badge.tone)).child(badge.text)),
           );
       }),

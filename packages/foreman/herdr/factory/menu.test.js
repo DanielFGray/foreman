@@ -1,0 +1,110 @@
+import { describe, expect, test } from "bun:test";
+import { ageText, chipMenu, spaceMenu, spaceRows } from "./menu.js";
+
+const chip = { terminal: "t1", pane: "p1", name: "build", title: "zsh", status: null };
+
+describe("ageText", () => {
+  test("is empty without a time and reads the time since a state began", () => {
+    expect(ageText(null, 1000)).toBe("");
+    expect(ageText(1000, 1000 + 3 * 60_000)).toBe("3m");
+    expect(ageText(0, 3_600_000 * 2)).toBe("2h");
+  });
+  test("a time in the future reads as zero", () => {
+    expect(ageText(5000, 1000)).toBe("0s");
+  });
+});
+
+describe("chipMenu", () => {
+  test("offers show, window, rename and end, in that order", () => {
+    expect(chipMenu(chip).map((item) => item.id)).toEqual(["show", "window", "rename", "end"]);
+  });
+  test("end runs terminal.kill only after a confirm text", () => {
+    const end = chipMenu(chip).find((item) => item.id === "end");
+    expect(end.act).toEqual({ do: "run", command: "terminal.kill", args: { terminal: "t1" } });
+    expect(end.confirm).toContain("build");
+  });
+  test("rename targets the pane and starts from the current name", () => {
+    const rename = chipMenu(chip).find((item) => item.id === "rename");
+    expect(rename.act).toEqual({
+      do: "rename",
+      command: "pane.rename",
+      args: { pane: "p1" },
+      current: "build",
+    });
+  });
+  test("show and window carry what a window needs", () => {
+    const [show, window] = chipMenu(chip);
+    expect(show.act).toEqual({ do: "show", chip: { terminal: "t1", title: "zsh", status: null } });
+    expect(window.act.do).toBe("window");
+  });
+});
+
+describe("spaceRows", () => {
+  const spaces = [
+    { id: "s1", name: "app", tabs: [{ id: "a" }, { id: "b" }] },
+    { id: "s2", name: "other", tabs: [{ id: "c" }] },
+  ];
+  const panes = [
+    { terminal: "t1", tab: "a" },
+    { terminal: "t2", tab: "b" },
+    { terminal: null, tab: "a" },
+    { terminal: "t3", tab: "c" },
+  ];
+  test("names each wanted space and counts its terminals, not mod panes", () => {
+    expect(spaceRows(["s1"], spaces, panes)).toEqual([{ id: "s1", name: "app", terminals: 2 }]);
+  });
+  test("drops a space that no longer exists", () => {
+    expect(spaceRows(["gone", "s2"], spaces, panes).map((row) => row.id)).toEqual(["s2"]);
+  });
+});
+
+describe("spaceMenu", () => {
+  const one = [{ id: "s1", name: "app", terminals: 2 }];
+  const two = [...one, { id: "s2", name: "app-2", terminals: 0 }];
+  const line = { project: "app", folder: "/w/app" };
+
+  test("a line with one space offers select, rename, new and close", () => {
+    expect(spaceMenu({ ...line, spaces: one }).map((item) => item.id)).toEqual([
+      "select:s1",
+      "rename:s1",
+      "new",
+      "close:s1",
+    ]);
+  });
+  test("new starts a space in the line's folder", () => {
+    const item = spaceMenu({ ...line, spaces: one }).find((one) => one.id === "new");
+    expect(item.act).toEqual({
+      do: "run",
+      command: "space.new",
+      args: { name: "app", folder: "/w/app", focus: false },
+    });
+  });
+  test("a tile with no project cannot start a space", () => {
+    const ids = spaceMenu({ project: null, folder: "/x", spaces: one }).map((item) => item.id);
+    expect(ids).not.toContain("new");
+  });
+  test("with several spaces each item names its space", () => {
+    const items = spaceMenu({ ...line, spaces: two });
+    expect(items.find((item) => item.id === "rename:s2").label).toContain("app-2");
+    expect(items.filter((item) => item.id.startsWith("close:"))).toHaveLength(2);
+  });
+  test("close confirms and says it ends the terminals", () => {
+    const close = spaceMenu({ ...line, spaces: one }).find((item) => item.id === "close:s1");
+    expect(close.act).toEqual({ do: "run", command: "space.close", args: { id: "s1" } });
+    expect(close.confirm).toContain("ends its 2 terminals");
+  });
+  test("close counts one terminal in the singular", () => {
+    const close = spaceMenu({ ...line, spaces: [{ id: "s", name: "n", terminals: 1 }] }).find(
+      (item) => item.id === "close:s",
+    );
+    expect(close.confirm).toContain("ends its 1 terminal");
+    expect(close.confirm).not.toContain("terminals");
+  });
+  test("select shows the space in main", () => {
+    const item = spaceMenu({ ...line, spaces: one }).find((one) => one.id === "select:s1");
+    expect(item.act).toEqual({ do: "run", command: "space.select", args: { id: "s1" } });
+  });
+  test("a line with no space offers only new", () => {
+    expect(spaceMenu({ ...line, spaces: [] }).map((item) => item.id)).toEqual(["new"]);
+  });
+});

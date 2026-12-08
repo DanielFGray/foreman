@@ -454,6 +454,9 @@ describe("handsOf", () => {
     );
     expect(hands.byProject.get("app")[0]).toEqual({
       terminal: "t1",
+      pane: "p-t1",
+      name: "Claude Code",
+      since: null,
       program: "Claude Code",
       icon: null,
       tint: false,
@@ -461,6 +464,15 @@ describe("handsOf", () => {
       title: "title t1",
       folder: "/work/app/src",
     });
+  });
+
+  test("a chip is named by its pane's name, else its agent's title, else its program; time comes from the agent", () => {
+    const agent = { address: "t1", title: "fixing bug", since: 42 };
+    const chipOf = (extra, agents) =>
+      handsOf(boxes, [space("s1", "/work/app")], [pane("t1", "tab-s1", extra)], [], agents).byProject.get("app")[0];
+    expect(chipOf({ name: "mine" }, [agent])).toMatchObject({ name: "mine", since: 42 });
+    expect(chipOf({}, [agent])).toMatchObject({ name: "fixing bug", since: 42 });
+    expect(chipOf({}, [])).toMatchObject({ name: "zsh", since: null });
   });
 
   test("a terminal with no live folder falls back to its space's folder", () => {
