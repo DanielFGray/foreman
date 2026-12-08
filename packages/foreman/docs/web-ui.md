@@ -55,6 +55,10 @@ The procedures are of two kinds:
 - **Streams**, which send a value at once and again at each change:
   - `Readings`: each new `Published` value.
   - `Factory`: the factory floor's view of each reading (`src/factory.ts`).
+  - `FloorLayout`: where the operator placed each project's card on the floor
+    (`src/floor-layout.ts`), read from `floor-layout.json` beside the config file
+    (`FOREMAN_FLOOR_LAYOUT` overrides). The `FloorPlace { places }` call saves
+    the places one drop changed in one write.
   - `Pipeline { project }`: what `foreman pipeline show --json` prints for the
     project, sent again when a change to the pipelines, drafts or plugins file
     changes it.

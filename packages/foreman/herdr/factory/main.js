@@ -66,8 +66,10 @@ import { findingsOf, findingText } from "./findings.js";
 import { projectDrawing } from "./drawing.js";
 import { cardOf, detailOf } from "./card.js";
 import { cardView } from "./card-view.js";
-import { alignedRect, centeredAt, fillZoom, fitZoom, flow, minimapOf, revealRect } from "./view.js";
+import { alignedRect, centeredAt, fillZoom, fitZoom, minimapOf, revealRect } from "./view.js";
 import { Desk } from "./desk.js";
+import { Drag } from "./drag.js";
+import { arrange, pushAside, snap } from "./places.js";
 import {
   placementOf,
   routeOf,
@@ -144,6 +146,12 @@ export default class Factory extends View {
     // its line, the view goal being settled (`applyGoal`), the key of the token
     // the view follows, and the rectangle the next frame scrolls to reveal.
     this.lineSizes = new Map();
+    // Where the operator placed each card (foreman's `FloorLayout`, project to
+    // `{ x, y }` at zoom 1), and the card being dragged: its project, its place
+    // when the press began and its size, at zoom 1.
+    this.places = new Map();
+    this.cardDrag = new Drag();
+    this.dragged = null;
     this.tokenAt = new Map();
     this.goal = null;
     this.goalTries = 0;
@@ -214,6 +222,15 @@ export default class Factory extends View {
         this.connection = `stream ended: ${reason}`;
         this.redraw();
       },
+    );
+    this.client.stream(
+      "FloorLayout",
+      null,
+      (layout) => {
+        this.places = new Map(Object.entries(layout.cards));
+        this.redraw();
+      },
+      (reason) => console.error(`floor layout ended: ${reason}`),
     );
     cx.spawn((cx) =>
       this.client.run(cx, (state) => {
@@ -741,13 +758,21 @@ export default class Factory extends View {
         cx.notify();
       })
       .on_pinch((event, cx) => this.zoomBy(event.delta, cx))
-      // A block drag (`desk.js`); a release outside the window never arrives, so the next press drops it.
-      .on_mouse_down("left", () => this.desk.drag.pressedAnywhere())
+      // A block drag (`desk.js`) or a card drag; a release outside the window
+      // never arrives, so the next press drops it.
+      .on_mouse_down("left", () => {
+        this.desk.drag.pressedAnywhere();
+        this.cardDrag.pressedAnywhere();
+      })
       .on_mouse_move((event, cx) => {
-        if (this.desk.dragMoved(this.drawn(event.position))) cx.notify();
+        const point = this.drawn(event.position);
+        const block = this.desk.dragMoved(point);
+        const card = this.cardDrag.moved(point);
+        if (block || card) cx.notify();
       })
       .on_mouse_up("left", (_event, cx) => {
         this.desk.dragReleased(cx);
+        this.dropCard(cx);
         cx.notify();
       })
       .child(wrapper);
@@ -771,19 +796,33 @@ export default class Factory extends View {
   // The lines' places in the scroll area, from their measured sizes, wrapped
   // as the floor wraps them. Empty before the first layout.
   linePlaces(view) {
+    const { known, arranged } = this.arranged(view);
+    const places = arranged.places.map((p) => ({ ...p, x: p.x + FLOOR_PAD, y: p.y + FLOOR_PAD }));
+    return {
+      known,
+      places,
+      width: arranged.width + 2 * FLOOR_PAD,
+      height: arranged.height + 2 * FLOOR_PAD,
+    };
+  }
+
+  // The measured cards in floor order, and where each stands in the floor's
+  // content (without its padding): placed cards at their saved places, the
+  // rest wrapped below them (`arrange`). Sizes are those last measured.
+  arranged(view) {
     const order = this.factory === null ? [] : cardOrder(floorOf(this.factory));
     const known = order.filter((project) => this.lineSizes.has(project));
-    const wrapped = flow(
-      known.map((project) => this.lineSizes.get(project)),
+    const arranged = arrange(
+      known.map((project) => {
+        const size = this.lineSizes.get(project);
+        return { key: project, w: size.width, h: size.height };
+      }),
+      this.places,
+      this.zoom,
       view.width - 2 * FLOOR_PAD,
       16 * this.zoom,
     );
-    const places = wrapped.places.map((p) => ({
-      ...p,
-      x: p.x + FLOOR_PAD,
-      y: p.y + FLOOR_PAD,
-    }));
-    return { known, places, width: wrapped.width + 2 * FLOOR_PAD, height: wrapped.height + 2 * FLOOR_PAD };
+    return { known, arranged };
   }
 
   minimap(t, lines, view) {
@@ -877,11 +916,13 @@ export default class Factory extends View {
           : this.zoom;
     const settled = this.goalTries > 0 && Math.abs(zoom - this.zoom) < 0.002;
     this.zoom = zoom;
-    const wrapped = flow(
+    const wrapped = arrange(
       known.map((project) => {
         const s = unit(project);
-        return { width: s.width * zoom, height: s.height * zoom };
+        return { key: project, w: s.width * zoom, h: s.height * zoom };
       }),
+      this.places,
+      zoom,
       room.width,
       16 * zoom,
     );
@@ -946,6 +987,7 @@ export default class Factory extends View {
     )
       return;
     this.lineSizes.set(project, next);
+    if (last !== undefined && last.zoom === next.zoom) this.pushFrom(project, cx);
     this.applyGoal();
     cx.notify();
   }
@@ -1170,26 +1212,59 @@ export default class Factory extends View {
       f.power ?? null,
     );
     const open = new Set([...this.expanded, this.selectedToken()?.project, this.desk.focus]);
-    const place = ({ box, waitsFor = [] }) => {
+    const place = ({ box, waitsFor = [] }, free) => {
       const chips = hands.byProject.get(box.project) ?? [];
       const spaceIds = hands.spaceIds.get(box.project) ?? [];
       const full = !box.outside && detailOf(box.project, open, this.zoom) === "full";
       return box.outside || full
-        ? this.line(t, { box, waitsFor }, chips, spaceIds, this.expanded.has(box.project))
+        ? this.line(t, { box, waitsFor }, chips, spaceIds, !free && this.expanded.has(box.project))
         : this.summary(t, box, chips, spaceIds, findings);
     };
     const boxes = [
       ...floor.lines,
       ...floor.idle.map((name) => ({ box: f.boxes.find((box) => box.project === name) })),
     ];
+    // A card the operator placed stands where `places` says, in a layer at the
+    // top of the floor; the others wrap below it. The card being dragged
+    // floats above both.
+    const z = this.zoom;
+    const lifted = this.cardDrag.dragging() ? this.dragged?.project : undefined;
+    const placed = boxes.filter(({ box }) => this.places.has(box.project) && box.project !== lifted);
+    const wrapped = boxes.filter(({ box }) => !this.places.has(box.project) && box.project !== lifted);
+    const layer = arrange(
+      placed.flatMap(({ box }) => {
+        const size = this.lineSizes.get(box.project);
+        return size === undefined ? [] : [{ key: box.project, w: size.width, h: size.height }];
+      }),
+      this.places,
+      z,
+      0,
+      16 * z,
+    );
     return v_flex()
-      .gap(16 * this.zoom)
+      .relative()
+      .gap(16 * z)
+      .when(placed.length > 0, (el) =>
+        el.child(
+          div()
+            .relative()
+            .w_full()
+            .h(Math.max(0, layer.height))
+            .children(
+              placed.map((one) => {
+                const at = this.places.get(one.box.project);
+                return div().absolute().left(at.x * z).top(at.y * z).child(place(one, true));
+              }),
+            ),
+        ),
+      )
+      .when(lifted !== undefined, (el) => this.draggedCard(el, t, boxes, place))
       .child(
         h_flex()
           .flex_wrap()
           .items_start()
           .gap(16 * this.zoom)
-          .children(boxes.map(place)),
+          .children(wrapped.map((one) => place(one, false))),
       )
       .when(tiles.length > 0, (el) =>
         el.child(
@@ -1233,7 +1308,7 @@ export default class Factory extends View {
       ...box.tokens.flatMap((token) => [token.key, token.terminal]),
       ...chips.map((chip) => chip.terminal),
     );
-    return cardView(t, data, this.zoom, {
+    return this.draggable(cardView(t, data, this.zoom, {
       on: {
         expand: (cx) => this.setExpanded(box.project, true, cx),
         draw: (cx) => {
@@ -1267,7 +1342,112 @@ export default class Factory extends View {
       },
       colour: colorOf,
       dim: !lit,
+    }), box.project);
+  }
+
+  // `el` starts a drag of `project`'s card on a press. A press that moves only
+  // a few pixels is a click, and nothing here reacts to it.
+  draggable(el, project) {
+    return el.on_mouse_down("left", (event, _cx) => this.pressCard(project, event));
+  }
+
+  // Where each measured card stands now, at zoom 1: `{ key, x, y, w, h }`, rounded.
+  standing(view) {
+    const { known, arranged } = this.arranged(view);
+    const z = this.zoom;
+    return known.map((project, at) => {
+      const p = arranged.places[at];
+      return {
+        key: project,
+        x: Math.round(p.x / z),
+        y: Math.round(p.y / z),
+        w: Math.round(p.w / z),
+        h: Math.round(p.h / z),
+      };
     });
+  }
+
+  pressCard(project, event) {
+    const stood = this.standing(this.scroll.viewport_size()).find((rect) => rect.key === project);
+    if (stood === undefined) return;
+    this.dragged = { project, start: { x: stood.x, y: stood.y }, size: { w: stood.w, h: stood.h } };
+    // The rectangle sits at the origin, so `floating()` is how far the pointer moved.
+    this.cardDrag.press(project, this.drawn(event.position), { x: 0, y: 0, width: 0, height: 0 }, () => []);
+  }
+
+  // The dragged card's place now, at zoom 1: where the pointer took it, and
+  // that snapped to the grid.
+  dragPlace() {
+    const move = this.cardDrag.floating();
+    if (move === null || this.dragged === null) return null;
+    const { start } = this.dragged;
+    const at = { x: start.x + move.x / this.zoom, y: start.y + move.y / this.zoom };
+    return { at, snapped: { x: snap(at.x), y: snap(at.y) } };
+  }
+
+  // The dragged card floats under the pointer, with an outline where a drop
+  // would put it.
+  draggedCard(el, t, boxes, place) {
+    const drag = this.dragPlace();
+    const one = boxes.find(({ box }) => box.project === this.dragged?.project);
+    if (drag === null || one === undefined) return el;
+    const z = this.zoom;
+    const { size } = this.dragged;
+    return el
+      .child(
+        div()
+          .absolute()
+          .left(drag.snapped.x * z)
+          .top(drag.snapped.y * z)
+          .w(size.w * z)
+          .h(size.h * z)
+          .rounded(6)
+          .border(2)
+          .border_color(t.accent),
+      )
+      .child(div().absolute().left(drag.at.x * z).top(drag.at.y * z).opacity(0.9).child(place(one, true)));
+  }
+
+  // The drag ended: put the card on its snapped place, push the cards it
+  // overlaps aside, and have foreman save every place that changed.
+  dropCard(cx) {
+    const dragged = this.dragged;
+    const drag = this.dragPlace();
+    this.cardDrag.released();
+    this.dragged = null;
+    cx.notify();
+    if (dragged === null || drag === null) return;
+    this.settle(dragged.project, drag.snapped, dragged.size);
+  }
+
+  // Sets `project`'s place and pushes the placed cards it overlaps aside.
+  settle(project, place, size) {
+    const rects = this.standing(this.scroll.viewport_size()).filter(
+      (rect) => this.places.has(rect.key) && rect.key !== project,
+    );
+    const mover = { key: project, ...place, w: size.w, h: size.h };
+    const moved = pushAside([...rects, mover], project);
+    this.save([{ key: project, ...place }, ...moved]);
+  }
+
+  // A placed card's size changed (expanded, collapsed): it pushes the placed
+  // cards it now overlaps. It keeps its own place.
+  pushFrom(project, cx) {
+    if (!this.places.has(project) || this.cardDrag.dragging()) return;
+    const rects = this.standing(this.scroll.viewport_size()).filter((rect) => this.places.has(rect.key));
+    const moved = pushAside(rects, project);
+    if (moved.length > 0) this.save(moved);
+    cx.notify();
+  }
+
+  // Keeps the places at once and has foreman save them; foreman's layout
+  // stream then confirms them.
+  save(cards) {
+    for (const { key, x, y } of cards) this.places.set(key, { x, y });
+    this.redraw();
+    this.client
+      .call("FloorPlace", { places: cards.map(({ key, x, y }) => ({ project: key, x, y })) })
+      .catch((error) => console.error(`floor place: ${reasonOf(error)}`));
   }
 
   // A project with no blocks starts from one of the standard pipelines (`StartFrom`).
@@ -1360,7 +1540,7 @@ export default class Factory extends View {
         (el) => el.opacity(DIM),
       )
       .child(
-        h_flex()
+        this.draggable(h_flex(), box.project)
           .on_mouse_down("right", () =>
             this.openSpaceMenu(box.project, box.project, box.directory, spaceIds),
           )

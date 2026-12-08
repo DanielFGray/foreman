@@ -40,6 +40,7 @@ import { ProductionQuery, ProductionView } from "./production-view.ts";
 import { Candidate, ModelBoard, ModelWrite } from "./models-board.ts";
 import { Published, PublishedRow } from "./published-schema.ts";
 import { FactoryView } from "./factory-view.ts";
+import { FloorLayout, PlacedCard } from "./floor-layout.ts";
 import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
 
 const flowField = Flow.pipe(S.withDecodingDefault(Effect.succeed("across" as const)));
@@ -54,6 +55,19 @@ export const Readings = Rpc.make("Readings", {
 export const Factory = Rpc.make("Factory", {
   success: FactoryView,
   stream: true,
+});
+
+/** Where the operator placed each project's card on the floor: pushed at once and after each change. */
+export const FloorLayoutStream = Rpc.make("FloorLayout", {
+  success: FloorLayout,
+  stream: true,
+});
+
+/** Saves the places of the cards one drop moved: the dragged card and those it pushed aside. */
+export const FloorPlace = Rpc.make("FloorPlace", {
+  payload: { places: S.Array(PlacedCard) },
+  success: FloorLayout,
+  error: S.Union([RewriteError]),
 });
 
 export const Pipeline = Rpc.make("Pipeline", {
@@ -260,6 +274,8 @@ export const CompositePrompt = Rpc.make("CompositePrompt", {
 export const UiContract = RpcGroup.make(
   Readings,
   Factory,
+  FloorLayoutStream,
+  FloorPlace,
   Pipeline,
   Queue,
   PipelineShow,

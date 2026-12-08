@@ -20,6 +20,11 @@ export class Paths extends Context.Service<
     readonly drafts: string;
     /** Plugin definitions (`FOREMAN_PLUGINS`, else `plugins.json` in the config directory). */
     readonly plugins: string;
+    /**
+     * Where the operator placed each project's card on the factory floor
+     * (`FOREMAN_FLOOR_LAYOUT`, else `floor-layout.json` beside the config file).
+     */
+    readonly floorLayout: string;
     /** Published reading (`FOREMAN_STATE`, else under `$XDG_STATE_HOME/foreman`). */
     readonly published: string;
     /**
@@ -76,6 +81,10 @@ export class Paths extends Context.Service<
       pipelines,
       drafts,
       plugins: override("FOREMAN_PLUGINS", path.join(configDirectory, "plugins.json")),
+      floorLayout: override(
+        "FOREMAN_FLOOR_LAYOUT",
+        path.join(path.dirname(configFile), "floor-layout.json"),
+      ),
       published: override("FOREMAN_STATE", path.join(stateDirectory, "state.json")),
       checkouts,
       linearToken: path.join(configDirectory, "linear-token.json"),
@@ -96,6 +105,7 @@ export const resolve = (): {
   readonly pipelines: string;
   readonly drafts: string;
   readonly plugins: string;
+  readonly floorLayout: string;
   readonly published: string;
   readonly checkouts: string;
   readonly linearToken: string;
