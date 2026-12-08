@@ -109,7 +109,7 @@ const reading = (input: {
 }): Published => ({
   version: PUBLISHED_VERSION,
   dispatcher: { state: "running" },
-  policy: S.decodeUnknownSync(Policy)({}),
+  policy: S.decodeSync(Policy)({}),
   policyError: null,
   observedAt: NOW,
   availableMemory: null,
