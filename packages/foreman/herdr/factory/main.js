@@ -16,6 +16,7 @@ import { checking, props, theme } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
 import { floorOf, LANE_NAMES, LANE_WIDTH, PAD, HEADER, HOLD_LINE, TOKEN } from "./floor.js";
 import { choicesOf } from "./actions.js";
+import { projectDrawing } from "./drawing.js";
 
 const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
 const SLIDE_MS = 450;
@@ -27,18 +28,25 @@ export default class Factory extends View {
     this.selected = null;
     this.armed = null;
     this.flash = null;
+    // The project opened from its box, and its pipeline drawing once it arrives.
+    this.project = null;
+    this.drawing = null;
+    this.drawingStream = null;
     if (checking()) return;
+    // init's cx outlives the call; a stream value arrives long after any
+    // event handler's cx has expired, so every redraw from a stream uses it.
+    this.redraw = () => cx.notify();
     this.client = new UiClient(props()?.url ?? DEFAULT_URL);
     this.client.stream(
       "Factory",
       null,
       (factory) => {
         this.factory = factory;
-        cx.notify();
+        this.redraw();
       },
       (reason) => {
         this.connection = `stream ended: ${reason}`;
-        cx.notify();
+        this.redraw();
       },
     );
     cx.spawn((cx) =>
@@ -116,9 +124,51 @@ export default class Factory extends View {
       );
   }
 
+  // Opens a project's drawing in place of the floor, or goes back with null.
+  open(project, cx) {
+    if (this.drawingStream !== null) this.client.stop(this.drawingStream);
+    this.project = project;
+    this.drawing = null;
+    this.drawingStream =
+      project === null
+        ? null
+        : this.client.stream(
+            "Pipeline",
+            { project, flow: "across" },
+            (shown) => {
+              this.drawing = shown.drawing;
+              this.redraw();
+            },
+            (reason) => {
+              this.drawing = { failed: reason };
+              this.redraw();
+            },
+          );
+    cx.notify();
+  }
+
+  projectView(t, f) {
+    const box = f.boxes.find((found) => found.project === this.project);
+    const header = h_flex()
+      .gap(10)
+      .mb(10)
+      .items_center()
+      .child(button(t, "back", "← floor", (cx) => this.open(null, cx)))
+      .child(div().font_semibold().child(this.project))
+      .child(div().text_color(t.muted).child(box === undefined ? "" : `${box.tokens.length} tasks`));
+    const body =
+      this.drawing === null
+        ? div().text_color(t.muted).child("drawing…")
+        : this.drawing.failed !== undefined
+          ? div().text_color(t.blocked).child(this.drawing.failed)
+          : projectDrawing(t, this.drawing, box?.tokens ?? [], (token, x, y) => this.token(t, { token, x, y }));
+    return div().child(header).child(body);
+  }
+
   floor(t) {
     const f = this.factory;
     if (f === null) return div();
+    if (this.project !== null) return this.projectView(t, f);
     const floor = floorOf(f);
     const links = floor.links.map(({ link, points, width }) => {
       let path = PathBuilder.stroke(width).move_to(points[0][0], points[0][1]);
@@ -150,6 +200,7 @@ export default class Factory extends View {
       .when(box.outside, (el) => el.opacity(0.55))
       .child(
         h_flex()
+          .id(`open-${box.project}`)
           .absolute()
           .left(PAD)
           .top(0)
@@ -157,6 +208,7 @@ export default class Factory extends View {
           .w(width - PAD * 2)
           .items_center()
           .justify_between()
+          .when(!box.outside, (el) => el.hover((s) => s.text_color(t.accent)).on_click((_event, cx) => this.open(box.project, cx)))
           .child(div().font_semibold().child(box.project))
           .child(div().text_color(trouble !== null ? t.blocked : t.muted).child(trouble ?? (box.outside ? "no open space" : counts))),
       );

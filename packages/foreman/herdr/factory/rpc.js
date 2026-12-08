@@ -84,7 +84,14 @@ export class UiClient {
       case "Chunk": {
         const stream = this.streams.get(String(message.requestId));
         if (stream === undefined) return;
-        for (const value of message.values) stream.onValue(value);
+        // A failing handler is the view's bug, not the connection's: report it and read on.
+        for (const value of message.values) {
+          try {
+            stream.onValue(value);
+          } catch (error) {
+            console.error(`${stream.tag} value: ${reasonOf(error)}`);
+          }
+        }
         this.send({ _tag: "Ack", requestId: message.requestId }).catch(() => {});
         return;
       }
