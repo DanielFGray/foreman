@@ -28,7 +28,6 @@ import {
   run,
   setShared,
   settings,
-  shared,
   knownAgents,
   spaces,
   theme,
@@ -71,6 +70,9 @@ import {
 } from "./windows.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
+import { chipMenu, spaceMenu, spaceRows } from "./menu.js";
+import { initMenu, menuSize, menuView } from "./menu-view.js";
+import { listOf, showInMain, showTerminal } from "./show.js";
 
 const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
 const SLIDE_MS = 450;
@@ -99,6 +101,7 @@ export default class Factory extends View {
     this.part = props()?.part ?? "floor";
     if (this.part === "bar") return initBar(this, cx);
     if (this.part === "window") return;
+    if (this.part === "menu") return initMenu(this, cx);
     this.factory = null;
     // Where each alert is marked on the floor (`alertMarksOf`), kept with the last factory.
     this.marks = alertMarksOf([]);
@@ -267,7 +270,7 @@ export default class Factory extends View {
       case "window":
         return this.undock(token);
       case "main":
-        return this.showInMain(token.terminal);
+        return showInMain(token.terminal);
       default:
         return run("agent.focus", { terminal: token.terminal });
     }
@@ -278,35 +281,6 @@ export default class Factory extends View {
     const wanted = listOf(WINDOWS_KEY);
     if (!wanted.includes(token.key)) setShared(WINDOWS_KEY, [...wanted, token.key]);
     this.openWindow(token);
-  }
-
-  // Shows any other terminal ({ terminal, title, status }) where the layout's
-  // placement choice says; only an agent can show in the agent block.
-  showTerminal(chip) {
-    switch (routeOf(placementOf(layoutOptions()), { task: false, agent: chip.status !== null })) {
-      case "main":
-        return this.showInMain(chip.terminal);
-      case "agent":
-        return run("agent.focus", { terminal: chip.terminal });
-      default:
-        return this.windowTerminal(chip);
-    }
-  }
-
-  // `pane.focus` on the model pane selects its space and tab; the terminal form
-  // would prefer a floor window that shows the same terminal.
-  showInMain(terminal) {
-    const pane = panes().find((one) => one.terminal === terminal);
-    if (pane !== undefined) run("pane.focus", { pane: pane.pane });
-  }
-
-  // Shows a terminal in a window, and lists it in the shared
-  // `TERMINAL_WINDOWS_KEY` so a tidy finds it (`windows.js`).
-  windowTerminal(chip) {
-    const listed = listOf(TERMINAL_WINDOWS_KEY);
-    if (!listed.includes(chip.terminal))
-      setShared(TERMINAL_WINDOWS_KEY, [...listed, chip.terminal]);
-    openOverlay(terminalWindowSpec(chip));
   }
 
   openWindow(token) {
@@ -332,18 +306,6 @@ export default class Factory extends View {
     [...this.windows.values()].forEach((shown, i) => {
       shown.id = ids[i];
     });
-  }
-
-  // A right-click on a chip arms it; the next click ends its terminal.
-  endTerminal(chip, cx) {
-    if (this.armed !== `end:${chip.terminal}`) {
-      this.armed = `end:${chip.terminal}`;
-      cx.notify();
-      return;
-    }
-    this.armed = null;
-    run("terminal.kill", { terminal: chip.terminal });
-    cx.notify();
   }
 
   // The RAM badges of the last power reading, built once per reading.
@@ -384,14 +346,37 @@ export default class Factory extends View {
     cx.notify();
   }
 
-  // The hand strip's props: which chip is armed to end, and what ends it.
+  // The hand strip's props: what a click, a right-click and a hover do.
   handsOf(t, chips) {
-    const armed = this.armed?.startsWith("end:") ? this.armed.slice(4) : null;
-    return handStrip(t, chips, this.zoom, (chip) => this.showTerminal(chip), {
-      armed,
+    return handStrip(t, chips, this.zoom, {
+      onOpen: (chip) => showTerminal(chip),
+      onMenu: (chip) => this.openMenu(chip.name, chipMenu(chip)),
+      onHover: (chip) =>
+        this.readScreen({ key: chip.terminal, terminal: chip.terminal }, GLANCE_LINES, "glance"),
+      preview: (chip) => (this.glance?.key === chip.terminal ? this.glance.text : ""),
       badges: this.badges()?.terminals ?? new Map(),
-      onEnd: (chip, cx) => this.endTerminal(chip, cx),
+      now: Date.now(),
     });
+  }
+
+  // Opens a right-click menu (`menu.js`) as a popup at the pointer; the popup is
+  // another copy of this mod (`menu-view.js`).
+  openMenu(title, items) {
+    openOverlay({
+      mod: "factory",
+      kind: "popup",
+      props: { part: "menu", title, items },
+      ...menuSize(items.length),
+    });
+  }
+
+  // The menu of a line header or a tile over the spaces `ids`; `project` is null
+  // for a tile that is no project's.
+  openSpaceMenu(title, project, folder, ids) {
+    this.openMenu(
+      title,
+      spaceMenu({ project, folder, spaces: spaceRows(ids, spaces(), panes()) }),
+    );
   }
 
   // A "+" that opens a row of what can start in `target` ({ project, folder,
@@ -451,6 +436,7 @@ export default class Factory extends View {
   render() {
     const t = theme();
     if (this.part === "window") return windowBar(t, props());
+    if (this.part === "menu") return menuView(t, this);
     if (this.part === "bar") return chromeBar(t, this);
     if (this.tab === "production") return this.productionTab(t);
     return v_flex()
@@ -866,6 +852,7 @@ export default class Factory extends View {
       spaces(),
       panes(),
       f.boxes.flatMap((box) => box.tokens.map((token) => token.terminal)),
+      agents(),
     );
     const tiles = [
       ...floor.idle.map((name) => ({
@@ -875,6 +862,7 @@ export default class Factory extends View {
         project: name,
         folder: f.boxes.find((box) => box.project === name).directory,
         space: hands.spaceIds.get(name)?.[0] ?? null,
+        spaceIds: hands.spaceIds.get(name) ?? [],
       })),
       ...hands.unplaced,
     ];
@@ -891,7 +879,7 @@ export default class Factory extends View {
                 t,
                 line,
                 hands.byProject.get(line.box.project) ?? [],
-                hands.spaceIds.get(line.box.project)?.[0] ?? null,
+                hands.spaceIds.get(line.box.project) ?? [],
               ),
             ),
           ),
@@ -908,9 +896,10 @@ export default class Factory extends View {
   }
 
   // An idle project, or a space in no project: its name over its terminals.
-  tile(t, { key, name, chips, project, folder, space }) {
+  tile(t, { key, name, chips, project, folder, space, spaceIds = [space] }) {
     const z = this.zoom;
     return card(t, `tile-${key}`)
+      .on_mouse_down("right", () => this.openSpaceMenu(name, project ?? null, folder, spaceIds))
       .flex()
       .flex_col()
       .flex_none()
@@ -931,7 +920,7 @@ export default class Factory extends View {
 
   // One project's production line: its name and trouble, the projects it
   // waits for, and its drawing with its tokens.
-  line(t, { box, waitsFor }, chips, space) {
+  line(t, { box, waitsFor }, chips, spaceIds) {
     const z = this.zoom;
     const counts = `${box.tokens.length} task${box.tokens.length === 1 ? "" : "s"}`;
     const trouble =
@@ -986,6 +975,9 @@ export default class Factory extends View {
       .when(box.outside, (el) => el.opacity(0.55))
       .child(
         h_flex()
+          .on_mouse_down("right", () =>
+            this.openSpaceMenu(box.project, box.project, box.directory, spaceIds),
+          )
           .gap(10)
           .items_center()
           .text_size(12 * z)
@@ -1022,7 +1014,7 @@ export default class Factory extends View {
               this.starter(t, box.project, {
                 project: box.project,
                 folder: box.directory,
-                space,
+                space: spaceIds[0] ?? null,
               }),
             ),
           )
@@ -1247,7 +1239,7 @@ export default class Factory extends View {
       .children(
         needs.agents.map((agent) =>
           row(t, `needs-${agent.terminal}`, () =>
-            this.showTerminal({ terminal: agent.terminal, title: agent.title, status: "blocked" }),
+            showTerminal({ terminal: agent.terminal, title: agent.title, status: "blocked" }),
           )
             .flex()
             .flex_col()
@@ -1441,11 +1433,4 @@ const clock = (iso) => {
   return Number.isNaN(date.getTime())
     ? iso
     : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-};
-
-// The task keys that have a window (`windows.js`).
-// A shared list of keys (`windows.js`), empty when unset.
-const listOf = (key) => {
-  const keys = shared(key);
-  return Array.isArray(keys) ? keys : [];
 };

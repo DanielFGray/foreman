@@ -40,8 +40,9 @@ export const floorOf = (factory) => {
 // carries its space's id and folder. `skip` is the terminals the floor already shows as tokens. A chip is what the
 // floor draws for one terminal: program, status, and the title and folder for
 // its tooltip. A mod pane has no terminal and gets no chip.
-export const handsOf = (boxes, spaces, panes, skip) => {
+export const handsOf = (boxes, spaces, panes, skip, agents = []) => {
   const skipped = new Set(skip);
+  const agentAt = new Map(agents.map((agent) => [agent.address, agent]));
   const byProject = new Map();
   const spaceIds = new Map();
   const unplaced = [];
@@ -52,6 +53,9 @@ export const handsOf = (boxes, spaces, panes, skip) => {
       .filter((pane) => pane.terminal !== null && tabs.has(pane.tab) && !skipped.has(pane.terminal))
       .map((pane) => ({
         terminal: pane.terminal,
+        pane: pane.pane,
+        name: pane.name ?? agentAt.get(pane.terminal)?.title ?? pane.program.name,
+        since: agentAt.get(pane.terminal)?.since ?? null,
         program: pane.program.name,
         icon: pane.program.icon,
         tint: pane.program.tint,

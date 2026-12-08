@@ -1,0 +1,90 @@
+// The popup that a right-click on the floor opens (`menu.js` makes its items).
+// It is another copy of this mod (`part: "menu"`), so it holds its own state:
+// the item armed to confirm, and the text input of a rename. A mod's text input
+// must be made in `init` or a handler, never in `render`.
+import { div } from "gpui-kit";
+import { v_flex, InputState, Input } from "gpui-base";
+import { closeOverlay, props, run } from "herdr";
+import { row } from "./parts.js";
+import { showTerminal, windowTerminal } from "./show.js";
+
+const ITEM_HEIGHT = 26;
+const PAD = 12;
+const RENAME_HEIGHT = 70;
+
+// The popup's size for a menu of `count` items.
+export const menuSize = (count) => ({
+  width: 260,
+  height: Math.max(RENAME_HEIGHT, count * ITEM_HEIGHT + PAD + 22),
+});
+
+export const initMenu = (view, _cx) => {
+  view.armed = null;
+  view.renaming = null;
+  view.input = InputState.new({ placeholder: "name" });
+  view.input.on("submit", () => {
+    const { command, args } = view.renaming;
+    const name = view.input.value().trim();
+    if (name === "") return;
+    close();
+    run(command, { ...args, name });
+  });
+};
+
+export const menuView = (t, view) => {
+  const { title, items } = props();
+  if (view.renaming !== null)
+    return v_flex()
+      .size_full()
+      .p(6)
+      .gap(4)
+      .bg(t.popover)
+      .text_color(t.foreground)
+      .text_size(12)
+      .child(div().text_color(t.muted).child(`rename ${title}`))
+      .child(Input.new(view.input).h(22).px(6).rounded(4).border(1).border_color(t.border));
+  return v_flex()
+    .size_full()
+    .p(6)
+    .bg(t.popover)
+    .text_color(t.foreground)
+    .text_size(12)
+    .child(div().px(6).pb(2).text_color(t.muted).truncate().child(title))
+    .children(
+      items.map((item) => {
+        const asking = view.armed === item.id;
+        return row(t, `menu-${item.id}`, (_event, cx) => pick(view, item, cx))
+          .px(6)
+          .h(ITEM_HEIGHT)
+          .rounded(4)
+          .flex()
+          .items_center()
+          .when(asking, (el) => el.text_color(t.blocked))
+          .child(asking ? item.confirm : item.label);
+      }),
+    );
+};
+
+// A click on an item: one that needs a confirm arms first, a rename opens its
+// input, the rest run and close the popup.
+const pick = (view, item, cx) => {
+  if (item.confirm !== undefined && view.armed !== item.id) {
+    view.armed = item.id;
+    cx.notify();
+    return;
+  }
+  const { act } = item;
+  if (act.do === "rename") {
+    view.renaming = act;
+    view.input.set_value(act.current);
+    view.input.focus();
+    cx.notify();
+    return;
+  }
+  close();
+  if (act.do === "show") showTerminal(act.chip);
+  else if (act.do === "window") windowTerminal(act.chip);
+  else run(act.command, act.args);
+};
+
+const close = () => closeOverlay(props().overlay);

@@ -1,0 +1,38 @@
+// Shows a terminal that is not a task's agent. The floor and its menu popup
+// (`menu-view.js`) are separate copies of the mod, so both call these.
+import { layoutOptions, openOverlay, panes, run, setShared, shared } from "herdr";
+import { placementOf, routeOf, terminalWindowSpec, TERMINAL_WINDOWS_KEY } from "./windows.js";
+
+// A shared list of keys (`windows.js`), empty when unset.
+export const listOf = (key) => {
+  const keys = shared(key);
+  return Array.isArray(keys) ? keys : [];
+};
+
+// Shows a terminal ({ terminal, title, status }) where the layout's placement
+// choice says; only an agent can show in the agent block.
+export const showTerminal = (chip) => {
+  switch (routeOf(placementOf(layoutOptions()), { task: false, agent: chip.status !== null })) {
+    case "main":
+      return showInMain(chip.terminal);
+    case "agent":
+      return run("agent.focus", { terminal: chip.terminal });
+    default:
+      return windowTerminal(chip);
+  }
+};
+
+// `pane.focus` on the model pane selects its space and tab; the terminal form
+// would prefer a floor window that shows the same terminal.
+export const showInMain = (terminal) => {
+  const pane = panes().find((one) => one.terminal === terminal);
+  if (pane !== undefined) run("pane.focus", { pane: pane.pane });
+};
+
+// Shows a terminal in a window, and lists it in the shared
+// `TERMINAL_WINDOWS_KEY` so a tidy finds it (`windows.js`).
+export const windowTerminal = (chip) => {
+  const listed = listOf(TERMINAL_WINDOWS_KEY);
+  if (!listed.includes(chip.terminal)) setShared(TERMINAL_WINDOWS_KEY, [...listed, chip.terminal]);
+  openOverlay(terminalWindowSpec(chip));
+};

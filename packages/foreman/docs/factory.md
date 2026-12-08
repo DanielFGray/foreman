@@ -93,15 +93,28 @@ reading.
   A herdr space belongs to the project whose checkout holds the space's folder
   (`FactoryBox.directory`; the deepest, when one holds another). The terminals
   of that space that are not a task's agent (shells, agents started by hand)
-  show as a strip of small chips on the line's header: the program's icon or
-  name, and the status as the chip's colour (working, blocked, done, idle). A
+  show as a strip of small chips on the line's header: a status dot (working,
+  blocked, done, idle; a shell is idle), the terminal's name (its pane name,
+  else its agent's title, else its program), how long its state has lasted
+  (`since` from `agents()`: "3m", "1h"; none for a shell) and its RAM badge. A
   space in no project on the floor is a tile in the idle row, beside the idle
   projects' tiles, with its terminals as the same chips. A chip's tooltip gives
-  the terminal's title and folder; a click shows it where `factory_terminals`
+  the terminal's title, folder and, on hover, the last lines of its screen (the
+  read a token's tooltip uses); a click shows it where `factory_terminals`
   says (`routeOf`): `window` opens a window; `split` shows an agent in the
   agent block, and a shell, which that block cannot show, in a window; `tab`
   and `main` show it in the layout's terminal block.
-- **Power** draws the `power` reading as RAM on a grid
+- **Right-click menus** (`menu.js` builds the items as data, `menu-view.js`
+  draws them). herdr has no menu API for a mod, so a right-click opens a
+  `popup` overlay at the pointer that is another copy of this mod
+  (`part: "menu"`), with the items as props. An item with a confirm text asks
+  on its first click and runs on its second. A chip's menu: show (by the
+  placement rule), move to a window, rename (`pane.rename`, through a text
+  input in the popup) and end (`terminal.kill`, with confirm). A line header's
+  and a tile's menu has, for each space of the line or tile: select
+  (`space.select`), rename (`space.rename`) and close (`space.close`, whose
+  confirm says it ends the space's terminals); and, for a project, a new space
+  in its checkout (`space.new`, without taking focus).
   (`herdr/factory/power.js` holds the rules, `power-panel.js` the drawing;
   `bun test` runs the rules). Sizes all go through `formatBytes` ("340M",
   "1.2G").
@@ -121,7 +134,7 @@ reading.
     processes) and the kernel's recent OOM kills. A leftover is a process in no
     terminal's tree; the tab lists those of 256 MiB or more with the "no input"
     icon (`LEFTOVER_MIN_BYTES`: a smaller one is not worth a click). Its `end`
-    button follows the terminal chip: right-click arms it, the next click runs
+    button arms on a right-click, the next click runs
     `kill` through the mod's `exec`, only while the pid still carries the name
     it was read with. Foreman never ends a leftover itself.
   - *Findings* gain `hog` (a task or line holding 30% of the machine, or the
@@ -132,8 +145,7 @@ reading.
   (`knownAgents`). A choice starts in the project's folder as a new tab of the
   project's open space (`tab.new`), or as a new space named for the project when
   it has none (`space.new`); neither takes focus (`startCommand`, `handsOf`'s
-  `spaceIds`). A right-click on a chip arms it ("end?", red border); the next
-  click runs `terminal.kill`. The top bar's `tidy` opens every open window again
+  `spaceIds`). A chip's `end` is in its menu. The top bar's `tidy` opens every open window again
   in a grid over the floor (`tidyPlaces`). herdr cannot list open windows, so a
   terminal window is listed in the shared value `factory.terminal-windows`: a
   chip's click adds its terminal, the window's `×` removes it, and tidy drops a
