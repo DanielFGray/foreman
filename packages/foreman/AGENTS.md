@@ -1114,10 +1114,10 @@ running tick publishes its reading and _then_ works, so its age tells a reader w
 fleet is doing: seconds mean a fleet cycling on its poll interval; minutes mean a
 tick is inside something long, usually a landing running a test suite. Without
 it a working fleet and a wedged one look identical. The same reading carries
-`availableMemory` and per-worker RSS (`workerMemory`), from Linux `/proc`, so
-the status line can show what agents hold beside that age. The figure is a hint
-— free below the largest live worker means another would not fit — never a
-dispatch gate; `slots` still meters concurrency.
+`availableMemory` and `power` (what each terminal, task and project line holds
+in PSS, leftover processes in checkouts, memory pressure and recent OOM kills),
+from Linux `/proc`. The figures are hints, never a dispatch gate; `slots` still
+meters concurrency.
 
 Each source kind allows only the actions that make sense there, and `rowFor`
 finds no row for an action the row cannot take, so `runAction` refuses it. Decisions are named from the task's
