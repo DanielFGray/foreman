@@ -9,17 +9,14 @@ import { join } from "node:path";
 import type { BrowserCommand } from "vitest/node";
 import { BunServices } from "@effect/platform-bun";
 import { Effect } from "effect";
-import { readDrafts, updateDrafts } from "foreman/pipeline-draft";
-import { readPipelines, updatePipelines } from "foreman/pipeline-file";
-import { type Drawing, EMPTY_PIPELINE } from "foreman/pipeline";
 import type { Policy } from "foreman/policy";
 import { readPolicy } from "foreman/policy-file";
-import { FIXTURE_PIPELINES, freePort } from "../../src/fixtures.ts";
+import { freePort } from "../../src/fixtures.ts";
 
 const serverScript = fileURLToPath(new URL("./ui-server-process.ts", import.meta.url));
 
 let child: Bun.Subprocess<"ignore", "pipe", "inherit"> | undefined;
-/** The fixture folder the child writes its pipelines and drafts files into. */
+/** The fixture folder the child writes its policy file into. */
 let fixtureFolder: string | undefined;
 
 /** Resolves with the child's port and folder once it prints its ready line; keeps draining stdout after that. */
@@ -76,67 +73,6 @@ export const stopUiServer: BrowserCommand<[], void> = async () => {
   child = undefined;
   fixtureFolder = undefined;
 };
-
-/**
- * Removes a block from a project's open draft in the drafts file, as another
- * process writing the file would. The UI server then holds no such block, and
- * an edit that names it is refused.
- */
-export const removeDraftBlock: BrowserCommand<[project: string, block: string], void> = (
-  _context,
-  project,
-  block,
-) =>
-  onFixtures((folder) =>
-    Effect.gen(function* () {
-      const saved = (yield* readPipelines(join(folder, "pipelines.json"))).value.pipelines[project];
-      return yield* updateDrafts(join(folder, "pipelines.draft.json"), (drafts) => {
-        // With no draft open, the server's fresh draft starts from the saved pipeline.
-        const draft = drafts[project] ?? {
-          base: saved ?? null,
-          pipeline: saved ?? EMPTY_PIPELINE,
-          composites: {},
-          bases: {},
-        };
-        const nodes = draft.pipeline.nodes.filter((node) => node.id !== block);
-        return { ...drafts, [project]: { ...draft, pipeline: { nodes } } };
-      });
-    }).pipe(Effect.asVoid),
-  );
-
-/**
- * Restores the pipelines file to the drawn project the fixture server seeds,
- * and drops every open draft, so a test starts from the fixture's own state.
- */
-export const resetPipelines: BrowserCommand<[], void> = () =>
-  onFixtures((folder) =>
-    Effect.gen(function* () {
-      yield* updatePipelines(join(folder, "pipelines.json"), () => FIXTURE_PIPELINES);
-      yield* updateDrafts(join(folder, "pipelines.draft.json"), () => ({}));
-    }).pipe(Effect.asVoid),
-  );
-
-/** The pipeline `foreman` runs for a project, as the pipelines file holds it on disk. */
-export const savedPipeline: BrowserCommand<[project: string], Drawing | null> = (
-  _context,
-  project,
-) =>
-  onFixtures((folder) =>
-    readPipelines(join(folder, "pipelines.json")).pipe(
-      Effect.map((read) => read.value.pipelines[project] ?? null),
-    ),
-  );
-
-/** The open draft for a project, as the drafts file holds it on disk. */
-export const draftPipeline: BrowserCommand<[project: string], Drawing | null> = (
-  _context,
-  project,
-) =>
-  onFixtures((folder) =>
-    readDrafts(join(folder, "pipelines.draft.json")).pipe(
-      Effect.map((read) => read.value[project]?.pipeline ?? null),
-    ),
-  );
 
 /** The policy the UI server wrote, as the dispatcher would read it: the default when there is no file yet. */
 export const storedPolicy: BrowserCommand<[], Policy> = () =>

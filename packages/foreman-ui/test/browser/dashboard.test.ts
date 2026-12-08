@@ -74,7 +74,6 @@ describe("dashboard", () => {
     expect(document.querySelector<HTMLDetailsElement>("[data-testid=section-landed]")?.open).toBe(
       false,
     );
-    await expect.element(page.getByTestId("project-amux")).toMatchTextContent(/graph/);
     await expect.element(page.getByTestId("dispatcher-state")).toMatchTextContent("no reading yet");
   });
 

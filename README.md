@@ -67,7 +67,7 @@ it off, or onto Reviewers to make it a reviewer.
 ## Workflows
 
 A project starts with an empty pipeline and takes no task until you build one
-from blocks, on the project's page (`foreman open <project>`) or with
+from blocks, in the herdr-app Foreman pane's Pipeline view or with
 `foreman pipeline edit`. An empty drawing can also start from a standard
 pipeline (checkout, worktree or direct), which you then edit and save.
 `foreman pipeline show <project>` prints the one it runs.

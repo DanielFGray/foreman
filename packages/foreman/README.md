@@ -687,13 +687,28 @@ What it starts by itself is the policy's to say; see above.
 foreman opens workspaces in the session it is running in, so serve must
 reach that hc server.
 
-### The page
+### The factory floor and the status page
 
-serve also serves the operator's page at `http://127.0.0.1:7341`
-(`FOREMAN_UI_PORT` sets the port). `foreman open <project>` opens a project's
-page. The server listens on this machine only, and it refuses a request that
-names a host it does not know. This stops a web page from reaching it through
-DNS rebinding.
+serve also runs the UI server at `http://127.0.0.1:7341` (`FOREMAN_UI_PORT`
+sets the port). The server listens on this machine only, and it refuses a
+request that names a host it does not know. This stops a web page from
+reaching it through DNS rebinding.
+
+Two clients use it:
+
+- **The factory floor**, a herdr-app mod in `herdr/factory/`: every project's
+  tasks as tokens in their stage, live, with the fleet controls, the quota
+  meters and what needs you. A click on a project's name opens its pipeline
+  drawing. Link the folder into herdr-app's mods folder and put it in a layout:
+
+  ```bash
+  ln -s "$PWD/herdr/factory" ~/.config/herdr-app/mods/factory
+  ```
+
+  A layout block shows it with `"content": { "mod": "factory" }`; the `url`
+  prop names another UI server.
+- **The status page**, served at the address above: the fleet, the rows that
+  need you with their actions, and one line per project.
 
 The page can dispatch agents and land code, and it has no login. To use it
 from a phone, reach it through [Tailscale](https://tailscale.com), which admits
