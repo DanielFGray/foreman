@@ -6,6 +6,7 @@ import { authoredBy, directBase, reviewedBy } from "../lap.ts";
 import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
 import { queueFrom } from "../queue.ts";
 import { walledSeats } from "../quota.ts";
+import { starvedBlocks } from "../starved.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
 
@@ -261,6 +262,7 @@ export const dispatchFrom = (
     held,
     orphans,
     providers,
+    starved: starvedBlocks(pipelines, seats, providers),
     outOfQuota,
     queue: ordered,
     yours,

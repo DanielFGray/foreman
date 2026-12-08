@@ -110,6 +110,7 @@ const LONG_DESCRIPTION = [
 
 const state: FleetState = {
   projects: [],
+  starved: [],
   repos: new Map(),
   urls: new Map(),
   pullRequests: new Map(),

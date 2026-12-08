@@ -107,6 +107,9 @@ export const factoryOf = (reading: Published, blocked: ReadonlyArray<BlockedTask
     unreachable: reading.projects.find((found) => found.name === project)?.unreachable ?? null,
     tokens: tokens.filter((token) => token.project === project),
     holds: [...(holds.get(project)?.values() ?? [])],
+    starved: reading.starved
+      .filter((block) => block.project === project)
+      .map(({ node, accounts }) => ({ node, accounts: [...accounts] })),
   }));
   return {
     observedAt: reading.observedAt,

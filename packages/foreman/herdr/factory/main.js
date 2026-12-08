@@ -383,7 +383,14 @@ export default class Factory extends View {
               drawing,
               definitionOpen ? [] : box.tokens,
               {
-                block: (block, tokens) => this.desk.blockView(t, box.project, block, tokens),
+                block: (block, tokens) =>
+                  this.desk.blockView(
+                    t,
+                    box.project,
+                    block,
+                    tokens,
+                    this.quotaBadge(t, box, block.id),
+                  ),
                 token: (token, x, y, size) => this.token(t, { token, x, y, size }),
                 over: this.desk.pluses(t, box.project, drawing),
               },
@@ -512,6 +519,27 @@ export default class Factory extends View {
         onClick(cx);
       })
       .child("!");
+  }
+
+  // A small "quota" tag on the corner of an agent block that cannot run now
+  // because every seat it may use is on a spent account. The tooltip names the
+  // accounts. Null for any other block.
+  quotaBadge(t, box, node) {
+    const stopped = box.starved.find((block) => block.node === node);
+    if (stopped === undefined) return null;
+    return div()
+      .id(`quota-${box.project}-${node}`)
+      .absolute()
+      .top(-5 * this.zoom)
+      .right(-5 * this.zoom)
+      .px(3)
+      .rounded(99)
+      .bg(t.blocked)
+      .text_color(t.canvas)
+      .font_semibold()
+      .text_size(8 * this.zoom)
+      .tooltip(`out of quota: ${stopped.accounts.join(", ")}`)
+      .child("quota");
   }
 
   side(t) {

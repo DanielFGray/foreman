@@ -181,6 +181,12 @@ export const Published = S.Struct({
   ),
   rows: S.Array(PublishedRow),
   /**
+   * The agent blocks that cannot run now: every seat their model rule may
+   * draw is on a spent account (`accounts`, by provider). A block with one seat
+   * that can pay is not listed.
+   */
+  starved: S.Array(S.Struct({ project: S.String, node: S.String, accounts: S.Array(S.String) })),
+  /**
    * Each task that stands at a block, in the order the dispatcher placed
    * them: the queue first, in dispatch order. A task outside any pipeline is
    * left out.

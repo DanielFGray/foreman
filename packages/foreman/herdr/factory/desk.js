@@ -212,7 +212,7 @@ export class Desk {
 
   // One block on a line. A click selects it (shift-click picks it for a
   // composite), or answers the editor when it waits for a block.
-  blockView(t, project, block, tokens) {
+  blockView(t, project, block, tokens, badge = null) {
     const z = this.zoom;
     const focused = this.focus === project;
     const selected = focused && this.selected === block.id;
@@ -266,7 +266,8 @@ export class Desk {
           .flex_1()
           .truncate()
           .child(block.summary || block.id),
-      );
+      )
+      .children(badge === null ? [] : [badge]);
   }
 
   // The "+" on each wire of the focused line.

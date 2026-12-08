@@ -4,6 +4,7 @@ import type { AgentRole, Worker } from "../fleet.ts";
 import type { Project } from "../projects.ts";
 import { DEFAULT_POLICY, type Permit, type Policy, type Scopes, type Step } from "../policy.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
+import type { StarvedBlock } from "../starved.ts";
 import type { PullRequestReading } from "../pull-request-landing.ts";
 import type { EpicProgress, Item } from "../records.ts";
 import type { ProjectHoldReason } from "../repository.ts";
@@ -98,6 +99,8 @@ export interface FleetState {
    * numbers it stopped on.
    */
   readonly providers: ReadonlyArray<Provider>;
+  /** The agent blocks that cannot run now because every seat they may use is on a spent account. */
+  readonly starved: ReadonlyArray<StarvedBlock>;
   /** The operator's policy as this reading found it. */
   readonly policy: Policy;
   /** The fleet's workspaces of known tasks: the roster slots are counted from. */
@@ -384,6 +387,7 @@ export const EMPTY_FLEET: FleetState = {
   orphans: [],
   held: [],
   providers: [],
+  starved: [],
   policy: DEFAULT_POLICY,
   workers: [],
   policyError: undefined,
