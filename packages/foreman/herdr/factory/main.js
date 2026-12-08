@@ -55,7 +55,6 @@ import { projectDrawing } from "./drawing.js";
 import { alignedRect, centeredAt, fillZoom, fitZoom, flow, minimapOf, revealRect } from "./view.js";
 import { Desk } from "./desk.js";
 import {
-  mainCommands,
   placementOf,
   routeOf,
   terminalWindowSpec,
@@ -285,8 +284,11 @@ export default class Factory extends View {
     }
   }
 
+  // `pane.focus` on the model pane selects its space and tab; the terminal form
+  // would prefer a floor window that shows the same terminal.
   showInMain(terminal) {
-    for (const [name, args] of mainCommands(terminal, spaces(), panes())) run(name, args);
+    const pane = panes().find((one) => one.terminal === terminal);
+    if (pane !== undefined) run("pane.focus", { pane: pane.pane });
   }
 
   // Shows a terminal in a window, and lists it in the shared

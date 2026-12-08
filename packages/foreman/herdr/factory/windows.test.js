@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  mainCommands,
   placementOf,
   routeOf,
   terminalWindowSpec,
@@ -169,26 +168,3 @@ describe("routeOf", () => {
   });
 });
 
-describe("mainCommands", () => {
-  const spaces = [
-    { id: "s1", tabs: [{ id: "a" }] },
-    { id: "s2", tabs: [{ id: "b" }, { id: "c" }] },
-  ];
-  const panes = [
-    { pane: "p1", terminal: "t1", tab: "a" },
-    { pane: "p2", terminal: "t2", tab: "c" },
-    { pane: "p3", terminal: null, tab: "c" },
-  ];
-
-  test("selects the terminal's space and tab, then focuses its pane", () => {
-    expect(mainCommands("t2", spaces, panes)).toEqual([
-      ["space.select", { id: "s2" }],
-      ["tab.select", { id: "c" }],
-      ["pane.focus", { pane: "p2" }],
-    ]);
-  });
-
-  test("gives nothing for a terminal herdr does not show", () => {
-    expect(mainCommands("t9", spaces, panes)).toEqual([]);
-  });
-});

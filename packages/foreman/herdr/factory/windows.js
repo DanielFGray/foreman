@@ -31,7 +31,7 @@ export const placementOf = (options) =>
   PLACEMENTS.includes(options?.factory_terminals) ? options.factory_terminals : "window";
 
 // How a terminal shows under `placement`: "window", "agent" (`agent.focus`,
-// which an agent block and an agent's tab obey) or "main" (`mainCommands`).
+// which an agent block and an agent's tab obey) or "main" (herdr's `pane.focus` on its model pane, which selects its space and tab).
 // `task` is a task's agent; `agent` is any terminal whose program reports a
 // status. The agent block shows agents only, so a shell falls back to a window.
 // A task's agent under `tab` keeps `agent.focus`; every other terminal shows
@@ -49,20 +49,6 @@ export const routeOf = (placement, { task, agent }) => {
   }
 };
 
-// The commands that show `terminal` in the layout's terminal block, which
-// shows the active tab of the shown space: select that space and tab, then
-// focus the pane. Nothing for a terminal that has no pane.
-export const mainCommands = (terminal, spaces, panes) => {
-  const pane = panes.find((one) => one.terminal === terminal);
-  const space = pane && spaces.find((one) => one.tabs.some((tab) => tab.id === pane.tab));
-  return space === undefined
-    ? []
-    : [
-        ["space.select", { id: space.id }],
-        ["tab.select", { id: pane.tab }],
-        ["pane.focus", { pane: pane.pane }],
-      ];
-};
 
 // The folder name the install guide links this mod under (docs/factory.md);
 // the title bar inside each window is this mod with `part: "window"`.

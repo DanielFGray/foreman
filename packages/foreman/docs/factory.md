@@ -122,9 +122,8 @@ reading.
   the floor (the default), in the layout's agent block beside the floor
   (`split`), in its own space and tab (`tab`), or in the layout's terminal block
   below the floor (`main`). `split` and `tab` run herdr-app's `agent.focus`; an
-  agent block shows the agent it chose. `main` runs `space.select`,
-  `tab.select` and `pane.focus` for the terminal's space, tab and pane
-  (`mainCommands` in `herdr/factory/windows.js`). The side panel's
+  agent block shows the agent it chose. `main` runs `pane.focus` on
+  the terminal's pane, which selects its space and tab. The side panel's
   `agent` button does the same for the selected token and for each task at the
   selected block; with any choice but `window`, a `window` button beside it
   opens the window instead.
