@@ -36,6 +36,9 @@ const WIDTH = 760;
 const HEIGHT = 480;
 const BAR = 28;
 
+// The size every window opens at, for `tidyPlaces`.
+export const WINDOW_SIZE = { width: WIDTH, height: HEIGHT };
+
 const windowOf = (key, props, terminal, extra) => ({
   kind: "window",
   key: `${MOD}/${key}`,
@@ -84,4 +87,19 @@ export const windowMoves = (wanted, shown, tokens) => {
   const wants = new Set(wanted);
   for (const key of shown.keys()) if (!wants.has(key)) close.push(key);
   return { open, close };
+};
+
+// Top-left places for `count` windows of `size` in a grid over `area`, row by
+// row. The columns are as many as fit; when the rows would run past the area
+// they overlap upward, never closer than a title bar, so every title bar stays
+// reachable. A window wider than the area still gets one column at the margin.
+export const tidyPlaces = (count, area, size, gap = 12) => {
+  const columns = Math.max(1, Math.floor((area.width - gap) / (size.width + gap)));
+  const rows = Math.ceil(count / columns);
+  const fit = rows > 1 ? (area.height - 2 * gap - size.height) / (rows - 1) : size.height + gap;
+  const rowStep = Math.max(BAR, Math.min(size.height + gap, fit));
+  return Array.from({ length: count }, (_, i) => ({
+    x: gap + (i % columns) * (size.width + gap),
+    y: gap + Math.floor(i / columns) * rowStep,
+  }));
 };

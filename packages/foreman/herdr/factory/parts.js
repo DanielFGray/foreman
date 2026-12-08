@@ -85,15 +85,18 @@ export const portName = (wire) =>
 // A strip of small chips, one per terminal that is not a task's agent
 // (`handsOf` in `floor.js`): the program's icon, else its name, with the
 // terminal's status as the colour of its border and dot. A click opens the
-// terminal in a window; the tooltip gives its title and folder.
-export const handStrip = (t, chips, z, onOpen) =>
+// terminal in a window; the tooltip gives its title and folder. A right-click
+// calls `onEnd` (the caller arms, then ends the terminal on the second click);
+// the chip whose terminal is `armed` asks "end?" and a click on it calls `onEnd`.
+export const handStrip = (t, chips, z, onOpen, { armed, onEnd }) =>
   h_flex()
     .flex_wrap()
     .items_center()
     .gap(4 * z)
     .children(
       chips.map((chip) => {
-        const colour = statusColour(t, chip.status);
+        const asking = armed === chip.terminal;
+        const colour = asking ? t.blocked : statusColour(t, chip.status);
         return h_flex()
           .id(`hand-${chip.terminal}`)
           .items_center()
@@ -105,11 +108,14 @@ export const handStrip = (t, chips, z, onOpen) =>
           .text_size(10 * z)
           .text_color(t.muted)
           .hover((s) => s.bg(t.hover))
-          .tooltip(`${chip.title}\n${chip.folder}`)
-          .on_click((_event, cx) => onOpen(chip, cx))
+          .tooltip(`${chip.title}\n${chip.folder}\nright-click: end this terminal`)
+          .on_mouse_down("right", (_event, cx) => onEnd(chip, cx))
+          .on_click((_event, cx) => (asking ? onEnd(chip, cx) : onOpen(chip, cx)))
           .child(div().size(6 * z).rounded(3).bg(colour))
           .child(
-            chip.icon === null
+            asking
+              ? "end?"
+              : chip.icon === null
               ? chip.program
               : chip.tint
                 ? svg(chip.icon).size(11 * z).text_color(t.foreground)

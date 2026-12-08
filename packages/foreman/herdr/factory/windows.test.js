@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { placementOf, terminalWindowSpec, windowMoves, windowSpec } from "./windows.js";
+import {
+  placementOf,
+  terminalWindowSpec,
+  tidyPlaces,
+  windowMoves,
+  windowSpec,
+} from "./windows.js";
 
 const token = (key, terminal, lane = "authoring") => ({
   key,
@@ -96,5 +102,34 @@ describe("terminalWindowSpec", () => {
       task.layout.type,
     ]);
     expect(task.keep).toBeUndefined();
+  });
+});
+
+describe("tidyPlaces", () => {
+  const size = { width: 100, height: 60 };
+
+  test("lays windows left to right, then on the next row", () => {
+    const places = tidyPlaces(3, { width: 250, height: 400 }, size, 10);
+    expect(places).toEqual([
+      { x: 10, y: 10 },
+      { x: 120, y: 10 },
+      { x: 10, y: 80 },
+    ]);
+  });
+
+  test("makes one column when a window is wider than the area", () => {
+    const places = tidyPlaces(2, { width: 50, height: 400 }, size, 10);
+    expect(places.map((p) => p.x)).toEqual([10, 10]);
+  });
+
+  test("overlaps rows upward, keeping a title bar's height, when they do not fit", () => {
+    const places = tidyPlaces(4, { width: 130, height: 200 }, size, 10);
+    expect(places.map((p) => p.y)).toEqual([10, 50, 90, 130]);
+    const tight = tidyPlaces(3, { width: 130, height: 50 }, size, 10);
+    expect(tight[1].y - tight[0].y).toBe(28);
+  });
+
+  test("places nothing for no windows", () => {
+    expect(tidyPlaces(0, { width: 500, height: 500 }, size)).toEqual([]);
   });
 });

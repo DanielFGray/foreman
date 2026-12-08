@@ -36,12 +36,14 @@ export const floorOf = (factory) => {
 // belongs to the project whose checkout holds the space's folder (the deepest,
 // when one holds another); `byProject` maps a project name to its chips. A
 // space in no project is an `unplaced` tile with its terminals as chips.
-// `skip` is the terminals the floor already shows as tokens. A chip is what the
+// `spaceIds` maps a project name to the ids of its spaces; an unplaced tile
+// carries its space's id and folder. `skip` is the terminals the floor already shows as tokens. A chip is what the
 // floor draws for one terminal: program, status, and the title and folder for
 // its tooltip. A mod pane has no terminal and gets no chip.
 export const handsOf = (boxes, spaces, panes, skip) => {
   const skipped = new Set(skip);
   const byProject = new Map();
+  const spaceIds = new Map();
   const unplaced = [];
   const projects = boxes.filter((box) => box.directory !== null);
   for (const space of spaces) {
@@ -60,10 +62,24 @@ export const handsOf = (boxes, spaces, panes, skip) => {
     const home = projects
       .filter((box) => within(box.directory, space.folder))
       .reduce((deepest, box) => (deepest === null || box.directory.length > deepest.directory.length ? box : deepest), null);
-    if (home === null) unplaced.push({ key: space.id, name: space.name, chips });
-    else byProject.set(home.project, [...(byProject.get(home.project) ?? []), ...chips]);
+    if (home === null)
+      unplaced.push({ key: space.id, name: space.name, chips, space: space.id, folder: space.folder });
+    else {
+      byProject.set(home.project, [...(byProject.get(home.project) ?? []), ...chips]);
+      spaceIds.set(home.project, [...(spaceIds.get(home.project) ?? []), space.id]);
+    }
   }
-  return { byProject, unplaced };
+  return { byProject, spaceIds, unplaced };
+};
+
+// The herdr command that starts a terminal for `target` ({ project, folder,
+// space }): a new tab in the project's open space, else a new space named for
+// the project. `argv` is null for a shell. Neither takes focus.
+export const startCommand = ({ project, folder, space }, argv) => {
+  const base = { folder, focus: false, ...(argv === null ? {} : { argv }) };
+  return space === null
+    ? ["space.new", { name: project, ...base }]
+    : ["tab.new", { space, ...base }];
 };
 
 const within = (directory, folder) => folder === directory || folder.startsWith(`${directory}/`);

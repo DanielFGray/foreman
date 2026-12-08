@@ -74,6 +74,16 @@ reading.
   space in no project on the floor is a tile in the idle row, beside the idle
   projects' tiles, with its terminals as the same chips. A chip's tooltip gives
   the terminal's title and folder; a click opens it in a window.
+- **Terminals start and end on the floor.** A `+` on each line header and each
+  tile with a folder opens a row of choices: `shell` and each installed agent
+  (`knownAgents`). A choice starts in the project's folder as a new tab of the
+  project's open space (`tab.new`), or as a new space named for the project when
+  it has none (`space.new`); neither takes focus (`startCommand`, `handsOf`'s
+  `spaceIds`). A right-click on a chip arms it ("end?", red border); the next
+  click runs `terminal.kill`. The top bar's `tidy` opens every window this floor
+  opened in this session again in a grid over the floor (`tidyPlaces`); a
+  terminal window the operator closed by hand is not known to the floor, so tidy
+  opens it again.
 - **Zoom.** Ctrl+wheel or a pinch zooms the floor; a plain wheel scrolls it.
   GPUI has no transform that scales an element, so the drawing multiplies its
   own coordinates by the zoom.

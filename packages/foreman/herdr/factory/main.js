@@ -26,6 +26,7 @@ import {
   run,
   setShared,
   shared,
+  knownAgents,
   spaces,
   theme,
 } from "herdr";
@@ -37,6 +38,7 @@ import {
   LANE_NAMES,
   placeOf,
   ridePath,
+  startCommand,
   starvedAt,
   tokensByBlock,
 } from "./floor.js";
@@ -51,6 +53,8 @@ import { Desk } from "./desk.js";
 import {
   placementOf,
   terminalWindowSpec,
+  tidyPlaces,
+  WINDOW_SIZE,
   windowMoves,
   windowSpec,
   WINDOWS_KEY,
@@ -108,8 +112,13 @@ export default class Factory extends View {
     this.redraw = () => cx.notify();
     this.after = (ms, fn) => cx.timer.after(ms, fn);
     this.later = (fn) => cx.spawn(async (cx) => fn(cx));
-    // Each task's window this floor opened: its overlay id and the terminal it shows.
+    // Each window this floor opened: its overlay id, the terminal it shows and its
+    // spec, so a tidy can open it again. A task's window is keyed by the task
+    // (`task: true`, followed by `followWindows`); a terminal's by `terminal/<address>`.
     this.windows = new Map();
+    // The open start menu, { key, target }, and the agents it offers (read once).
+    this.menu = null;
+    this.agents = null;
     this.client = new UiClient(props()?.url ?? DEFAULT_URL);
     this.client.stream(
       "Factory",
@@ -232,16 +241,91 @@ export default class Factory extends View {
   // Shows any other terminal in a window. herdr keeps it by its key
   // (`terminalWindowSpec`), so the floor holds nothing for it.
   showTerminal(chip) {
-    openOverlay(terminalWindowSpec(chip));
+    const spec = terminalWindowSpec(chip);
+    this.windows.set(`terminal/${chip.terminal}`, {
+      id: openOverlay(spec),
+      terminal: chip.terminal,
+      spec,
+      task: false,
+    });
   }
 
   openWindow(token) {
-    this.windows.set(token.key, { id: openOverlay(windowSpec(token)), terminal: token.terminal });
+    const spec = windowSpec(token);
+    this.windows.set(token.key, { id: openOverlay(spec), terminal: token.terminal, spec, task: true });
+  }
+
+  // Opens every window this floor opened again in a grid over the floor. A
+  // window's terminal that ended is forgotten first.
+  tidy() {
+    const live = new Set(panes().map((pane) => pane.terminal));
+    for (const [key, shown] of this.windows)
+      if (!shown.task && !live.has(shown.terminal)) this.windows.delete(key);
+    const area = window.viewport_size();
+    const places = tidyPlaces(this.windows.size, area, WINDOW_SIZE);
+    [...this.windows.values()].forEach((shown, i) => {
+      shown.id = openOverlay({ ...shown.spec, at: places[i] });
+    });
+  }
+
+  // A right-click on a chip arms it; the next click ends its terminal.
+  endTerminal(chip, cx) {
+    if (this.armed !== `end:${chip.terminal}`) {
+      this.armed = `end:${chip.terminal}`;
+      cx.notify();
+      return;
+    }
+    this.armed = null;
+    run("terminal.kill", { terminal: chip.terminal });
+    cx.notify();
+  }
+
+  // The hand strip's props: which chip is armed to end, and what ends it.
+  handsOf(t, chips) {
+    const armed = this.armed?.startsWith("end:") ? this.armed.slice(4) : null;
+    return handStrip(t, chips, this.zoom, (chip) => this.showTerminal(chip), {
+      armed,
+      onEnd: (chip, cx) => this.endTerminal(chip, cx),
+    });
+  }
+
+  // A "+" that opens a row of what can start in `target` ({ project, folder,
+  // space }): a shell and each installed agent.
+  starter(t, key, target) {
+    const open = this.menu?.key === key;
+    return h_flex()
+      .items_center()
+      .gap(4 * this.zoom)
+      .child(
+        chip(t, open ? "×" : "+", `start-${key}`, (cx) => {
+          this.menu = open ? null : { key };
+          if (!open && this.agents === null)
+            cx.spawn(async (cx) => {
+              this.agents = (await knownAgents({})).filter((agent) => agent.installed);
+              cx.notify();
+            });
+          cx.notify();
+        }),
+      )
+      .when(open, (el) =>
+        el.children(
+          [{ name: "shell", run: null }, ...(this.agents ?? [])].map((choice) =>
+            chip(t, choice.name, `start-${key}-${choice.name}`, (cx) => {
+              const [command, payload] = startCommand(target, choice.run);
+              run(command, payload);
+              this.menu = null;
+              cx.notify();
+            }),
+          ),
+        ),
+      );
   }
 
   // Brings the open windows in line with a reading.
   followWindows(tokens) {
-    const shown = new Map([...this.windows].map(([key, window]) => [key, window.terminal]));
+    const shown = new Map(
+      [...this.windows].filter(([, window]) => window.task).map(([key, window]) => [key, window.terminal]),
+    );
     const { open, close } = windowMoves(wantedWindows(), shown, tokens);
     for (const token of open) this.openWindow(token);
     if (close.length === 0) return;
@@ -419,6 +503,7 @@ export default class Factory extends View {
             .child(`read ${clock(f.observedAt)}`),
         ),
       )
+      .child(chip(t, "tidy", "tidy", () => this.tidy()))
       .child(div().flex_1())
       .children(f.meters.map((meter) => this.meter(t, meter)));
   }
@@ -467,7 +552,14 @@ export default class Factory extends View {
       f.boxes.flatMap((box) => box.tokens.map((token) => token.terminal)),
     );
     const tiles = [
-      ...floor.idle.map((name) => ({ key: name, name, chips: hands.byProject.get(name) ?? [] })),
+      ...floor.idle.map((name) => ({
+        key: name,
+        name,
+        chips: hands.byProject.get(name) ?? [],
+        project: name,
+        folder: f.boxes.find((box) => box.project === name).directory,
+        space: hands.spaceIds.get(name)?.[0] ?? null,
+      })),
       ...hands.unplaced,
     ];
     return v_flex()
@@ -479,7 +571,12 @@ export default class Factory extends View {
           .gap(16 * this.zoom)
           .children(
             floor.lines.map((line) =>
-              this.line(t, line, hands.byProject.get(line.box.project) ?? []),
+              this.line(
+                t,
+                line,
+                hands.byProject.get(line.box.project) ?? [],
+                hands.spaceIds.get(line.box.project)?.[0] ?? null,
+              ),
             ),
           ),
       )
@@ -495,7 +592,7 @@ export default class Factory extends View {
   }
 
   // An idle project, or a space in no project: its name over its terminals.
-  tile(t, { key, name, chips }) {
+  tile(t, { key, name, chips, project, folder, space }) {
     const z = this.zoom;
     return v_flex()
       .id(`tile-${key}`)
@@ -506,15 +603,21 @@ export default class Factory extends View {
       .border(1)
       .border_color(t.border)
       .text_size(11 * z)
-      .child(div().text_color(t.muted).child(name))
-      .when(chips.length > 0, (el) =>
-        el.child(handStrip(t, chips, z, (chip) => this.showTerminal(chip))),
-      );
+      .child(
+        h_flex()
+          .items_center()
+          .gap(4 * z)
+          .child(div().text_color(t.muted).child(name))
+          .when(folder !== null, (el) =>
+            el.child(this.starter(t, key, { project: project ?? name, folder, space })),
+          ),
+      )
+      .when(chips.length > 0, (el) => el.child(this.handsOf(t, chips)));
   }
 
   // One project's production line: its name and trouble, the projects it
   // waits for, and its drawing with its tokens.
-  line(t, { box, waitsFor }, chips) {
+  line(t, { box, waitsFor }, chips, space) {
     const z = this.zoom;
     const counts = `${box.tokens.length} task${box.tokens.length === 1 ? "" : "s"}`;
     const trouble =
@@ -593,11 +696,16 @@ export default class Factory extends View {
               div().text_color(t.blocked).child(`waits for ${wait.project} (${wait.count})`),
             ),
           )
-          .when(chips.length > 0, (el) =>
+          .when(box.directory !== null, (el) =>
             el.child(
-              handStrip(t, chips, z, (chip) => this.showTerminal(chip)),
+              this.starter(t, box.project, {
+                project: box.project,
+                folder: box.directory,
+                space,
+              }),
             ),
-          ),
+          )
+          .when(chips.length > 0, (el) => el.child(this.handsOf(t, chips))),
       )
       .when(tools !== null, (el) => el.child(tools))
       .child(body);
