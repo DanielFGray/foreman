@@ -1,11 +1,10 @@
 /**
- * The dashboard at `/`: the fleet's state and controls, every row the
+ * The dashboard: the fleet's state and controls, every row the
  * operator may act on with its actions, and one line per project
  * (docs/web-ui.md, "The dashboard"). It reads only the `Readings` stream; a
  * control's effect shows in the next reading.
  */
 import { useAtomSet } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
 import { Exit, Option } from "effect";
 import type { Published, PublishedRow } from "foreman/published-schema";
 import type { Policy } from "foreman/policy";
@@ -134,12 +133,6 @@ const FleetHeader = ({
         onSend={(count) => void send(setSlots({ payload: { count } }))}
         onProblem={setProblem}
       />
-      <Link className="dash-link" to="/metrics" data-testid="metrics-link">
-        Metrics
-      </Link>
-      <Link className="dash-link" to="/models" data-testid="models-link">
-        Models
-      </Link>
       {reading.policyError === null ? null : (
         <p className="problem" role="alert">
           Policy file: {reading.policyError}
@@ -202,11 +195,7 @@ const RowLine = ({
 }) => (
   <li className="dash-row" data-testid={`row-${row.view}-${row.key}`}>
     <div className="dash-row-text">
-      {row.project === null ? null : (
-        <Link className="chip" to="/p/$name" params={{ name: row.project }}>
-          {row.project}
-        </Link>
-      )}
+      {row.project === null ? null : <span className="chip">{row.project}</span>}
       <span className="dash-label">{row.label}</span>
       {row.detail === null ? null : <span className="muted dash-detail">{row.detail}</span>}
       {row.url === null ? null : (
@@ -390,23 +379,18 @@ const ActionForm = ({
   );
 };
 
-/** One project: its board counts, pause, problems, and its pages. */
+/** One project: its board counts, pause and problems. */
 const ProjectItem = ({ project }: { readonly project: ProjectLine }) => {
   const counts = Object.entries(project.counts).filter(([, count]) => count > 0);
   return (
     <li className="dash-project" data-testid={`project-${project.name}`}>
-      <Link className="dash-project-name" to="/p/$name" params={{ name: project.name }}>
-        {project.name}
-      </Link>
+      <span className="dash-project-name">{project.name}</span>
       {project.paused ? <span className="chip state-paused">paused</span> : null}
       <span className="muted">
         {counts.length === 0
           ? "nothing placed"
           : counts.map(([column, count]) => `${count} ${column}`).join(" · ")}
       </span>
-      <Link to="/p/$name/graph" params={{ name: project.name }}>
-        graph
-      </Link>
       {project.problems.map((problem) => (
         <span key={problem} className="problem">
           {problem}

@@ -25,7 +25,7 @@ import { ModelCatalog } from "../../foreman/src/model-candidates.ts";
 import type { Candidate } from "foreman/models-board";
 
 /** The pipelines file the fixture server starts with: amux runs the standard checkout. */
-export const FIXTURE_PIPELINES = { amux: STANDARD_PIPELINES.checkout };
+const FIXTURE_PIPELINES = { amux: STANDARD_PIPELINES.checkout };
 
 /** A free TCP port on 127.0.0.1. */
 export const freePort = (): Promise<number> =>
@@ -151,11 +151,13 @@ export const startFixtureServer = async (options?: {
   readonly port?: number;
   readonly trustedOrigins?: ReadonlyArray<string>;
   readonly page?: boolean;
+  /** The reading the server holds; the fixture reading when absent. */
+  readonly reading?: Published;
 }): Promise<FixtureServer> => {
   const folder = mkdtempSync(join(tmpdir(), "foreman-ui-fixtures-"));
   process.env["FOREMAN_PIPELINES"] = join(folder, "pipelines.json");
-  // amux has drawn the checkout pipeline, which the editor's tests edit; foreman
-  // has drawn none, so it runs the empty one.
+  // amux has drawn the checkout pipeline, so a client has a drawing to show;
+  // foreman has drawn none, so it runs the empty one.
   writeFileSync(join(folder, "pipelines.json"), JSON.stringify({ pipelines: FIXTURE_PIPELINES }));
   process.env["XDG_CONFIG_HOME"] = folder;
   process.env["FOREMAN_POLICY"] = join(folder, "policy.json");
@@ -164,7 +166,7 @@ export const startFixtureServer = async (options?: {
   await Effect.runPromise(
     seed(`
       -- Two levels of enabled rungs with a disabled one between them, one
-      -- reviewer, and haiku registered but seated nowhere, for the Models page.
+      -- reviewer, and haiku registered but seated nowhere, for the Models reads.
       INSERT INTO pools (pool, harness, provider_default) VALUES
         ('Pool', 'pi', 'prov'), ('Anthropic', 'claude', 'anthropic'), ('OpenAI', 'codex', 'openai-codex');
       INSERT INTO models (model, provider, pool, harness, limit_scope, models_dev) VALUES
@@ -209,7 +211,7 @@ export const startFixtureServer = async (options?: {
     `).pipe(Effect.provide(store.layer)),
   );
 
-  const reading = fixtureReading();
+  const reading = options?.reading ?? fixtureReading();
   const readings = Layer.effect(ReadingsRef, SubscriptionRef.make(reading));
   const services = Layer.mergeAll(
     Records.layer,

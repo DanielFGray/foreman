@@ -1,0 +1,179 @@
+import { describe, expect, test } from "bun:test";
+import { Schema as S } from "effect";
+import { factoryOf, type BlockedTask } from "./factory.ts";
+import { Policy } from "./policy.ts";
+import {
+  PUBLISHED_VERSION,
+  type Published,
+  type PublishedPlacement,
+  type PublishedRow,
+} from "./published-schema.ts";
+
+describe("factoryOf", () => {
+  test("puts a blocked task in the blocked lane, a placed one in its column, a landed one in landed", () => {
+    const factory = factoryOf(
+      reading({
+        placements: [placement("ts-run", "app", { column: "authoring", state: "running" })],
+        landed: [{ key: "ts-old", label: "old", project: "app", parent: null, landedAt: NOW }],
+      }),
+      [blocked("ts-wait", "app", [blocker("ts-run", "app")])],
+    );
+    const tokens = boxOf(factory, "app").tokens.map(({ key, lane, state, node }) => ({
+      key,
+      lane,
+      state,
+      node,
+    }));
+    expect(tokens).toEqual([
+      { key: "ts-wait", lane: "blocked", state: "blocked", node: null },
+      { key: "ts-run", lane: "authoring", state: "running", node: "author" },
+      { key: "ts-old", lane: "landed", state: "landed", node: null },
+    ]);
+    expect(factory.running).toBe(1);
+  });
+
+  test("a blocked task the reading also places stands where it is placed", () => {
+    const factory = factoryOf(reading({ placements: [placement("ts-a", "app")] }), [
+      blocked("ts-a", "app", [blocker("ts-b", "app")]),
+    ]);
+    expect(boxOf(factory, "app").tokens.map((token) => token.lane)).toEqual(["queue"]);
+  });
+
+  test("links projects by how many tasks wait, and sets the waiting box right of its holder", () => {
+    const factory = factoryOf(reading({ projects: ["app", "lib"] }), [
+      blocked("ts-1", "app", [blocker("ts-x", "lib"), blocker("ts-y", "lib")]),
+      blocked("ts-2", "app", [blocker("ts-x", "lib")]),
+      blocked("ts-3", "app", [blocker("ts-4", "app")]),
+    ]);
+    expect(factory.links).toEqual([{ from: "app", to: "lib", count: 2 }]);
+    expect(boxOf(factory, "lib").column).toBe(0);
+    expect(boxOf(factory, "app").column).toBe(1);
+  });
+
+  test("shows a project with no open space as outside when it holds a shown task", () => {
+    const factory = factoryOf(reading({ projects: ["app"] }), [
+      blocked("ts-1", "app", [blocker("ts-x", "far")]),
+    ]);
+    const far = boxOf(factory, "far");
+    expect(far.outside).toBe(true);
+    expect(far.holds.map((held) => held.key)).toEqual(["ts-x"]);
+    expect(boxOf(factory, "app").outside).toBe(false);
+  });
+
+  test("alerts on attention rows with their actions, stopped pipelines and unreachable trackers", () => {
+    const factory = factoryOf(
+      reading({
+        projects: ["app"],
+        unreachable: { app: "gh timed out" },
+        stopped: [{ project: "app", problems: ["no author block"] }],
+        rows: [row("ts-a", "attention", ["intervene"])],
+      }),
+      [],
+    );
+    expect(factory.alerts.map(({ key, text, actions }) => ({ key, text, actions }))).toEqual([
+      { key: null, text: "app: its pipeline cannot run", actions: [] },
+      { key: null, text: "app: its tracker does not answer", actions: [] },
+      { key: "ts-a", text: "ts-a needs you", actions: ["intervene"] },
+    ]);
+    expect(boxOf(factory, "app").stopped).toEqual(["no author block"]);
+    expect(boxOf(factory, "app").unreachable).toBe("gh timed out");
+  });
+
+  test("gives each token the actions of the rows that name it", () => {
+    const factory = factoryOf(
+      reading({
+        placements: [placement("ts-a", "app")],
+        rows: [row("ts-a", "attention", ["intervene"]), row("ts-a", "working", ["kill"])],
+      }),
+      [],
+    );
+    expect(boxOf(factory, "app").tokens[0]?.actions).toEqual(["intervene", "kill"]);
+  });
+});
+
+const NOW = "2026-12-08T00:00:00.000Z";
+
+const boxOf = (factory: ReturnType<typeof factoryOf>, project: string) => {
+  const box = factory.boxes.find((found) => found.project === project);
+  if (box === undefined) throw new Error(`no box for ${project}`);
+  return box;
+};
+
+const reading = (input: {
+  readonly projects?: ReadonlyArray<string>;
+  readonly unreachable?: Record<string, string>;
+  readonly placements?: ReadonlyArray<PublishedPlacement>;
+  readonly landed?: Published["landed"];
+  readonly stopped?: Published["stopped"];
+  readonly rows?: ReadonlyArray<PublishedRow>;
+}): Published => ({
+  version: PUBLISHED_VERSION,
+  dispatcher: { state: "running" },
+  policy: S.decodeSync(Policy)({}),
+  policyError: null,
+  observedAt: NOW,
+  availableMemory: null,
+  workerMemory: {},
+  projects: (input.projects ?? ["app"]).map((name) => ({
+    name,
+    directory: `/work/${name}`,
+    grantSteps: [],
+    tracker: "tasks",
+    repo: null,
+    unreachable: input.unreachable?.[name] ?? null,
+    steps: { author: "on", climb: "on", review: "on", publish: "off", land: "on" },
+  })),
+  accounts: [],
+  rows: input.rows ?? [],
+  placements: input.placements ?? [],
+  stopped: input.stopped ?? [],
+  landed: input.landed ?? [],
+  epics: [],
+});
+
+const placement = (
+  key: string,
+  project: string,
+  at: Partial<Pick<PublishedPlacement, "column" | "state">> = {},
+): PublishedPlacement => ({
+  key,
+  label: key,
+  project,
+  parent: null,
+  node: "author",
+  stands: "author",
+  state: at.state ?? "waiting",
+  gates: [],
+  column: at.column ?? "queue",
+  url: null,
+  pr: null,
+  grant: null,
+  runs: [],
+});
+
+const row = (
+  key: string,
+  view: PublishedRow["view"],
+  actions: ReadonlyArray<string>,
+): PublishedRow => ({
+  view,
+  key,
+  label: `${key} needs you`,
+  detail: null,
+  project: "app",
+  parent: null,
+  epic: false,
+  actions: [...actions],
+  url: null,
+  pr: null,
+});
+
+const blocked = (key: string, project: string, waitsFor: BlockedTask["waitsFor"]): BlockedTask => ({
+  key,
+  label: key,
+  project,
+  parent: null,
+  waitsFor,
+});
+
+const blocker = (key: string, project: string) => ({ key, label: key, project, status: "open" });

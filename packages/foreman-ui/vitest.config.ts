@@ -1,15 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
-import {
-  draftPipeline,
-  resetPipelines,
-  storedPolicy,
-  removeDraftBlock,
-  savedPipeline,
-  startUiServer,
-  stopUiServer,
-} from "./test/browser/commands.ts";
+import { storedPolicy, startUiServer, stopUiServer } from "./test/browser/commands.ts";
 
 const react = fileURLToPath(new URL("./node_modules/react", import.meta.url));
 const reactDom = fileURLToPath(new URL("./node_modules/react-dom", import.meta.url));
@@ -25,7 +17,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    include: ["@tanstack/react-router", "dragology", "react", "react-dom", "react/jsx-runtime"],
+    include: ["react", "react-dom", "react/jsx-runtime"],
   },
   test: {
     // One Chromium worker: both browser files share the fixture UI server process.
@@ -48,7 +40,7 @@ export default defineConfig({
           },
         },
         optimizeDeps: {
-          include: ["@tanstack/react-router", "dragology", "react", "react-dom", "react/jsx-runtime"],
+          include: ["react", "react-dom", "react/jsx-runtime"],
         },
         test: {
           name: "browser",
@@ -64,11 +56,7 @@ export default defineConfig({
             commands: {
               startUiServer,
               stopUiServer,
-              savedPipeline,
-              draftPipeline,
-              resetPipelines,
               storedPolicy,
-              removeDraftBlock,
             },
             // Give Chromium time to start before the first test.
             connectTimeout: 120_000,

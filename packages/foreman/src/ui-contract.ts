@@ -39,6 +39,7 @@ import { TraceRequest } from "./trace-request.ts";
 import { MetricsRun } from "./metrics.ts";
 import { Candidate, ModelBoard, ModelWrite } from "./models-board.ts";
 import { Published, PublishedRow } from "./published-schema.ts";
+import { FactoryView } from "./factory-view.ts";
 import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
 
 const flowField = Flow.pipe(S.withDecodingDefault(Effect.succeed("across" as const)));
@@ -46,6 +47,12 @@ const flowField = Flow.pipe(S.withDecodingDefault(Effect.succeed("across" as con
 /** Streams that push a value at once and again at each change. */
 export const Readings = Rpc.make("Readings", {
   success: Published,
+  stream: true,
+});
+
+/** The factory (`factory.ts`): pushed at once and again after each reading. */
+export const Factory = Rpc.make("Factory", {
+  success: FactoryView,
   stream: true,
 });
 
@@ -252,6 +259,7 @@ export const CompositePrompt = Rpc.make("CompositePrompt", {
 /** The contract the page and the UI server share. */
 export const UiContract = RpcGroup.make(
   Readings,
+  Factory,
   Pipeline,
   Queue,
   PipelineShow,

@@ -182,13 +182,16 @@ describe("the task board", () => {
     });
   });
 
-  test("publishes each account with the rungs and reviewers it pays for", () => {
+  test("publishes each account with its usage windows and the rungs and reviewers it pays for", () => {
     const published = board([], {
       providers: [
         {
           provider: "claude",
-          plan: undefined,
-          allowances: [],
+          plan: "max",
+          allowances: [
+            { window: "5h", usedPercent: 40, resetsAt: new Date("2026-11-03T12:00:00Z") },
+            { window: "weekly", usedPercent: 7, resetsAt: undefined },
+          ],
           rungs: ["opus"],
           reviewers: ["opus-high"],
           unreadable: undefined,
@@ -196,7 +199,17 @@ describe("the task board", () => {
       ],
     });
     expect(published.accounts).toEqual([
-      { provider: "claude", rungs: ["opus"], reviewers: ["opus-high"] },
+      {
+        provider: "claude",
+        plan: "max",
+        unreadable: null,
+        windows: [
+          { window: "5h", usedPercent: 40, resetsAt: "2026-11-03T12:00:00.000Z" },
+          { window: "weekly", usedPercent: 7, resetsAt: null },
+        ],
+        rungs: ["opus"],
+        reviewers: ["opus-high"],
+      },
     ]);
   });
 

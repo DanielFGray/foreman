@@ -1,6 +1,6 @@
 /**
- * Browser Mode checks against the real UI server Layer: project list, project
- * readings, and the disconnected banner. Vitest serves the React page; the UI
+ * Browser Mode checks against the real UI server Layer: the project list and
+ * the disconnected banner. Vitest serves the React page; the UI
  * server Layer provides the contract over WebSocket (docs/web-ui.md, Tests).
  * A missing Chromium fails this gate.
  */
@@ -24,9 +24,8 @@ afterAll(async () => {
   await commands.stopUiServer();
 });
 
-/** Mounts the page at `pathname`, connected to the fixture UI server. */
-const mountPage = (pathname: string, reload: () => void = () => {}) => {
-  history.replaceState(null, "", pathname);
+/** Mounts the page, connected to the fixture UI server. */
+const mountPage = (reload: () => void = () => {}) => {
   const host = document.createElement("div");
   host.id = "root";
   document.body.replaceChildren(host);
@@ -48,46 +47,16 @@ afterEach(() => {
 });
 
 describe("foreman-ui pages", () => {
-  it("lists projects at /", async () => {
-    mountPage("/");
+  it("lists projects", async () => {
+    mountPage();
     await expect.element(page.getByTestId("project-list")).toBeInTheDocument();
     await expect.element(page.getByTestId("project-amux")).toBeInTheDocument();
     await expect.element(page.getByTestId("project-foreman")).toBeInTheDocument();
   });
 
-  it("shows a project's readings at /p/<project>", async () => {
-    mountPage("/p/amux");
-    await expect.element(page.getByTestId("project-page-amux")).toBeInTheDocument();
-    await expect.element(page.getByTestId("project-meta")).toBeInTheDocument();
-    await expect.element(page.getByTestId("project-rows")).toBeInTheDocument();
-    await expect.element(page.getByText(/Wire the page/)).toBeInTheDocument();
-    await expect
-      .element(page.getByTestId("project-meta").getByText(/directory: \/tmp\/amux/))
-      .toBeInTheDocument();
-  });
-
-  it("charts the closed runs at /metrics, and narrows them to the runs launched by hand", async () => {
-    // The fixture store holds 160 closed agent runs; every fifth has no rung.
-    mountPage("/metrics?window=all");
-    const totals = page.getByTestId("metrics-totals");
-    await expect.element(totals.getByText("160", { exact: true })).toBeInTheDocument();
-    await expect.element(page.getByTestId("card-endings").getByText("cheap")).toBeInTheDocument();
-
-    await page.getByTestId("launcher-hand").click();
-    await expect.element(totals.getByText("32", { exact: true })).toBeInTheDocument();
-    await expect
-      .element(page.getByTestId("card-endings").getByText(/a run launched by hand has neither/))
-      .toBeInTheDocument();
-
-    await page.getByTestId("view-models-table").click();
-    await expect
-      .element(page.getByTestId("card-models").getByRole("columnheader", { name: "Share" }))
-      .toBeInTheDocument();
-  });
-
   it("shows disconnected while the server is down, then reloads once it is back", async () => {
     let reloads = 0;
-    mountPage("/", () => {
+    mountPage(() => {
       reloads += 1;
     });
     await expect.element(page.getByTestId("project-list")).toBeInTheDocument();

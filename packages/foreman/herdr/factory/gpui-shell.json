@@ -1,0 +1,8 @@
+{
+  "id": "foreman.factory",
+  "name": "Factory",
+  "version": "0.1.0",
+  "shell-version": "0.7.1",
+  "entry": "main.js",
+  "capabilities": { "network": { "hosts": ["127.0.0.1"] } }
+}

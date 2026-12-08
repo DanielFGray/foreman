@@ -75,6 +75,7 @@ import type { RowAction } from "./ui-contract.ts";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
+import { blockedTasks, factoryOf } from "./factory.ts";
 import { type Published } from "./published-schema.ts";
 import { UiContract } from "./ui-contract.ts";
 
@@ -204,6 +205,14 @@ export const uiHandlersLayer = UiContract.toLayer(
     const catalog = yield* ModelCatalog;
     return UiContract.of({
       Readings: () => SubscriptionRef.changes(readings),
+      Factory: () =>
+        SubscriptionRef.changes(readings).pipe(
+          Stream.mapEffect((reading) =>
+            blockedTasks(reading.projects.map((project) => project.name)).pipe(
+              Effect.map((blocked) => factoryOf(reading, blocked)),
+            ),
+          ),
+        ),
       Pipeline: (payload) => pipelineChanges(payload.project, payload.flow),
       Queue: (payload) =>
         SubscriptionRef.changes(readings).pipe(

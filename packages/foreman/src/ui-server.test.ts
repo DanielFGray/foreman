@@ -31,6 +31,7 @@ import { scratchStore, seed } from "./scratch-store.ts";
 import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { UiContract } from "./ui-contract.ts";
 import { GRAPH_STATUSES } from "./pipeline-graph-view.ts";
+import { blockedTasks } from "./factory.ts";
 import type { TaskState } from "tasks/item";
 import { Paths, resolve } from "./paths.ts";
 import { offlineHost } from "./offline-host.ts";
@@ -314,6 +315,13 @@ describe("UiContract handlers", () => {
     expect(second?.column).toBe(1);
   });
 
+  test("blockedTasks lists the open tasks that wait for unfinished work, with those blockers", async () => {
+    const blocked = await runtime.runPromise(blockedTasks(["graphp"]));
+    expect(
+      blocked.map(({ key, waitsFor }) => ({ key, waitsFor: waitsFor.map((b) => b.key) })),
+    ).toEqual([{ key: "ts-b", waitsFor: ["ts-a"] }]);
+  });
+
   test("PolicyGrant and PolicyRevoke write the policy file the dispatcher reads", async () => {
     const policyFile = join(folder, "policy.json");
     const scopes = (text: string) =>
@@ -425,6 +433,16 @@ describe("UiContract handlers", () => {
     );
     expect(refusal).toMatchObject({ _tag: "Refused" });
     expect(refusal.message).toContain("already on the ladder");
+  });
+
+  test("Factory stream sends the factory of the fixed reading", async () => {
+    const first = await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        return yield* client.Factory().pipe(Stream.take(1), Stream.runHead);
+      }).pipe(Effect.scoped),
+    );
+    expect(Option.map(first, (factory) => factory.lanes[0])).toEqual(Option.some("blocked"));
   });
 
   test("Readings stream sends the fixed reading", async () => {

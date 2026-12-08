@@ -62,10 +62,17 @@ export const publishedOf = (
         null,
       steps: stepModesFor(state.policy, name),
     })),
-    accounts: state.providers.map(({ provider, rungs, reviewers }) => ({
-      provider,
-      rungs,
-      reviewers,
+    accounts: state.providers.map((account) => ({
+      provider: account.provider,
+      plan: account.plan ?? null,
+      unreadable: account.unreadable ?? null,
+      windows: account.allowances.map(({ window, usedPercent, resetsAt }) => ({
+        window,
+        usedPercent,
+        resetsAt: resetsAt === undefined ? null : resetsAt.toISOString(),
+      })),
+      rungs: account.rungs,
+      reviewers: account.reviewers,
     })),
     rows: PUBLISHED_VIEWS.flatMap((view) =>
       rowsForView(view, state).map(publishedRow(view, state)),
