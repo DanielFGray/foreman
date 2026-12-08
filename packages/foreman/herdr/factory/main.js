@@ -64,8 +64,6 @@ import { productionPage } from "./production.js";
 import { choicesOf } from "./actions.js";
 import { findingsOf, findingText } from "./findings.js";
 import { projectDrawing } from "./drawing.js";
-import { cardOf, detailOf } from "./card.js";
-import { cardView } from "./card-view.js";
 import { alignedRect, centeredAt, fillZoom, fitZoom, flow, minimapOf, revealRect } from "./view.js";
 import { Desk } from "./desk.js";
 import {
@@ -103,8 +101,6 @@ const TABS = ["floor", "production"];
 const SIDE_TABS = ["info", "power"];
 // The opacity of what a floor filter does not light.
 const DIM = 0.3;
-// The standard pipelines a project with none can start from (`StartFrom`).
-const STANDARDS = ["checkout", "worktree", "direct"];
 // The most rows the switcher shows at once.
 const SWITCHER_ROWS = 10;
 
@@ -138,8 +134,6 @@ export default class Factory extends View {
     this.reading = new Set();
     this.flash = null;
     this.zoom = 1;
-    // The projects whose lines the operator expanded to their full pipeline.
-    this.expanded = savedExpanded();
     // Navigation: each line's last measured size, where each token last stood in
     // its line, the view goal being settled (`applyGoal`), the key of the token
     // the view follows, and the rectangle the next frame scrolls to reveal.
@@ -204,10 +198,9 @@ export default class Factory extends View {
         );
         for (const key of this.drawn.keys()) if (!keys.has(key)) this.drawn.delete(key);
         this.followWindows(factory.boxes.flatMap((box) => box.tokens));
-        this.desk.follow([
-          ...floor.lines.filter((line) => !line.box.outside).map((line) => line.box.project),
-          ...floor.idle,
-        ]);
+        this.desk.follow(
+          floor.lines.filter((line) => !line.box.outside).map((line) => line.box.project),
+        );
         this.redraw();
       },
       (reason) => {
@@ -762,7 +755,7 @@ export default class Factory extends View {
   // The lines' places in the scroll area, from their measured sizes, wrapped
   // as the floor wraps them. Empty before the first layout.
   linePlaces(view) {
-    const order = this.factory === null ? [] : cardOrder(floorOf(this.factory));
+    const order = this.factory === null ? [] : floorOf(this.factory).lines.map((l) => l.box.project);
     const known = order.filter((project) => this.lineSizes.has(project));
     const wrapped = flow(
       known.map((project) => this.lineSizes.get(project)),
@@ -1144,28 +1137,17 @@ export default class Factory extends View {
       f.boxes.flatMap((box) => box.tokens.map((token) => token.terminal)),
       agents(),
     );
-    const tiles = hands.unplaced;
-    const findings = findingsOf(
-      this.production,
-      f.boxes.map((box) => ({
-        project: box.project,
-        drawing: this.desk.drawingOf(box.project),
-        tokens: box.tokens,
+    const tiles = [
+      ...floor.idle.map((name) => ({
+        key: name,
+        name,
+        chips: hands.byProject.get(name) ?? [],
+        project: name,
+        folder: f.boxes.find((box) => box.project === name).directory,
+        space: hands.spaceIds.get(name)?.[0] ?? null,
+        spaceIds: hands.spaceIds.get(name) ?? [],
       })),
-      f.power ?? null,
-    );
-    const open = new Set([...this.expanded, this.selectedToken()?.project, this.desk.focus]);
-    const place = ({ box, waitsFor = [] }) => {
-      const chips = hands.byProject.get(box.project) ?? [];
-      const spaceIds = hands.spaceIds.get(box.project) ?? [];
-      const full = !box.outside && detailOf(box.project, open, this.zoom) === "full";
-      return box.outside || full
-        ? this.line(t, { box, waitsFor }, chips, spaceIds, this.expanded.has(box.project))
-        : this.summary(t, box, chips, spaceIds, findings);
-    };
-    const boxes = [
-      ...floor.lines,
-      ...floor.idle.map((name) => ({ box: f.boxes.find((box) => box.project === name) })),
+      ...hands.unplaced,
     ];
     return v_flex()
       .gap(16 * this.zoom)
@@ -1174,7 +1156,16 @@ export default class Factory extends View {
           .flex_wrap()
           .items_start()
           .gap(16 * this.zoom)
-          .children(boxes.map(place)),
+          .children(
+            floor.lines.map((line) =>
+              this.line(
+                t,
+                line,
+                hands.byProject.get(line.box.project) ?? [],
+                hands.spaceIds.get(line.box.project) ?? [],
+              ),
+            ),
+          ),
       )
       .when(tiles.length > 0, (el) =>
         el.child(
@@ -1187,77 +1178,33 @@ export default class Factory extends View {
       );
   }
 
-  // A project's summary card (`card.js`), the line's default look.
-  summary(t, box, chips, spaceIds, findings) {
-    const data = cardOf(box, this.production, this.factory.power ?? null, findings, this.desk.drawingOf(box.project));
-    const lit = this.isLit(
-      ...box.tokens.flatMap((token) => [token.key, token.terminal]),
-      ...chips.map((chip) => chip.terminal),
-    );
-    return cardView(t, data, this.zoom, {
-      on: {
-        expand: (cx) => this.setExpanded(box.project, true, cx),
-        draw: (cx) => {
-          this.setExpanded(box.project, true, cx);
-          this.desk.select(box.project, null, cx);
-        },
-      },
-      parts: {
-        measured: (size, cx) => this.measured(box.project, size, cx),
-        menu: () => this.openSpaceMenu(box.project, box.project, box.directory, spaceIds),
-        alert: this.marks.lines.has(box.project)
-          ? this.alertIcon(t, `alert-line-${box.project}`, this.marks.lines.get(box.project), (cx) => {
-              this.setExpanded(box.project, true, cx);
-              this.desk.select(box.project, null, cx);
-            })
-              .size(14 * this.zoom)
-              .text_size(10 * this.zoom)
-          : null,
-        badge: this.badges()?.lines.has(box.project)
-          ? badgeView(t, this.badges().lines.get(box.project), `power-line-${box.project}`, 11 * this.zoom)
-          : null,
-        starter:
-          box.directory === null
-            ? null
-            : this.starter(t, box.project, {
-                project: box.project,
-                folder: box.directory,
-                space: spaceIds[0] ?? null,
-              }),
-        hands: chips.length > 0 ? this.handsOf(t, chips) : null,
-      },
-      colour: colorOf,
-      dim: !lit,
-    });
-  }
-
-  // A project with no blocks starts from one of the standard pipelines (`StartFrom`).
-  starting(t, project) {
-    return h_flex()
-      .gap(6 * this.zoom)
-      .items_center()
-      .child(div().text_color(t.muted).child("no pipeline yet, start from"))
-      .children(
-        STANDARDS.map((standard) =>
-          button(t, `start-from-${project}-${standard}`, standard, (cx) => {
-            this.desk.select(project, null, cx);
-            this.desk.change({ _tag: "StartFrom", standard }, cx);
-          }),
-        ),
-      );
-  }
-
-  // Expanding a line is kept across reloads.
-  setExpanded(project, on, cx) {
-    if (on) this.expanded.add(project);
-    else this.expanded.delete(project);
-    localStorage.setItem("expanded", JSON.stringify([...this.expanded]));
-    cx.notify();
+  // An idle project, or a space in no project: its name over its terminals.
+  tile(t, { key, name, chips, project, folder, space, spaceIds = [space] }) {
+    const z = this.zoom;
+    return card(t, `tile-${key}`)
+      .on_mouse_down("right", () => this.openSpaceMenu(name, project ?? null, folder, spaceIds))
+      .flex()
+      .flex_col()
+      .flex_none()
+      .gap(4 * z)
+      .p(6 * z)
+      .text_size(11 * z)
+      .when(!this.isLit(...chips.map((chip) => chip.terminal)), (el) => el.opacity(DIM))
+      .child(
+        h_flex()
+          .items_center()
+          .gap(4 * z)
+          .child(div().text_color(t.muted).child(name))
+          .when(folder !== null, (el) =>
+            el.child(this.starter(t, key, { project: project ?? name, folder, space })),
+          ),
+      )
+      .when(chips.length > 0, (el) => el.child(this.handsOf(t, chips)));
   }
 
   // One project's production line: its name and trouble, the projects it
   // waits for, and its drawing with its tokens.
-  line(t, { box, waitsFor }, chips, spaceIds, expanded = false) {
+  line(t, { box, waitsFor }, chips, spaceIds) {
     const z = this.zoom;
     const counts = `${box.tokens.length} task${box.tokens.length === 1 ? "" : "s"}`;
     const trouble =
@@ -1278,9 +1225,7 @@ export default class Factory extends View {
         ? div().text_color(t.muted).child("drawing…")
         : drawing.failed !== undefined
           ? div().text_color(t.blocked).child(drawing.failed)
-          : drawing.blocks.length === 0
-            ? this.starting(t, box.project)
-            : projectDrawing(
+          : projectDrawing(
               t,
               drawing,
               definitionOpen ? [] : box.tokens,
@@ -1308,7 +1253,6 @@ export default class Factory extends View {
       .flex_col()
       .on_size_change((size, cx) => this.measured(box.project, size, cx))
       .flex_none()
-      .when(expanded, (el) => el.w_full())
       .gap(6 * z)
       .p(8 * z)
       .when(trouble !== null, (el) => el.border_color(t.blocked))
@@ -1365,10 +1309,7 @@ export default class Factory extends View {
               }),
             ),
           )
-          .when(chips.length > 0, (el) => el.child(this.handsOf(t, chips)))
-          .when(expanded, (el) =>
-            el.child(button(t, `collapse-${box.project}`, "collapse", (cx) => this.setExpanded(box.project, false, cx))),
-          ),
+          .when(chips.length > 0, (el) => el.child(this.handsOf(t, chips))),
       )
       .when(tools !== null, (el) => el.child(tools))
       .child(body);
@@ -1761,19 +1702,6 @@ export default class Factory extends View {
     });
   }
 }
-
-const savedExpanded = () => {
-  try {
-    const saved = JSON.parse(localStorage.getItem("expanded") ?? "[]");
-    return new Set(Array.isArray(saved) ? saved : []);
-  } catch {
-    // A damaged store counts as empty.
-    return new Set();
-  }
-};
-
-// Lines in floor order, then the idle projects, which draw as cards after them.
-const cardOrder = (floor) => [...floor.lines.map((line) => line.box.project), ...floor.idle];
 
 const colorOf = (t, state) => {
   switch (state) {

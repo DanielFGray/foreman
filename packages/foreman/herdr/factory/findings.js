@@ -24,10 +24,7 @@ export const findingsOf = (production, lines, power = null) => [
   ...(power === null ? [] : powerFindings(power)),
 ];
 
-// Hours to work off `waiting` tasks at `perHour`; null when nothing finishes.
-export const clearsInHours = (waiting, perHour) => (perHour > 0 ? waiting / perHour : null);
-
-const productionFindings =(production, lines) => {
+const productionFindings = (production, lines) => {
   if (production === null) return [];
   const found = [];
   for (const { project, drawing, tokens } of lines) {
@@ -56,7 +53,7 @@ const productionFindings =(production, lines) => {
           block: block.id,
           waiting: stat.waiting,
           perHour: stat.perHour,
-          clearsInHours: clearsInHours(stat.waiting, stat.perHour),
+          clearsInHours: stat.perHour > 0 ? stat.waiting / stat.perHour : null,
         });
       }
     }

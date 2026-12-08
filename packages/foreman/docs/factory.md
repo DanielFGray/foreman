@@ -10,13 +10,8 @@ received.
 ## Terms
 
 - **box**: one project in the `Factory` view, with its tokens.
-- **line**: one project on the floor. By default it is a summary card; its
-  detail is its name, its trouble, the projects it waits for, and its pipeline
-  drawing with its tokens.
-- **summary card**: a fixed-width card for one project: the name, task count,
-  RAM badge, terminal chips and an expand button; a belt of task counts per
-  step; landed per hour and the hours to clear the waiting tasks; needs-you,
-  stuck and held counts with the line's top finding; RAM and CPU.
+- **line**: one busy project on the floor: its name, its trouble, the projects
+  it waits for, and its pipeline drawing with its tokens.
 - **lane**: a token's stage: `blocked`, then the board columns (`queue`,
   `needs-you`, `authoring`, `review`, `fixing`, `landed`).
 - **token**: one task, drawn as a small square. Its colour is its state:
@@ -77,22 +72,7 @@ reading.
 - **The floor.** The lines flow in foreman's order and wrap at the pane's
   edge. A mod cannot read its own pane's width, so the layout engine places
   the lines, and a link shows as "waits for" on the waiting line rather than
-  as a drawn line. Idle projects are cards too (no belt or flow, with a
-  "draw a pipeline" button); only a space in no project is a tile.
-- **Cards and detail.** Every line is a summary card (`card.js` holds the pure
-  data: `beltOf`, `cardOf`, `detailOf`; `card-view.js` draws it). The belt has
-  one cell per step in drawing order (queued, then agent, check, gate, composite
-  and land blocks), tinted by the cell's commonest task state; a cell with two
-  or more waiting tasks has an edge. Before the drawing loads the cells are the
-  tasks' step names. Flow reuses `blockStatsOf` and `clearsInHours`
-  (`findings.js`); the power reading has no per-project history, so the card
-  shows figures only. A line draws its full pipeline when it is expanded (the
-  expand button; kept in `localStorage` as `expanded`; the line spans the full
-  grid width), when the floor zoom reaches `EXPAND_ZOOM`, or while it holds the
-  selected task or the editor's focus. Drawing the pipeline is the render cost,
-  so only those lines call `projectDrawing`; the `Pipeline` streams stay open
-  for every project. A project whose drawing has no blocks offers the three
-  standard pipelines (`StartFrom`) in its expanded line.
+  as a drawn line. Idle projects share one row under the lines.
   `herdr/factory/floor.js` picks the lines and the idle projects; `bun test`
   runs it.
 - **A line's drawing** comes from a `Pipeline` stream the mod keeps open for
