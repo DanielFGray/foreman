@@ -101,6 +101,12 @@ reading.
   tab; `×` closes the window (`herdr/factory/windows.js`). A terminal has one
   size, so while a window shows it the agent's own pane takes the window's
   size.
+- **Thumbnails show an agent's screen.** Hovering a token with an agent reads
+  its terminal once (`hc read`) and adds the last 8 non-blank lines to the
+  tooltip. The selected token's side-panel detail shows the last 16 lines in a
+  monospace box and re-reads every 2 seconds while the token stays selected;
+  no other token is polled, and a read waits for the last of its kind. `screen.js`
+  strips ANSI escapes and cuts the lines.
 - **Each block shows its rate and its queue.** Under the production tab's
   range, a block shows the runs that closed at it per hour and the tokens
   waiting at it (`blockStatsOf` in `herdr/factory/floor.js`). A composite

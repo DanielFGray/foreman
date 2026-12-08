@@ -18,6 +18,7 @@ import { v_flex, h_flex } from "gpui-base";
 import {
   checking,
   closeOverlay,
+  hc,
   layoutOptions,
   openOverlay,
   props,
@@ -37,6 +38,7 @@ import {
   tokensByBlock,
 } from "./floor.js";
 import { chip } from "./parts.js";
+import { lastLines } from "./screen.js";
 import { INITIAL_PICKS, toggled } from "./chart.js";
 import { productionPage } from "./production.js";
 import { choicesOf } from "./actions.js";
@@ -50,6 +52,10 @@ const SLIDE_MS = 450;
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 2;
 const PRODUCTION_REFRESH_MS = 60_000;
+// Screen thumbnails: lines in a hover tooltip, lines and refresh of the selected token.
+const GLANCE_LINES = 8;
+const PEEK_LINES = 16;
+const PEEK_REFRESH_MS = 2000;
 const TABS = ["floor", "production"];
 
 export default class Factory extends View {
@@ -65,6 +71,11 @@ export default class Factory extends View {
     // Each token's last drawn place and, while it rides a wire, its ride.
     this.drawn = new Map();
     this.armed = null;
+    // The last screen read of an agent, { key, text }: `glance` for a hover
+    // tooltip, `peek` for the selected token's detail. One read per slot runs at a time.
+    this.glance = null;
+    this.peek = null;
+    this.reading = new Set();
     this.flash = null;
     this.zoom = 1;
     this.desk = new Desk(this);
@@ -122,6 +133,35 @@ export default class Factory extends View {
       }),
     );
     cx.timer.every(PRODUCTION_REFRESH_MS, () => this.fetchProduction());
+    // Only the selected token's agent is polled.
+    cx.timer.every(PEEK_REFRESH_MS, () => {
+      const token = this.selectedToken();
+      if (token?.terminal != null) this.readScreen(token, PEEK_LINES, "peek");
+    });
+  }
+
+  selectedToken() {
+    if (this.selected === null || !this.factory) return undefined;
+    return this.factory.boxes.flatMap((box) => box.tokens).find((x) => x.key === this.selected);
+  }
+
+  // Reads a token's agent screen into `this[slot]` and redraws. A read that
+  // is already running for the slot makes this one a no-op, so a slow read
+  // never piles up behind the 2-second poll.
+  readScreen(token, count, slot) {
+    if (this.reading.has(slot)) return;
+    this.reading.add(slot);
+    hc(["read", token.terminal]).then(
+      (result) => {
+        this.reading.delete(slot);
+        if (result.code !== 0) return;
+        this[slot] = { key: token.key, text: lastLines(result.stdout, count) };
+        this.redraw();
+      },
+      () => {
+        this.reading.delete(slot);
+      },
+    );
   }
 
   // Asks for production under the tab's filters. An answer to an older
@@ -584,8 +624,11 @@ export default class Factory extends View {
       )
       .hover((s) => s.border_color(t.foreground))
       .tooltip(
-        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}`,
+        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.glance?.key === token.key && this.glance.text !== "" ? `\n\n${this.glance.text}` : ""}`,
       )
+      .on_hover((hovered) => {
+        if (hovered && token.terminal !== null) this.readScreen(token, GLANCE_LINES, "glance");
+      })
       .on_click((event, cx) => {
         // The first click of a double-click already selected the token.
         if (event.click_count === 2) {
@@ -740,6 +783,18 @@ export default class Factory extends View {
             .when(placementOf(layoutOptions()) !== "window", (el) =>
               el.child(chip(t, "window", `token-${token.key}-window`, () => this.undock(token))),
             ),
+        ),
+      )
+      .when(token.terminal !== null && this.peek?.key === token.key && this.peek.text !== "", (el) =>
+        el.child(
+          div()
+            .font_family("monospace")
+            .text_size(10)
+            .text_color(t.muted)
+            .p(4)
+            .rounded(3)
+            .bg(t.canvas)
+            .child(this.peek.text),
         ),
       )
       .when(token.actions.length > 0, (el) =>
