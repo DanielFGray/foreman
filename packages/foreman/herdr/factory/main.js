@@ -47,7 +47,15 @@ import {
   tokensByBlock,
 } from "./floor.js";
 import { button, card, chip, handStrip, picker, row, statusColour, tag } from "./parts.js";
-import { ageOf, fuzzyRank, litOf, projectsOf, switcherItems } from "./triage.js";
+import {
+  ageOf,
+  fuzzyRank,
+  litOf,
+  nextEntry,
+  projectsOf,
+  switcherItems,
+  triageOf,
+} from "./triage.js";
 import { fade } from "./style.js";
 import { killCommand, meterOf, panelOf, powerBadges } from "./power.js";
 import { badgeView, meterView, powerPanel } from "./power-panel.js";
@@ -151,6 +159,10 @@ export default class Factory extends View {
     // the ranked hits and lit ids of the frame being drawn. `lit` is the set
     // of task keys and terminal ids the floor keeps bright, null for all.
     this.switcher = null;
+    // The top bar's triage group ("need", "working" or "idle") the floor is
+    // filtered to, and the entry `n` last stepped to.
+    this.group = null;
+    this.stepped = null;
     this.hits = [];
     this.lit = null;
     this.input = InputState.new({ placeholder: "Find an agent, terminal, task or space…" });
@@ -400,6 +412,49 @@ export default class Factory extends View {
     }
   }
 
+  // The herdr agents by what they need (`triageOf`).
+  triage() {
+    const f = this.factory;
+    return triageOf(
+      f.alerts,
+      agents(),
+      f.boxes.flatMap((box) => box.tokens),
+      this.projects(),
+    );
+  }
+
+  toggleGroup(group, cx) {
+    this.group = this.group === group ? null : group;
+    this.stepped = null;
+    cx.notify();
+  }
+
+  // Selects and scrolls to the next agent of the active group (need-you when
+  // none is active).
+  stepNext() {
+    const entries = this.triage()[this.group ?? "need"];
+    const next = nextEntry(entries, this.stepped?.id ?? this.selected);
+    if (next === null) return;
+    this.stepped = next;
+    if (next.key !== null) {
+      this.selected = next.key;
+      this.following = next.key;
+    } else if (next.project != null) this.reveal(next.project);
+  }
+
+  // Shows the entry `n` stepped to, where a click on its token or chip would.
+  showStepped() {
+    const entry = this.stepped;
+    const token =
+      entry.key === null
+        ? undefined
+        : this.factory.boxes.flatMap((box) => box.tokens).find((one) => one.key === entry.key);
+    if (token !== undefined) {
+      if (token.terminal !== null) this.showAgent(token);
+    } else if (entry.terminal !== null)
+      this.showTerminal({ terminal: entry.terminal, title: entry.title, status: entry.status });
+  }
+
   // Whether the floor keeps a thing bright: nothing is filtered, or one of its ids is lit.
   isLit(...ids) {
     return this.lit === null || ids.some((id) => id != null && this.lit.has(id));
@@ -578,7 +633,11 @@ export default class Factory extends View {
     if (this.tab === "production") return this.productionTab(t);
     this.hits = this.switcher === null || this.factory === null ? [] : this.rankedItems();
     this.lit =
-      this.switcher !== null && this.input.value().trim() !== "" ? litOf(this.hits) : null;
+      this.switcher !== null && this.input.value().trim() !== ""
+        ? litOf(this.hits)
+        : this.group !== null && this.factory !== null
+          ? litOf(this.triage()[this.group].map((item) => ({ item })))
+          : null;
     return v_flex()
       .relative()
       .size_full()
@@ -775,8 +834,16 @@ export default class Factory extends View {
       if (!this.selectedToken()) return;
       this.goal = null;
       this.following = this.selected;
-    } else if (key === "escape") this.stopNavigating();
-    else return;
+    } else if (!shift && key === "n") {
+      this.stepNext();
+    } else if (key === "enter") {
+      if (this.stepped === null) return;
+      this.showStepped();
+    } else if (key === "escape") {
+      this.stopNavigating();
+      this.group = null;
+      this.stepped = null;
+    } else return;
     cx.stop_propagation();
     cx.notify();
   }
@@ -941,7 +1008,7 @@ export default class Factory extends View {
           .child(live ? "waiting for the first reading" : this.connection),
       );
     const state = f.dispatcher === null ? "no dispatcher" : f.dispatcher.state;
-    const needs = this.needsYou();
+    const triage = this.triage();
     const meter = meterOf(f.power ?? null, f.availableMemory);
     return bar
       .child(
@@ -951,8 +1018,12 @@ export default class Factory extends View {
           .child(state),
       )
       .when(!live, (el) => el.child(div().text_color(t.blocked).child(this.connection)))
-      .when(needs.count > 0, (el) =>
-        el.child(div().text_color(t.blocked).child(`${needs.count} need you`)),
+      .child(
+        h_flex()
+          .items_center()
+          .child(this.groupButton(t, "need", `${triage.need.length} need you`, t.blocked))
+          .child(this.groupButton(t, "working", `${triage.working.length} working`, t.working))
+          .child(this.groupButton(t, "idle", `${triage.idle.length} idle`, t.idle)),
       )
       .child(
         chip(t, f.paused ? "resume" : "pause", "pause", (cx) =>
@@ -1019,6 +1090,21 @@ export default class Factory extends View {
       )
       .child(div().flex_1())
       .children(f.meters.map((meter) => this.meter(t, meter)));
+  }
+
+  // A count in the top bar; a click filters the floor to its agents, and again clears.
+  groupButton(t, group, label, colour) {
+    return button(
+      t,
+      `group-${group}`,
+      h_flex()
+        .items_center()
+        .gap(4)
+        .child(div().size(6).rounded(3).bg(colour))
+        .child(label),
+      (cx) => this.toggleGroup(group, cx),
+      { kind: this.group === group ? "selected" : "plain" },
+    );
   }
 
   meter(t, meter) {

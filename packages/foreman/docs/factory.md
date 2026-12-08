@@ -270,7 +270,12 @@ reading.
   `chrome.js` holds the pure parts.
 - **Needs you** counts foreman's alerts and every herdr agent in state
   `blocked` that is no token's agent (`needsYouOf` in `herdr/factory/floor.js`).
-  The top bar shows the count; the side panel lists each such agent as a row,
+  The top bar shows it with the working and idle counts (`triageOf` in
+  `triage.js`; a task's agent counts once, and `done` counts as idle). A click
+  on a count dims everything but that group's tokens and chips, the same dimming
+  as the switcher; a second click clears it. With the floor focused, N selects
+  and scrolls to the next agent of the group (need-you when none is chosen) and
+  Enter shows it; Escape clears the group. The side panel lists each such agent as a row,
   longest waiting first, and a click shows its terminal where `factory_terminals`
   says.
 - **The side panel** shows the selected block, the selected token and the alerts, each with its
