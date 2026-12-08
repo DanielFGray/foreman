@@ -42,6 +42,30 @@ reading.
 - **Alerts** are what needs the operator: a failed dispatcher, a policy file
   error, stopped pipelines, unreachable trackers, and the attention rows.
 - **Meters** are each account's usage windows.
+- **Power** is RAM, as a `power` value (`src/power-view.ts`; pure rules in
+  `src/power.ts`; read by `Machine.power` in `src/machine.ts`, once per
+  reading). `Fleet.terminals` lists every live terminal of this host, foreman's
+  and the operator's, with the pids its tree starts from. One pass over
+  `/proc` gives each terminal's tree, counting each process once in the
+  nearest terminal above it. Memory is PSS (`smaps_rollup`; RSS where that is
+  unreadable); CPU is the change in `utime + stime` since the previous reading,
+  so it is null on a Machine's first reading. A terminal rolls up to its task
+  (the `fm.task` label, else the task worktree its folder is) and to its project
+  (the checkout, task worktree or verify checkout that holds its folder), so the
+  view gives a total for each line, each token and each terminal chip.
+  **Leftovers** are processes in no live terminal's tree whose folder is a
+  project checkout or a foreman worktree, with their size, project, task and
+  age; they count in their project's and task's totals. **Machine** gives the
+  total RAM (with `availableMemory` beside it), the memory pressure averages
+  (`some` and `full` over 10 s, the brownout signal) and the load average.
+  **History** keeps used memory and pressure at 5 s, 1 min, 10 min and 1 h
+  steps, 60 points each, in the Machine's own process memory: a measurement, so
+  a restart starts empty. **Kills** are the kernel's OOM kills of the last
+  hour, read from the kernel log once a minute, with the project, task and
+  terminal of a process an earlier reading saw (`how: "seen"`), else by name
+  only (`how: "name only"`, and those fields are unknown); null when the log
+  cannot be read. Power is null when `/proc` or the multiplexer cannot be read.
+  It is a hint, never a dispatch gate.
 
 ## What the mod draws
 

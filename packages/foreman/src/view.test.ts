@@ -180,7 +180,7 @@ const state: FleetState = {
   asks: [],
   observedAt: undefined,
   availableMemory: undefined,
-  workerMemory: new Map(),
+  power: undefined,
 };
 
 const row = (view: Parameters<typeof rowsForView>[0], key: string) => {

@@ -51,7 +51,7 @@ export const publishedOf = (
     policyError: state.policyError ?? null,
     observedAt: state.observedAt === undefined ? null : DateTime.formatIso(state.observedAt),
     availableMemory: state.availableMemory ?? null,
-    workerMemory: Object.fromEntries(state.workerMemory),
+    power: state.power ?? null,
     projects: state.projects.map(({ name, directory }) => ({
       name,
       directory,

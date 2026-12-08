@@ -163,8 +163,28 @@ export class Fleet extends Context.Service<
      * worker is not let through by a question nobody answered.
      */
     readonly inWorker: Effect.Effect<boolean, FleetError>;
+
+    /**
+     * Every live terminal on this machine, foreman's and the operator's own,
+     * with the processes it started. For measuring what each one holds of
+     * the machine's memory; foreman acts on none of them through this.
+     */
+    readonly terminals: Effect.Effect<ReadonlyArray<LiveTerminal>, FleetError>;
   }
 >()("Fleet") {}
+
+/** A live terminal of this machine, as the memory reading needs it. */
+export interface LiveTerminal {
+  readonly address: string;
+  /** The terminal's folder. */
+  readonly cwd: string;
+  /** The task whose agent it is (`fm.task`), or undefined for a hand terminal. */
+  readonly task: string | undefined;
+  /** The checkout the task's workspace belongs to (`fm.repo`). */
+  readonly repository: string | undefined;
+  /** The pids the tree is walked from: the terminal's program, and the one in its foreground. */
+  readonly roots: ReadonlyArray<number>;
+}
 
 export interface OpenOptions {
   readonly task: string;

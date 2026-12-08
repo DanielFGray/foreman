@@ -1,27 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, FileSystem, Option, PlatformError } from "effect";
+import { Effect, FileSystem, Option, PlatformError, Sink, Stream } from "effect";
+import { ChildProcessSpawner } from "effect/process";
+import type { LiveTerminal } from "./fleet.ts";
 import { Machine } from "./machine.ts";
 
-type Proc = {
-  readonly meminfo?: string;
-  readonly processes?: Record<string, { readonly cwd: string; readonly statm: string }>;
-};
-
-/**
- * A `/proc` that holds only what a test puts in it. Every read is recorded when
- * it runs, so a test can assert what Machine did not touch as well as what it
- * returned.
- */
-const fakeProc = (proc: Proc) => {
-  const reads: string[] = [];
+/** A `/proc` that holds only what a test puts in it; the test may change it between readings. */
+const fakeProc = () => {
   const files = new Map<string, string>();
   const links = new Map<string, string>();
-  if (proc.meminfo !== undefined) files.set("/proc/meminfo", proc.meminfo);
-  const processes = Object.entries(proc.processes ?? {});
-  for (const [pid, entry] of processes) {
-    files.set(`/proc/${pid}/statm`, entry.statm);
-    links.set(`/proc/${pid}/cwd`, entry.cwd);
-  }
   const notFound = (method: string, path: string) =>
     PlatformError.systemError({
       _tag: "NotFound",
@@ -29,100 +15,255 @@ const fakeProc = (proc: Proc) => {
       method,
       pathOrDescriptor: path,
     });
-  const lookup = <T>(table: Map<string, T>, method: string, path: string) =>
-    Effect.suspend(() => {
-      reads.push(path);
-      const hit = table.get(path);
-      return hit === undefined ? Effect.fail(notFound(method, path)) : Effect.succeed(hit);
-    });
   const fs = FileSystem.makeNoop({
-    readFileString: (path) => lookup(files, "readFileString", path),
-    readLink: (path) => lookup(links, "readLink", path),
+    readFileString: (path) => {
+      const hit = files.get(path);
+      return hit === undefined
+        ? Effect.fail(notFound("readFileString", path))
+        : Effect.succeed(hit);
+    },
+    readLink: (path) => {
+      const hit = links.get(path);
+      return hit === undefined ? Effect.fail(notFound("readLink", path)) : Effect.succeed(hit);
+    },
     readDirectory: (path) =>
-      Effect.suspend(() => {
-        reads.push(path);
-        return path === "/proc"
-          ? Effect.succeed([...processes.map(([pid]) => pid), "self", "meminfo"])
-          : Effect.fail(notFound("readDirectory", path));
-      }),
+      path === "/proc"
+        ? Effect.succeed([
+            ...new Set([...files.keys()].flatMap((file) => file.split("/")[2] ?? [])),
+            "self",
+          ])
+        : Effect.fail(notFound("readDirectory", path)),
   });
-  return { fs, reads };
+  /** One process: its stat line (`ticks` of CPU), and optionally its PSS in kB, else a resident page count. */
+  const process = (
+    pid: number,
+    name: string,
+    ppid: number,
+    memory: { readonly pssKb: number } | { readonly pages: number },
+    cwd?: string,
+    ticks = 0,
+  ) => {
+    const fields = Array<string>(20).fill("0");
+    fields[0] = "S";
+    fields[1] = String(ppid);
+    fields[11] = String(ticks);
+    fields[19] = "7";
+    files.set(`/proc/${pid}/stat`, `${pid} (${name}) ${fields.join(" ")}\n`);
+    if ("pssKb" in memory)
+      files.set(`/proc/${pid}/smaps_rollup`, `Rss: 1 kB\nPss: ${memory.pssKb} kB\n`);
+    else files.set(`/proc/${pid}/statm`, `100 ${memory.pages} 0 0 0 0 0\n`);
+    if (cwd !== undefined) links.set(`/proc/${pid}/cwd`, cwd);
+  };
+  return { fs, files, process };
 };
 
-const withMachine = <A>(
-  proc: Proc,
-  use: (m: Effect.Success<typeof Machine.make>) => Effect.Effect<A>,
-) => {
-  const { fs, reads } = fakeProc(proc);
-  return Effect.runPromise(
-    Effect.gen(function* () {
-      const m = yield* Machine.make;
-      return yield* use(m);
-    }).pipe(Effect.provideService(FileSystem.FileSystem, fs)),
-  ).then((value) => ({ value, reads }));
+/** A spawner that answers every command with one exit code and output, and counts the calls. */
+const fakeJournal = (reply: {
+  readonly code: number;
+  readonly out: string;
+  readonly err?: string;
+}) => {
+  const calls: string[] = [];
+  const encode = (text: string) => Stream.make(new TextEncoder().encode(text));
+  const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(reply.code));
+  const spawner = ChildProcessSpawner.make(() => {
+    calls.push("journalctl");
+    return Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode,
+        exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited" as const, code })),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        stdin: Sink.drain,
+        stdout: encode(reply.out),
+        stderr: encode(reply.err ?? ""),
+        all: encode(reply.out),
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => encode(""),
+        unref: Effect.succeed(Effect.void),
+      }),
+    );
+  });
+  return { spawner, calls };
 };
+
+const machineOver = (proc: ReturnType<typeof fakeProc>, journal: ReturnType<typeof fakeJournal>) =>
+  Machine.make.pipe(
+    Effect.provideService(FileSystem.FileSystem, proc.fs),
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, journal.spawner),
+  );
+
+const quiet = fakeJournal({ code: 1, out: "" });
 
 describe("Machine.available", () => {
+  const read = (meminfo: string | undefined) => {
+    const proc = fakeProc();
+    if (meminfo !== undefined) proc.files.set("/proc/meminfo", meminfo);
+    return Effect.runPromise(machineOver(proc, quiet).pipe(Effect.flatMap((m) => m.available)));
+  };
+
   test("reads MemAvailable as bytes", async () => {
-    const { value } = await withMachine(
-      { meminfo: "MemTotal: 1000 kB\nMemAvailable:    8137080 kB\nBuffers: 1 kB\n" },
-      (m) => m.available,
+    expect(await read("MemTotal: 1000 kB\nMemAvailable:    8137080 kB\nBuffers: 1 kB\n")).toEqual(
+      Option.some(8137080 * 1024),
     );
-    expect(value).toEqual(Option.some(8137080 * 1024));
   });
 
-  test("a meminfo without MemAvailable is none", async () => {
-    const { value } = await withMachine({ meminfo: "MemTotal: 1000 kB\n" }, (m) => m.available);
-    expect(value).toEqual(Option.none());
-  });
-
-  test("an unreadable meminfo is none", async () => {
-    const { value } = await withMachine({}, (m) => m.available);
-    expect(value).toEqual(Option.none());
+  test("a meminfo without MemAvailable, or none, is none", async () => {
+    expect(await read("MemTotal: 1000 kB\n")).toEqual(Option.none());
+    expect(await read(undefined)).toEqual(Option.none());
   });
 });
 
-describe("Machine.residentUnder", () => {
-  // Pages are 4096 bytes: 75 pages is 307200 bytes, 10 pages is 40960 bytes.
-  const processes = {
-    "10": { cwd: "/wt/a/packages", statm: "100 50 0 0 0 0 0\n" },
-    "11": { cwd: "/wt/a", statm: "100 25 0 0 0 0 0\n" },
-    "12": { cwd: "/wt/b", statm: "100 10 0 0 0 0 0\n" },
-    "13": { cwd: "/elsewhere", statm: "100 99 0 0 0 0 0\n" },
+describe("Machine.power", () => {
+  const places = { projects: [{ name: "app", directory: "/work/app" }], checkouts: "/data" };
+  const agent: LiveTerminal = {
+    address: "t1",
+    cwd: "/data/worktrees/app/ts-1",
+    task: "ts-1",
+    repository: "/work/app",
+    roots: [100],
+  };
+  const hand: LiveTerminal = {
+    address: "t2",
+    cwd: "/work/app",
+    task: undefined,
+    repository: undefined,
+    roots: [300],
   };
 
-  test("sums RSS under each worktree, including children, in bytes", async () => {
-    const { value } = await withMachine({ processes }, (m) => m.residentUnder(["/wt/a", "/wt/b"]));
-    expect(value.get("/wt/a")).toBe(307200);
-    expect(value.get("/wt/b")).toBe(40960);
-    expect(value.has("/elsewhere")).toBe(false);
-  });
-
-  test("a process under nested directories counts toward the longest", async () => {
-    const { value } = await withMachine(
-      { processes: { "20": { cwd: "/a/b/c", statm: "100 3 0 0 0 0 0\n" } } },
-      (m) => m.residentUnder(["/a", "/a/b"]),
+  /** Two terminals, and a `bun --watch` left in the first one's worktree after its terminal's tree ended. */
+  const world = () => {
+    const proc = fakeProc();
+    proc.files.set("/proc/meminfo", "MemTotal: 16000000 kB\nMemAvailable: 4000000 kB\n");
+    proc.files.set(
+      "/proc/pressure/memory",
+      "some avg10=3.00 avg60=0 avg300=0 total=0\nfull avg10=1.00 avg60=0 avg300=0 total=0\n",
     );
-    expect(value.get("/a/b")).toBe(12288);
-    expect(value.has("/a")).toBe(false);
-  });
+    proc.files.set("/proc/loadavg", "1.00 2.00 3.00 1/1 1\n");
+    proc.files.set("/proc/stat", "btime 1000\n");
+    proc.process(100, "claude", 1, { pssKb: 600 }, "/data/worktrees/app/ts-1");
+    proc.process(101, "bun", 100, { pages: 25 }, "/data/worktrees/app/ts-1");
+    proc.process(200, "bun", 1, { pssKb: 3500 }, "/data/worktrees/app/ts-1/packages");
+    proc.process(300, "zsh", 1, { pssKb: 8 }, "/work/app");
+    proc.process(400, "sshd", 1, { pssKb: 99 }, "/");
+    return proc;
+  };
 
-  test("a process with a malformed statm is left out", async () => {
-    const { value } = await withMachine(
+  test("rolls PSS up to terminals, the task and the project, and names the leftover", async () => {
+    const power = await Effect.runPromise(
+      machineOver(world(), quiet).pipe(Effect.flatMap((m) => m.power([agent, hand], places))),
+    );
+    const view = Option.getOrThrow(power);
+    expect(view.machine).toEqual({
+      total: 16000000 * 1024,
+      psi: { some: 3, full: 1 },
+      load: { one: 1, five: 2, fifteen: 3 },
+    });
+    // 101 has no smaps_rollup, so its 25 resident pages stand in for PSS.
+    expect(view.terminals.map((t) => [t.address, t.pss, t.processes, t.cpu])).toEqual([
+      ["t1", 600 * 1024 + 25 * 4096, 2, null],
+      ["t2", 8 * 1024, 1, null],
+    ]);
+    expect(view.leftovers).toEqual([
       {
-        processes: {
-          "30": { cwd: "/wt/a", statm: "100\n" },
-          "31": { cwd: "/wt/a", statm: "100 2 0 0 0 0 0\n" },
-        },
+        pid: 200,
+        name: "bun",
+        cwd: "/data/worktrees/app/ts-1/packages",
+        pss: 3500 * 1024,
+        project: "app",
+        task: "ts-1",
+        since: 1000 * 1000 + 70,
       },
-      (m) => m.residentUnder(["/wt/a"]),
-    );
-    expect(value.get("/wt/a")).toBe(8192);
+    ]);
+    expect(view.tasks).toEqual([
+      { task: "ts-1", project: "app", pss: (600 + 3500) * 1024 + 25 * 4096, cpu: null },
+    ]);
+    expect(view.projects.map((line) => [line.project, line.pss])).toEqual([
+      ["app", (600 + 3500 + 8) * 1024 + 25 * 4096],
+    ]);
   });
 
-  test("no directories reads nothing from /proc", async () => {
-    const { value, reads } = await withMachine({ processes }, (m) => m.residentUnder([]));
-    expect([...value]).toEqual([]);
-    expect(reads).toEqual([]);
+  test("the second reading measures CPU from the ticks used between them", async () => {
+    const proc = world();
+    const both = await Effect.runPromise(
+      Effect.gen(function* () {
+        const m = yield* machineOver(proc, quiet);
+        const first = yield* m.power([agent], places);
+        // Elapsed time is the real clock's, so wait a little for it to be non-zero.
+        yield* Effect.sleep("20 millis");
+        proc.process(100, "claude", 1, { pssKb: 600 }, "/data/worktrees/app/ts-1", 50);
+        return [first, yield* m.power([agent], places)] as const;
+      }),
+    );
+    expect(Option.getOrThrow(both[0]).terminals[0]?.cpu).toBeNull();
+    const cpu = Option.getOrThrow(both[1]).terminals[0]?.cpu;
+    expect(cpu).toBeGreaterThan(0);
+  });
+
+  test("history grows by a reading, and a machine with no meminfo reads as none", async () => {
+    const proc = world();
+    const [first, second, none] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const m = yield* machineOver(proc, quiet);
+        const first = yield* m.power([], places);
+        const second = yield* m.power([], places);
+        proc.files.delete("/proc/meminfo");
+        return [first, second, yield* m.power([], places)] as const;
+      }),
+    );
+    const points = (reading: typeof first) =>
+      Option.getOrThrow(reading).history.map((level) => level.points.length);
+    // Two readings inside one step average into one point at every level.
+    expect(points(first)).toEqual([1, 1, 1, 1]);
+    expect(points(second)).toEqual([1, 1, 1, 1]);
+    expect(Option.getOrThrow(first).history[0]?.points[0]?.used).toBe(12000000 * 1024);
+    expect(none).toEqual(Option.none());
+  });
+
+  describe("kernel kills", () => {
+    const line = JSON.stringify({
+      __REALTIME_TIMESTAMP: "1796409960222252",
+      MESSAGE:
+        "Out of memory: Killed process 101 (bun) total-vm:1kB, anon-rss:2000kB, file-rss:48kB, shmem-rss:0kB, UID:1000",
+    });
+
+    test("a kill of a process this reading saw takes its task, and the log is read once a minute", async () => {
+      const journal = fakeJournal({ code: 0, out: `${line}\n` });
+      const view = await Effect.runPromise(
+        Effect.gen(function* () {
+          const m = yield* machineOver(world(), journal);
+          yield* m.power([agent], places);
+          return Option.getOrThrow(yield* m.power([agent], places));
+        }),
+      );
+      expect(view.kills).toEqual([
+        {
+          at: 1796409960222,
+          pid: 101,
+          name: "bun",
+          bytes: 2048 * 1024,
+          project: "app",
+          task: "ts-1",
+          terminal: "t1",
+          how: "seen",
+        },
+      ]);
+      expect(journal.calls).toEqual(["journalctl"]);
+    });
+
+    test("no entries is an empty list, and a journal that fails is unknown", async () => {
+      const kills = (journal: ReturnType<typeof fakeJournal>) =>
+        Effect.runPromise(
+          machineOver(world(), journal).pipe(
+            Effect.flatMap((m) => m.power([], places)),
+            Effect.map((power) => Option.getOrThrow(power).kills),
+          ),
+        );
+      expect(await kills(fakeJournal({ code: 1, out: "" }))).toEqual([]);
+      expect(
+        await kills(fakeJournal({ code: 1, out: "", err: "Failed to open journal" })),
+      ).toBeNull();
+    });
   });
 });

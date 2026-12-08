@@ -7,6 +7,7 @@
 import { Schema as S } from "effect";
 import { BOARD_COLUMNS } from "./board-columns.ts";
 import { WireRef } from "./pipeline.ts";
+import { Power } from "./power-view.ts";
 import { DispatcherStatus } from "./published-schema.ts";
 
 /** A box's lanes, left to right: tasks a blocker holds, then the board's columns. */
@@ -127,6 +128,11 @@ export const FactoryView = S.Struct({
   /** Agents running now, against `slots`. */
   running: S.Int,
   availableMemory: S.NullOr(S.Finite),
+  /**
+   * RAM as power: what each terminal, task and project line holds, the
+   * leftovers, memory pressure and kills (`power-view.ts`). Null when unread.
+   */
+  power: S.NullOr(Power),
   lanes: S.Array(S.Literals(FACTORY_LANES)),
   boxes: S.Array(FactoryBox),
   links: S.Array(FactoryLink),

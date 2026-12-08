@@ -94,11 +94,23 @@ describe("dashboardOf", () => {
     );
   });
 
-  it("sums the live agents' memory beside the free memory", () => {
-    const shown = dashboardOf(
-      reading({ availableMemory: 8 * 1024 ** 3, workerMemory: { a: 1024 ** 3, b: 1024 ** 3 } }),
-      NOW,
-    );
+  it("sums the tasks' memory beside the free memory", () => {
+    const task = (key: string): NonNullable<Published["power"]>["tasks"][number] => ({
+      task: key,
+      project: "amux",
+      pss: 1024 ** 3,
+      cpu: null,
+    });
+    const power: NonNullable<Published["power"]> = {
+      machine: { total: 16 * 1024 ** 3, psi: null, load: null },
+      terminals: [],
+      projects: [],
+      tasks: [task("a"), task("b")],
+      leftovers: [],
+      history: [],
+      kills: null,
+    };
+    const shown = dashboardOf(reading({ availableMemory: 8 * 1024 ** 3, power }), NOW);
     assert.deepStrictEqual(shown.memory, { free: 8 * 1024 ** 3, agents: 2 * 1024 ** 3 });
     assert.strictEqual(dashboardOf(reading({ availableMemory: null }), NOW).memory, null);
     assert.strictEqual(bytesLabel(7.8 * 1024 ** 3), "7.8G");

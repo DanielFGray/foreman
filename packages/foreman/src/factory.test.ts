@@ -172,7 +172,7 @@ const reading = (input: {
   policyError: input.policyError ?? null,
   observedAt: NOW,
   availableMemory: null,
-  workerMemory: {},
+  power: null,
   projects: (input.projects ?? ["app"]).map((name) => ({
     name,
     directory: `/work/${name}`,
