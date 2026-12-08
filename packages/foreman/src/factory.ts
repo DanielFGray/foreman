@@ -103,6 +103,7 @@ export const factoryOf = (reading: Published, blocked: ReadonlyArray<BlockedTask
     column,
     row,
     outside: !inside.has(project),
+    directory: reading.projects.find((found) => found.name === project)?.directory ?? null,
     stopped: [...(reading.stopped.find((stop) => stop.project === project)?.problems ?? [])],
     unreachable: reading.projects.find((found) => found.name === project)?.unreachable ?? null,
     tokens: tokens.filter((token) => token.project === project),

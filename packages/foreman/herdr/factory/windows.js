@@ -1,4 +1,5 @@
-// Floating windows that show a task's terminal over the floor.
+// Floating windows that show a terminal over the floor: a task's agent (the
+// rest of this header), or any other terminal (`terminalWindowSpec`).
 //
 // A window belongs to a task, not to a terminal: it shows the terminal of the
 // task's live agent (`FactoryToken.terminal`, foreman's choice of role), so it
@@ -25,9 +26,10 @@ const WIDTH = 760;
 const HEIGHT = 480;
 const BAR = 28;
 
-export const windowSpec = (token) => ({
+const windowOf = (key, props, terminal, extra) => ({
   kind: "window",
-  key: `${MOD}/${token.key}`,
+  key: `${MOD}/${key}`,
+  ...extra,
   width: WIDTH,
   height: HEIGHT,
   layout: {
@@ -36,20 +38,23 @@ export const windowSpec = (token) => ({
       {
         type: "block",
         size: { px: BAR },
-        content: {
-          mod: MOD,
-          props: {
-            part: "window",
-            task: token.key,
-            label: token.label,
-            terminal: token.terminal,
-          },
-        },
+        content: { mod: MOD, props: { part: "window", ...props, terminal } },
       },
-      { type: "block", content: { terminal: token.terminal } },
+      { type: "block", content: { terminal } },
     ],
   },
 });
+
+// A task's window: keyed by task, listed in `WINDOWS_KEY`, followed.
+export const windowSpec = (token) =>
+  windowOf(token.key, { task: token.key, label: token.label }, token.terminal, {});
+
+// A window on any other terminal (a shell, an agent started by hand): keyed by
+// terminal and not in `WINDOWS_KEY`, so the floor never follows or closes it.
+// herdr reopens it after a restart (`keep`), which is right for a window bound
+// to one terminal; its title bar has no task (`task: null`).
+export const terminalWindowSpec = ({ terminal, title }) =>
+  windowOf(`terminal/${terminal}`, { task: null, label: title }, terminal, { keep: true });
 
 // What the floor must do to its windows after a reading. `wanted` is the task
 // keys that have a window; `shown` is the terminal this floor last opened for
