@@ -113,7 +113,9 @@ export const tokensByBlock = (drawing, tokens) => {
 
 // Each drawn block's production numbers, by block id: `perHour` (the BlockStats
 // at the block or at a block it covers), `waiting` (tokens in the waiting
-// state; a running task is being worked) and `bottleneck`. The bottleneck is
+// state; a running task is being worked), `time` (the p50 and p90 minutes of
+// the runs that closed at the block itself, null for a composite or none) and
+// `bottleneck`. The bottleneck is
 // the agent or check block with the longest queue per unit of rate; a rate of
 // zero counts as infinite and ties go to the earlier block. At most one.
 export const blockStatsOf = (drawing, tokens, blocks) => {
@@ -126,6 +128,7 @@ export const blockStatsOf = (drawing, tokens, blocks) => {
           .filter((stat) => shows(block, stat.node))
           .reduce((sum, stat) => sum + stat.perHour, 0),
         waiting: (byBlock.get(block.id) ?? []).filter((token) => token.state === "waiting").length,
+        time: blocks.find((stat) => stat.node === block.id)?.time ?? null,
         bottleneck: false,
       },
     ]),

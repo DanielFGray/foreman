@@ -130,6 +130,8 @@ export const BlockStat = S.Struct({
   node: S.String,
   passed: S.Int,
   perHour: S.Finite,
+  /** Start to close of every run that closed at the block, failed ones too; null when none recorded a start. */
+  time: S.NullOr(RunTime),
 });
 export type BlockStat = typeof BlockStat.Type;
 

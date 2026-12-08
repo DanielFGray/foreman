@@ -285,17 +285,27 @@ const rungWaste = (agents: ReadonlyArray<Closed>): WasteRow["byRung"] => {
 /**
  * Per block, the runs that closed at it and did not fail: a check that passed,
  * or an agent run that named an exit. A run with no ending has no verdict, so
- * it counts as passed.
+ * it counts as passed. The block's `time` covers every run that closed at it,
+ * failed ones too: a failed check took as long to wait for as a passed one.
  */
 const blockStats = (
   rows: ReadonlyArray<Closed>,
   perHour: (total: number) => number,
 ): ReadonlyArray<BlockStat> => {
-  const blocks = new Map<string, { project: string; node: string; passed: number }>();
+  const blocks = new Map<
+    string,
+    { project: string; node: string; passed: number; runs: Closed[] }
+  >();
   for (const run of rows) {
     if (Option.isNone(run.node)) continue;
     const key = JSON.stringify([run.project, run.node.value]);
-    const block = blocks.get(key) ?? { project: run.project, node: run.node.value, passed: 0 };
+    const block = blocks.get(key) ?? {
+      project: run.project,
+      node: run.node.value,
+      passed: 0,
+      runs: [],
+    };
+    block.runs.push(run);
     const passed =
       run.work === "check"
         ? Option.contains(run.ending, "passed")
@@ -304,6 +314,10 @@ const blockStats = (
     blocks.set(key, block);
   }
   return [...blocks.values()]
-    .map((block) => ({ ...block, perHour: perHour(block.passed) }))
+    .map(({ runs, ...block }) => ({
+      ...block,
+      perHour: perHour(block.passed),
+      time: timeOf(runs),
+    }))
     .sort((a, b) => a.project.localeCompare(b.project) || a.node.localeCompare(b.node));
 };
