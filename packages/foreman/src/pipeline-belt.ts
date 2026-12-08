@@ -989,8 +989,12 @@ const settled = (node: DrawnNode, setting: BlockSetting): DrawnNode => {
       return node.kind === "source" ? { ...node, filter: setting.filter } : node;
     case "gate":
       return node.kind === "gate" ? { ...node, step: setting.step } : node;
-    case "command":
-      return node.kind === "command" ? { ...node, set: setting.set } : node;
+    case "command": {
+      if (node.kind !== "command") return node;
+      const { heavy: _heavy, ...rest } = node;
+      const heavy = setting.heavy ?? node.heavy;
+      return { ...rest, set: setting.set, ...(heavy === true ? { heavy } : {}) };
+    }
     case "land":
       return node.kind === "land" ? { ...node, how: setting.how, onto: setting.onto } : node;
     case "agent": {

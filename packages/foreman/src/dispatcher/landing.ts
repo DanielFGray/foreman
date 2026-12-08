@@ -6,6 +6,10 @@ import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
 import { type CommandNode, type DoneNode, type LandNode, QUEUE } from "../pipeline.ts";
 import { Paths, verifyIn } from "../paths.ts";
 import { readPlugins } from "../plugins-file.ts";
+import { readPolicy } from "../policy-file.ts";
+import { recordHeavyRun } from "../heavy-records.ts";
+import { runtimeDir, withHeavySlot } from "../heavy-queue.ts";
+import { store } from "tasks";
 import { type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { Repository } from "../repository.ts";
@@ -415,13 +419,26 @@ export const makeLanding = Effect.gen(function* () {
         );
       }
 
-      const result = yield* repository.check(
-        project.directory,
-        tip,
-        base,
-        command,
-        verifyIn(paths.checkouts, project.name),
-      );
+      const proving = verifyIn(paths.checkouts, project.name);
+      const result = yield* block.heavy === true
+        ? withHeavySlot(
+            {
+              argv: ["sh", "-c", command],
+              cwd: project.directory,
+              label: `${task.id} ${block.id}`,
+              runtime: runtimeDir(),
+              slots: readPolicy(paths.policy).pipe(
+                Effect.map(({ policy }) => policy.heavy.slots),
+                Effect.provideContext(platform),
+                Effect.orElseSucceed(() => 1),
+              ),
+              say: (text) => void Effect.runFork(Effect.logInfo(`${task.id}: ${text}`)),
+              record: (row) => recordHeavyRun(row).pipe(Effect.provide(store)),
+            },
+            (launch) => repository.check(project.directory, tip, base, command, proving, launch),
+            (checked) => (checked._tag === "Passed" ? 0 : 1),
+          )
+        : repository.check(project.directory, tip, base, command, proving);
       if (result._tag === "Held") {
         return yield* Effect.logWarning(
           `checking ${task.id} at ${block.id} held: ${result.detail}`,

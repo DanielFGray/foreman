@@ -67,7 +67,12 @@ export const BlockSetting = S.Union([
     vars: AgentNode.fields.vars,
   }),
   S.Struct({ kind: S.Literal("router"), route: S.Int, when: S.String }),
-  S.Struct({ kind: S.Literal("command"), set: S.Record(S.String, ParamValue) }),
+  S.Struct({
+    kind: S.Literal("command"),
+    set: S.Record(S.String, ParamValue),
+    /** Absent leaves the block's own setting as it is. */
+    heavy: S.optional(S.Boolean),
+  }),
   S.Struct({ kind: S.Literal("land"), how: S.Literals(LANDINGS), onto: LandNode.fields.onto }),
 ]);
 export type BlockSetting = typeof BlockSetting.Type;

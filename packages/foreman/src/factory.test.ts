@@ -239,3 +239,10 @@ const blocked = (key: string, project: string, waitsFor: BlockedTask["waitsFor"]
 });
 
 const blocker = (key: string, project: string) => ({ key, label: key, project, status: "open" });
+
+describe("factoryOf heavy", () => {
+  test("carries the heavy queue, with the policy's slot count", () => {
+    const factory = factoryOf(reading({}), [], { running: [], waiting: [], commands: [] });
+    expect(factory.heavy).toEqual({ slots: 1, running: [], waiting: [], commands: [] });
+  });
+});

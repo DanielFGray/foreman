@@ -227,6 +227,11 @@ export const MIGRATIONS = Migrator.fromRecord({
     ])
       yield* sql.unsafe(`DROP TABLE IF EXISTS ${table}`);
   }),
+  // One row per heavy command foreman ran under its machine-wide queue.
+  "0014_heavy_runs": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    for (const statement of HEAVY_RUNS) yield* sql.unsafe(statement);
+  }),
 });
 
 /**
@@ -300,6 +305,30 @@ const REVIEWERS_LEVELS = `CREATE TABLE reviewers (
     thinking TEXT,                       -- this entry's level; NULL = the harness's default
     provider TEXT                        -- the account it spends, where the model does not say
   )`;
+
+/**
+ * `heavy_runs`: one row per heavy command run through foreman's queue. Its
+ * `task` is the foreman task whose worktree the command ran in, and is NULL
+ * for a command run anywhere else, so the row is not keyed by task.
+ * `peak_bytes` is the cgroup's `memory.peak`, NULL when no scope was made.
+ */
+const HEAVY_RUNS = [
+  `CREATE TABLE heavy_runs (
+    id             INTEGER PRIMARY KEY,
+    started_at     TEXT NOT NULL,
+    ended_at       TEXT NOT NULL,
+    exit_code      INTEGER NOT NULL,
+    wall_minutes   REAL NOT NULL,
+    waited_minutes REAL NOT NULL,
+    peak_bytes     INTEGER,
+    cwd            TEXT NOT NULL,
+    project        TEXT,
+    task           TEXT,
+    command        TEXT NOT NULL,
+    label          TEXT
+  )`,
+  `CREATE INDEX idx_heavy_runs_command ON heavy_runs(command, ended_at)`,
+];
 
 export const MIGRATIONS_TABLE = "tasks_migrations";
 

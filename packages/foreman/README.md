@@ -681,6 +681,17 @@ bun src/main.ts policy slots 1  # one agent at a time, to watch a change land
 bun src/main.ts status          # one reading, printed
 ```
 
+### Heavy commands
+
+`foreman heavy [--label <text>] -- <command> [args...]` runs a heavy command (a
+project's verify, a full test suite, a large build) when the machine has a slot
+for it, and otherwise waits in line, printing its position and what runs
+ahead. Every project and every agent on the machine can use it, so heavy runs
+wait for each other instead of being killed for lack of memory. It exits with
+the command's status and records the run's time and peak memory.
+`foreman policy heavy-slots <n>` sets how many may run at once (default 1).
+Design: `docs/heavy.md`.
+
 What it starts by itself is the policy's to say; see above.
 
 foreman opens workspaces in the session it is running in, so serve must

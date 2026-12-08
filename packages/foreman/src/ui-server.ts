@@ -76,6 +76,7 @@ import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
 import { blockedTasks, factoryOf } from "./factory.ts";
+import { heavyReading } from "./heavy-queue.ts";
 import { type Published } from "./published-schema.ts";
 import { UiContract } from "./ui-contract.ts";
 
@@ -208,9 +209,10 @@ export const uiHandlersLayer = UiContract.toLayer(
       Factory: () =>
         SubscriptionRef.changes(readings).pipe(
           Stream.mapEffect((reading) =>
-            blockedTasks(reading.projects.map((project) => project.name)).pipe(
-              Effect.map((blocked) => factoryOf(reading, blocked)),
-            ),
+            Effect.all([
+              blockedTasks(reading.projects.map((project) => project.name)),
+              heavyReading(reading.policy.heavy.slots),
+            ]).pipe(Effect.map(([blocked, heavy]) => factoryOf(reading, blocked, heavy))),
           ),
         ),
       Pipeline: (payload) => pipelineChanges(payload.project, payload.flow),

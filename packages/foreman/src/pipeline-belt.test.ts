@@ -141,6 +141,33 @@ describe("belt edits", () => {
     expect(problemsOf(pipelineOf(named), OFFERS, PLUGINS)).toEqual([]);
   });
 
+  test("a command block's heavy setting is set, kept when absent, and cleared by false", () => {
+    const { pipeline, id } = insertedOn(
+      STANDARD_PIPELINES.worktree,
+      { from: "author", port: "exit:done" },
+      "command",
+      "check",
+      {},
+      PLUGINS,
+    );
+    expect(node(pipeline, id)).not.toHaveProperty("heavy");
+    const heavy = configure(pipeline, id, {
+      kind: "command",
+      set: { command: "bun run test" },
+      heavy: true,
+    });
+    expect(node(heavy, id)).toMatchObject({ heavy: true });
+    const renamed = configure(heavy, id, { kind: "command", set: { command: "bun test" } });
+    expect(node(renamed, id)).toMatchObject({ heavy: true, set: { command: "bun test" } });
+    const cleared = configure(renamed, id, {
+      kind: "command",
+      set: { command: "bun test" },
+      heavy: false,
+    });
+    expect(node(cleared, id)).not.toHaveProperty("heavy");
+    expect(problemsOf(pipelineOf(heavy), OFFERS, PLUGINS)).toEqual([]);
+  });
+
   test("the palette offers each plugin as a command, and no check kind", () => {
     const plugins = pluginsOf(
       S.decodeSync(PluginsFile)({

@@ -13,6 +13,15 @@ export class PipelineError extends S.TaggedError<PipelineError>()("PipelineError
   }
 }
 
+/** The heavy queue could not take a lock, make its folder or start the command. */
+export class HeavyError extends S.TaggedError<HeavyError>()("HeavyError", {
+  detail: S.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
 export class PathsError extends S.TaggedError<PathsError>()("PathsError", {
   detail: S.String,
 }) {

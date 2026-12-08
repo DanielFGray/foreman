@@ -139,6 +139,12 @@ export const CommandNode = S.Struct({
   id: S.String,
   of: S.String,
   set: S.Record(S.String, ParamValue).pipe(S.withDecodingDefault(Effect.succeed({}))),
+  /**
+   * Whether the command runs through the machine-wide heavy queue
+   * (`docs/heavy.md`): it waits for a slot, and its time and peak memory are
+   * recorded. Absent means false, which is why only `true` is ever written.
+   */
+  heavy: S.optional(S.Boolean),
   exits: S.Array(Exit),
 });
 export type CommandNode = typeof CommandNode.Type;

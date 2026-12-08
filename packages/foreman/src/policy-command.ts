@@ -67,6 +67,13 @@ export const policyResume = (input: { readonly project: Option.Option<string> })
 export const policySlots = (input: { readonly count: number }) =>
   updatePolicy(policyPath(), (policy) => ({ ...policy, slots: input.count }));
 
+/** Set how many heavy commands may run at once, machine-wide. */
+export const policyHeavySlots = (input: { readonly count: number }) =>
+  updatePolicy(policyPath(), (policy) => ({
+    ...policy,
+    heavy: { ...policy.heavy, slots: input.count },
+  }));
+
 /** Allow steps for one task or epic beyond the default. */
 export const policyGrant = (input: {
   readonly scope: string;
@@ -217,6 +224,14 @@ const slots = Command.make("slots", { count }, ({ count }) =>
   policySlots({ count }).pipe(Effect.flatMap(print)),
 ).pipe(Command.withDescription("Set how many agents may work at once"));
 
+const heavySlots = Command.make("heavy-slots", { count }, ({ count }) =>
+  policyHeavySlots({ count }).pipe(Effect.flatMap(print)),
+).pipe(
+  Command.withDescription(
+    "Set how many heavy commands (`foreman heavy`) may run at once on this machine",
+  ),
+);
+
 const scope = Argument.String("scope").pipe(
   Argument.withDescription("A task id, or an epic id to cover every task under it"),
 );
@@ -257,6 +272,7 @@ export const policyCommand = Command.make("policy", {}).pipe(
     clear,
     tracker,
     slots,
+    heavySlots,
     grantCommand,
     revoke,
   ]),
