@@ -77,6 +77,17 @@ reading.
 - **Zoom.** Ctrl+wheel or a pinch zooms the floor; a plain wheel scrolls it.
   GPUI has no transform that scales an element, so the drawing multiplies its
   own coordinates by the zoom.
+- **Navigation.** While the floor holds the keyboard (click it): Shift+1 fits
+  every line in the view, Shift+2 fills the view with the selected token's or
+  block's line, F follows the selected token (each reading keeps its line, or
+  the token when the line is larger than the view, in sight; a "following" chip
+  in the top bar stops it), Escape stops following. A manual scroll or zoom, or
+  a new selection, also stops it. A mod can read neither an element's place nor
+  set a scroll offset, so the floor measures each line's size, wraps the lines
+  itself (`view.js`, mirroring the `flex_wrap` row) and scrolls by revealing an
+  invisible anchor at the computed rectangle. A minimap in the floor's corner
+  shows every line and the view; a click on it scrolls there. It hides when the
+  view shows the whole floor.
 - **Tokens move.** A token slides to its new place when its task moves. When
   the new place is on a wire, it rides that wire out of the block it left and
   through the wire's corners, one straight slide per segment (a task that
