@@ -756,10 +756,7 @@ export default class Factory extends View {
       .gap(10);
     const f = this.factory;
     if (f === null) return panel;
-    const token =
-      this.selected === null
-        ? undefined
-        : f.boxes.flatMap((box) => box.tokens).find((found) => found.key === this.selected);
+    const token = this.selectedToken();
     return panel
       .when(this.flash !== null, (el) =>
         el.child(
@@ -803,10 +800,12 @@ export default class Factory extends View {
       drawing: this.desk.drawingOf(box.project),
       tokens: box.tokens,
     }));
+    const found = findingsOf(this.production, lines);
     return v_flex()
       .gap(4)
+      .when(found.length > 0, (el) => el.child(div().font_semibold().child("findings")))
       .children(
-        findingsOf(this.production, lines).map((finding, index) =>
+        found.map((finding, index) =>
           div()
             .id(`finding-${index}`)
             .text_size(11)
