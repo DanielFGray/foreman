@@ -3,6 +3,7 @@
 // it, so a rule changes without touching the words and the reverse. Pure, so
 // `bun test` runs it.
 import { blockStatsOf } from "./floor.js";
+import { HOG_SHARE, bigLeftovers, formatBytes, gridState } from "./power.js";
 
 // A check whose median run is this long is worth naming: shorter ones finish
 // before the operator looks away, longer ones are time the pipeline waits.
@@ -17,8 +18,13 @@ export const WASTE_MIN_FAILED_SHARE = 0.25;
 // `production` is the last `Production` answer (or null); `lines` are the
 // floor's lines as `{ project, drawing, tokens }`, the live queue per block
 // coming from the tokens as the block labels count it. A line with no drawing
-// yet adds nothing.
-export const findingsOf = (production, lines) => {
+// yet adds nothing. `power` is the last `Power` (or null).
+export const findingsOf = (production, lines, power = null) => [
+  ...productionFindings(production, lines),
+  ...(power === null ? [] : powerFindings(power)),
+];
+
+const productionFindings = (production, lines) => {
   if (production === null) return [];
   const found = [];
   for (const { project, drawing, tokens } of lines) {
@@ -60,6 +66,40 @@ export const findingsOf = (production, lines) => {
   return found;
 };
 
+// A hog is one task or line holding `HOG_SHARE` of the machine; a line whose
+// hog task is already named is not named again. Under pressure with no hog,
+// the top consumer is named, because something must be the one to ask about.
+// A leftover over the minimum is work nothing feeds.
+const powerFindings = (power) => {
+  const total = power.machine.total;
+  const brownout = gridState(power.machine.psi) !== "ok";
+  const hog = (scope, name, project, pss) => ({
+    kind: "hog",
+    scope,
+    name,
+    project,
+    pss,
+    share: total > 0 ? pss / total : 0,
+    brownout,
+  });
+  const over = (pss) => total > 0 && pss / total >= HOG_SHARE;
+  const tasks = power.tasks.filter((one) => over(one.pss));
+  const lines = power.projects.filter(
+    (one) => over(one.pss) && !tasks.some((task) => task.project === one.project),
+  );
+  const hogs = [
+    ...tasks.map((one) => hog("task", one.task, one.project, one.pss)),
+    ...lines.map((one) => hog("line", one.project, one.project, one.pss)),
+  ];
+  if (hogs.length === 0 && brownout) {
+    const top = [...power.tasks].sort((a, b) => b.pss - a.pss)[0];
+    const line = [...power.projects].sort((a, b) => b.pss - a.pss)[0];
+    if (top !== undefined) hogs.push(hog("task", top.task, top.project, top.pss));
+    else if (line !== undefined) hogs.push(hog("line", line.project, line.project, line.pss));
+  }
+  return [...hogs, ...bigLeftovers(power).map((one) => ({ kind: "leftover", ...one }))];
+};
+
 export const findingText = (finding) => {
   switch (finding.kind) {
     case "slow-check": {
@@ -75,6 +115,14 @@ export const findingText = (finding) => {
     }
     case "waste":
       return `rung ${finding.rung} failed ${finding.failed} of ${finding.ended} runs`;
+    case "hog": {
+      const who =
+        finding.scope === "line" ? `line ${finding.name}` : finding.project === null ? finding.name : `${finding.name} in ${finding.project}`;
+      const head = `${who} holds ${formatBytes(finding.pss)}, ${Math.round(finding.share * 100)}% of the machine`;
+      return finding.brownout ? `${head}, while memory is under pressure` : head;
+    }
+    case "leftover":
+      return `${finding.name} (${formatBytes(finding.pss)}) still runs in ${finding.task ?? finding.project ?? finding.cwd} after its terminal ended`;
   }
 };
 

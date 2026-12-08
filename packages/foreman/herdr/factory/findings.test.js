@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { findingsOf, findingText } from "./findings.js";
+import { POWER } from "./power-fixture.js";
 
 const block = (id, kind) => ({ id, kind, x: 0, y: 0, w: 100, h: 40 });
 const waiting = (node, n) =>
@@ -122,6 +123,92 @@ describe("findingText", () => {
   test("waste names the rung and its failures", () => {
     expect(findingText({ kind: "waste", rung: "cheap", ended: 10, failed: 4 })).toBe(
       "rung cheap failed 4 of 10 runs",
+    );
+  });
+});
+
+describe("findingsOf with power", () => {
+  const hogs = (power) => findingsOf(null, [], power).filter((one) => one.kind === "hog");
+  const GiB = 1024 ** 3;
+  const calm = { ...POWER, machine: { ...POWER.machine, psi: { some: 1, full: 0 } } };
+
+  test("a task over its share of the machine is a hog, and its line is not named twice", () => {
+    expect(hogs(POWER)).toEqual([
+      {
+        kind: "hog",
+        scope: "task",
+        name: "ts-ed85e7",
+        project: "foreman",
+        pss: POWER.tasks[0].pss,
+        share: POWER.tasks[0].pss / POWER.machine.total,
+        brownout: true,
+      },
+    ]);
+  });
+
+  test("a line over its share with no hog task inside is a hog itself", () => {
+    const power = {
+      ...calm,
+      tasks: [{ task: "a", project: "p", pss: 2 * GiB, cpu: 0 }],
+      projects: [{ project: "p", pss: 9 * GiB, cpu: 0 }],
+    };
+    expect(hogs(power).map((one) => [one.scope, one.name, one.brownout])).toEqual([
+      ["line", "p", false],
+    ]);
+  });
+
+  test("under pressure the top consumer is named even below the share", () => {
+    const power = {
+      ...POWER,
+      tasks: [
+        { task: "a", project: "p", pss: 2 * GiB, cpu: 0 },
+        { task: "b", project: "p", pss: GiB, cpu: 0 },
+      ],
+      projects: [{ project: "p", pss: 3 * GiB, cpu: 0 }],
+    };
+    expect(hogs(power).map((one) => [one.name, one.brownout])).toEqual([["a", true]]);
+    expect(hogs({ ...power, machine: calm.machine })).toEqual([]);
+  });
+
+  test("a leftover over the minimum is a finding; a small one is not", () => {
+    const small = { ...POWER.leftovers[0], pid: 9, pss: 10 * 1024 ** 2 };
+    const found = findingsOf(null, [], { ...calm, leftovers: [POWER.leftovers[0], small] });
+    expect(found.filter((one) => one.kind === "leftover")).toEqual([
+      { kind: "leftover", ...POWER.leftovers[0] },
+    ]);
+  });
+
+  test("no power gives no power findings", () => {
+    expect(findingsOf(null, [], null)).toEqual([]);
+  });
+});
+
+describe("findingText for power", () => {
+  test("a hog says its size and share, and the pressure when there is some", () => {
+    const hog = {
+      kind: "hog",
+      scope: "task",
+      name: "ts-1",
+      project: "p",
+      pss: 6 * 1024 ** 3,
+      share: 0.4,
+      brownout: false,
+    };
+    expect(findingText(hog)).toBe("ts-1 in p holds 6G, 40% of the machine");
+    expect(findingText({ ...hog, brownout: true })).toBe(
+      "ts-1 in p holds 6G, 40% of the machine, while memory is under pressure",
+    );
+    expect(findingText({ ...hog, scope: "line", name: "p", project: "p" })).toBe(
+      "line p holds 6G, 40% of the machine",
+    );
+  });
+
+  test("a leftover says what runs, how big, and where", () => {
+    expect(findingText({ kind: "leftover", ...POWER.leftovers[0] })).toBe(
+      "bun (3.4G) still runs in ts-9f01aa after its terminal ended",
+    );
+    expect(findingText({ kind: "leftover", ...POWER.leftovers[0], task: null, project: "p" })).toBe(
+      "bun (3.4G) still runs in p after its terminal ended",
     );
   });
 });
