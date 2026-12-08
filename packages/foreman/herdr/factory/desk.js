@@ -21,6 +21,8 @@ import { definitionRefusal } from "./definition.js";
 import { entrySummary } from "./editor-exits.js";
 import { reasonOf } from "./rpc.js";
 import { agentAt } from "./floor.js";
+import { Drag } from "./drag.js";
+import { droppedAt, moveOf } from "./block-drag.js";
 
 const FLOW = "across";
 
@@ -39,6 +41,12 @@ export class Desk {
     // The selected node when the editor last loaded or followed it.
     this.followed = undefined;
     this.editor = new Editor(this);
+    // The one drag: a press on a block, which moves it on release (`block-drag.js`).
+    this.drag = new Drag();
+    // Set by a drop, so the click that ends the same press does not select the block.
+    this.dropped = false;
+    // The last drop's change by project, drawn until its edit is answered.
+    this.placing = new Map();
   }
 
   // Keeps one Pipeline stream open for each project on the floor.
@@ -208,12 +216,66 @@ export class Desk {
     this.editor.abandon();
   }
 
+  // ---- dragging a block ----
+
+  // A press on a block of `project`'s drawing; `position` is the pointer in
+  // drawn lengths. An open definition stores no positions, so it has no drag.
+  pressBlock(project, block, position) {
+    this.dropped = false;
+    if (this.lines.get(project)?.definition != null) return;
+    const rect = { x: position.x, y: position.y, width: 0, height: 0 };
+    this.drag.press(`${project}/${block.id}`, position, rect, () => [
+      // A block may be dropped anywhere: the drop point alone sets its place.
+      {
+        rect: { x: -1e9, y: -1e9, width: 2e9, height: 2e9 },
+        run: (now, cx) => this.dropBlock(project, block, now, cx),
+      },
+    ]);
+  }
+
+  // Follows the pointer. Answers whether the floor must draw again.
+  dragMoved(position) {
+    return this.drag.moved(position);
+  }
+
+  // The release: a drag moves the block; a click is left to the block's click.
+  dragReleased(cx) {
+    const now = this.drag.now;
+    const target = this.drag.released();
+    if (now?.dragging === true) this.dropped = true;
+    if (target?.run != null) target.run(now, cx);
+  }
+
+  // Sends the block's new place into the project's draft, which opens one if none is open.
+  dropBlock(project, block, now, cx) {
+    const change = moveOf(block, now.from, now.at, this.zoom);
+    if (change === null) return;
+    this.placing.set(project, change);
+    this.select(project, block.id, cx);
+    this.change(change, cx);
+  }
+
+  // The block as drawn now: at the snapped place under the pointer while it
+  // drags, and where it was dropped until the edit is answered.
+  placed(project, block) {
+    const now = this.drag.now;
+    if (now?.dragging === true && now.key === `${project}/${block.id}`)
+      return { ...block, ...droppedAt(block, now.from, now.at, this.zoom) };
+    const drop = this.placing.get(project);
+    if (drop?.id !== block.id) return block;
+    if (this.lines.get(project)?.requests.pending.length > 0)
+      return { ...block, x: drop.x, y: drop.y };
+    this.placing.delete(project);
+    return block;
+  }
+
   // ---- drawing ----
 
   // One block on a line. A click selects it (shift-click picks it for a
   // composite), or answers the editor when it waits for a block.
-  blockView(t, project, block, tokens, badge = null) {
+  blockView(t, project, shown, tokens, badge = null) {
     const z = this.zoom;
+    const block = this.placed(project, shown);
     const focused = this.focus === project;
     const selected = focused && this.selected === block.id;
     const picked = focused && this.selection.has(block.id);
@@ -222,6 +284,10 @@ export class Desk {
     const marked = waiting || picked || selected;
     const agent = agentAt(tokens);
     const onClick = (event, cx) => {
+      if (this.dropped) {
+        this.dropped = false;
+        return;
+      }
       // The first click of a double-click already selected the block.
       if (event.click_count === 2) {
         if (agent !== null) this.floor.showAgent(agent);
@@ -244,6 +310,10 @@ export class Desk {
     return card(t, `block-${project}-${block.id}`, { onClick, selected: marked })
       .flex()
       .absolute()
+      .cursor_grab()
+      .on_mouse_down("left", (event, _cx) =>
+        this.pressBlock(project, shown, this.floor.drawn(event.position)),
+      )
       .left(block.x * z)
       .top(block.y * z)
       .w(block.w * z)
