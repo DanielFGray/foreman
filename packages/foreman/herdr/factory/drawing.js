@@ -2,16 +2,15 @@
 // (`DrawingView` in `src/pipeline-view.ts`: blocks and wire routes in pixels),
 // with the project's tokens at the blocks they stand at. Tokens with no block
 // (blocked and landed tasks, or a block the drawing lacks) stand in a strip
-// above it, blocked first.
+// above it, blocked first. A waiting token stands on the wire it arrived by,
+// queued in front of its block (`beltsOf`); the others stand in rows under it.
 //
 // Every length is multiplied by `z`, the floor's zoom: GPUI has no transform
 // that scales an element, so the drawing scales its own coordinates.
 import { div } from "gpui-kit";
 import { wiresLayer } from "./parts.js";
-import { blockStatsOf, tokensByBlock } from "./floor.js";
+import { BELT_MAX, beltsOf, beltSlots, blockStatsOf, GAP, TOKEN, tokensByBlock } from "./floor.js";
 
-export const TOKEN = 12;
-const GAP = 3;
 const PER_ROW = 6;
 const ROWS = 2;
 const STRIP = 22;
@@ -27,8 +26,9 @@ export const projectDrawing = (t, drawing, tokens, draw, z, blocks = []) => {
   const step = (TOKEN + GAP) * z;
   const top = STRIP * z;
   const byBlock = tokensByBlock(drawing, tokens);
+  const { belts, rows } = beltsOf(drawing, tokens);
   const placed = drawing.blocks.flatMap((block) =>
-    (byBlock.get(block.id) ?? [])
+    (rows.get(block.id) ?? [])
       .slice(0, PER_ROW * ROWS)
       .map((token, k) =>
         draw.token(
@@ -40,7 +40,7 @@ export const projectDrawing = (t, drawing, tokens, draw, z, blocks = []) => {
       ),
   );
   const counts = drawing.blocks.flatMap((block) => {
-    const count = (byBlock.get(block.id) ?? []).length;
+    const count = (rows.get(block.id) ?? []).length;
     return count > PER_ROW * ROWS
       ? [
           label(
@@ -52,6 +52,25 @@ export const projectDrawing = (t, drawing, tokens, draw, z, blocks = []) => {
           ),
         ]
       : [];
+  });
+  const queued = belts.flatMap(({ wire, tokens: line, more }) => {
+    const slots = beltSlots(wire.points, BELT_MAX + 1);
+    return [
+      ...line.map((token, k) =>
+        draw.token(token, slots[k].x * z - size / 2, top + slots[k].y * z - size / 2, size),
+      ),
+      ...(more > 0
+        ? [
+            label(
+              t,
+              `+${more}`,
+              slots[BELT_MAX].x * z - size / 2,
+              top + slots[BELT_MAX].y * z - size / 2,
+              z,
+            ),
+          ]
+        : []),
+    ];
   });
   const stats = blockStatsOf(drawing, tokens, blocks);
   const rates = drawing.blocks.flatMap((block) => {
@@ -96,6 +115,7 @@ export const projectDrawing = (t, drawing, tokens, draw, z, blocks = []) => {
         .children(draw.over),
     )
     .children(placed)
+    .children(queued)
     .children(counts)
     .children(rates);
 };

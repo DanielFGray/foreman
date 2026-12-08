@@ -6,6 +6,7 @@
  */
 import { Schema as S } from "effect";
 import { BOARD_COLUMNS } from "./board-columns.ts";
+import { WireRef } from "./pipeline.ts";
 import { DispatcherStatus } from "./published-schema.ts";
 
 /** A box's lanes, left to right: tasks a blocker holds, then the board's columns. */
@@ -42,6 +43,11 @@ export const FactoryToken = S.Struct({
   state: S.Literals(TOKEN_STATES),
   /** The block the task stands at, or null for a blocked or landed task. */
   node: S.NullOr(S.String),
+  /**
+   * The wire the task arrived at `node` by: the `from` and `port` of a wire
+   * of the project's drawing that enters `node`. Null when none does.
+   */
+  via: S.NullOr(WireRef),
   /** The unfinished tasks it waits for; empty outside the blocked lane. */
   waitsFor: S.Array(FactoryBlocker),
   /** The row actions it takes, as `foreman <action> <key>` names them. */

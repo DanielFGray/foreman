@@ -122,11 +122,27 @@ describe("layoutOf", () => {
     });
   }
 
-  // Eleven blocks in ten columns, each as wide as its id and what sits beside it.
+  // Eleven blocks in ten columns, 40px more between layers than a bare wire needs so a wire queues 4 tokens, each as wide as its id and what sits beside it.
   // Each agent exit is a labelled wire, and the author's `already-done` label widens its gap.
-  it("the standard pipeline fits in about 1650px", () => {
+  // The factory floor queues waiting tokens along a wire, back from the block it enters:
+  // 4 tokens of 15px, plus a margin at each end.
+  it("every forward wire is long enough to queue 4 tokens", () => {
     const layout = layoutOf(beltOf(STANDARD_PIPELINES.worktree), "across");
-    expect(layout.width).toBeLessThan(1680);
+    for (const { wire, points } of layout.wires) {
+      if (wire.back || wire.to === undefined || wire.to === QUEUE) continue;
+      const length = points
+        .slice(1)
+        .reduce(
+          (sum, [x, y], i) => sum + Math.abs(x - points[i]![0]) + Math.abs(y - points[i]![1]),
+          0,
+        );
+      expect(length, `${wire.from}/${wire.port}`).toBeGreaterThanOrEqual(70);
+    }
+  });
+
+  it("the standard pipeline fits in about 1870px", () => {
+    const layout = layoutOf(beltOf(STANDARD_PIPELINES.worktree), "across");
+    expect(layout.width).toBeLessThan(1900);
   });
 });
 

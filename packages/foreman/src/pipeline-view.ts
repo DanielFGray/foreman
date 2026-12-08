@@ -6,10 +6,9 @@
  * Browser-safe: this module imports pure schema modules only, never I/O.
  */
 import { Schema as S } from "effect";
-import { CompositeDefinition, Composites, LANDINGS, Drawing } from "./pipeline.ts";
+import { CompositeDefinition, Composites, LANDINGS, Drawing, WirePort } from "./pipeline.ts";
 import { STEPS } from "./policy.ts";
 import { Plugins } from "./plugins.ts";
-import { WirePort } from "./pipeline-edit.ts";
 
 /** Which way work moves through a drawing: left to right, or top to bottom. */
 export const Flow = S.Literals(["across", "down"]);

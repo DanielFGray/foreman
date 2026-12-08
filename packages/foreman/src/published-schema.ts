@@ -5,6 +5,7 @@
 import { Schema as S } from "effect";
 import { BOARD_COLUMNS } from "./board-columns.ts";
 import { MODES, Policy, STEP_MODES, STEPS, TRACKERS } from "./policy.ts";
+import { WireRef } from "./pipeline.ts";
 import { VIEWS } from "./view-names.ts";
 
 /**
@@ -70,6 +71,8 @@ export const PublishedPlacement = S.Struct({
   node: S.String,
   /** The block a board draws the task on (`stands` on a placement); `node` is the block it waits for or runs at. */
   stands: S.String,
+  /** The wire it arrived at `stands` by (a `WireView`'s `from` and `port`), or null when none leads there. */
+  via: S.NullOr(WireRef),
   /** `gone`: its last exit is one the drawing lacks (`ExitGone`), so it waits for the operator. */
   state: S.Literals(["waiting", "running", "ended", "parked", "gone", "idle"]),
   gates: S.Array(S.Struct({ id: S.String, step: S.String })),

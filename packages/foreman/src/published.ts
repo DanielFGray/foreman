@@ -157,18 +157,25 @@ export const taskRowOf = (state: FleetState, task: string) => {
 
 const placementOf = (
   placement: Exclude<Placement, { readonly _tag: "Outside" }>,
-): Pick<PublishedPlacement, "node" | "stands" | "state" | "gates"> => {
+): Pick<PublishedPlacement, "node" | "stands" | "via" | "state" | "gates"> => {
   switch (placement._tag) {
     case "Parked":
-      return { node: placement.node, stands: placement.node, state: "parked", gates: [] };
+      return {
+        node: placement.node,
+        stands: placement.node,
+        via: null,
+        state: "parked",
+        gates: [],
+      };
     case "ExitGone":
-      return { node: placement.node, stands: placement.node, state: "gone", gates: [] };
+      return { node: placement.node, stands: placement.node, via: null, state: "gone", gates: [] };
     case "Idle":
-      return { node: placement.node, stands: placement.node, state: "idle", gates: [] };
+      return { node: placement.node, stands: placement.node, via: null, state: "idle", gates: [] };
     case "At":
       return {
         node: placement.node.id,
         stands: placement.stands,
+        via: placement.via,
         state: placement.state,
         gates: placement.gates.map(({ id, step }) => ({ id, step })),
       };
