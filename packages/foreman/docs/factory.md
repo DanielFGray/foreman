@@ -80,13 +80,21 @@ reading.
   picks blocks for a composite. Each change goes to the line's draft through
   `PipelineEdit`, and a line with a draft shows save and discard. A composite
   opened from a line is edited the same way through the `Composite` verbs.
-- **A double-click shows the agent.** A token's `terminal` is the hc terminal
-  of its task's live agent: the role its block runs, else the author's
-  (`terminalOf` in `src/fleet.ts`). A double-click on a token, or on a block
-  where exactly one task has an agent, runs herdr-app's `agent.focus`, which
-  switches to that terminal's space and tab. The side panel's `agent` button
-  does the same for the selected token, and for each task at the selected
-  block.
+- **A double-click opens the agent in a window.** A token's `terminal` is the
+  hc terminal of its task's live agent: the role its block runs, else the
+  author's (`terminalOf` in `src/fleet.ts`). A double-click on a token, or on
+  a block where exactly one task has an agent, opens a floating window over
+  the floor: a title bar (this mod, `part: "window"`) above that terminal. The
+  side panel's `agent` button does the same for the selected token, and for
+  each task at the selected block. The window belongs to the task: when the
+  task's terminal changes (the review starts) the floor opens it again on the
+  new terminal in the same place, and it closes when the task lands, leaves
+  the floor or has no agent. herdr's shared value `factory.windows` lists the
+  tasks with a window, so the windows open again after a restart. The title
+  bar's `tab` button runs `agent.focus`, which switches to the terminal's
+  space and tab; `×` closes the window (`herdr/factory/windows.js`). A
+  terminal has one size, so while a window shows it the agent's own pane
+  takes the window's size.
 - **Each block shows its rate and its queue.** Under the production tab's
   range, a block shows the runs that closed at it per hour and the tokens
   waiting at it (`blockStatsOf` in `herdr/factory/floor.js`). A composite

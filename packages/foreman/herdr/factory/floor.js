@@ -47,12 +47,12 @@ export const alertMarksOf = (alerts) => {
   return { tasks, lines };
 };
 
-// The terminal a double-click on a block jumps to: the agent's, when exactly
-// one task at the block has a live agent. With several the click cannot say
-// which, so the inspector lists them instead.
-export const jumpOf = (tokens) => {
+// The task whose agent a double-click on a block shows: the one task at the
+// block with a live agent. With several the click cannot say which, so the
+// inspector lists them instead.
+export const agentAt = (tokens) => {
   const agents = tokens.filter((token) => token.terminal !== null);
-  return agents.length === 1 ? agents[0].terminal : null;
+  return agents.length === 1 ? agents[0] : null;
 };
 
 const isIdle = (box) =>

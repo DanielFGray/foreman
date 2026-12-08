@@ -20,7 +20,7 @@ import { chip } from "./parts.js";
 import { definitionRefusal } from "./definition.js";
 import { entrySummary } from "./editor-exits.js";
 import { reasonOf } from "./rpc.js";
-import { jumpOf } from "./floor.js";
+import { agentAt } from "./floor.js";
 
 const FLOW = "across";
 
@@ -220,7 +220,7 @@ export class Desk {
     const running = tokens.some((token) => token.state === "running");
     const waiting = focused && this.editor.rejoining !== null;
     const border = waiting || picked || selected ? t.accent : running ? t.working : t.border;
-    const jump = jumpOf(tokens);
+    const agent = agentAt(tokens);
     return h_flex()
       .id(`block-${project}-${block.id}`)
       .absolute()
@@ -238,12 +238,12 @@ export class Desk {
       .text_size(11 * z)
       .hover((s) => s.bg(t.hover))
       .tooltip(
-        `${block.id}\n${block.summary}${block.h >= 40 ? `\n${entrySummary(block)}` : ""}${jump === null ? "" : "\ndouble-click: its agent"}`,
+        `${block.id}\n${block.summary}${block.h >= 40 ? `\n${entrySummary(block)}` : ""}${agent === null ? "" : "\ndouble-click: its agent's terminal"}`,
       )
       .on_click((event, cx) => {
         // The first click of a double-click already selected the block.
         if (event.click_count === 2) {
-          if (jump !== null) this.floor.jump(jump);
+          if (agent !== null) this.floor.showAgent(agent);
           return;
         }
         if (focused && this.editor.clickedBlock(block, cx)) return;
@@ -368,7 +368,7 @@ export class Desk {
             h_flex()
               .gap(6)
               .items_center()
-              .child(chip(t, "agent", `agent-${token.key}`, () => this.floor.jump(token.terminal)))
+              .child(chip(t, "agent", `agent-${token.key}`, () => this.floor.showAgent(token)))
               .child(div().flex_1().truncate().child(`${token.key}  ${token.label}`)),
           ),
       );

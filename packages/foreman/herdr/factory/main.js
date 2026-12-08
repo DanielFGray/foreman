@@ -15,7 +15,7 @@
 // It holds no state of foreman's: what it shows is the last factory received.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { checking, props, run, theme } from "herdr";
+import { checking, closeOverlay, openOverlay, props, setShared, shared, theme } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
 import {
   alertMarksOf,
@@ -32,6 +32,8 @@ import { productionPage } from "./production.js";
 import { choicesOf } from "./actions.js";
 import { projectDrawing } from "./drawing.js";
 import { Desk } from "./desk.js";
+import { windowMoves, windowSpec, WINDOWS_KEY } from "./windows.js";
+import { windowBar } from "./window-bar.js";
 
 const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
 const SLIDE_MS = 450;
@@ -42,6 +44,9 @@ const TABS = ["floor", "production"];
 
 export default class Factory extends View {
   init(_props, cx) {
+    // The title bar of a task's window (`windows.js`) is this mod too.
+    this.part = props()?.part ?? "floor";
+    if (this.part === "window") return;
     this.factory = null;
     // Where each alert is marked on the floor (`alertMarksOf`), kept with the last factory.
     this.marks = alertMarksOf([]);
@@ -72,8 +77,8 @@ export default class Factory extends View {
     this.redraw = () => cx.notify();
     this.after = (ms, fn) => cx.timer.after(ms, fn);
     this.later = (fn) => cx.spawn(async (cx) => fn(cx));
-    // Shows an agent's terminal: herdr-app switches to its space and tab.
-    this.jump = (terminal) => run("agent.focus", { terminal });
+    // Each task's window this floor opened: its overlay id and the terminal it shows.
+    this.windows = new Map();
     this.client = new UiClient(props()?.url ?? DEFAULT_URL);
     this.client.stream(
       "Factory",
@@ -87,6 +92,7 @@ export default class Factory extends View {
           floor.lines.flatMap((line) => line.box.tokens.map((token) => token.key)),
         );
         for (const key of this.drawn.keys()) if (!keys.has(key)) this.drawn.delete(key);
+        this.followWindows(factory.boxes.flatMap((box) => box.tokens));
         this.desk.follow(
           floor.lines.filter((line) => !line.box.outside).map((line) => line.box.project),
         );
@@ -150,12 +156,42 @@ export default class Factory extends View {
     this.fetchProduction();
   }
 
+  // Shows a task's agent in a floating window that follows the task (`windows.js`).
+  showAgent(token) {
+    const wanted = wantedWindows();
+    if (!wanted.includes(token.key)) setShared(WINDOWS_KEY, [...wanted, token.key]);
+    this.openWindow(token);
+  }
+
+  openWindow(token) {
+    this.windows.set(token.key, { id: openOverlay(windowSpec(token)), terminal: token.terminal });
+  }
+
+  // Brings the open windows in line with a reading.
+  followWindows(tokens) {
+    const shown = new Map([...this.windows].map(([key, window]) => [key, window.terminal]));
+    const { open, close } = windowMoves(wantedWindows(), shown, tokens);
+    for (const token of open) this.openWindow(token);
+    if (close.length === 0) return;
+    for (const key of close) {
+      const window = this.windows.get(key);
+      if (window !== undefined) closeOverlay(window.id);
+      this.windows.delete(key);
+    }
+    const closed = new Set(close);
+    setShared(
+      WINDOWS_KEY,
+      wantedWindows().filter((key) => !closed.has(key)),
+    );
+  }
+
   async close() {
     await this.client?.close();
   }
 
   render() {
     const t = theme();
+    if (this.part === "window") return windowBar(t, props());
     if (this.tab === "production") return this.productionTab(t);
     return v_flex()
       .size_full()
@@ -532,12 +568,12 @@ export default class Factory extends View {
       )
       .hover((s) => s.border_color(t.foreground))
       .tooltip(
-        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${token.terminal === null ? "" : "\ndouble-click: its agent"}`,
+        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}`,
       )
       .on_click((event, cx) => {
         // The first click of a double-click already selected the token.
         if (event.click_count === 2) {
-          if (token.terminal !== null) this.jump(token.terminal);
+          if (token.terminal !== null) this.showAgent(token);
           return;
         }
         this.selected = selected ? null : token.key;
@@ -682,9 +718,7 @@ export default class Factory extends View {
       )
       .when(token.terminal !== null, (el) =>
         el.child(
-          h_flex().child(
-            chip(t, "agent", `token-${token.key}-agent`, () => this.jump(token.terminal)),
-          ),
+          h_flex().child(chip(t, "agent", `token-${token.key}-agent`, () => this.showAgent(token))),
         ),
       )
       .when(token.actions.length > 0, (el) =>
@@ -759,4 +793,10 @@ const clock = (iso) => {
   return Number.isNaN(date.getTime())
     ? iso
     : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+};
+
+// The task keys that have a window (`windows.js`).
+const wantedWindows = () => {
+  const keys = shared(WINDOWS_KEY);
+  return Array.isArray(keys) ? keys : [];
 };
