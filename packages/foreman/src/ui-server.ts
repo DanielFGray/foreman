@@ -8,7 +8,7 @@
  * address and the names in `FOREMAN_UI_HOSTS`; page tests pass vitest's
  * browser-page origin.
  */
-import { metricsRuns } from "./metrics-command.ts";
+import { productionView } from "./production-command.ts";
 import { ladderDocument } from "./ladder-command.ts";
 import { ModelCatalog } from "./model-candidates.ts";
 import { modelsWrite } from "./models-command.ts";
@@ -228,7 +228,7 @@ export const uiHandlersLayer = UiContract.toLayer(
       PipelineTrace: (payload) => infraAsDefects(pipelineTrace(payload)),
       PipelineSimulate: (payload) => infraAsDefects(pipelineSimulate(payload)),
       PipelineGraph: (payload) => infraAsDefects(pipelineGraph(payload)),
-      Metrics: (payload) => infraAsDefects(metricsRuns(payload.days)),
+      Production: (payload) => infraAsDefects(productionView(payload)),
       Models: () => infraAsDefects(ladderDocument()),
       ModelsCandidates: () => catalog.candidates,
       ModelsWrite: (payload) => infraAsDefects(modelsWrite(payload.write)),

@@ -72,7 +72,31 @@ The procedures are of two kinds:
   - tasks: show and dispatch, and `TaskAction`, one verb for every row action
     in `ACTIONS_LIST` (`src/view-names.ts`). Its payload is the row key and a
     `RowAction`: `complete` takes a reason, `kill` an optional reason,
-    `intervene` how to resume and an optional rung, and the others nothing.
+    `intervene` how to resume and an optional rung, and the others nothing;
+  - `Production { range, launcher, project }`: the production tab's
+    `ProductionView` (`src/production-view.ts`), described below.
+
+### The Production verb
+
+`Production` answers what the fleet turned out over a range (1h to 30d, or
+`all`): per step, how many authored, reviewed, checked and landed, with a
+series of 60 buckets and the time runs took; what each model spent; the agent
+runs that were wasted; and each block's passed runs per hour.
+
+`src/production.ts` folds the numbers and does no I/O; `src/production-command.ts`
+reads them. Every count comes from the runs table (`Records.closedSince`),
+bucketed by the run's close, except `landed`. A landing records no run, so a
+task counts as landed when it is done in the tracker and an author run of it
+has the outcome `committed` or `answered`. It counts once, at the done task's
+last activity. The read therefore also fetches the runs of each task done in
+the range, because its author run may have closed before the range began.
+
+The launcher filter keeps runs that have a rung (`foreman`) or none (`hand`);
+checks have no rung and count under `all` and `foreman`. The project filter
+applies to steps, models, waste and landed. Blocks and the project list
+ignore it, so the floor can label every line. A measure a harness may leave
+out (cost, tokens, minutes) carries its coverage: the runs that reported it
+out of the runs counted.
 
 A verb's failure is its tagged error, the same one the CLI prints. A refused
 `PipelineEdit` therefore replies with the problems that `problemsOf` names.
@@ -221,25 +245,25 @@ serve` to check that it starts") stays as it is.
 
 Each rule below is changed by this record. The record wins in each case.
 
-| Rule | Where it stands | Change |
-| --- | --- | --- |
-| The pipeline editor moves to a herdr-app mod pane; herdr-web's pipeline page becomes read-only (Nov 2) | the pane-editor epic's description | The editor is built in the page. A note on that epic says so; the old text stays above it. Reversed (Dec 8): the editors return as herdr-app mods. |
-| "UI library: foldkit" | the web UI epic's description | React 19 with dragology. dragology left with the editor (Dec 8). |
-| The pane is the front end. It reads `state.json` and runs `foreman` commands, "because a mod cannot load foreman's modules" | `AGENTS.md`, Front ends | The page imports foreman's modules and calls verbs through the contract. The section is rewritten when the page's first view lands. Until then it describes the frozen pane, which is still true. |
-| Each reading is written to `state.json`, which the pane reads | `src/serve.ts`, its doc comment | Still true. Readings also reach the page through the `Readings` stream. |
-| Do not run `foreman serve` to check that it starts | `AGENTS.md`, Traps | No change: the tests start the UI server Layer, never serve. |
-| Durable state beyond the policy, pipelines, drafts and instructions files is a wall | `AGENTS.md`, "The world holds the work" | No conflict: the port is an environment setting, and the page stores nothing. |
-| `effect` and `@effect/platform-bun` are pinned to 4.1.0 | `packages/*/package.json` | Every `effect` and `@effect/*` runtime package is pinned to 4.2.0, matching `@effect/atom-react`. |
-| An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>` is refused | this record, before vitest Browser Mode | The Layer takes the trusted page origin as an input; serve passes its own address. |
-| The server answers only requests that name `127.0.0.1:<port>` or `localhost:<port>` | this record, before `FOREMAN_UI_HOSTS` | The gate also admits each name in `FOREMAN_UI_HOSTS`, from its https origin, so a phone reaches the page through `tailscale serve`. The listen address stays `127.0.0.1`. |
-| The Playwright version matches the Chromium that is installed, so the gate does not download a browser | this record, Tests, Runner | `scripts/worktree-setup` installs the Chromium build the pinned Playwright names; the gate still downloads nothing. |
-| The pane is frozen until the operator decides which features move to the page | `AGENTS.md`, Front ends; this record's opening | Decided (2026-11-13): every pane feature moves to the page, and the pane and `prog web` are removed once it has. |
-| Every pane feature moves to the web page, and the pane is removed (2026-11-13) | `AGENTS.md`, Front ends; this record's opening, before Dec 8 | Reversed (2026-12-08): herdr-app is the operator's screen. The factory floor is a mod over the contract, the web page is cut to the status page, the editors return as mods, and the Foreman pane gets its Pipeline view back. `foreman open` is removed: the project page it opened is gone. |
-| The UI server's services have no Dispatcher, because a second dispatcher would race the supervised one | `src/host.ts`, `uiServices` doc comment | Still no long-lived one. A row action builds a one-shot Dispatcher per call, as the CLI does in its own process. The comment says so now. |
-| `/` lists the projects in the readings | this record, The page | `/` is the dashboard. |
-| The server sends the page only at `/`, `/metrics` and under `/p/` | this record, The page | It sends the page at every path that names no file. The page has no router since Dec 8, so every such path shows the dashboard. |
-| The page tests are plain Playwright | this record, before vitest Browser Mode | vitest Browser Mode with the Playwright provider, in the same vitest run as the unit tests. |
-| Tests use `bun:test` | every package's `test:unit` script | `packages/foreman-ui` uses `@effect/vitest` on Bun. foreman and tasks move later, in their own task. |
+| Rule                                                                                                                        | Where it stands                                              | Change                                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The pipeline editor moves to a herdr-app mod pane; herdr-web's pipeline page becomes read-only (Nov 2)                      | the pane-editor epic's description                           | The editor is built in the page. A note on that epic says so; the old text stays above it. Reversed (Dec 8): the editors return as herdr-app mods.                                                                                                                                            |
+| "UI library: foldkit"                                                                                                       | the web UI epic's description                                | React 19 with dragology. dragology left with the editor (Dec 8).                                                                                                                                                                                                                              |
+| The pane is the front end. It reads `state.json` and runs `foreman` commands, "because a mod cannot load foreman's modules" | `AGENTS.md`, Front ends                                      | The page imports foreman's modules and calls verbs through the contract. The section is rewritten when the page's first view lands. Until then it describes the frozen pane, which is still true.                                                                                             |
+| Each reading is written to `state.json`, which the pane reads                                                               | `src/serve.ts`, its doc comment                              | Still true. Readings also reach the page through the `Readings` stream.                                                                                                                                                                                                                       |
+| Do not run `foreman serve` to check that it starts                                                                          | `AGENTS.md`, Traps                                           | No change: the tests start the UI server Layer, never serve.                                                                                                                                                                                                                                  |
+| Durable state beyond the policy, pipelines, drafts and instructions files is a wall                                         | `AGENTS.md`, "The world holds the work"                      | No conflict: the port is an environment setting, and the page stores nothing.                                                                                                                                                                                                                 |
+| `effect` and `@effect/platform-bun` are pinned to 4.1.0                                                                     | `packages/*/package.json`                                    | Every `effect` and `@effect/*` runtime package is pinned to 4.2.0, matching `@effect/atom-react`.                                                                                                                                                                                             |
+| An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>` is refused                                    | this record, before vitest Browser Mode                      | The Layer takes the trusted page origin as an input; serve passes its own address.                                                                                                                                                                                                            |
+| The server answers only requests that name `127.0.0.1:<port>` or `localhost:<port>`                                         | this record, before `FOREMAN_UI_HOSTS`                       | The gate also admits each name in `FOREMAN_UI_HOSTS`, from its https origin, so a phone reaches the page through `tailscale serve`. The listen address stays `127.0.0.1`.                                                                                                                     |
+| The Playwright version matches the Chromium that is installed, so the gate does not download a browser                      | this record, Tests, Runner                                   | `scripts/worktree-setup` installs the Chromium build the pinned Playwright names; the gate still downloads nothing.                                                                                                                                                                           |
+| The pane is frozen until the operator decides which features move to the page                                               | `AGENTS.md`, Front ends; this record's opening               | Decided (2026-11-13): every pane feature moves to the page, and the pane and `prog web` are removed once it has.                                                                                                                                                                              |
+| Every pane feature moves to the web page, and the pane is removed (2026-11-13)                                              | `AGENTS.md`, Front ends; this record's opening, before Dec 8 | Reversed (2026-12-08): herdr-app is the operator's screen. The factory floor is a mod over the contract, the web page is cut to the status page, the editors return as mods, and the Foreman pane gets its Pipeline view back. `foreman open` is removed: the project page it opened is gone. |
+| The UI server's services have no Dispatcher, because a second dispatcher would race the supervised one                      | `src/host.ts`, `uiServices` doc comment                      | Still no long-lived one. A row action builds a one-shot Dispatcher per call, as the CLI does in its own process. The comment says so now.                                                                                                                                                     |
+| `/` lists the projects in the readings                                                                                      | this record, The page                                        | `/` is the dashboard.                                                                                                                                                                                                                                                                         |
+| The server sends the page only at `/`, `/metrics` and under `/p/`                                                           | this record, The page                                        | It sends the page at every path that names no file. The page has no router since Dec 8, so every such path shows the dashboard.                                                                                                                                                               |
+| The page tests are plain Playwright                                                                                         | this record, before vitest Browser Mode                      | vitest Browser Mode with the Playwright provider, in the same vitest run as the unit tests.                                                                                                                                                                                                   |
+| Tests use `bun:test`                                                                                                        | every package's `test:unit` script                           | `packages/foreman-ui` uses `@effect/vitest` on Bun. foreman and tasks move later, in their own task.                                                                                                                                                                                          |
 
 ## Checks
 
@@ -252,7 +276,7 @@ Each rule below is changed by this record. The record wins in each case.
 - An upgrade from `Origin: http://example.com` is refused.
 - With `FOREMAN_UI_HOSTS=box.tailnet.ts.net`, a request with that `Host` and
   `Origin: https://box.tailnet.ts.net` is admitted, and one with `Host:
-  evil.example` from its own origin is refused.
+evil.example` from its own origin is refused.
 - `foreman pipeline graph <project> --json` with no `--status` prints what it
   printed before `statuses` existed.
 - The `Factory` stream sends the factory of a fixed reading, and a task that
