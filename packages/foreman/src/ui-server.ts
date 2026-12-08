@@ -76,6 +76,7 @@ import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
 import { blockedTasks, factoryOf } from "./factory.ts";
+import { floorPlace, readFloorLayout } from "./floor-layout-file.ts";
 import { heavyReading } from "./heavy-queue.ts";
 import { type Published } from "./published-schema.ts";
 import { UiContract } from "./ui-contract.ts";
@@ -215,6 +216,8 @@ export const uiHandlersLayer = UiContract.toLayer(
             ]).pipe(Effect.map(([blocked, heavy]) => factoryOf(reading, blocked, heavy))),
           ),
         ),
+      FloorLayout: () => floorLayoutChanges,
+      FloorPlace: (payload) => infraAsDefects(floorPlace(payload)),
       Pipeline: (payload) => pipelineChanges(payload.project, payload.flow),
       Queue: (payload) =>
         SubscriptionRef.changes(readings).pipe(
@@ -249,6 +252,28 @@ export const uiHandlersLayer = UiContract.toLayer(
       CompositeDiscard: (payload) => infraAsDefects(compositeDiscard(payload)),
       CompositePrompt: (payload) => infraAsDefects(compositePrompt(payload)),
     });
+  }),
+);
+
+/**
+ * The FloorLayout stream: the layout at once, then again when its folder
+ * changes. A reading equal to the last one sent is not sent again, since one
+ * write fires several events and the folder holds other files.
+ */
+const floorLayoutChanges = Stream.unwrap(
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const paths = yield* Paths;
+    const read = infraAsDefects(readFloorLayout);
+    const dir = dirname(paths.floorLayout);
+    yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.ignore);
+    const changes = fs.watch(dir).pipe(
+      Stream.orDie,
+      Stream.mapEffect(() => read),
+    );
+    return Stream.merge(Stream.fromEffect(read), changes).pipe(
+      Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+    );
   }),
 );
 

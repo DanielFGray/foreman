@@ -53,6 +53,7 @@ const path = join(folder, "pipelines.json");
 process.env["FOREMAN_PIPELINES"] = path;
 process.env["XDG_CONFIG_HOME"] = folder;
 process.env["FOREMAN_POLICY"] = join(folder, "policy.json");
+process.env["FOREMAN_FLOOR_LAYOUT"] = join(folder, "floor-layout.json");
 const store = scratchStore();
 // The open space: a git checkout, so a one-shot read finds the project `actp`
 // and gives its queued task a row.
@@ -344,6 +345,21 @@ describe("UiContract handlers", () => {
       }).pipe(Effect.scoped),
     );
     expect(scopes(readFileSync(policyFile, "utf8"))).toEqual([]);
+  });
+
+  test("FloorPlace saves card places beside the config and FloorLayout reads them", async () => {
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        const saved = yield* client.FloorPlace({ places: [{ project: "graphp", x: 40, y: 20 }] });
+        expect(saved.cards).toEqual({ graphp: { x: 40, y: 20 } });
+        const layout = yield* client.FloorLayout().pipe(Stream.take(1), Stream.runHead);
+        expect(Option.getOrThrow(layout).cards).toEqual({ graphp: { x: 40, y: 20 } });
+      }).pipe(Effect.scoped),
+    );
+    expect(JSON.parse(readFileSync(join(folder, "floor-layout.json"), "utf8"))).toEqual({
+      cards: { graphp: { x: 40, y: 20 } },
+    });
   });
 
   test("PolicyPause, PolicyResume and PolicySlots write the policy file", async () => {
