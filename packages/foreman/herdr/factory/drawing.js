@@ -15,11 +15,15 @@ const PER_ROW = 6;
 const ROWS = 2;
 const STRIP = 22;
 const STRIP_MAX = 60;
+// A block's rate label stands this far above its top edge, clear of the token rows below it.
+const STAT_RISE = 12;
+// Only blocks that do their work through runs can back up for want of capacity.
+const WORKING_KINDS = new Set(["agent", "check"]);
 
 // `draw.block(block, tokens)` draws one block with the tokens at it,
 // `draw.token(token, x, y, size)` one token, and `draw.over` is drawn on top of
 // the blocks, in the drawing's own coordinates (the editor's "+" buttons).
-export const projectDrawing = (t, drawing, tokens, draw, z) => {
+export const projectDrawing = (t, drawing, tokens, draw, z, blocks = []) => {
   const size = TOKEN * z;
   const step = (TOKEN + GAP) * z;
   const top = STRIP * z;
@@ -50,6 +54,22 @@ export const projectDrawing = (t, drawing, tokens, draw, z) => {
         ]
       : [];
   });
+  const stats = blockStatsOf(drawing, tokens, blocks);
+  const rates = drawing.blocks.flatMap((block) => {
+    const text = statText(stats.get(block.id));
+    return text === null
+      ? []
+      : [
+          label(
+            t,
+            text,
+            (block.x + 6) * z,
+            top + (block.y - STAT_RISE) * z,
+            z,
+            stats.get(block.id).bottleneck ? t.blocked : t.muted,
+          ),
+        ];
+  });
   const shown = new Set([...byBlock.values()].flat());
   const loose = tokens
     .filter((token) => !shown.has(token))
@@ -77,7 +97,8 @@ export const projectDrawing = (t, drawing, tokens, draw, z) => {
         .children(draw.over),
     )
     .children(placed)
-    .children(counts);
+    .children(counts)
+    .children(rates);
 };
 
 // The tokens at each block of the drawing, by block id. A token at a block
@@ -95,11 +116,55 @@ export const tokensByBlock = (drawing, tokens) => {
   return byBlock;
 };
 
-const label = (t, text, x, y, z) =>
+// Each drawn block's production numbers, by block id: `perHour` (the BlockStats
+// at the block or at a block it covers), `waiting` (tokens in the waiting
+// state; a running task is being worked) and `bottleneck`. The bottleneck is
+// the agent or check block with the longest queue per unit of rate; a rate of
+// zero counts as infinite and ties go to the earlier block. At most one.
+export const blockStatsOf = (drawing, tokens, blocks) => {
+  const byBlock = tokensByBlock(drawing, tokens);
+  const stats = new Map(
+    drawing.blocks.map((block) => [
+      block.id,
+      {
+        perHour: blocks
+          .filter((stat) => stat.node === block.id || block.covers?.includes(stat.node))
+          .reduce((sum, stat) => sum + stat.perHour, 0),
+        waiting: (byBlock.get(block.id) ?? []).filter((token) => token.state === "waiting").length,
+        bottleneck: false,
+      },
+    ]),
+  );
+  let worst;
+  let worstLoad = 0;
+  for (const block of drawing.blocks) {
+    const stat = stats.get(block.id);
+    if (!WORKING_KINDS.has(block.kind) || stat.waiting === 0) continue;
+    const load = stat.perHour === 0 ? Infinity : stat.waiting / stat.perHour;
+    if (worst === undefined || load > worstLoad) {
+      worst = stat;
+      worstLoad = load;
+    }
+  }
+  if (worst !== undefined) worst.bottleneck = true;
+  return stats;
+};
+
+const statText = (stat) => {
+  if (stat === undefined) return null;
+  const parts = [
+    stat.perHour > 0 ? `${Number(stat.perHour.toFixed(1))}/h` : null,
+    stat.waiting > 0 ? `${stat.waiting} waiting` : null,
+    stat.bottleneck ? "bottleneck" : null,
+  ].filter((part) => part !== null);
+  return parts.length === 0 ? null : parts.join(" · ");
+};
+
+const label = (t, text, x, y, z, color = t.muted) =>
   div()
     .absolute()
     .left(x)
     .top(y)
     .text_size(10 * z)
-    .text_color(t.muted)
+    .text_color(color)
     .child(text);
