@@ -19,7 +19,8 @@ const STRIP_MAX = 60;
 const STAT_RISE = 12;
 
 // `draw.block(block, tokens)` draws one block with the tokens at it,
-// `draw.token(token, x, y, size)` one token, and `draw.over` is drawn on top of
+// `draw.token(token, x, y, size, wire)` one token (`wire` is the corners of the
+// wire it queues on, as top-left positions, for a token on a belt), and `draw.over` is drawn on top of
 // the blocks, in the drawing's own coordinates (the editor's "+" buttons).
 export const projectDrawing = (t, drawing, tokens, draw, z, blocks = []) => {
   const size = TOKEN * z;
@@ -57,7 +58,13 @@ export const projectDrawing = (t, drawing, tokens, draw, z, blocks = []) => {
     const slots = beltSlots(wire.points, BELT_MAX + 1);
     return [
       ...line.map((token, k) =>
-        draw.token(token, slots[k].x * z - size / 2, top + slots[k].y * z - size / 2, size),
+        draw.token(
+          token,
+          slots[k].x * z - size / 2,
+          top + slots[k].y * z - size / 2,
+          size,
+          wire.points.map(([x, y]) => [x * z - size / 2, top + y * z - size / 2]),
+        ),
       ),
       ...(more > 0
         ? [
