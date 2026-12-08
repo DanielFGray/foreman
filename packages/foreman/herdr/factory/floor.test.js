@@ -1,40 +1,55 @@
 import { describe, expect, test } from "bun:test";
-import { floorOf, HEADER, STACK_MAX, boxWidth, COLUMN_GAP } from "./floor.js";
+import { floorOf, HEADER, LINE, STACK_MAX } from "./floor.js";
 
 const LANES = ["blocked", "queue", "landed"];
 const token = (key, lane) => ({ key, lane });
-const box = (project, column, row, tokens = [], extra = {}) => ({ project, column, row, outside: false, holds: [], tokens, ...extra });
+const box = (project, column, row, tokens = [], extra = {}) => ({
+  project,
+  column,
+  row,
+  outside: false,
+  holds: [],
+  stopped: [],
+  unreachable: null,
+  tokens,
+  ...extra,
+});
 
 describe("floorOf", () => {
-  test("stacks a box's boxes down its column and its columns across", () => {
+  test("orders the busy boxes by column then row, and lists the idle projects by name", () => {
     const floor = floorOf({
       lanes: LANES,
-      boxes: [box("b", 0, 1), box("a", 0, 0, [token("t1", "queue")]), box("c", 1, 0)],
+      boxes: [
+        box("late", 1, 0, [token("t1", "queue")]),
+        box("quiet", 0, 2),
+        box("second", 0, 1, [token("t2", "queue")]),
+        box("first", 0, 0, [token("t3", "landed")]),
+        box("broken", 0, 3, [], { stopped: ["no pipeline"] }),
+      ],
       links: [],
     });
-    const at = Object.fromEntries(floor.boxes.map((placed) => [placed.box.project, [placed.x, placed.y]]));
-    expect(at.a).toEqual([0, 0]);
-    expect(at.b[0]).toBe(0);
-    expect(at.b[1]).toBeGreaterThan(HEADER);
-    expect(at.c).toEqual([boxWidth(LANES) + COLUMN_GAP, 0]);
+    expect(floor.boxes.map((sized) => sized.box.project)).toEqual(["first", "second", "broken", "late"]);
+    expect(floor.idle).toEqual(["quiet"]);
   });
 
   test("shows at most STACK_MAX tokens a lane, and counts the rest", () => {
     const tokens = Array.from({ length: STACK_MAX + 5 }, (_, i) => token(`t${i}`, "queue"));
-    const [placed] = floorOf({ lanes: LANES, boxes: [box("a", 0, 0, tokens)], links: [] }).boxes;
-    expect(placed.tokens.places).toHaveLength(STACK_MAX);
-    expect(placed.tokens.more).toEqual([expect.objectContaining({ lane: "queue", count: 5 })]);
+    const [sized] = floorOf({ lanes: LANES, boxes: [box("a", 0, 0, tokens)], links: [] }).boxes;
+    expect(sized.tokens.places).toHaveLength(STACK_MAX);
+    expect(sized.tokens.more).toEqual([expect.objectContaining({ lane: "queue", count: 5 })]);
   });
 
-  test("runs a link from the holder's right edge to the waiter's left edge, thicker with its count", () => {
-    const floor = floorOf({
+  test("puts a line per project a box waits for above its lanes", () => {
+    const tokens = [token("t1", "blocked")];
+    const plain = floorOf({ lanes: LANES, boxes: [box("app", 1, 0, tokens)], links: [] }).boxes[0];
+    const [waiting] = floorOf({
       lanes: LANES,
-      boxes: [box("lib", 0, 0), box("app", 1, 0)],
-      links: [{ from: "app", to: "lib", count: 9 }],
-    });
-    const [link] = floor.links;
-    expect(link.points[0][0]).toBe(boxWidth(LANES));
-    expect(link.points.at(-1)[0]).toBe(boxWidth(LANES) + COLUMN_GAP);
-    expect(link.width).toBe(6);
+      boxes: [box("lib", 0, 0, [token("t2", "queue")]), box("app", 1, 0, tokens)],
+      links: [{ from: "app", to: "lib", count: 3 }],
+    }).boxes.filter((sized) => sized.box.project === "app");
+    expect(waiting.waitsFor).toEqual([{ project: "lib", count: 3 }]);
+    expect(waiting.height).toBe(plain.height + LINE);
+    expect(waiting.tokens.places[0].y).toBe(plain.tokens.places[0].y + LINE);
+    expect(plain.tokens.places[0].y).toBeGreaterThan(HEADER);
   });
 });

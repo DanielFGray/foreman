@@ -1,7 +1,7 @@
 // The factory floor: every project's work as foreman's `Factory` stream
-// describes it (`src/factory.ts`), drawn live. One box per project, a lane
-// per stage, a token per task that slides when its task moves; lines between
-// projects whose tasks wait for another's, thicker for more waiting tasks.
+// describes it (`src/factory.ts`), drawn live. One box per busy project, a
+// lane per stage, a token per task that slides when its task moves, and on
+// each box the projects its tasks wait for. Idle projects share one line.
 //
 // The top bar shows the dispatcher, pause and slots (which it can change) and
 // each account's usage windows. The side panel shows the selected token and
@@ -10,11 +10,11 @@
 // The mod talks to `foreman serve`'s UI server through the UI contract
 // (`rpc.js`), at ws://127.0.0.1:7341/rpc unless the `url` prop names another.
 // It holds no state of foreman's: what it shows is the last factory received.
-import { View, div, PathBuilder } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, props, theme } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
-import { floorOf, LANE_NAMES, LANE_WIDTH, PAD, HEADER, HOLD_LINE, TOKEN } from "./floor.js";
+import { floorOf, LANE_NAMES, LANE_WIDTH, PAD, HEADER, LINE, TOKEN } from "./floor.js";
 import { choicesOf } from "./actions.js";
 import { projectDrawing } from "./drawing.js";
 
@@ -170,27 +170,19 @@ export default class Factory extends View {
     if (f === null) return div();
     if (this.project !== null) return this.projectView(t, f);
     const floor = floorOf(f);
-    const links = floor.links.map(({ link, points, width }) => {
-      let path = PathBuilder.stroke(width).move_to(points[0][0], points[0][1]);
-      for (const [x, y] of points.slice(1)) path = path.line_to(x, y);
-      return window.paint_path(path.build(), t.blocked).absolute().left(0).top(0).size_full().opacity(0.6);
-    });
-    return div()
-      .relative()
-      .w(floor.width)
-      .h(floor.height)
-      .children(links)
-      .children(floor.boxes.map((placed) => this.box(t, f.lanes, placed)));
+    return v_flex()
+      .gap(14)
+      .child(h_flex().flex_wrap().items_start().gap(14).children(floor.boxes.map((sized) => this.box(t, f.lanes, sized))))
+      .when(floor.idle.length > 0, (el) => el.child(div().text_color(t.muted).child(`idle: ${floor.idle.join(" · ")}`)));
   }
 
-  box(t, lanes, { box, x, y, width, height, tokens }) {
+  box(t, lanes, { box, waitsFor, width, height, tokens }) {
     const counts = `${box.tokens.length} task${box.tokens.length === 1 ? "" : "s"}`;
     const trouble = box.stopped.length > 0 ? "pipeline stopped" : box.unreachable !== null ? "tracker unreachable" : null;
     const el = div()
       .id(`box-${box.project}`)
-      .absolute()
-      .left(x)
-      .top(y)
+      .relative()
+      .flex_none()
       .w(width)
       .h(height)
       .rounded(6)
@@ -211,14 +203,25 @@ export default class Factory extends View {
           .when(!box.outside, (el) => el.hover((s) => s.text_color(t.accent)).on_click((_event, cx) => this.open(box.project, cx)))
           .child(div().font_semibold().child(box.project))
           .child(div().text_color(trouble !== null ? t.blocked : t.muted).child(trouble ?? (box.outside ? "no open space" : counts))),
+      )
+      .children(
+        waitsFor.map((wait, index) =>
+          div()
+            .absolute()
+            .left(PAD)
+            .top(HEADER + index * LINE)
+            .text_color(t.blocked)
+            .child(`waits for ${wait.project} (${wait.count})`),
+        ),
       );
+    const below = HEADER + waitsFor.length * LINE;
     if (box.outside) {
       return el.children(
         box.holds.map((held, index) =>
           div()
             .absolute()
             .left(PAD)
-            .top(HEADER + index * HOLD_LINE)
+            .top(below + index * LINE)
             .w(width - PAD * 2)
             .truncate()
             .text_color(t.muted)
@@ -233,7 +236,7 @@ export default class Factory extends View {
           div()
             .absolute()
             .left(PAD + index * LANE_WIDTH)
-            .top(HEADER)
+            .top(below)
             .w(LANE_WIDTH)
             .text_size(9)
             .text_color(t.muted)

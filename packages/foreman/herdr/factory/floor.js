@@ -1,11 +1,18 @@
-// Where the factory floor draws everything, in pixels. Foreman decides what
-// goes where (`src/factory.ts`: each box's column and row, each token's lane);
-// this module only turns that into rectangles, so `bun test` runs it.
+// How the factory floor sizes each box, in pixels. Foreman decides the order
+// (`src/factory.ts`: each box's column and row by the projects' dependencies)
+// and each token's lane; this module only turns that into sizes and places,
+// so `bun test` runs it.
+//
+// The boxes flow left to right in that order and wrap at the pane's edge: a
+// mod cannot read its pane's width, so the layout engine places them. A link
+// between projects shows as a line on the waiting box, "waits for <project>",
+// since a drawn line needs both ends' places.
 //
 // A box is a row of lanes. Its tokens stack in their lane, STACK_COLUMNS
 // across, up to STACK_MAX; past that the lane shows how many more. A box
-// with no tokens draws as its header alone. A box outside the open spaces
-// lists the tasks it holds instead of lanes.
+// outside the open spaces lists the tasks it holds instead of lanes. A project
+// with no tokens and no trouble is idle: it gets no box, only its name in the
+// idle line.
 
 export const LANE_WIDTH = 56;
 export const TOKEN = 12;
@@ -15,9 +22,7 @@ export const STACK_MAX = 12;
 export const HEADER = 26;
 export const LANE_LABEL = 16;
 export const PAD = 8;
-export const HOLD_LINE = 16;
-export const COLUMN_GAP = 80;
-export const ROW_GAP = 14;
+export const LINE = 16;
 
 export const LANE_NAMES = {
   blocked: "blocked",
@@ -29,52 +34,43 @@ export const LANE_NAMES = {
   landed: "landed",
 };
 
-// The floor: each box with its rectangle and its tokens' places, each link
-// with its path, and the size of the whole.
+// The floor: the boxes in order, each with its size, its tokens' places and
+// the projects it waits for, and the names of the idle projects.
 export const floorOf = (factory) => {
-  const width = boxWidth(factory.lanes);
-  const tops = new Map();
-  const boxes = [...factory.boxes]
-    .sort((a, b) => a.column - b.column || a.row - b.row)
-    .map((box) => {
-      const y = tops.get(box.column) ?? 0;
-      const height = boxHeight(box, factory.lanes);
-      tops.set(box.column, y + height + ROW_GAP);
+  const ordered = [...factory.boxes].sort((a, b) => a.column - b.column || a.row - b.row);
+  const shown = ordered.filter((box) => !isIdle(box));
+  return {
+    boxes: shown.map((box) => {
+      const waitsFor = factory.links
+        .filter((link) => link.from === box.project)
+        .map((link) => ({ project: link.to, count: link.count }));
       return {
         box,
-        x: box.column * (width + COLUMN_GAP),
-        y,
-        width,
-        height,
-        tokens: tokenPlaces(box, factory.lanes),
+        waitsFor,
+        width: boxWidth(factory.lanes),
+        height: boxHeight(box, factory.lanes) + waitsFor.length * LINE,
+        tokens: tokenPlaces(box, factory.lanes, waitsFor.length * LINE),
       };
-    });
-  const at = new Map(boxes.map((placed) => [placed.box.project, placed]));
-  const links = factory.links.flatMap((link) => {
-    const holder = at.get(link.to);
-    const waiter = at.get(link.from);
-    if (holder === undefined || waiter === undefined) return [];
-    return [{ link, points: elbow(holder, waiter), width: Math.min(1 + link.count, 6) }];
-  });
-  return {
-    boxes,
-    links,
-    width: Math.max(0, ...boxes.map((placed) => placed.x + placed.width)),
-    height: Math.max(0, ...boxes.map((placed) => placed.y + placed.height)),
+    }),
+    idle: ordered.filter(isIdle).map((box) => box.project),
   };
 };
+
+const isIdle = (box) =>
+  box.tokens.length === 0 && !box.outside && box.stopped.length === 0 && box.unreachable === null;
 
 export const boxWidth = (lanes) => PAD * 2 + lanes.length * LANE_WIDTH;
 
 export const boxHeight = (box, lanes) => {
-  if (box.outside) return HEADER + box.holds.length * HOLD_LINE + PAD;
+  if (box.outside) return HEADER + box.holds.length * LINE + PAD;
   if (box.tokens.length === 0) return HEADER;
   const rows = Math.max(1, ...lanes.map((lane) => stackRows(box.tokens.filter((token) => token.lane === lane).length)));
   return HEADER + LANE_LABEL + rows * (TOKEN + TOKEN_GAP) + PAD;
 };
 
-// Each shown token's place inside its box, and each lane's count past STACK_MAX.
-export const tokenPlaces = (box, lanes) => {
+// Each shown token's place inside its box, and each lane's count past
+// STACK_MAX, with the lanes starting `top` below the header.
+export const tokenPlaces = (box, lanes, top) => {
   const places = [];
   const more = [];
   lanes.forEach((lane, index) => {
@@ -84,7 +80,7 @@ export const tokenPlaces = (box, lanes) => {
       places.push({
         token,
         x: left + (k % STACK_COLUMNS) * (TOKEN + TOKEN_GAP),
-        y: HEADER + LANE_LABEL + Math.floor(k / STACK_COLUMNS) * (TOKEN + TOKEN_GAP),
+        y: top + HEADER + LANE_LABEL + Math.floor(k / STACK_COLUMNS) * (TOKEN + TOKEN_GAP),
       });
     });
     if (tokens.length > STACK_MAX) {
@@ -92,7 +88,7 @@ export const tokenPlaces = (box, lanes) => {
         lane,
         count: tokens.length - STACK_MAX,
         x: left,
-        y: HEADER + LANE_LABEL + (STACK_MAX / STACK_COLUMNS) * (TOKEN + TOKEN_GAP),
+        y: top + HEADER + LANE_LABEL + (STACK_MAX / STACK_COLUMNS) * (TOKEN + TOKEN_GAP),
       });
     }
   });
@@ -102,19 +98,3 @@ export const tokenPlaces = (box, lanes) => {
 // Rows a lane of `count` tokens takes, with a row for the count past STACK_MAX.
 const stackRows = (count) =>
   Math.ceil(Math.min(count, STACK_MAX) / STACK_COLUMNS) + (count > STACK_MAX ? 1 : 0);
-
-// From the holder's right edge to the waiter's left edge, turning once halfway.
-// A waiter left of its holder (a cycle) runs from the holder's left edge.
-const elbow = (holder, waiter) => {
-  const y1 = holder.y + HEADER / 2;
-  const y2 = waiter.y + HEADER / 2;
-  const x1 = waiter.x > holder.x ? holder.x + holder.width : holder.x;
-  const x2 = waiter.x > holder.x ? waiter.x : waiter.x + waiter.width;
-  const middle = (x1 + x2) / 2;
-  return [
-    [x1, y1],
-    [middle, y1],
-    [middle, y2],
-    [x2, y2],
-  ];
-};
