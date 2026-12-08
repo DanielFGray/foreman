@@ -131,8 +131,10 @@ export type ParamValue = typeof ParamValue.Type;
  * (`docs/command-blocks.md`, sections 1 and 3).
  *
  * `of` names the plugin in the plugins file, `set` fills its parameters, and
- * `exits` wires each exit the plugin declares. The plugin, not the block,
- * says where the command runs, what it needs, and what its exits mean.
+ * `exits` wires each exit the plugin declares. The plugin says where the
+ * command runs, what it needs, and what its exits mean; the block says only
+ * whether it waits for a heavy slot, because two blocks of one plugin can
+ * differ in cost.
  */
 export const CommandNode = S.Struct({
   kind: S.Literal("command"),

@@ -146,9 +146,12 @@ process does not wake it: the dispatcher reads its change on the next poll.
 
 **Durable state beyond the policy, pipelines, drafts, plugins and instructions
 files and foreman's own records is a wall.** Foreman's own records are what it writes about its
-runs, in its database beside the task store and keyed by task id: the runs, the
-charges (a rung charged with failing a task) and the parks (a task waiting for
-the operator), so a tracker carries only task state. Needing any other state
+runs, in its database beside the task store: the runs, the charges (a rung
+charged with failing a task) and the parks (a task waiting for the operator),
+keyed by task id, so a tracker carries only task state; and the heavy runs
+(`docs/heavy.md`), keyed by command with an optional task, because a heavy
+command run by hand belongs to no task and its time and peak memory are what
+the queue's estimates read. Needing any other state
 means something the world should record is not being recorded, and the fix
 belongs in hc, herdr-app or the tracker.
 
@@ -971,7 +974,8 @@ routes each call to the adapter of the project's tracker, chosen with
 `linearTracker` (`src/linear-tracker.ts`), over Linear's GraphQL API, are
 built. Nothing above `src/github.ts` runs `gh`, and nothing above
 `src/linear.ts` sends HTTP to Linear. `Records` (`src/records.ts`) holds foreman's
-own records beside it, keyed by task id: the runs, the charges and the parks.
+own records beside it: the runs, the charges and the parks, keyed by task id,
+and the heavy runs, keyed by command.
 For a tasks project, a records write that goes with a status move shares one
 transaction with it, which holds only while both run on one store connection;
 `Records.layer` builds them that way. A GitHub or Linear project writes the
