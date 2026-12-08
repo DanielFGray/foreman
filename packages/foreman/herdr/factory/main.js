@@ -15,9 +15,10 @@
 // It holds no state of foreman's: what it shows is the last factory received.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { checking, props, theme } from "herdr";
+import { checking, props, run, theme } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
 import { floorOf, LANE_NAMES } from "./floor.js";
+import { chip } from "./parts.js";
 import { choicesOf } from "./actions.js";
 import { projectDrawing, tokensByBlock } from "./drawing.js";
 import { Desk } from "./desk.js";
@@ -42,6 +43,8 @@ export default class Factory extends View {
     // and so does work a stream value starts.
     this.redraw = () => cx.notify();
     this.later = (fn) => cx.spawn(async (cx) => fn(cx));
+    // Shows an agent's terminal: herdr-app switches to its space and tab.
+    this.jump = (terminal) => run("agent.focus", { terminal });
     this.client = new UiClient(props()?.url ?? DEFAULT_URL);
     this.client.stream(
       "Factory",
@@ -128,7 +131,7 @@ export default class Factory extends View {
       )
       .when(!live, (el) => el.child(div().text_color(t.blocked).child(this.connection)))
       .child(
-        button(t, "pause", f.paused ? "resume" : "pause", (cx) =>
+        chip(t, f.paused ? "resume" : "pause", "pause", (cx) =>
           this.run(
             cx,
             f.paused ? "PolicyResume" : "PolicyPause",
@@ -143,17 +146,17 @@ export default class Factory extends View {
           .items_center()
           .child(div().child(`${f.running} running / ${f.slots} slots`))
           .child(
-            button(
+            chip(
               t,
-              "slots-down",
               "−",
+              "slots-down",
               (cx) =>
                 f.slots > 1 &&
                 this.run(cx, "PolicySlots", { count: f.slots - 1 }, `slots ${f.slots - 1}`),
             ),
           )
           .child(
-            button(t, "slots-up", "+", (cx) =>
+            chip(t, "+", "slots-up", (cx) =>
               this.run(cx, "PolicySlots", { count: f.slots + 1 }, `slots ${f.slots + 1}`),
             ),
           ),
@@ -325,9 +328,14 @@ export default class Factory extends View {
       )
       .hover((s) => s.border_color(t.foreground))
       .tooltip(
-        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}`,
+        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${token.terminal === null ? "" : "\ndouble-click: its agent"}`,
       )
-      .on_click((_event, cx) => {
+      .on_click((event, cx) => {
+        // The first click of a double-click already selected the token.
+        if (event.click_count === 2) {
+          if (token.terminal !== null) this.jump(token.terminal);
+          return;
+        }
         this.selected = selected ? null : token.key;
         this.armed = null;
         cx.notify();
@@ -422,6 +430,13 @@ export default class Factory extends View {
             ),
         ),
       )
+      .when(token.terminal !== null, (el) =>
+        el.child(
+          h_flex().child(
+            chip(t, "agent", `token-${token.key}-agent`, () => this.jump(token.terminal)),
+          ),
+        ),
+      )
       .when(token.actions.length > 0, (el) =>
         el.child(this.actions(t, `token-${token.key}`, token.key, token.actions)),
       );
@@ -434,10 +449,10 @@ export default class Factory extends View {
       .children(
         choicesOf(names).map((choice) => {
           const armed = this.armed === `${key}:${choice.label}`;
-          return button(
+          return chip(
             t,
-            `${id}-${choice.label}`,
             armed ? `${choice.label}?` : choice.label,
+            `${id}-${choice.label}`,
             (cx) => {
               if (choice.confirm && !armed) {
                 this.armed = `${key}:${choice.label}`;
@@ -470,17 +485,6 @@ export default class Factory extends View {
     });
   }
 }
-
-const button = (t, id, label, onClick) =>
-  div()
-    .id(id)
-    .px(6)
-    .rounded(4)
-    .border(1)
-    .border_color(t.border)
-    .hover((s) => s.bg(t.hover))
-    .on_click((_event, cx) => onClick(cx))
-    .child(label);
 
 const colorOf = (t, state) => {
   switch (state) {

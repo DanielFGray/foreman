@@ -47,6 +47,8 @@ export const FactoryToken = S.Struct({
   /** The row actions it takes, as `foreman <action> <key>` names them. */
   actions: S.Array(S.String),
   url: S.NullOr(S.String),
+  /** The hc terminal of the task's live agent, or null while it has none. */
+  terminal: S.NullOr(S.String),
 });
 export type FactoryToken = typeof FactoryToken.Type;
 

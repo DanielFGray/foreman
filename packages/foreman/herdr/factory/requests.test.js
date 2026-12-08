@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { sleep } from "bun";
 import { Requests } from "./requests.js";
 
 // A server whose answers the test releases one at a time, in order.
@@ -19,7 +20,7 @@ const heldServer = () => {
   });
   const answer = async (outcome) => {
     held.shift()(outcome);
-    await Bun.sleep(0);
+    await sleep(0);
   };
   return { requests, sent, answer, refreshes: () => refreshes };
 };
@@ -94,7 +95,7 @@ describe("Requests", () => {
     });
     requests.enqueue(edit("a"));
     release({ ok: true, value: { added: "agent-2" } });
-    await Bun.sleep(0);
+    await sleep(0);
     expect(added.at(-1)).toBe("agent-2");
   });
 });

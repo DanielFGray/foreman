@@ -14,6 +14,7 @@ import { DateTime, Effect, FileSystem, Option, Path, Schema as S } from "effect"
 import type { FleetState } from "./dispatcher/index.ts";
 import type { EpicProgress, Item } from "./records.ts";
 import type { Placement } from "./pipeline.ts";
+import { terminalOf } from "./fleet.ts";
 import { columnOf, recentlyLanded } from "./board.ts";
 import { coveringOf, gatedSteps } from "./pipeline-graph.ts";
 import { modeOf, stepModesFor, trackerOf } from "./policy.ts";
@@ -90,6 +91,13 @@ export const publishedOf = (
               column: columnOf(task, placement, asksYou.has(task.id)),
               ...linksOf(state, task.id),
               grant: coveringOf(state.policy, state.scopes, task, grantStepsOf(task.project)),
+              terminal:
+                terminalOf(
+                  state.workers.find((worker) => worker.task === task.id),
+                  placement._tag === "At" && placement.node.kind === "agent"
+                    ? placement.node.role
+                    : undefined,
+                ) ?? null,
               runs: task.runs.map((run) => ({
                 node: Option.getOrNull(run.node),
                 role: run.role,

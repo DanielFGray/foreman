@@ -32,5 +32,13 @@ export const floorOf = (factory) => {
   };
 };
 
+// The terminal a double-click on a block jumps to: the agent's, when exactly
+// one task at the block has a live agent. With several the click cannot say
+// which, so the inspector lists them instead.
+export const jumpOf = (tokens) => {
+  const agents = tokens.filter((token) => token.terminal !== null);
+  return agents.length === 1 ? agents[0].terminal : null;
+};
+
 const isIdle = (box) =>
   box.tokens.length === 0 && !box.outside && box.stopped.length === 0 && box.unreachable === null;

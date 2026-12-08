@@ -89,6 +89,21 @@ describe("factoryOf", () => {
     );
     expect(boxOf(factory, "app").tokens[0]?.actions).toEqual(["intervene", "kill"]);
   });
+
+  test("a placed token names its agent's terminal; a blocked or landed one names none", () => {
+    const factory = factoryOf(
+      reading({
+        placements: [{ ...placement("ts-run", "app", { state: "running" }), terminal: "t7" }],
+        landed: [{ key: "ts-old", label: "old", project: "app", parent: null, landedAt: NOW }],
+      }),
+      [blocked("ts-wait", "app", [blocker("ts-run", "app")])],
+    );
+    expect(boxOf(factory, "app").tokens.map(({ key, terminal }) => ({ key, terminal }))).toEqual([
+      { key: "ts-wait", terminal: null },
+      { key: "ts-run", terminal: "t7" },
+      { key: "ts-old", terminal: null },
+    ]);
+  });
 });
 
 const NOW = "2026-12-08T00:00:00.000Z";
@@ -148,6 +163,7 @@ const placement = (
   url: null,
   pr: null,
   grant: null,
+  terminal: null,
   runs: [],
 });
 

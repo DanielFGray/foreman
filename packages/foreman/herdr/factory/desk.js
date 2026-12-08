@@ -20,6 +20,7 @@ import { chip } from "./parts.js";
 import { definitionRefusal } from "./definition.js";
 import { entrySummary } from "./editor-exits.js";
 import { reasonOf } from "./rpc.js";
+import { jumpOf } from "./floor.js";
 
 const FLOW = "across";
 
@@ -218,6 +219,7 @@ export class Desk {
     const running = tokens.some((token) => token.state === "running");
     const waiting = focused && this.editor.rejoining !== null;
     const border = waiting || picked || selected ? t.accent : running ? t.working : t.border;
+    const jump = jumpOf(tokens);
     return h_flex()
       .id(`block-${project}-${block.id}`)
       .absolute()
@@ -234,8 +236,15 @@ export class Desk {
       .bg(selected || picked ? t.selected : t.surface)
       .text_size(11 * z)
       .hover((s) => s.bg(t.hover))
-      .tooltip(`${block.id}\n${block.summary}${block.h >= 40 ? `\n${entrySummary(block)}` : ""}`)
+      .tooltip(
+        `${block.id}\n${block.summary}${block.h >= 40 ? `\n${entrySummary(block)}` : ""}${jump === null ? "" : "\ndouble-click: its agent"}`,
+      )
       .on_click((event, cx) => {
+        // The first click of a double-click already selected the block.
+        if (event.click_count === 2) {
+          if (jump !== null) this.floor.jump(jump);
+          return;
+        }
         if (focused && this.editor.clickedBlock(block, cx)) return;
         if (focused && event.modifiers?.shift === true && this.definition === null) {
           if (this.selection.has(block.id)) this.selection.delete(block.id);
@@ -348,6 +357,17 @@ export class Desk {
             tokens.length === 0
               ? "no task stands here"
               : `${tokens.length} task${tokens.length === 1 ? "" : "s"} here`,
+          ),
+      )
+      .children(
+        tokens
+          .filter((token) => token.terminal !== null)
+          .map((token) =>
+            h_flex()
+              .gap(6)
+              .items_center()
+              .child(chip(t, "agent", `agent-${token.key}`, () => this.floor.jump(token.terminal)))
+              .child(div().flex_1().truncate().child(`${token.key}  ${token.label}`)),
           ),
       );
   }

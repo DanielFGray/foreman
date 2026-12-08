@@ -701,6 +701,7 @@ describe("publishedOf", () => {
         gates: [{ id: "start", step: "author" }],
         column: "queue",
         grant: null,
+        terminal: null,
         url: null,
         pr: null,
         runs: [
@@ -719,6 +720,7 @@ describe("publishedOf", () => {
         gates: [],
         column: "needs-you",
         grant: null,
+        terminal: null,
         url: null,
         pr: null,
         runs: [],
@@ -728,6 +730,45 @@ describe("publishedOf", () => {
     expect(S.decodeUnknownSync(Published)(JSON.parse(JSON.stringify(published)))).toEqual(
       published,
     );
+  });
+
+  test("names the terminal of the role a placement's block runs, else none", () => {
+    const review = STANDARD_PIPELINES.worktree.nodes.find(
+      (node): node is AgentNode => node.kind === "agent" && node.role === "review",
+    )!;
+    const published = publishedOf(
+      {
+        ...state,
+        workers: [
+          {
+            ...worker("ts-a", "working"),
+            roles: new Map([
+              ["author", { address: "t1", state: "settled", since: undefined }],
+              ["review", { address: "t2", state: "working", since: undefined }],
+            ]),
+          },
+        ],
+        placed: [
+          {
+            task: task("ts-a", "in_progress", []),
+            placement: {
+              _tag: "At",
+              node: review,
+              state: "running",
+              gates: [],
+              ahead: 1,
+              stands: review.id,
+            },
+          },
+          { task: task("ts-b", "open", []), placement: { _tag: "Parked", node: "attention" } },
+        ],
+      },
+      Option.none(),
+    );
+    expect(published.placements.map(({ key, terminal }) => ({ key, terminal }))).toEqual([
+      { key: "ts-a", terminal: "t2" },
+      { key: "ts-b", terminal: null },
+    ]);
   });
 
   test("prints a queued task with the commands its queue row takes and its page", () => {

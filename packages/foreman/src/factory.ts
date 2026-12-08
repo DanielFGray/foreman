@@ -53,6 +53,7 @@ export const factoryOf = (reading: Published, blocked: ReadonlyArray<BlockedTask
         node: null,
         actions: actionsOf.get(task.key) ?? [],
         url: null,
+        terminal: null,
       })),
     ...reading.placements.map((placement): FactoryToken => ({
       key: placement.key,
@@ -65,6 +66,7 @@ export const factoryOf = (reading: Published, blocked: ReadonlyArray<BlockedTask
       waitsFor: [],
       actions: actionsOf.get(placement.key) ?? [],
       url: placement.url,
+      terminal: placement.terminal,
     })),
     ...reading.landed.map((task): FactoryToken => ({
       ...task,
@@ -74,6 +76,7 @@ export const factoryOf = (reading: Published, blocked: ReadonlyArray<BlockedTask
       waitsFor: [],
       actions: actionsOf.get(task.key) ?? [],
       url: null,
+      terminal: null,
     })),
   ];
   const links = linksOf(tokens);

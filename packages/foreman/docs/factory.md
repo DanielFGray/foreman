@@ -70,6 +70,13 @@ reading.
   picks blocks for a composite. Each change goes to the line's draft through
   `PipelineEdit`, and a line with a draft shows save and discard. A composite
   opened from a line is edited the same way through the `Composite` verbs.
+- **A double-click shows the agent.** A token's `terminal` is the hc terminal
+  of its task's live agent: the role its block runs, else the author's
+  (`terminalOf` in `src/fleet.ts`). A double-click on a token, or on a block
+  where exactly one task has an agent, runs herdr-app's `agent.focus`, which
+  switches to that terminal's space and tab. The side panel's `agent` button
+  does the same for the selected token, and for each task at the selected
+  block.
 - **Requests go one at a time per draft** (`herdr/factory/requests.js`), in
   the order the operator made them, so each edit acts on the drawing the one
   before it left. While one waits, only its answers move the drawing; a stream
@@ -102,3 +109,9 @@ folder into herdr-app's mods folder and name it in a layout block:
 ```json
 { "id": "factory", "type": "block", "content": { "mod": "factory" } }
 ```
+
+To keep the rest of a layout (the spaces and agents lists, tabs, pane
+headers), clone the layout and put the floor in a column above its terminal
+block, so a divider between them sets the floor's height. A key bound to
+`layout.toggle` with the block's id (`"layout.toggle:factory"` in
+`keys.json`) shows and hides it.

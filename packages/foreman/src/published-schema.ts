@@ -82,6 +82,11 @@ export const PublishedPlacement = S.Struct({
    */
   grant: S.NullOr(S.Struct({ scope: S.String, steps: S.Array(S.String), left: S.NullOr(S.Int) })),
   /**
+   * The hc terminal of the task's live agent: the role its block runs, else
+   * the author's, else any. Null while no agent of the task has a terminal.
+   */
+  terminal: S.NullOr(S.String),
+  /**
    * The task's runs, oldest first: the block each ran at, its role, its rung,
    * whether it is still open, and how it ended. A closed run that foreman did
    * not settle has no ending; a run stored without a block has no block.

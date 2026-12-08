@@ -292,6 +292,15 @@ export interface Worker {
   readonly roles: ReadonlyMap<AgentRole, Pane>;
 }
 
+/**
+ * The hc terminal a client shows for a worker: the pane of `role` when it has
+ * one, else the author's, else any role's.
+ */
+export const terminalOf = (worker: Worker | undefined, role?: AgentRole): string | undefined =>
+  (role === undefined ? undefined : worker?.roles.get(role)?.address) ??
+  worker?.roles.get("author")?.address ??
+  [...(worker?.roles.values() ?? [])].find((pane) => pane.address !== undefined)?.address;
+
 /** Who started a worker's agents; see `Worker.owner`. */
 export type WorkerOwner = "foreman" | "hand";
 

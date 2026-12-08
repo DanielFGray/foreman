@@ -19,7 +19,7 @@ import {
   rowFor,
 } from "./actions.ts";
 import { Dispatcher, type FleetState, freeSlots, notAuthored } from "./dispatcher/index.ts";
-import { Fleet, untilNotWorking } from "./fleet.ts";
+import { Fleet, terminalOf, untilNotWorking } from "./fleet.ts";
 import { roundsOf } from "./lap.ts";
 import { callerReference, REF, Records } from "./records.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
@@ -735,9 +735,7 @@ const watchLine = (
   const node = drawing?.nodes.find((candidate) => candidate.id === step);
   const dashboardRow = taskRowOf(state, task.id);
   const worker = state.workers.find((candidate) => candidate.task === task.id);
-  const terminal =
-    worker?.roles.get("author")?.address ??
-    [...(worker?.roles.values() ?? [])].find((role) => role.address !== undefined)?.address;
+  const terminal = terminalOf(worker);
   const last = history.at(-1);
   const running = history.findLast((run) => Option.isNone(run.closedAt));
   const exitId = last === undefined ? Option.none() : last.ending;
