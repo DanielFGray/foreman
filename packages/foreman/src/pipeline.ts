@@ -628,7 +628,7 @@ const workspaceWalk = (
   for (let steps = 0; node !== undefined && steps <= pipeline.nodes.length; steps++) {
     switch (node.kind) {
       case "router":
-        node = blockAt(nodes, routeOf(node, facts));
+        node = blockAt(nodes, routeOf(node, facts).to);
         continue;
       case "branch":
         branch = node.id;
@@ -1757,9 +1757,14 @@ const sourceOf = (pipeline: Pipeline, facts: Facts) =>
     (node): node is typeof SourceNode.Type => node.kind === "source" && matches(facts, node.filter),
   );
 
-const routeOf = (router: typeof RouterNode.Type, facts: Facts): string | undefined => {
-  const route = router.routes.find((candidate) => matches(facts, candidate.when));
-  return route === undefined ? router.else : route.to;
+/** The way out a router takes for `facts`: the first route whose rule matches, else `else`. */
+const routeOf = (
+  router: typeof RouterNode.Type,
+  facts: Facts,
+): { readonly port: number | "else"; readonly to: string | undefined } => {
+  for (const [at, route] of router.routes.entries())
+    if (matches(facts, route.when)) return { port: at, to: route.to };
+  return { port: "else", to: router.else };
 };
 
 /**
@@ -1843,8 +1848,8 @@ const walk = (
         go(node, "next", node.next);
         continue;
       case "router": {
-        const at = node.routes.findIndex((candidate) => matches(facts, candidate.when));
-        go(node, at < 0 ? "else" : at, routeOf(node, facts));
+        const route = routeOf(node, facts);
+        go(node, route.port, route.to);
         continue;
       }
       case "source":
