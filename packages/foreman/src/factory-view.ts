@@ -6,6 +6,7 @@
  */
 import { Schema as S } from "effect";
 import { BOARD_COLUMNS } from "./board-columns.ts";
+import { HeavyView } from "./heavy-view.ts";
 import { WireRef } from "./pipeline.ts";
 import { DispatcherStatus } from "./published-schema.ts";
 
@@ -132,5 +133,7 @@ export const FactoryView = S.Struct({
   links: S.Array(FactoryLink),
   alerts: S.Array(FactoryAlert),
   meters: S.Array(FactoryMeter),
+  /** The machine-wide heavy queue: what holds each slot, who waits, and what past runs cost. */
+  heavy: HeavyView,
 });
 export type FactoryView = typeof FactoryView.Type;

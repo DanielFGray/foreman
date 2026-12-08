@@ -47,6 +47,7 @@ Run `foreman <command> --help` for the options.
 | `foreman prompt author\|review <id>`                                                                            | Prints the prompt foreman sends that role                                                                                                                  |
 | `foreman quota`                                                                                                 | Prints what each account has left                                                                                                                          |
 | `foreman policy <subcommand>`                                                                                   | Prints or changes what the dispatcher may do without you                                                                                                   |
+| `foreman heavy [--label T] -- <command...>`                                                                     | Runs a heavy command (a gate, a full test suite, a large build) when the machine has a slot; waits in line otherwise. Exits with the command's status      |
 | `foreman ladder [edit\|enable\|disable\|suggest]`                                                               | Prints, checks (`drift`, `size`), advises (`suggest`), or edits the model ladder                                                                           |
 | `foreman pipeline <subcommand>`                                                                                 | Reads, checks and edits each project's pipeline and its draft                                                                                              |
 | `foreman composite edit\|save\|discard\|show <name>`                                                            | Edits a composite definition as a draft of its own; save checks every project that uses it                                                                 |
@@ -127,3 +128,12 @@ ready` reads edges, never the text of a description.
   you when one is waiting; `foreman approve <id>` lets that step run once.
 - Foreman gives each task its own worktree. Shared-checkout multi-agent
   coordination is outside this skill.
+- Run every heavy command through `foreman heavy -- <command>`: a project's
+  verify or gate, a full test suite, a large build or type-check. Machine
+  memory is shared by every agent, and a heavy run that starts beside others
+  can be killed for lack of it. `foreman heavy` runs the command at once when
+  a slot is free, and otherwise waits in line and prints who runs ahead of
+  you. It exits with the command's own status. A heavy call inside a command
+  that already holds a slot runs at once. A targeted run (one test file, one
+  package) does not need it. The operator sets the slot count with
+  `foreman policy heavy-slots <n>`; you do not.

@@ -512,6 +512,32 @@ describe("Repository", () => {
     await rm(seen, { force: true });
   });
 
+  // A check that runs inside the heavy queue's slot must tell a heavy call
+  // inside it so, or a gate that calls its test suite would wait on itself.
+  test("a check run with a launch gets its environment and its wrapped argv", async () => {
+    const head = (await git("rev-parse", "HEAD")).stdout.toString().trim();
+    const wrapped: Array<ReadonlyArray<string>> = [];
+    const launch = {
+      env: { FOREMAN_HEAVY_HELD: "1" },
+      wrap: (argv: ReadonlyArray<string>) => {
+        wrapped.push(argv);
+        return argv;
+      },
+    };
+    const result = await run((repository) =>
+      repository.check(
+        directory,
+        head,
+        head,
+        'test "$FOREMAN_HEAVY_HELD" = 1',
+        groundFor(directory),
+        launch,
+      ),
+    );
+    expect(result).toEqual({ _tag: "Passed", verified: true });
+    expect(wrapped).toEqual([["sh", "-c", 'test "$FOREMAN_HEAVY_HELD" = 1']]);
+  });
+
   test("deletes a merged branch and refuses one holding the only copy", async () => {
     expect(await remove(directory, "foreman/ts-bbbbbb")).toBe(true);
     expect(await remove(directory, "foreman/ts-cccccc")).toBe(true);

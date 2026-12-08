@@ -132,6 +132,54 @@ describe("expand", () => {
     expect(ids).not.toContain("again");
   });
 
+  test("a heavy check inside a definition is still heavy once expanded", () => {
+    const gate: CompositeDefinition = {
+      entries: [{ id: "entry-gate", name: "gate", block: "gate" }],
+      exits: [
+        { id: "exit-ok", name: "ok" },
+        { id: "exit-bad", name: "bad" },
+      ],
+      params: [],
+      blocks: [
+        {
+          kind: "command",
+          id: "gate",
+          of: "check",
+          set: { command: "bun run test" },
+          heavy: true,
+          exits: [
+            { id: "passed", name: "passed", to: "out:exit-ok" },
+            { id: "failed", name: "failed", to: "out:exit-bad" },
+          ],
+        },
+      ],
+    };
+    const drawn: Drawing = {
+      nodes: [
+        { kind: "source", id: "src", filter: "", next: "heavy-gate" },
+        {
+          kind: "composite",
+          id: "heavy-gate",
+          of: "gate",
+          prefix: "g.",
+          set: {},
+          exits: [
+            { id: "exit-ok", to: "done" },
+            { id: "exit-bad", to: "queue" },
+          ],
+        },
+        { kind: "done", id: "done" },
+      ],
+    };
+    const result = expand(drawn, { gate });
+    expect(result._tag).toBe("Expanded");
+    if (result._tag !== "Expanded") return;
+    expect(result.pipeline.nodes.find((node) => node.id === "g.gate")).toMatchObject({
+      kind: "command",
+      heavy: true,
+    });
+  });
+
   test("an instance with prefix empty keeps its blocks' original ids", () => {
     const drawn = withReviewInstances({ id: "checks", prefix: "" });
     const result = expand(drawn, COMPOSITES);

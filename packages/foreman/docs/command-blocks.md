@@ -203,6 +203,13 @@ object was already durable and missing from the list).
 - **`slots`**: optional cap on how many of this plugin's runs run at once. It
   is not a fleet slot (section 7).
 
+A block also has `heavy` (optional boolean, false when absent). A `check`
+block with `heavy: true` runs its command through the machine-wide heavy queue
+(`docs/heavy.md`): it waits for a slot, and its time and peak memory are
+recorded. It takes no fleet slot either way. It is a property of the block,
+not of the plugin, because two check blocks of one plugin may differ in cost.
+Only the built-in `check` runner reads it today.
+
 The palette offers each plugin as a block kind. `problemsOf` checks that a
 pipeline's `of` names a plugin, that every wired exit id is declared, that each
 required parameter is set, that a plugin with no `command` has a `command`

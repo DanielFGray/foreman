@@ -175,6 +175,10 @@ export const Policy = S.Struct({
   paused: S.Boolean.pipe(S.withDecodingDefault(Effect.succeed(false))),
   /** How many agents may be working at once. */
   slots: S.Int.check(S.isGreaterThan(0)).pipe(S.withDecodingDefault(Effect.succeed(3))),
+  /** The machine-wide heavy queue (`docs/heavy.md`): how many heavy commands run at once. */
+  heavy: S.Struct({
+    slots: S.Int.check(S.isGreaterThan(0)).pipe(S.withDecodingDefault(Effect.succeed(1))),
+  }).pipe(S.withDecodingDefault(Effect.succeed({}))),
   default: S.Struct({
     author: S.Literals(STEP_MODES),
     climb: S.Literals(STEP_MODES),

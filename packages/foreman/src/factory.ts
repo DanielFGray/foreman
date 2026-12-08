@@ -10,6 +10,7 @@ import type { Item } from "tasks";
 import { placeGraph } from "./pipeline-graph.ts";
 import { FINISHED } from "./pipeline-graph-view.ts";
 import type { Published } from "./published-schema.ts";
+import type { HeavyView } from "./heavy-view.ts";
 import { Tracker } from "./tracker.ts";
 import {
   FACTORY_LANES,
@@ -36,7 +37,11 @@ export interface BlockedTask {
  * one. A project shown only because one of its tasks blocks a shown task is
  * `outside`. A blocked task the reading also places stands where it is placed.
  */
-export const factoryOf = (reading: Published, blocked: ReadonlyArray<BlockedTask>): FactoryView => {
+export const factoryOf = (
+  reading: Published,
+  blocked: ReadonlyArray<BlockedTask>,
+  heavy: Omit<HeavyView, "slots"> = { running: [], waiting: [], commands: [] },
+): FactoryView => {
   const actionsOf = new Map<string, ReadonlyArray<string>>();
   for (const row of reading.rows) {
     actionsOf.set(row.key, [...new Set([...(actionsOf.get(row.key) ?? []), ...row.actions])]);
@@ -129,6 +134,7 @@ export const factoryOf = (reading: Published, blocked: ReadonlyArray<BlockedTask
       unreadable,
       windows: [...windows],
     })),
+    heavy: { ...heavy, slots: reading.policy.heavy.slots },
   };
 };
 

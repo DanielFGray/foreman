@@ -2,6 +2,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
 import { Array as Arr, Context, Effect, FileSystem, Layer, Path, Schema, Stream } from "effect";
 import { RepositoryError } from "./errors.ts";
+import type { Launch } from "./heavy.ts";
 
 /** The namespace `labelFor` puts every branch foreman authors under. */
 const ours = "foreman/";
@@ -367,12 +368,19 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      * treating "no answer" as "green" is how an ungated merge would sneak
      * through the one gate built to stop it.
      */
-    const check = (directory: string, command: string) =>
+    const check = (directory: string, command: string, launch?: Launch) =>
       Effect.scoped(
         Effect.gen(function* () {
+          const [program = "sh", ...args] = launch?.wrap(["sh", "-c", command]) ?? [
+            "sh",
+            "-c",
+            command,
+          ];
           const process = yield* executor.spawn(
-            ChildProcess.make("sh", ["-c", command], {
+            ChildProcess.make(program, args, {
               cwd: directory,
+              extendEnv: true,
+              env: launch?.env ?? {},
               stdout: "pipe",
               stderr: "pipe",
             }),
@@ -400,8 +408,10 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      * re-run happens before the pre-merge baseline, so a branch that did break
      * the suite still costs the baseline its usual single run.
      */
-    const reproduced = (directory: string, command: string, output: string) =>
-      check(directory, command).pipe(Effect.map((retry) => (retry.passed ? undefined : output)));
+    const reproduced = (directory: string, command: string, output: string, launch?: Launch) =>
+      check(directory, command, launch).pipe(
+        Effect.map((retry) => (retry.passed ? undefined : output)),
+      );
 
     /**
      * What proving a landing somewhere disposable concluded.
@@ -585,12 +595,13 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         { readonly _tag: "Held"; readonly detail: string } | undefined,
         RepositoryError
       >,
+      launch?: Launch,
     ): Effect.Effect<Checked, RepositoryError> =>
       Effect.gen(function* () {
-        const after = yield* check(proving, command);
+        const after = yield* check(proving, command, launch);
         if (after.passed) return { _tag: "Passed", verified: true } as const;
 
-        const broke = yield* reproduced(proving, command, after.output);
+        const broke = yield* reproduced(proving, command, after.output, launch);
         if (broke === undefined) {
           yield* Effect.logWarning(`${command} failed then passed in ${proving}; a flake is green`);
           return { _tag: "Passed", verified: true } as const;
@@ -598,7 +609,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
 
         const restored = yield* baseline;
         if (restored) return restored;
-        const before = yield* check(proving, command);
+        const before = yield* check(proving, command, launch);
         return before.passed
           ? ({ _tag: "Failed", output: broke } as const)
           : ({ _tag: "Passed", verified: false } as const);
@@ -615,11 +626,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       commit: string,
       base: string,
       command: string,
+      launch?: Launch,
     ) =>
       Effect.gen(function* () {
         const ready = yield* gitGround(proving, directory, commit);
         if (ready) return ready;
-        return yield* judge(proving, command, gitGround(proving, directory, base));
+        return yield* judge(proving, command, gitGround(proving, directory, base), launch);
       });
 
     /**
@@ -1377,10 +1389,17 @@ export class Repository extends Context.Service<Repository>()("Repository", {
        * nothing to `directory`. A flake and a failure the base shares do not
        * count against the commit, as at a landing. `base` is the commit the
        * work started from: a branch's fork point, or a direct task's first
-       * author base.
+       * author base. A `launch` starts each run of the command inside the
+       * heavy queue's slot and measuring scope (`docs/heavy.md`).
        */
-      check: (directory: string, commit: string, base: string, command: string, proving: string) =>
-        gitCheck(proving, directory, commit, base, command),
+      check: (
+        directory: string,
+        commit: string,
+        base: string,
+        command: string,
+        proving: string,
+        launch?: Launch,
+      ) => gitCheck(proving, directory, commit, base, command, launch),
     } as const;
   }),
 }) {
