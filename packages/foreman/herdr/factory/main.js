@@ -741,6 +741,15 @@ export default class Factory extends View {
         cx.notify();
       })
       .on_pinch((event, cx) => this.zoomBy(event.delta, cx))
+      // A block drag (`desk.js`); a release outside the window never arrives, so the next press drops it.
+      .on_mouse_down("left", () => this.desk.drag.pressedAnywhere())
+      .on_mouse_move((event, cx) => {
+        if (this.desk.dragMoved(this.drawn(event.position))) cx.notify();
+      })
+      .on_mouse_up("left", (_event, cx) => {
+        this.desk.dragReleased(cx);
+        cx.notify();
+      })
       .child(wrapper);
     if (this.anchor !== null) {
       const a = this.anchor;
@@ -911,6 +920,12 @@ export default class Factory extends View {
       },
       view,
     );
+  }
+
+  // A reported point in drawn lengths (events are in window pixels).
+  drawn(point) {
+    const k = windowZoom();
+    return { x: point.x / k, y: point.y / k };
   }
 
   stopNavigating() {
