@@ -102,7 +102,16 @@ reading.
   block whose queue would take longest to clear at its rate, a queue at a
   block with no rate the longest. Gates and landings record no runs, so their
   rate says nothing, and they are never the bottleneck. The queue is counted
-  from the live tokens, so a label agrees with the tokens under it.
+  from the live tokens, so a label agrees with the tokens under it. A block
+  with a recorded run time also shows its p50 after the rate ("2.1/h · 8m"),
+  from the runs that closed at the block itself, failed ones too.
+- **Findings.** The side panel lists what the production numbers say, one
+  sentence each ("verify in foreman takes 8 min (p90 14 min); 3 tasks wait,
+  about 24 min of checks"). `findingsOf` in `herdr/factory/findings.js` decides
+  what is true (a check with a p50 of 5 min or more, a bottleneck with at
+  least two tasks waiting, a rung that failed a quarter of five or more ended
+  runs) and returns data; `findingText` only phrases it. A click on a finding
+  about a block selects that block.
 - **The production tab.** The top bar switches between the floor and the
   production tab (`herdr/factory/production.js`, pure geometry in
   `chart.js`). Tasks are the items, blocks the machines, and models spend

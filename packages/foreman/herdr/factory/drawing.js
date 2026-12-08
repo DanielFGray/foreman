@@ -130,7 +130,9 @@ export const projectDrawing = (t, drawing, tokens, draw, z, blocks = []) => {
 const statText = (stat) => {
   if (stat === undefined) return null;
   const parts = [
-    stat.perHour > 0 ? `${Number(stat.perHour.toFixed(1))}/h` : null,
+    stat.perHour > 0
+      ? `${Number(stat.perHour.toFixed(1))}/h${stat.time === null ? "" : ` · ${Math.round(stat.time.p50)}m`}`
+      : null,
     stat.waiting > 0 ? `${stat.waiting} waiting` : null,
     stat.bottleneck ? "bottleneck" : null,
   ].filter((part) => part !== null);

@@ -30,6 +30,7 @@ import { chip } from "./parts.js";
 import { INITIAL_PICKS, toggled } from "./chart.js";
 import { productionPage } from "./production.js";
 import { choicesOf } from "./actions.js";
+import { findingsOf, findingText } from "./findings.js";
 import { projectDrawing } from "./drawing.js";
 import { Desk } from "./desk.js";
 import { windowMoves, windowSpec, WINDOWS_KEY } from "./windows.js";
@@ -656,6 +657,7 @@ export default class Factory extends View {
       )
       .when(inspector !== null, (el) => el.child(inspector))
       .when(token !== undefined, (el) => el.child(this.detail(t, token)))
+      .child(this.findings(t))
       .child(
         div()
           .font_semibold()
@@ -676,6 +678,30 @@ export default class Factory extends View {
             .when(alert.key !== null && alert.actions.length > 0, (el) =>
               el.child(this.actions(t, `alert-${index}`, alert.key, alert.actions)),
             ),
+        ),
+      );
+  }
+
+  // What the production numbers say (`findings.js`), one line each; a click
+  // selects the block the finding is about. Empty while there is nothing to say.
+  findings(t) {
+    const lines = this.factory.boxes.map((box) => ({
+      project: box.project,
+      drawing: this.desk.drawingOf(box.project),
+      tokens: box.tokens,
+    }));
+    return v_flex()
+      .gap(4)
+      .children(
+        findingsOf(this.production, lines).map((finding, index) =>
+          div()
+            .id(`finding-${index}`)
+            .text_size(11)
+            .text_color(t.muted)
+            .when(finding.block !== undefined, (el) =>
+              el.on_click((_event, cx) => this.desk.select(finding.project, finding.block, cx)),
+            )
+            .child(findingText(finding)),
         ),
       );
   }
