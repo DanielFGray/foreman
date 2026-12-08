@@ -109,7 +109,7 @@ describe("blockStatsOf", () => {
 
   test("a block carries the run time of its own runs, not its composite's", () => {
     const drawing = { blocks: [block("c", "composite", { covers: ["c/a"] }), block("x", "agent")] };
-    const time = { p50: 8, p90: 14, coverage: { covered: 3, of: 3 } };
+    const time = { p50: 8, p90: 14, total: 24, coverage: { covered: 3, of: 3 } };
     const stats = blockStatsOf(drawing, [], [{ ...stat("x", 1), time }, { ...stat("c/a", 1), time }]);
     expect(stats.get("x").time).toEqual(time);
     expect(stats.get("c").time).toBeNull();

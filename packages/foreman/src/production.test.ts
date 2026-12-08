@@ -148,7 +148,7 @@ describe("production steps", () => {
     ]);
   });
 
-  test("time is p50 and p90 minutes over runs with a start, null with none", () => {
+  test("time is p50, p90 and total minutes over runs with a start, null with none", () => {
     const minutes = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     const view = production(
       [
@@ -162,6 +162,7 @@ describe("production steps", () => {
     expect(step(view, "authored").time).toEqual({
       p50: 5,
       p90: 9,
+      total: 55,
       coverage: { covered: 10, of: 11 },
     });
     expect(step(production(runs({}), [], query(), NOW), "authored").time).toBeNull();
@@ -350,7 +351,7 @@ describe("production blocks", () => {
       NOW,
     );
     expect(view.blocks.map((block) => block.time)).toEqual([
-      { p50: 4, p90: 10, coverage: { covered: 2, of: 3 } },
+      { p50: 4, p90: 10, total: 14, coverage: { covered: 2, of: 3 } },
     ]);
   });
 });

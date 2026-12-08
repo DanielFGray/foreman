@@ -172,7 +172,9 @@ export const detailLines = (view, picked) => {
     if (!picked.has(stepKey(step))) continue;
     const bits = step.parts.map((part) => `${part.name} ${part.total}`);
     if (step.time !== null)
-      bits.push(`run p50 ${formatMinutes(step.time.p50)} · p90 ${formatMinutes(step.time.p90)}`);
+      bits.push(
+        `run p50 ${formatMinutes(step.time.p50)} · p90 ${formatMinutes(step.time.p90)} · total ${formatMinutes(step.time.total)}`,
+      );
     if (bits.length > 0) lines.push(`${step.item}: ${bits.join(" · ")}`);
   }
   if (picked.has(WASTE_KEY))

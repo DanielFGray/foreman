@@ -66,10 +66,15 @@ export type StepItem = typeof StepItem.Type;
 /** One part of a step's output: `approved` and `returned` of `reviewed`, `passed` and `failed` of `checked`. */
 export const Part = S.Struct({ name: S.String, total: S.Int });
 
-/** p50 and p90 minutes from a run's start to its close, over the runs that recorded a start. */
+/**
+ * Minutes from a run's start to its close, over the runs that recorded a
+ * start: the p50, the p90, and the `total`, which is how long those runs held
+ * a task (a check's total is the time spent waiting on it).
+ */
 export const RunTime = S.Struct({
   p50: S.Finite,
   p90: S.Finite,
+  total: S.Finite,
   coverage: Coverage,
 });
 export type RunTime = typeof RunTime.Type;

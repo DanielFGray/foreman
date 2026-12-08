@@ -35,8 +35,9 @@ export const findingsOf = (production, lines) => {
           block: block.id,
           p50: time.p50,
           p90: time.p90,
+          total: time.total,
+          runs: time.coverage.covered,
           waiting: stat.waiting,
-          waitingMinutes: stat.waiting * time.p50,
         });
       }
       if (stat.bottleneck && stat.waiting >= BOTTLENECK_MIN_WAITING) {
@@ -62,10 +63,9 @@ export const findingsOf = (production, lines) => {
 export const findingText = (finding) => {
   switch (finding.kind) {
     case "slow-check": {
-      const head = `${finding.block} in ${finding.project} takes ${minutes(finding.p50)} (p90 ${minutes(finding.p90)})`;
-      return finding.waiting === 0
-        ? head
-        : `${head}; ${tasks(finding.waiting)}, about ${minutes(finding.waitingMinutes)} of checks`;
+      const runs = finding.runs === 1 ? "1 run" : `${finding.runs} runs`;
+      const head = `${finding.block} in ${finding.project} takes ${minutes(finding.p50)} (p90 ${minutes(finding.p90)}): ${span(finding.total)} over ${runs}`;
+      return finding.waiting === 0 ? head : `${head}; ${tasks(finding.waiting)}`;
     }
     case "bottleneck": {
       const head = `${finding.block} in ${finding.project} is the bottleneck: ${tasks(finding.waiting)}`;
@@ -79,4 +79,6 @@ export const findingText = (finding) => {
 };
 
 const minutes = (value) => `${Math.round(value)} min`;
+// A total reads in hours once it passes one.
+const span = (value) => (value < 60 ? minutes(value) : `${Number((value / 60).toFixed(1))} h`);
 const tasks = (n) => (n === 1 ? "1 task waits" : `${n} tasks wait`);

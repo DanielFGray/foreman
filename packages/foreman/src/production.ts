@@ -215,6 +215,7 @@ const timeOf = (rows: ReadonlyArray<RunRecord>): RunTime | null => {
   return {
     p50: nearestRank(minutes, 0.5),
     p90: nearestRank(minutes, 0.9),
+    total: minutes.reduce((sum, value) => sum + value, 0),
     coverage: { covered: minutes.length, of: rows.length },
   };
 };

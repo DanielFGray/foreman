@@ -132,8 +132,10 @@ reading.
   with a recorded run time also shows its p50 after the rate ("2.1/h · 8m"),
   from the runs that closed at the block itself, failed ones too.
 - **Findings.** The side panel lists what the production numbers say, one
-  sentence each ("verify in foreman takes 8 min (p90 14 min); 3 tasks wait,
-  about 24 min of checks"). `findingsOf` in `herdr/factory/findings.js` decides
+  sentence each ("verify in foreman takes 8 min (p90 14 min): 2.5 h over 12
+  runs; 3 tasks wait"). The total is the measured time of the block's runs in
+  the production tab's range (`RunTime.total`), so a check's total is the time
+  tasks spent waiting on it. `findingsOf` in `herdr/factory/findings.js` decides
   what is true (a check with a p50 of 5 min or more, a bottleneck with at
   least two tasks waiting, a rung that failed a quarter of five or more ended
   runs) and returns data; `findingText` only phrases it. A click on a finding
@@ -145,7 +147,7 @@ reading.
   out over the range (authored, reviewed, checked, landed) and the waste
   (runs that ended stopped, vanished or walled); consumption rows are what
   each model spent, as cost, tokens or minutes. A click puts a row on the
-  graph; a picked step row shows its parts and its run time (p50, p90), and
+  graph; a picked step row shows its parts and its run time (p50, p90, total), and
   the waste row its split by rung. The range, who launched the runs and the
   project are filters; focusing a line sets the project. Foreman folds the
   runs (`src/production.ts`, the `Production` verb; `src/production-view.ts`

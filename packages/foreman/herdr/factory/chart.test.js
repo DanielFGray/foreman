@@ -100,6 +100,7 @@ describe("rows over the fixture", () => {
     const lines = detailLines(PRODUCTION, new Set(["step:reviewed", "waste"]));
     expect(lines[0]).toContain("approved 50");
     expect(lines[0]).toContain("p50");
+    expect(lines[0]).toContain("total 5h 10m");
     expect(lines[1].startsWith("waste:")).toBe(true);
   });
 });

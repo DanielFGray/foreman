@@ -23,6 +23,7 @@ export const PRODUCTION = {
       time: {
         p50: 18.5,
         p90: 52.0,
+        total: 790,
         coverage: {
           covered: 40,
           of: 41,
@@ -50,6 +51,7 @@ export const PRODUCTION = {
       time: {
         p50: 9.0,
         p90: 21.5,
+        total: 310,
         coverage: {
           covered: 33,
           of: 33,
@@ -77,6 +79,7 @@ export const PRODUCTION = {
       time: {
         p50: 3.2,
         p90: 6.0,
+        total: 96,
         coverage: {
           covered: 12,
           of: 12,
@@ -293,14 +296,14 @@ export const PRODUCTION = {
       node: "author",
       passed: 24,
       perHour: 1.0,
-      time: { p50: 18.5, p90: 52.0, coverage: { covered: 24, of: 24 } },
+      time: { p50: 18.5, p90: 52.0, total: 612, coverage: { covered: 24, of: 24 } },
     },
     {
       project: "foreman",
       node: "review",
       passed: 19,
       perHour: 0.792,
-      time: { p50: 9.0, p90: 21.5, coverage: { covered: 19, of: 19 } },
+      time: { p50: 9.0, p90: 21.5, total: 241, coverage: { covered: 19, of: 19 } },
     },
     {
       project: "pg-sourcerer",

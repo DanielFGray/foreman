@@ -9,14 +9,14 @@ const stat = (node, perHour, p50 = null, p90 = p50) => ({
   node,
   passed: 1,
   perHour,
-  time: p50 === null ? null : { p50, p90, coverage: { covered: 3, of: 3 } },
+  time: p50 === null ? null : { p50, p90, total: p50 * 3, coverage: { covered: 3, of: 3 } },
 });
 const view = (blocks, byRung = []) => ({ blocks, waste: { byRung } });
 const line = (drawing, tokens = []) => ({ project: "p", drawing, tokens });
 const drawing = { blocks: [block("author", "agent"), block("verify", "check")] };
 
 describe("findingsOf", () => {
-  test("a check whose p50 reaches the threshold is slow, and says what its queue costs", () => {
+  test("a check whose p50 reaches the threshold is slow, with the time its runs took and its queue", () => {
     const found = findingsOf(view([stat("verify", 2, 8, 14)]), [
       line(drawing, waiting("verify", 3)),
     ]);
@@ -27,8 +27,9 @@ describe("findingsOf", () => {
         block: "verify",
         p50: 8,
         p90: 14,
+        total: 24,
+        runs: 3,
         waiting: 3,
-        waitingMinutes: 24,
       },
     ]);
   });
@@ -84,8 +85,9 @@ describe("findingText", () => {
     block: "verify",
     p50: 8,
     p90: 14,
+    total: 150,
+    runs: 12,
     waiting: 3,
-    waitingMinutes: 24,
   };
   const bottleneck = {
     kind: "bottleneck",
@@ -96,15 +98,15 @@ describe("findingText", () => {
     clearsInHours: 2,
   };
 
-  test("a slow check names its time and what its queue costs", () => {
+  test("a slow check names its time, what its runs took in all, and its queue", () => {
     expect(findingText(slow)).toBe(
-      "verify in foreman takes 8 min (p90 14 min); 3 tasks wait, about 24 min of checks",
+      "verify in foreman takes 8 min (p90 14 min): 2.5 h over 12 runs; 3 tasks wait",
     );
-    expect(findingText({ ...slow, waiting: 1, waitingMinutes: 8 })).toBe(
-      "verify in foreman takes 8 min (p90 14 min); 1 task waits, about 8 min of checks",
+    expect(findingText({ ...slow, total: 40, runs: 5, waiting: 1 })).toBe(
+      "verify in foreman takes 8 min (p90 14 min): 40 min over 5 runs; 1 task waits",
     );
-    expect(findingText({ ...slow, waiting: 0, waitingMinutes: 0 })).toBe(
-      "verify in foreman takes 8 min (p90 14 min)",
+    expect(findingText({ ...slow, runs: 1, total: 8, waiting: 0 })).toBe(
+      "verify in foreman takes 8 min (p90 14 min): 8 min over 1 run",
     );
   });
 
