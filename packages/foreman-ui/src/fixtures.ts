@@ -107,6 +107,7 @@ const fakeFleet = Layer.succeed(
     roster: Effect.succeed([] as ReadonlyArray<Worker>),
     awaitTurn: () => Effect.void,
     spaces: Effect.succeed([] as ReadonlyArray<string>),
+    terminals: Effect.succeed([]),
     say: () => Effect.void,
     screen: () => Effect.succeedNone,
     preview: () => Effect.succeed("preview"),
