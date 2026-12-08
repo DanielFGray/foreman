@@ -1,0 +1,140 @@
+// The window bar (`part: "bar"`): the layout's own title strip. A mod element
+// cannot be a window drag region, so the layout gives this mod its own block
+// with `window_drag: true`; the empty gap between the two groups takes the
+// press and drags the window, and every button stops its press.
+//
+// Left group: panel toggles, palette, settings. Right group: clock, then the
+// window buttons where the system draws none. Add a group's items inside
+// `left` or `right` below.
+import { div } from "gpui-kit";
+import { h_flex } from "gpui-base";
+import { checking, keys, layout, run, shared, spaces, updates, window as windowState } from "herdr";
+import {
+  clockText,
+  panelCommands,
+  panelSync,
+  panelToggles,
+  SAVE_HOLD_MS,
+  updateReady,
+  windowButtons,
+} from "./chrome.js";
+
+export const initBar = (view, cx) => {
+  view.panels = { space: undefined, pending: null };
+  // The clock shows minutes, so a redraw every 15 seconds is never a minute late.
+  cx.timer.every(15_000, () => cx.notify());
+};
+
+export const chromeBar = (t, view) => {
+  const toggles = syncPanels(view);
+  const space = spaces().find((one) => one.active)?.id;
+  const hint = keys().find((key) => key.section === "global" && key.action === "app.palette")?.keys;
+  const left = h_flex()
+    .gap(4)
+    .items_center()
+    .children(
+      toggles.map((toggle) =>
+        button(t, `panel-${toggle.id}`, toggle.label, toggle.on, `Show ${toggle.label}`, () =>
+          choosePanel(view, space, toggle.on ? null : toggle.id),
+        ),
+      ),
+    )
+    .child(
+      button(
+        t,
+        "palette",
+        "Search or run",
+        false,
+        hint ? `Command palette (${hint})` : "Command palette",
+        () => run("app.palette"),
+      ),
+    )
+    .child(
+      button(t, "settings", "Settings", false, "Settings", () => run("app.settings"))
+        .relative()
+        .when(updateReady(updates()), (el) =>
+          el.child(div().absolute().top(2).right(2).size(5).rounded(3).bg(t.accent)),
+        ),
+    );
+  const right = h_flex()
+    .gap(4)
+    .items_center()
+    .child(div().px(6).text_color(t.muted).child(clockText(new Date())))
+    .children(
+      windowButtons(windowState()).map((one) =>
+        button(t, `window-${one.id}`, one.glyph, false, one.tip, () => run(one.command)),
+      ),
+    );
+  return h_flex()
+    .size_full()
+    .px(8)
+    .gap(8)
+    .items_center()
+    .bg(t.surface)
+    .text_color(t.foreground)
+    .text_size(12)
+    .border_b(1)
+    .border_color(t.border)
+    .child(left)
+    .child(div().flex_1().h_full())
+    .child(right);
+};
+
+const button = (t, id, label, on, tip, onClick) =>
+  div()
+    .id(id)
+    .px(8)
+    .py(2)
+    .rounded(4)
+    .flex_none()
+    .when(on, (el) => el.bg(t.selected))
+    .text_color(on ? t.foreground : t.muted)
+    .hover((s) => s.bg(t.hover).text_color(t.foreground))
+    .accessibility_label(tip)
+    .tooltip(tip)
+    .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+    .on_click((_event, cx) => {
+      cx.stop_propagation();
+      onClick();
+      cx.notify();
+    })
+    .child(label);
+
+// Runs the panel memory for the shown space and returns the toggles to draw.
+const syncPanels = (view) => {
+  const enabled = shared("workspace.panels") ?? ["files", "changes"];
+  const toggles = panelToggles(layout(), enabled);
+  const space = spaces().find((one) => one.active)?.id;
+  if (toggles.length === 0 || space === undefined || checking()) return toggles;
+  const shown = toggles.find((toggle) => toggle.on)?.id ?? null;
+  const step = panelSync(view.panels, space, shown, savedPanels()[space], enabled, Date.now());
+  view.panels = step.state;
+  if (step.apply !== undefined)
+    for (const [name, args] of panelCommands(step.apply)) run(name, args);
+  if (step.save !== undefined) savePanel(space, step.save);
+  return toggles;
+};
+
+const choosePanel = (view, space, id) => {
+  if (space !== undefined) {
+    savePanel(space, id);
+    view.panels = { space, pending: { want: id, until: Date.now() + SAVE_HOLD_MS } };
+  }
+  for (const [name, args] of panelCommands(id)) run(name, args);
+};
+
+const savedPanels = () => {
+  try {
+    const panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
+    if (panels && typeof panels === "object" && !Array.isArray(panels)) return panels;
+  } catch {
+    // A damaged store counts as empty.
+  }
+  return {};
+};
+
+const savePanel = (space, id) => {
+  const panels = savedPanels();
+  if (panels[space] !== id)
+    localStorage.setItem("panels", JSON.stringify({ ...panels, [space]: id }));
+};

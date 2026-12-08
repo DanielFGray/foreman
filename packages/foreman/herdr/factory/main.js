@@ -16,6 +16,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import {
+  agents,
   checking,
   closeOverlay,
   hc,
@@ -37,6 +38,7 @@ import {
   floorOf,
   handsOf,
   LANE_NAMES,
+  needsYouOf,
   placeOf,
   ridePath,
   startCommand,
@@ -54,6 +56,7 @@ import { alignedRect, centeredAt, fillZoom, fitZoom, flow, minimapOf, revealRect
 import { Desk } from "./desk.js";
 import {
   placementOf,
+  routeOf,
   terminalWindowSpec,
   TERMINAL_WINDOWS_KEY,
   tidyPlaces,
@@ -63,6 +66,7 @@ import {
   WINDOWS_KEY,
 } from "./windows.js";
 import { windowBar } from "./window-bar.js";
+import { chromeBar, initBar } from "./chrome-bar.js";
 
 const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
 const SLIDE_MS = 450;
@@ -85,8 +89,10 @@ const windowZoom = () => Number(settings().zoom) || 1;
 
 export default class Factory extends View {
   init(_props, cx) {
-    // The title bar of a task's window (`windows.js`) is this mod too.
+    // The title bar of a task's window (`windows.js`) and the window bar
+    // (`chrome-bar.js`) are this mod too.
     this.part = props()?.part ?? "floor";
+    if (this.part === "bar") return initBar(this, cx);
     if (this.part === "window") return;
     this.factory = null;
     // Where each alert is marked on the floor (`alertMarksOf`), kept with the last factory.
@@ -246,10 +252,16 @@ export default class Factory extends View {
     this.fetchProduction();
   }
 
-  // Shows a task's agent where the layout's placement choice says (`windows.js`).
+  // Shows a task's agent where the layout's placement choice says (`routeOf`).
   showAgent(token) {
-    if (placementOf(layoutOptions()) === "window") this.undock(token);
-    else run("agent.focus", { terminal: token.terminal });
+    switch (routeOf(placementOf(layoutOptions()), { task: true, agent: true })) {
+      case "window":
+        return this.undock(token);
+      case "main":
+        return this.showInMain(token.terminal);
+      default:
+        return run("agent.focus", { terminal: token.terminal });
+    }
   }
 
   // Shows a task's agent in a floating window that follows the task, whatever the placement.
@@ -259,9 +271,29 @@ export default class Factory extends View {
     this.openWindow(token);
   }
 
-  // Shows any other terminal in a window, and lists it in the shared
-  // `TERMINAL_WINDOWS_KEY` so a tidy finds it (`windows.js`).
+  // Shows any other terminal ({ terminal, title, status }) where the layout's
+  // placement choice says; only an agent can show in the agent block.
   showTerminal(chip) {
+    switch (routeOf(placementOf(layoutOptions()), { task: false, agent: chip.status !== null })) {
+      case "main":
+        return this.showInMain(chip.terminal);
+      case "agent":
+        return run("agent.focus", { terminal: chip.terminal });
+      default:
+        return this.windowTerminal(chip);
+    }
+  }
+
+  // `pane.focus` on the model pane selects its space and tab; the terminal form
+  // would prefer a floor window that shows the same terminal.
+  showInMain(terminal) {
+    const pane = panes().find((one) => one.terminal === terminal);
+    if (pane !== undefined) run("pane.focus", { pane: pane.pane });
+  }
+
+  // Shows a terminal in a window, and lists it in the shared
+  // `TERMINAL_WINDOWS_KEY` so a tidy finds it (`windows.js`).
+  windowTerminal(chip) {
     const listed = listOf(TERMINAL_WINDOWS_KEY);
     if (!listed.includes(chip.terminal))
       setShared(TERMINAL_WINDOWS_KEY, [...listed, chip.terminal]);
@@ -371,6 +403,7 @@ export default class Factory extends View {
   render() {
     const t = theme();
     if (this.part === "window") return windowBar(t, props());
+    if (this.part === "bar") return chromeBar(t, this);
     if (this.tab === "production") return this.productionTab(t);
     return v_flex()
       .size_full()
@@ -379,6 +412,16 @@ export default class Factory extends View {
       .text_size(12)
       .child(this.topBar(t))
       .child(h_flex().flex_1().min_h(0).child(this.floorArea(t)).child(this.side(t)));
+  }
+
+  // Foreman's alerts and the herdr agents that wait on the operator (`needsYouOf`).
+  needsYou() {
+    const f = this.factory;
+    return needsYouOf(
+      f.alerts,
+      agents(),
+      f.boxes.flatMap((box) => box.tokens.map((token) => token.terminal)),
+    );
   }
 
   // The floor's scroll area with its overview. The area holds two children:
@@ -661,6 +704,7 @@ export default class Factory extends View {
           .child(live ? "waiting for the first reading" : this.connection),
       );
     const state = f.dispatcher === null ? "no dispatcher" : f.dispatcher.state;
+    const needs = this.needsYou();
     return bar
       .child(
         div()
@@ -669,6 +713,9 @@ export default class Factory extends View {
           .child(state),
       )
       .when(!live, (el) => el.child(div().text_color(t.blocked).child(this.connection)))
+      .when(needs.count > 0, (el) =>
+        el.child(div().text_color(t.blocked).child(`${needs.count} need you`)),
+      )
       .child(
         chip(t, f.paused ? "resume" : "pause", "pause", (cx) =>
           this.run(
@@ -1089,6 +1136,7 @@ export default class Factory extends View {
       .gap(10);
     const f = this.factory;
     if (f === null) return panel;
+    const needs = this.needsYou();
     const token = this.selectedToken();
     return panel
       .when(this.flash !== null, (el) =>
@@ -1104,10 +1152,28 @@ export default class Factory extends View {
       .child(
         div()
           .font_semibold()
-          .child(f.alerts.length === 0 ? "nothing needs you" : `needs you (${f.alerts.length})`),
+          .child(needs.count === 0 ? "nothing needs you" : `needs you (${needs.count})`),
       )
       .children(
-        f.alerts.map((alert, index) =>
+        needs.agents.map((agent) =>
+          v_flex()
+            .id(`needs-${agent.terminal}`)
+            .gap(2)
+            .p(6)
+            .rounded(4)
+            .border(1)
+            .border_color(t.blocked)
+            .hover((s) => s.bg(t.hover))
+            .tooltip("Show this terminal")
+            .on_click(() =>
+              this.showTerminal({ terminal: agent.terminal, title: agent.title, status: "blocked" }),
+            )
+            .child(div().child(`${agent.program}: ${agent.title}`))
+            .child(div().text_color(t.muted).text_size(11).child(agent.space)),
+        ),
+      )
+      .children(
+        needs.alerts.map((alert, index) =>
           v_flex()
             .gap(4)
             .p(6)

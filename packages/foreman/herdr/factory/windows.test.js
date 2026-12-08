@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   placementOf,
+  routeOf,
   terminalWindowSpec,
   tidyPlaces,
   windowMoves,
@@ -133,3 +134,37 @@ describe("tidyPlaces", () => {
     expect(tidyPlaces(0, { width: 500, height: 500 }, size)).toEqual([]);
   });
 });
+
+describe("placementOf", () => {
+  test("knows the main placement", () => {
+    expect(placementOf({ factory_terminals: "main" })).toBe("main");
+    expect(placementOf({ factory_terminals: "nope" })).toBe("window");
+  });
+});
+
+describe("routeOf", () => {
+  const task = { task: true, agent: true };
+  const shell = { task: false, agent: false };
+  const hand = { task: false, agent: true };
+
+  test("window always opens a window", () => {
+    for (const one of [task, shell, hand]) expect(routeOf("window", one)).toBe("window");
+  });
+
+  test("split shows an agent in the agent block and anything else in a window", () => {
+    expect(routeOf("split", task)).toBe("agent");
+    expect(routeOf("split", hand)).toBe("agent");
+    expect(routeOf("split", shell)).toBe("window");
+  });
+
+  test("tab keeps a task on agent.focus and shows a hand terminal in main", () => {
+    expect(routeOf("tab", task)).toBe("agent");
+    expect(routeOf("tab", hand)).toBe("main");
+    expect(routeOf("tab", shell)).toBe("main");
+  });
+
+  test("main shows everything in main", () => {
+    for (const one of [task, shell, hand]) expect(routeOf("main", one)).toBe("main");
+  });
+});
+

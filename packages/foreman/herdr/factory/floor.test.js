@@ -7,6 +7,7 @@ import {
   blockStatsOf,
   floorOf,
   handsOf,
+  needsYouOf,
   startCommand,
   agentAt,
   starvedAt,
@@ -465,5 +466,37 @@ describe("handsOf", () => {
   test("a terminal with no live folder falls back to its space's folder", () => {
     const hands = handsOf(boxes, [space("s1", "/work/app")], [pane("t1", "tab-s1", { cwd: null })], []);
     expect(hands.byProject.get("app")[0].folder).toBe("/work/app");
+  });
+});
+
+describe("needsYouOf", () => {
+  const agent = (address, status, since = null) => ({
+    address,
+    status,
+    since,
+    title: `title ${address}`,
+    space_name: "space",
+    program: { name: "Claude Code" },
+  });
+  const alert = { text: "dispatcher failed" };
+
+  test("lists blocked agents that no token shows, longest waiting first", () => {
+    const needs = needsYouOf(
+      [alert],
+      [agent("t1", "blocked", 200), agent("t2", "working"), agent("t3", "blocked", 100), agent("t4", "blocked", 50)],
+      ["t4"],
+    );
+    expect(needs.agents.map((one) => one.terminal)).toEqual(["t3", "t1"]);
+    expect(needs.alerts).toEqual([alert]);
+  });
+
+  test("counts alerts and agents together", () => {
+    expect(needsYouOf([alert, alert], [agent("t1", "blocked")], []).count).toBe(3);
+    expect(needsYouOf([], [], []).count).toBe(0);
+  });
+
+  test("puts an agent with no time after the timed ones", () => {
+    const needs = needsYouOf([], [agent("t1", "blocked"), agent("t2", "blocked", 5)], []);
+    expect(needs.agents.map((one) => one.terminal)).toEqual(["t2", "t1"]);
   });
 });

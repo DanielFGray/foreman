@@ -73,7 +73,10 @@ reading.
   name, and the status as the chip's colour (working, blocked, done, idle). A
   space in no project on the floor is a tile in the idle row, beside the idle
   projects' tiles, with its terminals as the same chips. A chip's tooltip gives
-  the terminal's title and folder; a click opens it in a window.
+  the terminal's title and folder; a click shows it where `factory_terminals`
+  says (`routeOf`): `window` opens a window; `split` shows an agent in the
+  agent block, and a shell, which that block cannot show, in a window; `tab`
+  and `main` show it in the layout's terminal block.
 - **Terminals start and end on the floor.** A `+` on each line header and each
   tile with a folder opens a row of choices: `shell` and each installed agent
   (`knownAgents`). A choice starts in the project's folder as a new tab of the
@@ -117,10 +120,12 @@ reading.
   where exactly one task has an agent, shows that agent where the layout's
   `factory_terminals` choice says (Settings > Look): in a floating window over
   the floor (the default), in the layout's agent block beside the floor
-  (`split`), or in its own space and tab (`tab`). The last two run herdr-app's
-  `agent.focus`; an agent block shows the agent it chose. The side panel's
+  (`split`), in its own space and tab (`tab`), or in the layout's terminal block
+  below the floor (`main`). `split` and `tab` run herdr-app's `agent.focus`; an
+  agent block shows the agent it chose. `main` runs `pane.focus` on
+  the terminal's pane, which selects its space and tab. The side panel's
   `agent` button does the same for the selected token and for each task at the
-  selected block; with `split` or `tab` chosen, a `window` button beside it
+  selected block; with any choice but `window`, a `window` button beside it
   opens the window instead.
 - **A task's window follows the task.** The window is a title bar (this mod,
   `part: "window"`) above the task's terminal. When the task's terminal
@@ -193,6 +198,22 @@ reading.
   tag on its corner. Every seat its model rule may use is on a spent account.
   The tooltip names the accounts. A block with one seat that can pay has no tag
   (`starvedBlocks` in `src/starved.ts`).
+- **The window bar** (`part: "bar"`, `herdr/factory/chrome-bar.js`) replaces the
+  layout's title strip, tab row's panel toggles, sidebar footer buttons and clock.
+  A mod element cannot be a window drag region, so the bar is its own block of
+  the layout with `window_drag: true`, above the floor block; the gap between its
+  two groups takes the press and drags the window, and each button stops its
+  press. The left group has the Files and Changes toggles (the layout's `panel`
+  block; none when it has none; the shown panel is remembered per space in the
+  mod's `localStorage`), the palette button and the settings button, with a dot
+  while an update waits. The right group has the wall clock and, only where
+  `window().buttons` says the system draws none, minimize, maximize and close.
+  `chrome.js` holds the pure parts.
+- **Needs you** counts foreman's alerts and every herdr agent in state
+  `blocked` that is no token's agent (`needsYouOf` in `herdr/factory/floor.js`).
+  The top bar shows the count; the side panel lists each such agent as a row,
+  longest waiting first, and a click shows its terminal where `factory_terminals`
+  says.
 - **The side panel** shows the selected block, the selected token and the alerts, each with its
   actions. An action that ends or discards work (`cancel`, `close`, `kill`,
   `complete`, `release`, `requeue-fresh`) asks for a second click.
@@ -219,6 +240,14 @@ folder into herdr-app's mods folder and name it in a layout block:
 { "id": "factory", "type": "block", "content": { "mod": "factory" } }
 ```
 
+A layout that drops its own title strip puts the window bar above the floor, in
+a block that drags the window (root `"titlebar": "none"`):
+
+```json
+{ "id": "factory-bar", "type": "block", "size": { "px": 32 }, "window_drag": true,
+  "content": { "mod": "factory", "props": { "part": "bar" } } }
+```
+
 To keep the rest of a layout (the spaces and agents lists, tabs, pane
 headers), clone the layout and put the floor in a column above its terminal
 block, so a divider between them sets the floor's height. A key bound to
@@ -227,7 +256,8 @@ block, so a divider between them sets the floor's height. A key bound to
 
 To show a picked agent beside the floor, put the floor block in a row with an
 agent block, hidden, and declare the placement choice at the layout's root;
-choosing "Beside the floor" shows the block:
+choosing "Beside the floor" shows the block. Add `main` to the choices to show
+a terminal in the layout's terminal block:
 
 ```json
 "options": {
@@ -236,7 +266,8 @@ choosing "Beside the floor" shows the block:
     "choices": [
       { "value": "window", "label": "Window" },
       { "value": "split", "label": "Beside the floor" },
-      { "value": "tab", "label": "Its tab" }
+      { "value": "tab", "label": "Its tab" },
+      { "value": "main", "label": "Terminal below" }
     ],
     "set": { "split": { "factory-agent": { "hidden": false } } }
   }
@@ -248,5 +279,40 @@ choosing "Beside the floor" shows the block:
   { "id": "factory", "type": "block", "size": { "weight": 3 }, "content": { "mod": "factory" } },
   { "id": "factory-agent", "type": "block", "size": { "weight": 2 }, "hidden": true,
     "content": { "agent": "focused" } }
+] }
+```
+
+### Floor only, or floor above main
+
+The layout, not the mod, says whether a terminal block shows below the floor.
+The mod reads only the `factory_terminals` choice; `main` there needs a terminal
+block that shows the active tab (`{ "tab": "active" }`).
+
+Floor only: the floor is the whole work area. Keep `window` (or `split`) as the
+choice; a chip or token opens a window.
+
+```json
+{ "id": "work-body", "type": "column", "children": [
+  { "id": "factory", "type": "block", "content": { "mod": "factory" } }
+] }
+```
+
+Floor above main: the floor sits over a terminal block, and a divider between
+them sets the floor's height. A layout option can hide the terminal block, so
+one layout serves both; `set` changes a block's `hidden` by id:
+
+```json
+"options": {
+  "factory_main": {
+    "kind": "switch", "label": "Terminal below the floor", "default": true,
+    "set": { "off": { "main": { "hidden": true } } }
+  }
+}
+```
+
+```json
+{ "id": "center", "type": "column", "children": [
+  { "id": "factory", "type": "block", "size": { "weight": 3 }, "content": { "mod": "factory" } },
+  { "id": "main", "type": "block", "size": { "weight": 2 }, "content": { "tab": "active" } }
 ] }
 ```
