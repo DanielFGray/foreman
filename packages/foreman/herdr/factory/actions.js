@@ -11,7 +11,11 @@ const CONFIRMED = new Set(["cancel", "close", "kill", "complete", "release", "re
 export const choicesOf = (names) =>
   names.flatMap((name) => {
     if (name === "intervene") {
-      return INTERVENTIONS.map((how) => ({ label: `intervene: ${how}`, action: { _tag: "intervene", how }, confirm: false }));
+      return INTERVENTIONS.map((how) => ({
+        label: `intervene: ${how}`,
+        action: { _tag: "intervene", how },
+        confirm: false,
+      }));
     }
     const tag = name.replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
     const action =

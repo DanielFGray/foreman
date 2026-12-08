@@ -596,7 +596,6 @@ The queue is not in `state.json`. The Foreman pane runs
 the open spaces, with no agent roster and no branch checks, so it answers in
 under a second.
 
-
 ## Configuration
 
 `~/.config/foreman/config.jsonc`, or `$FOREMAN_CONFIG`. Comments and trailing
@@ -696,10 +695,10 @@ reaching it through DNS rebinding.
 
 Two clients use it:
 
-- **The factory floor**, a herdr-app mod in `herdr/factory/`: every project's
-  tasks as tokens in their stage, live, with the fleet controls, the quota
-  meters and what needs you. A click on a project's name opens its pipeline
-  drawing. Link the folder into herdr-app's mods folder and put it in a layout:
+- **The factory floor**, a herdr-app mod in `herdr/factory/`: every busy
+  project as a production line, its pipeline drawing with a token per task at
+  the block the task stands at, live, with the fleet controls, the quota meters
+  and what needs you. Ctrl+wheel zooms it. Link the folder into herdr-app's mods folder and put it in a layout:
 
   ```bash
   ln -s "$PWD/herdr/factory" ~/.config/herdr-app/mods/factory
@@ -707,6 +706,7 @@ Two clients use it:
 
   A layout block shows it with `"content": { "mod": "factory" }`; the `url`
   prop names another UI server.
+
 - **The status page**, served at the address above: the fleet, the rows that
   need you with their actions, and one line per project.
 

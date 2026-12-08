@@ -1,7 +1,8 @@
 // The factory floor: every project's work as foreman's `Factory` stream
-// describes it (`src/factory.ts`), drawn live. One box per busy project, a
-// lane per stage, a token per task that slides when its task moves, and on
-// each box the projects its tasks wait for. Idle projects share one line.
+// describes it (`src/factory.ts`), drawn live. Each busy project is a
+// production line, its pipeline drawing from the `Pipeline` stream, with a
+// token per task at the block it stands at. Idle projects share one line.
+// Ctrl+wheel or a pinch zooms the floor.
 //
 // The top bar shows the dispatcher, pause and slots (which it can change) and
 // each account's usage windows. The side panel shows the selected token and
@@ -14,12 +15,14 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, props, theme } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
-import { floorOf, LANE_NAMES, LANE_WIDTH, PAD, HEADER, LINE, TOKEN } from "./floor.js";
+import { floorOf, LANE_NAMES } from "./floor.js";
 import { choicesOf } from "./actions.js";
 import { projectDrawing } from "./drawing.js";
 
 const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
 const SLIDE_MS = 450;
+const ZOOM_MIN = 0.4;
+const ZOOM_MAX = 2;
 
 export default class Factory extends View {
   init(_props, cx) {
@@ -28,10 +31,10 @@ export default class Factory extends View {
     this.selected = null;
     this.armed = null;
     this.flash = null;
-    // The project opened from its box, and its pipeline drawing once it arrives.
-    this.project = null;
-    this.drawing = null;
-    this.drawingStream = null;
+    this.zoom = 1;
+    // Each shown project's drawing, and the Pipeline stream that sends it.
+    this.drawings = new Map();
+    this.lineStreams = new Map();
     if (checking()) return;
     // init's cx outlives the call; a stream value arrives long after any
     // event handler's cx has expired, so every redraw from a stream uses it.
@@ -42,6 +45,11 @@ export default class Factory extends View {
       null,
       (factory) => {
         this.factory = factory;
+        this.follow(
+          floorOf(factory)
+            .lines.filter((line) => !line.box.outside)
+            .map((line) => line.box.project),
+        );
         this.redraw();
       },
       (reason) => {
@@ -73,7 +81,19 @@ export default class Factory extends View {
         h_flex()
           .flex_1()
           .min_h(0)
-          .child(div().id("floor").flex_1().h_full().overflow_scroll().p(16).child(this.floor(t)))
+          .child(
+            div()
+              .id("floor")
+              .flex_1()
+              .h_full()
+              .overflow_scroll()
+              .p(16)
+              .on_scroll_wheel(
+                (event, cx) => event.modifiers.control && this.zoomBy(-event.delta.y / 400, cx),
+              )
+              .on_pinch((event, cx) => this.zoomBy(event.delta, cx))
+              .child(this.floor(t)),
+          )
           .child(this.side(t)),
       );
   }
@@ -81,15 +101,37 @@ export default class Factory extends View {
   topBar(t) {
     const f = this.factory;
     const live = this.connection === "live";
-    const bar = h_flex().gap(14).px(12).py(6).items_center().border_b(1).border_color(t.border).bg(t.surface);
-    if (f === null) return bar.child(div().text_color(t.muted).child(live ? "waiting for the first reading" : this.connection));
+    const bar = h_flex()
+      .gap(14)
+      .px(12)
+      .py(6)
+      .items_center()
+      .border_b(1)
+      .border_color(t.border)
+      .bg(t.surface);
+    if (f === null)
+      return bar.child(
+        div()
+          .text_color(t.muted)
+          .child(live ? "waiting for the first reading" : this.connection),
+      );
     const state = f.dispatcher === null ? "no dispatcher" : f.dispatcher.state;
     return bar
-      .child(div().font_semibold().text_color(state === "failed" ? t.blocked : state === "running" ? t.working : t.idle).child(state))
+      .child(
+        div()
+          .font_semibold()
+          .text_color(state === "failed" ? t.blocked : state === "running" ? t.working : t.idle)
+          .child(state),
+      )
       .when(!live, (el) => el.child(div().text_color(t.blocked).child(this.connection)))
       .child(
         button(t, "pause", f.paused ? "resume" : "pause", (cx) =>
-          this.run(cx, f.paused ? "PolicyResume" : "PolicyPause", {}, f.paused ? "resumed" : "paused"),
+          this.run(
+            cx,
+            f.paused ? "PolicyResume" : "PolicyPause",
+            {},
+            f.paused ? "resumed" : "paused",
+          ),
         ),
       )
       .child(
@@ -97,21 +139,55 @@ export default class Factory extends View {
           .gap(4)
           .items_center()
           .child(div().child(`${f.running} running / ${f.slots} slots`))
-          .child(button(t, "slots-down", "−", (cx) => f.slots > 1 && this.run(cx, "PolicySlots", { count: f.slots - 1 }, `slots ${f.slots - 1}`)))
-          .child(button(t, "slots-up", "+", (cx) => this.run(cx, "PolicySlots", { count: f.slots + 1 }, `slots ${f.slots + 1}`))),
+          .child(
+            button(
+              t,
+              "slots-down",
+              "−",
+              (cx) =>
+                f.slots > 1 &&
+                this.run(cx, "PolicySlots", { count: f.slots - 1 }, `slots ${f.slots - 1}`),
+            ),
+          )
+          .child(
+            button(t, "slots-up", "+", (cx) =>
+              this.run(cx, "PolicySlots", { count: f.slots + 1 }, `slots ${f.slots + 1}`),
+            ),
+          ),
       )
-      .when(f.availableMemory !== null, (el) => el.child(div().text_color(t.muted).child(`${(f.availableMemory / 2 ** 30).toFixed(1)} GiB free`)))
-      .when(f.observedAt !== null, (el) => el.child(div().text_color(t.muted).child(`read ${clock(f.observedAt)}`)))
+      .when(f.availableMemory !== null, (el) =>
+        el.child(
+          div()
+            .text_color(t.muted)
+            .child(`${(f.availableMemory / 2 ** 30).toFixed(1)} GiB free`),
+        ),
+      )
+      .when(f.observedAt !== null, (el) =>
+        el.child(
+          div()
+            .text_color(t.muted)
+            .child(`read ${clock(f.observedAt)}`),
+        ),
+      )
       .child(div().flex_1())
       .children(f.meters.map((meter) => this.meter(t, meter)));
   }
 
   meter(t, meter) {
     const name = meter.plan === null ? meter.provider : `${meter.provider} [${meter.plan}]`;
-    const row = h_flex().id(`meter-${meter.provider}`).gap(3).items_center().child(div().text_color(t.muted).child(meter.provider));
-    if (meter.unreadable !== null) return row.tooltip(`${name}: ${meter.unreadable}`).child(div().text_color(t.blocked).child("?"));
+    const row = h_flex()
+      .id(`meter-${meter.provider}`)
+      .gap(3)
+      .items_center()
+      .child(div().text_color(t.muted).child(meter.provider));
+    if (meter.unreadable !== null)
+      return row
+        .tooltip(`${name}: ${meter.unreadable}`)
+        .child(div().text_color(t.blocked).child("?"));
     return row
-      .tooltip(`${name}\n${meter.windows.map((w) => `${w.window} ${Math.round(w.usedPercent)}%${w.resetsAt === null ? "" : `, resets ${clock(w.resetsAt)}`}`).join("\n")}`)
+      .tooltip(
+        `${name}\n${meter.windows.map((w) => `${w.window} ${Math.round(w.usedPercent)}%${w.resetsAt === null ? "" : `, resets ${clock(w.resetsAt)}`}`).join("\n")}`,
+      )
       .children(
         meter.windows.map((w) =>
           div()
@@ -119,72 +195,100 @@ export default class Factory extends View {
             .h(6)
             .rounded(2)
             .bg(t.dim)
-            .child(div().h_full().rounded(2).w((28 * Math.min(100, w.usedPercent)) / 100).bg(w.usedPercent >= 100 ? t.blocked : w.usedPercent >= 80 ? t.idle : t.working)),
+            .child(
+              div()
+                .h_full()
+                .rounded(2)
+                .w((28 * Math.min(100, w.usedPercent)) / 100)
+                .bg(w.usedPercent >= 100 ? t.blocked : w.usedPercent >= 80 ? t.idle : t.working),
+            ),
         ),
       );
   }
 
-  // Opens a project's drawing in place of the floor, or goes back with null.
-  open(project, cx) {
-    if (this.drawingStream !== null) this.client.stop(this.drawingStream);
-    this.project = project;
-    this.drawing = null;
-    this.drawingStream =
-      project === null
-        ? null
-        : this.client.stream(
-            "Pipeline",
-            { project, flow: "across" },
-            (shown) => {
-              this.drawing = shown.drawing;
-              this.redraw();
-            },
-            (reason) => {
-              this.drawing = { failed: reason };
-              this.redraw();
-            },
-          );
-    cx.notify();
-  }
-
-  projectView(t, f) {
-    const box = f.boxes.find((found) => found.project === this.project);
-    const header = h_flex()
-      .gap(10)
-      .mb(10)
-      .items_center()
-      .child(button(t, "back", "← floor", (cx) => this.open(null, cx)))
-      .child(div().font_semibold().child(this.project))
-      .child(div().text_color(t.muted).child(box === undefined ? "" : `${box.tokens.length} tasks`));
-    const body =
-      this.drawing === null
-        ? div().text_color(t.muted).child("drawing…")
-        : this.drawing.failed !== undefined
-          ? div().text_color(t.blocked).child(this.drawing.failed)
-          : projectDrawing(t, this.drawing, box?.tokens ?? [], (token, x, y) => this.token(t, { token, x, y }));
-    return div().child(header).child(body);
+  // Keeps one Pipeline stream open for each project on the floor.
+  follow(projects) {
+    const wanted = new Set(projects);
+    for (const [project, id] of this.lineStreams) {
+      if (wanted.has(project)) continue;
+      this.client.stop(id);
+      this.lineStreams.delete(project);
+      this.drawings.delete(project);
+    }
+    for (const project of wanted) {
+      if (this.lineStreams.has(project)) continue;
+      const id = this.client.stream(
+        "Pipeline",
+        { project, flow: "across" },
+        (shown) => {
+          this.drawings.set(project, shown.drawing);
+          this.redraw();
+        },
+        (reason) => {
+          this.drawings.set(project, { failed: reason });
+          this.redraw();
+        },
+      );
+      this.lineStreams.set(project, id);
+    }
   }
 
   floor(t) {
     const f = this.factory;
     if (f === null) return div();
-    if (this.project !== null) return this.projectView(t, f);
     const floor = floorOf(f);
     return v_flex()
-      .gap(14)
-      .child(h_flex().flex_wrap().items_start().gap(14).children(floor.boxes.map((sized) => this.box(t, f.lanes, sized))))
-      .when(floor.idle.length > 0, (el) => el.child(div().text_color(t.muted).child(`idle: ${floor.idle.join(" · ")}`)));
+      .gap(16 * this.zoom)
+      .child(
+        h_flex()
+          .flex_wrap()
+          .items_start()
+          .gap(16 * this.zoom)
+          .children(floor.lines.map((line) => this.line(t, line))),
+      )
+      .when(floor.idle.length > 0, (el) =>
+        el.child(
+          div()
+            .text_color(t.muted)
+            .child(`idle: ${floor.idle.join(" · ")}`),
+        ),
+      );
   }
 
-  box(t, lanes, { box, waitsFor, width, height, tokens }) {
+  // One project's production line: its name and trouble, the projects it
+  // waits for, and its drawing with its tokens.
+  line(t, { box, waitsFor }) {
+    const z = this.zoom;
     const counts = `${box.tokens.length} task${box.tokens.length === 1 ? "" : "s"}`;
-    const trouble = box.stopped.length > 0 ? "pipeline stopped" : box.unreachable !== null ? "tracker unreachable" : null;
-    const el = div()
-      .id(`box-${box.project}`)
-      .relative()
+    const trouble =
+      box.stopped.length > 0
+        ? "pipeline stopped"
+        : box.unreachable !== null
+          ? "tracker unreachable"
+          : null;
+    const drawing = this.drawings.get(box.project);
+    const body = box.outside
+      ? v_flex().children(
+          box.holds.map((held) =>
+            div().text_color(t.muted).child(`holds ${held.key} ${held.label}`),
+          ),
+        )
+      : drawing === undefined
+        ? div().text_color(t.muted).child("drawing…")
+        : drawing.failed !== undefined
+          ? div().text_color(t.blocked).child(drawing.failed)
+          : projectDrawing(
+              t,
+              drawing,
+              box.tokens,
+              (token, x, y, size) => this.token(t, { token, x, y, size }),
+              z,
+            );
+    return v_flex()
+      .id(`line-${box.project}`)
       .flex_none()
-      .w(width)
-      .h(height)
+      .gap(6 * z)
+      .p(8 * z)
       .rounded(6)
       .border(1)
       .border_color(trouble !== null ? t.blocked : t.border)
@@ -192,79 +296,54 @@ export default class Factory extends View {
       .when(box.outside, (el) => el.opacity(0.55))
       .child(
         h_flex()
-          .id(`open-${box.project}`)
-          .absolute()
-          .left(PAD)
-          .top(0)
-          .h(HEADER)
-          .w(width - PAD * 2)
+          .gap(10)
           .items_center()
-          .justify_between()
-          .when(!box.outside, (el) => el.hover((s) => s.text_color(t.accent)).on_click((_event, cx) => this.open(box.project, cx)))
+          .text_size(12 * z)
           .child(div().font_semibold().child(box.project))
-          .child(div().text_color(trouble !== null ? t.blocked : t.muted).child(trouble ?? (box.outside ? "no open space" : counts))),
+          .child(
+            div()
+              .text_color(trouble !== null ? t.blocked : t.muted)
+              .child(trouble ?? (box.outside ? "no open space" : counts)),
+          )
+          .children(
+            waitsFor.map((wait) =>
+              div().text_color(t.blocked).child(`waits for ${wait.project} (${wait.count})`),
+            ),
+          ),
       )
-      .children(
-        waitsFor.map((wait, index) =>
-          div()
-            .absolute()
-            .left(PAD)
-            .top(HEADER + index * LINE)
-            .text_color(t.blocked)
-            .child(`waits for ${wait.project} (${wait.count})`),
-        ),
-      );
-    const below = HEADER + waitsFor.length * LINE;
-    if (box.outside) {
-      return el.children(
-        box.holds.map((held, index) =>
-          div()
-            .absolute()
-            .left(PAD)
-            .top(below + index * LINE)
-            .w(width - PAD * 2)
-            .truncate()
-            .text_color(t.muted)
-            .child(`holds ${held.key} ${held.label}`),
-        ),
-      );
-    }
-    if (box.tokens.length === 0) return el;
-    return el
-      .children(
-        lanes.map((lane, index) =>
-          div()
-            .absolute()
-            .left(PAD + index * LANE_WIDTH)
-            .top(below)
-            .w(LANE_WIDTH)
-            .text_size(9)
-            .text_color(t.muted)
-            .child(LANE_NAMES[lane] ?? lane),
-        ),
-      )
-      .children(tokens.places.map((place) => this.token(t, place)))
-      .children(tokens.more.map((more) => div().absolute().left(more.x).top(more.y).text_size(10).text_color(t.muted).child(`+${more.count}`)));
+      .child(body);
   }
 
-  token(t, { token, x, y }) {
+  // Ctrl+wheel and a pinch zoom the floor; a plain wheel scrolls it.
+  zoomBy(delta, cx) {
+    const zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, this.zoom * (1 + delta)));
+    if (zoom === this.zoom) return;
+    this.zoom = zoom;
+    cx.notify();
+  }
+
+  token(t, { token, x, y, size }) {
     const selected = this.selected === token.key;
     return div()
       .id(`token-${token.key}`)
       .absolute()
       .left(x)
       .top(y)
-      .w(TOKEN)
-      .h(TOKEN)
+      .w(size)
+      .h(size)
       .rounded(3)
       .bg(colorOf(t, token.state))
       .border(selected ? 2 : 1)
       .border_color(selected ? t.accent : t.canvas)
       .transition("left", SLIDE_MS)
       .transition("top", SLIDE_MS)
-      .when(token.state === "running", (el) => el.loop("opacity", { from: 0.55, to: 1, period: 1400 }))
+      .when(token.state === "running", (el) =>
+        el.loop("opacity", { from: 0.55, to: 1, period: 1400 }),
+      )
       .hover((s) => s.border_color(t.foreground))
-      .tooltip(`${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}`)
+      .tooltip(
+        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}`,
+      )
       .on_click((_event, cx) => {
         this.selected = selected ? null : token.key;
         this.armed = null;
@@ -273,14 +352,36 @@ export default class Factory extends View {
   }
 
   side(t) {
-    const panel = v_flex().id("side").w(320).h_full().overflow_y_scroll().border_l(1).border_color(t.border).bg(t.surface).p(10).gap(10);
+    const panel = v_flex()
+      .id("side")
+      .w(320)
+      .h_full()
+      .overflow_y_scroll()
+      .border_l(1)
+      .border_color(t.border)
+      .bg(t.surface)
+      .p(10)
+      .gap(10);
     const f = this.factory;
     if (f === null) return panel;
-    const token = this.selected === null ? undefined : f.boxes.flatMap((box) => box.tokens).find((found) => found.key === this.selected);
+    const token =
+      this.selected === null
+        ? undefined
+        : f.boxes.flatMap((box) => box.tokens).find((found) => found.key === this.selected);
     return panel
-      .when(this.flash !== null, (el) => el.child(div().text_color(this.flash?.failed ? t.blocked : t.done).child(this.flash?.text ?? "")))
+      .when(this.flash !== null, (el) =>
+        el.child(
+          div()
+            .text_color(this.flash?.failed ? t.blocked : t.done)
+            .child(this.flash?.text ?? ""),
+        ),
+      )
       .when(token !== undefined, (el) => el.child(this.detail(t, token)))
-      .child(div().font_semibold().child(f.alerts.length === 0 ? "nothing needs you" : `needs you (${f.alerts.length})`))
+      .child(
+        div()
+          .font_semibold()
+          .child(f.alerts.length === 0 ? "nothing needs you" : `needs you (${f.alerts.length})`),
+      )
       .children(
         f.alerts.map((alert, index) =>
           v_flex()
@@ -290,8 +391,12 @@ export default class Factory extends View {
             .border(1)
             .border_color(t.border)
             .child(div().child(alert.text))
-            .when(alert.detail !== null, (el) => el.child(div().text_color(t.muted).text_size(11).child(alert.detail)))
-            .when(alert.key !== null && alert.actions.length > 0, (el) => el.child(this.actions(t, `alert-${index}`, alert.key, alert.actions))),
+            .when(alert.detail !== null, (el) =>
+              el.child(div().text_color(t.muted).text_size(11).child(alert.detail)),
+            )
+            .when(alert.key !== null && alert.actions.length > 0, (el) =>
+              el.child(this.actions(t, `alert-${index}`, alert.key, alert.actions)),
+            ),
         ),
       );
   }
@@ -304,9 +409,25 @@ export default class Factory extends View {
       .border(1)
       .border_color(t.accent)
       .child(div().font_semibold().child(`${token.key}  ${token.label}`))
-      .child(div().text_color(t.muted).child(`${token.project} · ${LANE_NAMES[token.lane]} · ${token.state}${token.node === null ? "" : ` at ${token.node}`}`))
-      .children(token.waitsFor.map((blocker) => div().text_color(t.muted).child(`waits for ${blocker.key} (${blocker.project}, ${blocker.status}) ${blocker.label}`)))
-      .when(token.actions.length > 0, (el) => el.child(this.actions(t, `token-${token.key}`, token.key, token.actions)));
+      .child(
+        div()
+          .text_color(t.muted)
+          .child(
+            `${token.project} · ${LANE_NAMES[token.lane]} · ${token.state}${token.node === null ? "" : ` at ${token.node}`}`,
+          ),
+      )
+      .children(
+        token.waitsFor.map((blocker) =>
+          div()
+            .text_color(t.muted)
+            .child(
+              `waits for ${blocker.key} (${blocker.project}, ${blocker.status}) ${blocker.label}`,
+            ),
+        ),
+      )
+      .when(token.actions.length > 0, (el) =>
+        el.child(this.actions(t, `token-${token.key}`, token.key, token.actions)),
+      );
   }
 
   actions(t, id, key, names) {
@@ -316,15 +437,25 @@ export default class Factory extends View {
       .children(
         choicesOf(names).map((choice) => {
           const armed = this.armed === `${key}:${choice.label}`;
-          return button(t, `${id}-${choice.label}`, armed ? `${choice.label}?` : choice.label, (cx) => {
-            if (choice.confirm && !armed) {
-              this.armed = `${key}:${choice.label}`;
-              cx.notify();
-              return;
-            }
-            this.armed = null;
-            this.run(cx, "TaskAction", { id: key, action: choice.action }, `${choice.label} ${key}`);
-          }).when(armed, (el) => el.border_color(t.blocked));
+          return button(
+            t,
+            `${id}-${choice.label}`,
+            armed ? `${choice.label}?` : choice.label,
+            (cx) => {
+              if (choice.confirm && !armed) {
+                this.armed = `${key}:${choice.label}`;
+                cx.notify();
+                return;
+              }
+              this.armed = null;
+              this.run(
+                cx,
+                "TaskAction",
+                { id: key, action: choice.action },
+                `${choice.label} ${key}`,
+              );
+            },
+          ).when(armed, (el) => el.border_color(t.blocked));
         }),
       );
   }
@@ -374,5 +505,7 @@ const colorOf = (t, state) => {
 
 const clock = (iso) => {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return Number.isNaN(date.getTime())
+    ? iso
+    : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 };

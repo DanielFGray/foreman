@@ -1,22 +1,25 @@
 # The factory floor
 
 The **factory floor** is a herdr-app mod (`herdr/factory/`) that shows every
-project's work live, as tokens in the stages of a factory, and lets the
-operator act on it. It is a client of the UI contract (`docs/web-ui.md`): it
+project's work live: each project is a production line, its
+pipeline drawing with a token per task at the block the task stands at. The
+operator acts on it from there. It is a client of the UI contract (`docs/web-ui.md`): it
 holds none of foreman's state, and it shows the last `Factory` value it
 received.
 
 ## Terms
 
-- **box**: one project on the floor.
-- **lane**: one stage inside a box: `blocked`, then the board columns
-  (`queue`, `needs-you`, `authoring`, `review`, `fixing`, `landed`).
-- **token**: one task, drawn as a small square in its lane. Its colour is its
-  state: blocked, waiting, running, ended, parked, gone, idle or landed.
+- **box**: one project in the `Factory` view, with its tokens.
+- **line**: one busy project on the floor: its name, its trouble, the projects
+  it waits for, and its pipeline drawing with its tokens.
+- **lane**: a token's stage: `blocked`, then the board columns (`queue`,
+  `needs-you`, `authoring`, `review`, `fixing`, `landed`).
+- **token**: one task, drawn as a small square. Its colour is its state:
+  blocked, waiting, running, ended, parked, gone, idle or landed.
 - **link**: tasks of one project that wait for tasks of another, with their
   count.
 - **outside project**: a project that no open herdr-app space shows but that
-  holds a blocker of a shown task. Its box lists the tasks it holds.
+  holds a blocker of a shown task. Its line lists the tasks it holds.
 - **idle project**: a project with no tokens and no trouble.
 
 ## What foreman decides
@@ -42,19 +45,24 @@ reading.
 
 ## What the mod draws
 
-- **The floor.** The boxes flow in foreman's order and wrap at the pane's
+- **The floor.** The lines flow in foreman's order and wrap at the pane's
   edge. A mod cannot read its own pane's width, so the layout engine places
-  the boxes, and a link shows as a "waits for" line on the waiting box rather
-  than as a drawn line. Idle projects share one line under the boxes.
-  `herdr/factory/floor.js` sizes each box and places its tokens; `bun test`
+  the lines, and a link shows as "waits for" on the waiting line rather than
+  as a drawn line. Idle projects share one row under the lines.
+  `herdr/factory/floor.js` picks the lines and the idle projects; `bun test`
   runs it.
-- **Tokens move.** A token slides to its new place when its task changes
-  lane, and pulses while its agent runs. A click selects it; the side panel
-  then shows the task, what it waits for, and its actions.
-- **A project's pipeline.** A click on a box's name opens the project's
-  drawing from the `Pipeline` stream, with the project's tokens under the
-  blocks they stand at. A token at a block inside an expanded composite stands
-  under the composite. Tokens with no block stand in a strip above it.
+- **A line's drawing** comes from a `Pipeline` stream the mod keeps open for
+  each line's project, and stops when the project leaves the floor. Each token
+  stands under the block it is at; a token at a block inside an expanded
+  composite stands under the composite. Tokens with no block (blocked and
+  landed tasks) stand in a strip above the drawing, blocked first
+  (`herdr/factory/drawing.js`).
+- **Zoom.** Ctrl+wheel or a pinch zooms the floor; a plain wheel scrolls it.
+  GPUI has no transform that scales an element, so the drawing multiplies its
+  own coordinates by the zoom.
+- **Tokens move.** A token slides to its new place when its task moves, and
+  pulses while its agent runs. A click selects it; the side panel then shows
+  the task, what it waits for, and its actions.
 - **The top bar** shows the dispatcher, pause or resume, running agents
   against slots with − and +, free memory, the reading's time, and the meters.
 - **The side panel** shows the selected token and the alerts, each with its
@@ -66,7 +74,8 @@ reading.
 `herdr/factory/rpc.js` writes Effect RPC's JSON messages by hand, because a
 mod cannot load foreman's modules. It connects to `ws://127.0.0.1:7341/rpc`
 unless the layout's `url` prop names another, reconnects every 2 seconds, and
-sends each open stream's request again on each new socket. A stream value
+sends each open stream's request again on each new socket. It writes one message at a
+time: herdr's socket stops when a write starts before the last one ends. A stream value
 redraws through the context `init` received, which outlives every event
 handler's.
 

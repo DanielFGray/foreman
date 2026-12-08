@@ -16,6 +16,8 @@ export class UiClient {
   constructor(url) {
     this.url = url;
     this.socket = null;
+    // The write in flight; the next write starts after it.
+    this.writing = Promise.resolve();
     this.next = 1;
     this.closed = false;
     // Open streams by request id: tag, payload and what each value is handed to.
@@ -60,7 +62,8 @@ export class UiClient {
 
   // Runs one call: resolves with its value, rejects with the reason it failed.
   call(tag, payload) {
-    if (this.socket === null) return Promise.reject(new Error("foreman's UI server is not connected"));
+    if (this.socket === null)
+      return Promise.reject(new Error("foreman's UI server is not connected"));
     const id = String(this.next++);
     return new Promise((resolve, reject) => {
       this.calls.set(id, { resolve, reject });
@@ -119,9 +122,14 @@ export class UiClient {
     return this.send({ _tag: "Request", id, tag, payload, headers: [] });
   }
 
+  // herdr's socket stops when a second write starts before the first ends
+  // ("actor stopped before completing the operation"), so writes go one at a time.
   send(message) {
-    if (this.socket === null) return Promise.reject(new Error("not connected"));
-    return this.socket.write(JSON.stringify(message));
+    const socket = this.socket;
+    if (socket === null) return Promise.reject(new Error("not connected"));
+    const written = this.writing.then(() => socket.write(JSON.stringify(message)));
+    this.writing = written.catch(() => {});
+    return written;
   }
 }
 
