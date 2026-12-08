@@ -414,9 +414,12 @@ export default class Factory extends View {
       this.scroll.scroll_to_item(1);
       if (this.following === null) this.anchor = null;
     }
+    // A flex item's minimum width is its content's unless set: without
+    // min_w(0) a wide floor pushes the side panel off the window.
     return div()
       .relative()
       .flex_1()
+      .min_w(0)
       .h_full()
       .child(area)
       .when(lines.places.length > 0, (el) => el.child(this.minimap(t, lines, view)));
