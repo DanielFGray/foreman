@@ -321,6 +321,11 @@ export const applyDefinitionChange = (
   composites: Composites,
   plugins: Plugins,
 ): ApplyDefinitionResult => {
+  // A definition draws its blocks by the belt layout and stores no positions;
+  // a position is part of one project's drawing, not of the shared definition.
+  if (change._tag === "Move" || (change._tag === "Place" && change.at !== undefined)) {
+    return { _tag: "Refused", reason: "a composite definition has no drawing positions" };
+  }
   // Removing a block an entry names would leave the entry at nothing, which no
   // later edit can repair without first pointing the entry elsewhere.
   if (change._tag === "Remove") {

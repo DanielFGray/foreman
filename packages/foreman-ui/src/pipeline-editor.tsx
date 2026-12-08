@@ -232,7 +232,7 @@ const wirePath = (points: ReadonlyArray<readonly [number, number]>): string =>
 const WIRE_STROKE = "#656d76";
 const WIRE_GOOD = "#1a7f37";
 const WIRE_WARN = "#9a6700";
-/** A wire that runs back against the flow, as the pane colours one. */
+/** A wire that runs back against the flow, coloured apart from a forward one. */
 const WIRE_BACK = "#8250df";
 
 /** The palette under the drawing: one chip per kind the operator can drag in. */

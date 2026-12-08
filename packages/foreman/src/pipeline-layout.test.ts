@@ -222,6 +222,17 @@ describe("a drawing the operator positioned", () => {
     expect(wire.points.at(-1)).toEqual([landGate.x, landGate.y + landGate.h / 2]);
   });
 
+  it("lays a positioned drawing out down as well as across", () => {
+    const drawing = drawingOf(positioned, "down");
+    const climb = drawing.blocks.find((block) => block.id === "climb")!;
+    const landGate = drawing.blocks.find((block) => block.id === "land-gate")!;
+    expect([climb.x, climb.y]).toEqual([300, 260]);
+    const wire = drawing.wires.find(
+      (one) => one.from === "review" && one.port === "exit:approved",
+    )!;
+    expect(wire.points.at(-1)).toEqual([landGate.x + landGate.w / 2, landGate.y]);
+  });
+
   it("draws a wire that runs back against the flow as a back wire", () => {
     const drawing = drawingOf(positioned, "across");
     // review stands right of the climb gate its returned exit leads to.

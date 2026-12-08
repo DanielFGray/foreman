@@ -516,6 +516,27 @@ describe("the written drawing of a multi-entry instance", () => {
   });
 });
 
+describe("a definition takes no drawing position", () => {
+  test("Move and Place at are refused, so a definition never stores a project's layout", () => {
+    const made = makeComposite(STANDARD_PIPELINES.checkout, ["author"], "solo");
+    if (made._tag !== "Made") throw new Error("expected Made");
+    const moved = applyDefinitionChange(
+      made.definition,
+      { _tag: "Move", id: "author", x: 10, y: 20 },
+      {},
+      PLUGINS,
+    );
+    expect(moved._tag).toBe("Refused");
+    const placed = applyDefinitionChange(
+      made.definition,
+      { _tag: "Place", kind: "gate", id: "extra", at: { x: 10, y: 20 } },
+      {},
+      PLUGINS,
+    );
+    expect(placed._tag).toBe("Refused");
+  });
+});
+
 describe("a standard pipeline is no start for a definition", () => {
   test("StartFrom is refused, so the definition keeps its blocks and gains no source", () => {
     const made = makeComposite(STANDARD_PIPELINES.checkout, ["author"], "solo");
