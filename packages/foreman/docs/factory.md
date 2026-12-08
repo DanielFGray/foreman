@@ -52,11 +52,19 @@ reading.
   `herdr/factory/floor.js` picks the lines and the idle projects; `bun test`
   runs it.
 - **A line's drawing** comes from a `Pipeline` stream the mod keeps open for
-  each line's project, and stops when the project leaves the floor. Each token
-  stands under the block it is at; a token at a block inside an expanded
-  composite stands under the composite. Tokens with no block (blocked and
-  landed tasks) stand in a strip above the drawing, blocked first
-  (`herdr/factory/drawing.js`).
+  each line's project, and stops when the project leaves the floor. A waiting
+  token queues on the wire it arrived by, like items on a belt in front of a
+  machine. Each token carries that wire as `via` (the `from` and `port` of a
+  wire that enters its block). The line starts at the block and runs back
+  along the wire, round its bends. It shows four tokens, nearest the block
+  first, then a "+n" label for the rest. Every other token stands under the
+  block it is at: a running task, a task with no wire, or one whose wire the
+  drawing lacks. A token at a block inside an expanded composite stands at the
+  composite. Tokens with no block (blocked and landed tasks) stand in a strip
+  above the drawing, blocked first. The gap between blocks is wide enough for
+  four tokens (`MIN_GAP` in `src/pipeline-layout.ts`). A block's rate label
+  still counts every waiting token at it, queued or not
+  (`herdr/factory/drawing.js`, `floor.js`).
 - **Zoom.** Ctrl+wheel or a pinch zooms the floor; a plain wheel scrolls it.
   GPUI has no transform that scales an element, so the drawing multiplies its
   own coordinates by the zoom.

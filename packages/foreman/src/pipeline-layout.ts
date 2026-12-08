@@ -98,7 +98,8 @@ export const drawingOf = (pipeline: PipelineDrawing, flow: Flow): DrawingView =>
 export const PAD = 12;
 /** The gap between two lanes, which a lane wire runs down the middle of. */
 const LANE_GAP = 40;
-const MIN_GAP = 34;
+/** Along the flow between blocks; a wire holds 4 queued tokens (15px each on the factory floor) plus margins. */
+const MIN_GAP = 74;
 const STAGGER = 11;
 /** How far apart a block's exits leave it when a flow runs across, enough for a label above each. */
 const EXIT_SPACING = 30;

@@ -15,6 +15,7 @@ import {
   ParamValue,
   Position,
   STANDARD_PIPELINES,
+  WireRef,
   WORKSPACE_CHOICES,
 } from "./pipeline.ts";
 import {
@@ -49,16 +50,6 @@ import {
 } from "./pipeline-belt.ts";
 import { STEPS } from "./policy.ts";
 import { type Plugins } from "./plugins.ts";
-
-/** One way out of a block, as `pipeline-belt` names it: `next`, a router's `else`, route `n`, or an agent's or command's `exit:<name>`. */
-export const WirePort = S.Union([
-  S.Literals(["next", "else"]),
-  S.Int,
-  S.TemplateLiteral(["exit:", S.String]),
-]);
-
-export const WireRef = S.Struct({ from: S.String, port: WirePort });
-export type WireRef = typeof WireRef.Type;
 
 /**
  * What a block does, as `configure` takes it, named by the kind of block it is

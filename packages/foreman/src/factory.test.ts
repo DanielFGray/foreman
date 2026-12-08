@@ -157,6 +157,7 @@ const placement = (
   parent: null,
   node: "author",
   stands: "author",
+  via: null,
   state: at.state ?? "waiting",
   gates: [],
   column: at.column ?? "queue",

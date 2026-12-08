@@ -377,6 +377,16 @@ export const RunState = S.Literals([
 ]);
 export type RunState = typeof RunState.Type;
 
+/** One way out of a block, as `pipeline-belt` names it: `next`, a router's `else`, route `n`, or an agent's or command's `exit:<name>`. */
+export const WirePort = S.Union([
+  S.Literals(["next", "else"]),
+  S.Int,
+  S.TemplateLiteral(["exit:", S.String]),
+]);
+
+export const WireRef = S.Struct({ from: S.String, port: WirePort });
+export type WireRef = typeof WireRef.Type;
+
 /** Where a task stands in a pipeline. */
 export const Placement = S.Union([
   /** No source takes the task, or its status puts it outside any flow. */
@@ -415,6 +425,13 @@ export const Placement = S.Union([
      * block.
      */
     stands: S.String,
+    /**
+     * The wire the task arrived at `stands` by: the last hop of its route,
+     * as the drawing names a wire (`from` block and `port`). Null when no
+     * wire leads there: a task that has not started stands at its source,
+     * and a running task is not queued on a wire.
+     */
+    via: S.NullOr(WireRef),
   }),
 ]);
 export type Placement = typeof Placement.Type;
@@ -472,11 +489,15 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
     }
     if (wire._tag === "Queue") break;
     if (wire._tag === "Loose") {
-      reached = { node: undefined, gates: [], idle: wire.node };
+      reached = { node: undefined, gates: [], hops: [], idle: wire.node };
       viaExit = true;
       break;
     }
-    const target = walk(nodes, wire.to, facts, bound);
+    const target = walk(nodes, wire.to, facts, bound, {
+      from: exit.node,
+      port: exitPort(nodes.get(exit.node), exit.id),
+      to: wire.to,
+    });
     // A land or a done takes the commit the exit was named on, so an exit
     // that names none, or names one the tip has moved past, binds nothing.
     const moved = exit.commit === undefined || exit.commit !== facts.tip;
@@ -502,6 +523,7 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
       gates: reached.node?.id === runningAt.id ? reached.gates : [],
       ahead: aheadOf(nodes, runningAt, facts, bound),
       stands: runningAt.id,
+      via: null,
     };
   }
   if (gone !== undefined) {
@@ -519,18 +541,21 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
   if (node === undefined) return { _tag: "Outside" };
   if (node.kind === "park") return { _tag: "Parked", node: node.id };
   const state = stateByStatus(node, facts, viaExit);
+  const stands =
+    state !== "waiting"
+      ? node.id
+      : !viaExit && facts.attempts === 0 && facts.failedBy.size === 0
+        ? source.id
+        : (gates.at(-1)?.id ?? node.id);
+  const arrived = reached.hops.find((hop) => hop.to === stands);
   return {
     _tag: "At",
     node,
     state,
     gates,
     ahead: aheadOf(nodes, node, facts, bound),
-    stands:
-      state !== "waiting"
-        ? node.id
-        : !viaExit && facts.attempts === 0 && facts.failedBy.size === 0
-          ? source.id
-          : (gates.at(-1)?.id ?? node.id),
+    stands,
+    via: state === "waiting" && arrived ? { from: arrived.from, port: arrived.port } : null,
   };
 };
 
@@ -1801,34 +1826,60 @@ const walk = (
   from: string,
   facts: Facts,
   bound: number,
+  entered?: Hop,
 ): Walked => {
   const gates: Array<{ id: string; step: Step }> = [];
+  const hops: Array<Hop> = entered === undefined ? [] : [entered];
   let node = nodes.get(from);
+  const go = (leaving: PipelineNode, port: WireRef["port"], to: string | undefined) => {
+    if (to !== undefined) hops.push({ from: leaving.id, port, to });
+    node = blockAt(nodes, to);
+  };
   for (let steps = 0; node !== undefined && steps <= bound; steps++) {
-    if (isIdle(node)) return { node: undefined, gates, idle: node };
+    if (isIdle(node)) return { node: undefined, gates, hops, idle: node };
     switch (node.kind) {
       case "gate":
         gates.push({ id: node.id, step: node.step });
-        node = blockAt(nodes, node.next);
+        go(node, "next", node.next);
         continue;
-      case "router":
-        node = blockAt(nodes, routeOf(node, facts));
+      case "router": {
+        const at = node.routes.findIndex((candidate) => matches(facts, candidate.when));
+        go(node, at < 0 ? "else" : at, routeOf(node, facts));
         continue;
+      }
       case "source":
       case "branch":
       case "worktree":
-        node = blockAt(nodes, node.next);
+        go(node, "next", node.next);
         continue;
       default:
-        return { node, gates, idle: undefined };
+        return { node, gates, hops, idle: undefined };
     }
   }
-  return { node: undefined, gates, idle: undefined };
+  return { node: undefined, gates, hops, idle: undefined };
+};
+
+/** One wire of a route: the way out `port` of block `from`, into block `to`. */
+interface Hop {
+  readonly from: string;
+  readonly port: WireRef["port"];
+  readonly to: string;
+}
+
+/** The port a drawing names an agent's or command's exit by (`exit:<name>`). */
+const exitPort = (node: PipelineNode | undefined, id: string): `exit:${string}` => {
+  const exit =
+    node?.kind === "agent" || node?.kind === "command"
+      ? node.exits.find((candidate) => candidate.id === id)
+      : undefined;
+  return `exit:${exit?.name ?? id}`;
 };
 
 interface Walked {
   readonly node: WorkNode | typeof ParkNode.Type | undefined;
   readonly gates: ReadonlyArray<{ readonly id: string; readonly step: Step }>;
+  /** The wires the walk took, in order, led in by the exit that began it. */
+  readonly hops: ReadonlyArray<Hop>;
   /** The idle block the walk stopped before, if it stopped at one. */
   readonly idle: PipelineNode | undefined;
 }

@@ -163,6 +163,30 @@ describe("the block a board draws a task on", () => {
   });
 });
 
+describe("the wire a task arrived by", () => {
+  const done = { node: "author", id: "done", name: "done", commit: "c1" };
+  const viaOf = (over: Partial<Facts>) => {
+    const placement = place(STANDARD_PIPELINES.worktree, facts(over));
+    return placement._tag === "At" ? placement.via : placement._tag;
+  };
+
+  test("a finished author arrived by the author's exit", () => {
+    expect(viaOf({ status: "in_progress", named: [done] })).toEqual({
+      from: "author",
+      port: "exit:done",
+    });
+  });
+
+  test("a failed task arrived by the router's first route into the climb gate", () => {
+    expect(viaOf({ failedBy: new Set(["cheap"]) })).toEqual({ from: "retry", port: 0 });
+  });
+
+  test("a task that has not started, and a running one, arrived by none", () => {
+    expect(viaOf({})).toBeNull();
+    expect(viaOf({ status: "in_progress" })).toBeNull();
+  });
+});
+
 describe("placement on the standard pipeline", () => {
   const done = { node: "author", id: "done", name: "done", commit: "c1" };
   const approved = { node: "review", id: "approved", name: "approved", commit: "c1" };

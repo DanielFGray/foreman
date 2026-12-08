@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { blockStatsOf, floorOf, jumpOf } from "./floor.js";
+import { BELT_MAX, beltsOf, beltSlots, blockStatsOf, floorOf, jumpOf } from "./floor.js";
 
 const box = (project, column, row, tokens = [], extra = {}) => ({
   project,
@@ -123,5 +123,111 @@ describe("blockStatsOf", () => {
   test("nothing waiting means no bottleneck", () => {
     const drawing = { blocks: [block("a", "agent")] };
     expect(flags(blockStatsOf(drawing, [placed("a", "running")], [stat("a", 0)]))).toEqual([false]);
+  });
+});
+
+describe("beltSlots", () => {
+  test("lines tokens up back from the block's end of a straight wire, nearest first", () => {
+    const slots = beltSlots(
+      [
+        [0, 10],
+        [100, 10],
+      ],
+      3,
+    );
+    expect(slots.map((slot) => slot.y)).toEqual([10, 10, 10]);
+    expect(slots[0].x).toBeGreaterThan(slots[1].x);
+    expect(slots[1].x).toBeGreaterThan(slots[2].x);
+    expect(slots[0].x).toBeLessThan(100);
+    expect(slots[0].x - slots[1].x).toBe(15);
+  });
+
+  test("turns corners: the line follows the wire back past a bend", () => {
+    // 10px of wire into the block, then a bend: the third token is round the corner.
+    const slots = beltSlots(
+      [
+        [0, 0],
+        [0, 100],
+        [10, 100],
+      ],
+      3,
+    );
+    expect(slots[0].y).toBe(100);
+    expect(slots[2].x).toBe(0);
+    expect(slots[2].y).toBeLessThan(100);
+  });
+
+  test("keeps a short wire's tokens on it", () => {
+    const slots = beltSlots(
+      [
+        [0, 0],
+        [20, 0],
+      ],
+      4,
+    );
+    expect(slots.every((slot) => slot.x >= 0 && slot.x <= 20)).toBe(true);
+  });
+});
+
+describe("beltsOf", () => {
+  const drawing = {
+    blocks: [
+      { id: "gate", kind: "gate" },
+      { id: "comp", kind: "composite", covers: ["inner"] },
+    ],
+    wires: [
+      {
+        from: "author",
+        port: "exit:done",
+        to: "gate",
+        points: [
+          [0, 0],
+          [50, 0],
+        ],
+      },
+      {
+        from: "src",
+        port: "next",
+        to: "inner",
+        points: [
+          [0, 9],
+          [50, 9],
+        ],
+      },
+    ],
+  };
+  const at = (key, node, via, state = "waiting") => ({ key, node, via, state, lane: "review" });
+  const arrived = { from: "author", port: "exit:done" };
+
+  test("queues waiting tokens on the wire they arrived by; the rest stay in rows", () => {
+    const tokens = [
+      at("a", "gate", arrived),
+      at("b", "gate", arrived, "running"),
+      at("c", "gate", null),
+    ];
+    const { belts, rows } = beltsOf(drawing, tokens);
+    expect(belts).toEqual([
+      { block: "gate", wire: drawing.wires[0], tokens: [tokens[0]], more: 0 },
+    ]);
+    expect(rows.get("gate")).toEqual([tokens[1], tokens[2]]);
+  });
+
+  test("shows at most four on a belt and counts the rest", () => {
+    const tokens = Array.from({ length: BELT_MAX + 3 }, (_, k) => at(`t${k}`, "gate", arrived));
+    const [belt] = beltsOf(drawing, tokens).belts;
+    expect(belt.tokens).toEqual(tokens.slice(0, BELT_MAX));
+    expect(belt.more).toBe(3);
+  });
+
+  test("a wire into a block a composite covers feeds the composite", () => {
+    const tokens = [at("a", "inner", { from: "src", port: "next" })];
+    expect(beltsOf(drawing, tokens).belts.map((belt) => belt.block)).toEqual(["comp"]);
+  });
+
+  test("a token whose wire the drawing lacks stays in its block's row", () => {
+    const tokens = [at("a", "gate", { from: "gone", port: "next" })];
+    const { belts, rows } = beltsOf(drawing, tokens);
+    expect(belts).toEqual([]);
+    expect(rows.get("gate")).toEqual(tokens);
   });
 });

@@ -94,3 +94,80 @@ export const blockStatsOf = (drawing, tokens, blocks) => {
   if (worst !== undefined) worst.bottleneck = true;
   return stats;
 };
+
+// A token is TOKEN px square at zoom 1, GAP px from the next; a wire between
+// two blocks holds BELT_MAX of them (`MIN_GAP` in `src/pipeline-layout.ts`).
+export const TOKEN = 12;
+export const GAP = 3;
+export const BELT_MAX = 4;
+// How far the nearest queued token stands from the block it waits for.
+const BELT_MARGIN = 4;
+
+// The queues of waiting tokens, like items backed up on a belt in front of a
+// machine. A token in state "waiting" that arrived by a wire the drawing has
+// stands on that wire, at the block the wire enters (or the composite that
+// covers it); every other token stays in its block's row. `belts` has one
+// entry per wire, in the drawing's wire order: the first BELT_MAX tokens and
+// how many more wait behind them. `rows` is `tokensByBlock` without the
+// queued tokens.
+export const beltsOf = (drawing, tokens) => {
+  const rows = tokensByBlock(drawing, tokens);
+  const queued = new Map();
+  for (const [id, atBlock] of rows) {
+    const block = drawing.blocks.find((candidate) => candidate.id === id);
+    const staying = [];
+    for (const token of atBlock) {
+      const wire =
+        token.state === "waiting" && token.via
+          ? drawing.wires.find(
+              (candidate) =>
+                candidate.from === token.via.from &&
+                candidate.port === token.via.port &&
+                (candidate.to === id || block.covers?.includes(candidate.to)),
+            )
+          : undefined;
+      if (wire === undefined) {
+        staying.push(token);
+      } else {
+        queued.set(wire, { block: id, tokens: [...(queued.get(wire)?.tokens ?? []), token] });
+      }
+    }
+    rows.set(id, staying);
+  }
+  const belts = drawing.wires
+    .filter((wire) => queued.has(wire))
+    .map((wire) => {
+      const { block, tokens: all } = queued.get(wire);
+      return {
+        block,
+        wire,
+        tokens: all.slice(0, BELT_MAX),
+        more: Math.max(0, all.length - BELT_MAX),
+      };
+    });
+  return { belts, rows };
+};
+
+// The centres of the first `count` tokens of a belt, in drawing coordinates,
+// nearest the block first. The wire's `points` are its corners, ending at the
+// block; the line follows the wire back from that end, round its bends, and
+// stops at the wire's start when the wire is too short.
+export const beltSlots = (points, count) => {
+  const legs = points.slice(1).map((to, k) => {
+    const from = points[k];
+    return { from, to, length: Math.abs(to[0] - from[0]) + Math.abs(to[1] - from[1]) };
+  });
+  const total = legs.reduce((sum, leg) => sum + leg.length, 0);
+  return Array.from({ length: count }, (_, k) => {
+    let left = Math.min(total, BELT_MARGIN + TOKEN / 2 + k * (TOKEN + GAP));
+    for (let at = legs.length - 1; at >= 0; at--) {
+      const { from, to, length } = legs[at];
+      if (left <= length || at === 0) {
+        const f = length === 0 ? 0 : left / length;
+        return { x: to[0] + (from[0] - to[0]) * f, y: to[1] + (from[1] - to[1]) * f };
+      }
+      left -= length;
+    }
+    return { x: points[0][0], y: points[0][1] };
+  });
+};
