@@ -14,6 +14,16 @@
 
 export const WINDOWS_KEY = "factory.windows";
 
+// Where a picked agent shows, the layout's `factory_terminals` choice: a
+// window over the floor, the layout's agent block beside the floor (`split`;
+// the layout shows that block only while this is chosen), or its own space and
+// tab. Both `split` and `tab` are herdr's `agent.focus`: an agent block shows
+// the agent it chose.
+export const PLACEMENTS = ["window", "split", "tab"];
+
+export const placementOf = (options) =>
+  PLACEMENTS.includes(options?.factory_terminals) ? options.factory_terminals : "window";
+
 // The folder name the install guide links this mod under (docs/factory.md);
 // the title bar inside each window is this mod with `part: "window"`.
 const MOD = "factory";

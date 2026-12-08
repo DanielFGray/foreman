@@ -1,5 +1,6 @@
 // The title bar of a task's window (`windows.js`): the task, a button that
-// shows the agent in its own space and tab, and one that closes the window.
+// docks the agent where the layout's placement choice puts a docked agent
+// (beside the floor, or its own space and tab), and one that closes the window.
 // A press anywhere else on the bar drags the window, so the buttons stop
 // theirs.
 import { div } from "gpui-kit";
@@ -18,23 +19,29 @@ export const windowBar = (t, { task, label, terminal, overlay }) =>
     .text_size(12)
     .child(div().flex_1().truncate().child(`${task}  ${label}`))
     .child(
-      button(t, "tab", "Show this agent in its space and tab", () =>
-        run("agent.focus", { terminal }),
+      button(
+        t,
+        "dock",
+        "Close this window and show the agent beside the floor or in its tab",
+        () => {
+          close(task, overlay);
+          run("agent.focus", { terminal });
+        },
       ),
     )
-    .child(
-      button(t, "×", "Close this window", () => {
-        // The floor reopens every task the shared list names, so the task
-        // leaves the list before its window closes.
-        const keys = shared(WINDOWS_KEY);
-        if (Array.isArray(keys))
-          setShared(
-            WINDOWS_KEY,
-            keys.filter((key) => key !== task),
-          );
-        closeOverlay(overlay);
-      }),
+    .child(button(t, "×", "Close this window", () => close(task, overlay)));
+
+// The floor reopens every task the shared list names, so the task leaves the
+// list before its window closes.
+const close = (task, overlay) => {
+  const keys = shared(WINDOWS_KEY);
+  if (Array.isArray(keys))
+    setShared(
+      WINDOWS_KEY,
+      keys.filter((key) => key !== task),
     );
+  closeOverlay(overlay);
+};
 
 const button = (t, text, tip, onClick) =>
   div()

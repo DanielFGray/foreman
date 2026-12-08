@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { windowMoves, windowSpec } from "./windows.js";
+import { placementOf, windowMoves, windowSpec } from "./windows.js";
 
 const token = (key, terminal, lane = "authoring") => ({
   key,
@@ -58,5 +58,14 @@ describe("windowSpec", () => {
       props: { part: "window", task: "a", label: "task a", terminal: "t7" },
     });
     expect(term.content).toEqual({ terminal: "t7" });
+  });
+});
+
+describe("placementOf", () => {
+  test("reads the layout's factory_terminals choice, a window when unset or unknown", () => {
+    expect(placementOf({ factory_terminals: "split" })).toBe("split");
+    expect(placementOf({ factory_terminals: "tab" })).toBe("tab");
+    expect(placementOf({})).toBe("window");
+    expect(placementOf({ factory_terminals: "sideways" })).toBe("window");
   });
 });

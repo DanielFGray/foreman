@@ -15,7 +15,17 @@
 // It holds no state of foreman's: what it shows is the last factory received.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { checking, closeOverlay, openOverlay, props, setShared, shared, theme } from "herdr";
+import {
+  checking,
+  closeOverlay,
+  layoutOptions,
+  openOverlay,
+  props,
+  run,
+  setShared,
+  shared,
+  theme,
+} from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
 import {
   alertMarksOf,
@@ -32,7 +42,7 @@ import { productionPage } from "./production.js";
 import { choicesOf } from "./actions.js";
 import { projectDrawing } from "./drawing.js";
 import { Desk } from "./desk.js";
-import { windowMoves, windowSpec, WINDOWS_KEY } from "./windows.js";
+import { placementOf, windowMoves, windowSpec, WINDOWS_KEY } from "./windows.js";
 import { windowBar } from "./window-bar.js";
 
 const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
@@ -156,8 +166,14 @@ export default class Factory extends View {
     this.fetchProduction();
   }
 
-  // Shows a task's agent in a floating window that follows the task (`windows.js`).
+  // Shows a task's agent where the layout's placement choice says (`windows.js`).
   showAgent(token) {
+    if (placementOf(layoutOptions()) === "window") this.undock(token);
+    else run("agent.focus", { terminal: token.terminal });
+  }
+
+  // Shows a task's agent in a floating window that follows the task, whatever the placement.
+  undock(token) {
     const wanted = wantedWindows();
     if (!wanted.includes(token.key)) setShared(WINDOWS_KEY, [...wanted, token.key]);
     this.openWindow(token);
@@ -718,7 +734,12 @@ export default class Factory extends View {
       )
       .when(token.terminal !== null, (el) =>
         el.child(
-          h_flex().child(chip(t, "agent", `token-${token.key}-agent`, () => this.showAgent(token))),
+          h_flex()
+            .gap(6)
+            .child(chip(t, "agent", `token-${token.key}-agent`, () => this.showAgent(token)))
+            .when(placementOf(layoutOptions()) !== "window", (el) =>
+              el.child(chip(t, "window", `token-${token.key}-window`, () => this.undock(token))),
+            ),
         ),
       )
       .when(token.actions.length > 0, (el) =>

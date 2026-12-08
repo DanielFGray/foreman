@@ -80,21 +80,27 @@ reading.
   picks blocks for a composite. Each change goes to the line's draft through
   `PipelineEdit`, and a line with a draft shows save and discard. A composite
   opened from a line is edited the same way through the `Composite` verbs.
-- **A double-click opens the agent in a window.** A token's `terminal` is the
-  hc terminal of its task's live agent: the role its block runs, else the
-  author's (`terminalOf` in `src/fleet.ts`). A double-click on a token, or on
-  a block where exactly one task has an agent, opens a floating window over
-  the floor: a title bar (this mod, `part: "window"`) above that terminal. The
-  side panel's `agent` button does the same for the selected token, and for
-  each task at the selected block. The window belongs to the task: when the
-  task's terminal changes (the review starts) the floor opens it again on the
-  new terminal in the same place, and it closes when the task lands, leaves
-  the floor or has no agent. herdr's shared value `factory.windows` lists the
-  tasks with a window, so the windows open again after a restart. The title
-  bar's `tab` button runs `agent.focus`, which switches to the terminal's
-  space and tab; `×` closes the window (`herdr/factory/windows.js`). A
-  terminal has one size, so while a window shows it the agent's own pane
-  takes the window's size.
+- **A double-click shows the agent.** A token's `terminal` is the hc terminal
+  of its task's live agent: the role its block runs, else the author's
+  (`terminalOf` in `src/fleet.ts`). A double-click on a token, or on a block
+  where exactly one task has an agent, shows that agent where the layout's
+  `factory_terminals` choice says (Settings > Look): in a floating window over
+  the floor (the default), in the layout's agent block beside the floor
+  (`split`), or in its own space and tab (`tab`). The last two run herdr-app's
+  `agent.focus`; an agent block shows the agent it chose. The side panel's
+  `agent` button does the same for the selected token and for each task at the
+  selected block; with `split` or `tab` chosen, a `window` button beside it
+  opens the window instead.
+- **A task's window follows the task.** The window is a title bar (this mod,
+  `part: "window"`) above the task's terminal. When the task's terminal
+  changes (the review starts) the floor opens it again on the new terminal in
+  the same place, and it closes when the task lands, leaves the floor or has no
+  agent. herdr's shared value `factory.windows` lists the tasks with a window,
+  so the windows open again after a restart. The title bar's `dock` closes the
+  window and runs `agent.focus`, so the agent shows in the agent block or its
+  tab; `×` closes the window (`herdr/factory/windows.js`). A terminal has one
+  size, so while a window shows it the agent's own pane takes the window's
+  size.
 - **Each block shows its rate and its queue.** Under the production tab's
   range, a block shows the runs that closed at it per hour and the tokens
   waiting at it (`blockStatsOf` in `herdr/factory/floor.js`). A composite
@@ -165,3 +171,29 @@ headers), clone the layout and put the floor in a column above its terminal
 block, so a divider between them sets the floor's height. A key bound to
 `layout.toggle` with the block's id (`"layout.toggle:factory"` in
 `keys.json`) shows and hides it.
+
+To show a picked agent beside the floor, put the floor block in a row with an
+agent block, hidden, and declare the placement choice at the layout's root;
+choosing "Beside the floor" shows the block:
+
+```json
+"options": {
+  "factory_terminals": {
+    "kind": "choice", "label": "Factory terminals", "default": "window",
+    "choices": [
+      { "value": "window", "label": "Window" },
+      { "value": "split", "label": "Beside the floor" },
+      { "value": "tab", "label": "Its tab" }
+    ],
+    "set": { "split": { "factory-agent": { "hidden": false } } }
+  }
+}
+```
+
+```json
+{ "id": "factory-row", "type": "row", "children": [
+  { "id": "factory", "type": "block", "size": { "weight": 3 }, "content": { "mod": "factory" } },
+  { "id": "factory-agent", "type": "block", "size": { "weight": 2 }, "hidden": true,
+    "content": { "agent": "focused" } }
+] }
+```
