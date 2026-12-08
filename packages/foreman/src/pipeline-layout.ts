@@ -312,7 +312,8 @@ const waysOut = (node: DrawnNode): ReadonlyArray<WayOut> => {
  */
 export const freeLayoutOf = (pipeline: PipelineDrawing, flow: Flow): Layout | undefined => {
   const positions = positionsOf(pipeline);
-  if (Object.keys(positions).length === 0) return undefined;
+  // A stale entry for a block the drawing no longer has is no position at all.
+  if (!pipeline.nodes.some((node) => positions[node.id] !== undefined)) return undefined;
   const down = flow === "down";
   const belt = beltOf(pipeline);
   const fallback = layoutOf(belt, flow);

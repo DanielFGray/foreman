@@ -244,9 +244,12 @@ describe("a drawing the operator positioned", () => {
   });
 
   it("draws a drawing with no stored position exactly as the belt lays it out", () => {
-    expect(drawingOf(STANDARD_PIPELINES.checkout, "across")).toEqual(
-      drawingOf({ ...STANDARD_PIPELINES.checkout, positions: {} }, "across"),
-    );
+    const belt = drawingOf(STANDARD_PIPELINES.checkout, "across");
+    expect(drawingOf({ ...STANDARD_PIPELINES.checkout, positions: {} }, "across")).toEqual(belt);
+    // A position left for a block the drawing no longer has changes nothing.
+    expect(
+      drawingOf({ ...STANDARD_PIPELINES.checkout, positions: { gone: { x: 9, y: 9 } } }, "across"),
+    ).toEqual(belt);
   });
 });
 
