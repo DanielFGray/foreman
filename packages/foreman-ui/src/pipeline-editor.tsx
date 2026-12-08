@@ -1,10 +1,12 @@
 /**
- * Pipeline editor: the project's draft drawn as wires (layoutOf via the stream's
- * DrawingView), with exit-to-block rejoins through dragology, a palette that
- * places blocks and an inspector that sets the clicked one (`pipeline-blocks`).
- * Each drag lists PipelineChange candidates; the preview snaps to the closest,
- * green with no problem and amber with the count from problemsOf on the
- * expansion.
+ * Pipeline editor: the project's draft drawn as wires, with exit-to-block
+ * rejoins through dragology, a tray and a form that place blocks, a block drag
+ * that stores where the operator puts it, and an inspector that sets the
+ * clicked one (`pipeline-blocks`). A drawing with no stored position is laid
+ * out by its belt; one the operator has positioned draws each block where it
+ * stands. Each drag lists PipelineChange candidates; the preview snaps to the
+ * closest, green with no problem and amber with the count from problemsOf on
+ * the expansion.
  *
  * The project's request queue (`pipeline-queue`) holds the newest view the
  * server sent and the requests it has not answered; the page draws the waiting
