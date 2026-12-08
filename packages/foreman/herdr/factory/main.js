@@ -1187,6 +1187,30 @@ export default class Factory extends View {
       );
   }
 
+  // An idle project, or a space in no project: its name over its terminals.
+  tile(t, { key, name, chips, project, folder, space, spaceIds = [space] }) {
+    const z = this.zoom;
+    return card(t, `tile-${key}`)
+      .on_mouse_down("right", () => this.openSpaceMenu(name, project ?? null, folder, spaceIds))
+      .flex()
+      .flex_col()
+      .flex_none()
+      .gap(4 * z)
+      .p(6 * z)
+      .text_size(11 * z)
+      .when(!this.isLit(...chips.map((chip) => chip.terminal)), (el) => el.opacity(DIM))
+      .child(
+        h_flex()
+          .items_center()
+          .gap(4 * z)
+          .child(div().text_color(t.muted).child(name))
+          .when(folder !== null, (el) =>
+            el.child(this.starter(t, key, { project: project ?? name, folder, space })),
+          ),
+      )
+      .when(chips.length > 0, (el) => el.child(this.handsOf(t, chips)));
+  }
+
   // A project's summary card (`card.js`), the line's default look.
   summary(t, box, chips, spaceIds, findings) {
     const data = cardOf(box, this.production, this.factory.power ?? null, findings, this.desk.drawingOf(box.project));
