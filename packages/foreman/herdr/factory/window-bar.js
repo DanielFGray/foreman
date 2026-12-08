@@ -8,7 +8,7 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { closeOverlay, panes, run, setShared, shared } from "herdr";
-import { WINDOWS_KEY } from "./windows.js";
+import { TERMINAL_WINDOWS_KEY, WINDOWS_KEY } from "./windows.js";
 
 export const windowBar = (t, { task, label, terminal, overlay }) =>
   h_flex()
@@ -33,16 +33,23 @@ export const windowBar = (t, { task, label, terminal, overlay }) =>
         ),
       ),
     )
-    .child(button(t, "×", "Close this window", () => close(task, overlay)));
+    .child(
+      button(t, "×", "Close this window", () =>
+        task === null ? unlist(TERMINAL_WINDOWS_KEY, terminal, overlay) : close(task, overlay),
+      ),
+    );
 
 // The floor reopens every task the shared list names, so the task leaves the
 // list before its window closes.
-const close = (task, overlay) => {
-  const keys = shared(WINDOWS_KEY);
-  if (task !== null && Array.isArray(keys))
+const close = (task, overlay) => unlist(WINDOWS_KEY, task, overlay);
+
+// Takes `key` out of the shared list `list` (`windows.js`), then closes the window.
+const unlist = (list, key, overlay) => {
+  const keys = shared(list);
+  if (Array.isArray(keys))
     setShared(
-      WINDOWS_KEY,
-      keys.filter((key) => key !== task),
+      list,
+      keys.filter((one) => one !== key),
     );
   closeOverlay(overlay);
 };

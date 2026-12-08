@@ -7,6 +7,7 @@ import {
   blockStatsOf,
   floorOf,
   handsOf,
+  startCommand,
   agentAt,
   starvedAt,
   RIDE_SPEED,
@@ -355,6 +356,22 @@ describe("placeOf", () => {
   });
 });
 
+describe("startCommand", () => {
+  test("a project with an open space gets a tab there", () => {
+    expect(startCommand({ project: "app", folder: "/w/app", space: "s1" }, ["claude"])).toEqual([
+      "tab.new",
+      { space: "s1", folder: "/w/app", focus: false, argv: ["claude"] },
+    ]);
+  });
+
+  test("a project with no space gets a space named for it, and a shell has no argv", () => {
+    expect(startCommand({ project: "app", folder: "/w/app", space: null }, null)).toEqual([
+      "space.new",
+      { name: "app", folder: "/w/app", focus: false },
+    ]);
+  });
+});
+
 describe("handsOf", () => {
   const dir = (project, directory) => box(project, 0, 0, [], { directory });
   const space = (id, folder, tabs = ["tab-" + id], name = id) => ({
@@ -387,6 +404,17 @@ describe("handsOf", () => {
     expect(hands.unplaced.map((tile) => tile.name)).toEqual(["s1"]);
   });
 
+  test("each project reports the ids of the spaces inside its checkout", () => {
+    const hands = handsOf(
+      boxes,
+      [space("s1", "/work/app"), space("s2", "/work/app/x"), space("s3", "/elsewhere")],
+      [],
+      [],
+    );
+    expect(hands.spaceIds.get("app")).toEqual(["s1", "s2"]);
+    expect(hands.spaceIds.has("far")).toBe(false);
+  });
+
   test("the deepest checkout wins when one holds another", () => {
     const nested = [dir("app", "/work/app"), dir("inner", "/work/app/inner")];
     const hands = handsOf(nested, [space("s1", "/work/app/inner/x")], [pane("t1", "tab-s1")], []);
@@ -401,7 +429,7 @@ describe("handsOf", () => {
       [],
     );
     expect(hands.unplaced).toEqual([
-      { key: "s9", name: "notes", chips: expect.any(Array) },
+      { key: "s9", name: "notes", chips: expect.any(Array), space: "s9", folder: "/home/me" },
     ]);
     expect(hands.unplaced[0].chips.map((chip) => chip.terminal)).toEqual(["t1", "t2"]);
   });

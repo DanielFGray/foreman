@@ -15,6 +15,12 @@
 
 export const WINDOWS_KEY = "factory.windows";
 
+// The terminals that have a window of their own (`terminalWindowSpec`), in a
+// shared list beside it: herdr can list no open window, so the floor's tidy
+// reads which are open here, and the window's title bar removes its terminal
+// when the operator closes it.
+export const TERMINAL_WINDOWS_KEY = "factory.terminal-windows";
+
 // Where a picked agent shows, the layout's `factory_terminals` choice: a
 // window over the floor, the layout's agent block beside the floor (`split`;
 // the layout shows that block only while this is chosen), or its own space and
@@ -35,6 +41,9 @@ const MOD = "factory";
 const WIDTH = 760;
 const HEIGHT = 480;
 const BAR = 28;
+
+// The size every window opens at, for `tidyPlaces`.
+export const WINDOW_SIZE = { width: WIDTH, height: HEIGHT };
 
 const windowOf = (key, props, terminal, extra) => ({
   kind: "window",
@@ -60,7 +69,8 @@ export const windowSpec = (token) =>
   windowOf(token.key, { task: token.key, label: token.label }, token.terminal, {});
 
 // A window on any other terminal (a shell, an agent started by hand): keyed by
-// terminal and not in `WINDOWS_KEY`, so the floor never follows or closes it.
+// terminal and listed in `TERMINAL_WINDOWS_KEY`, not `WINDOWS_KEY`, so the
+// floor never follows or closes it.
 // herdr reopens it after a restart (`keep`), which is right for a window bound
 // to one terminal; its title bar has no task (`task: null`).
 export const terminalWindowSpec = ({ terminal, title }) =>
@@ -84,4 +94,19 @@ export const windowMoves = (wanted, shown, tokens) => {
   const wants = new Set(wanted);
   for (const key of shown.keys()) if (!wants.has(key)) close.push(key);
   return { open, close };
+};
+
+// Top-left places for `count` windows of `size` in a grid over `area`, row by
+// row. The columns are as many as fit; when the rows would run past the area
+// they overlap upward, never closer than a title bar, so every title bar stays
+// reachable. A window wider than the area still gets one column at the margin.
+export const tidyPlaces = (count, area, size, gap = 12) => {
+  const columns = Math.max(1, Math.floor((area.width - gap) / (size.width + gap)));
+  const rows = Math.ceil(count / columns);
+  const fit = rows > 1 ? (area.height - 2 * gap - size.height) / (rows - 1) : size.height + gap;
+  const rowStep = Math.max(BAR, Math.min(size.height + gap, fit));
+  return Array.from({ length: count }, (_, i) => ({
+    x: gap + (i % columns) * (size.width + gap),
+    y: gap + Math.floor(i / columns) * rowStep,
+  }));
 };
