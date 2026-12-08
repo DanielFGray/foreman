@@ -199,6 +199,17 @@ reading.
   tag on its corner. Every seat its model rule may use is on a spent account.
   The tooltip names the accounts. A block with one seat that can pay has no tag
   (`starvedBlocks` in `src/starved.ts`).
+- **The window bar** (`part: "bar"`, `herdr/factory/chrome-bar.js`) replaces the
+  layout's title strip, tab row's panel toggles, sidebar footer buttons and clock.
+  A mod element cannot be a window drag region, so the bar is its own block of
+  the layout with `window_drag: true`, above the floor block; the gap between its
+  two groups takes the press and drags the window, and each button stops its
+  press. The left group has the Files and Changes toggles (the layout's `panel`
+  block; none when it has none; the shown panel is remembered per space in the
+  mod's `localStorage`), the palette button and the settings button, with a dot
+  while an update waits. The right group has the wall clock and, only where
+  `window().buttons` says the system draws none, minimize, maximize and close.
+  `chrome.js` holds the pure parts.
 - **Needs you** counts foreman's alerts and every herdr agent in state
   `blocked` that is no token's agent (`needsYouOf` in `herdr/factory/floor.js`).
   The top bar shows the count; the side panel lists each such agent as a row,
@@ -228,6 +239,14 @@ folder into herdr-app's mods folder and name it in a layout block:
 
 ```json
 { "id": "factory", "type": "block", "content": { "mod": "factory" } }
+```
+
+A layout that drops its own title strip puts the window bar above the floor, in
+a block that drags the window (root `"titlebar": "none"`):
+
+```json
+{ "id": "factory-bar", "type": "block", "size": { "px": 32 }, "window_drag": true,
+  "content": { "mod": "factory", "props": { "part": "bar" } } }
 ```
 
 To keep the rest of a layout (the spaces and agents lists, tabs, pane

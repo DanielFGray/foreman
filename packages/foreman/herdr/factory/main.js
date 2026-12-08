@@ -67,6 +67,7 @@ import {
   WINDOWS_KEY,
 } from "./windows.js";
 import { windowBar } from "./window-bar.js";
+import { chromeBar, initBar } from "./chrome-bar.js";
 
 const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
 const SLIDE_MS = 450;
@@ -89,8 +90,10 @@ const windowZoom = () => Number(settings().zoom) || 1;
 
 export default class Factory extends View {
   init(_props, cx) {
-    // The title bar of a task's window (`windows.js`) is this mod too.
+    // The title bar of a task's window (`windows.js`) and the window bar
+    // (`chrome-bar.js`) are this mod too.
     this.part = props()?.part ?? "floor";
+    if (this.part === "bar") return initBar(this, cx);
     if (this.part === "window") return;
     this.factory = null;
     // Where each alert is marked on the floor (`alertMarksOf`), kept with the last factory.
@@ -398,6 +401,7 @@ export default class Factory extends View {
   render() {
     const t = theme();
     if (this.part === "window") return windowBar(t, props());
+    if (this.part === "bar") return chromeBar(t, this);
     if (this.tab === "production") return this.productionTab(t);
     return v_flex()
       .size_full()
