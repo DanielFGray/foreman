@@ -10,7 +10,7 @@
 // block when Enter is pressed in one.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, EditorState, Editor as TextEditor } from "gpui-base";
-import { chip, picker, portName } from "./parts.js";
+import { button, chip, picker, portName, tag } from "./parts.js";
 import {
   FIELDS,
   changedSettings,
@@ -393,29 +393,28 @@ export class Editor {
       this.inserting.from === wire.from &&
       this.inserting.port === wire.port;
     // 14px at 100%, the size foreman's layout leaves room for.
-    return div()
-      .id(`plus-${index}`)
-      .absolute()
-      .left((wire.plus[0] - 7) * z)
-      .top((wire.plus[1] - 7) * z)
-      .size(14 * z)
-      .rounded(7 * z)
-      .border(1)
-      .border_color(t.accent)
-      .bg(picked ? t.accent : t.surface)
-      .text_size(10 * z)
-      .text_color(picked ? t.canvas : t.accent)
-      .flex()
-      .items_center()
-      .justify_center()
-      .hover((s) => s.bg(t.hover))
-      .on_click((_event, cx) => {
+    return button(
+      t,
+      `plus-${index}`,
+      "+",
+      (cx) => {
         this.inserting = picked ? null : wire;
         this.rejoining = null;
         this.entering = null;
         cx.notify();
-      })
-      .child("+");
+      },
+      { kind: picked ? "selected" : "plain" },
+    )
+      .absolute()
+      .left((wire.plus[0] - 7) * z)
+      .top((wire.plus[1] - 7) * z)
+      .size(14 * z)
+      .p(0)
+      .rounded(7 * z)
+      .text_size(10 * z)
+      .flex()
+      .items_center()
+      .justify_center();
   }
 
   // What the selected block does, as `configure` and its neighbours change it.
@@ -472,22 +471,20 @@ export class Editor {
                 .items_center()
                 .child(div().w(64).text_color(t.muted).child(`route ${index}`))
                 .child(
-                  div()
-                    .id(`route-${index}`)
-                    .flex_1()
-                    .truncate()
-                    .px(6)
-                    .rounded(4)
-                    .border(1)
-                    .border_color(this.route === index ? t.accent : t.border)
-                    .hover((s) => s.bg(t.hover))
-                    .on_click((_event, cx) => {
+                  button(
+                    t,
+                    `route-${index}`,
+                    route.when,
+                    (cx) => {
                       this.route = index;
                       this.inputs.when.set_value(route.when);
                       this.inputs.when.focus();
                       cx.notify();
-                    })
-                    .child(route.when),
+                    },
+                    { kind: this.route === index ? "selected" : "plain" },
+                  )
+                    .flex_1()
+                    .truncate(),
                 )
                 .child(
                   chip(t, "drop", `drop-route-${index}`, (cx) => {
@@ -665,23 +662,20 @@ export class Editor {
             .gap(6)
             .items_center()
             .child(
-              div()
-                .id(`exit-${index}`)
-                .px(6)
-                .rounded(4)
-                .border(1)
-                .border_color(this.exit === row.name ? t.accent : t.border)
-                .when(!row.fixed, (el) =>
-                  el
-                    .hover((s) => s.bg(t.hover))
-                    .on_click((_event, cx) => {
+              row.fixed
+                ? tag(t, row.name)
+                : button(
+                    t,
+                    `exit-${index}`,
+                    row.name,
+                    (cx) => {
                       this.exit = row.name;
                       this.inputs.exitName.set_value(row.name);
                       this.inputs.exitName.focus();
                       cx.notify();
-                    }),
-                )
-                .child(row.name),
+                    },
+                    { kind: this.exit === row.name ? "selected" : "plain" },
+                  ),
             )
             .child(
               div()

@@ -46,7 +46,8 @@ import {
   starvedAt,
   tokensByBlock,
 } from "./floor.js";
-import { chip, handStrip, picker } from "./parts.js";
+import { button, card, chip, handStrip, picker, row } from "./parts.js";
+import { fade } from "./style.js";
 import { killCommand, meterOf, panelOf, powerBadges } from "./power.js";
 import { badgeView, meterView, powerPanel } from "./power-panel.js";
 import { lastLines } from "./screen.js";
@@ -717,17 +718,9 @@ export default class Factory extends View {
       .items_center()
       .children(
         TABS.map((tab) =>
-          div()
-            .id(`tab-${tab}`)
-            .px(8)
-            .py(2)
-            .rounded(4)
-            .font_semibold()
-            .bg(tab === this.tab ? t.selected : t.surface)
-            .text_color(tab === this.tab ? t.foreground : t.muted)
-            .hover((s) => s.bg(t.hover))
-            .on_click((_event, cx) => this.showTab(tab, cx))
-            .child(tab),
+          button(t, `tab-${tab}`, tab, (cx) => this.showTab(tab, cx), {
+            kind: tab === this.tab ? "selected" : "plain",
+          }).font_semibold(),
         ),
       );
   }
@@ -917,14 +910,12 @@ export default class Factory extends View {
   // An idle project, or a space in no project: its name over its terminals.
   tile(t, { key, name, chips, project, folder, space }) {
     const z = this.zoom;
-    return v_flex()
-      .id(`tile-${key}`)
+    return card(t, `tile-${key}`)
+      .flex()
+      .flex_col()
       .flex_none()
       .gap(4 * z)
       .p(6 * z)
-      .rounded(6)
-      .border(1)
-      .border_color(t.border)
       .text_size(11 * z)
       .child(
         h_flex()
@@ -984,16 +975,14 @@ export default class Factory extends View {
               this.production?.blocks.filter((block) => block.project === box.project) ?? [],
             );
     const tools = box.outside ? null : this.desk.tools(t, box.project);
-    return v_flex()
-      .id(`line-${box.project}`)
+    return card(t, `line-${box.project}`)
+      .flex()
+      .flex_col()
       .on_size_change((size, cx) => this.measured(box.project, size, cx))
       .flex_none()
       .gap(6 * z)
       .p(8 * z)
-      .rounded(6)
-      .border(1)
-      .border_color(trouble !== null ? t.blocked : t.border)
-      .bg(t.surface)
+      .when(trouble !== null, (el) => el.border_color(t.blocked))
       .when(box.outside, (el) => el.opacity(0.55))
       .child(
         h_flex()
@@ -1127,7 +1116,8 @@ export default class Factory extends View {
             .whitespace_nowrap(),
         ),
       )
-      .hover((s) => s.border_color(t.foreground))
+      .cursor_pointer()
+      .hover((s) => s.border_color(t.accent))
       .tooltip(
         `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.glance?.key === token.key && this.glance.text !== "" ? `\n\n${this.glance.text}` : ""}`,
       )
@@ -1158,6 +1148,8 @@ export default class Factory extends View {
       .text_color(t.canvas)
       .font_semibold()
       .text_size(9)
+      .cursor_pointer()
+      .hover((s) => s.bg(fade(t.blocked, 0.75)))
       .flex()
       .items_center()
       .justify_center()
@@ -1254,30 +1246,28 @@ export default class Factory extends View {
       )
       .children(
         needs.agents.map((agent) =>
-          v_flex()
-            .id(`needs-${agent.terminal}`)
+          row(t, `needs-${agent.terminal}`, () =>
+            this.showTerminal({ terminal: agent.terminal, title: agent.title, status: "blocked" }),
+          )
+            .flex()
+            .flex_col()
             .gap(2)
             .p(6)
             .rounded(4)
-            .border(1)
+            .border_l(2)
             .border_color(t.blocked)
-            .hover((s) => s.bg(t.hover))
             .tooltip("Show this terminal")
-            .on_click(() =>
-              this.showTerminal({ terminal: agent.terminal, title: agent.title, status: "blocked" }),
-            )
             .child(div().child(`${agent.program}: ${agent.title}`))
             .child(div().text_color(t.muted).text_size(11).child(agent.space)),
         ),
       )
       .children(
         needs.alerts.map((alert, index) =>
-          v_flex()
+          card(t, null)
+            .flex()
+            .flex_col()
             .gap(4)
-            .p(6)
-            .rounded(4)
-            .border(1)
-            .border_color(t.border)
+            .p(8)
             .child(div().child(alert.text))
             .when(alert.detail !== null, (el) =>
               el.child(div().text_color(t.muted).text_size(11).child(alert.detail)),
@@ -1302,22 +1292,22 @@ export default class Factory extends View {
       .gap(4)
       .when(found.length > 0, (el) => el.child(div().font_semibold().child("findings")))
       .children(
-        found.map((finding, index) =>
-          div()
-            .id(`finding-${index}`)
-            .text_size(11)
-            .text_color(t.muted)
-            .when(finding.block !== undefined, (el) =>
-              el.on_click((_event, cx) => this.desk.select(finding.project, finding.block, cx)),
-            )
-            .when(finding.kind === "hog" || finding.kind === "leftover", (el) =>
-              el.on_click((_event, cx) => {
+        found.map((finding, index) => {
+          const toPower = finding.kind === "hog" || finding.kind === "leftover";
+          const onClick = toPower
+            ? (_event, cx) => {
                 this.sideTab = "power";
                 cx.notify();
-              }),
-            )
-            .child(findingText(finding)),
-        ),
+              }
+            : finding.block !== undefined
+              ? (_event, cx) => this.desk.select(finding.project, finding.block, cx)
+              : undefined;
+          return card(t, `finding-${index}`, { onClick })
+            .p(6)
+            .text_size(11)
+            .text_color(t.muted)
+            .child(findingText(finding));
+        }),
       );
   }
 
@@ -1334,12 +1324,11 @@ export default class Factory extends View {
   }
 
   detail(t, token) {
-    return v_flex()
+    return card(t, null, { selected: true })
+      .flex()
+      .flex_col()
       .gap(4)
-      .p(6)
-      .rounded(4)
-      .border(1)
-      .border_color(t.accent)
+      .p(8)
       .child(div().font_semibold().child(`${token.key}  ${token.label}`))
       .child(
         div()
@@ -1409,7 +1398,8 @@ export default class Factory extends View {
                 `${choice.label} ${key}`,
               );
             },
-          ).when(armed, (el) => el.border_color(t.blocked));
+            { kind: choice.confirm ? "danger" : "plain", armed },
+          );
         }),
       );
   }

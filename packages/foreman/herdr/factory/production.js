@@ -3,7 +3,7 @@
 // (`page`) and the handlers belong to the floor's view (`main.js`).
 import { div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { picker } from "./parts.js";
+import { picker, row as clickRow } from "./parts.js";
 import {
   LAUNCHERS,
   MEASURES,
@@ -135,15 +135,13 @@ const list = (t, title, rows, picked, on) =>
 const listRow = (t, row, isPicked, on) => {
   const color = t[colorName(row.key)];
   const short = coverageText(row.coverage);
-  return h_flex()
-    .id(`row-${row.key}`)
+  return clickRow(t, `row-${row.key}`, (_event, cx) => on.toggle(row.key, cx))
+    .flex()
     .gap(8)
     .items_center()
     .px(4)
     .py(2)
     .rounded(4)
-    .hover((s) => s.bg(t.hover))
-    .on_click((_event, cx) => on.toggle(row.key, cx))
     .child(
       div()
         .w(10)

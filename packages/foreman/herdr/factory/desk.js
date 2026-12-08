@@ -16,7 +16,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { Editor } from "./editor.js";
 import { Requests } from "./requests.js";
-import { chip } from "./parts.js";
+import { card, chip } from "./parts.js";
 import { definitionRefusal } from "./definition.js";
 import { entrySummary } from "./editor-exits.js";
 import { reasonOf } from "./rpc.js";
@@ -219,10 +219,30 @@ export class Desk {
     const picked = focused && this.selection.has(block.id);
     const running = tokens.some((token) => token.state === "running");
     const waiting = focused && this.editor.rejoining !== null;
-    const border = waiting || picked || selected ? t.accent : running ? t.working : t.border;
+    const marked = waiting || picked || selected;
     const agent = agentAt(tokens);
-    return h_flex()
-      .id(`block-${project}-${block.id}`)
+    const onClick = (event, cx) => {
+      // The first click of a double-click already selected the block.
+      if (event.click_count === 2) {
+        if (agent !== null) this.floor.showAgent(agent);
+        return;
+      }
+      if (focused && this.editor.clickedBlock(block, cx)) return;
+      if (focused && event.modifiers?.shift === true && this.definition === null) {
+        if (this.selection.has(block.id)) this.selection.delete(block.id);
+        else this.selection.add(block.id);
+        this.selected = block.id;
+        this.followed = this.selectedNode();
+        this.editor.load(this.followed, cx);
+        cx.notify();
+        return;
+      }
+      this.selection = new Set();
+      this.select(project, selected ? null : block.id, cx);
+      cx.notify();
+    };
+    return card(t, `block-${project}-${block.id}`, { onClick, selected: marked })
+      .flex()
       .absolute()
       .left(block.x * z)
       .top(block.y * z)
@@ -232,34 +252,13 @@ export class Desk {
       .gap(4 * z)
       .items_center()
       .rounded(5 * z)
-      .border(selected || picked ? 2 : 1)
-      .border_color(border)
-      .bg(selected || picked ? t.selected : t.surface)
+      // A block stands inside its line's card, so it sinks to the canvas to stay a step apart.
+      .bg(selected || picked ? t.selected : t.canvas)
+      .when(!marked && running, (el) => el.border_color(t.working))
       .text_size(11 * z)
-      .hover((s) => s.bg(t.hover))
       .tooltip(
         `${block.id}\n${block.summary}${block.h >= 40 ? `\n${entrySummary(block)}` : ""}${agent === null ? "" : "\ndouble-click: its agent's terminal"}`,
       )
-      .on_click((event, cx) => {
-        // The first click of a double-click already selected the block.
-        if (event.click_count === 2) {
-          if (agent !== null) this.floor.showAgent(agent);
-          return;
-        }
-        if (focused && this.editor.clickedBlock(block, cx)) return;
-        if (focused && event.modifiers?.shift === true && this.definition === null) {
-          if (this.selection.has(block.id)) this.selection.delete(block.id);
-          else this.selection.add(block.id);
-          this.selected = block.id;
-          this.followed = this.selectedNode();
-          this.editor.load(this.followed, cx);
-          cx.notify();
-          return;
-        }
-        this.selection = new Set();
-        this.select(project, selected ? null : block.id, cx);
-        cx.notify();
-      })
       .child(div().child(block.icon))
       .child(
         div()
@@ -341,12 +340,11 @@ export class Desk {
     const block = drawing.blocks.find((one) => one.id === node.id);
     if (block === undefined) return null;
     const text = this.editor.instructionsView(t, node);
-    return v_flex()
+    return card(t, null, { selected: true })
+      .flex()
+      .flex_col()
       .gap(6)
-      .p(6)
-      .rounded(4)
-      .border(1)
-      .border_color(t.accent)
+      .p(8)
       .child(div().font_semibold().child(`${block.icon} ${block.id}`))
       .child(div().text_color(t.muted).child(`${this.focus} · ${block.kind} · ${block.summary}`))
       .child(this.editor.settings(t, node))
