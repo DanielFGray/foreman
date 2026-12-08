@@ -204,7 +204,8 @@ export const handStrip = (t, chips, z, onOpen, { armed, onEnd, badges }) =>
 // A RAM badge's colour for its tone (`toneOf` in `power.js`).
 export const toneColour = (t, tone) => (tone === "hot" ? t.blocked : tone === "warm" ? t.idle : t.muted);
 
-const statusColour = (t, status) => {
+// A herdr agent status's colour in the theme.
+export const statusColour = (t, status) => {
   switch (status) {
     case "working":
       return t.working;

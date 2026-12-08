@@ -152,6 +152,15 @@ reading.
   invisible anchor at the computed rectangle. A minimap in the floor's corner
   shows every line and the view; a click on it scrolls there. It hides when the
   view shows the whole floor.
+- **The switcher.** While the floor holds the keyboard, `/` or Ctrl+K opens a
+  card under the top bar with a text field over every task token, herdr agent
+  that is not a task's, other terminal and space, ranked by `fuzzyRank` (each
+  word of the query is a subsequence of the item's text; prefix and word-start
+  hits and runs score higher). A row gives the kind, name, project, status and
+  time in state. Up and Down move, Enter shows the pick as a click on its chip or
+  token would (`routeOf`; a space is selected), Escape closes. While the field
+  has text, everything the matches do not light is dimmed and the floor scrolls
+  to the best match's line. `herdr/factory/triage.js` holds the pure parts.
 - **Tokens move.** A token slides to its new place when its task moves. When
   the new place is on a wire, it rides that wire out of the block it left and
   through the wire's corners, one straight slide per segment (a task that
