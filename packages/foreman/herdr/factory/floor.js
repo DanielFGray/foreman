@@ -129,7 +129,7 @@ export const agentAt = (tokens) => {
   return agents.length === 1 ? agents[0] : null;
 };
 
-const isIdle = (box) =>
+export const isIdle = (box) =>
   box.tokens.length === 0 && !box.outside && box.stopped.length === 0 && box.unreachable === null;
 
 // Only blocks that do their work through runs can back up for want of capacity.
