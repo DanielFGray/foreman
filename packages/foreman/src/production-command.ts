@@ -28,11 +28,11 @@ export const productionView = (query: ProductionQuery) =>
     const done: ReadonlyArray<DoneTask> = items
       .filter((item) => item.lastActivityAt.getTime() >= since)
       .map(({ id, project, lastActivityAt }) => ({ id, project, lastActivityAt }));
-    const histories = yield* Effect.forEach(done, (task) => records.history(task.id), {
-      concurrency: 8,
-    });
+    // From the start of time, the closed runs already hold every author run.
+    const histories =
+      query.range === "all" ? [] : yield* records.history(done.map((task) => task.id));
 
     const byId = new Map<number, RunRecord>();
-    for (const run of [...closed, ...histories.flat()]) byId.set(run.id, run);
+    for (const run of [...closed, ...histories]) byId.set(run.id, run);
     return production([...byId.values()], done, query, now);
   });

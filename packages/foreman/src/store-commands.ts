@@ -148,7 +148,7 @@ export const taskShow = (input: { readonly id: string }) =>
       reading._tag === "Expanded"
         ? blockOf(place(reading.pipeline, factsOf(task, reading.pipeline)))
         : undefined;
-    const history = yield* records.history(task.id);
+    const history = yield* records.history([task.id]);
     const now = new Date(yield* Clock.currentTimeMillis);
     const summary = summarizeRuns(history, task.status, now);
     return { task, step, history, summary };

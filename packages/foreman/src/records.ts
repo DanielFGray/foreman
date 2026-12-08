@@ -235,8 +235,8 @@ export class Records extends Context.Service<Records>()("Records", {
         review: runs.lastStarts("review"),
       }).pipe(as("read run starts")),
 
-      /** The history of one task's runs, with their times, oldest first. */
-      history: (task: string) => runs.recordsOf([task]).pipe(as("read run history")),
+      /** The runs of these tasks, with their times, oldest first, in one read. */
+      history: (tasks: ReadonlyArray<string>) => runs.recordsOf(tasks).pipe(as("read run history")),
 
       /** The runs that closed at or after `since`: see `Runs.closedSince`. */
       closedSince: (since: Date) => runs.closedSince(since).pipe(as("read closed runs")),
