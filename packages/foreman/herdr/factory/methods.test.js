@@ -17,7 +17,7 @@ const missingCalls = (source) => {
 describe("mod classes", () => {
   for (const file of FILES) {
     test(`${file} calls only methods it defines`, () => {
-      expect(missingCalls(readFileSync(new URL(file, import.meta.url), "utf8"))).toEqual([]);
+      expect(missingCalls(readFileSync(`${import.meta.dir}/${file}`, "utf8"))).toEqual([]);
     });
   }
 
