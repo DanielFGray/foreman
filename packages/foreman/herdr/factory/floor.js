@@ -186,3 +186,46 @@ export const beltSlots = (points, count) => {
     return { x: points[0][0], y: points[0][1] };
   });
 };
+
+// How fast a token rides a belt, in drawing px per ms: the same speed on every
+// segment, so a long wire takes longer than a short one.
+export const RIDE_SPEED = 0.25;
+
+// Where a token stands, as a string that changes when it moves to another
+// block or arrives by another wire. A move to a new place is what starts a ride.
+export const placeOf = (token) =>
+  `${token.node}|${token.via ? `${token.via.from}:${token.via.port}` : ""}`;
+
+// The way a token takes to its slot on a wire: out of the wire's start, through
+// each corner before the slot, to the slot. GPUI transitions only straight
+// lines, so the path is a list of steps, one straight slide each: `{x, y, ms}`
+// is where the step ends and how long it takes. The first step slides from
+// `fromXY` (where the token was drawn) to the wire's start. The slot is taken
+// to lie on the wire.
+export const ridePath = (wirePoints, fromXY, toXY) => {
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const distToLeg = (k) => {
+    const [a, b] = [wirePoints[k], wirePoints[k + 1]];
+    const len2 = dist(a, b) ** 2;
+    const f =
+      len2 === 0
+        ? 0
+        : Math.max(
+            0,
+            Math.min(
+              1,
+              ((toXY[0] - a[0]) * (b[0] - a[0]) + (toXY[1] - a[1]) * (b[1] - a[1])) / len2,
+            ),
+          );
+    return dist([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], toXY);
+  };
+  let leg = 0;
+  for (let k = 1; k < wirePoints.length - 1; k++) if (distToLeg(k) < distToLeg(leg)) leg = k;
+  const way = [fromXY, ...wirePoints.slice(0, leg + 1), toXY];
+  const steps = [];
+  for (let k = 1; k < way.length; k++) {
+    const length = dist(way[k - 1], way[k]);
+    if (length > 0) steps.push({ x: way[k][0], y: way[k][1], ms: length / RIDE_SPEED });
+  }
+  return steps;
+};

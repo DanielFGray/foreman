@@ -17,7 +17,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, props, run, theme } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
-import { alertMarksOf, floorOf, LANE_NAMES, tokensByBlock } from "./floor.js";
+import { alertMarksOf, floorOf, LANE_NAMES, placeOf, ridePath, tokensByBlock } from "./floor.js";
 import { chip } from "./parts.js";
 import { INITIAL_PICKS, toggled } from "./chart.js";
 import { productionPage } from "./production.js";
@@ -39,6 +39,8 @@ export default class Factory extends View {
     this.marks = alertMarksOf([]);
     this.connection = "connecting";
     this.selected = null;
+    // Each token's last drawn place and, while it rides a wire, its ride.
+    this.drawn = new Map();
     this.armed = null;
     this.flash = null;
     this.zoom = 1;
@@ -60,6 +62,7 @@ export default class Factory extends View {
     // event handler's cx has expired, so every redraw from a stream uses it,
     // and so does work a stream value starts.
     this.redraw = () => cx.notify();
+    this.after = (ms, fn) => cx.timer.after(ms, fn);
     this.later = (fn) => cx.spawn(async (cx) => fn(cx));
     // Shows an agent's terminal: herdr-app switches to its space and tab.
     this.jump = (terminal) => run("agent.focus", { terminal });
@@ -70,6 +73,11 @@ export default class Factory extends View {
       (factory) => {
         this.factory = factory;
         this.marks = alertMarksOf(factory.alerts);
+        // A token that left the floor takes its ride with it.
+        const keys = new Set(
+          floorOf(factory).lines.flatMap((line) => line.box.tokens.map((token) => token.key)),
+        );
+        for (const key of this.drawn.keys()) if (!keys.has(key)) this.drawn.delete(key);
         this.desk.follow(
           floorOf(factory)
             .lines.filter((line) => !line.box.outside)
@@ -384,7 +392,7 @@ export default class Factory extends View {
               definitionOpen ? [] : box.tokens,
               {
                 block: (block, tokens) => this.desk.blockView(t, box.project, block, tokens),
-                token: (token, x, y, size) => this.token(t, { token, x, y, size }),
+                token: (token, x, y, size, wire) => this.token(t, { token, x, y, size, wire }),
                 over: this.desk.pluses(t, box.project, drawing),
               },
               z,
@@ -442,21 +450,56 @@ export default class Factory extends View {
     cx.notify();
   }
 
-  token(t, { token, x, y, size }) {
+  // Where to draw a token now. A token that moved to a place on a wire rides
+  // it: it is drawn at each waypoint of `ridePath` in turn, and GPUI slides it
+  // straight to each. The ride ends at the live position, so a slot that
+  // shifted meanwhile is not missed. A token that moves again drops its ride.
+  ridePosition(token, x, y, wire) {
+    const place = placeOf(token);
+    const last = this.drawn.get(token.key);
+    let ride = last?.ride;
+    if (last !== undefined && last.place !== place) {
+      ride = undefined;
+      if (wire !== undefined) {
+        const steps = ridePath(wire, [last.x, last.y], [x, y]);
+        if (steps.length > 0) ride = { steps, at: 0 };
+      }
+    }
+    const here = ride === undefined ? { x, y, ms: SLIDE_MS } : ride.steps[ride.at];
+    const entry = { place, x: here.x, y: here.y, ride };
+    this.drawn.set(token.key, entry);
+    if (ride !== undefined && last?.ride !== ride) {
+      this.after(here.ms, () => this.advanceRide(token.key, ride));
+    }
+    return here;
+  }
+
+  advanceRide(key, ride) {
+    const entry = this.drawn.get(key);
+    // The token left the floor, or moved again: this ride is not its ride.
+    if (entry?.ride !== ride) return;
+    ride.at += 1;
+    if (ride.at >= ride.steps.length) entry.ride = undefined;
+    else this.after(ride.steps[ride.at].ms, () => this.advanceRide(key, ride));
+    this.redraw();
+  }
+
+  token(t, { token, x, y, size, wire }) {
+    const here = this.ridePosition(token, x, y, wire);
     const selected = this.selected === token.key;
     return div()
       .id(`token-${token.key}`)
       .absolute()
-      .left(x)
-      .top(y)
+      .left(here.x)
+      .top(here.y)
       .w(size)
       .h(size)
       .rounded(3)
       .bg(colorOf(t, token.state))
       .border(selected ? 2 : 1)
       .border_color(selected ? t.accent : t.canvas)
-      .transition("left", SLIDE_MS)
-      .transition("top", SLIDE_MS)
+      .transition("left", here.ms)
+      .transition("top", here.ms)
       .when(token.state === "running", (el) =>
         el.loop("opacity", { from: 0.55, to: 1, period: 1400 }),
       )

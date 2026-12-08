@@ -7,6 +7,9 @@ import {
   blockStatsOf,
   floorOf,
   jumpOf,
+  RIDE_SPEED,
+  ridePath,
+  placeOf,
 } from "./floor.js";
 
 const box = (project, column, row, tokens = [], extra = {}) => ({
@@ -259,5 +262,69 @@ describe("beltsOf", () => {
     const { belts, rows } = beltsOf(drawing, tokens);
     expect(belts).toEqual([]);
     expect(rows.get("gate")).toEqual(tokens);
+  });
+});
+
+describe("ridePath", () => {
+  const wire = [
+    [0, 0],
+    [100, 0],
+    [100, 50],
+    [160, 50],
+  ];
+
+  test("a token rides from the wire's start through its corners to the slot", () => {
+    const steps = ridePath(wire, [-20, 0], [140, 50]);
+    expect(steps.map(({ x, y }) => [x, y])).toEqual([
+      [0, 0],
+      [100, 0],
+      [100, 50],
+      [140, 50],
+    ]);
+  });
+
+  test("a slot on the first leg passes no corner", () => {
+    const steps = ridePath(wire, [-20, 0], [60, 0]);
+    expect(steps.map(({ x, y }) => [x, y])).toEqual([
+      [0, 0],
+      [60, 0],
+    ]);
+  });
+
+  test("a slot at a corner is reached once", () => {
+    const steps = ridePath(wire, [-20, 0], [100, 50]);
+    expect(steps.map(({ x, y }) => [x, y])).toEqual([
+      [0, 0],
+      [100, 0],
+      [100, 50],
+    ]);
+  });
+
+  test("every segment takes its length over one speed", () => {
+    const steps = ridePath(wire, [0, -30], [140, 50]);
+    expect(steps.map(({ ms }) => ms)).toEqual([
+      30 / RIDE_SPEED,
+      100 / RIDE_SPEED,
+      50 / RIDE_SPEED,
+      40 / RIDE_SPEED,
+    ]);
+  });
+
+  test("a token already at the wire's start has no first segment", () => {
+    const steps = ridePath(wire, [0, 0], [60, 0]);
+    expect(steps).toEqual([{ x: 60, y: 0, ms: 60 / RIDE_SPEED }]);
+  });
+});
+
+describe("placeOf", () => {
+  const token = (node, via = { from: "a", port: "p" }) => ({ node, via });
+
+  test("the same node and wire is the same place", () => {
+    expect(placeOf(token("gate"))).toBe(placeOf(token("gate")));
+  });
+
+  test("another node or another wire is another place", () => {
+    expect(placeOf(token("gate"))).not.toBe(placeOf(token("review")));
+    expect(placeOf(token("gate"))).not.toBe(placeOf(token("gate", { from: "a", port: "q" })));
   });
 });

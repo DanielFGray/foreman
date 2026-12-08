@@ -68,9 +68,11 @@ reading.
 - **Zoom.** Ctrl+wheel or a pinch zooms the floor; a plain wheel scrolls it.
   GPUI has no transform that scales an element, so the drawing multiplies its
   own coordinates by the zoom.
-- **Tokens move.** A token slides to its new place when its task moves, and
-  pulses while its agent runs. A click selects it; the side panel then shows
-  the task, what it waits for, and its actions.
+- **Tokens move.** A token slides to its new place when its task moves. When
+  the new place is on a wire, it rides that wire out of the block it left and
+  through the wire's corners, one straight slide per segment (a task that
+  passed gates in one reading rides only the last wire). A token pulses while its agent runs. A click selects
+  it; the side panel then shows the task, what it waits for, and its actions.
 - **Editing is always on** (`herdr/factory/desk.js`). A click on a block
   selects it and focuses its line: the side panel shows the block's settings,
   exits and instructions, and the tasks at it; the focused line shows a "+" on
