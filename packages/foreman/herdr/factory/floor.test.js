@@ -7,6 +7,7 @@ import {
   blockStatsOf,
   floorOf,
   jumpOf,
+  starvedAt,
 } from "./floor.js";
 
 const box = (project, column, row, tokens = [], extra = {}) => ({
@@ -259,5 +260,21 @@ describe("beltsOf", () => {
     const { belts, rows } = beltsOf(drawing, tokens);
     expect(belts).toEqual([]);
     expect(rows.get("gate")).toEqual(tokens);
+  });
+});
+
+describe("starvedAt", () => {
+  const starved = [
+    { node: "c/author", accounts: ["openai"] },
+    { node: "review", accounts: ["claude"] },
+  ];
+
+  test("a block inside a composite tags the composite that covers it", () => {
+    expect(starvedAt(starved, { id: "c", covers: ["c/author"] })).toEqual(["openai"]);
+  });
+
+  test("a block tags itself, and a block no entry names is not tagged", () => {
+    expect(starvedAt(starved, { id: "review" })).toEqual(["claude"]);
+    expect(starvedAt(starved, { id: "author" })).toEqual([]);
   });
 });

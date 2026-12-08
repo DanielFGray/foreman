@@ -65,8 +65,7 @@ const WORKING_KINDS = new Set(["agent", "check"]);
 // inside an expanded composite stands at the composite; a blocked task, or one
 // at no block of the drawing, stands at none.
 export const tokensByBlock = (drawing, tokens) => {
-  const blockOf = (node) =>
-    drawing.blocks.find((block) => block.id === node || block.covers?.includes(node))?.id;
+  const blockOf = (node) => drawing.blocks.find((block) => shows(block, node))?.id;
   const byBlock = new Map();
   for (const token of tokens) {
     const block = token.node === null || token.lane === "blocked" ? undefined : blockOf(token.node);
@@ -88,7 +87,7 @@ export const blockStatsOf = (drawing, tokens, blocks) => {
       block.id,
       {
         perHour: blocks
-          .filter((stat) => stat.node === block.id || block.covers?.includes(stat.node))
+          .filter((stat) => shows(block, stat.node))
           .reduce((sum, stat) => sum + stat.perHour, 0),
         waiting: (byBlock.get(block.id) ?? []).filter((token) => token.state === "waiting").length,
         bottleneck: false,
@@ -138,7 +137,7 @@ export const beltsOf = (drawing, tokens) => {
               (candidate) =>
                 candidate.from === token.via.from &&
                 candidate.port === token.via.port &&
-                (candidate.to === id || block.covers?.includes(candidate.to)),
+                shows(block, candidate.to),
             )
           : undefined;
       if (wire === undefined) {
@@ -186,3 +185,15 @@ export const beltSlots = (points, count) => {
     return { x: points[0][0], y: points[0][1] };
   });
 };
+
+// Whether a drawn block stands for pipeline node `node`: the block itself, or
+// a composite whose expansion holds it.
+export const shows = (block, node) => block.id === node || (block.covers?.includes(node) ?? false);
+
+// The spent accounts that stop a drawn block (`FactoryBox.starved`): its own,
+// or those of any block inside a composite it stands for. Empty when none.
+export const starvedAt = (starved, block) => [
+  ...new Set(
+    starved.filter((entry) => shows(block, entry.node)).flatMap((entry) => entry.accounts),
+  ),
+];

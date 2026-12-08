@@ -17,7 +17,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, props, run, theme } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
-import { alertMarksOf, floorOf, LANE_NAMES, tokensByBlock } from "./floor.js";
+import { alertMarksOf, floorOf, LANE_NAMES, starvedAt, tokensByBlock } from "./floor.js";
 import { chip } from "./parts.js";
 import { INITIAL_PICKS, toggled } from "./chart.js";
 import { productionPage } from "./production.js";
@@ -389,7 +389,7 @@ export default class Factory extends View {
                     box.project,
                     block,
                     tokens,
-                    this.quotaBadge(t, box, block.id),
+                    this.quotaBadge(t, box, block),
                   ),
                 token: (token, x, y, size) => this.token(t, { token, x, y, size }),
                 over: this.desk.pluses(t, box.project, drawing),
@@ -524,11 +524,11 @@ export default class Factory extends View {
   // A small "quota" tag on the corner of an agent block that cannot run now
   // because every seat it may use is on a spent account. The tooltip names the
   // accounts. Null for any other block.
-  quotaBadge(t, box, node) {
-    const stopped = box.starved.find((block) => block.node === node);
-    if (stopped === undefined) return null;
+  quotaBadge(t, box, block) {
+    const accounts = starvedAt(box.starved, block);
+    if (accounts.length === 0) return null;
     return div()
-      .id(`quota-${box.project}-${node}`)
+      .id(`quota-${box.project}-${block.id}`)
       .absolute()
       .top(-5 * this.zoom)
       .right(-5 * this.zoom)
@@ -538,7 +538,7 @@ export default class Factory extends View {
       .text_color(t.canvas)
       .font_semibold()
       .text_size(8 * this.zoom)
-      .tooltip(`out of quota: ${stopped.accounts.join(", ")}`)
+      .tooltip(`out of quota: ${accounts.join(", ")}`)
       .child("quota");
   }
 
