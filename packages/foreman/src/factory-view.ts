@@ -76,8 +76,16 @@ export type FactoryBox = typeof FactoryBox.Type;
 export const FactoryLink = S.Struct({ from: S.String, to: S.String, count: S.Int });
 export type FactoryLink = typeof FactoryLink.Type;
 
+/**
+ * What an alert is about, so the floor can mark it where it stands: `task`
+ * (the key is a token on the floor), `line` (the project's line) or `floor`
+ * (the whole factory, or a row the floor does not draw).
+ */
+export const ALERT_SCOPES = ["task", "line", "floor"] as const;
+
 /** Something that needs the operator, with the actions that answer it. */
 export const FactoryAlert = S.Struct({
+  scope: S.Literals(ALERT_SCOPES),
   key: S.NullOr(S.String),
   project: S.NullOr(S.String),
   text: S.String,

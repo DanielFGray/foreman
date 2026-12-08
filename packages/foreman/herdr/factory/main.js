@@ -17,7 +17,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, props, run, theme } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
-import { floorOf, LANE_NAMES, tokensByBlock } from "./floor.js";
+import { alertMarksOf, floorOf, LANE_NAMES, tokensByBlock } from "./floor.js";
 import { chip } from "./parts.js";
 import { INITIAL_PICKS, toggled } from "./chart.js";
 import { productionPage } from "./production.js";
@@ -35,6 +35,8 @@ const TABS = ["floor", "production"];
 export default class Factory extends View {
   init(_props, cx) {
     this.factory = null;
+    // Where each alert is marked on the floor (`alertMarksOf`), kept with the last factory.
+    this.marks = alertMarksOf([]);
     this.connection = "connecting";
     this.selected = null;
     this.armed = null;
@@ -67,6 +69,7 @@ export default class Factory extends View {
       null,
       (factory) => {
         this.factory = factory;
+        this.marks = alertMarksOf(factory.alerts);
         this.desk.follow(
           floorOf(factory)
             .lines.filter((line) => !line.box.outside)
@@ -404,6 +407,18 @@ export default class Factory extends View {
           .items_center()
           .text_size(12 * z)
           .child(div().font_semibold().child(box.project))
+          .when(this.marks.lines.has(box.project), (el) =>
+            el.child(
+              this.alertIcon(
+                t,
+                `alert-line-${box.project}`,
+                this.marks.lines.get(box.project),
+                (cx) => this.desk.select(box.project, null, cx),
+              )
+                .size(14 * z)
+                .text_size(10 * z),
+            ),
+          )
           .child(
             div()
               .text_color(trouble !== null ? t.blocked : t.muted)
@@ -445,6 +460,19 @@ export default class Factory extends View {
       .when(token.state === "running", (el) =>
         el.loop("opacity", { from: 0.55, to: 1, period: 1400 }),
       )
+      .when(this.marks.tasks.has(token.key), (el) =>
+        el.child(
+          this.alertIcon(t, `alert-${token.key}`, this.marks.tasks.get(token.key), (cx) => {
+            this.selected = token.key;
+            this.armed = null;
+            cx.notify();
+          })
+            .absolute()
+            .top(-size * 0.3)
+            .right(-size * 0.3)
+            .size(Math.max(8, size * 0.7)),
+        ),
+      )
       .hover((s) => s.border_color(t.foreground))
       .tooltip(
         `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${token.terminal === null ? "" : "\ndouble-click: its agent"}`,
@@ -459,6 +487,31 @@ export default class Factory extends View {
         this.armed = null;
         cx.notify();
       });
+  }
+
+  // A small round "!" for the alerts that mark one token or line. Its tooltip
+  // gives each reason; a click runs `onClick` and goes no further, so a token's
+  // own click does not also fire.
+  alertIcon(t, id, alerts, onClick) {
+    return div()
+      .id(id)
+      .flex_none()
+      .rounded(99)
+      .bg(t.blocked)
+      .text_color(t.canvas)
+      .font_semibold()
+      .text_size(9)
+      .flex()
+      .items_center()
+      .justify_center()
+      .tooltip(
+        alerts.map((a) => (a.detail === null ? a.text : `${a.text}\n${a.detail}`)).join("\n\n"),
+      )
+      .on_click((_event, cx) => {
+        cx.stop_propagation();
+        onClick(cx);
+      })
+      .child("!");
   }
 
   side(t) {
