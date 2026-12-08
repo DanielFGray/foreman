@@ -26,7 +26,6 @@
     "./view-names": "./src/view-names.ts",
     "./policy": "./src/policy.ts",
     "./policy-file": "./src/policy-file.ts",
-    "./metrics": "./src/metrics.ts",
     "./models-board": "./src/models-board.ts"
   },
   "scripts": {

@@ -36,7 +36,7 @@ import {
   ShownPipeline,
 } from "./pipeline-view.ts";
 import { TraceRequest } from "./trace-request.ts";
-import { MetricsRun } from "./metrics.ts";
+import { ProductionQuery, ProductionView } from "./production-view.ts";
 import { Candidate, ModelBoard, ModelWrite } from "./models-board.ts";
 import { Published, PublishedRow } from "./published-schema.ts";
 import { FactoryView } from "./factory-view.ts";
@@ -135,10 +135,10 @@ export const PipelineGraph = Rpc.make("PipelineGraph", {
   error: S.Union([PipelineError, RecordsError, TrackerError]),
 });
 
-/** The closed agent runs of the last `days` days, or of all time for null. */
-export const Metrics = Rpc.make("Metrics", {
-  payload: { days: S.NullOr(S.Int) },
-  success: S.Array(MetricsRun),
+/** The production tab: what the closed runs and the landed tasks of a range turned out. */
+export const Production = Rpc.make("Production", {
+  payload: ProductionQuery.fields,
+  success: ProductionView,
   error: S.Union([RecordsError, TrackerError]),
 });
 
@@ -271,7 +271,7 @@ export const UiContract = RpcGroup.make(
   PipelineTrace,
   PipelineSimulate,
   PipelineGraph,
-  Metrics,
+  Production,
   Models,
   ModelsCandidates,
   ModelsWrite,
