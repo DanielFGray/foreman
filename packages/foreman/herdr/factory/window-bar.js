@@ -8,6 +8,7 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { closeOverlay, panes, run, setShared, shared } from "herdr";
+import { button } from "./parts.js";
 import { TERMINAL_WINDOWS_KEY, WINDOWS_KEY } from "./windows.js";
 
 export const windowBar = (t, { task, label, terminal, overlay }) =>
@@ -22,7 +23,7 @@ export const windowBar = (t, { task, label, terminal, overlay }) =>
     .child(div().flex_1().truncate().child(heading(task, label, terminal)))
     .when(task !== null, (el) =>
       el.child(
-        button(
+        windowButton(
           t,
           "dock",
           "Close this window and show the agent beside the floor or in its tab",
@@ -34,7 +35,7 @@ export const windowBar = (t, { task, label, terminal, overlay }) =>
       ),
     )
     .child(
-      button(t, "×", "Close this window", () =>
+      windowButton(t, "×", "Close this window", () =>
         task === null ? unlist(TERMINAL_WINDOWS_KEY, terminal, overlay) : close(task, overlay),
       ),
     );
@@ -59,18 +60,10 @@ const heading = (task, label, terminal) =>
     ? (panes().find((pane) => pane.terminal === terminal)?.title ?? label)
     : `${task}  ${label}`;
 
-const button = (t, text, tip, onClick) =>
-  div()
-    .id(`window-${text}`)
-    .px(6)
-    .rounded(4)
-    .border(1)
-    .border_color(t.border)
-    .hover((s) => s.bg(t.hover))
+const windowButton = (t, text, tip, onClick) =>
+  button(t, `window-${text}`, text, (cx) => {
+    cx.stop_propagation();
+    onClick();
+  })
     .tooltip(tip)
-    .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-    .on_click((_event, cx) => {
-      cx.stop_propagation();
-      onClick();
-    })
-    .child(text);
+    .on_mouse_down("left", (_event, cx) => cx.stop_propagation());

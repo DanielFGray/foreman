@@ -1,6 +1,7 @@
 // Small pieces the Foreman pane's views draw.
 import { div, image, PathBuilder, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { buttonFill, buttonHover, fade } from "./style.js";
 
 // Every wire as one stroked path over the whole drawing, with its label at its
 // anchor. Across, a label sits above its level stretch. Down, it sits on its
@@ -43,16 +44,58 @@ export const wiresLayer = (drawing, z, t) => {
   return layer.children([...paths, ...labels]);
 };
 
-export const chip = (t, label, id, onClick) =>
-  div()
+// The floor has three levels, each a step apart: the canvas, cards on it
+// (`card`) and buttons on a card (`button`). `tag` and `row` are the two things
+// that must not read as either.
+
+// A clickable control: a filled shape with no edge, so it cannot pass for a card.
+// `kind` is plain, primary, danger or selected; `armed` fills a danger button
+// that waits for a second click.
+export const button = (t, id, label, onClick, { kind = "plain", armed = false } = {}) => {
+  const primary = kind === "primary";
+  const loud = kind === "selected" || (kind === "danger" && armed);
+  const fill = primary
+    ? (t.solid ?? t.accent)
+    : kind === "selected"
+      ? t.accent
+      : loud
+        ? t.blocked
+        : buttonFill(t);
+  const ink = primary
+    ? (t.solid_foreground ?? t.accent_foreground)
+    : kind === "selected"
+      ? t.accent_foreground
+      : kind === "danger"
+        ? armed
+          ? t.canvas
+          : t.blocked
+        : t.foreground;
+  return div()
     .id(id)
     .px(6)
-    .rounded(4)
-    .border(1)
-    .border_color(t.border)
-    .hover((s) => s.bg(t.hover))
+    .py(2)
+    .rounded(5)
+    .bg(fill)
+    .text_color(ink)
+    .cursor_pointer()
+    .hover((s) =>
+      s.bg(
+        loud
+          ? fill
+          : primary
+            ? fade(fill, 0.85)
+            : kind === "danger"
+              ? fade(t.blocked, 0.3)
+              : buttonHover(t),
+      ),
+    )
+    .active((s) => s.bg(loud ? fill : primary ? fade(fill, 0.7) : fade(t.accent, 0.5)))
     .on_click((_event, cx) => onClick(cx))
     .child(label);
+};
+
+// A button under its old name: a label, an id, a click.
+export const chip = (t, label, id, onClick, options) => button(t, id, label, onClick, options);
 
 // One choice among a few, the current one marked.
 export const picker = (t, label, choices, current, onPick) =>
@@ -63,20 +106,47 @@ export const picker = (t, label, choices, current, onPick) =>
     .child(div().w(64).text_color(t.muted).child(label))
     .children(
       choices.map((choice) =>
-        div()
-          .id(`${label}-${choice}`)
-          .px(6)
-          .rounded(4)
-          .border(1)
-          .border_color(choice === current ? t.accent : t.border)
-          .text_color(choice === current ? t.accent : t.foreground)
-          .hover((s) => s.bg(t.hover))
-          .on_click((_event, cx) => {
+        button(
+          t,
+          `${label}-${choice}`,
+          choice,
+          (cx) => {
             if (choice !== current) onPick(choice, cx);
-          })
-          .child(choice),
+          },
+          { kind: choice === current ? "selected" : "plain" },
+        ),
       ),
     );
+
+// A box on the canvas. Clickable when `onClick` is given: it hovers to a faded
+// accent edge, and a selected one keeps the full accent edge.
+export const card = (t, id, { onClick, selected = false } = {}) =>
+  div()
+    .when(id !== null, (el) => el.id(id))
+    .bg(t.surface)
+    .border(1)
+    .border_color(selected ? t.accent : t.border)
+    .rounded(8)
+    .shadow_xs()
+    .when(onClick !== undefined, (el) =>
+      el
+        .cursor_pointer()
+        .when(!selected, (e) => e.hover((s) => s.border_color(fade(t.accent, 0.55))))
+        .on_click((event, cx) => onClick(event, cx)),
+    );
+
+// A label that reads what it says and offers no click: colour only, a faint wash.
+export const tag = (t, label, colour = t.muted) =>
+  div().px(5).rounded(4).bg(fade(colour, 0.12)).text_color(colour).child(label);
+
+// A full-width clickable line in a list.
+export const row = (t, id, onClick) =>
+  div()
+    .id(id)
+    .w_full()
+    .cursor_pointer()
+    .hover((s) => s.bg(t.hover))
+    .on_click((event, cx) => onClick(event, cx));
 
 // A wire's way out of its block in words: its label, or the port foreman names it by.
 export const portName = (wire) =>
@@ -84,7 +154,7 @@ export const portName = (wire) =>
 
 // A strip of small chips, one per terminal that is not a task's agent
 // (`handsOf` in `floor.js`): the program's icon, else its name, with the
-// terminal's status as the colour of its border and dot. A click opens the
+// terminal's status as the colour of its border and dot (a hover rings it in the accent). A click opens the
 // terminal in a window; the tooltip gives its title and folder. A right-click
 // calls `onEnd` (the caller arms, then ends the terminal on the second click);
 // the chip whose terminal is `armed` asks "end?" and a click on it calls `onEnd`.
@@ -108,7 +178,8 @@ export const handStrip = (t, chips, z, onOpen, { armed, onEnd, badges }) =>
           .border_color(colour)
           .text_size(10 * z)
           .text_color(t.muted)
-          .hover((s) => s.bg(t.hover))
+          .cursor_pointer()
+          .hover((s) => s.bg(t.hover).border_color(t.accent))
           .tooltip(
             `${chip.title}\n${chip.folder}${badge === undefined ? "" : `\n${badge.tip}`}\nright-click: end this terminal`,
           )

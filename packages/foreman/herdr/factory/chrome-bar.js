@@ -7,6 +7,7 @@
 // window buttons where the system draws none. Add a group's items inside
 // `left` or `right` below.
 import { div } from "gpui-kit";
+import { button } from "./parts.js";
 import { h_flex } from "gpui-base";
 import { checking, keys, layout, run, shared, spaces, updates, window as windowState } from "herdr";
 import {
@@ -34,13 +35,13 @@ export const chromeBar = (t, view) => {
     .items_center()
     .children(
       toggles.map((toggle) =>
-        button(t, `panel-${toggle.id}`, toggle.label, toggle.on, `Show ${toggle.label}`, () =>
+        barButton(t, `panel-${toggle.id}`, toggle.label, toggle.on, `Show ${toggle.label}`, () =>
           choosePanel(view, space, toggle.on ? null : toggle.id),
         ),
       ),
     )
     .child(
-      button(
+      barButton(
         t,
         "palette",
         "Search or run",
@@ -50,7 +51,7 @@ export const chromeBar = (t, view) => {
       ),
     )
     .child(
-      button(t, "settings", "Settings", false, "Settings", () => run("app.settings"))
+      barButton(t, "settings", "Settings", false, "Settings", () => run("app.settings"))
         .relative()
         .when(updateReady(updates()), (el) =>
           el.child(div().absolute().top(2).right(2).size(5).rounded(3).bg(t.accent)),
@@ -62,7 +63,7 @@ export const chromeBar = (t, view) => {
     .child(div().px(6).text_color(t.muted).child(clockText(new Date())))
     .children(
       windowButtons(windowState()).map((one) =>
-        button(t, `window-${one.id}`, one.glyph, false, one.tip, () => run(one.command)),
+        barButton(t, `window-${one.id}`, one.glyph, false, one.tip, () => run(one.command)),
       ),
     );
   return h_flex()
@@ -80,25 +81,22 @@ export const chromeBar = (t, view) => {
     .child(right);
 };
 
-const button = (t, id, label, on, tip, onClick) =>
-  div()
-    .id(id)
-    .px(8)
-    .py(2)
-    .rounded(4)
-    .flex_none()
-    .when(on, (el) => el.bg(t.selected))
-    .text_color(on ? t.foreground : t.muted)
-    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .accessibility_label(tip)
-    .tooltip(tip)
-    .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-    .on_click((_event, cx) => {
+const barButton = (t, id, label, on, tip, onClick) =>
+  button(
+    t,
+    id,
+    label,
+    (cx) => {
       cx.stop_propagation();
       onClick();
       cx.notify();
-    })
-    .child(label);
+    },
+    { kind: on ? "selected" : "plain" },
+  )
+    .flex_none()
+    .accessibility_label(tip)
+    .tooltip(tip)
+    .on_mouse_down("left", (_event, cx) => cx.stop_propagation());
 
 // Runs the panel memory for the shown space and returns the toggles to draw.
 const syncPanels = (view) => {

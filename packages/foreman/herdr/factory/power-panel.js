@@ -4,7 +4,7 @@
 // floor's view (`main.js`).
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { chip, picker, toneColour } from "./parts.js";
+import { card, chip, picker, toneColour } from "./parts.js";
 import { seriesPoints } from "./chart.js";
 import { strokeOf } from "./production.js";
 import { levelName } from "./power.js";
@@ -36,6 +36,9 @@ export const meterView = (t, meter, pressure, onClick) =>
     .id("power-meter")
     .gap(4)
     .items_center()
+    .px(4)
+    .rounded(4)
+    .cursor_pointer()
     .hover((s) => s.bg(t.hover))
     .tooltip(
       `RAM ${meter.text} used (${Math.round(meter.share * 100)}%)\n${
@@ -154,10 +157,15 @@ export const powerPanel = (t, panel, power, state, on) => {
 };
 
 const section = (t, title, rows) =>
-  v_flex()
-    .gap(3)
-    .when(rows.length > 0, (el) => el.child(div().font_semibold().child(title)))
-    .children(rows);
+  rows.length === 0
+    ? div()
+    : card(t, null)
+        .flex()
+        .flex_col()
+        .p(8)
+        .gap(3)
+        .child(div().font_semibold().child(title))
+        .children(rows);
 
 const consumer = (t, row, name, detail = null) =>
   h_flex()
@@ -195,8 +203,10 @@ const leftoverRow = (t, one, armed, on) => {
         ),
     )
     .child(
-      chip(t, asking ? "end?" : "end", `end-${one.pid}`, (cx) => asking && on.end(one, cx))
-        .when(asking, (el) => el.border_color(t.blocked))
+      chip(t, asking ? "end?" : "end", `end-${one.pid}`, (cx) => asking && on.end(one, cx), {
+        kind: "danger",
+        armed: asking,
+      })
         .tooltip(`${one.cwd}\nright-click to arm, then click to end`)
         .on_mouse_down("right", (_event, cx) => on.end(one, cx)),
     );
