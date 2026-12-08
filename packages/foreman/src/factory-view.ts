@@ -69,6 +69,12 @@ export const FactoryBox = S.Struct({
   unreachable: S.NullOr(S.String),
   tokens: S.Array(FactoryToken),
   holds: S.Array(FactoryBlocker),
+  /**
+   * The agent blocks of the project's pipeline that cannot run now because
+   * every seat they may use is on a spent account: the block id and those
+   * accounts (providers).
+   */
+  starved: S.Array(S.Struct({ node: S.String, accounts: S.Array(S.String) })),
 });
 export type FactoryBox = typeof FactoryBox.Type;
 

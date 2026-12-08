@@ -112,6 +112,10 @@ reading.
   header, and a `floor` alert has no icon. The tooltip gives the reason. A click
   selects the token or focuses the line. The side panel still lists every alert
   with its actions (`alertMarksOf` in `herdr/factory/floor.js`).
+- **Out-of-quota tag.** An agent block that cannot run now shows a red "quota"
+  tag on its corner. Every seat its model rule may use is on a spent account.
+  The tooltip names the accounts. A block with one seat that can pay has no tag
+  (`starvedBlocks` in `src/starved.ts`).
 - **The side panel** shows the selected block, the selected token and the alerts, each with its
   actions. An action that ends or discards work (`cancel`, `close`, `kill`,
   `complete`, `release`, `requeue-fresh`) asks for a second click.

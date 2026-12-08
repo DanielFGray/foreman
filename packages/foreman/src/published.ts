@@ -75,6 +75,11 @@ export const publishedOf = (
       rungs: account.rungs,
       reviewers: account.reviewers,
     })),
+    starved: state.starved.map(({ project, node, accounts }) => ({
+      project,
+      node,
+      accounts: [...accounts],
+    })),
     rows: PUBLISHED_VIEWS.flatMap((view) =>
       rowsForView(view, state).map(publishedRow(view, state)),
     ),

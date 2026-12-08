@@ -32,6 +32,20 @@ describe("factoryOf", () => {
     expect(factory.running).toBe(1);
   });
 
+  test("a box lists the agent blocks of its project that are out of quota", () => {
+    const factory = factoryOf(
+      reading({
+        projects: ["app", "lib"],
+        starved: [{ project: "app", node: "author", accounts: ["acct-a", "acct-b"] }],
+      }),
+      [],
+    );
+    expect(boxOf(factory, "app").starved).toEqual([
+      { node: "author", accounts: ["acct-a", "acct-b"] },
+    ]);
+    expect(boxOf(factory, "lib").starved).toEqual([]);
+  });
+
   test("a blocked task the reading also places stands where it is placed", () => {
     const factory = factoryOf(reading({ placements: [placement("ts-a", "app")] }), [
       blocked("ts-a", "app", [blocker("ts-b", "app")]),
@@ -141,6 +155,7 @@ const reading = (input: {
   readonly landed?: Published["landed"];
   readonly stopped?: Published["stopped"];
   readonly rows?: ReadonlyArray<PublishedRow>;
+  readonly starved?: Published["starved"];
   readonly policyError?: string;
 }): Published => ({
   version: PUBLISHED_VERSION,
@@ -160,6 +175,7 @@ const reading = (input: {
     steps: { author: "on", climb: "on", review: "on", publish: "off", land: "on" },
   })),
   accounts: [],
+  starved: input.starved ?? [],
   rows: input.rows ?? [],
   placements: input.placements ?? [],
   stopped: input.stopped ?? [],
