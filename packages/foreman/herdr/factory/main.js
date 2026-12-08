@@ -53,7 +53,9 @@ import { projectDrawing } from "./drawing.js";
 import { alignedRect, centeredAt, fillZoom, fitZoom, flow, minimapOf, revealRect } from "./view.js";
 import { Desk } from "./desk.js";
 import {
+  mainCommands,
   placementOf,
+  routeOf,
   terminalWindowSpec,
   TERMINAL_WINDOWS_KEY,
   tidyPlaces,
@@ -246,10 +248,16 @@ export default class Factory extends View {
     this.fetchProduction();
   }
 
-  // Shows a task's agent where the layout's placement choice says (`windows.js`).
+  // Shows a task's agent where the layout's placement choice says (`routeOf`).
   showAgent(token) {
-    if (placementOf(layoutOptions()) === "window") this.undock(token);
-    else run("agent.focus", { terminal: token.terminal });
+    switch (routeOf(placementOf(layoutOptions()), { task: true, agent: true })) {
+      case "window":
+        return this.undock(token);
+      case "main":
+        return this.showInMain(token.terminal);
+      default:
+        return run("agent.focus", { terminal: token.terminal });
+    }
   }
 
   // Shows a task's agent in a floating window that follows the task, whatever the placement.
@@ -259,9 +267,26 @@ export default class Factory extends View {
     this.openWindow(token);
   }
 
-  // Shows any other terminal in a window, and lists it in the shared
-  // `TERMINAL_WINDOWS_KEY` so a tidy finds it (`windows.js`).
+  // Shows any other terminal ({ terminal, title, status }) where the layout's
+  // placement choice says; only an agent can show in the agent block.
   showTerminal(chip) {
+    switch (routeOf(placementOf(layoutOptions()), { task: false, agent: chip.status !== null })) {
+      case "main":
+        return this.showInMain(chip.terminal);
+      case "agent":
+        return run("agent.focus", { terminal: chip.terminal });
+      default:
+        return this.windowTerminal(chip);
+    }
+  }
+
+  showInMain(terminal) {
+    for (const [name, args] of mainCommands(terminal, spaces(), panes())) run(name, args);
+  }
+
+  // Shows a terminal in a window, and lists it in the shared
+  // `TERMINAL_WINDOWS_KEY` so a tidy finds it (`windows.js`).
+  windowTerminal(chip) {
     const listed = listOf(TERMINAL_WINDOWS_KEY);
     if (!listed.includes(chip.terminal))
       setShared(TERMINAL_WINDOWS_KEY, [...listed, chip.terminal]);

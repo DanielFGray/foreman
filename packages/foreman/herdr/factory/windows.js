@@ -21,15 +21,48 @@ export const WINDOWS_KEY = "factory.windows";
 // when the operator closes it.
 export const TERMINAL_WINDOWS_KEY = "factory.terminal-windows";
 
-// Where a picked agent shows, the layout's `factory_terminals` choice: a
+// Where a picked terminal shows, the layout's `factory_terminals` choice: a
 // window over the floor, the layout's agent block beside the floor (`split`;
-// the layout shows that block only while this is chosen), or its own space and
-// tab. Both `split` and `tab` are herdr's `agent.focus`: an agent block shows
-// the agent it chose.
-export const PLACEMENTS = ["window", "split", "tab"];
+// the layout shows that block only while this is chosen), its own space and
+// tab (`tab`), or the layout's terminal block below the floor (`main`).
+export const PLACEMENTS = ["window", "split", "tab", "main"];
 
 export const placementOf = (options) =>
   PLACEMENTS.includes(options?.factory_terminals) ? options.factory_terminals : "window";
+
+// How a terminal shows under `placement`: "window", "agent" (`agent.focus`,
+// which an agent block and an agent's tab obey) or "main" (`mainCommands`).
+// `task` is a task's agent; `agent` is any terminal whose program reports a
+// status. The agent block shows agents only, so a shell falls back to a window.
+// A task's agent under `tab` keeps `agent.focus`; every other terminal shows
+// in main.
+export const routeOf = (placement, { task, agent }) => {
+  switch (placement) {
+    case "split":
+      return agent ? "agent" : "window";
+    case "tab":
+      return task ? "agent" : "main";
+    case "main":
+      return "main";
+    default:
+      return "window";
+  }
+};
+
+// The commands that show `terminal` in the layout's terminal block, which
+// shows the active tab of the shown space: select that space and tab, then
+// focus the pane. Nothing for a terminal that has no pane.
+export const mainCommands = (terminal, spaces, panes) => {
+  const pane = panes.find((one) => one.terminal === terminal);
+  const space = pane && spaces.find((one) => one.tabs.some((tab) => tab.id === pane.tab));
+  return space === undefined
+    ? []
+    : [
+        ["space.select", { id: space.id }],
+        ["tab.select", { id: pane.tab }],
+        ["pane.focus", { pane: pane.pane }],
+      ];
+};
 
 // The folder name the install guide links this mod under (docs/factory.md);
 // the title bar inside each window is this mod with `part: "window"`.

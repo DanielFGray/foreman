@@ -99,6 +99,24 @@ export const alertMarksOf = (alerts) => {
   return { tasks, lines };
 };
 
+// What needs the operator: foreman's alerts and every herdr agent in state
+// `blocked` that the floor does not already show as a token (`skip` is the
+// token terminals), the longest-waiting first.
+export const needsYouOf = (alerts, agents, skip) => {
+  const skipped = new Set(skip);
+  const blocked = agents
+    .filter((agent) => agent.status === "blocked" && !skipped.has(agent.address))
+    .map((agent) => ({
+      terminal: agent.address,
+      title: agent.title,
+      space: agent.space_name,
+      program: agent.program.name,
+      since: agent.since,
+    }))
+    .sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity));
+  return { alerts, agents: blocked, count: alerts.length + blocked.length };
+};
+
 // The task whose agent a double-click on a block shows: the one task at the
 // block with a live agent. With several the click cannot say which, so the
 // inspector lists them instead.
