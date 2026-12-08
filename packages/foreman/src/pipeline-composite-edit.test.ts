@@ -49,6 +49,17 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
     expect(instance).toMatchObject({ kind: "composite", of: "review-loop", prefix: "" });
   });
 
+  test("positions stay on the blocks the drawing keeps, and go with the blocks it packs", () => {
+    const before = {
+      ...STANDARD_PIPELINES.checkout,
+      positions: { queue: { x: 10, y: 20 }, review: { x: 30, y: 40 } },
+    };
+    const made = makeComposite(before, ["review-gate", "review"], "review-loop");
+    expect(made._tag).toBe("Made");
+    if (made._tag !== "Made") return;
+    expect(made.pipeline.positions).toEqual({ queue: { x: 10, y: 20 } });
+  });
+
   test("the author alone expands to the same graph, ids and validation", () => {
     const before = STANDARD_PIPELINES.checkout;
     const made = makeComposite(before, ["author"], "author-step");

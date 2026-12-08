@@ -300,13 +300,29 @@ export type Workspace = "none" | "branch" | "worktree";
 export const Pipeline = S.Struct({ nodes: S.Array(PipelineNode) });
 export type Pipeline = typeof Pipeline.Type;
 
+/** Where a block stands on the operator's drawing, in drawing coordinates. */
+export const Position = S.Struct({ x: S.Finite, y: S.Finite });
+export type Position = typeof Position.Type;
+
 /**
  * The pipeline as the operator drew it, with composite instances still in
  * place. The pipelines file, drafts and definition `blocks` hold drawings;
  * every reader expands to a `Pipeline` before the engine reads it.
+ *
+ * `positions` is where the operator put each block, by id. A block with no
+ * entry is placed by the belt layout, so a file written before positions
+ * existed, and a block an edit just added, still draw. Positions are drawing
+ * state only: nothing that reads the graph looks at them.
  */
-export const Drawing = S.Struct({ nodes: S.Array(DrawnNode) });
+export const Drawing = S.Struct({
+  nodes: S.Array(DrawnNode),
+  positions: S.optional(S.Record(S.String, Position)),
+});
 export type Drawing = typeof Drawing.Type;
+
+/** The positions a drawing stores, or none when it stores none. */
+export const positionsOf = (drawing: Drawing): Readonly<Record<string, Position>> =>
+  drawing.positions ?? {};
 
 /**
  * An exit a task's run named: the block that named it, the exit's id, its
