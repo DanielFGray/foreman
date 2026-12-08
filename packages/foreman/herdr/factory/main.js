@@ -19,6 +19,8 @@ import { checking, props, run, theme } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
 import { floorOf, LANE_NAMES } from "./floor.js";
 import { chip } from "./parts.js";
+import { INITIAL_PICKS, toggled } from "./chart.js";
+import { productionPage } from "./production.js";
 import { choicesOf } from "./actions.js";
 import { projectDrawing, tokensByBlock } from "./drawing.js";
 import { Desk } from "./desk.js";
@@ -27,6 +29,8 @@ const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
 const SLIDE_MS = 450;
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 2;
+const PRODUCTION_REFRESH_MS = 60_000;
+const TABS = ["floor", "production"];
 
 export default class Factory extends View {
   init(_props, cx) {
@@ -37,6 +41,19 @@ export default class Factory extends View {
     this.flash = null;
     this.zoom = 1;
     this.desk = new Desk(this);
+    // The production tab's filters and the last good answer. The answer also
+    // feeds the floor drawing's per-block labels, so it is fetched whichever
+    // tab shows.
+    this.tab = "floor";
+    this.production = null;
+    this.productionFailed = null;
+    this.productionAsk = 0;
+    this.range = "24h";
+    this.launcher = "all";
+    this.project = null;
+    this.measure = "cost";
+    this.picked = new Set(INITIAL_PICKS);
+    this.focusSeen = null;
     if (checking()) return;
     // init's cx outlives the call; a stream value arrives long after any
     // event handler's cx has expired, so every redraw from a stream uses it,
@@ -69,6 +86,53 @@ export default class Factory extends View {
         cx.notify();
       }),
     );
+    cx.timer.every(PRODUCTION_REFRESH_MS, () => this.fetchProduction());
+    this.fetchProduction();
+  }
+
+  // Asks for production under the tab's filters. An answer to an older
+  // question than the latest is dropped, and a failure keeps the last answer.
+  fetchProduction() {
+    const ask = ++this.productionAsk;
+    const query = { range: this.range, launcher: this.launcher, project: this.project };
+    this.client.call("Production", query).then(
+      (view) => {
+        if (ask !== this.productionAsk) return;
+        this.production = view;
+        this.productionFailed = null;
+        this.redraw();
+      },
+      (error) => {
+        if (ask !== this.productionAsk) return;
+        this.productionFailed = reasonOf(error);
+        this.redraw();
+      },
+    );
+  }
+
+  // One filter changed: remember it and ask again (the measure only re-reads
+  // the answer already held).
+  filter(field, value, cx) {
+    this[field] = value;
+    cx.notify();
+    if (field !== "measure") this.fetchProduction();
+  }
+
+  showTab(tab, cx) {
+    if (tab === this.tab) return;
+    this.tab = tab;
+    cx.notify();
+    if (tab === "production") this.fetchProduction();
+  }
+
+  // Focusing a line on the floor sets the project picker to that line.
+  followFocus() {
+    const focus = this.desk.focus;
+    if (focus === this.focusSeen) return;
+    this.focusSeen = focus;
+    if (focus === null || focus === this.project) return;
+    this.project = focus;
+    this.later(() => this.fetchProduction());
   }
 
   async close() {
@@ -77,6 +141,8 @@ export default class Factory extends View {
 
   render() {
     const t = theme();
+    this.followFocus();
+    if (this.tab === "production") return this.productionTab(t);
     return v_flex()
       .size_full()
       .bg(t.canvas)
@@ -104,6 +170,61 @@ export default class Factory extends View {
       );
   }
 
+  productionTab(t) {
+    const page = {
+      view: this.production,
+      failed: this.productionFailed,
+      range: this.range,
+      launcher: this.launcher,
+      project: this.project,
+      measure: this.measure,
+      picked: this.picked,
+    };
+    const on = {
+      range: (value, cx) => this.filter("range", value, cx),
+      launcher: (value, cx) => this.filter("launcher", value, cx),
+      project: (value, cx) => this.filter("project", value, cx),
+      measure: (value, cx) => this.filter("measure", value, cx),
+      toggle: (key, cx) => {
+        this.picked = toggled(this.picked, key);
+        cx.notify();
+      },
+    };
+    return v_flex()
+      .size_full()
+      .bg(t.canvas)
+      .text_color(t.foreground)
+      .text_size(12)
+      .child(this.topBar(t))
+      .child(
+        div()
+          .flex_1()
+          .min_h(0)
+          .child(productionPage(t, page, on)),
+      );
+  }
+
+  // The two-way switch between the floor and the production tab.
+  tabSwitch(t) {
+    return h_flex()
+      .items_center()
+      .children(
+        TABS.map((tab) =>
+          div()
+            .id(`tab-${tab}`)
+            .px(8)
+            .py(2)
+            .rounded(4)
+            .font_semibold()
+            .bg(tab === this.tab ? t.selected : t.surface)
+            .text_color(tab === this.tab ? t.foreground : t.muted)
+            .hover((s) => s.bg(t.hover))
+            .on_click((_event, cx) => this.showTab(tab, cx))
+            .child(tab),
+        ),
+      );
+  }
+
   topBar(t) {
     const f = this.factory;
     const live = this.connection === "live";
@@ -114,7 +235,8 @@ export default class Factory extends View {
       .items_center()
       .border_b(1)
       .border_color(t.border)
-      .bg(t.surface);
+      .bg(t.surface)
+      .child(this.tabSwitch(t));
     if (f === null)
       return bar.child(
         div()
@@ -267,6 +389,7 @@ export default class Factory extends View {
                 over: this.desk.pluses(t, box.project, drawing),
               },
               z,
+              this.production?.blocks.filter((block) => block.project === box.project) ?? [],
             );
     const tools = box.outside ? null : this.desk.tools(t, box.project);
     return v_flex()
