@@ -75,8 +75,28 @@ describe("factoryOf", () => {
       { key: null, text: "app: its tracker does not answer", actions: [] },
       { key: "ts-a", text: "ts-a needs you", actions: ["intervene"] },
     ]);
+    expect(factory.alerts.map((found) => found.scope)).toEqual(["line", "line", "floor"]);
     expect(boxOf(factory, "app").stopped).toEqual(["no author block"]);
     expect(boxOf(factory, "app").unreachable).toBe("gh timed out");
+  });
+
+  test("an alert's scope says where the floor shows it: a token, a line or the floor", () => {
+    const held = { ...row("app", "attention", []), label: "held" };
+    const factory = factoryOf(
+      reading({
+        projects: ["app"],
+        placements: [placement("ts-a", "app")],
+        policyError: "bad file",
+        rows: [row("ts-a", "attention", ["intervene"]), row("ts-gone", "attention", []), held],
+      }),
+      [],
+    );
+    expect(factory.alerts.map(({ key, scope }) => ({ key, scope }))).toEqual([
+      { key: null, scope: "floor" },
+      { key: "ts-a", scope: "task" },
+      { key: "ts-gone", scope: "floor" },
+      { key: "app", scope: "line" },
+    ]);
   });
 
   test("gives each token the actions of the rows that name it", () => {
@@ -121,11 +141,12 @@ const reading = (input: {
   readonly landed?: Published["landed"];
   readonly stopped?: Published["stopped"];
   readonly rows?: ReadonlyArray<PublishedRow>;
+  readonly policyError?: string;
 }): Published => ({
   version: PUBLISHED_VERSION,
   dispatcher: { state: "running" },
   policy: S.decodeSync(Policy)({}),
-  policyError: null,
+  policyError: input.policyError ?? null,
   observedAt: NOW,
   availableMemory: null,
   workerMemory: {},

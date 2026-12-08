@@ -115,7 +115,7 @@ export const factoryOf = (reading: Published, blocked: ReadonlyArray<BlockedTask
     lanes: [...FACTORY_LANES],
     boxes,
     links,
-    alerts: alertsOf(reading),
+    alerts: alertsOf(reading, new Set(tokens.map((token) => token.key))),
     meters: reading.accounts.map(({ provider, plan, unreadable, windows }) => ({
       provider,
       plan,
@@ -200,7 +200,10 @@ const linksOf = (tokens: ReadonlyArray<FactoryToken>): ReadonlyArray<FactoryLink
  * not read, each stopped pipeline and unreachable tracker (which its box also
  * marks), and the dispatcher's attention rows.
  */
-const alertsOf = (reading: Published): ReadonlyArray<FactoryAlert> => [
+const alertsOf = (
+  reading: Published,
+  tokenKeys: ReadonlySet<string>,
+): ReadonlyArray<FactoryAlert> => [
   ...(reading.dispatcher?.state === "failed"
     ? [alert(null, "the dispatcher stopped", reading.dispatcher.detail)]
     : []),
@@ -217,7 +220,8 @@ const alertsOf = (reading: Published): ReadonlyArray<FactoryAlert> => [
   ),
   ...reading.rows
     .filter((row) => row.view === "attention")
-    .map((row) => ({
+    .map((row): FactoryAlert => ({
+      scope: attentionScope(row, tokenKeys),
       key: row.key,
       project: row.project,
       text: row.label,
@@ -226,7 +230,24 @@ const alertsOf = (reading: Published): ReadonlyArray<FactoryAlert> => [
     })),
 ];
 
+/**
+ * Where an attention row shows: on its token when the key is one on the
+ * floor, on its project's line when it is a held project (the only row keyed
+ * by the project it names), and in the panel alone otherwise (a spent account,
+ * a task the floor does not draw).
+ */
+const attentionScope = (
+  row: Published["rows"][number],
+  tokenKeys: ReadonlySet<string>,
+): FactoryAlert["scope"] =>
+  tokenKeys.has(row.key)
+    ? "task"
+    : row.project !== null && row.key === row.project
+      ? "line"
+      : "floor";
+
 const alert = (project: string | null, text: string, detail: string): FactoryAlert => ({
+  scope: project === null ? "floor" : "line",
   key: null,
   project,
   text,

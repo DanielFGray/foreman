@@ -32,6 +32,21 @@ export const floorOf = (factory) => {
   };
 };
 
+// Which alerts the floor marks where they stand, by the scope the server
+// gives each (`FactoryAlert.scope`): `tasks` maps a token's key to its alerts,
+// `lines` a project to the alerts that mark its line header. Floor-scope
+// alerts mark nothing; the side panel lists every alert regardless.
+export const alertMarksOf = (alerts) => {
+  const tasks = new Map();
+  const lines = new Map();
+  const add = (map, key, alert) => map.set(key, [...(map.get(key) ?? []), alert]);
+  for (const alert of alerts) {
+    if (alert.scope === "task" && alert.key !== null) add(tasks, alert.key, alert);
+    else if (alert.scope === "line" && alert.project !== null) add(lines, alert.project, alert);
+  }
+  return { tasks, lines };
+};
+
 // The terminal a double-click on a block jumps to: the agent's, when exactly
 // one task at the block has a live agent. With several the click cannot say
 // which, so the inspector lists them instead.

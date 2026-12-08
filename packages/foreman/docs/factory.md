@@ -106,6 +106,12 @@ reading.
   drops the edits and saves made on top of it.
 - **The top bar** shows the dispatcher, pause or resume, running agents
   against slots with − and +, free memory, the reading's time, and the meters.
+- **Alert icons.** An alert marks the floor where it stands, by its `scope`: a
+  `task` alert puts a red "!" on that task's token, a `line` alert (a stopped
+  pipeline, an unreachable tracker, a held project) puts one on the line's
+  header, and a `floor` alert has no icon. The tooltip gives the reason. A click
+  selects the token or focuses the line. The side panel still lists every alert
+  with its actions (`alertMarksOf` in `herdr/factory/floor.js`).
 - **The side panel** shows the selected block, the selected token and the alerts, each with its
   actions. An action that ends or discards work (`cancel`, `close`, `kill`,
   `complete`, `release`, `requeue-fresh`) asks for a second click.

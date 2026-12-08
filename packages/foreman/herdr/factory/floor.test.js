@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { blockStatsOf, floorOf, jumpOf } from "./floor.js";
+import { alertMarksOf, blockStatsOf, floorOf, jumpOf } from "./floor.js";
 
 const box = (project, column, row, tokens = [], extra = {}) => ({
   project,
@@ -13,6 +13,28 @@ const box = (project, column, row, tokens = [], extra = {}) => ({
   ...extra,
 });
 const token = { key: "t", lane: "queue" };
+
+describe("alertMarksOf", () => {
+  const alert = (scope, key, project) => ({ scope, key, project, text: "t", detail: null });
+
+  test("a task alert marks its token, and a line alert marks its project's line", () => {
+    const marks = alertMarksOf([
+      alert("task", "ts-a", "app"),
+      alert("task", "ts-a", "app"),
+      alert("line", null, "app"),
+      alert("line", "web", "web"),
+    ]);
+    expect(marks.tasks.get("ts-a")).toHaveLength(2);
+    expect(marks.lines.get("app")).toHaveLength(1);
+    expect(marks.lines.get("web")).toHaveLength(1);
+  });
+
+  test("a floor alert marks nothing, and a line alert with no project is dropped", () => {
+    const marks = alertMarksOf([alert("floor", null, null), alert("line", null, null)]);
+    expect(marks.tasks.size).toBe(0);
+    expect(marks.lines.size).toBe(0);
+  });
+});
 
 describe("floorOf", () => {
   test("orders the busy lines by column then row, and lists the idle projects by name", () => {
