@@ -227,7 +227,7 @@ export const MIGRATIONS = Migrator.fromRecord({
     ])
       yield* sql.unsafe(`DROP TABLE IF EXISTS ${table}`);
   }),
-  // One row per heavy command foreman ran under its machine-wide queue.
+  // One row per heavy command foreman ran under its machine-wide queue. Idempotent like the others: tests rewind the ledger and migrate again over a current schema.
   "0014_heavy_runs": Effect.gen(function* () {
     const sql = yield* SqlClient;
     for (const statement of HEAVY_RUNS) yield* sql.unsafe(statement);
@@ -313,7 +313,7 @@ const REVIEWERS_LEVELS = `CREATE TABLE reviewers (
  * `peak_bytes` is the cgroup's `memory.peak`, NULL when no scope was made.
  */
 const HEAVY_RUNS = [
-  `CREATE TABLE heavy_runs (
+  `CREATE TABLE IF NOT EXISTS heavy_runs (
     id             INTEGER PRIMARY KEY,
     started_at     TEXT NOT NULL,
     ended_at       TEXT NOT NULL,
@@ -327,7 +327,7 @@ const HEAVY_RUNS = [
     command        TEXT NOT NULL,
     label          TEXT
   )`,
-  `CREATE INDEX idx_heavy_runs_command ON heavy_runs(command, ended_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_heavy_runs_command ON heavy_runs(command, ended_at)`,
 ];
 
 export const MIGRATIONS_TABLE = "tasks_migrations";

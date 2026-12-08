@@ -24,6 +24,7 @@ import { TrackerError } from "./errors.ts";
 import type { Run } from "tasks";
 import { type AgentRun, Prompts } from "./prompt.ts";
 import { Machine } from "./machine.ts";
+import type { Power } from "./power-view.ts";
 import { Quota } from "./quota.ts";
 import {
   Repository,
@@ -727,6 +728,28 @@ const promptText = Layer.succeed(Prompts, {
   diagnose: () => Effect.succeed("diagnose"),
 });
 
+/**
+ * A machine with a fixed reading. The real `Machine` walks `/proc` and may run
+ * `journalctl`, which costs a tick far more than the tick itself and makes the
+ * test depend on whatever else the host is running.
+ */
+const FIXED_POWER: Power = {
+  machine: { total: 16 * 2 ** 30, psi: null, load: null },
+  terminals: [],
+  projects: [],
+  tasks: [],
+  leftovers: [],
+  history: [],
+  kills: null,
+};
+const fakeMachine = Layer.succeed(
+  Machine,
+  Machine.of({
+    available: Effect.succeed(Option.some(8 * 2 ** 30)),
+    power: () => Effect.succeed(Option.some(FIXED_POWER)),
+  }),
+);
+
 const prompts = Layer.merge(Paths.layer, promptText);
 
 /** A policy that lets the fleet take every step by itself, one agent at a time. */
@@ -789,7 +812,7 @@ const layerFor = (
       // derivable and the gate has nothing to ask about — which is the point:
       // a ladder foreman cannot read quota for dispatches exactly as before.
       Quota.Default,
-      Machine.Default,
+      fakeMachine,
       Layer.merge(promptText, paths),
       BunServices.layer,
     ),
@@ -1892,9 +1915,9 @@ describe("a fleet that is not running", () => {
     );
 
     expect(state.observedAt).toBeDefined();
-    // A Linux reading carries MemAvailable; the figure is a hint, never a gate.
+    // The reading carries MemAvailable; the figure is a hint, never a gate.
     expect(state.availableMemory).toBeGreaterThan(0);
-    // The fake fleet lists no terminals, so everything on this machine is outside one.
+    // The machine reading rides along on the published state.
     expect(state.power?.machine.total).toBeGreaterThan(0);
     expect(state.policy.paused).toBe(true);
   });
@@ -1926,7 +1949,7 @@ describe("quota probing", () => {
         Layer.succeed(Repository, world.repository),
         world.github,
         quota,
-        Machine.Default,
+        fakeMachine,
         prompts,
         BunServices.layer,
       ),
@@ -2005,7 +2028,7 @@ describe("a spent account and the reviewers", () => {
         Layer.succeed(Repository, world.repository),
         world.github,
         quotaSpending(spent),
-        Machine.Default,
+        fakeMachine,
         prompts,
         BunServices.layer,
       ),
@@ -2406,7 +2429,7 @@ describe("a usage wall", () => {
           usage: (provider: string) =>
             Effect.succeed({ provider, plan: undefined, allowances: [] }),
         }),
-        Machine.Default,
+        fakeMachine,
         prompts,
         BunServices.layer,
       ),
@@ -3271,7 +3294,7 @@ describe("a reviewer that stops without naming an exit, and one that names retur
           usage: (provider: string) =>
             Effect.succeed({ provider, plan: undefined, allowances: [] }),
         }),
-        Machine.Default,
+        fakeMachine,
         prompts,
         BunServices.layer,
       ),
@@ -3626,7 +3649,7 @@ describe("a drawn pipeline", () => {
               Layer.succeed(Repository, world.repository),
               world.github,
               Quota.Default,
-              Machine.Default,
+              fakeMachine,
               prompts,
               BunServices.layer,
             ),
@@ -3897,7 +3920,7 @@ describe("foreman pipeline trace", () => {
           usage: (provider: string) =>
             Effect.succeed({ provider, plan: undefined, allowances: [] }),
         }),
-        Machine.Default,
+        fakeMachine,
         prompts,
         BunServices.layer,
       ),
@@ -4516,7 +4539,7 @@ describe("ladder levels", () => {
         Layer.succeed(Repository, world.repository),
         world.github,
         Quota.Default,
-        Machine.Default,
+        fakeMachine,
         prompts,
         BunServices.layer,
       ),
@@ -4863,7 +4886,7 @@ const ladderLayer = (world: World, ladder: Ladder) =>
       Layer.succeed(Repository, world.repository),
       world.github,
       Quota.Default,
-      Machine.Default,
+      fakeMachine,
       prompts,
       BunServices.layer,
     ),
