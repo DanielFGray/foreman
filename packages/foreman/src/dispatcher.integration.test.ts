@@ -339,6 +339,7 @@ class World {
     notify: (title: string) =>
       this.write("fleet.notify", () => void this.notifications.push(title)),
     inWorker: Effect.succeed(false),
+    terminals: Effect.succeed([]),
   };
 
   /** The tracker's status moves and log, the calls the dispatcher makes on it directly. */
@@ -1893,7 +1894,8 @@ describe("a fleet that is not running", () => {
     expect(state.observedAt).toBeDefined();
     // A Linux reading carries MemAvailable; the figure is a hint, never a gate.
     expect(state.availableMemory).toBeGreaterThan(0);
-    expect(state.workerMemory).toBeInstanceOf(Map);
+    // The fake fleet lists no terminals, so everything on this machine is outside one.
+    expect(state.power?.machine.total).toBeGreaterThan(0);
     expect(state.policy.paused).toBe(true);
   });
 });

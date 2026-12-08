@@ -267,6 +267,7 @@ describe("UI server beside supervise", () => {
             close: () => Effect.void,
             notify: () => Effect.void,
             inWorker: Effect.succeed(false),
+            terminals: Effect.succeed([]),
           }),
         ),
         ModelCatalog.fixed([]),

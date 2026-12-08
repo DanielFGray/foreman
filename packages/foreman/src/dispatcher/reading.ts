@@ -16,7 +16,7 @@ import { Records } from "../records.ts";
 import { Repository } from "../repository.ts";
 import { authoredBy } from "../lap.ts";
 import { Paths, worktreeIn } from "../paths.ts";
-import { labelFor } from "../fleet.ts";
+import { Fleet, labelFor } from "../fleet.ts";
 import { failedTasks, isUnread, landedColumn, waiting } from "./fleet-state.ts";
 import { Machine } from "../machine.ts";
 import { modeOf } from "../policy.ts";
@@ -52,6 +52,7 @@ export const makeReading = Effect.gen(function* () {
   const records = yield* Records;
   const repository = yield* Repository;
   const machine = yield* Machine;
+  const fleet = yield* Fleet;
   const quota = yield* Quota;
   const registry = yield* Registry;
   const dispatcherState = yield* DispatcherState;
@@ -373,20 +374,18 @@ export const makeReading = Effect.gen(function* () {
         ).pipe(Effect.map((entries) => entries.flat())),
       );
 
-      // Free RAM and per-worker RSS: a hint for the operator, never a gate.
-      // Each worker's worktree (else its directory) is the attribution root;
-      // children under that cwd count toward the same worker.
-      const roots = current.workers.map((worker) => ({
-        task: worker.task,
-        directory: worker.worktree ?? worker.directory,
-      }));
-      const [availableMemory, byDirectory] = yield* Effect.all([
-        machine.available,
-        machine.residentUnder(roots.map((root) => root.directory)),
-      ]);
-      const workerMemory = new Map(
-        roots.map((root) => [root.task, byDirectory.get(root.directory) ?? 0] as const),
-      );
+      // Free RAM and what each terminal, task and project holds: a hint for
+      // the operator, never a gate. A multiplexer that does not answer leaves
+      // the reading without it, because every process outside a terminal
+      // would otherwise read as a leftover.
+      const terminals = yield* fleet.terminals.pipe(Effect.option);
+      const availableMemory = yield* machine.available;
+      const power = Option.isNone(terminals)
+        ? Option.none()
+        : yield* machine.power(terminals.value, {
+            projects: current.projects,
+            checkouts: paths.checkouts,
+          });
 
       return {
         ...current,
@@ -398,7 +397,7 @@ export const makeReading = Effect.gen(function* () {
         decisions: [...current.decisions, ...failedDecisions],
         repos,
         availableMemory: Option.getOrUndefined(availableMemory),
-        workerMemory,
+        power: Option.getOrUndefined(power),
         observedAt: now,
       } satisfies Interpretation;
     });

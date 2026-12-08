@@ -6,13 +6,14 @@ import { Schema as S } from "effect";
 import { BOARD_COLUMNS } from "./board-columns.ts";
 import { MODES, Policy, STEP_MODES, STEPS, TRACKERS } from "./policy.ts";
 import { WireRef } from "./pipeline.ts";
+import { Power } from "./power-view.ts";
 import { VIEWS } from "./view-names.ts";
 
 /**
  * Bumped whenever a field a reader relies on changes meaning or goes away.
  * The herdr-app Foreman pane (`herdr/foreman/main.js`) checks it.
  */
-export const PUBLISHED_VERSION = 7;
+export const PUBLISHED_VERSION = 8;
 
 /**
  * The views the file carries: foreman's own. The queue is read on demand, not
@@ -135,11 +136,12 @@ export const Published = S.Struct({
    */
   availableMemory: S.NullOr(S.Finite),
   /**
-   * Resident set attributed to each live worker's worktree, keyed by task id.
-   * The status line sums these; a free figure below the largest one hints that
-   * another worker would not fit.
+   * What each live terminal, task and project holds of the machine's RAM, the
+   * processes left running outside any terminal, memory pressure and recent
+   * kernel kills. Null when `/proc` could not be read or the multiplexer did
+   * not answer. A hint for the operator, never a dispatch gate.
    */
-  workerMemory: S.Record(S.String, S.Finite),
+  power: S.NullOr(Power),
   /**
    * The managed projects and their checkouts, for a reader that offers a
    * choice of project. `grantSteps` are the steps a grant from a board gives a

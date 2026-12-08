@@ -10,6 +10,7 @@ import type { EpicProgress, Item } from "../records.ts";
 import type { ProjectHoldReason } from "../repository.ts";
 import type { AgentNode, CommandNode, DoneNode, LandNode, Placement } from "../pipeline.ts";
 import type { Usage } from "../quota.ts";
+import type { Power } from "../power-view.ts";
 
 /** Everything the dashboard draws, and everything the loop decided from. */
 export interface FleetState {
@@ -151,10 +152,10 @@ export interface FleetState {
   readonly availableMemory: number | undefined;
 
   /**
-   * Resident set attributed to each live worker's worktree, keyed by task id.
-   * Children under the worktree count too. Empty when nothing is attributed.
+   * What every live terminal, task and project holds of the RAM, and what runs
+   * outside any terminal; `undefined` when it could not be read.
    */
-  readonly workerMemory: ReadonlyMap<string, number>;
+  readonly power: Power | undefined;
 }
 
 /**
@@ -402,7 +403,7 @@ export const EMPTY_FLEET: FleetState = {
   merging: new Set(),
   observedAt: undefined,
   availableMemory: undefined,
-  workerMemory: new Map(),
+  power: undefined,
 };
 
 /**

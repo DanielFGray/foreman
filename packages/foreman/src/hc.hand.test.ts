@@ -115,3 +115,21 @@ describe("a live hand terminal over a finished foreman one", () => {
     expect(calls.left).toBe(false);
   });
 });
+
+describe("Fleet.terminals", () => {
+  test("lists this machine's live terminals with the pids their trees start from", async () => {
+    const terminals = await withFakeHc(
+      [
+        { ...liveHand, address: "t2", pid: 100, foreground: { pid: 140 } },
+        { ...liveHand, address: "t3", pid: 200 },
+        { ...liveHand, address: "other/t4", pid: 300 },
+        { ...finishedForeman, address: "t5", pid: 400 },
+      ],
+      (fleet) => fleet.terminals,
+    );
+    expect(terminals.map((terminal) => [terminal.address, terminal.task, terminal.roots])).toEqual([
+      ["t2", "ts-1", [100, 140]],
+      ["t3", "ts-1", [200]],
+    ]);
+  });
+});

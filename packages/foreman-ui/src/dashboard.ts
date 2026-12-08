@@ -64,7 +64,7 @@ export const dashboardOf = (reading: Published, now: number): Dashboard => ({
       ? null
       : {
           free: reading.availableMemory,
-          agents: Object.values(reading.workerMemory).reduce((sum, bytes) => sum + bytes, 0),
+          agents: (reading.power?.tasks ?? []).reduce((sum, task) => sum + task.pss, 0),
         },
   sections: SECTIONS.map(({ view, title }) => ({
     view,

@@ -3,7 +3,9 @@ import { DateTime, Option, Schema as S } from "effect";
 import type { BoardColumn } from "./board-columns.ts";
 import { EMPTY_FLEET, placementIn, type FleetState } from "./dispatcher/index.ts";
 import { STANDARD_PIPELINES } from "./pipeline.ts";
+import { POWER } from "../herdr/factory/power-fixture.js";
 import { Policy } from "./policy.ts";
+import { Power } from "./power-view.ts";
 import { publishedOf } from "./published.ts";
 import { Published } from "./published-schema.ts";
 import type { Item, TaskStatus } from "./records.ts";
@@ -245,15 +247,13 @@ describe("the task board", () => {
     expect(board([], { landed }).landed).toEqual([]);
   });
 
-  test("publishes free RAM and per-worker RSS for the status line", () => {
-    const published = board([], {
-      availableMemory: 8 * 1024 ** 3,
-      workerMemory: new Map([["ts-aaaaaa", 700 * 1024 ** 2]]),
-    });
+  test("publishes free RAM and the power reading for the status line", () => {
+    const power = S.decodeUnknownSync(Power)(POWER);
+    const published = board([], { availableMemory: 8 * 1024 ** 3, power });
     expect(published.availableMemory).toBe(8 * 1024 ** 3);
-    expect(published.workerMemory).toEqual({ "ts-aaaaaa": 700 * 1024 ** 2 });
+    expect(published.power).toEqual(power);
     expect(board([]).availableMemory).toBe(null);
-    expect(board([]).workerMemory).toEqual({});
+    expect(board([]).power).toBe(null);
   });
 
   test("names each task's epic, and how far the epic has come", () => {

@@ -10,6 +10,7 @@ import {
   type OpenOptions,
   type SpawnOptions,
   type Pane,
+  type LiveTerminal,
   type Worker,
   type WorkerOwner,
   type WorkerState,
@@ -494,6 +495,23 @@ export function hcFleetOver() {
          * caller's terminal is asked for its labels. No `HC_TERMINAL_ID` means
          * the process is not in an hc terminal.
          */
+        terminals: call(TerminalList, "terminals", "terminal.list", { all: false }).pipe(
+          Effect.map((list) =>
+            list.terminals
+              // A remote machine's address is `<machine>/<id>`; its pids are not in this /proc.
+              .filter((terminal) => terminal.state === "live" && !terminal.address.includes("/"))
+              .map((terminal): LiveTerminal => ({
+                address: terminal.address,
+                cwd: terminal.cwd,
+                task: terminal.labels[TASK],
+                repository: terminal.labels[REPOSITORY],
+                roots: [terminal.pid, terminal.foreground?.pid].filter(
+                  (pid): pid is number => typeof pid === "number",
+                ),
+              })),
+          ),
+        ),
+
         inWorker: Effect.gen(function* () {
           const address = yield* Config.option(Config.String("HC_TERMINAL_ID")).pipe(
             Effect.mapError(
@@ -710,6 +728,7 @@ const Terminal = S.Struct({
   state: S.String,
   created_ms: S.Finite,
   pid: S.optional(S.NullOr(S.Finite)),
+  foreground: S.optional(S.NullOr(S.Struct({ pid: S.optional(S.NullOr(S.Finite)) }))),
   labels: S.Record(S.String, S.String),
   status: S.optional(S.NullOr(S.Struct({ state: S.String }))),
   /** When the status last changed, in epoch milliseconds. */

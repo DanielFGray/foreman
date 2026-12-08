@@ -119,6 +119,7 @@ export const factoryOf = (reading: Published, blocked: ReadonlyArray<BlockedTask
     slots: reading.policy.slots,
     running: reading.placements.filter((placement) => placement.state === "running").length,
     availableMemory: reading.availableMemory,
+    power: reading.power,
     lanes: [...FACTORY_LANES],
     boxes,
     links,
