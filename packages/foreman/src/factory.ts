@@ -232,9 +232,9 @@ const alertsOf = (
 
 /**
  * Where an attention row shows: on its token when the key is one on the
- * floor, on its project's line when it is a held project (the only row keyed
- * by the project it names), and in the panel alone otherwise (a spent account,
- * a task the floor does not draw).
+ * floor, on its project's line when the row is keyed by the project it names
+ * (a held or a stranded project: their actions take the project), and in the
+ * panel alone otherwise (a spent account, a task the floor does not draw).
  */
 const attentionScope = (
   row: Published["rows"][number],
