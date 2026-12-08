@@ -1,0 +1,112 @@
+/**
+ * The factory: every project's work as a front end draws it, one box per
+ * project with a lane per stage and a token per task, and a link between two
+ * boxes for each project whose tasks wait for another's. Schemas only, with
+ * no I/O, so a page or a mod can read them; `factory.ts` builds the value.
+ */
+import { Schema as S } from "effect";
+import { BOARD_COLUMNS } from "./board-columns.ts";
+import { DispatcherStatus } from "./published-schema.ts";
+
+/** A box's lanes, left to right: tasks a blocker holds, then the board's columns. */
+export const FACTORY_LANES = ["blocked", ...BOARD_COLUMNS] as const;
+export type FactoryLane = (typeof FACTORY_LANES)[number];
+
+/** What a token's colour says: its placement's state, or `blocked` and `landed`. */
+export const TOKEN_STATES = [
+  "blocked",
+  "waiting",
+  "running",
+  "ended",
+  "parked",
+  "gone",
+  "idle",
+  "landed",
+] as const;
+
+/** A task another task waits for: its id, title, project and status. */
+export const FactoryBlocker = S.Struct({
+  key: S.String,
+  label: S.String,
+  project: S.String,
+  status: S.String,
+});
+export type FactoryBlocker = typeof FactoryBlocker.Type;
+
+export const FactoryToken = S.Struct({
+  key: S.String,
+  label: S.String,
+  project: S.String,
+  parent: S.NullOr(S.String),
+  lane: S.Literals(FACTORY_LANES),
+  state: S.Literals(TOKEN_STATES),
+  /** The block the task stands at, or null for a blocked or landed task. */
+  node: S.NullOr(S.String),
+  /** The unfinished tasks it waits for; empty outside the blocked lane. */
+  waitsFor: S.Array(FactoryBlocker),
+  /** The row actions it takes, as `foreman <action> <key>` names them. */
+  actions: S.Array(S.String),
+  url: S.NullOr(S.String),
+});
+export type FactoryToken = typeof FactoryToken.Type;
+
+/**
+ * One project. `column` and `row` place it on the floor: a box sits one
+ * column right of every box it waits for. `outside` marks a project with no
+ * open space that is shown only because it holds a task a shown one waits
+ * for; `holds` lists those tasks.
+ */
+export const FactoryBox = S.Struct({
+  project: S.String,
+  column: S.Int,
+  row: S.Int,
+  outside: S.Boolean,
+  /** Why the project's pipeline cannot run, or empty when it runs. */
+  stopped: S.Array(S.String),
+  /** Why the project's tracker did not answer, or null. */
+  unreachable: S.NullOr(S.String),
+  tokens: S.Array(FactoryToken),
+  holds: S.Array(FactoryBlocker),
+});
+export type FactoryBox = typeof FactoryBox.Type;
+
+/** `count` tasks of project `from` wait for tasks of project `to`. */
+export const FactoryLink = S.Struct({ from: S.String, to: S.String, count: S.Int });
+export type FactoryLink = typeof FactoryLink.Type;
+
+/** Something that needs the operator, with the actions that answer it. */
+export const FactoryAlert = S.Struct({
+  key: S.NullOr(S.String),
+  project: S.NullOr(S.String),
+  text: S.String,
+  detail: S.NullOr(S.String),
+  actions: S.Array(S.String),
+});
+export type FactoryAlert = typeof FactoryAlert.Type;
+
+/** One account's usage windows, for the quota meters. */
+export const FactoryMeter = S.Struct({
+  provider: S.String,
+  plan: S.NullOr(S.String),
+  unreadable: S.NullOr(S.String),
+  windows: S.Array(
+    S.Struct({ window: S.String, usedPercent: S.Finite, resetsAt: S.NullOr(S.String) }),
+  ),
+});
+export type FactoryMeter = typeof FactoryMeter.Type;
+
+export const FactoryView = S.Struct({
+  observedAt: S.NullOr(S.String),
+  dispatcher: S.NullOr(DispatcherStatus),
+  paused: S.Boolean,
+  slots: S.Int,
+  /** Agents running now, against `slots`. */
+  running: S.Int,
+  availableMemory: S.NullOr(S.Finite),
+  lanes: S.Array(S.Literals(FACTORY_LANES)),
+  boxes: S.Array(FactoryBox),
+  links: S.Array(FactoryLink),
+  alerts: S.Array(FactoryAlert),
+  meters: S.Array(FactoryMeter),
+});
+export type FactoryView = typeof FactoryView.Type;

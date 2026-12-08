@@ -1,0 +1,232 @@
+/**
+ * The factory a front end draws (`factory-view.ts`): a reading, plus the
+ * tasks a blocker holds, which a reading leaves out because the dispatcher
+ * never places them. `factoryOf` is the pure rule; `blockedTasks` reads the
+ * held tasks from each project's tracker.
+ */
+import { Effect, Option } from "effect";
+import type { Dependency } from "tasks/graph";
+import type { Item } from "tasks";
+import { placeGraph } from "./pipeline-graph.ts";
+import { FINISHED } from "./pipeline-graph-view.ts";
+import type { Published } from "./published-schema.ts";
+import { Tracker } from "./tracker.ts";
+import {
+  FACTORY_LANES,
+  type FactoryAlert,
+  type FactoryBlocker,
+  type FactoryBox,
+  type FactoryLink,
+  type FactoryToken,
+  type FactoryView,
+} from "./factory-view.ts";
+
+/** An open task that waits for at least one unfinished task. */
+export interface BlockedTask {
+  readonly key: string;
+  readonly label: string;
+  readonly project: string;
+  readonly parent: string | null;
+  readonly waitsFor: ReadonlyArray<FactoryBlocker>;
+}
+
+/**
+ * The factory of a reading. Each shown project is a box: the projects with an
+ * open space, and any project that holds a task, has a placed task or landed
+ * one. A project shown only because one of its tasks blocks a shown task is
+ * `outside`. A blocked task the reading also places stands where it is placed.
+ */
+export const factoryOf = (reading: Published, blocked: ReadonlyArray<BlockedTask>): FactoryView => {
+  const actionsOf = new Map<string, ReadonlyArray<string>>();
+  for (const row of reading.rows) {
+    actionsOf.set(row.key, [...new Set([...(actionsOf.get(row.key) ?? []), ...row.actions])]);
+  }
+  const placed = new Set(reading.placements.map((placement) => placement.key));
+  const tokens: ReadonlyArray<FactoryToken> = [
+    ...blocked
+      .filter((task) => !placed.has(task.key))
+      .map((task): FactoryToken => ({
+        ...task,
+        waitsFor: [...task.waitsFor],
+        lane: "blocked",
+        state: "blocked",
+        node: null,
+        actions: actionsOf.get(task.key) ?? [],
+        url: null,
+      })),
+    ...reading.placements.map((placement): FactoryToken => ({
+      key: placement.key,
+      label: placement.label,
+      project: placement.project,
+      parent: placement.parent,
+      lane: placement.column,
+      state: placement.state,
+      node: placement.stands,
+      waitsFor: [],
+      actions: actionsOf.get(placement.key) ?? [],
+      url: placement.url,
+    })),
+    ...reading.landed.map((task): FactoryToken => ({
+      ...task,
+      lane: "landed",
+      state: "landed",
+      node: null,
+      waitsFor: [],
+      actions: actionsOf.get(task.key) ?? [],
+      url: null,
+    })),
+  ];
+  const links = linksOf(tokens);
+  const inside = new Set([
+    ...reading.projects.map((project) => project.name),
+    ...tokens.map((token) => token.project),
+  ]);
+  const holds = new Map<string, Map<string, FactoryBlocker>>();
+  for (const blocker of tokens.flatMap((token) => token.waitsFor)) {
+    if (inside.has(blocker.project)) continue;
+    const held = holds.get(blocker.project) ?? new Map<string, FactoryBlocker>();
+    holds.set(blocker.project, held.set(blocker.key, blocker));
+  }
+  const projects = [...inside, ...holds.keys()];
+  const placedBoxes = placeGraph(
+    projects.map((project) => ({ id: project, priority: 0, parent: null })),
+    links.map((link): Dependency => ({ item: link.from, dependsOn: link.to })),
+  );
+  const boxes = placedBoxes.map(({ id: project, column, row }): FactoryBox => ({
+    project,
+    column,
+    row,
+    outside: !inside.has(project),
+    stopped: [...(reading.stopped.find((stop) => stop.project === project)?.problems ?? [])],
+    unreachable: reading.projects.find((found) => found.name === project)?.unreachable ?? null,
+    tokens: tokens.filter((token) => token.project === project),
+    holds: [...(holds.get(project)?.values() ?? [])],
+  }));
+  return {
+    observedAt: reading.observedAt,
+    dispatcher: reading.dispatcher,
+    paused: reading.policy.paused,
+    slots: reading.policy.slots,
+    running: reading.placements.filter((placement) => placement.state === "running").length,
+    availableMemory: reading.availableMemory,
+    lanes: [...FACTORY_LANES],
+    boxes,
+    links,
+    alerts: alertsOf(reading),
+    meters: reading.accounts.map(({ provider, plan, unreadable, windows }) => ({
+      provider,
+      plan,
+      unreadable,
+      windows: [...windows],
+    })),
+  };
+};
+
+/**
+ * Each open task of `projects` that waits for an unfinished task, in any
+ * project. A tracker that does not answer gives no blocked tasks for its
+ * project: the reading already names it unreachable, and the factory alerts.
+ */
+export const blockedTasks = (projects: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const tracker = yield* Tracker;
+    const found = yield* Effect.forEach(projects, (project) =>
+      blockedIn(tracker, project).pipe(
+        Effect.catchTag("TrackerError", () => Effect.succeed([] as ReadonlyArray<BlockedTask>)),
+      ),
+    );
+    return found.flat();
+  });
+
+const blockedIn = (tracker: Tracker["Service"], project: string) =>
+  Effect.gen(function* () {
+    const open = (yield* tracker.list({ project, status: "open" })).filter(
+      (item) => item.type === "task",
+    );
+    const ids = new Set(open.map((item) => item.id));
+    const edges = (yield* tracker.dependencies(project)).filter((edge) => ids.has(edge.item));
+    const blockers = new Map<string, Item>();
+    for (const id of new Set(edges.map((edge) => edge.dependsOn))) {
+      const item = yield* tracker.lookup(id);
+      if (Option.isSome(item)) blockers.set(id, item.value);
+    }
+    return open.flatMap((item): ReadonlyArray<BlockedTask> => {
+      const waitsFor = edges.flatMap((edge) => {
+        const blocker = edge.item === item.id ? blockers.get(edge.dependsOn) : undefined;
+        return blocker === undefined || FINISHED.has(blocker.status)
+          ? []
+          : [
+              {
+                key: blocker.id,
+                label: blocker.title,
+                project: blocker.project,
+                status: blocker.status,
+              },
+            ];
+      });
+      return waitsFor.length === 0
+        ? []
+        : [
+            {
+              key: item.id,
+              label: item.title,
+              project: item.project,
+              parent: Option.getOrNull(item.parent),
+              waitsFor,
+            },
+          ];
+    });
+  });
+
+/** One link per pair of projects, counting the tasks of `from` that wait for `to`. */
+const linksOf = (tokens: ReadonlyArray<FactoryToken>): ReadonlyArray<FactoryLink> => {
+  const counts = new Map<string, FactoryLink>();
+  for (const token of tokens) {
+    for (const to of new Set(token.waitsFor.map((blocker) => blocker.project))) {
+      if (to === token.project) continue;
+      const id = JSON.stringify([token.project, to]);
+      const count = (counts.get(id)?.count ?? 0) + 1;
+      counts.set(id, { from: token.project, to, count });
+    }
+  }
+  return [...counts.values()];
+};
+
+/**
+ * What needs the operator: a dispatcher that failed, a policy file it could
+ * not read, each stopped pipeline and unreachable tracker (which its box also
+ * marks), and the dispatcher's attention rows.
+ */
+const alertsOf = (reading: Published): ReadonlyArray<FactoryAlert> => [
+  ...(reading.dispatcher?.state === "failed"
+    ? [alert(null, "the dispatcher stopped", reading.dispatcher.detail)]
+    : []),
+  ...(reading.policyError === null
+    ? []
+    : [alert(null, "the policy file cannot be read", reading.policyError)]),
+  ...reading.stopped.map((stop) =>
+    alert(stop.project, `${stop.project}: its pipeline cannot run`, stop.problems.join("; ")),
+  ),
+  ...reading.projects.flatMap((project) =>
+    project.unreachable === null
+      ? []
+      : [alert(project.name, `${project.name}: its tracker does not answer`, project.unreachable)],
+  ),
+  ...reading.rows
+    .filter((row) => row.view === "attention")
+    .map((row) => ({
+      key: row.key,
+      project: row.project,
+      text: row.label,
+      detail: row.detail,
+      actions: [...row.actions],
+    })),
+];
+
+const alert = (project: string | null, text: string, detail: string): FactoryAlert => ({
+  key: null,
+  project,
+  text,
+  detail,
+  actions: [],
+});

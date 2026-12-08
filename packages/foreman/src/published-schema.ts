@@ -158,7 +158,18 @@ export const Published = S.Struct({
    * `provider`.
    */
   accounts: S.Array(
-    S.Struct({ provider: S.String, rungs: S.Array(S.String), reviewers: S.Array(S.String) }),
+    S.Struct({
+      provider: S.String,
+      plan: S.NullOr(S.String),
+      /** Why the account's usage could not be read; its windows are then empty. */
+      unreadable: S.NullOr(S.String),
+      /** Each usage window of the account: how much is spent, and when it resets (ISO). */
+      windows: S.Array(
+        S.Struct({ window: S.String, usedPercent: S.Finite, resetsAt: S.NullOr(S.String) }),
+      ),
+      rungs: S.Array(S.String),
+      reviewers: S.Array(S.String),
+    }),
   ),
   rows: S.Array(PublishedRow),
   /**
