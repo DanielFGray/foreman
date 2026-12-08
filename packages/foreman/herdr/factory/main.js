@@ -53,6 +53,7 @@ import { Desk } from "./desk.js";
 import {
   placementOf,
   terminalWindowSpec,
+  TERMINAL_WINDOWS_KEY,
   tidyPlaces,
   WINDOW_SIZE,
   windowMoves,
@@ -112,9 +113,8 @@ export default class Factory extends View {
     this.redraw = () => cx.notify();
     this.after = (ms, fn) => cx.timer.after(ms, fn);
     this.later = (fn) => cx.spawn(async (cx) => fn(cx));
-    // Each window this floor opened: its overlay id, the terminal it shows and its
-    // spec, so a tidy can open it again. A task's window is keyed by the task
-    // (`task: true`, followed by `followWindows`); a terminal's by `terminal/<address>`.
+    // Each task's window this floor opened: its overlay id, the terminal it
+    // shows and its spec, so a tidy can open it again.
     this.windows = new Map();
     // The open start menu, { key, target }, and the agents it offers (read once).
     this.menu = null;
@@ -233,38 +233,42 @@ export default class Factory extends View {
 
   // Shows a task's agent in a floating window that follows the task, whatever the placement.
   undock(token) {
-    const wanted = wantedWindows();
+    const wanted = listOf(WINDOWS_KEY);
     if (!wanted.includes(token.key)) setShared(WINDOWS_KEY, [...wanted, token.key]);
     this.openWindow(token);
   }
 
-  // Shows any other terminal in a window. herdr keeps it by its key
-  // (`terminalWindowSpec`), so the floor holds nothing for it.
+  // Shows any other terminal in a window, and lists it in the shared
+  // `TERMINAL_WINDOWS_KEY` so a tidy finds it (`windows.js`).
   showTerminal(chip) {
-    const spec = terminalWindowSpec(chip);
-    this.windows.set(`terminal/${chip.terminal}`, {
-      id: openOverlay(spec),
-      terminal: chip.terminal,
-      spec,
-      task: false,
-    });
+    const listed = listOf(TERMINAL_WINDOWS_KEY);
+    if (!listed.includes(chip.terminal))
+      setShared(TERMINAL_WINDOWS_KEY, [...listed, chip.terminal]);
+    openOverlay(terminalWindowSpec(chip));
   }
 
   openWindow(token) {
     const spec = windowSpec(token);
-    this.windows.set(token.key, { id: openOverlay(spec), terminal: token.terminal, spec, task: true });
+    this.windows.set(token.key, { id: openOverlay(spec), terminal: token.terminal, spec });
   }
 
-  // Opens every window this floor opened again in a grid over the floor. A
-  // window's terminal that ended is forgotten first.
+  // Opens every open window again in a grid over the floor: the task windows
+  // this floor opened, then the listed terminal windows whose terminal is still
+  // live, built again from its pane. An ended terminal leaves the list.
   tidy() {
-    const live = new Set(panes().map((pane) => pane.terminal));
-    for (const [key, shown] of this.windows)
-      if (!shown.task && !live.has(shown.terminal)) this.windows.delete(key);
-    const area = window.viewport_size();
-    const places = tidyPlaces(this.windows.size, area, WINDOW_SIZE);
+    const live = new Map(panes().map((pane) => [pane.terminal, pane]));
+    const terminals = listOf(TERMINAL_WINDOWS_KEY).filter((terminal) => live.has(terminal));
+    setShared(TERMINAL_WINDOWS_KEY, terminals);
+    const specs = [
+      ...[...this.windows.values()].map((shown) => shown.spec),
+      ...terminals.map((terminal) =>
+        terminalWindowSpec({ terminal, title: live.get(terminal).title }),
+      ),
+    ];
+    const places = tidyPlaces(specs.length, window.viewport_size(), WINDOW_SIZE);
+    const ids = specs.map((spec, i) => openOverlay({ ...spec, at: places[i] }));
     [...this.windows.values()].forEach((shown, i) => {
-      shown.id = openOverlay({ ...shown.spec, at: places[i] });
+      shown.id = ids[i];
     });
   }
 
@@ -323,10 +327,8 @@ export default class Factory extends View {
 
   // Brings the open windows in line with a reading.
   followWindows(tokens) {
-    const shown = new Map(
-      [...this.windows].filter(([, window]) => window.task).map(([key, window]) => [key, window.terminal]),
-    );
-    const { open, close } = windowMoves(wantedWindows(), shown, tokens);
+    const shown = new Map([...this.windows].map(([key, window]) => [key, window.terminal]));
+    const { open, close } = windowMoves(listOf(WINDOWS_KEY), shown, tokens);
     for (const token of open) this.openWindow(token);
     if (close.length === 0) return;
     for (const key of close) {
@@ -337,7 +339,7 @@ export default class Factory extends View {
     const closed = new Set(close);
     setShared(
       WINDOWS_KEY,
-      wantedWindows().filter((key) => !closed.has(key)),
+      listOf(WINDOWS_KEY).filter((key) => !closed.has(key)),
     );
   }
 
@@ -1059,7 +1061,8 @@ const clock = (iso) => {
 };
 
 // The task keys that have a window (`windows.js`).
-const wantedWindows = () => {
-  const keys = shared(WINDOWS_KEY);
+// A shared list of keys (`windows.js`), empty when unset.
+const listOf = (key) => {
+  const keys = shared(key);
   return Array.isArray(keys) ? keys : [];
 };

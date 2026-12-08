@@ -80,10 +80,11 @@ reading.
   project's open space (`tab.new`), or as a new space named for the project when
   it has none (`space.new`); neither takes focus (`startCommand`, `handsOf`'s
   `spaceIds`). A right-click on a chip arms it ("end?", red border); the next
-  click runs `terminal.kill`. The top bar's `tidy` opens every window this floor
-  opened in this session again in a grid over the floor (`tidyPlaces`); a
-  terminal window the operator closed by hand is not known to the floor, so tidy
-  opens it again.
+  click runs `terminal.kill`. The top bar's `tidy` opens every open window again
+  in a grid over the floor (`tidyPlaces`). herdr cannot list open windows, so a
+  terminal window is listed in the shared value `factory.terminal-windows`: a
+  chip's click adds its terminal, the window's `×` removes it, and tidy drops a
+  terminal that ended.
 - **Zoom.** Ctrl+wheel or a pinch zooms the floor; a plain wheel scrolls it.
   GPUI has no transform that scales an element, so the drawing multiplies its
   own coordinates by the zoom.

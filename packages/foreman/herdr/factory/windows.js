@@ -15,6 +15,12 @@
 
 export const WINDOWS_KEY = "factory.windows";
 
+// The terminals that have a window of their own (`terminalWindowSpec`), in a
+// shared list beside it: herdr can list no open window, so the floor's tidy
+// reads which are open here, and the window's title bar removes its terminal
+// when the operator closes it.
+export const TERMINAL_WINDOWS_KEY = "factory.terminal-windows";
+
 // Where a picked agent shows, the layout's `factory_terminals` choice: a
 // window over the floor, the layout's agent block beside the floor (`split`;
 // the layout shows that block only while this is chosen), or its own space and
@@ -63,7 +69,8 @@ export const windowSpec = (token) =>
   windowOf(token.key, { task: token.key, label: token.label }, token.terminal, {});
 
 // A window on any other terminal (a shell, an agent started by hand): keyed by
-// terminal and not in `WINDOWS_KEY`, so the floor never follows or closes it.
+// terminal and listed in `TERMINAL_WINDOWS_KEY`, not `WINDOWS_KEY`, so the
+// floor never follows or closes it.
 // herdr reopens it after a restart (`keep`), which is right for a window bound
 // to one terminal; its title bar has no task (`task: null`).
 export const terminalWindowSpec = ({ terminal, title }) =>
