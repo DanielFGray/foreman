@@ -14,7 +14,7 @@
 // (`rpc.js`), at ws://127.0.0.1:7341/rpc unless the `url` prop names another.
 // It holds no state of foreman's: what it shows is the last factory received.
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import {
   checking,
   closeOverlay,
@@ -25,6 +25,7 @@ import {
   props,
   run,
   setShared,
+  settings,
   shared,
   knownAgents,
   spaces,
@@ -49,6 +50,7 @@ import { productionPage } from "./production.js";
 import { choicesOf } from "./actions.js";
 import { findingsOf, findingText } from "./findings.js";
 import { projectDrawing } from "./drawing.js";
+import { alignedRect, centeredAt, fillZoom, fitZoom, flow, minimapOf, revealRect } from "./view.js";
 import { Desk } from "./desk.js";
 import {
   placementOf,
@@ -66,12 +68,20 @@ const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
 const SLIDE_MS = 450;
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 2;
+// The floor scroll area's padding and the gap between lines, at zoom 1.
+const FLOOR_PAD = 16;
+const MINIMAP_BOX = { width: 180, height: 120 };
+// A goal (fit, zoom to a line) re-applies as the lines are re-measured at the new zoom.
+const GOAL_TRIES = 4;
 const PRODUCTION_REFRESH_MS = 60_000;
 // Screen thumbnails: lines in a hover tooltip, lines and refresh of the selected token.
 const GLANCE_LINES = 8;
 const PEEK_LINES = 16;
 const PEEK_REFRESH_MS = 2000;
 const TABS = ["floor", "production"];
+
+// Event and measured sizes are window pixels; the scroll handle and layout use script pixels.
+const windowZoom = () => Number(settings().zoom) || 1;
 
 export default class Factory extends View {
   init(_props, cx) {
@@ -93,6 +103,15 @@ export default class Factory extends View {
     this.reading = new Set();
     this.flash = null;
     this.zoom = 1;
+    // Navigation: each line's last measured size, where each token last stood in
+    // its line, the view goal being settled (`applyGoal`), the key of the token
+    // the view follows, and the rectangle the next frame scrolls to reveal.
+    this.lineSizes = new Map();
+    this.tokenAt = new Map();
+    this.goal = null;
+    this.goalTries = 0;
+    this.following = null;
+    this.anchor = null;
     this.desk = new Desk(this);
     // The production tab's filters and the last good answer. The answer also
     // feeds the floor drawing's per-block labels, so it is fetched whichever
@@ -106,6 +125,8 @@ export default class Factory extends View {
     this.project = null;
     this.measure = "cost";
     this.picked = new Set(INITIAL_PICKS);
+    this.scroll = ScrollHandle.new();
+    this.keys = cx.focus_handle();
     if (checking()) return;
     // init's cx outlives the call; a stream value arrives long after any
     // event handler's cx has expired, so every redraw from a stream uses it,
@@ -357,25 +378,210 @@ export default class Factory extends View {
       .text_color(t.foreground)
       .text_size(12)
       .child(this.topBar(t))
-      .child(
-        h_flex()
-          .flex_1()
-          .min_h(0)
-          .child(
-            div()
-              .id("floor")
-              .flex_1()
-              .h_full()
-              .overflow_scroll()
-              .p(16)
-              .on_scroll_wheel(
-                (event, cx) => event.modifiers.control && this.zoomBy(-event.delta.y / 400, cx),
-              )
-              .on_pinch((event, cx) => this.zoomBy(event.delta, cx))
-              .child(this.floor(t)),
-          )
-          .child(this.side(t)),
-      );
+      .child(h_flex().flex_1().min_h(0).child(this.floorArea(t)).child(this.side(t)));
+  }
+
+  // The floor's scroll area with its overview. The area holds two children:
+  // the lines (child 0) and, while a view change is pending, an invisible
+  // anchor at the rectangle to show (child 1). A scroll handle can only reveal
+  // a child, so the anchor is how the floor scrolls to a computed place.
+  floorArea(t) {
+    // A selection change or a token that left the floor ends following.
+    if (this.following !== null && (this.following !== this.selected || !this.selectedToken()))
+      this.following = null;
+    const content = this.floor(t);
+    const view = this.scroll.viewport_size();
+    const lines = this.linePlaces(view);
+    if (this.following !== null) this.anchor = this.followRect(lines, view);
+    const wrapper = v_flex().id("floor-content").w_full().p(FLOOR_PAD).child(content);
+    const area = div()
+      .id("floor")
+      .size_full()
+      .overflow_scroll()
+      .track_scroll(this.scroll)
+      .track_focus(this.keys)
+      .on_key_down((event, cx) => this.onKey(event, cx))
+      .on_scroll_wheel((event, cx) => {
+        if (event.modifiers.control) return this.zoomBy(-event.delta.y / 400, cx);
+        this.stopNavigating();
+        cx.notify();
+      })
+      .on_pinch((event, cx) => this.zoomBy(event.delta, cx))
+      .child(wrapper);
+    if (this.anchor !== null) {
+      const a = this.anchor;
+      area.child(div().absolute().left(a.x).top(a.y).w(a.w).h(a.h));
+      this.scroll.scroll_to_item(1);
+      if (this.following === null) this.anchor = null;
+    }
+    return div()
+      .relative()
+      .flex_1()
+      .h_full()
+      .child(area)
+      .when(lines.places.length > 0, (el) => el.child(this.minimap(t, lines, view)));
+  }
+
+  // The lines' places in the scroll area, from their measured sizes, wrapped
+  // as the floor wraps them. Empty before the first layout.
+  linePlaces(view) {
+    const order = this.factory === null ? [] : floorOf(this.factory).lines.map((l) => l.box.project);
+    const known = order.filter((project) => this.lineSizes.has(project));
+    const wrapped = flow(
+      known.map((project) => this.lineSizes.get(project)),
+      view.width - 2 * FLOOR_PAD,
+      16 * this.zoom,
+    );
+    const places = wrapped.places.map((p) => ({
+      ...p,
+      x: p.x + FLOOR_PAD,
+      y: p.y + FLOOR_PAD,
+    }));
+    return { known, places, width: wrapped.width + 2 * FLOOR_PAD, height: wrapped.height + 2 * FLOOR_PAD };
+  }
+
+  minimap(t, lines, view) {
+    const size = this.scroll.content_size();
+    const whole = { width: Math.max(size.width, lines.width), height: Math.max(size.height, lines.height) };
+    const map = minimapOf(whole, view, this.scroll.offset(), lines.places, MINIMAP_BOX);
+    if (map === null) return div();
+    const rect = (r) => div().absolute().left(r.x).top(r.y).w(r.w).h(r.h);
+    return div()
+      .id("minimap")
+      .absolute()
+      .right(12)
+      .bottom(12)
+      .w(map.width)
+      .h(map.height)
+      .bg(t.surface)
+      .border(1)
+      .border_color(t.border)
+      .on_mouse_down("left", (event, cx) => {
+        const k = windowZoom();
+        const at = { x: event.local_position.x / k, y: event.local_position.y / k };
+        this.stopNavigating();
+        this.anchor = centeredAt(at, map, view, whole);
+        cx.notify();
+      })
+      .children(map.lines.map((r) => rect(r).bg(t.dim)))
+      .child(rect(map.view).border(1).border_color(t.accent));
+  }
+
+  onKey(event, cx) {
+    // Only the floor itself holds the keyboard: a field inside it keeps its typing.
+    if (!this.keys.is_focused()) return;
+    const { shift, control, alt, platform } = event.modifiers;
+    if (control || alt || platform) return;
+    const key = event.key;
+    if (shift && (key === "1" || key === "!")) this.setGoal({ kind: "fit" });
+    else if (shift && (key === "2" || key === "@")) {
+      const project = this.selectedToken()
+        ? this.factory.boxes.find((box) => box.tokens.some((x) => x.key === this.selected))?.project
+        : this.desk.focus;
+      if (project === undefined || project === null) return;
+      this.setGoal({ kind: "line", project });
+    } else if (!shift && key === "f") {
+      if (!this.selectedToken()) return;
+      this.goal = null;
+      this.following = this.selected;
+    } else if (key === "escape") this.stopNavigating();
+    else return;
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  setGoal(goal) {
+    this.following = null;
+    this.goal = goal;
+    this.goalTries = 0;
+    this.applyGoal();
+  }
+
+  // Zooms and scrolls to the goal. It runs again whenever a line is
+  // re-measured, because sizes at the new zoom only approximate zoom 1's.
+  applyGoal() {
+    const view = this.scroll.viewport_size();
+    const goal = this.goal;
+    const { known } = this.linePlaces(view);
+    if (goal === null || known.length === 0 || view.width === 0) return;
+    const unit = (project) => {
+      const s = this.lineSizes.get(project);
+      return { width: s.width / s.zoom, height: s.height / s.zoom };
+    };
+    const room = { width: view.width - 2 * FLOOR_PAD, height: view.height - 2 * FLOOR_PAD };
+    const zoom =
+      goal.kind === "fit"
+        ? fitZoom(known.map(unit), room, 16, ZOOM_MIN, ZOOM_MAX)
+        : known.includes(goal.project)
+          ? fillZoom(unit(goal.project), room, ZOOM_MIN, ZOOM_MAX)
+          : this.zoom;
+    const settled = this.goalTries > 0 && Math.abs(zoom - this.zoom) < 0.002;
+    this.zoom = zoom;
+    const wrapped = flow(
+      known.map((project) => {
+        const s = unit(project);
+        return { width: s.width * zoom, height: s.height * zoom };
+      }),
+      room.width,
+      16 * zoom,
+    );
+    const at = goal.kind === "fit" ? undefined : wrapped.places[known.indexOf(goal.project)];
+    const whole = {
+      width: wrapped.width + 2 * FLOOR_PAD,
+      height: wrapped.height + 2 * FLOOR_PAD,
+    };
+    this.anchor = alignedRect(
+      at === undefined ? { x: 0, y: 0 } : { x: at.x + FLOOR_PAD, y: at.y + FLOOR_PAD },
+      view,
+      whole,
+    );
+    this.goalTries += 1;
+    if (settled || this.goalTries >= GOAL_TRIES) this.goal = null;
+  }
+
+  // What to keep in view for the followed token: its line, or the token when
+  // the line is larger than the view. A token's place in its line is the
+  // drawing's own (`this.tokenAt`) plus the line's padding and an estimate of
+  // its header, since the header's height is not measured.
+  followRect(lines, view) {
+    const stood = this.tokenAt.get(this.following);
+    const index = stood === undefined ? -1 : lines.known.indexOf(stood.project);
+    if (index < 0) return this.anchor;
+    const line = lines.places[index];
+    if (line.w <= view.width && line.h <= view.height) return revealRect(line, view);
+    const z = this.zoom;
+    const margin = 40;
+    return revealRect(
+      {
+        x: line.x + 8 * z + stood.x - margin,
+        y: line.y + 32 * z + stood.y - margin,
+        w: stood.size + 2 * margin,
+        h: stood.size + 2 * margin,
+      },
+      view,
+    );
+  }
+
+  stopNavigating() {
+    this.goal = null;
+    this.following = null;
+  }
+
+  // A line was laid out: remember its size, and settle a pending goal on it.
+  measured(project, size, cx) {
+    const k = windowZoom();
+    const next = { width: size.width / k, height: size.height / k, zoom: this.zoom };
+    const last = this.lineSizes.get(project);
+    if (
+      last !== undefined &&
+      last.zoom === next.zoom &&
+      Math.abs(last.width - next.width) < 0.5 &&
+      Math.abs(last.height - next.height) < 0.5
+    )
+      return;
+    this.lineSizes.set(project, next);
+    this.applyGoal();
+    cx.notify();
   }
 
   productionTab(t) {
@@ -506,6 +712,15 @@ export default class Factory extends View {
         ),
       )
       .child(chip(t, "tidy", "tidy", () => this.tidy()))
+      .when(this.following !== null, (el) =>
+        el.child(
+          h_flex()
+            .gap(4)
+            .items_center()
+            .child(div().text_color(t.accent).child(`following ${this.following}`))
+            .child(chip(t, "stop", "follow-stop", (cx) => (this.stopNavigating(), cx.notify()))),
+        ),
+      )
       .child(div().flex_1())
       .children(f.meters.map((meter) => this.meter(t, meter)));
   }
@@ -653,7 +868,10 @@ export default class Factory extends View {
                     tokens,
                     this.quotaBadge(t, box, block),
                   ),
-                token: (token, x, y, size, wire) => this.token(t, { token, x, y, size, wire }),
+                token: (token, x, y, size, wire) => {
+                  this.tokenAt.set(token.key, { project: box.project, x, y, size });
+                  return this.token(t, { token, x, y, size, wire });
+                },
                 over: this.desk.pluses(t, box.project, drawing),
               },
               z,
@@ -662,6 +880,7 @@ export default class Factory extends View {
     const tools = box.outside ? null : this.desk.tools(t, box.project);
     return v_flex()
       .id(`line-${box.project}`)
+      .on_size_change((size, cx) => this.measured(box.project, size, cx))
       .flex_none()
       .gap(6 * z)
       .p(8 * z)
@@ -716,6 +935,7 @@ export default class Factory extends View {
   // Ctrl+wheel and a pinch zoom the floor; a plain wheel scrolls it.
   zoomBy(delta, cx) {
     const zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, this.zoom * (1 + delta)));
+    this.stopNavigating();
     if (zoom === this.zoom) return;
     this.zoom = zoom;
     cx.notify();
