@@ -1,0 +1,103 @@
+// What a project's summary card says, and whether a line draws as a card or as
+// its full pipeline. Pure, so `bun test` runs it; `card-view.js` draws it.
+import { blockStatsOf, isIdle, tokensByBlock } from "./floor.js";
+import { BOTTLENECK_MIN_WAITING, clearsInHours, findingText } from "./findings.js";
+import { formatBytes } from "./power.js";
+
+// The zoom at which lines draw their full pipelines. A block's text is
+// readable from zoom 1 up, so a floor at its default shows cards; zoomed in
+// past this, the operator is looking at pipelines.
+export const EXPAND_ZOOM = 1.25;
+
+// Only these blocks are steps on a card's belt; the rest (sources, routers,
+// workspace blocks) hold a task for no time worth a count.
+const STEP_KINDS = new Set(["agent", "check", "gate", "land", "composite"]);
+// The findings a card names, most useful first.
+const CARD_FINDINGS = ["bottleneck", "hog", "slow-check"];
+
+export const detailOf = (project, expanded, zoom) =>
+  expanded.has(project) || zoom >= EXPAND_ZOOM ? "full" : "card";
+
+// One row of counts, in route order: tasks not yet at a step ("queued"), then
+// each step with its tasks by state. `drawing` is null until it loads; the
+// steps are then the task's step names in the order first seen. Blocked and
+// landed tasks are not on the belt.
+export const beltOf = (tokens, drawing) => {
+  const open = tokens.filter((token) => token.lane !== "blocked" && token.lane !== "landed");
+  const steps = [["queued", []]];
+  if (drawing?.blocks === undefined) {
+    const byName = new Map(steps);
+    for (const token of open) {
+      const name = token.node ?? "queued";
+      if (!byName.has(name)) {
+        byName.set(name, []);
+        steps.push([name, byName.get(name)]);
+      }
+      byName.get(name).push(token);
+    }
+    if (steps[0][1].length === 0) steps.shift();
+  } else {
+    const byBlock = tokensByBlock(drawing, open);
+    const placed = new Set();
+    for (const block of drawing.blocks.filter((one) => STEP_KINDS.has(one.kind))) {
+      const here = byBlock.get(block.id) ?? [];
+      here.forEach((token) => placed.add(token));
+      steps.push([block.id, here]);
+    }
+    steps[0][1] = open.filter((token) => !placed.has(token));
+  }
+  return steps.map(([id, here]) => {
+    const states = {};
+    for (const token of here) states[token.state] = (states[token.state] ?? 0) + 1;
+    return { id, count: here.length, states, hot: (states.waiting ?? 0) >= BOTTLENECK_MIN_WAITING };
+  });
+};
+
+// The card's data. `drawing` is `desk.drawingOf` (undefined or null before it
+// loads, `{ failed }` when it failed); `findings` is `findingsOf`'s list.
+export const cardOf = (box, production, power, findings, drawing = null) => {
+  const idle = isIdle(box);
+  const loaded = drawing?.blocks !== undefined;
+  const undrawn = loaded && drawing.blocks.length === 0;
+  const pipeline = !idle && !undrawn;
+  const land = loaded ? drawing.blocks.find((block) => block.kind === "land") : undefined;
+  let flow = null;
+  if (pipeline && land !== undefined && production !== null) {
+    const stats = blockStatsOf(
+      drawing,
+      box.tokens,
+      production.blocks.filter((stat) => stat.project === box.project),
+    );
+    const perHour = stats.get(land.id).perHour;
+    const waiting = box.tokens.filter((token) => token.state === "waiting").length;
+    flow = { perHour, clearsInHours: waiting === 0 ? 0 : clearsInHours(waiting, perHour) };
+  }
+  const mine = findings.filter((finding) => finding.project === box.project);
+  const top = CARD_FINDINGS.map((kind) => mine.find((finding) => finding.kind === kind)).find(
+    (finding) => finding !== undefined,
+  );
+  const ram = power?.projects.find((line) => line.project === box.project);
+  const lane = (name) => box.tokens.filter((token) => token.lane === name).length;
+  return {
+    project: box.project,
+    tasks: box.tokens.length,
+    idle,
+    undrawn,
+    belt: pipeline ? beltOf(box.tokens, drawing) : null,
+    flow,
+    attention: {
+      needsYou: lane("needs-you"),
+      stuck: box.stopped.length + (box.unreachable === null ? 0 : 1),
+      held: lane("blocked"),
+      finding: top === undefined ? null : findingText(top),
+    },
+    power:
+      ram === undefined
+        ? null
+        : {
+            pss: ram.pss,
+            text: formatBytes(ram.pss),
+            cpu: ram.cpu === null ? null : Math.round(ram.cpu),
+          },
+  };
+};
