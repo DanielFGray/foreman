@@ -117,7 +117,10 @@ export const PipelineEditor = ({ project }: { readonly project: string }) => {
       const hint = Option.flatMap(dragFrame, hintOf);
       const width = Math.max(display.drawing.width, canvasWidth);
       const canvasHeight = Math.max(
-        display.floor + TRAY_GAP + trayHeightOf(width, trayKinds(display.checks).length),
+        display.floor +
+          FREE_BELOW +
+          TRAY_GAP +
+          trayHeightOf(width, trayKinds(display.checks).length),
         240,
       );
       return (
@@ -244,6 +247,13 @@ const TRAY_PAD = 8;
 const TRAY_CHIP_W = 104;
 const TRAY_CHIP_H = 26;
 const TRAY_CHIP_GAP = 6;
+/**
+ * Open room kept below the drawing's content, so a block can be put lower than
+ * the rest. Without it the tray would sit at the content's bottom and a drop
+ * below the lowest block would read as "back to the tray" (removed), leaving
+ * the drawing area bounded by what is already drawn.
+ */
+const FREE_BELOW = 160;
 
 /** The kinds a tray chip can place: a composite and a command need a definition or plugin to name. */
 const trayKinds = (checks: CheckInputs): ReadonlyArray<Placeable> =>
@@ -264,6 +274,9 @@ const trayRows = (width: number, count: number): number =>
 /** How tall the tray is at this width: its title row, its chip rows and its padding. */
 const trayHeightOf = (width: number, count: number): number =>
   TRAY_HEAD + trayRows(width, count) * (TRAY_CHIP_H + TRAY_CHIP_GAP) + TRAY_PAD;
+
+/** The palette tray's top edge: open room below the drawing, then a gap. */
+const trayTopOf = (frame: EditorFrame): number => frame.floor + FREE_BELOW + TRAY_GAP;
 
 /** Where chip `index` sits inside the tray, before the tray's own offset. */
 const chipAt = (index: number, width: number): { readonly x: number; readonly y: number } => {
@@ -292,7 +305,7 @@ const wholePosition = (at: { readonly x: number; readonly y: number }) => ({
 const boxOf = (frame: EditorFrame, id: string) =>
   frame.drawing.blocks.find((block) => block.id === id);
 
-/** The frame a varied position draws, with the tray's floor held where the drag began. */
+/** The frame a varied position draws, with the floor held where the drag began so the tray stays put. */
 const variedFrame = (
   state: EditorFrame,
   floor: number,
@@ -345,7 +358,7 @@ const placeDrag = (
           ? { x: frame.pointer.x - size.w / 2, y: frame.pointer.y - size.h / 2 }
           : { x: start.x + frame.pointer.x - press.x, y: start.y + frame.pointer.y - press.y };
       const whole = wholePosition(at);
-      const over = whole.y + size.h / 2 >= state.floor;
+      const over = whole.y + size.h / 2 >= trayTopOf(state);
       const next = variedFrame(
         { ...base, pipeline: move(base.pipeline, id, whole) },
         state.floor,
@@ -356,7 +369,7 @@ const placeDrag = (
   });
 };
 
-/** A block dragged on the drawing: it follows the pointer, and past the floor it is put back. */
+/** A block dragged on the drawing: it follows the pointer, and dropped on the tray it is put back. */
 const moveDrag = (
   state: EditorFrame,
   block: { readonly id: string; readonly x: number; readonly y: number; readonly h: number },
@@ -374,7 +387,7 @@ const moveDrag = (
       x: frame.pointer.x - ctx.anchorPos.x,
       y: frame.pointer.y - ctx.anchorPos.y,
     });
-    const over = whole.y + block.h / 2 >= state.floor;
+    const over = whole.y + block.h / 2 >= trayTopOf(state);
     const next = variedFrame(
       { ...base, pipeline: move(base.pipeline, block.id, whole) },
       state.floor,
@@ -394,7 +407,7 @@ const trayOf = (
   draggedId: string | null,
 ) => {
   const kinds = trayKinds(state.checks);
-  const top = state.floor + TRAY_GAP;
+  const top = trayTopOf(state);
   return (
     <g id="palette-tray" data-testid="palette-tray">
       <rect

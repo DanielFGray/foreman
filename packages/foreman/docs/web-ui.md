@@ -214,14 +214,16 @@ the page's files. `foreman serve` provides it beside `supervise`.
 - **Free-form drawing.** The tray under the drawing carries the kinds the
   drawing can take, and a chip is dragged into the drawing to place a block
   where it lands (`Place` with `at`). A block is dragged where the operator
-  wants it (`Move`); a block dragged back to the tray is removed (`Remove`).
-  A block with no stored position is placed by the belt layout, so a file
-  written before positions existed and a block an edit just added still draw.
-  Positions live in the pipelines file beside the blocks, and saving writes
-  them; routing is the graph alone, so a position changes no wire and no
-  problem. A wire that runs back against the flow is dashed and has its own
-  colour. The drag hint sits below the canvas, so showing it moves nothing
-  under the pointer.
+  wants it (`Move`); a block dropped on the tray is removed (`Remove`). The
+  drawing keeps open room below its content, so a block can be put lower than
+  the rest; only a drop on the tray removes a block, and a chip dropped back
+  on the tray places nothing. A block with no stored position is placed by the
+  belt layout, so a file written before positions existed and a block an edit
+  just added still draw. Positions live in the pipelines file beside the
+  blocks, and saving writes them; routing is the graph alone, so a position
+  changes no wire and no problem. A wire that runs back against the flow is
+  dashed and has its own colour. The drag hint sits below the canvas, so
+  showing it moves nothing under the pointer.
 - **The rest of the block.** Every way out that ends at no block is drawn as a
   short stub with a handle (`BeltStub` in `src/pipeline-belt.ts`): a return to
   the queue, or a loose end, which a `WireView` with no `to` carries. The

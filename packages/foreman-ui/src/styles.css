@@ -146,7 +146,7 @@ a:hover {
 }
 
 /* The palette under the drawing: a kind chip dragged into the drawing places
-   a block where it lands; a block dragged past the floor is put back. */
+   a block where it lands; a block dropped on the tray is put back. */
 .pipeline-canvas .palette-tray {
   fill: var(--panel);
   stroke: var(--border);

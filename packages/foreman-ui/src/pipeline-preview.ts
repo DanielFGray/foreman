@@ -35,8 +35,9 @@ export type EditorFrame = {
   /** The direction `drawing` is laid out in. */
   readonly flow: Flow;
   /**
-   * The bottom of the drawing area, held still while a drag previews a move:
-   * the palette sits below it, so a block dragged past it is put back.
+   * The bottom of the drawing's content, held still while a drag previews a
+   * move so the palette tray stays put. The tray sits open room below it; a
+   * block is removed only when it is dropped on the tray.
    */
   readonly floor: number;
   /** The change a drag candidate makes to the frame it started from. */

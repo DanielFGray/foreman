@@ -982,6 +982,21 @@ const transformXY = (id: string): { x: number; y: number } | undefined => {
   return found === null ? undefined : { x: Number(found[1]), y: Number(found[2]) };
 };
 
+/** The bottom edge of the lowest block, in client coordinates. */
+const lowestBlockBottom = (): number => {
+  const bottoms = Array.from(document.querySelectorAll('[data-testid^="select-"]')).map(
+    (block) => block.getBoundingClientRect().bottom,
+  );
+  return Math.max(...bottoms);
+};
+
+/** The tray's bounding box, in client coordinates. */
+const trayBox = (): DOMRect => {
+  const box = document.querySelector('[data-testid="palette-tray"]')?.getBoundingClientRect();
+  if (box === undefined) throw new Error("no palette tray");
+  return box;
+};
+
 describe("pipeline editor free-form drawing", () => {
   it("moves a block where the operator drops it, keeps the others put, and saves the position", async () => {
     mountProject();
@@ -1086,6 +1101,79 @@ describe("pipeline editor free-form drawing", () => {
     await expect.poll(() => document.getElementById("block-climb")).toBeNull();
     await userEvent.click(page.getByTestId("pipeline-discard"));
     await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("moves a block well below the lowest one, rather than reading the open room as the tray", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("select-climb")).toBeInTheDocument();
+    const before = transformXY("climb");
+    const at = centreOfTestId("select-climb");
+
+    // 64px below the lowest block is open room, not the tray, so it moves down.
+    await dragFromTo("select-climb", { clientX: at.clientX, clientY: lowestBlockBottom() + 64 });
+
+    await expect.poll(() => editRequests().length).toBe(1);
+    const change = editRequests()[0]?.payload.change;
+    expect(change?._tag).toBe("Move");
+    if (change?._tag !== "Move" || change.id !== "climb") throw new Error("not a move of climb");
+    expect(change.y).toBeGreaterThan((before?.y ?? 0) + 32);
+    await expect
+      .poll(async () => (await commands.draftPipeline(PROJECT))?.positions?.["climb"])
+      .toEqual({ x: Math.round(change.x), y: Math.round(change.y) });
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("places a tray chip well below the lowest block", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("tray-gate")).toBeInTheDocument();
+    const at = centreOfTestId("tray-gate");
+
+    // A chip dragged into the open room below the drawing places there, not back on the tray.
+    await dragFromTo("tray-gate", { clientX: at.clientX, clientY: lowestBlockBottom() + 64 });
+
+    await expect.poll(() => editRequests().length).toBe(1);
+    const change = editRequests()[0]?.payload.change;
+    expect(change?._tag).toBe("Place");
+    if (change?._tag !== "Place" || change.at === undefined) throw new Error("not a placed drop");
+    expect(change.at.y).toBeGreaterThan(0);
+    await expect
+      .poll(async () => (await commands.draftPipeline(PROJECT))?.positions?.[change.id])
+      .toEqual({ x: Math.round(change.at.x), y: Math.round(change.at.y) });
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("releases just above the tray without removing the block", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("select-climb")).toBeInTheDocument();
+    const at = centreOfTestId("select-climb");
+
+    // The gap between the open room and the tray is not the tray: a drop there moves.
+    await dragFromTo("select-climb", { clientX: at.clientX, clientY: trayBox().top - 6 });
+
+    await expect.poll(() => editRequests().length).toBe(1);
+    expect(editRequests()[0]?.payload.change._tag).toBe("Move");
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("drops a tray chip back on the tray without an edit", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("tray-gate")).toBeInTheDocument();
+
+    // A chip dropped on the tray itself places nothing, so no edit is sent and
+    // no draft opens (there is nothing to discard).
+    const box = trayBox();
+    await dragFromTo("tray-gate", {
+      clientX: box.left + box.width / 2,
+      clientY: box.bottom - 12,
+    });
+    await tick(60);
+    expect(editRequests()).toEqual([]);
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
   });
 
   it("drags a wire from an exit dot to a block on a drawing the operator has positioned", async () => {
