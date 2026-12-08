@@ -88,7 +88,7 @@ export const portName = (wire) =>
 // terminal in a window; the tooltip gives its title and folder. A right-click
 // calls `onEnd` (the caller arms, then ends the terminal on the second click);
 // the chip whose terminal is `armed` asks "end?" and a click on it calls `onEnd`.
-export const handStrip = (t, chips, z, onOpen, { armed, onEnd }) =>
+export const handStrip = (t, chips, z, onOpen, { armed, onEnd, badges }) =>
   h_flex()
     .flex_wrap()
     .items_center()
@@ -97,6 +97,7 @@ export const handStrip = (t, chips, z, onOpen, { armed, onEnd }) =>
       chips.map((chip) => {
         const asking = armed === chip.terminal;
         const colour = asking ? t.blocked : statusColour(t, chip.status);
+        const badge = badges?.get(chip.terminal);
         return h_flex()
           .id(`hand-${chip.terminal}`)
           .items_center()
@@ -108,7 +109,9 @@ export const handStrip = (t, chips, z, onOpen, { armed, onEnd }) =>
           .text_size(10 * z)
           .text_color(t.muted)
           .hover((s) => s.bg(t.hover))
-          .tooltip(`${chip.title}\n${chip.folder}\nright-click: end this terminal`)
+          .tooltip(
+            `${chip.title}\n${chip.folder}${badge === undefined ? "" : `\n${badge.tip}`}\nright-click: end this terminal`,
+          )
           .on_mouse_down("right", (_event, cx) => onEnd(chip, cx))
           .on_click((_event, cx) => (asking ? onEnd(chip, cx) : onOpen(chip, cx)))
           .child(div().size(6 * z).rounded(3).bg(colour))
@@ -120,9 +123,15 @@ export const handStrip = (t, chips, z, onOpen, { armed, onEnd }) =>
               : chip.tint
                 ? svg(chip.icon).size(11 * z).text_color(t.foreground)
                 : image(chip.icon).w(11 * z).h(11 * z),
+          )
+          .when(badge !== undefined && !asking, (el) =>
+            el.child(div().text_color(toneColour(t, badge.tone)).child(badge.text)),
           );
       }),
     );
+
+// A RAM badge's colour for its tone (`toneOf` in `power.js`).
+export const toneColour = (t, tone) => (tone === "hot" ? t.blocked : tone === "warm" ? t.idle : t.muted);
 
 const statusColour = (t, status) => {
   switch (status) {

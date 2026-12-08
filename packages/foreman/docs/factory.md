@@ -101,6 +101,32 @@ reading.
   says (`routeOf`): `window` opens a window; `split` shows an agent in the
   agent block, and a shell, which that block cannot show, in a window; `tab`
   and `main` show it in the layout's terminal block.
+- **Power** draws the `power` reading as RAM on a grid
+  (`herdr/factory/power.js` holds the rules, `power-panel.js` the drawing;
+  `bun test` runs the rules). Sizes all go through `formatBytes` ("340M",
+  "1.2G").
+  - *Badges*: a figure on each line header, task token and hand-terminal chip,
+    grey below a tenth of the machine, warm to a quarter, hot above. Hovering a
+    badge shows the terminal's CPU and top processes; a task's or line's
+    badge adds its terminals and leftovers.
+  - *The meter* in the top bar replaces the free-memory text: used over total,
+    a sparkline of the 5 s history level, and the grid state from memory
+    pressure: `brownout` when `some` reaches 10%, `blackout` when `full`
+    reaches 5% (both show the "no power" icon). Without a power reading the
+    old free-memory text stays. A click opens the power tab.
+  - *The power tab* of the side panel (`info` and `power` switch at its top)
+    has the history graph (used memory against the machine, and `some`
+    pressure; a toggle picks the 5 s, 1 min, 10 min or 1 h level), the
+    leftovers, the consumers (lines, tasks, terminals with their top
+    processes) and the kernel's recent OOM kills. A leftover is a process in no
+    terminal's tree; the tab lists those of 256 MiB or more with the "no input"
+    icon (`LEFTOVER_MIN_BYTES`: a smaller one is not worth a click). Its `end`
+    button follows the terminal chip: right-click arms it, the next click runs
+    `kill` through the mod's `exec`, only while the pid still carries the name
+    it was read with. Foreman never ends a leftover itself.
+  - *Findings* gain `hog` (a task or line holding 30% of the machine, or the
+    top consumer while the grid is under pressure) and `leftover`; a click on
+    either opens the power tab. The icons are `herdr/factory/icons/*.svg`.
 - **Terminals start and end on the floor.** A `+` on each line header and each
   tile with a folder opens a row of choices: `shell` and each installed agent
   (`knownAgents`). A choice starts in the project's folder as a new tab of the

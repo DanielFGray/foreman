@@ -170,7 +170,7 @@ const spark = (series, color) => {
     .child(strokeOf(seriesPoints(series, SPARK_W, SPARK_H, max), 1, color));
 };
 
-const strokeOf = (points, width, color) => {
+export const strokeOf = (points, width, color) => {
   if (points.length === 0) return div();
   const [first, ...rest] = points;
   let path = PathBuilder.stroke(width).move_to(first[0], first[1]);
