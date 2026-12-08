@@ -63,9 +63,21 @@ reading.
 - **Tokens move.** A token slides to its new place when its task moves, and
   pulses while its agent runs. A click selects it; the side panel then shows
   the task, what it waits for, and its actions.
+- **Editing is always on** (`herdr/factory/desk.js`). A click on a block
+  selects it and focuses its line: the side panel shows the block's settings,
+  exits and instructions, and the tasks at it; the focused line shows a "+" on
+  each wire and the editor's prompt (`herdr/factory/editor.js`). Shift-click
+  picks blocks for a composite. Each change goes to the line's draft through
+  `PipelineEdit`, and a line with a draft shows save and discard. A composite
+  opened from a line is edited the same way through the `Composite` verbs.
+- **Requests go one at a time per draft** (`herdr/factory/requests.js`), in
+  the order the operator made them, so each edit acts on the drawing the one
+  before it left. While one waits, only its answers move the drawing; a stream
+  frame may have been read before or after the waiting edit. A refused edit
+  drops the edits and saves made on top of it.
 - **The top bar** shows the dispatcher, pause or resume, running agents
   against slots with − and +, free memory, the reading's time, and the meters.
-- **The side panel** shows the selected token and the alerts, each with its
+- **The side panel** shows the selected block, the selected token and the alerts, each with its
   actions. An action that ends or discards work (`cancel`, `close`, `kill`,
   `complete`, `release`, `requeue-fresh`) asks for a second click.
 
@@ -75,7 +87,10 @@ reading.
 mod cannot load foreman's modules. It connects to `ws://127.0.0.1:7341/rpc`
 unless the layout's `url` prop names another, reconnects every 2 seconds, and
 sends each open stream's request again on each new socket. It writes one message at a
-time: herdr's socket stops when a write starts before the last one ends. A stream value
+time: herdr's socket stops when a write starts before the last one ends. It
+also closes when a read ends while a write is in flight; then a call waiting
+for its answer fails though foreman applied it, and the streams show the true
+state after the reconnect. A stream value
 redraws through the context `init` received, which outlives every event
 handler's.
 

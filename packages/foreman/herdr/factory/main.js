@@ -2,11 +2,13 @@
 // describes it (`src/factory.ts`), drawn live. Each busy project is a
 // production line, its pipeline drawing from the `Pipeline` stream, with a
 // token per task at the block it stands at. Idle projects share one line.
-// Ctrl+wheel or a pinch zooms the floor.
+// Ctrl+wheel or a pinch zooms the floor. The drawings are also the pipeline
+// editor (`desk.js`): editing is always on.
 //
 // The top bar shows the dispatcher, pause and slots (which it can change) and
-// each account's usage windows. The side panel shows the selected token and
-// the alerts, each with the actions foreman offers for it.
+// each account's usage windows. The side panel shows the selected block's
+// settings, the selected token, and the alerts, each with the actions foreman
+// offers for it.
 //
 // The mod talks to `foreman serve`'s UI server through the UI contract
 // (`rpc.js`), at ws://127.0.0.1:7341/rpc unless the `url` prop names another.
@@ -17,7 +19,8 @@ import { checking, props, theme } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
 import { floorOf, LANE_NAMES } from "./floor.js";
 import { choicesOf } from "./actions.js";
-import { projectDrawing } from "./drawing.js";
+import { projectDrawing, tokensByBlock } from "./drawing.js";
+import { Desk } from "./desk.js";
 
 const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
 const SLIDE_MS = 450;
@@ -32,20 +35,20 @@ export default class Factory extends View {
     this.armed = null;
     this.flash = null;
     this.zoom = 1;
-    // Each shown project's drawing, and the Pipeline stream that sends it.
-    this.drawings = new Map();
-    this.lineStreams = new Map();
+    this.desk = new Desk(this);
     if (checking()) return;
     // init's cx outlives the call; a stream value arrives long after any
-    // event handler's cx has expired, so every redraw from a stream uses it.
+    // event handler's cx has expired, so every redraw from a stream uses it,
+    // and so does work a stream value starts.
     this.redraw = () => cx.notify();
+    this.later = (fn) => cx.spawn(async (cx) => fn(cx));
     this.client = new UiClient(props()?.url ?? DEFAULT_URL);
     this.client.stream(
       "Factory",
       null,
       (factory) => {
         this.factory = factory;
-        this.follow(
+        this.desk.follow(
           floorOf(factory)
             .lines.filter((line) => !line.box.outside)
             .map((line) => line.box.project),
@@ -206,33 +209,6 @@ export default class Factory extends View {
       );
   }
 
-  // Keeps one Pipeline stream open for each project on the floor.
-  follow(projects) {
-    const wanted = new Set(projects);
-    for (const [project, id] of this.lineStreams) {
-      if (wanted.has(project)) continue;
-      this.client.stop(id);
-      this.lineStreams.delete(project);
-      this.drawings.delete(project);
-    }
-    for (const project of wanted) {
-      if (this.lineStreams.has(project)) continue;
-      const id = this.client.stream(
-        "Pipeline",
-        { project, flow: "across" },
-        (shown) => {
-          this.drawings.set(project, shown.drawing);
-          this.redraw();
-        },
-        (reason) => {
-          this.drawings.set(project, { failed: reason });
-          this.redraw();
-        },
-      );
-      this.lineStreams.set(project, id);
-    }
-  }
-
   floor(t) {
     const f = this.factory;
     if (f === null) return div();
@@ -266,7 +242,8 @@ export default class Factory extends View {
         : box.unreachable !== null
           ? "tracker unreachable"
           : null;
-    const drawing = this.drawings.get(box.project);
+    const drawing = this.desk.drawingOf(box.project);
+    const definitionOpen = this.desk.lines.get(box.project)?.definition != null;
     const body = box.outside
       ? v_flex().children(
           box.holds.map((held) =>
@@ -280,10 +257,15 @@ export default class Factory extends View {
           : projectDrawing(
               t,
               drawing,
-              box.tokens,
-              (token, x, y, size) => this.token(t, { token, x, y, size }),
+              definitionOpen ? [] : box.tokens,
+              {
+                block: (block, tokens) => this.desk.blockView(t, box.project, block, tokens),
+                token: (token, x, y, size) => this.token(t, { token, x, y, size }),
+                over: this.desk.pluses(t, box.project, drawing),
+              },
               z,
             );
+    const tools = box.outside ? null : this.desk.tools(t, box.project);
     return v_flex()
       .id(`line-${box.project}`)
       .flex_none()
@@ -311,6 +293,7 @@ export default class Factory extends View {
             ),
           ),
       )
+      .when(tools !== null, (el) => el.child(tools))
       .child(body);
   }
 
@@ -352,9 +335,10 @@ export default class Factory extends View {
   }
 
   side(t) {
+    const inspector = this.inspector(t);
     const panel = v_flex()
       .id("side")
-      .w(320)
+      .w(inspector === null ? 320 : 420)
       .h_full()
       .overflow_y_scroll()
       .border_l(1)
@@ -376,6 +360,7 @@ export default class Factory extends View {
             .child(this.flash?.text ?? ""),
         ),
       )
+      .when(inspector !== null, (el) => el.child(inspector))
       .when(token !== undefined, (el) => el.child(this.detail(t, token)))
       .child(
         div()
@@ -399,6 +384,18 @@ export default class Factory extends View {
             ),
         ),
       );
+  }
+
+  // The selected block's settings, with the tasks standing at it.
+  inspector(t) {
+    const desk = this.desk;
+    if (desk.selected === null || desk.shown === null) return null;
+    const box = this.factory?.boxes.find((one) => one.project === desk.focus);
+    const tokens =
+      desk.definition !== null || box === undefined
+        ? []
+        : (tokensByBlock(desk.view().drawing, box.tokens).get(desk.selected) ?? []);
+    return desk.inspector(t, tokens);
   }
 
   detail(t, token) {
