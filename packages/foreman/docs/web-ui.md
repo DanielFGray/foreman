@@ -56,8 +56,8 @@ The procedures are of two kinds:
   - `Readings`: each new `Published` value.
   - `Factory`: the factory floor's view of each reading (`src/factory.ts`).
   - `Pipeline { project }`: what `foreman pipeline show --json` prints for the
-    project, sent again when the pipelines file, the drafts file or the
-    instructions folder changes.
+    project, sent again when a change to the pipelines, drafts or plugins file
+    changes it.
   - `Queue { project }`: what `foreman queue --json` prints, sent again with
     each reading.
 - **Verbs**, which reply once. The set is what the Foreman pane runs

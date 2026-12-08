@@ -26,7 +26,7 @@ import {
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import {
   compositeDiscard,
   compositeEdit,
@@ -261,14 +261,12 @@ const pipelineChanges = (project: string, flow: "across" | "down") =>
       const fs = yield* FileSystem.FileSystem;
       const paths = yield* Paths;
       const show = infraAsDefects(pipelineShow({ project, flow }));
-      // Pipelines file, drafts file and prompts folder: create each directory
+      // The folders of the pipelines, drafts and plugins files: create each
       // so the watch can attach, then merge their events into one pulse stream.
+      // The files are shared by every project, and one write fires several
+      // events, so a reading equal to the last one sent is not sent again.
       const dirs = [
-        ...new Set([
-          dirname(paths.pipelines),
-          dirname(paths.drafts),
-          join(paths.configDirectory, "prompts"),
-        ]),
+        ...new Set([dirname(paths.pipelines), dirname(paths.drafts), dirname(paths.plugins)]),
       ];
       for (const dir of dirs) {
         yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.ignore);
@@ -277,7 +275,7 @@ const pipelineChanges = (project: string, flow: "across" | "down") =>
         dirs.map((dir) => fs.watch(dir).pipe(Stream.orDie)),
         { concurrency: "unbounded" },
       ).pipe(Stream.mapEffect(() => show));
-      return Stream.merge(Stream.fromEffect(show), changes);
+      return Stream.merge(Stream.fromEffect(show), changes).pipe(Stream.changes);
     }),
   );
 

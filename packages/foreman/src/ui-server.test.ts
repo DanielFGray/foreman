@@ -740,6 +740,42 @@ describe("Pipeline and Queue streams", () => {
     }
   });
 
+  test("Pipeline sends nothing when a change leaves its project as it was", async () => {
+    const injected = mkdtempSync(join(tmpdir(), "foreman-ui-paths-same-"));
+    const injectedPipelines = join(injected, "pipelines.json");
+    const write = (pipelines: object) =>
+      Effect.sync(() =>
+        writeFileSync(injectedPipelines, JSON.stringify({ pipelines, composites: {} })),
+      );
+    try {
+      writeFileSync(
+        injectedPipelines,
+        JSON.stringify({ pipelines: { amux: pinned }, composites: {} }),
+      );
+      const paths = Layer.succeed(Paths, {
+        ...resolve(),
+        configDirectory: injected,
+        pipelines: injectedPipelines,
+        drafts: join(injected, "pipelines.draft.json"),
+      });
+      const second = await Effect.runPromise(
+        Effect.gen(function* () {
+          const client = yield* RpcTest.makeClient(UiContract);
+          return yield* secondValueAfter(
+            client.Pipeline({ project: "amux", flow: "across" }),
+            write({ amux: pinned, other: pinned }).pipe(
+              Effect.andThen(Effect.sleep("300 millis")),
+              Effect.andThen(write({})),
+            ),
+          );
+        }).pipe(Effect.scoped, Effect.provide(handlersOn(paths))),
+      );
+      expect(second.drawn).toBe(false);
+    } finally {
+      rmSync(injected, { recursive: true, force: true });
+    }
+  });
+
   test("PipelineEdit, Save and Discard read and write the injected files", async () => {
     const injected = mkdtempSync(join(tmpdir(), "foreman-ui-paths-edit-"));
     const injectedPipelines = join(injected, "pipelines.json");
@@ -843,23 +879,6 @@ describe("Pipeline and Queue streams", () => {
       }).pipe(Effect.scoped),
     );
     expect(second.draft).not.toBeNull();
-  });
-
-  test("Pipeline sends again when a file in the instructions folder changes", async () => {
-    const folderOfPrompts = join(resolve().configDirectory, "prompts");
-    const second = await runtime.runPromise(
-      Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UiContract);
-        return yield* secondValueAfter(
-          client.Pipeline({ project: "amux", flow: "across" }),
-          Effect.sync(() => {
-            mkdirSync(folderOfPrompts, { recursive: true });
-            writeFileSync(join(folderOfPrompts, "author.md"), "instructions");
-          }),
-        );
-      }).pipe(Effect.scoped),
-    );
-    expect(second.project).toBe("amux");
   });
 
   test("Queue sends again when a reading changes", async () => {
