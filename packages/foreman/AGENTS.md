@@ -1008,13 +1008,12 @@ knows what happened, whatever the workflow.
 
 ## Front ends
 
-The operator's page is `packages/foreman-ui`, served by `foreman serve`. Its
-behaviour is in `docs/web-ui.md`. The page replaces the herdr-app Foreman pane
-(`herdr/foreman/`): every pane feature moves to it, one slice at a time, and the
-pane is removed once the page does all of it. Until then the pane gets no new
-features and no fixes, except that its Pipeline tab runs `foreman open
-<project>` (`src/open-command.ts`), which opens the project's page in the
-browser.
+The operator's screen is herdr-app. The factory floor (`herdr/factory/`,
+`docs/factory.md`) is a mod that is a client of the UI contract over the UI
+server's WebSocket; the Foreman pane (`herdr/foreman/`), described below, reads
+`state.json` and runs `foreman` commands. `foreman serve` also serves a small
+status page (`packages/foreman-ui`) for a browser away from herdr-app. The UI
+server, the contract and the status page are in `docs/web-ui.md`.
 
 `foreman serve` writes every reading to `state.json` (`src/published.ts`).
 The herdr-app Foreman pane (`herdr/foreman/main.js`) shows the project of the shown space. It
