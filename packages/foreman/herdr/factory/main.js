@@ -14,7 +14,7 @@
 // (`rpc.js`), at ws://127.0.0.1:7341/rpc unless the `url` prop names another.
 // It holds no state of foreman's: what it shows is the last factory received.
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Input, InputState, ScrollHandle } from "gpui-base";
 import {
   agents,
   checking,
@@ -45,7 +45,16 @@ import {
   starvedAt,
   tokensByBlock,
 } from "./floor.js";
-import { button, card, chip, handStrip, picker, row } from "./parts.js";
+import { button, card, chip, handStrip, picker, row, statusColour, tag } from "./parts.js";
+import {
+  ageOf,
+  fuzzyRank,
+  litOf,
+  nextEntry,
+  projectsOf,
+  switcherItems,
+  triageOf,
+} from "./triage.js";
 import { fade } from "./style.js";
 import { killCommand, meterOf, panelOf, powerBadges } from "./power.js";
 import { badgeView, meterView, powerPanel } from "./power-panel.js";
@@ -90,6 +99,10 @@ const PEEK_LINES = 16;
 const PEEK_REFRESH_MS = 2000;
 const TABS = ["floor", "production"];
 const SIDE_TABS = ["info", "power"];
+// The opacity of what a floor filter does not light.
+const DIM = 0.3;
+// The most rows the switcher shows at once.
+const SWITCHER_ROWS = 10;
 
 // Event and measured sizes are window pixels; the scroll handle and layout use script pixels.
 const windowZoom = () => Number(settings().zoom) || 1;
@@ -145,6 +158,19 @@ export default class Factory extends View {
     this.picked = new Set(INITIAL_PICKS);
     this.scroll = ScrollHandle.new();
     this.keys = cx.focus_handle();
+    // The switcher (`switcherView`): `{ at }` while open, its query field, and
+    // the ranked hits and lit ids of the frame being drawn. `lit` is the set
+    // of task keys and terminal ids the floor keeps bright, null for all.
+    this.switcher = null;
+    // The top bar's triage group ("need", "working" or "idle") the floor is
+    // filtered to, and the entry `n` last stepped to.
+    this.group = null;
+    this.stepped = null;
+    this.hits = [];
+    this.lit = null;
+    this.input = InputState.new({ placeholder: "Find an agent, terminal, task or space…" });
+    this.input.on("change", (_event, cx) => this.queried(cx));
+    this.input.on("submit", (_event, cx) => this.pickAt(cx));
     if (checking()) return;
     // init's cx outlives the call; a stream value arrives long after any
     // event handler's cx has expired, so every redraw from a stream uses it,
@@ -283,6 +309,147 @@ export default class Factory extends View {
     this.openWindow(token);
   }
 
+   // The terminals' projects (`projectsOf`) as the floor places them.
+  projects() {
+    const f = this.factory;
+    return projectsOf(
+      handsOf(
+        f.boxes,
+        spaces(),
+        panes(),
+        f.boxes.flatMap((box) => box.tokens.map((token) => token.terminal)),
+      ),
+    );
+  }
+
+  // Everything the switcher lists, ranked by the field's text.
+  rankedItems() {
+    const items = switcherItems({
+      agents: agents(),
+      panes: panes(),
+      spaces: spaces(),
+      factory: this.factory,
+      projects: this.projects(),
+    });
+    return fuzzyRank(this.input.value(), items);
+  }
+
+  openSwitcher(cx) {
+    if (this.factory === null || this.tab !== "floor") return;
+    this.switcher = { at: 0 };
+    this.input.set_value("");
+    this.input.focus();
+    cx.notify();
+  }
+
+  closeSwitcher(cx) {
+    this.switcher = null;
+    this.input.set_value("");
+    this.input.blur();
+    this.keys.focus();
+    cx.notify();
+  }
+
+  // The query changed: the best hit's line comes into view.
+  queried(cx) {
+    if (this.switcher === null) return;
+    this.switcher.at = 0;
+    if (this.input.value().trim() !== "") {
+      const project = this.rankedItems()[0]?.item.project;
+      if (project != null) this.reveal(project);
+    }
+    cx.notify();
+  }
+
+  // Scrolls the floor to a project's line, without changing the zoom.
+  reveal(project) {
+    const view = this.scroll.viewport_size();
+    const lines = this.linePlaces(view);
+    const index = lines.known.indexOf(project);
+    if (index < 0) return;
+    this.stopNavigating();
+    this.anchor = revealRect(lines.places[index], view);
+  }
+
+  pickAt(cx) {
+    const hit = this.hits[this.switcher?.at ?? -1];
+    if (hit !== undefined) this.pick(hit.item, cx);
+  }
+
+  // Shows what a switcher row names the way a click on it on the floor would.
+  pick(item, cx) {
+    this.closeSwitcher(cx);
+    switch (item.kind) {
+      case "task": {
+        const token = this.factory.boxes
+          .flatMap((box) => box.tokens)
+          .find((one) => one.key === item.key);
+        if (token === undefined) return;
+        this.selected = token.key;
+        this.following = token.key;
+        if (token.terminal !== null) this.showAgent(token);
+        return;
+      }
+      case "space":
+        return run("space.select", { id: item.space });
+      default:
+        if (item.project != null) this.reveal(item.project);
+        return showTerminal({
+          terminal: item.terminal,
+          title: item.name,
+          status: item.status,
+        });
+    }
+  }
+
+  // The herdr agents by what they need (`triageOf`).
+  triage() {
+    const f = this.factory;
+    return triageOf(
+      f.alerts,
+      agents(),
+      f.boxes.flatMap((box) => box.tokens),
+      this.projects(),
+    );
+  }
+
+  toggleGroup(group, cx) {
+    this.group = this.group === group ? null : group;
+    this.stepped = null;
+    cx.notify();
+  }
+
+  // Selects and scrolls to the next agent of the active group (need-you when
+  // none is active).
+  stepNext() {
+    const entries = this.triage()[this.group ?? "need"];
+    const next = nextEntry(entries, this.stepped?.id ?? this.selected);
+    if (next === null) return;
+    this.stepped = next;
+    if (next.key !== null) {
+      this.selected = next.key;
+      this.following = next.key;
+    } else if (next.project != null) this.reveal(next.project);
+  }
+
+  // Shows the entry `n` stepped to, where a click on its token or chip would.
+  showStepped() {
+    const entry = this.stepped;
+    const token =
+      entry.key === null
+        ? undefined
+        : this.factory.boxes.flatMap((box) => box.tokens).find((one) => one.key === entry.key);
+    if (token !== undefined) {
+      if (token.terminal !== null) this.showAgent(token);
+    } else if (entry.terminal !== null)
+      showTerminal({ terminal: entry.terminal, title: entry.title, status: entry.status });
+  }
+
+  // Whether the floor keeps a thing bright: nothing is filtered, or one of its ids is lit.
+  isLit(...ids) {
+    return this.lit === null || ids.some((id) => id != null && this.lit.has(id));
+  }
+
   openWindow(token) {
     const spec = windowSpec(token);
     this.windows.set(token.key, { id: openOverlay(spec), terminal: token.terminal, spec });
@@ -348,15 +515,26 @@ export default class Factory extends View {
 
   // The hand strip's props: what a click, a right-click and a hover do.
   handsOf(t, chips) {
-    return handStrip(t, chips, this.zoom, {
-      onOpen: (chip) => showTerminal(chip),
-      onMenu: (chip) => this.openMenu(chip.name, chipMenu(chip)),
-      onHover: (chip) =>
-        this.readScreen({ key: chip.terminal, terminal: chip.terminal }, GLANCE_LINES, "glance"),
-      preview: (chip) => (this.glance?.key === chip.terminal ? this.glance.text : ""),
-      badges: this.badges()?.terminals ?? new Map(),
-      now: Date.now(),
-    });
+    const strip = (list) =>
+      handStrip(t, list, this.zoom, {
+        onOpen: (chip) => showTerminal(chip),
+        onMenu: (chip) => this.openMenu(chip.name, chipMenu(chip)),
+        onHover: (chip) =>
+          this.readScreen({ key: chip.terminal, terminal: chip.terminal }, GLANCE_LINES, "glance"),
+        preview: (chip) => (this.glance?.key === chip.terminal ? this.glance.text : ""),
+        badges: this.badges()?.terminals ?? new Map(),
+        now: Date.now(),
+      });
+    if (this.lit === null) return strip(chips);
+    // A strip dims whole, so a filter splits it: lit chips, then the dimmed.
+    const bright = chips.filter((chip) => this.isLit(chip.terminal));
+    const dimmed = chips.filter((chip) => !this.isLit(chip.terminal));
+    return h_flex()
+      .flex_wrap()
+      .items_center()
+      .gap(4 * this.zoom)
+      .when(bright.length > 0, (el) => el.child(strip(bright)))
+      .when(dimmed.length > 0, (el) => el.child(strip(dimmed).opacity(DIM)));
   }
 
   // Opens a right-click menu (`menu.js`) as a popup at the pointer; the popup is
@@ -439,13 +617,85 @@ export default class Factory extends View {
     if (this.part === "menu") return menuView(t, this);
     if (this.part === "bar") return chromeBar(t, this);
     if (this.tab === "production") return this.productionTab(t);
+    this.hits = this.switcher === null || this.factory === null ? [] : this.rankedItems();
+    this.lit =
+      this.switcher !== null && this.input.value().trim() !== ""
+        ? litOf(this.hits)
+        : this.group !== null && this.factory !== null
+          ? litOf(this.triage()[this.group].map((item) => ({ item })))
+          : null;
     return v_flex()
+      .relative()
       .size_full()
       .bg(t.canvas)
       .text_color(t.foreground)
       .text_size(12)
       .child(this.topBar(t))
-      .child(h_flex().flex_1().min_h(0).child(this.floorArea(t)).child(this.side(t)));
+      .child(h_flex().flex_1().min_h(0).child(this.floorArea(t)).child(this.side(t)))
+      .when(this.switcher !== null, (el) => el.child(this.switcherView(t)));
+  }
+
+  // The switcher: a field over the ranked rows, in a card below the top bar.
+  // Up and Down move, Enter (the field's submit) shows, Escape closes.
+  switcherView(t) {
+    const at = Math.min(this.switcher.at, Math.max(0, this.hits.length - 1));
+    const first = Math.max(0, Math.min(at - 3, this.hits.length - SWITCHER_ROWS));
+    const now = Date.now();
+    return card(t, "switcher")
+      .absolute()
+      .top(44)
+      .left(12)
+      .w(560)
+      .flex()
+      .flex_col()
+      .gap(6)
+      .p(8)
+      .on_key_down((event, cx) => {
+        const count = this.hits.length;
+        if (event.key === "escape") this.closeSwitcher(cx);
+        else if (event.key === "down" && count > 0) this.switcher.at = (at + 1) % count;
+        else if (event.key === "up" && count > 0) this.switcher.at = (at + count - 1) % count;
+        else return;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .child(
+        Input.new(this.input)
+          .h(24)
+          .px(6)
+          .rounded(4)
+          .border(1)
+          .border_color(t.accent)
+          .bg(t.canvas)
+          .text_size(12)
+          .text_color(t.foreground),
+      )
+      .when(this.hits.length === 0, (el) =>
+        el.child(div().text_color(t.muted).child("nothing matches")),
+      )
+      .children(
+        this.hits.slice(first, first + SWITCHER_ROWS).map(({ item }, offset) => {
+          const index = first + offset;
+          const age = ageOf(item.since, now);
+          return row(t, `switch-${item.id}`, (_event, cx) => this.pick(item, cx))
+            .flex()
+            .items_center()
+            .gap(8)
+            .px(6)
+            .py(3)
+            .rounded(4)
+            .when(index === at, (el) => el.bg(t.hover))
+            .child(tag(t, item.kind))
+            .child(div().flex_1().truncate().child(item.name))
+            .when(item.project != null, (el) =>
+              el.child(div().text_color(t.muted).child(item.project)),
+            )
+            .when(item.status !== null, (el) =>
+              el.child(div().text_color(statusColour(t, item.status)).child(item.status)),
+            )
+            .when(age !== null, (el) => el.child(div().text_color(t.muted).child(age)));
+        }),
+      );
   }
 
   // Foreman's alerts and the herdr agents that wait on the operator (`needsYouOf`).
@@ -551,9 +801,15 @@ export default class Factory extends View {
     // Only the floor itself holds the keyboard: a field inside it keeps its typing.
     if (!this.keys.is_focused()) return;
     const { shift, control, alt, platform } = event.modifiers;
+    if (control && !shift && !alt && !platform && event.key === "k") {
+      this.openSwitcher(cx);
+      cx.stop_propagation();
+      return;
+    }
     if (control || alt || platform) return;
     const key = event.key;
-    if (shift && (key === "1" || key === "!")) this.setGoal({ kind: "fit" });
+    if (!shift && key === "/") this.openSwitcher(cx);
+    else if (shift && (key === "1" || key === "!")) this.setGoal({ kind: "fit" });
     else if (shift && (key === "2" || key === "@")) {
       const project = this.selectedToken()
         ? this.factory.boxes.find((box) => box.tokens.some((x) => x.key === this.selected))?.project
@@ -564,8 +820,16 @@ export default class Factory extends View {
       if (!this.selectedToken()) return;
       this.goal = null;
       this.following = this.selected;
-    } else if (key === "escape") this.stopNavigating();
-    else return;
+    } else if (!shift && key === "n") {
+      this.stepNext();
+    } else if (key === "enter") {
+      if (this.stepped === null) return;
+      this.showStepped();
+    } else if (key === "escape") {
+      this.stopNavigating();
+      this.group = null;
+      this.stepped = null;
+    } else return;
     cx.stop_propagation();
     cx.notify();
   }
@@ -730,7 +994,7 @@ export default class Factory extends View {
           .child(live ? "waiting for the first reading" : this.connection),
       );
     const state = f.dispatcher === null ? "no dispatcher" : f.dispatcher.state;
-    const needs = this.needsYou();
+    const triage = this.triage();
     const meter = meterOf(f.power ?? null, f.availableMemory);
     return bar
       .child(
@@ -740,8 +1004,12 @@ export default class Factory extends View {
           .child(state),
       )
       .when(!live, (el) => el.child(div().text_color(t.blocked).child(this.connection)))
-      .when(needs.count > 0, (el) =>
-        el.child(div().text_color(t.blocked).child(`${needs.count} need you`)),
+      .child(
+        h_flex()
+          .items_center()
+          .child(this.groupButton(t, "need", `${triage.need.length} need you`, t.blocked))
+          .child(this.groupButton(t, "working", `${triage.working.length} working`, t.working))
+          .child(this.groupButton(t, "idle", `${triage.idle.length} idle`, t.idle)),
       )
       .child(
         chip(t, f.paused ? "resume" : "pause", "pause", (cx) =>
@@ -808,6 +1076,21 @@ export default class Factory extends View {
       )
       .child(div().flex_1())
       .children(f.meters.map((meter) => this.meter(t, meter)));
+  }
+
+  // A count in the top bar; a click filters the floor to its agents, and again clears.
+  groupButton(t, group, label, colour) {
+    return button(
+      t,
+      `group-${group}`,
+      h_flex()
+        .items_center()
+        .gap(4)
+        .child(div().size(6).rounded(3).bg(colour))
+        .child(label),
+      (cx) => this.toggleGroup(group, cx),
+      { kind: this.group === group ? "selected" : "plain" },
+    );
   }
 
   meter(t, meter) {
@@ -906,6 +1189,7 @@ export default class Factory extends View {
       .gap(4 * z)
       .p(6 * z)
       .text_size(11 * z)
+      .when(!this.isLit(...chips.map((chip) => chip.terminal)), (el) => el.opacity(DIM))
       .child(
         h_flex()
           .items_center()
@@ -973,6 +1257,13 @@ export default class Factory extends View {
       .p(8 * z)
       .when(trouble !== null, (el) => el.border_color(t.blocked))
       .when(box.outside, (el) => el.opacity(0.55))
+      .when(
+        !this.isLit(
+          ...box.tokens.flatMap((token) => [token.key, token.terminal]),
+          ...chips.map((chip) => chip.terminal),
+        ),
+        (el) => el.opacity(DIM),
+      )
       .child(
         h_flex()
           .on_mouse_down("right", () =>
@@ -1070,6 +1361,7 @@ export default class Factory extends View {
   token(t, { token, x, y, size, wire }) {
     const here = this.ridePosition(token, x, y, wire);
     const selected = this.selected === token.key;
+    const dim = !this.isLit(token.key, token.terminal);
     return div()
       .id(`token-${token.key}`)
       .absolute()
@@ -1083,9 +1375,10 @@ export default class Factory extends View {
       .border_color(selected ? t.accent : t.canvas)
       .transition("left", here.ms)
       .transition("top", here.ms)
-      .when(token.state === "running", (el) =>
+      .when(token.state === "running" && !dim, (el) =>
         el.loop("opacity", { from: 0.55, to: 1, period: 1400 }),
       )
+      .when(dim, (el) => el.opacity(DIM))
       .when(this.marks.tasks.has(token.key), (el) =>
         el.child(
           this.alertIcon(t, `alert-${token.key}`, this.marks.tasks.get(token.key), (cx) => {
