@@ -19,6 +19,7 @@ import {
   agents,
   checking,
   closeOverlay,
+  exec,
   hc,
   layoutOptions,
   openOverlay,
@@ -45,7 +46,9 @@ import {
   starvedAt,
   tokensByBlock,
 } from "./floor.js";
-import { chip, handStrip } from "./parts.js";
+import { chip, handStrip, picker } from "./parts.js";
+import { killCommand, meterOf, panelOf, powerBadges } from "./power.js";
+import { badgeView, meterView, powerPanel } from "./power-panel.js";
 import { lastLines } from "./screen.js";
 import { INITIAL_PICKS, toggled } from "./chart.js";
 import { productionPage } from "./production.js";
@@ -83,6 +86,7 @@ const GLANCE_LINES = 8;
 const PEEK_LINES = 16;
 const PEEK_REFRESH_MS = 2000;
 const TABS = ["floor", "production"];
+const SIDE_TABS = ["info", "power"];
 
 // Event and measured sizes are window pixels; the scroll handle and layout use script pixels.
 const windowZoom = () => Number(settings().zoom) || 1;
@@ -102,6 +106,10 @@ export default class Factory extends View {
     // Each token's last drawn place and, while it rides a wire, its ride.
     this.drawn = new Map();
     this.armed = null;
+    // The side panel's tab ("info" or "power") and the power graph's history level.
+    this.sideTab = "info";
+    this.powerLevel = 0;
+    this.badgeCache = null;
     // The last screen read of an agent, { key, text }: `glance` for a hover
     // tooltip, `peek` for the selected token's detail. One read per slot runs at a time.
     this.glance = null;
@@ -337,11 +345,50 @@ export default class Factory extends View {
     cx.notify();
   }
 
+  // The RAM badges of the last power reading, built once per reading.
+  badges() {
+    const power = this.factory?.power ?? null;
+    if (power === null) return null;
+    if (this.badgeCache?.power !== power) this.badgeCache = { power, badges: powerBadges(power) };
+    return this.badgeCache.badges;
+  }
+
+  // A right-click on a leftover's button arms it; the next click signals its
+  // process, if the pid still carries the name it was read with.
+  endLeftover(leftover, cx) {
+    const key = `kill:${leftover.pid}`;
+    if (this.armed !== key) {
+      this.armed = key;
+      cx.notify();
+      return;
+    }
+    this.armed = null;
+    const [command, args] = killCommand(leftover);
+    const label = `${leftover.name} ${leftover.pid}`;
+    cx.spawn(async (cx) => {
+      try {
+        const result = await exec(command, args);
+        // Exit 3 is the guard's: the pid is gone or now belongs to another program.
+        this.flash =
+          result.code === 0
+            ? { text: `ended ${label}`, failed: false }
+            : result.code === 3
+              ? { text: `${label} is already gone`, failed: false }
+              : { text: `${label}: ${result.stderr.trim()}`, failed: true };
+      } catch (error) {
+        this.flash = { text: `${label}: ${reasonOf(error)}`, failed: true };
+      }
+      cx.notify();
+    });
+    cx.notify();
+  }
+
   // The hand strip's props: which chip is armed to end, and what ends it.
   handsOf(t, chips) {
     const armed = this.armed?.startsWith("end:") ? this.armed.slice(4) : null;
     return handStrip(t, chips, this.zoom, (chip) => this.showTerminal(chip), {
       armed,
+      badges: this.badges()?.terminals ?? new Map(),
       onEnd: (chip, cx) => this.endTerminal(chip, cx),
     });
   }
@@ -705,6 +752,7 @@ export default class Factory extends View {
       );
     const state = f.dispatcher === null ? "no dispatcher" : f.dispatcher.state;
     const needs = this.needsYou();
+    const meter = meterOf(f.power ?? null, f.availableMemory);
     return bar
       .child(
         div()
@@ -747,7 +795,15 @@ export default class Factory extends View {
             ),
           ),
       )
-      .when(f.availableMemory !== null, (el) =>
+      .when(meter !== null, (el) =>
+        el.child(
+          meterView(t, meter, f.power.machine.psi, (cx) => {
+            this.sideTab = this.sideTab === "power" ? "info" : "power";
+            cx.notify();
+          }),
+        ),
+      )
+      .when(meter === null && f.availableMemory !== null, (el) =>
         el.child(
           div()
             .text_color(t.muted)
@@ -962,6 +1018,11 @@ export default class Factory extends View {
               .text_color(trouble !== null ? t.blocked : t.muted)
               .child(trouble ?? (box.outside ? "no open space" : counts)),
           )
+          .when(this.badges()?.lines.has(box.project), (el) =>
+            el.child(
+              badgeView(t, this.badges().lines.get(box.project), `power-line-${box.project}`, 11 * z),
+            ),
+          )
           .children(
             waitsFor.map((wait) =>
               div().text_color(t.blocked).child(`waits for ${wait.project} (${wait.count})`),
@@ -1057,6 +1118,15 @@ export default class Factory extends View {
             .size(Math.max(8, size * 0.7)),
         ),
       )
+      .when(this.badges()?.tasks.has(token.key), (el) =>
+        el.child(
+          badgeView(t, this.badges().tasks.get(token.key), `power-${token.key}`, 8)
+            .absolute()
+            .top(size + 1)
+            .left(0)
+            .whitespace_nowrap(),
+        ),
+      )
       .hover((s) => s.border_color(t.foreground))
       .tooltip(
         `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.glance?.key === token.key && this.glance.text !== "" ? `\n\n${this.glance.text}` : ""}`,
@@ -1138,6 +1208,7 @@ export default class Factory extends View {
     if (f === null) return panel;
     const needs = this.needsYou();
     const token = this.selectedToken();
+    const power = f.power ?? null;
     return panel
       .when(this.flash !== null, (el) =>
         el.child(
@@ -1146,6 +1217,33 @@ export default class Factory extends View {
             .child(this.flash?.text ?? ""),
         ),
       )
+      .when(power !== null, (el) =>
+        el.child(
+          picker(t, "panel", SIDE_TABS, this.sideTab, (tab, cx) => {
+            this.sideTab = tab;
+            cx.notify();
+          }),
+        ),
+      )
+      .when(power !== null && this.sideTab === "power", (el) =>
+        el.child(
+          powerPanel(t, panelOf(power, Date.now()), power, { level: this.powerLevel, armed: this.armed }, {
+            level: (index, cx) => {
+              this.powerLevel = index;
+              cx.notify();
+            },
+            end: (leftover, cx) => this.endLeftover(leftover, cx),
+          }),
+        ),
+      )
+      .when(this.sideTab === "info" || power === null, (el) =>
+        el.child(this.sideInfo(t, inspector, needs, token)),
+      );
+  }
+
+  sideInfo(t, inspector, needs, token) {
+    return v_flex()
+      .gap(10)
       .when(inspector !== null, (el) => el.child(inspector))
       .when(token !== undefined, (el) => el.child(this.detail(t, token)))
       .child(this.findings(t))
@@ -1199,7 +1297,7 @@ export default class Factory extends View {
       drawing: this.desk.drawingOf(box.project),
       tokens: box.tokens,
     }));
-    const found = findingsOf(this.production, lines);
+    const found = findingsOf(this.production, lines, this.factory.power ?? null);
     return v_flex()
       .gap(4)
       .when(found.length > 0, (el) => el.child(div().font_semibold().child("findings")))
@@ -1211,6 +1309,12 @@ export default class Factory extends View {
             .text_color(t.muted)
             .when(finding.block !== undefined, (el) =>
               el.on_click((_event, cx) => this.desk.select(finding.project, finding.block, cx)),
+            )
+            .when(finding.kind === "hog" || finding.kind === "leftover", (el) =>
+              el.on_click((_event, cx) => {
+                this.sideTab = "power";
+                cx.notify();
+              }),
             )
             .child(findingText(finding)),
         ),
