@@ -907,6 +907,308 @@ const routeWhens = (drawing: Drawing | null): ReadonlyArray<string> =>
 
 /** The stroke of a wire no drag is moving. */
 const WIRE_DEFAULT = "#656d76";
+/** The stroke of a wire that runs back against the flow. */
+const WIRE_BACK = "#8250df";
+
+/** The centre of the element with test id `id`, in client coordinates. */
+const centreOfTestId = (id: string) => {
+  const box = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
+  if (box === undefined) throw new Error(`no ${id}`);
+  return { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
+};
+
+/**
+ * Presses the element with test id `from` and moves the pointer to `to`, with
+ * raw pointer events: a drag that re-renders on every move can hang
+ * userEvent's second step.
+ */
+const dragTestIdTo = async (from: string, to: string) => {
+  await expect.element(page.getByTestId(to)).toBeInTheDocument();
+  await dragFromTo(from, centreOfTestId(to));
+};
+
+/** The tick a move waits for, because dragology attaches its listener in an effect and varies over frames. */
+const tick = (ms = 60) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Presses the element with test id `from` and moves the pointer to `end`, then releases. */
+const dragFromTo = async (
+  from: string,
+  end: { readonly clientX: number; readonly clientY: number },
+) => {
+  await expect.element(page.getByTestId("pipeline-editor")).toBeInTheDocument();
+  await expect.element(page.getByTestId(from)).toBeInTheDocument();
+  const element = document.querySelector(`[data-testid="${from}"]`);
+  if (element === null) throw new Error(`no ${from}`);
+  const start = centreOfTestId(from);
+  const mouse = { bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse" };
+  element.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      ...mouse,
+      isPrimary: true,
+      button: 0,
+      buttons: 1,
+      ...start,
+    }),
+  );
+  await tick();
+  for (const step of [0.25, 0.5, 0.75, 1]) {
+    document.dispatchEvent(
+      new PointerEvent("pointermove", {
+        ...mouse,
+        isPrimary: true,
+        buttons: 1,
+        clientX: start.clientX + (end.clientX - start.clientX) * step,
+        clientY: start.clientY + (end.clientY - start.clientY) * step,
+      }),
+    );
+    await tick();
+  }
+  // Let the last frame render before the drop.
+  await tick(60);
+  document.dispatchEvent(
+    new PointerEvent("pointerup", {
+      ...mouse,
+      button: 0,
+      buttons: 0,
+      ...end,
+    }),
+  );
+};
+
+/** Where the drawing puts the block, read from its transform. */
+const transformXY = (id: string): { x: number; y: number } | undefined => {
+  const text = document.getElementById(`block-${id}`)?.getAttribute("transform") ?? "";
+  const found = /translate\(\s*(-?[\d.]+)[ ,]+(-?[\d.]+)\s*\)/.exec(text);
+  return found === null ? undefined : { x: Number(found[1]), y: Number(found[2]) };
+};
+
+/** The bottom edge of the lowest block, in client coordinates. */
+const lowestBlockBottom = (): number => {
+  const bottoms = Array.from(document.querySelectorAll('[data-testid^="select-"]')).map(
+    (block) => block.getBoundingClientRect().bottom,
+  );
+  return Math.max(...bottoms);
+};
+
+/** The tray's bounding box, in client coordinates. */
+const trayBox = (): DOMRect => {
+  const box = document.querySelector('[data-testid="palette-tray"]')?.getBoundingClientRect();
+  if (box === undefined) throw new Error("no palette tray");
+  return box;
+};
+
+describe("pipeline editor free-form drawing", () => {
+  it("moves a block where the operator drops it, keeps the others put, and saves the position", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("select-climb")).toBeInTheDocument();
+    await expect.element(page.getByTestId("block-author")).toBeInTheDocument();
+    const authorBefore = transformXY("author");
+
+    const target = centreOfTestId("block-author");
+    await dragTestIdTo("select-climb", "block-author");
+
+    await expect.poll(() => editRequests().length).toBe(1);
+    const change = editRequests()[0]?.payload.change;
+    expect(change?._tag).toBe("Move");
+    if (change?._tag !== "Move" || change.id !== "climb") throw new Error("not a move of climb");
+    expect(change.x).toBeGreaterThanOrEqual(0);
+    expect(change.y).toBeGreaterThanOrEqual(0);
+
+    await expect
+      .poll(async () => (await commands.draftPipeline(PROJECT))?.positions?.["climb"])
+      .toEqual({ x: Math.round(change.x), y: Math.round(change.y) });
+    // The block came to where the pointer released it, not to the canvas's corner.
+    await expect
+      .poll(() => {
+        const box = document.querySelector('[data-testid="select-climb"]')?.getBoundingClientRect();
+        return box === undefined
+          ? Number.POSITIVE_INFINITY
+          : Math.hypot(
+              box.left + box.width / 2 - target.clientX,
+              box.top + box.height / 2 - target.clientY,
+            );
+      })
+      .toBeLessThan(25);
+    // A block with no stored position still stands where its belt put it.
+    expect(transformXY("author")).toEqual(authorBefore);
+
+    await userEvent.click(page.getByTestId("pipeline-save"));
+    await expect.element(page.getByTestId("pipeline-toolbar-message")).toHaveTextContent("Saved.");
+    await expect
+      .poll(async () => (await commands.savedPipeline(PROJECT))?.positions?.["climb"])
+      .toEqual({ x: Math.round(change.x), y: Math.round(change.y) });
+    await expect
+      .poll(() => transformXY("climb"))
+      .toEqual({ x: Math.round(change.x), y: Math.round(change.y) });
+  });
+
+  it("places a block dragged in from the palette where it lands", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("tray-gate")).toBeInTheDocument();
+
+    const target = centreOfTestId("block-author");
+    await dragTestIdTo("tray-gate", "block-author");
+
+    await expect.poll(() => editRequests().length).toBe(1);
+    const change = editRequests()[0]?.payload.change;
+    expect(change?._tag).toBe("Place");
+    if (change?._tag !== "Place" || change.at === undefined) throw new Error("not a placed drop");
+    expect(change.kind).toBe("gate");
+    expect(change.id).not.toBe("");
+    await expect
+      .poll(async () => {
+        const draft = await commands.draftPipeline(PROJECT);
+        const node = draft?.nodes.find((one) => one.id === change.id);
+        return node === undefined ? null : { kind: node.kind, at: draft?.positions?.[change.id] };
+      })
+      .toEqual({
+        kind: "gate",
+        at: { x: Math.round(change.at.x), y: Math.round(change.at.y) },
+      });
+    await expect
+      .poll(() => transformXY(change.id))
+      .toEqual({ x: Math.round(change.at.x), y: Math.round(change.at.y) });
+    // The new block came to where the pointer released it.
+    await expect
+      .poll(() => {
+        const box = document.querySelector(`[data-testid="select-${change.id}"]`);
+        const rect = box?.getBoundingClientRect();
+        return rect === undefined
+          ? Number.POSITIVE_INFINITY
+          : Math.hypot(
+              rect.left + rect.width / 2 - target.clientX,
+              rect.top + rect.height / 2 - target.clientY,
+            );
+      })
+      .toBeLessThan(25);
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("removes a block dragged back to the palette", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("select-climb")).toBeInTheDocument();
+
+    await dragTestIdTo("select-climb", "palette-tray");
+
+    await expect.poll(() => editRequests().length).toBe(1);
+    expect(editRequests()[0]?.payload.change).toEqual({ _tag: "Remove", id: "climb" });
+    await expect
+      .poll(async () =>
+        (await commands.draftPipeline(PROJECT))?.nodes.some((node) => node.id === "climb"),
+      )
+      .toBe(false);
+    await expect.poll(() => document.getElementById("block-climb")).toBeNull();
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("moves a block well below the lowest one, rather than reading the open room as the tray", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("select-climb")).toBeInTheDocument();
+    const before = transformXY("climb");
+    const at = centreOfTestId("select-climb");
+
+    // 64px below the lowest block is open room, not the tray, so it moves down.
+    await dragFromTo("select-climb", { clientX: at.clientX, clientY: lowestBlockBottom() + 64 });
+
+    await expect.poll(() => editRequests().length).toBe(1);
+    const change = editRequests()[0]?.payload.change;
+    expect(change?._tag).toBe("Move");
+    if (change?._tag !== "Move" || change.id !== "climb") throw new Error("not a move of climb");
+    expect(change.y).toBeGreaterThan((before?.y ?? 0) + 32);
+    await expect
+      .poll(async () => (await commands.draftPipeline(PROJECT))?.positions?.["climb"])
+      .toEqual({ x: Math.round(change.x), y: Math.round(change.y) });
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("places a tray chip well below the lowest block", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("tray-gate")).toBeInTheDocument();
+    const at = centreOfTestId("tray-gate");
+
+    // A chip dragged into the open room below the drawing places there, not back on the tray.
+    await dragFromTo("tray-gate", { clientX: at.clientX, clientY: lowestBlockBottom() + 64 });
+
+    await expect.poll(() => editRequests().length).toBe(1);
+    const change = editRequests()[0]?.payload.change;
+    expect(change?._tag).toBe("Place");
+    if (change?._tag !== "Place" || change.at === undefined) throw new Error("not a placed drop");
+    expect(change.at.y).toBeGreaterThan(0);
+    await expect
+      .poll(async () => (await commands.draftPipeline(PROJECT))?.positions?.[change.id])
+      .toEqual({ x: Math.round(change.at.x), y: Math.round(change.at.y) });
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("releases just above the tray without removing the block", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("select-climb")).toBeInTheDocument();
+    const at = centreOfTestId("select-climb");
+
+    // The gap between the open room and the tray is not the tray: a drop there moves.
+    await dragFromTo("select-climb", { clientX: at.clientX, clientY: trayBox().top - 6 });
+
+    await expect.poll(() => editRequests().length).toBe(1);
+    expect(editRequests()[0]?.payload.change._tag).toBe("Move");
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("drops a tray chip back on the tray without an edit", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("tray-gate")).toBeInTheDocument();
+
+    // A chip dropped on the tray itself places nothing, so no edit is sent and
+    // no draft opens (there is nothing to discard).
+    const box = trayBox();
+    await dragFromTo("tray-gate", {
+      clientX: box.left + box.width / 2,
+      clientY: box.bottom - 12,
+    });
+    await tick(60);
+    expect(editRequests()).toEqual([]);
+    await expect
+      .element(page.getByTestId("pipeline-toolbar").getByText("No draft open"))
+      .toBeInTheDocument();
+  });
+
+  it("drags a wire from an exit dot to a block on a drawing the operator has positioned", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("select-climb")).toBeInTheDocument();
+    await dragTestIdTo("select-climb", "block-review");
+    await expect.poll(() => editRequests().length).toBe(1);
+    await expect
+      .poll(async () => (await commands.draftPipeline(PROJECT))?.positions?.["climb"])
+      .toBeDefined();
+
+    await dragTestIdTo("exit-start-next", "block-climb");
+    await expect.poll(() => editRequests().length).toBe(2);
+    expect(editRequests()[1]?.payload.change).toEqual({
+      _tag: "Rejoin",
+      wire: { from: "start", port: "next" },
+      to: "climb",
+    });
+    await expect
+      .poll(async () => nextOf(await commands.draftPipeline(PROJECT), "start"))
+      .toEqual(Option.some("climb"));
+    await userEvent.click(page.getByTestId("pipeline-discard"));
+    await expect.poll(() => commands.draftPipeline(PROJECT)).toBeNull();
+  });
+
+  it("draws a back wire in a colour of its own", async () => {
+    mountProject();
+    await expect.element(page.getByTestId("exit-review-exit-returned")).toBeInTheDocument();
+    const back = document.getElementById("wire-review-exit-returned");
+    if (back === null) throw new Error("no returned wire");
+    expect(getComputedStyle(back).stroke).toBe("rgb(130, 80, 223)");
+    expect(back.getAttribute("stroke")).toBe(WIRE_BACK);
+    expect(getComputedStyle(wireOf("branch")).stroke).toBe("rgb(101, 109, 118)");
+  });
+});
 
 /** A drawing with each exit's id left out: the page's edits give a new exit a random one. */
 const withoutExitIds = (drawing: Drawing | null) =>

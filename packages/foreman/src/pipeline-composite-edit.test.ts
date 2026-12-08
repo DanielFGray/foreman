@@ -49,6 +49,17 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
     expect(instance).toMatchObject({ kind: "composite", of: "review-loop", prefix: "" });
   });
 
+  test("positions stay on the blocks the drawing keeps, and go with the blocks it packs", () => {
+    const before = {
+      ...STANDARD_PIPELINES.checkout,
+      positions: { queue: { x: 10, y: 20 }, review: { x: 30, y: 40 } },
+    };
+    const made = makeComposite(before, ["review-gate", "review"], "review-loop");
+    expect(made._tag).toBe("Made");
+    if (made._tag !== "Made") return;
+    expect(made.pipeline.positions).toEqual({ queue: { x: 10, y: 20 } });
+  });
+
   test("the author alone expands to the same graph, ids and validation", () => {
     const before = STANDARD_PIPELINES.checkout;
     const made = makeComposite(before, ["author"], "author-step");
@@ -502,6 +513,27 @@ describe("the written drawing of a multi-entry instance", () => {
     ]);
     const into = drawing.wires.filter((wire) => wire.to === "authors");
     expect(into.map((wire) => wire.entry)).toEqual([undefined, undefined, "entry-start"]);
+  });
+});
+
+describe("a definition takes no drawing position", () => {
+  test("Move and Place at are refused, so a definition never stores a project's layout", () => {
+    const made = makeComposite(STANDARD_PIPELINES.checkout, ["author"], "solo");
+    if (made._tag !== "Made") throw new Error("expected Made");
+    const moved = applyDefinitionChange(
+      made.definition,
+      { _tag: "Move", id: "author", x: 10, y: 20 },
+      {},
+      PLUGINS,
+    );
+    expect(moved._tag).toBe("Refused");
+    const placed = applyDefinitionChange(
+      made.definition,
+      { _tag: "Place", kind: "gate", id: "extra", at: { x: 10, y: 20 } },
+      {},
+      PLUGINS,
+    );
+    expect(placed._tag).toBe("Refused");
   });
 });
 

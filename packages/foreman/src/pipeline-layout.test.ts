@@ -190,6 +190,69 @@ describe("drawingOf", () => {
   });
 });
 
+describe("a drawing the operator positioned", () => {
+  const positioned = {
+    ...STANDARD_PIPELINES.checkout,
+    positions: { climb: { x: 300, y: 260 } },
+  };
+
+  it("draws a positioned block where it stands, and every other block where its belt put it", () => {
+    const free = drawingOf(positioned, "across");
+    const belt = drawingOf(STANDARD_PIPELINES.checkout, "across");
+    const climb = free.blocks.find((block) => block.id === "climb")!;
+    expect([climb.x, climb.y]).toEqual([300, 260]);
+    for (const id of ["queue", "author", "review"]) {
+      const moved = free.blocks.find((block) => block.id === id)!;
+      const stayed = belt.blocks.find((block) => block.id === id)!;
+      expect([moved.x, moved.y], id).toEqual([stayed.x, stayed.y]);
+    }
+  });
+
+  it("draws each wire from its exit dot to the target's input", () => {
+    const drawing = drawingOf(positioned, "across");
+    const review = drawing.blocks.find((block) => block.id === "review")!;
+    const landGate = drawing.blocks.find((block) => block.id === "land-gate")!;
+    const wire = drawing.wires.find(
+      (one) => one.from === "review" && one.port === "exit:approved",
+    )!;
+    const [x, y] = wire.points[0]!;
+    expect(x).toBe(review.x + review.w);
+    expect(y).toBeGreaterThanOrEqual(review.y);
+    expect(y).toBeLessThanOrEqual(review.y + review.h);
+    expect(wire.points.at(-1)).toEqual([landGate.x, landGate.y + landGate.h / 2]);
+  });
+
+  it("lays a positioned drawing out down as well as across", () => {
+    const drawing = drawingOf(positioned, "down");
+    const climb = drawing.blocks.find((block) => block.id === "climb")!;
+    const landGate = drawing.blocks.find((block) => block.id === "land-gate")!;
+    expect([climb.x, climb.y]).toEqual([300, 260]);
+    const wire = drawing.wires.find(
+      (one) => one.from === "review" && one.port === "exit:approved",
+    )!;
+    expect(wire.points.at(-1)).toEqual([landGate.x + landGate.w / 2, landGate.y]);
+  });
+
+  it("draws a wire that runs back against the flow as a back wire", () => {
+    const drawing = drawingOf(positioned, "across");
+    // review stands right of the climb gate its returned exit leads to.
+    const returned = drawing.wires.find(
+      (wire) => wire.from === "review" && wire.port === "exit:returned",
+    )!;
+    expect(returned.back).toBe(true);
+    expect(returned.points.length).toBeGreaterThan(4);
+  });
+
+  it("draws a drawing with no stored position exactly as the belt lays it out", () => {
+    const belt = drawingOf(STANDARD_PIPELINES.checkout, "across");
+    expect(drawingOf({ ...STANDARD_PIPELINES.checkout, positions: {} }, "across")).toEqual(belt);
+    // A position left for a block the drawing no longer has changes nothing.
+    expect(
+      drawingOf({ ...STANDARD_PIPELINES.checkout, positions: { gone: { x: 9, y: 9 } } }, "across"),
+    ).toEqual(belt);
+  });
+});
+
 describe("a block's size", () => {
   const blockOf = (pipeline: typeof STANDARD_PIPELINES.worktree, id: string) =>
     drawingOf(pipeline, "down").blocks.find((block) => block.id === id)!;

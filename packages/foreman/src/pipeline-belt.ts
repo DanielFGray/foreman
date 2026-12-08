@@ -26,6 +26,8 @@ import {
   LANDINGS,
   type ParamValue,
   type Pipeline,
+  positionsOf,
+  type Position,
   PULL_REQUEST_STEPS,
   pullRequestLands,
   QUEUE,
@@ -224,10 +226,11 @@ export const insertOn = (
 ): { readonly pipeline: Drawing; readonly id: string } | undefined => {
   const output = outputOf(pipeline, wire);
   if (output === undefined) return undefined;
-  const id = freshId(pipeline, kind === "composite" ? (of ?? kind) : kind);
+  const id = freshBlockId(pipeline, kind === "composite" ? (of ?? kind) : kind);
   const block = newBlock(pipeline, kind, id, output.to, of, composites, plugins);
   if (block === undefined) return undefined;
-  return { pipeline: { nodes: [...retargeted(pipeline, wire, id).nodes, block] }, id };
+  const rewired = retargeted(pipeline, wire, id);
+  return { pipeline: { ...rewired, nodes: [...rewired.nodes, block] }, id };
 };
 
 /**
@@ -247,7 +250,7 @@ export const placeBlock = (
   const block = newBlock(pipeline, kind, id, undefined, of, composites, plugins);
   return block === undefined
     ? undefined
-    : { nodes: [...pipeline.nodes, mapTargets(block, () => undefined)] };
+    : { ...pipeline, nodes: [...pipeline.nodes, mapTargets(block, () => undefined)] };
 };
 
 /**
@@ -425,7 +428,7 @@ export const makeComposite = (
 
   const remaining = pipeline.nodes.filter((node) => !selected.has(node.id));
   const id = remaining.some((node) => node.id === name)
-    ? freshId({ nodes: remaining }, name)
+    ? freshBlockId({ nodes: remaining }, name)
     : name;
   const instance: DrawnNode = {
     kind: "composite",
@@ -443,7 +446,7 @@ export const makeComposite = (
   );
   return {
     _tag: "Made",
-    pipeline: { nodes: [...rewired, instance] },
+    pipeline: withoutPositions({ ...pipeline, nodes: [...rewired, instance] }, selected),
     definition,
     id,
     reaches,
@@ -502,16 +505,20 @@ export const unpack = (
   }
   return {
     _tag: "Unpacked",
-    pipeline: {
-      nodes: [
-        ...pipeline.nodes
-          .filter((node) => node.id !== id)
-          .map((node) =>
-            [...opened.reaches].reduce((one, [from, to]) => redirect(one, from, to), node),
-          ),
-        ...opened.blocks,
-      ],
-    },
+    pipeline: withoutPositions(
+      {
+        ...pipeline,
+        nodes: [
+          ...pipeline.nodes
+            .filter((node) => node.id !== id)
+            .map((node) =>
+              [...opened.reaches].reduce((one, [from, to]) => redirect(one, from, to), node),
+            ),
+          ...opened.blocks,
+        ],
+      },
+      new Set([id]),
+    ),
     reaches: opened.reaches,
   };
 };
@@ -701,6 +708,31 @@ const entryTargetOf = (pipeline: Drawing, target: string, composites: Composites
 export const blockOf = (target: string): string => splitTarget(target)[0];
 
 /**
+ * Puts block `id` where the operator dragged it. Positions are whole drawing
+ * coordinates, so a drag and a drop at the same place store the same pair.
+ */
+export const move = (pipeline: Drawing, id: string, at: Position): Drawing => ({
+  ...pipeline,
+  positions: {
+    ...positionsOf(pipeline),
+    [id]: { x: Math.round(at.x), y: Math.round(at.y) },
+  },
+});
+
+/**
+ * `pipeline` without the positions of the blocks `gone` names. A drawing that
+ * stores no position carries no empty map, so a drawing that never had one
+ * reads back the same after an edit takes its last positioned block.
+ */
+const withoutPositions = (pipeline: Drawing, gone: ReadonlySet<string>): Drawing => {
+  const positions = positionsOf(pipeline);
+  const kept = Object.entries(positions).filter(([id]) => !gone.has(id));
+  if (kept.length === Object.keys(positions).length) return pipeline;
+  const { positions: _positions, ...rest } = pipeline;
+  return kept.length === 0 ? rest : { ...rest, positions: Object.fromEntries(kept) };
+};
+
+/**
  * Takes a block out, and no other. The wires into it run on to where it went:
  * a router's `else`, an agent's or a command's first wired exit that does not
  * return the task, or a block's `next`. When it went nowhere (an end, or a
@@ -712,13 +744,17 @@ export const remove = (pipeline: Drawing, id: string): Drawing => {
   if (node === undefined) return pipeline;
   const onward = onwardOf(node);
   // A wire to `<id>/<entry id>` enters the same block, so it runs on too.
-  return {
-    nodes: pipeline.nodes.flatMap((other) =>
-      other.id === id
-        ? []
-        : [mapTargets(other, (target) => (blockOf(target) === id ? onward : target))],
-    ),
-  };
+  return withoutPositions(
+    {
+      ...pipeline,
+      nodes: pipeline.nodes.flatMap((other) =>
+        other.id === id
+          ? []
+          : [mapTargets(other, (target) => (blockOf(target) === id ? onward : target))],
+      ),
+    },
+    new Set([id]),
+  );
 };
 
 /** Adds a route to a router. It joins `else` at once, until blocks are put on it. */
@@ -772,8 +808,11 @@ export const addSource = (
 ): { readonly pipeline: Drawing; readonly id: string } => {
   const first = pipeline.nodes.find((node) => node.kind === "source");
   const next = first?.kind === "source" ? first.next : pipeline.nodes[0]?.id;
-  const id = freshId(pipeline, "source");
-  return { pipeline: { nodes: [...pipeline.nodes, { kind: "source", id, filter, next }] }, id };
+  const id = freshBlockId(pipeline, "source");
+  return {
+    pipeline: { ...pipeline, nodes: [...pipeline.nodes, { kind: "source", id, filter, next }] },
+    id,
+  };
 };
 
 /**
@@ -822,6 +861,7 @@ export const renameExit = (pipeline: Drawing, id: string, name: string, to: stri
   if (named(renamed).length > 0) return renamed;
   const filter = (text: string) => renamedInFilter(text, name, to);
   return {
+    ...renamed,
     nodes: renamed.nodes.map((node) =>
       node.kind === "source"
         ? { ...node, filter: filter(node.filter) }
@@ -930,8 +970,11 @@ const expandedOf = (drawing: Drawing, composites: Composites): Pipeline => {
  */
 const gatedBefore = (pipeline: Drawing, id: string, step: Step): Drawing => {
   const named = `${step}-gate`;
-  const gate = pipeline.nodes.some((node) => node.id === named) ? freshId(pipeline, named) : named;
+  const gate = pipeline.nodes.some((node) => node.id === named)
+    ? freshBlockId(pipeline, named)
+    : named;
   return {
+    ...pipeline,
     nodes: [
       ...pipeline.nodes.map((node) => redirect(node, id, gate)),
       { kind: "gate", id: gate, step, next: id },
@@ -1170,6 +1213,7 @@ const mapNode = (
   id: string,
   change: (node: DrawnNode) => DrawnNode,
 ): Drawing => ({
+  ...pipeline,
   nodes: pipeline.nodes.map((node) => (node.id === id ? change(node) : node)),
 });
 
@@ -1239,11 +1283,12 @@ const renamedInFilter = (filter: string, from: string, to: string): string =>
     .join("");
 
 /**
- * A new `<kind>-<hex>` id. Random rather than counted, because a counted id
- * would come back after its block was deleted, and a task's facts about the
- * old block would place it at the new one.
+ * A new `<kind>-<hex>` id, for a block an editor adds without the operator
+ * naming it. Random rather than counted, because a counted id would come back
+ * after its block was deleted, and a task's facts about the old block would
+ * place it at the new one.
  */
-const freshId = (pipeline: Drawing, kind: string): string => {
+export const freshBlockId = (pipeline: Drawing, kind: string): string => {
   const taken = new Set(pipeline.nodes.map((node) => node.id));
   for (;;) {
     const id = `${kind}-${crypto.randomUUID().slice(0, 6)}`;

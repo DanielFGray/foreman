@@ -145,6 +145,35 @@ a:hover {
   stroke-width: 1.5;
 }
 
+/* The palette under the drawing: a kind chip dragged into the drawing places
+   a block where it lands; a block dropped on the tray is put back. */
+.pipeline-canvas .palette-tray {
+  fill: var(--panel);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.pipeline-canvas .palette-tray-title {
+  fill: var(--muted);
+  font-size: 11px;
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+  pointer-events: none;
+}
+
+.pipeline-canvas .palette-chip {
+  fill: var(--bg);
+  stroke: var(--border);
+  stroke-width: 1;
+  cursor: grab;
+}
+
+.pipeline-canvas .palette-chip-label {
+  fill: var(--fg);
+  font-size: 11px;
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+  pointer-events: none;
+}
+
 /* The palette and the block inspector (docs/web-ui.md, "Building a pipeline"). */
 .pipeline-palette,
 .inspector-row,
@@ -219,7 +248,7 @@ a:hover {
 }
 
 .drag-preview {
-  margin-bottom: 0.5rem;
+  margin-top: 0.5rem;
   padding: 0.45rem 0.65rem;
   border-radius: 0.3rem;
   font-size: 0.9rem;

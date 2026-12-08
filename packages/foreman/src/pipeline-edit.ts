@@ -13,6 +13,7 @@ import {
   LandNode,
   LANDINGS,
   ParamValue,
+  Position,
   STANDARD_PIPELINES,
   WORKSPACE_CHOICES,
 } from "./pipeline.ts";
@@ -30,6 +31,7 @@ import {
   PLACEABLE,
   placeBlock,
   makeComposite,
+  move,
   rejoin,
   remove,
   removeEntry,
@@ -86,12 +88,15 @@ export const PipelineChange = S.Union([
     kind: S.Literals(INSERTABLE),
     of: S.optional(S.String),
   }),
-  /** A new block named `id`, wired to nothing (`placeBlock`). */
+  /** A new block named `id`, wired to nothing (`placeBlock`), at `at` when the operator dragged it in. */
   S.TaggedStruct("Place", {
     kind: S.Literals(PLACEABLE),
     id: S.String,
     of: S.optional(S.String),
+    at: S.optional(Position),
   }),
+  /** Puts the block `id` where the operator dragged it. Routing stays as it is. */
+  S.TaggedStruct("Move", { id: S.String, x: S.Finite, y: S.Finite }),
   /** The standard pipeline `standard` as the whole drawing, for a drawing with no blocks (`STANDARD_PIPELINES`). */
   S.TaggedStruct("StartFrom", { standard: S.Literals(WORKSPACE_CHOICES) }),
   S.TaggedStruct("Remove", { id: S.String }),
@@ -159,10 +164,11 @@ export type ApplyDefinitionResult =
  * block the pipeline lacks, a setting for another kind of block, a new exit
  * name the block already has, an exit added, renamed or removed on a command,
  * whose exits are its plugin's, a claim on a block that is no author, an
- * insert on a way out the pipeline lacks, a removal of a block it lacks, or a
- * placed block whose id is taken or holds a `/`, or a start from a standard on
- * a drawing that already has blocks. Any other change that names
- * a block, wire or exit the pipeline lacks leaves it as it was.
+ * insert on a way out the pipeline lacks, a removal or a move of a block it
+ * lacks, a position in the canvas's negative corner, a placed block whose id is
+ * taken or holds a `/`, or a start from a standard on a drawing that already
+ * has blocks. Any other change that names a block, wire or exit the pipeline
+ * lacks leaves it as it was.
  *
  * `composites` are the definitions the drawing may use: InsertOn of a
  * composite, Unpack and landing-gate placement read them; MakeComposite
@@ -214,9 +220,22 @@ export const applyChange = (
         return { _tag: "Refused", reason: `the pipeline already has a block ${change.id}` };
       }
       const placed = placeBlock(pipeline, change.kind, change.id, change.of, composites, plugins);
-      return placed === undefined
-        ? { _tag: "Refused", reason: `the block ${change.id} cannot be placed` }
-        : changed(placed, change.id);
+      if (placed === undefined) {
+        return { _tag: "Refused", reason: `the block ${change.id} cannot be placed` };
+      }
+      if (change.at !== undefined) {
+        const refusal = positionRefusal(change.at);
+        if (refusal !== undefined) return { _tag: "Refused", reason: refusal };
+        return changed(move(placed, change.id, change.at), change.id);
+      }
+      return changed(placed, change.id);
+    }
+    case "Move": {
+      const refusal = positionRefusal(change);
+      if (refusal !== undefined) return { _tag: "Refused", reason: refusal };
+      return pipeline.nodes.some((node) => node.id === change.id)
+        ? changed(move(pipeline, change.id, change))
+        : { _tag: "Refused", reason: `the pipeline has no block ${change.id}` };
     }
     case "Remove":
       return pipeline.nodes.some((node) => node.id === change.id)
@@ -302,6 +321,11 @@ export const applyDefinitionChange = (
   composites: Composites,
   plugins: Plugins,
 ): ApplyDefinitionResult => {
+  // A definition draws its blocks by the belt layout and stores no positions;
+  // a position is part of one project's drawing, not of the shared definition.
+  if (change._tag === "Move" || (change._tag === "Place" && change.at !== undefined)) {
+    return { _tag: "Refused", reason: "a composite definition has no drawing positions" };
+  }
   // Removing a block an entry names would leave the entry at nothing, which no
   // later edit can repair without first pointing the entry elsewhere.
   if (change._tag === "Remove") {
@@ -442,6 +466,12 @@ const followed = (
   reaches: ReadonlyMap<string, string>,
 ): ReadonlyArray<CompositeEntry> =>
   entries.map((entry) => ({ ...entry, block: reaches.get(entry.block) ?? entry.block }));
+
+/** Why a drawing position cannot stand: the canvas has no negative coordinates. */
+const positionRefusal = (at: { readonly x: number; readonly y: number }): string | undefined =>
+  at.x < 0 || at.y < 0
+    ? `(${at.x}, ${at.y}) is no drawing position: both are zero or more`
+    : undefined;
 
 /**
  * Why an exit cannot be added, renamed to `name`, or (with no name) removed on

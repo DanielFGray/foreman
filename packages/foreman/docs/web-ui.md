@@ -168,9 +168,10 @@ the page's files. `foreman serve` provides it beside `supervise`.
   in the middle of (a drag, an open inspector).
 - **Pipeline editor first.** The page begins with the pipeline editor, the
   reason for the move. It follows the prototype's wires view (branch
-  `prototype/stack-or-wires`, and the free-form drawing task, which stores block
-  positions in the pipelines file). Each drag lists the drawings its drop can
-  give, as `PipelineChange` values. The page checks each one with `problemsOf`
+  `prototype/stack-or-wires`): the stored form is the graph, a block's position
+  is part of the operator's drawing, and a wire is dragged from an exit dot to
+  a block. Each drag lists the drawings its drop can give, as `PipelineChange`
+  values. The page checks each one with `problemsOf`
   on the expansion, in the browser, and colours the preview green when it has no
   problem and amber with the count when it has some. On drop the page sends
   that change through `PipelineEdit`. The project's request queue keeps the
@@ -207,25 +208,37 @@ the page's files. `foreman serve` provides it beside `supervise`.
   and the operator builds its pipeline from blocks. While the drawing has no
   blocks, the palette also offers Start from: pick checkout, worktree or direct
   and press Start, and the page sends `StartFrom`, which draws that standard
-  pipeline into the draft to edit and save. The palette above the
-  canvas places a block: pick a kind (`PLACEABLE`), type an id, and press
-  Place. The page sends `Place`, and selects the new block. Placing is a click,
-  not a drag, because a block has no stored position until the free-form
-  drawing task. Every way out that ends at no block is drawn as a short stub
-  with a handle (`BeltStub` in `src/pipeline-belt.ts`): a return to the queue,
-  or a loose end, which a `WireView` with no `to` carries. The operator drags
-  a handle to a block to wire it (`Rejoin`). A click on a block selects it, and
-  the inspector below the canvas sends one change per control. Set sends
-  `Configure`: a source's filter, a gate's step, an agent's role and model, a
-  check's command, or a land's how and onto. A router lists its routes, with
-  `AddRoute` and `RemoveRoute`. An agent or a check lists its exits, with
-  `RenameExit`, `SetEmpty`, `ChargeExit`, `AddExit` and `RemoveExit`. Remove
-  sends `Remove`. The steps, roles and landings come from the stream's
-  `choices`. An agent's models are its role's pool (`ladder` or `reviewers`)
-  and that role's seats in `offers`, and a new role resets the model to the
-  pool. The selected block's outline is an SVG attribute, as the wire tones
-  are: dragology blends one render into the next and cannot blend two class
-  names.
+  pipeline into the draft to edit and save. The form above the canvas can place
+  a named block instead: pick a kind (`PLACEABLE`), type an id, and press
+  Place. It sends `Place`, and selects the new block.
+- **Free-form drawing.** The tray under the drawing carries the kinds the
+  drawing can take, and a chip is dragged into the drawing to place a block
+  where it lands (`Place` with `at`). A block is dragged where the operator
+  wants it (`Move`); a block dropped on the tray is removed (`Remove`). The
+  drawing keeps open room below its content, so a block can be put lower than
+  the rest; only a drop on the tray removes a block, and a chip dropped back
+  on the tray places nothing. A block with no stored position is placed by the
+  belt layout, so a file written before positions existed and a block an edit
+  just added still draw. Positions live in the pipelines file beside the
+  blocks, and saving writes them; routing is the graph alone, so a position
+  changes no wire and no problem. A wire that runs back against the flow is
+  dashed and has its own colour. The drag hint sits below the canvas, so
+  showing it moves nothing under the pointer.
+- **The rest of the block.** Every way out that ends at no block is drawn as a
+  short stub with a handle (`BeltStub` in `src/pipeline-belt.ts`): a return to
+  the queue, or a loose end, which a `WireView` with no `to` carries. The
+  operator drags a handle to a block to wire it (`Rejoin`). A click on a block
+  selects it, and the inspector below the canvas sends one change per control.
+  Set sends `Configure`: a source's filter, a gate's step, an agent's role and
+  model, a check's command, or a land's how and onto. A router lists its
+  routes, with `AddRoute` and `RemoveRoute`. An agent or a check lists its
+  exits, with `RenameExit`, `SetEmpty`, `ChargeExit`, `AddExit` and
+  `RemoveExit`. Remove sends `Remove`. The steps, roles and landings come from
+  the stream's `choices`. An agent's models are its role's pool (`ladder` or
+  `reviewers`) and that role's seats in `offers`, and a new role resets the
+  model to the pool. The selected block's outline is an SVG attribute, as the
+  wire tones are: dragology blends one render into the next and cannot blend
+  two class names.
 - **The other views** follow, one slice each: the fleet defaults (each
   step's mode and the grants), the project board with a task detail shared by
   the board, the dashboard and the graph, simulate and the fleet preview, and
@@ -247,7 +260,9 @@ the page's files. `foreman serve` provides it beside `supervise`.
   in. The canvas is as wide as its container, or as the drawing when the
   drawing is wider. dragology sets `touch-action: none` on its whole SVG; the
   page overrides it to `pan-x pan-y`, so a finger on the drawing scrolls, and
-  keeps `none` on the exit handles, so a finger on a handle drags. On a touch
+  keeps `none` on the exit handles, so a finger on a handle drags. A block and
+  a tray chip are dragged with a mouse; a finger on either scrolls, and the
+  form above the canvas places a block by name. On a touch
   screen the handles and the toolbar buttons are larger. A browser test at a
   390 by 844 viewport checks the width, the touch-action values and that a
   touch drag sends one `PipelineEdit` with `flow: "down"`. The other browser
@@ -514,6 +529,15 @@ Each rule below is changed by this record. The record wins in each case.
 - On a project with no drawing, the palette, drags and the inspector send the
   changes of `CHECKOUT_BUILD` in order, and Save writes the standard checkout
   pipeline, all but its exit ids.
+- A block dragged on the drawing sends one `Move` whose position the draft
+  takes, the block draws at it, a block with no position stays where its belt
+  put it, and Save writes the position to the pipelines file.
+- A kind chip dragged from the tray into the drawing sends one `Place` with the
+  block at the point it landed; a block dragged back to the tray sends one
+  `Remove`.
+- A wire dragged from an exit dot to a block on a positioned drawing still
+  sends one `Rejoin`, and a wire that runs back against the flow is drawn in
+  its own colour.
 - `foreman pipeline graph <project> --json` with no `--status` prints what it
   printed before `statuses` existed.
 - With an epic folded, an edge from one of its tasks to a task outside it is

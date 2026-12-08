@@ -138,6 +138,40 @@ describe("drawing a draft", () => {
     );
   });
 
+  test("move writes a block's position to the draft, and save writes it beside the blocks", async () => {
+    await run("edit", "amux", change({ _tag: "Move", id: "climb", x: 240, y: 120 }));
+    expect(draftOf().pipeline.positions).toEqual({ climb: { x: 240, y: 120 } });
+    // The drawing the project runs is untouched until save, and its wires are the same ones.
+    expect(JSON.parse(readFileSync(path, "utf8")).pipelines.amux).toEqual(
+      STANDARD_PIPELINES.checkout,
+    );
+    await run("save", "amux");
+    const saved = JSON.parse(readFileSync(path, "utf8")).pipelines.amux;
+    expect(saved.positions).toEqual({ climb: { x: 240, y: 120 } });
+    expect(saved.nodes).toEqual(STANDARD_PIPELINES.checkout.nodes);
+  });
+
+  test("place puts a dragged-in block at the point it was dropped", async () => {
+    await run(
+      "edit",
+      "amux",
+      change({ _tag: "Place", kind: "gate", id: "extra", at: { x: 36, y: 64 } }),
+    );
+    expect(draftOf().pipeline.positions).toEqual({ extra: { x: 36, y: 64 } });
+    expect(
+      draftOf().pipeline.nodes.find((node: { id: string }) => node.id === "extra"),
+    ).toMatchObject({ kind: "gate" });
+  });
+
+  test("a position in the canvas's negative corner is refused", async () => {
+    expect(await refusal("edit", "amux", change({ _tag: "Move", id: "climb", x: -1, y: 10 }))).toBe(
+      "(-1, 10) is no drawing position: both are zero or more",
+    );
+    expect(
+      await refusal("edit", "amux", change({ _tag: "Move", id: "nowhere", x: 1, y: 10 })),
+    ).toBe("the pipeline has no block nowhere");
+  });
+
   test("an instance inserted from the palette draws every exit by the definition's name, the queue ones too", async () => {
     await run("set", "amux", fileWith(STANDARD_PIPELINES.checkout));
     await run(

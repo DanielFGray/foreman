@@ -25,6 +25,7 @@ import {
   removeExit,
   removeRoute,
   renameExit,
+  move,
   setEmpty,
   swapEnd,
 } from "./pipeline-belt.ts";
@@ -294,6 +295,26 @@ describe("belt edits", () => {
       "review",
     ]);
     expect(problemsOf(pipelineOf(published), OFFERS, PLUGINS)).toEqual([]);
+  });
+
+  test("a block's position is drawn state only: moving it moves no wire", () => {
+    const moved = move(STANDARD_PIPELINES.worktree, "climb", { x: 320.4, y: 48.6 });
+    expect(moved.positions).toEqual({ climb: { x: 320, y: 49 } });
+    expect(moved.nodes).toEqual(STANDARD_PIPELINES.worktree.nodes);
+    expect(problemsOf(pipelineOf(moved), OFFERS, PLUGINS)).toEqual(
+      problemsOf(pipelineOf(STANDARD_PIPELINES.worktree), OFFERS, PLUGINS),
+    );
+  });
+
+  test("taking a block out drops its position, and the last one leaves no empty map", () => {
+    const moved = move(STANDARD_PIPELINES.worktree, "climb", { x: 320, y: 48 });
+    expect(move(moved, "author", { x: 20, y: 20 }).positions).toEqual({
+      climb: { x: 320, y: 48 },
+      author: { x: 20, y: 20 },
+    });
+    expect(remove(moved, "climb").positions).toBeUndefined();
+    const two = move(moved, "author", { x: 20, y: 20 });
+    expect(remove(two, "climb").positions).toEqual({ author: { x: 20, y: 20 } });
   });
 
   test("taking the worktree out leaves the task's branch in the operator's checkout", () => {

@@ -6,7 +6,10 @@ import {
   type DrawnNode,
   type Drawing as PipelineDrawing,
   type Landing,
+  positionsOf,
   type Pipeline,
+  QUEUE,
+  splitTarget,
 } from "./pipeline.ts";
 import { coversOf } from "./composite.ts";
 import type { Composites } from "./pipeline.ts";
@@ -52,9 +55,14 @@ export interface Layout {
   readonly wires: ReadonlyArray<PlacedWire>;
 }
 
-/** A pipeline as a renderer draws it; the JSON shape is `DrawingView`. */
+/**
+ * A pipeline as a renderer draws it; the JSON shape is `DrawingView`. A
+ * drawing the operator has positioned lays its blocks out freely; one with no
+ * stored position is laid out by its belt, so an old file and a block an edit
+ * just added still draw.
+ */
 export const drawingOf = (pipeline: PipelineDrawing, flow: Flow): DrawingView => {
-  const layout = layoutOf(beltOf(pipeline), flow);
+  const layout = freeLayoutOf(pipeline, flow) ?? layoutOf(beltOf(pipeline), flow);
   return {
     flow,
     width: layout.width,
@@ -238,6 +246,187 @@ export const layoutOf = (belt: Belt, flow: Flow): Layout => {
         down ? { x: b, y: a, w: lb, h: la } : { x: a, y: b, w: la, h: lb },
       ]),
     ),
+    wires,
+  };
+};
+
+/** The room a freely placed wire leaves between a block and its first turn. */
+const FREE_TURN = 16;
+/** The gap between two back wires' lanes, and between the blocks and the first lane. */
+const FREE_LANE_GAP = 12;
+const FREE_LANE_START = 20;
+/** How far a way out that ends at no block runs before it stops. */
+const FREE_STUB = 28;
+
+/** One way out of a block: its port, the word it shows, and where it leads, if anywhere. */
+interface WayOut {
+  readonly port: Port;
+  readonly label: string;
+  readonly to: string | undefined;
+}
+
+/** Every way out of a block, in the order it declares them, a return included. */
+const waysOut = (node: DrawnNode): ReadonlyArray<WayOut> => {
+  switch (node.kind) {
+    case "source":
+    case "gate":
+    case "branch":
+    case "worktree":
+      return [{ port: "next", label: "", to: node.next }];
+    case "agent":
+    case "command":
+    case "check":
+      return node.exits.map((exit) => ({
+        port: `exit:${exit.name}` as const,
+        label: exit.name,
+        to: exit.to,
+      }));
+    case "composite":
+      return node.exits.map((exit) => ({
+        port: `exit:${exit.id}` as const,
+        label: exit.id,
+        to: exit.to,
+      }));
+    case "router":
+      return [
+        ...node.routes.map((route, at) => ({ port: at, label: route.when, to: route.to })),
+        { port: "else" as const, label: "else", to: node.else },
+      ];
+    case "land":
+    case "done":
+    case "park":
+      return [];
+  }
+};
+
+/**
+ * A drawing the operator has put blocks in, laid out where they stand: each
+ * block with a stored position at it, and each without one where its belt
+ * put it. A wire leaves its exit's dot on the block's edge and enters the
+ * target's input, turning once; one that runs back, or would run backwards,
+ * takes a lane below (across) or beside (down) the blocks. Nothing here is
+ * stored: the drawing follows from the positions, the blocks and their exits.
+ *
+ * Nothing when the drawing stores no position, so every reader that should
+ * keep the belt layout keeps it.
+ */
+export const freeLayoutOf = (pipeline: PipelineDrawing, flow: Flow): Layout | undefined => {
+  const positions = positionsOf(pipeline);
+  // A stale entry for a block the drawing no longer has is no position at all.
+  if (!pipeline.nodes.some((node) => positions[node.id] !== undefined)) return undefined;
+  const down = flow === "down";
+  const belt = beltOf(pipeline);
+  const fallback = layoutOf(belt, flow);
+  const boxes = new Map(
+    pipeline.nodes.flatMap((node) => {
+      const box = fallback.boxes.get(node.id);
+      if (box === undefined) return [];
+      const at = positions[node.id];
+      return [[node.id, at === undefined ? box : { ...box, x: at.x, y: at.y }] as const];
+    }),
+  );
+  const exits = new Map(pipeline.nodes.map((node) => [node.id, waysOut(node)] as const));
+  const exitPoint = (id: string, port: Port): Point | undefined => {
+    const box = boxes.get(id);
+    const ways = exits.get(id) ?? [];
+    const at = ways.findIndex((way) => way.port === port);
+    if (box === undefined || at < 0 || ways.length === 0) return undefined;
+    const across = (at + 1) / (ways.length + 1);
+    return down ? [box.x + box.w * across, box.y + box.h] : [box.x + box.w, box.y + box.h * across];
+  };
+  const source = pipeline.nodes.find((node) => node.kind === "source");
+  const entryPoint = (id: string): Point | undefined => {
+    if (id === QUEUE) {
+      const box = source === undefined ? undefined : boxes.get(source.id);
+      return box === undefined
+        ? undefined
+        : down
+          ? [box.x, box.y + box.h / 2]
+          : [box.x + box.w / 2, box.y];
+    }
+    const box = boxes.get(splitTarget(id)[0]);
+    return box === undefined
+      ? undefined
+      : down
+        ? [box.x + box.w / 2, box.y]
+        : [box.x, box.y + box.h / 2];
+  };
+  const ahead = (out: Point, into: Point): boolean =>
+    down ? into[1] > out[1] + 8 : into[0] > out[0] + 8;
+  const maxAcross = Math.max(
+    PAD,
+    ...[...boxes.values()].map((box) => (down ? box.x + box.w : box.y + box.h)),
+  );
+  const route = (out: Point, into: Point, back: boolean, lane: number): ReadonlyArray<Point> => {
+    const laneAt = maxAcross + FREE_LANE_START + FREE_LANE_GAP * lane;
+    if (!back) {
+      return down
+        ? [out, [out[0], (out[1] + into[1]) / 2], [into[0], (out[1] + into[1]) / 2], into]
+        : [out, [(out[0] + into[0]) / 2, out[1]], [(out[0] + into[0]) / 2, into[1]], into];
+    }
+    return down
+      ? [
+          out,
+          [out[0], out[1] + FREE_TURN],
+          [laneAt, out[1] + FREE_TURN],
+          [laneAt, into[1] - FREE_TURN],
+          [into[0], into[1] - FREE_TURN],
+          into,
+        ]
+      : [
+          out,
+          [out[0] + FREE_TURN, out[1]],
+          [out[0] + FREE_TURN, laneAt],
+          [Math.max(0, into[0] - FREE_TURN), laneAt],
+          [Math.max(0, into[0] - FREE_TURN), into[1]],
+          into,
+        ];
+  };
+  let backs = 0;
+  const wires: Array<PlacedWire> = [];
+  for (const wire of belt.wires) {
+    const out = exitPoint(wire.from, wire.port);
+    const into = entryPoint(wire.to);
+    if (out === undefined || into === undefined) continue;
+    const back = wire.back || !ahead(out, into);
+    const points = dedupe(route(out, into, back, back ? backs++ : 0));
+    const label = down ? middleOfLongest(points) : anchorOf(points).anchor;
+    wires.push({
+      wire: { ...wire, back },
+      points,
+      anchor: label,
+      room: down ? 0 : anchorOf(points).room,
+      plus: label,
+    });
+  }
+  for (const stub of belt.stubs) {
+    const out = exitPoint(stub.from, stub.port);
+    if (out === undefined) continue;
+    const end: Point = down ? [out[0], out[1] + FREE_STUB] : [out[0] + FREE_STUB, out[1]];
+    const points = [out, end];
+    const middle: Point = [(out[0] + end[0]) / 2, (out[1] + end[1]) / 2];
+    wires.push({
+      wire: { from: stub.from, port: stub.port, to: stub.to, label: stub.label, back: false },
+      points,
+      anchor: middle,
+      room: FREE_STUB,
+      plus: middle,
+    });
+  }
+  return {
+    width: Math.max(
+      PAD,
+      ...[...boxes.values()].map((box) => box.x + box.w + PAD),
+      ...wires.flatMap(({ points }) => points.map(([x]) => x + PAD)),
+    ),
+    height: Math.max(
+      PAD,
+      ...[...boxes.values()].map((box) => box.y + box.h + PAD),
+      ...wires.flatMap(({ points }) => points.map(([, y]) => y + PAD)),
+    ),
+    columnTracks: [],
+    rowTracks: [],
+    boxes,
     wires,
   };
 };
