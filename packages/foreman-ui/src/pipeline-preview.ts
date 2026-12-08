@@ -34,6 +34,11 @@ export type EditorFrame = {
   readonly checks: CheckInputs;
   /** The direction `drawing` is laid out in. */
   readonly flow: Flow;
+  /**
+   * The bottom of the drawing area, held still while a drag previews a move:
+   * the palette sits below it, so a block dragged past it is put back.
+   */
+  readonly floor: number;
   /** The change a drag candidate makes to the frame it started from. */
   readonly pending: Option.Option<PipelineChange>;
 };
@@ -113,15 +118,19 @@ export const frameOf = (
   warnings: ReadonlyArray<string>,
   checks: CheckInputs,
   flow: Flow,
-): EditorFrame => ({
-  pipeline,
-  problems,
-  warnings,
-  drawing: writtenDrawingOf(pipeline, checks.composites, flow),
-  checks,
-  flow,
-  pending: Option.none(),
-});
+): EditorFrame => {
+  const drawing = writtenDrawingOf(pipeline, checks.composites, flow);
+  return {
+    pipeline,
+    problems,
+    warnings,
+    drawing,
+    checks,
+    flow,
+    floor: drawing.height,
+    pending: Option.none(),
+  };
+};
 
 /**
  * The committed drawing with one wire's end moved to `to`. Block positions stay
@@ -179,6 +188,7 @@ export const rejoinFrames = (
         drawing: drawingWithRejoin(base, wire, to, flow),
         checks,
         flow,
+        floor: base.height,
         pending: Option.some(change),
       },
     ];
