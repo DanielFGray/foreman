@@ -555,6 +555,7 @@ class World {
       ),
     changes: () => Effect.sync(() => (this.treeDirty ? ["uncommitted.txt"] : [])),
     head: () => Effect.sync(() => this.headCommit),
+    differs: () => Effect.succeed(true),
     holdsWork: (directory: string) => Effect.sync(() => this.dirty.has(directory)),
     commitWork: (directory: string, _branch: string, message: string) =>
       this.write("repository.commitWork", () => {

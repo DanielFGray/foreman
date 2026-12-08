@@ -9,6 +9,7 @@
 import { ModelCatalog } from "./model-candidates.ts";
 import { BunServices } from "@effect/platform-bun";
 import { Context, Effect, Layer, Option } from "effect";
+import { fileURLToPath } from "node:url";
 import { settingsLayer, Settings } from "./config.ts";
 import { Dispatcher, EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import { Fleet } from "./fleet.ts";
@@ -191,6 +192,7 @@ const codeMovedFrom = (
   Effect.gen(function* () {
     const head = yield* repository.head(directory).pipe(Effect.option);
     if (loaded === undefined || Option.isNone(head) || head.value === loaded) return false;
+    if (!(yield* repository.differs(directory, loaded, head.value, SERVED))) return false;
     const checkout = yield* repository.checkoutOf(directory);
     if (checkout === undefined) return true;
     const setup = yield* repository.setup(checkout);
@@ -202,6 +204,13 @@ const codeMovedFrom = (
     }
     return true;
   });
+
+/**
+ * The paths whose change moves serve onto new code: the whole checkout but
+ * the herdr mods, which herdr-app loads and serve never runs. Without this, a
+ * commit to a mod alone restarted serve and dropped every UI connection.
+ */
+const SERVED = [":/", `:(exclude)${fileURLToPath(new URL("../herdr", import.meta.url))}`];
 
 /**
  * The commit of foreman's checkout when this process first built a host:

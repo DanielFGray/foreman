@@ -800,6 +800,18 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       /** The commit HEAD names: the operator's branch tip, where a direct task works. */
       head: (directory: string) => gitOutput(directory, "rev-parse", "HEAD"),
 
+      /** Whether any path `pathspecs` names differs between commits `from` and `to`. */
+      differs: (directory: string, from: string, to: string, pathspecs: ReadonlyArray<string>) =>
+        git(directory, "diff", "--quiet", from, to, "--", ...pathspecs).pipe(
+          Effect.flatMap((result) =>
+            result.exitCode === 0
+              ? Effect.succeed(false)
+              : result.exitCode === 1
+                ? Effect.succeed(true)
+                : output(directory, "git", result, "diff").pipe(Effect.as(true)),
+          ),
+        ),
+
       /**
        * Pushes `commit` to `branch` on the `origin` remote. git refuses a push
        * that would drop commits the remote branch has, so a branch somebody

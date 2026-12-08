@@ -17,7 +17,7 @@ const pause = (milliseconds: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
 describe("foreman serve's host restart", () => {
-  test("publishes setup failure, retries the loaded commit, and exits after setup passes", async () => {
+  test("keeps serving through a mod-only commit, publishes setup failure, retries, and exits after setup passes", async () => {
     const root = await mkdtemp(join(tmpdir(), "foreman-host-process-"));
     scratch.push(root);
     const sourcePackage = join(import.meta.dir, "..");
@@ -129,6 +129,15 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"terminals":[],"value":null}}'
     try {
       const initial = await waitForPublished((value) => value.dispatcher?.state === "idle");
       expect(initial.dispatcher?.state).toBe("idle");
+      expect(await Bun.file(setupAttempts).exists()).toBe(false);
+
+      // A commit to a herdr mod alone is not code serve runs: it keeps serving.
+      await mkdir(join(packageDirectory, "herdr", "factory"), { recursive: true });
+      await writeFile(join(packageDirectory, "herdr", "factory", "mod-only.js"), "// mod\n");
+      expect((await git("add", "packages/foreman/herdr/factory/mod-only.js")).exitCode).toBe(0);
+      expect((await git("commit", "-qm", "mod only")).exitCode).toBe(0);
+      await pause(3_000);
+      expect(serve.exitCode, await output()).toBeNull();
       expect(await Bun.file(setupAttempts).exists()).toBe(false);
 
       await writeFile(
