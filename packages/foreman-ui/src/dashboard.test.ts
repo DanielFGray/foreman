@@ -25,6 +25,7 @@ const placed = (key: string, column: PublishedPlacement["column"]): PublishedPla
   parent: null,
   node: "author",
   stands: "author",
+  via: null,
   state: "waiting",
   gates: [],
   column,
