@@ -193,6 +193,7 @@ export class Desk {
       this.focus = project;
       this.selection = new Set();
       this.editor.abandon();
+      if (project !== null) this.floor.followLine(project);
     }
     this.selected = id;
     if (id === null) this.selection = new Set();

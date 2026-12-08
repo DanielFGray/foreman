@@ -17,12 +17,12 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, props, run, theme } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
-import { floorOf, LANE_NAMES } from "./floor.js";
+import { floorOf, LANE_NAMES, tokensByBlock } from "./floor.js";
 import { chip } from "./parts.js";
 import { INITIAL_PICKS, toggled } from "./chart.js";
 import { productionPage } from "./production.js";
 import { choicesOf } from "./actions.js";
-import { projectDrawing, tokensByBlock } from "./drawing.js";
+import { projectDrawing } from "./drawing.js";
 import { Desk } from "./desk.js";
 
 const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
@@ -53,7 +53,6 @@ export default class Factory extends View {
     this.project = null;
     this.measure = "cost";
     this.picked = new Set(INITIAL_PICKS);
-    this.focusSeen = null;
     if (checking()) return;
     // init's cx outlives the call; a stream value arrives long after any
     // event handler's cx has expired, so every redraw from a stream uses it,
@@ -125,14 +124,11 @@ export default class Factory extends View {
     if (tab === "production") this.fetchProduction();
   }
 
-  // Focusing a line on the floor sets the project picker to that line.
-  followFocus() {
-    const focus = this.desk.focus;
-    if (focus === this.focusSeen) return;
-    this.focusSeen = focus;
-    if (focus === null || focus === this.project) return;
-    this.project = focus;
-    this.later(() => this.fetchProduction());
+  // The desk focused `project`'s line: the production tab follows it.
+  followLine(project) {
+    if (project === this.project) return;
+    this.project = project;
+    this.fetchProduction();
   }
 
   async close() {
@@ -141,7 +137,6 @@ export default class Factory extends View {
 
   render() {
     const t = theme();
-    this.followFocus();
     if (this.tab === "production") return this.productionTab(t);
     return v_flex()
       .size_full()

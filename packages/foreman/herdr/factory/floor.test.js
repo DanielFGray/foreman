@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { floorOf, jumpOf } from "./floor.js";
+import { blockStatsOf, floorOf, jumpOf } from "./floor.js";
 
 const box = (project, column, row, tokens = [], extra = {}) => ({
   project,
@@ -50,5 +50,78 @@ describe("jumpOf", () => {
     expect(jumpOf([at("a", null), at("b", "t7")])).toBe("t7");
     expect(jumpOf([at("a", null)])).toBeNull();
     expect(jumpOf([at("a", "t7"), at("b", "t8")])).toBeNull();
+  });
+});
+
+const block = (id, kind, extra = {}) => ({ id, kind, x: 0, y: 0, w: 100, h: 40, ...extra });
+const placed = (node, state, lane = "active") => ({ node, state, lane });
+const stat = (node, perHour) => ({ project: "p", node, passed: 1, perHour });
+const flags = (stats) => [...stats.values()].map((s) => s.bottleneck);
+
+describe("blockStatsOf", () => {
+  test("a composite sums the rates of the blocks it covers", () => {
+    const drawing = {
+      blocks: [block("c", "composite", { covers: ["c/a", "c/b"] }), block("x", "agent")],
+    };
+    const stats = blockStatsOf(
+      drawing,
+      [],
+      [stat("c/a", 1), stat("c/b", 2), stat("c", 0.5), stat("x", 4)],
+    );
+    expect(stats.get("c").perHour).toBe(3.5);
+    expect(stats.get("x").perHour).toBe(4);
+  });
+
+  test("only waiting tokens count as waiting, including those inside a composite", () => {
+    const drawing = { blocks: [block("c", "composite", { covers: ["c/a"] })] };
+    const tokens = [placed("c/a", "waiting"), placed("c", "running"), placed("c", "waiting")];
+    expect(blockStatsOf(drawing, tokens, []).get("c").waiting).toBe(2);
+  });
+
+  test("rate zero beats any finite load", () => {
+    const drawing = { blocks: [block("a", "agent"), block("b", "check")] };
+    const tokens = [placed("a", "waiting"), placed("a", "waiting"), placed("b", "waiting")];
+    expect(flags(blockStatsOf(drawing, tokens, [stat("a", 0.1)]))).toEqual([false, true]);
+  });
+
+  test("larger queue per rate wins", () => {
+    const drawing = { blocks: [block("a", "agent"), block("b", "agent")] };
+    const tokens = [placed("a", "waiting"), placed("b", "waiting"), placed("b", "waiting")];
+    expect(flags(blockStatsOf(drawing, tokens, [stat("a", 1), stat("b", 1)]))).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  test("blocks that do no work through runs never win", () => {
+    const drawing = {
+      blocks: [block("g", "gate"), block("r", "router"), block("l", "land"), block("a", "agent")],
+    };
+    const tokens = [
+      placed("g", "waiting"),
+      placed("r", "waiting"),
+      placed("l", "waiting"),
+      placed("a", "waiting"),
+    ];
+    expect(flags(blockStatsOf(drawing, tokens, [stat("a", 100)]))).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  test("a tie goes to the earlier block", () => {
+    const drawing = { blocks: [block("a", "agent"), block("b", "agent")] };
+    const tokens = [placed("a", "waiting"), placed("b", "waiting")];
+    expect(flags(blockStatsOf(drawing, tokens, [stat("a", 1), stat("b", 1)]))).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  test("nothing waiting means no bottleneck", () => {
+    const drawing = { blocks: [block("a", "agent")] };
+    expect(flags(blockStatsOf(drawing, [placed("a", "running")], [stat("a", 0)]))).toEqual([false]);
   });
 });
