@@ -254,7 +254,8 @@ export default class Factory extends View {
           ...floor.lines.filter((line) => !line.box.outside).map((line) => line.box.project),
           ...floor.idle,
         ]);
-        this.syncCards(cx);
+        // The sync is too slow to run inside the socket's read loop (see
+        // `UiClient.run`); the redraw schedules it.
         this.redraw();
       },
       (reason) => {
@@ -1543,8 +1544,9 @@ export default class Factory extends View {
   }
 
   // Runs `syncCards` once, after the render that asked: herdr-app's live data
-  // (agents, panes, theme) rebuilds only this view, and a retained card can be
-  // updated from a task, never from a render.
+  // (agents, panes, theme) rebuilds only this view, a retained card can be
+  // updated from a task, never from a render, and a stream value must not wait
+  // on it (`UiClient.run`).
   scheduleSync() {
     if (this.syncing || this.after === undefined) return;
     this.syncing = true;

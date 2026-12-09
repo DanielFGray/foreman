@@ -31,12 +31,18 @@ export class UiClient {
 
   // Connects, and reconnects every 2 seconds after a loss, until `close`.
   // `onState` hears "live" on each connect and "lost: <why>" on each loss.
+  //
+  // herdr-app closes a socket that holds 8 messages nobody has read, so a read
+  // must start as soon as the socket opens, and the handlers `receive` calls
+  // must return quickly: the streams are asked for again without waiting on
+  // each write (`send` keeps the writes in order), and slow work in a handler
+  // belongs on a timer.
   async run(cx, onState) {
     while (!this.closed) {
       try {
         this.socket = await WebSocket.connect(this.url);
         onState("live");
-        for (const [id, stream] of this.streams) await this.request(id, stream.tag, stream.payload);
+        for (const [id, stream] of this.streams) this.request(id, stream.tag, stream.payload).catch(() => {});
         for (;;) this.receive(JSON.parse(String(await this.socket.read())));
       } catch (error) {
         this.socket = null;
