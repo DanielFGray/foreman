@@ -990,11 +990,12 @@ export default class Factory extends View {
   arranged(view) {
     const order = this.factory === null ? [] : cardOrder(floorOf(this.factory));
     const known = order.filter((project) => this.lineSizes.has(project));
+    const open = this.openProjects();
     const arranged = arrange(
       known.map((project) => {
         const size = this.lineSizes.get(project);
         const k = this.zoom / size.zoom;
-        return { key: project, w: size.width * k, h: size.height * k, wide: this.isWide(project) };
+        return { key: project, w: size.width * k, h: size.height * k, wide: this.isWide(project, open) };
       }),
       this.places,
       this.zoom,
@@ -1083,9 +1084,10 @@ export default class Factory extends View {
     const goal = this.goal;
     const { known } = this.linePlaces(view);
     if (goal === null || known.length === 0 || view.width === 0) return;
+    const open = this.openProjects();
     const unit = (project) => {
       const s = this.lineSizes.get(project);
-      return { width: s.width / s.zoom, height: s.height / s.zoom, wide: this.isWide(project) };
+      return { width: s.width / s.zoom, height: s.height / s.zoom, wide: this.isWide(project, open) };
     };
     const room = { width: view.width - 2 * FLOOR_PAD, height: view.height - 2 * FLOOR_PAD };
     const zoom =
@@ -1395,10 +1397,11 @@ export default class Factory extends View {
       })),
       f.power ?? null,
     );
+    const open = this.openProjects();
     const place = ({ box, waitsFor = [] }, free) => {
       const chips = hands.byProject.get(box.project) ?? [];
       const spaceIds = hands.spaceIds.get(box.project) ?? [];
-      return box.outside || this.isWide(box.project)
+      return box.outside || this.isWide(box.project, open)
         ? this.line(t, { box, waitsFor }, chips, spaceIds, !free && this.expanded.has(box.project))
         : this.summary(t, box, chips, spaceIds, findings);
     };
@@ -1442,7 +1445,7 @@ export default class Factory extends View {
         ),
       )
       .when(lifted !== undefined, (el) => this.draggedCard(el, t, boxes, place))
-      .child(this.packed(wrapped, (one) => place(one, false)))
+      .child(this.packed(wrapped, open, (one) => place(one, false)))
       .when(tiles.length > 0, (el) =>
         el.child(
           h_flex()
@@ -1457,22 +1460,29 @@ export default class Factory extends View {
   // Whether a project shows as its full line (expanded, selected, focused, or
   // zoomed in past the cards) rather than a card. A full line is wider than a
   // column, so the floor packs it alone (`masonry`).
-  isWide(project) {
+  // `open` is `openProjects()`, read once by the caller: finding the selected
+  // token walks every token, too slow to repeat per project inside a render.
+  isWide(project, open) {
     const box = this.factory?.boxes.find((one) => one.project === project);
     if (box === undefined || box.outside) return false;
-    const open = new Set([...this.expanded, this.selectedToken()?.project, this.desk.focus]);
     return detailOf(project, open, this.zoom) === "full";
+  }
+
+  // The projects shown as full lines whatever the zoom: expanded, holding the
+  // selected token, or focused on the desk.
+  openProjects() {
+    return new Set([...this.expanded, this.selectedToken()?.project, this.desk.focus]);
   }
 
   // The unplaced cards in masonry columns, drawn from the same sizes and width
   // `arranged` packs them with, so what the floor shows is where it computes.
   // A card not measured yet counts as a card of no height until it is.
-  packed(items, draw) {
+  packed(items, open, draw) {
     const z = this.zoom;
     const view = this.scroll.viewport_size();
     const sizes = items.map(({ box }) => {
       const size = this.lineSizes.get(box.project);
-      const wide = this.isWide(box.project);
+      const wide = this.isWide(box.project, open);
       return size === undefined
         ? { width: CARD_WIDTH * z, height: 0, wide }
         : { width: (size.width * z) / size.zoom, height: (size.height * z) / size.zoom, wide };
