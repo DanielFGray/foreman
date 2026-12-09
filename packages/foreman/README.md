@@ -292,7 +292,7 @@ Absence is an unknown, not evidence of failure. Escalation needs real evidence.
 
 An author commits to its branch and names an exit (`foreman exit <task> done`),
 which places the task at the next block the drawing wires that exit to — review,
-in the standard pipeline. The task stays `in_progress`; its step is the block's
+in the example blueprints. The task stays `in_progress`; its step is the block's
 name, not a status.
 
 Only tasks foreman authored are reviewed. A task with no author run has no
@@ -312,7 +312,7 @@ and an author sent to an entry like that has nothing it can honestly write —
 committing anything invents work, and stopping reads as a crash, which costs a
 rung and buys the same discovery again at a dearer model. So it records the
 finding by naming its block's claim, the exit the drawing declares `empty:
-claim` (`already-done` in the standard pipelines). The second is a task labelled
+claim` (`already-done` in the example blueprints). The second is a task labelled
 `research`, whose deliverable is a report in its own log — a measurement or an
 investigation — and never a diff. Neither is an approval: the reviewer confirms the
 author's claim against the trunk and a `research` report against its cited
