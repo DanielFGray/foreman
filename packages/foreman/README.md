@@ -689,10 +689,20 @@ points at the clone:
 ```bash
 mkdir -p ~/.config/systemd/user/foreman.service.d
 printf '[Service]\nWorkingDirectory=%s\n' "$PWD" > ~/.config/systemd/user/foreman.service.d/cwd.conf
+mkdir -p ~/.config/systemd/user/foreman-plugins.service.d
+printf '[Service]\nWorkingDirectory=%s\n' "$(cd ../foreman-plugins && pwd)" > ~/.config/systemd/user/foreman-plugins.service.d/cwd.conf
+systemctl --user link "$PWD/systemd/foreman-plugins.service"
 systemctl --user link "$PWD/systemd/foreman.service"
 systemctl --user enable --now foreman.service
 journalctl --user -u foreman -f   # its log
 ```
+
+`foreman.service` names `foreman-plugins.service` in `Wants=`, so starting
+serve starts the plugin host (`packages/foreman-plugins`). The plugin host is a
+unit of its own so that serve's restarts, which stop every process in serve's
+unit, leave it running; it reconnects when serve comes back. Link the plugin
+unit before enabling serve: systemd ignores a `Wants=` it cannot find, without
+an error.
 
 A command you run in another process does not wake serve: serve reads its
 change on the next poll. The rest of the command line is one-shot commands:

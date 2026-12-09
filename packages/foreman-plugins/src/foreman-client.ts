@@ -1,0 +1,113 @@
+/**
+ * Foreman as a service: the plugin that owns the plugin host's connection to
+ * `foreman serve`'s UI contract (`packages/foreman/docs/design/plugins.md`,
+ * "Foreman as services").
+ *
+ * While the connection is up, the `Factory` service holds a stream of foreman's
+ * factory reading. When the connection drops the plugin withdraws the service,
+ * so every plugin that injects it deactivates; it connects again with backoff
+ * and provides the service again. serve restarts after every foreman commit
+ * that lands, so a drop is the ordinary case.
+ */
+import { BunSocket } from "@effect/platform-bun";
+import { Deferred, Duration, Effect, Fiber, Layer, Scope, Stream, SubscriptionRef } from "effect";
+import { RpcClient, RpcSerialization } from "effect/rpc";
+import type { FactoryView } from "foreman/factory-view";
+import { UiContract } from "foreman/ui-contract";
+import { definePlugin, pluginService } from "./plugin-host.ts";
+
+/** foreman serve's UI contract socket, as its default listener serves it. */
+export const DEFAULT_SERVE_URL = "ws://127.0.0.1:7341/rpc";
+
+/**
+ * Foreman's factory reading: the latest value at once, then each change. The
+ * stream stays open for as long as the service is provided.
+ */
+export const Factory = pluginService<Stream.Stream<FactoryView>>("foreman/Factory");
+
+export interface ForemanClientOptions {
+  readonly url?: string;
+  /** Wait before the first reconnect, doubling to `maxBackoff`. */
+  readonly backoff?: Duration.Input;
+  readonly maxBackoff?: Duration.Input;
+}
+
+export const foremanClient = (options: ForemanClientOptions = {}) =>
+  definePlugin({
+    id: "foreman-client",
+    provide: [Factory],
+    activate: (context) =>
+      keepConnected(options, (latest) => context.provide(Factory, latest)).pipe(
+        Effect.forkScoped,
+        Effect.asVoid,
+      ),
+  });
+
+/**
+ * Connect, serve `use` with the factory reading while the connection holds,
+ * and connect again when it drops. The backoff resets after a connection that
+ * delivered a reading.
+ */
+const keepConnected = (
+  options: ForemanClientOptions,
+  use: (latest: Stream.Stream<FactoryView>) => Effect.Effect<void, never, Scope.Scope>,
+) =>
+  Effect.gen(function* () {
+    const first = Duration.fromInputUnsafe(options.backoff ?? "500 millis");
+    const cap = Duration.fromInputUnsafe(options.maxBackoff ?? "10 seconds");
+    let delay = first;
+    for (;;) {
+      const served = yield* connectOnce(options.url ?? DEFAULT_SERVE_URL, use);
+      delay = served ? first : delay;
+      yield* Effect.logInfo(
+        `foreman serve is not reachable; retrying in ${Duration.format(delay)}`,
+      );
+      yield* Effect.sleep(delay);
+      delay = Duration.min(Duration.times(delay, 2), cap);
+    }
+  });
+
+/**
+ * One connection. Returns when it ends: true when it delivered a reading
+ * first. The reading is a `SubscriptionRef` fed by the one upstream stream, so
+ * every consumer shares it and the upstream failing is the drop signal.
+ */
+const connectOnce = (
+  url: string,
+  use: (latest: Stream.Stream<FactoryView>) => Effect.Effect<void, never, Scope.Scope>,
+) =>
+  Effect.gen(function* () {
+    const client = yield* RpcClient.make(UiContract);
+    const ready = yield* Deferred.make<FactoryView>();
+    const latest = yield* SubscriptionRef.make<FactoryView | undefined>(undefined);
+    const upstream = client
+      .Factory()
+      .pipe(
+        Stream.runForEach((view) =>
+          SubscriptionRef.set(latest, view).pipe(Effect.andThen(Deferred.succeed(ready, view))),
+        ),
+      );
+    // The upstream ending, by failure or otherwise, is the connection dropping.
+    const dropped = yield* Effect.forkScoped(Effect.exit(upstream));
+    yield* Effect.raceFirst(Deferred.await(ready), Fiber.await(dropped));
+    if (!(yield* Deferred.isDone(ready))) return false;
+    const stream = SubscriptionRef.changes(latest).pipe(
+      Stream.filter((view): view is FactoryView => view !== undefined),
+    );
+    // The service is provided in a scope that ends with the connection.
+    yield* Effect.raceFirst(
+      Effect.scoped(use(stream).pipe(Effect.andThen(Effect.never))),
+      Fiber.await(dropped),
+    );
+    return true;
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      RpcClient.layerProtocolSocket().pipe(
+        Layer.provide(BunSocket.layerWebSocket(url)),
+        Layer.provide(RpcSerialization.layerJson),
+      ),
+    ),
+    // A socket that cannot open is a failed attempt like a drop.
+    Effect.catchCause(() => Effect.succeed(false)),
+  );

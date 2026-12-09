@@ -1,0 +1,176 @@
+import { describe, expect, test } from "bun:test";
+import { BunHttpServer, BunServices, BunSocket } from "@effect/platform-bun";
+import { Duration, Effect, Fiber, Layer, Queue, Stream } from "effect";
+import { HttpRouter } from "effect/http";
+import { RpcClient, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
+import type { FactoryView } from "foreman/factory-view";
+import { Factory } from "foreman/ui-contract";
+import { layerUiSerialization } from "foreman/ui-serialization";
+import { type Frame, PluginContract } from "./contract.ts";
+import { foremanClient } from "./foreman-client.ts";
+import { makePluginHost, type PluginHost } from "./plugin-host.ts";
+import { pluginServer } from "./server.ts";
+import needsYou from "../plugins/needs-you/index.ts";
+
+// Ports far from foreman serve's (7341) and the plugin host's (7342): a live
+// serve may be listening there.
+const SERVE_PORT = 17441;
+const PLUGIN_PORT = 17442;
+
+const reading = (texts: ReadonlyArray<string>): FactoryView => ({
+  observedAt: null,
+  dispatcher: null,
+  paused: false,
+  slots: 1,
+  running: 0,
+  availableMemory: null,
+  power: null,
+  lanes: [],
+  boxes: [],
+  links: [],
+  alerts: texts.map((text, i) => ({
+    scope: "task",
+    key: `t${i}`,
+    project: i === 0 ? "foreman" : null,
+    text,
+    detail: null,
+    actions: [],
+  })),
+  meters: [],
+  heavy: { slots: 1, running: [], waiting: [], commands: [] },
+});
+
+/** A stand-in for foreman serve: only the Factory stream of its UI contract, one reading. */
+const fakeServe = (view: FactoryView) => {
+  const group = RpcGroup.make(Factory);
+  return HttpRouter.serve(
+    RpcServer.layerHttp({ group, path: "/rpc", protocol: "websocket" }).pipe(
+      Layer.provide(layerUiSerialization),
+      Layer.provide(
+        group.toLayer({ Factory: () => Stream.concat(Stream.make(view), Stream.never) }),
+      ),
+    ),
+    { disableLogger: true },
+  ).pipe(
+    Layer.provide(BunHttpServer.layer({ hostname: "127.0.0.1", port: SERVE_PORT })),
+    Layer.provide(BunServices.layer),
+  );
+};
+
+const canvasClient = RpcClient.layerProtocolSocket().pipe(
+  Layer.provide(BunSocket.layerWebSocket(`ws://127.0.0.1:${PLUGIN_PORT}/rpc`)),
+  Layer.provide(RpcSerialization.layerJson),
+);
+
+const phases = (host: PluginHost) =>
+  host.status.pipe(Effect.map((all) => Object.fromEntries(all.map((p) => [p.id, p.phase]))));
+
+describe("the plugin host against a serve that goes away and comes back", () => {
+  test("needs-you shows foreman's list, pans on a click, deactivates with serve and returns", async () => {
+    const program = Effect.gen(function* () {
+      const host = yield* makePluginHost;
+      yield* host.load(
+        foremanClient({
+          url: `ws://127.0.0.1:${SERVE_PORT}/rpc`,
+          backoff: "50 millis",
+          maxBackoff: "100 millis",
+        }),
+      );
+      yield* host.load(needsYou);
+      yield* Effect.forkScoped(Layer.launch(pluginServer(host, PLUGIN_PORT)));
+
+      yield* Effect.sleep("300 millis");
+      const frames = yield* Queue.unbounded<Frame>();
+      const client = yield* RpcClient.make(PluginContract).pipe(
+        Effect.provide(yield* Layer.build(canvasClient)),
+      );
+      yield* Effect.forkScoped(
+        client.Views().pipe(Stream.runForEach((frame) => Queue.offer(frames, frame))),
+      );
+      /** Take frames until `found` picks one; the frames before it are dropped. */
+      const until = <A>(found: (frame: Frame) => A | undefined) =>
+        Effect.gen(function* () {
+          for (;;) {
+            const picked = found(yield* Queue.take(frames));
+            if (picked !== undefined) return picked;
+          }
+        }).pipe(Effect.timeout(Duration.seconds(8)));
+
+      // Serve is down: the plugin waits, and the canvas has no view.
+      yield* Effect.sleep("300 millis");
+      expect(yield* phases(host)).toEqual({ "foreman-client": "active", "needs-you": "waiting" });
+      expect(yield* Queue.size(frames)).toBe(0);
+
+      // Serve comes up: the view opens and fills with foreman's list.
+      const firstServe = yield* Effect.forkChild(
+        Layer.launch(fakeServe(reading(["decide this", "unowned"]))),
+      );
+      const opened = yield* until((f) => (f._tag === "Opened" ? f : undefined));
+      expect(opened.slot).toBe("hud.right");
+      const button = yield* Effect.gen(function* () {
+        let listen: number | undefined;
+        let sawList = false;
+        for (;;) {
+          const frame = yield* Queue.take(frames);
+          if (frame._tag !== "Patch") continue;
+          for (const op of frame.ops) {
+            if (op._tag === "Listen") listen = op.id;
+            if (op._tag === "Text" && op.text === "needs you: 2") sawList = true;
+            if (op._tag === "SetText" && op.text === "needs you: 2") sawList = true;
+          }
+          if (sawList && listen !== undefined) return listen;
+        }
+      }).pipe(Effect.timeout(Duration.seconds(8)));
+
+      // A click on the row of project "foreman" sends PanTo to this client.
+      expect(
+        yield* client.Event({ view: opened.view, node: button, event: "click", payload: {} }),
+      ).toBe(true);
+      const command = yield* until((f) => (f._tag === "Command" ? f.command : undefined));
+      expect(command).toEqual({ _tag: "PanTo", project: "foreman" });
+      // An event for a node that does not exist is not an error.
+      expect(
+        yield* client.Event({ view: opened.view, node: 9999, event: "click", payload: {} }),
+      ).toBe(false);
+
+      // Serve goes away: the plugin deactivates, its view closes, the host keeps running.
+      yield* Fiber.interrupt(firstServe);
+      const closed = yield* until((f) => (f._tag === "Closed" ? f : undefined));
+      expect(closed.view).toBe(opened.view);
+      expect(yield* phases(host)).toEqual({ "foreman-client": "active", "needs-you": "waiting" });
+      expect(
+        yield* client.Event({ view: opened.view, node: button, event: "click", payload: {} }),
+      ).toBe(false);
+
+      // Serve comes back: the plugin activates again, under a new view id.
+      const secondServe = yield* Effect.forkChild(Layer.launch(fakeServe(reading(["again"]))));
+      const reopened = yield* until((f) => (f._tag === "Opened" ? f : undefined));
+      expect(reopened.view).not.toBe(opened.view);
+      yield* until((f) =>
+        f._tag === "Patch" && f.view === reopened.view && f.ops.some((o) => o._tag === "Create")
+          ? true
+          : undefined,
+      );
+      expect(yield* phases(host)).toEqual({ "foreman-client": "active", "needs-you": "active" });
+      yield* Fiber.interrupt(secondServe);
+    }).pipe(Effect.scoped, Effect.timeout(Duration.seconds(40)));
+    await Effect.runPromise(program);
+  }, 45_000);
+
+  test("the server refuses a request that carries an Origin, as a web page's does", async () => {
+    const port = 17443;
+    const program = Effect.gen(function* () {
+      const host = yield* makePluginHost;
+      yield* Effect.forkScoped(Layer.launch(pluginServer(host, port)));
+      yield* Effect.sleep("300 millis");
+      const url = `http://127.0.0.1:${port}/rpc`;
+      const fromPage = yield* Effect.promise(() =>
+        fetch(url, { headers: { origin: "https://example.com" } }),
+      );
+      const fromCanvas = yield* Effect.promise(() => fetch(url));
+      // The canvas sends no Origin, so it reaches the route (which wants an upgrade).
+      return [fromPage.status, fromCanvas.status];
+    }).pipe(Effect.scoped);
+    expect(await Effect.runPromise(program)).toEqual([403, 400]);
+  });
+});
