@@ -412,3 +412,27 @@ one layout serves both; `set` changes a block's `hidden` by id:
   { "id": "main", "type": "block", "size": { "weight": 2 }, "content": { "tab": "active" } }
 ] }
 ```
+
+A layout holds one block that shows a given terminal. herdr-app sizes a
+terminal to the block it is drawn in, so the same terminal in two blocks of
+different sizes (an agent block beside the floor and a terminal block below
+it) is resized back and forth on every frame. Use either the agent block
+(`split`) or the terminal block (`main`), not both.
+
+### The terminal block above or beside the floor
+
+Layout options change looks and sizes but not structure, so each placement of
+the terminal block is its own layout, picked in Settings > Look. Above: list
+`main` before the floor in the column. Beside: put the floor and `main` in a
+row under the window bar, in either order for left or right:
+
+```json
+{ "id": "center", "type": "column", "children": [
+  { "id": "factory-bar", "type": "block", "size": { "px": 32 }, "window_drag": true,
+    "content": { "mod": "factory", "props": { "part": "bar" } } },
+  { "id": "factory-split", "type": "row", "children": [
+    { "id": "factory", "type": "block", "size": { "weight": 3 }, "content": { "mod": "factory" } },
+    { "id": "main", "type": "block", "size": { "weight": 2 }, "content": { "tab": "active" } }
+  ] }
+] }
+```
