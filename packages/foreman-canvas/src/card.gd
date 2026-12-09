@@ -153,6 +153,8 @@ func _sync_attach() -> void:
 
 
 func _sync_focus() -> void:
+	if not _terminal.is_inside_tree():
+		return
 	_viewport.gui_disable_input = not typing
 	_terminal.focus_mode = Control.FOCUS_ALL if typing else Control.FOCUS_NONE
 	if typing:
@@ -192,6 +194,30 @@ func set_hover(on: bool) -> void:
 func type(event: InputEvent) -> void:
 	if typing and is_live():
 		_viewport.push_input(event)
+
+
+## Whether a world point is on the screen of a typing card: where the mouse
+## belongs to the terminal.
+func over_screen(world_point: Vector2) -> bool:
+	if not typing or not is_live():
+		return false
+	var body := Rect2(position + Vector2(0, Layout.TITLE_H), frame_size() - Vector2(0, Layout.TITLE_H))
+	return body.has_point(world_point)
+
+
+## Sends a mouse event that happened at `world_point` to the terminal, moved
+## into the Terminal's own pixels: the screen is a texture drawn `scale` world
+## units per texel at any zoom, so the Terminal's cell under the pointer is
+## the point's offset from the screen's corner over that scale. The Terminal
+## does the rest (selection, copy, scrollback, mouse reporting).
+func mouse(event: InputEvent, world_point: Vector2) -> void:
+	if not typing or not is_live():
+		return
+	var at := (world_point - position - _sprite.position) / _sprite.scale
+	var moved := event.duplicate()
+	moved.position = at
+	moved.global_position = at
+	_viewport.push_input(moved, true)
 
 
 ## Starts the attach at font size `font`, or moves a live card to it. godotty

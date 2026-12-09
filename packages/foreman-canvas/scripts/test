@@ -2,6 +2,7 @@
 # Runs the canvas's tests: the pure modules headless; then, under a virtual
 # display, real input events over stub terminals, and, when godotty is
 # built, the cell-metric probe, and text sharpness, theme background, typing,
+# the mouse in a typing card,
 # resizing and closing on
 # terminals of their own.
 set -euo pipefail
@@ -42,6 +43,7 @@ if [ -f "$here/addons/godotty/godotty.gdextension" ]; then
   display res://tests/probe.gd
   if command -v hc >/dev/null; then
     display res://tests/typing.gd
+    display res://tests/mouse.gd
     display res://tests/sharp.gd --url=
     display res://tests/panes.gd
   else

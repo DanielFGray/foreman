@@ -111,8 +111,12 @@ missing, so set `GODOTTY_SRC` first.
 
 | Input                          | Does                                    |
 | ------------------------------ | --------------------------------------- |
-| wheel, shift+wheel, two-finger | pan (shift: sideways)                   |
-| ctrl+wheel, pinch, ctrl + two-finger | zoom about the pointer             |
+| wheel, shift+wheel, two-finger | pan (shift: sideways), except over a typing card's screen, where they scroll the terminal's history |
+| ctrl+wheel, pinch, ctrl + two-finger | zoom about the pointer, over a typing card too |
+| drag on a typing card's screen | select text (the terminal does it); the selection is copied to the primary selection |
+| ctrl+shift+C / ctrl+shift+V    | copy the selection, paste, in a typing card |
+| shift+PageUp / PageDown / Home / End | scroll the typing card's history by a page, to the top, to the bottom |
+| mouse on a typing card's screen | goes to the program when it asks for mouse reports (shift selects text instead) |
 | drag empty floor, middle drag  | pan                                     |
 | drag a title bar               | move the card (kept in `user://layout.json`) |
 | drag a card's corner           | resize the terminal                     |
@@ -129,7 +133,21 @@ missing, so set `GODOTTY_SRC` first.
 A terminal that changes size sends a `size` event. Its card then rebuilds at
 the new grid.
 
+The wheel rule: while the pointer is over the screen of the card you are
+typing into, the wheel scrolls that terminal (or, in a program that asks for
+mouse reports or the alternate screen's scroll keys, reaches the program); over
+anything else, including the title bar and other cards, it pans the canvas, and
+Ctrl+wheel zooms it everywhere. Left, middle and right buttons on a typing
+card's screen go to its terminal, and a press that began there keeps the mouse
+until released, so a selection can be dragged past the card's edge. A click on
+a card that is not yet typing only starts typing.
+
+A typing card's history is what scrolled off its screen while it was
+attached: starting to type re-attaches, and a terminal's older history stays
+in hc (`hc read --lines`).
+
 ## Not yet
 
-- The mouse inside a typing card: selection, scrollback with the wheel, and
-  mouse reporting to programs. The wheel pans the canvas instead.
+- Searching a terminal's history with a find bar: godotty's Terminal has no
+  search, and no call to read its scrollback text or to move its viewport to a
+  row or highlight a match.

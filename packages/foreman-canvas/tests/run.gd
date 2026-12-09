@@ -398,7 +398,9 @@ func plugin_vocabulary_tests() -> void:
 	view.set_terminals({ "term-1": { "address": "term-1", "cols": 80, "rows": 24, "cwd": "/w/demo" } })
 	view.apply(frames[1]["ops"])
 	var drawn := shape(view.root)
-	check("the first patch draws every tag", drawn == "PanelContainer[VBoxContainer[PanelContainer[VBoxContainer[Label(story),VBoxContainer[Label(draft: ),LineEdit(|an address),ItemList(term-1,term-2),Control[Node2D[]],Button(pan)]]]]]", drawn)
+	# A card shows its terminal when godotty is built, and only its frame otherwise.
+	var card_shape := "Control[Node2D[SubViewport[Terminal[]],Sprite2D[]]]" if ClassDB.class_exists("Terminal") else "Control[Node2D[]]"
+	check("the first patch draws every tag", drawn == ("PanelContainer[VBoxContainer[PanelContainer[VBoxContainer[Label(story),VBoxContainer[Label(draft: ),LineEdit(|an address),ItemList(term-1,term-2),%s,Button(pan)]]]]]" % card_shape), drawn)
 
 	var edit := find_of(view.root, LineEdit) as LineEdit
 	var list := find_of(view.root, ItemList) as ItemList
