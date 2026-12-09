@@ -111,6 +111,7 @@ const fakeFleet = Layer.succeed(
     say: () => Effect.void,
     screen: () => Effect.succeedNone,
     preview: () => Effect.succeed("preview"),
+    intake: () => Effect.succeed({ address: "intake", started: true }),
     focus: () => Effect.void,
     stop: () => Effect.void,
     close: () => Effect.void,
@@ -129,6 +130,7 @@ const testSettings = Layer.succeed(
     stallGrace: 5,
     landedWindow: 7,
     attemptsPerLevel: 2,
+    intakeModel: "opus",
   }),
 );
 
