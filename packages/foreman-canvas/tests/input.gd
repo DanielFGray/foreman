@@ -84,7 +84,7 @@ func _init() -> void:
 	var moved_by: Vector2 = (card.position - before) * canvas.zoom
 	check("title drag moves the card", moved_by.distance_to(Vector2(120, 80)) < 2.0, moved_by)
 	var saved = JSON.parse_string(FileAccess.get_file_as_string("user://layout.json"))
-	check("drag is saved", typeof(saved) == TYPE_DICTIONARY and saved.has("s0"), saved)
+	check("drag is saved", typeof(saved) == TYPE_DICTIONARY and saved.get("moved", {}).has("s0"), saved)
 
 	# Floor drag pans, and the floor's dots travel with the cards.
 	var floor_point := Vector2(40, 900)

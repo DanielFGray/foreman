@@ -38,13 +38,25 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
 - **One feed.** `hc events --json` gives a snapshot of every live terminal and
   then an event per change (`src/hc_feed.gd`). `src/terminals.gd` folds those
   lines into the terminal map.
-- **Watch, or type.** A card that goes live runs
+- **Watch, type, resize.** A card that goes live runs
   `hc attach --observe <address>` in a godotty Terminal. Clicking a live
   card's screen restarts it as a plain `hc attach`, and keys go to that card
-  only. hc sizes a terminal to its attached client, and a card is always the
-  terminal's own grid, so neither kind of attach resizes the terminal under a
-  herdr-app pane that shows it. Esc goes to the terminal; Shift+Esc, or a
-  click anywhere else, goes back to watching.
+  only. Esc goes to the terminal; Shift+Esc, or a click anywhere else, goes
+  back to watching. Typing never resizes: the card is the terminal's own grid.
+- **A resized card holds its grid.** hc has no call that sets a terminal's
+  size; a terminal takes the size of its newest attached client and of the one
+  that last typed, and a client that detaches hands the size back. So a card
+  resized by its corner attaches plainly at the new grid, and that attach never
+  detaches while the card holds: off screen it draws nothing, a new grid
+  resizes it in place, and typing only moves the keyboard focus. The grid is
+  kept in `user://layout.json`, under the terminal's address and creation
+  time, so a later terminal at the same address starts at its own size. When another client sizes the
+  terminal, such as a herdr-app pane the operator typed in, the card lets go
+  and follows the terminal again.
+- **Close.** The × in a title bar runs `hc kill` and `hc rm`. When the
+  terminal runs an agent, or its foreground program is not the one it
+  started (a shell running a command), the first click only arms the × for
+  three seconds.
 - **Exact grids.** An observer drawn at another size wraps or crops the screen
   hc sends it. So each card is exactly the terminal's `cols × rows` in godotty
   cells (`src/layout.gd`), and `tests/probe.gd` checks those metrics against
@@ -66,6 +78,8 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
 | ctrl+wheel, pinch, ctrl + two-finger | zoom about the pointer             |
 | drag empty floor, middle drag  | pan                                     |
 | drag a title bar               | move the card (kept in `user://layout.json`) |
+| drag a card's corner           | resize the terminal                     |
+| × in a title bar               | close the terminal (twice for running work) |
 | click a live card's screen     | type into it                            |
 | Shift+Esc, click elsewhere     | stop typing                             |
 | double-click a card            | fly to it                               |

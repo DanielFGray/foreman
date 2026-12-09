@@ -2,8 +2,11 @@
 ## per project, on a floor the camera pans and zooms across.
 ##
 ## The wheel pans (Shift+wheel sideways); Ctrl+wheel or a pinch zooms about
-## the pointer; dragging empty floor (or with the middle button anywhere) pans; dragging a title bar moves a card, and the
-## spot is kept in user://layout.json. Double-click a card to fly to it, empty
+## the pointer; dragging empty floor (or with the middle button anywhere)
+## pans; dragging a title bar moves a card, and dragging its corner resizes
+## the terminal; both are kept in user://layout.json. The × in a title bar
+## closes the terminal, after a second click when that would end an agent or
+## a running command. Double-click a card to fly to it, empty
 ## floor (or F) to see everything. C toggles the CRT look. Click a live card's
 ## screen to type into it; Shift+Esc, or a click anywhere else, stops typing.
 ## Esc itself goes to the terminal, where programs use it.
@@ -22,7 +25,9 @@ const Lod := preload("res://src/lod.gd")
 const Fonts := preload("res://src/fonts.gd")
 const CardScript := preload("res://src/card.gd")
 const FactoryWorld := preload("res://src/factory_world.gd")
-const MOVED_FILE := "user://layout.json"
+const VIEW_FILE := "user://layout.json"
+const GRIP_PX := 18.0         # the corner grip's least size on screen
+const ARM_MS := 3000          # how long a first click on × waits for the second
 
 const MIN_ZOOM := 0.02
 const MAX_ZOOM := 4.0
@@ -45,6 +50,7 @@ var cards := {}            # address -> card node
 var places := {}           # address -> Rect2, from Layout.arrange
 var lot_rects := []        # [{ name, rect }]
 var moved := {}            # address -> Vector2, cards the operator dragged
+var held := {}             # Terminals.key_of -> Vector2i, grids the operator resized terminals to
 var crt := false
 var feed_note := ""
 var typing_card := ""      # address of the card keys go to, or ""
@@ -65,13 +71,14 @@ var anchor = null          # [world point, screen point] held still while zoomin
 
 var _panning := false
 var _dragging := ""        # address of the card being moved
+var _resizing := ""        # address of the card whose corner is dragged
 var _drag_offset := Vector2.ZERO
 var _fitted := false
 var _lod_wait := 0.0
 
 
 func _ready() -> void:
-	moved = _load_moved()
+	_load_view()
 	lots.draw.connect(_draw_lots)
 	names.draw.connect(_draw_names)
 	feed.changed.connect(_on_terminals)
@@ -109,10 +116,14 @@ func _on_terminals(terminals: Dictionary) -> void:
 			var card: Node2D = CardScript.new()
 			card.address = address
 			card.crt = crt
+			card.released.connect(_on_released)
 			world.add_child(card)
 			cards[address] = card
 			fresh[address] = true
-		cards[address].set_record(terminals[address])
+			card.set_record(terminals[address])
+			card.held = held.get(Terminals.key_of(terminals[address]), Vector2i.ZERO)
+		else:
+			cards[address].set_record(terminals[address])
 	_relayout(terminals, fresh)
 	if not _fitted and not cards.is_empty():
 		_fitted = true
@@ -149,10 +160,7 @@ func _line_of(terminals: Dictionary) -> Dictionary:
 	var box = FactoryWorld.box_of(factory, project)
 	if box == null:
 		return {}
-	var sizes := {}
-	for address in terminals:
-		sizes[address] = Layout.card_size(Terminals.grid_of(terminals[address]))
-	var placed := FactoryWorld.card_places(box, drawing, sizes)
+	var placed := FactoryWorld.card_places(box, drawing, Layout.sizes_of(terminals, held))
 	var offsets := {}
 	for address in placed["cards"]:
 		offsets[address] = placed["cards"][address]["at"]
@@ -171,7 +179,7 @@ func _line_of(terminals: Dictionary) -> Dictionary:
 func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	var screen := get_viewport_rect().size
 	belt_line = _line_of(terminals)
-	var placed := Layout.arrange(terminals, moved, screen.x / screen.y, belt_line)
+	var placed := Layout.arrange(terminals, Layout.sizes_of(terminals, held), moved, screen.x / screen.y, belt_line)
 	places = placed["cards"]
 	lot_rects = placed["lots"]
 	belt.visible = not belt_line.is_empty()
@@ -310,7 +318,12 @@ func _update_lod() -> void:
 			# A new render scale reallocates the texture, so wait for the zoom
 			# to settle before changing it on a card that is already live.
 			if not card.is_live() or settled:
-				card.go_live(Lod.render_scale(zoom, Layout.term_size(Terminals.grid_of(card.record))))
+				card.go_live(Lod.render_scale(zoom, Layout.term_size(card.grid())))
+		elif card.held != Vector2i.ZERO:
+			# Off screen, a held card keeps its attach, which keeps its grid.
+			if not card.is_live():
+				card.go_live(Lod.SCALES[0])
+			card.set_shown(false)
 		else:
 			card.go_dark()
 
@@ -366,12 +379,25 @@ func _on_button(event: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_LEFT:
 			if not event.pressed:
 				if _dragging != "":
-					_save_moved()
+					_save_view()
+				if _resizing != "":
+					_finish_resize()
 				_dragging = ""
 				_panning = false
 				return
 			var at := screen_to_world(event.position)
 			var hit := _card_at(at)
+			if hit != "":
+				var local: Vector2 = at - cards[hit].position
+				if cards[hit].close_rect().has_point(local):
+					# A double-click is two clicks; it must not arm and confirm at once.
+					if not event.double_click:
+						close_card(hit)
+					return
+				if cards[hit].grip_rect(GRIP_PX / zoom).has_point(local):
+					_resizing = hit
+					world.move_child(cards[hit], -1)
+					return
 			if event.double_click:
 				fit(Rect2(cards[hit].position, cards[hit].size()) if hit != "" else _all_bounds())
 				return
@@ -389,7 +415,10 @@ func _on_button(event: InputEventMouseButton) -> void:
 
 
 func _on_motion(event: InputEventMouseMotion) -> void:
-	if _dragging != "":
+	if _resizing != "":
+		var card: Node2D = cards[_resizing]
+		card.preview = Layout.grid_for(screen_to_world(event.position) - card.position - Vector2(0, Layout.TITLE_H))
+	elif _dragging != "":
 		var card: Node2D = cards[_dragging]
 		card.position = screen_to_world(event.position) - _drag_offset
 		moved[_dragging] = card.position
@@ -410,7 +439,7 @@ func _on_key(event: InputEventKey) -> void:
 				cards[address].crt = crt
 		KEY_R:
 			moved = {}
-			_save_moved()
+			_save_view()
 			_relayout(feed.terminals)
 		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
 			_zoom_at(1.25, get_viewport_rect().size * 0.5)
@@ -469,26 +498,86 @@ func _card_at(at: Vector2) -> String:
 	return ""
 
 
-# --- moved cards -----------------------------------------------------------
+# --- resizing and closing --------------------------------------------------
 
-func _load_moved() -> Dictionary:
-	var out := {}
-	if not FileAccess.file_exists(MOVED_FILE):
-		return out
-	var parsed = JSON.parse_string(FileAccess.get_file_as_string(MOVED_FILE))
-	if typeof(parsed) == TYPE_DICTIONARY:
-		for address in parsed:
-			var p = parsed[address]
-			if typeof(p) == TYPE_ARRAY and p.size() == 2:
-				out[address] = Vector2(p[0], p[1])
-	return out
+func _finish_resize() -> void:
+	var card: Node2D = cards.get(_resizing)
+	_resizing = ""
+	if card == null:
+		return
+	var grid: Vector2i = card.preview
+	card.preview = Vector2i.ZERO
+	if grid == Vector2i.ZERO or grid == card.grid():
+		return
+	held[Terminals.key_of(card.record)] = grid
+	card.held = grid
+	_save_view()
+	_relayout(feed.terminals)
 
 
-func _save_moved() -> void:
-	var out := {}
+## Another client sized the terminal after the card did; the card follows
+## it. This runs inside `_on_terminals`, whose relayout places the card.
+func _on_released(address: String) -> void:
+	held.erase(Terminals.key_of(cards[address].record))
+	_save_view()
+
+
+## Closes a terminal: `hc kill`, then `hc rm`, without waiting; the card goes
+## when hc reports the terminal gone. When that would end an agent or a
+## running command, the first click only arms the × for ARM_MS.
+func close_card(address: String) -> void:
+	var card: Node2D = cards[address]
+	if card.closing:
+		return
+	if Terminals.needs_confirm(card.record) and not card.is_armed():
+		card.armed_until = Time.get_ticks_msec() + ARM_MS
+		card.queue_redraw()
+		get_tree().create_timer(ARM_MS / 1000.0 + 0.05).timeout.connect(card.queue_redraw)
+		return
+	card.closing = true
+	card.queue_redraw()
+	if address == typing_card:
+		type_into("")
+	held.erase(Terminals.key_of(card.record))
+	moved.erase(address)
+	_save_view()
+	OS.create_process("sh", PackedStringArray(["-c", "hc kill \"$1\"; hc rm \"$1\"", "sh", address]))
+
+
+# --- the canvas's own view state -------------------------------------------
+
+## user://layout.json: { moved: {address: [x, y]}, held: {key: [cols, rows]} },
+## where a key is Terminals.key_of: holds on terminals that are gone never
+## match a new one, and are dropped at the next save.
+func _load_view() -> void:
+	moved = {}
+	held = {}
+	if not FileAccess.file_exists(VIEW_FILE):
+		return
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(VIEW_FILE))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	for address in parsed.get("moved", {}):
+		var p = parsed["moved"][address]
+		if typeof(p) == TYPE_ARRAY and p.size() == 2:
+			moved[address] = Vector2(p[0], p[1])
+	for key in parsed.get("held", {}):
+		var g = parsed["held"][key]
+		if typeof(g) == TYPE_ARRAY and g.size() == 2:
+			held[key] = Vector2i(int(g[0]), int(g[1]))
+
+
+func _save_view() -> void:
+	var out := { "moved": {}, "held": {} }
 	for address in moved:
-		out[address] = [moved[address].x, moved[address].y]
-	var file := FileAccess.open(MOVED_FILE, FileAccess.WRITE)
+		out["moved"][address] = [moved[address].x, moved[address].y]
+	var current := {}
+	for address in cards:
+		current[Terminals.key_of(cards[address].record)] = true
+	for key in held:
+		if cards.is_empty() or current.has(key):
+			out["held"][key] = [held[key].x, held[key].y]
+	var file := FileAccess.open(VIEW_FILE, FileAccess.WRITE)
 	file.store_string(JSON.stringify(out))
 
 
@@ -517,4 +606,4 @@ func _update_hud() -> void:
 		line = feed_note + "\n" + line
 	elif cards.is_empty():
 		line = "waiting for hc…\n" + line
-	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · click screen type · double-click fly · F fit · C crt · R reset layout"
+	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag corner resize · × close · click screen type · double-click fly · F fit · C crt · R reset layout"
