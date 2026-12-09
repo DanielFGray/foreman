@@ -45,7 +45,7 @@ type Added = Parameters<Tracker["Service"]["add"]>[0];
 interface Setup {
   readonly stdin?: string;
   readonly queued?: ReadonlyArray<Item>;
-  /** Projects whose checkout has an open space. */
+  /** Registered projects. */
   readonly open?: ReadonlyArray<string>;
   readonly parked?: ReadonlyArray<Item>;
   /** The policy's slot limit, and how many of the fleet's agents are working. */
@@ -84,7 +84,7 @@ const doubles = (setup: Setup) =>
           directory: `/build/${name}`,
           verify: undefined,
           preview: undefined,
-          open: true,
+          removing: false,
         })),
       }),
       author: (queued, rung) =>
@@ -303,11 +303,11 @@ describe("foreman dispatch", () => {
     expect(authored).toEqual([]);
   });
 
-  test("a task outside the queue is refused with the projects whose space is open", async () => {
+  test("a task outside the queue is refused with the registered projects", async () => {
     const { refused, authored } = await dispatch("ts-1", { open: ["setlist", "fibrae"] });
     expect(refused).toEqual(
       Option.some(
-        "ts-1 is not in the queue, which holds ready tasks of the projects with an open space (setlist, fibrae). If it is ready and its project is not listed, open a space on the project's checkout.",
+        "ts-1 is not in the queue, which holds ready tasks of the registered projects (setlist, fibrae). If it is ready and its project is not listed, register its checkout with foreman project add.",
       ),
     );
     expect(authored).toEqual([]);

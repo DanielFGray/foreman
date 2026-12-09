@@ -9,13 +9,10 @@ import {
   type Status,
   type TaskEvent,
 } from "tasks";
-import { Fleet } from "./fleet.ts";
-import { HcFleet } from "./hc.ts";
 import { checkoutRepos, githubTracker } from "./github-tracker.ts";
 import { Github } from "./github.ts";
 import { Linear } from "./linear.ts";
 import { linearTracker } from "./linear-tracker.ts";
-import { Repository } from "./repository.ts";
 import { trackerOf, type Policy, type TrackerName } from "./policy.ts";
 import { Paths } from "./paths.ts";
 import { readPolicy } from "./policy-file.ts";
@@ -196,7 +193,7 @@ export const TasksTracker: Effect.Effect<Tracker["Service"], never, Tasks> = Eff
  *
  * Built over the tasks store's connection, which `Records.layer` shares, so
  * `together` stays atomic for tasks projects. A GitHub project's repo is read
- * from its checkout, found among the open spaces and the running workers.
+ * from its checkout, which the policy's registry names.
  */
 export const ProjectTracker = Layer.effect(
   Tracker,
@@ -204,13 +201,11 @@ export const ProjectTracker = Layer.effect(
     const tasks = yield* TasksTracker;
     const fs = yield* FileSystem.FileSystem;
     const paths = yield* Paths;
-    const github = yield* githubTracker(
-      (yield* checkoutRepos(yield* Fleet, yield* Repository)).repoOf,
-    );
     const choices = readPolicy(paths.policy).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.map(({ policy }) => policy),
     );
+    const github = yield* githubTracker((yield* checkoutRepos(choices)).repoOf);
     const linear = yield* linearTracker((project) =>
       choices.pipe(
         Effect.flatMap((policy) => {
@@ -230,7 +225,7 @@ export const ProjectTracker = Layer.effect(
     return routeByProject({ tasks, github, linear }, choices);
   }),
 ).pipe(
-  Layer.provide([Tasks.layerSql, Linear.layer, HcFleet, Repository.Default]),
+  Layer.provide([Tasks.layerSql, Linear.layer]),
   // The dispatcher's pull-request calls share this `Github`, so one ETag cache
   // serves both.
   Layer.provideMerge(Github.layer),

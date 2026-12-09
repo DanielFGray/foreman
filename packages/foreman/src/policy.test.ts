@@ -11,14 +11,17 @@ import {
   DEFAULT_POLICY,
   expire,
   grant,
+  markRemoving,
   modeOf,
   pauseProject,
   permit,
   Policy,
+  registerProject,
   removeSchedule,
   schedulesOf,
   setProjectStep,
   setProjectTracker,
+  unregisterProjects,
   pullRequestOf,
   type Schedule,
 } from "./policy.ts";
@@ -467,5 +470,46 @@ describe("schedules", () => {
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the project registry", () => {
+  const registered = registerProject(DEFAULT_POLICY, "app", "/work/app", "github");
+
+  test("registering sets the checkout and the tracker", () => {
+    expect(registered.projects["app"]).toEqual({ checkout: "/work/app", tracker: "github" });
+  });
+
+  test("registering again clears a drain mark", () => {
+    const again = registerProject(markRemoving(registered, "app"), "app", "/work/app", undefined);
+    expect(again.projects["app"]).toEqual({ checkout: "/work/app", tracker: "github" });
+  });
+
+  test("unregistering clears only the checkout and the mark", () => {
+    const kept = pauseProject(markRemoving(registered, "app"), "app", true);
+    expect(unregisterProjects(kept, ["app"]).projects["app"]).toEqual({
+      tracker: "github",
+      paused: true,
+    });
+  });
+
+  test("an entry with nothing else left goes with its registration", () => {
+    expect(
+      unregisterProjects(registerProject(DEFAULT_POLICY, "app", "/work/app", undefined), ["app"])
+        .projects,
+    ).toEqual({});
+  });
+
+  test("a checkout must be an absolute path", () => {
+    expect(() =>
+      S.decodeUnknownSync(Policy)({ ...DEFAULT_POLICY, projects: { app: { checkout: "app" } } }),
+    ).toThrow();
+  });
+
+  test("a policy written before the registry still decodes", () => {
+    expect(
+      S.decodeUnknownSync(Policy)({ ...DEFAULT_POLICY, projects: { app: { tracker: "github" } } })
+        .projects["app"],
+    ).toEqual({ tracker: "github" });
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_POLICY, type Policy } from "./policy.ts";
 import { projectOf, projectSet } from "./projects.ts";
 
 describe("projectOf", () => {
@@ -9,21 +10,28 @@ describe("projectOf", () => {
 });
 
 describe("projectSet", () => {
-  test("names a project for its checkout, and only an open space takes new work", () => {
-    expect(projectSet(["/build/foreman"], ["/build/foreman", "/build/prog"])).toEqual({
-      projects: [
-        { name: "foreman", directory: "/build/foreman", open: true },
-        // Its space was closed while an agent still ran: the work drains.
-        { name: "prog", directory: "/build/prog", open: false },
-      ],
-      ambiguous: [],
-    });
+  const policy = (projects: Policy["projects"]) => ({ projects });
+
+  test("lists the registered projects by name, whether or not a space is open", () => {
+    expect(
+      projectSet(
+        policy({
+          prog: { checkout: "/build/prog", removing: true },
+          foreman: { checkout: "/build/foreman" },
+        }),
+      ),
+    ).toEqual([
+      { name: "foreman", directory: "/build/foreman", removing: false },
+      // Draining: it stays in the set so its work finishes, and takes no new work.
+      { name: "prog", directory: "/build/prog", removing: true },
+    ]);
   });
 
-  test("holds a name two checkouts share rather than picking one", () => {
-    expect(projectSet(["/build/herdr-web", "/old/herdr-web"], [])).toEqual({
-      projects: [],
-      ambiguous: [{ name: "herdr-web", directories: ["/build/herdr-web", "/old/herdr-web"] }],
-    });
+  test("leaves out an entry with no checkout, which holds settings of an unregistered project", () => {
+    expect(projectSet(policy({ foreman: { tracker: "github" } }))).toEqual([]);
+  });
+
+  test("is empty for the default policy", () => {
+    expect(projectSet(DEFAULT_POLICY)).toEqual([]);
   });
 });

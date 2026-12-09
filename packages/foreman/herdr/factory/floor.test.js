@@ -16,8 +16,6 @@ const box = (project, column, row, tokens = [], extra = {}) => ({
   project,
   column,
   row,
-  outside: false,
-  holds: [],
   stopped: [],
   unreachable: null,
   tokens,
@@ -56,13 +54,6 @@ describe("floorOrder", () => {
       ],
     });
     expect(order.map((one) => one.project)).toEqual(["first", "second", "broken", "late", "quiet"]);
-  });
-
-  test("a project outside every open space is not idle", () => {
-    const order = floorOrder({
-      boxes: [box("quiet", 0, 0), box("away", 0, 1, [], { outside: true })],
-    });
-    expect(order.map((one) => one.project)).toEqual(["away", "quiet"]);
   });
 });
 

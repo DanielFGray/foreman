@@ -136,7 +136,7 @@ export const agentAt = (tokens) => {
 };
 
 export const isIdle = (box) =>
-  box.tokens.length === 0 && !box.outside && box.stopped.length === 0 && box.unreachable === null;
+  box.tokens.length === 0 && box.stopped.length === 0 && box.unreachable === null;
 
 // Only blocks that do their work through runs can back up for want of capacity.
 const WORKING_KINDS = new Set(["agent", "check"]);

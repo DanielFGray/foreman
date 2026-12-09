@@ -4,10 +4,11 @@ import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
 import { Paths, worktreeIn } from "../paths.ts";
 import { type AgentNode, type Pipeline, targetsOf } from "../pipeline.ts";
 import { Prompts } from "../prompt.ts";
-import { openCheckouts, type Project, projectSet } from "../projects.ts";
+import { type Project, projectSet } from "../projects.ts";
 import { type Item, Records } from "../records.ts";
 import { missingTarget, Repository, wrongBranch } from "../repository.ts";
 import { Refused, RepositoryError } from "../errors.ts";
+import type { Policy } from "../policy.ts";
 import { Tracker } from "../tracker.ts";
 import { isBusy, newWorkspace, runningPipeline, targetOf, workspaceOf } from "./placement.ts";
 import type { Held } from "./model.ts";
@@ -202,22 +203,35 @@ export const makeWorkspaces = Effect.gen(function* () {
     });
 
   /**
-   * The project set for one reading: the checkouts open spaces sit in, and
-   * the checkouts foreman's agents still run in (`src/projects.ts`).
+   * The project set for one reading: the projects the policy registers
+   * (`src/projects.ts`). A registered checkout that is not on disk is held
+   * `missing`, naming the path, and is not in the set this reading.
    */
-  const resolveProjects = (everyone: ReadonlyArray<Worker>) =>
+  const resolveProjects = (policy: Policy) =>
     Effect.gen(function* () {
-      const open = yield* openCheckouts(fleet, repository);
-      const running = everyone.flatMap((worker) =>
-        worker.repository === undefined ? [] : [worker.repository],
+      const registered = projectSet(policy);
+      const present = yield* Effect.forEach(registered, (project) =>
+        repository.present(project.directory).pipe(Effect.map((here) => [project, here] as const)),
       );
-      const { projects, ambiguous } = projectSet(open, running);
-      const verified = yield* Effect.forEach(projects, (project) =>
-        repository
-          .scriptsOf(project.directory)
-          .pipe(Effect.map((scripts): Project => ({ ...project, ...scripts }))),
+      const projects = yield* Effect.forEach(
+        present.filter(([, here]) => here),
+        ([project]) =>
+          repository
+            .scriptsOf(project.directory)
+            .pipe(Effect.map((scripts): Project => ({ ...project, ...scripts }))),
       );
-      return { projects: verified, ambiguous };
+      const missing = present.flatMap(([project, here]): ReadonlyArray<Held> =>
+        here
+          ? []
+          : [
+              {
+                project: project.name,
+                reason: "missing",
+                detail: `its registered checkout ${project.directory} is not on disk`,
+              },
+            ],
+      );
+      return { projects, missing };
     });
 
   /** A project of the latest reading, which every command and pass follows. */

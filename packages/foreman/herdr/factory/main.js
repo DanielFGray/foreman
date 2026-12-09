@@ -239,7 +239,7 @@ export default class Factory extends View {
         this.factory = factory;
         this.marks = alertMarksOf(factory.alerts);
         this.followWindows(factory.boxes.flatMap((box) => box.tokens));
-        this.desk.follow(factory.boxes.filter((box) => !box.outside).map((box) => box.project));
+        this.desk.follow(factory.boxes.map((box) => box.project));
         // The sync is too slow to run inside the socket's read loop (see
         // `UiClient.run`); the redraw schedules it.
         this.redraw();

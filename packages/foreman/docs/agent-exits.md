@@ -32,14 +32,19 @@ An agent block has `role`, `model` and `slots`, and an `exits` list. It also has
 `instructions` and `stopped`:
 
 ```jsonc
-{ "kind": "agent", "id": "review", "role": "review", "model": "reviewers",
-  "instructions": "review",          // a file under ~/.config/foreman/prompts/
+{
+  "kind": "agent",
+  "id": "review",
+  "role": "review",
+  "model": "reviewers",
+  "instructions": "review", // a file under ~/.config/foreman/prompts/
   "exits": [
     { "id": "approved", "name": "approved", "to": "land-gate" },
     { "id": "returned", "name": "returned", "to": "author-gate", "fails": "author" },
-    { "id": "needs-tests", "name": "needs-tests", "to": "tests-gate" }
+    { "id": "needs-tests", "name": "needs-tests", "to": "tests-gate" },
   ],
-  "stopped": "retry" }               // after a stop with no exit: retry or park
+  "stopped": "retry",
+} // after a stop with no exit: retry or park
 ```
 
 - `to` is a block id, or `queue` for a return.
@@ -50,7 +55,7 @@ An agent block has `role`, `model` and `slots`, and an `exits` list. It also has
 - `stopped: retry` keeps the task at the block. The block's model rule then
   picks the next seat: `ladder` counts an attempt and climbs when the level is
   spent, and `reviewers` passes over every reviewer that stopped. `stopped:
-  park` parks the task instead.
+park` parks the task instead.
 - `instructions` names a file in the prompts directory. The name uses `a-z`,
   `0-9` and `-`.
 
@@ -75,7 +80,7 @@ it fixes, so the round does not move the task. The limit is `MAX_ROUNDS` in
 ## Rules
 
 1. **One exit per run.** An agent names exactly one exit, with `foreman exit
-   <task> <name>`, or none. A second `foreman exit` in the same run takes the
+<task> <name>`, or none. A second `foreman exit` in the same run takes the
    place of the first. A name the block does not declare is refused, and the refusal lists the
    declared names.
 2. **An exit records the commit it was named on.** `foreman exit` reads the
@@ -104,6 +109,7 @@ it fixes, so the round does not move the task. The limit is `MAX_ROUNDS` in
 
    An operator can send a third `returned` to park, or route `needs-tests` and
    `returned` differently out of one router.
+
 5. **Every cycle can end.** Each lap of a cycle passes at least one of these:
    - a router with a route that leaves the cycle, where the route's filter is a
      count that grows on each lap, such as `exits:returned>=3` or `attempts>=2`;
@@ -114,6 +120,7 @@ it fixes, so the round does not move the task. The limit is `MAX_ROUNDS` in
    validation names it. A gate stands before every agent, land and done in a
    cycle, so the policy can stop a loop at any time; a command block is itself
    the permission.
+
 6. **The prompt's contract section comes from the drawing.** Foreman makes the
    prompt from four sections, in this order:
    - the task: id, title, project, and how to read it (`tasks show`);
@@ -143,7 +150,7 @@ it fixes, so the round does not move the task. The limit is `MAX_ROUNDS` in
   the reviewer names its exit after the round, on the new tip.
 - **Commands.** `tasks verdict` names `approved`, `returned` or `already-done`
   for people who use `tasks` without foreman. Foreman's prompts name `foreman
-  exit`.
+exit`.
 
 ## Placement
 
@@ -245,14 +252,14 @@ Labels the operator sets, such as `size:N` and `research`, stay labels. The one
 label foreman writes is `diagnosing:<intent>`, during an intervention. Foreman's
 own state is in the runs table and two small tables in the same SQLite store.
 
-| State | Stored as |
-|---|---|
-| where the task is | the last named exit (rule 3) |
-| a rung failed the task | a `charges` row: an exit's `fails`, a stop that spent the level, or a floor the operator chose |
-| attempts at a level | the author runs on any rung of the level that ended `stopped` or `vanished` after the newest charge on one of them |
-| an account hit its limit on this task | the runs that ended `walled` since the task last landed |
-| the task waits for the operator | a `parks` row: task, reason, time |
-| the operator forgave a charge (`descend`) | the charge's `forgiven_at` is set; the row stays |
+| State                                     | Stored as                                                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| where the task is                         | the last named exit (rule 3)                                                                                       |
+| a rung failed the task                    | a `charges` row: an exit's `fails`, a stop that spent the level, or a floor the operator chose                     |
+| attempts at a level                       | the author runs on any rung of the level that ended `stopped` or `vanished` after the newest charge on one of them |
+| an account hit its limit on this task     | the runs that ended `walled` since the task last landed                                                            |
+| the task waits for the operator           | a `parks` row: task, reason, time                                                                                  |
+| the operator forgave a charge (`descend`) | the charge's `forgiven_at` is set; the row stays                                                                   |
 
 - A charge records the newest run on the task when it was written (`run`). So
   "after the charge" compares run ids, not clock times.

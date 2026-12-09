@@ -9,7 +9,6 @@ import type {
   Held,
   Provider,
   StaleRow,
-  Stranded,
   Unreviewed,
 } from "./dispatcher/index.ts";
 import { reviewedBy } from "./lap.ts";
@@ -37,7 +36,6 @@ const COLUMNS = [
   "decisions",
   "asks",
   "yours",
-  "stranded",
   "held",
   "unreviewed",
   "stale",
@@ -178,7 +176,6 @@ const ACTIONS: Record<ColumnName, ReadonlyArray<Action>> = {
   // The fix is reopening a space for the project — an edit outside the
   // screen. Restoring resumes the pipeline as-is because everything is
   // derived from the world.
-  stranded: [],
   held: ["onboard"],
   unreviewed: ["adopt"],
   stale: ["intervene", "descend", "release"],
@@ -291,7 +288,6 @@ const rowsFor = (column: ColumnName, state: FleetState): ReadonlyArray<ColumnRow
     Match.when("decisions", () => state.decisions.map((active) => decisionRow(active, state))),
     Match.when("asks", () => state.asks.map(askRow)),
     Match.when("yours", () => state.yours.map((task) => yoursRow(task, state))),
-    Match.when("stranded", () => state.stranded.map(strandedRow)),
     Match.when("held", () => state.held.map(heldRow)),
     Match.when("unreviewed", () => state.unreviewed.map(unreviewedRow)),
     Match.when("stale", () => state.stale.map(staleRow)),
@@ -308,9 +304,7 @@ const rowsFor = (column: ColumnName, state: FleetState): ReadonlyArray<ColumnRow
  * keeps the column it came from, so combining their display never combines
  * their actions.
  *
- * Stranded sits after yours: a closed project's mid-pipeline work is waiting
- * on the operator the same way parked tasks are, and outranks an overtaken
- * branch that still sits in a managed project. Stale sits above unreviewed:
+ * Stale sits above unreviewed:
  * an overtaken branch under review is about to cost a review that could never
  * land, while an unreviewed one costs nothing until the operator adopts it.
  */
@@ -323,7 +317,6 @@ export const rowsForView = (view: ViewName, state: FleetState): ReadonlyArray<Co
     ...rowsFor("decisions", state),
     ...rowsFor("asks", state),
     ...rowsFor("yours", state).map(attentionRow("needs you")),
-    ...rowsFor("stranded", state),
     ...rowsFor("stale", state),
     ...rowsFor("unreviewed", state),
     ...rowsFor("orphans", state),
@@ -614,44 +607,6 @@ const heldRow = (held: Held): ColumnRow => ({
   hasWork: false,
   committed: false,
 });
-
-/**
- * One project whose last space closed while foreman's tasks were mid-pipeline.
- *
- * The project name is the key: reopening any space there resumes every listed
- * task, so one row per project is the whole answer. The row carries no project
- * of its own: the pane shows a project-scoped row only for the open space, and
- * this project has none, so a scoped row would be seen by no pane at all.
- */
-const strandedRow = (stranded: Stranded): ColumnRow => ({
-  column: "stranded",
-  key: stranded.project,
-  label: "stranded",
-  detail: strandedDetail(stranded),
-  task: undefined,
-  ready: undefined,
-  worker: undefined,
-  project: undefined,
-  reason: undefined,
-  unreviewed: undefined,
-  stale: undefined,
-  ask: undefined,
-  cause: undefined,
-  provider: undefined,
-  preview: undefined,
-  hasWork: true,
-  committed: false,
-});
-
-// Names the project, since the row carries none to point a reader at it.
-const strandedDetail = ({ project, tasks: [first, ...rest] }: Stranded): string => {
-  const ids = [first, ...rest].map((task) => task.id);
-  const what =
-    rest.length === 0
-      ? `${first.id} mid-pipeline`
-      : `${ids.length} mid-pipeline tasks (${ids.join(", ")})`;
-  return `${project}: ${what}; reopen a ${project} space to resume`;
-};
 
 /**
  * One account and what it has left, spent or healthy or unreadable.

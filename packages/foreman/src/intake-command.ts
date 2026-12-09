@@ -3,9 +3,10 @@ import { Console, Effect } from "effect";
 import { Settings } from "./config.ts";
 import { FleetError } from "./errors.ts";
 import { Fleet } from "./fleet.ts";
-import { openCheckouts, projectSet } from "./projects.ts";
+import { projectSet } from "./projects.ts";
 import { Prompts } from "./prompt.ts";
-import { Repository } from "./repository.ts";
+import { Paths } from "./paths.ts";
+import { readPolicy } from "./policy-file.ts";
 import { intakeServices } from "./host.ts";
 
 /**
@@ -26,12 +27,12 @@ const words = Argument.String("words").pipe(
 export const intakeCommand = Command.make("intake", { project, words }, (input) =>
   Effect.gen(function* () {
     const fleet = yield* Fleet;
-    const checkouts = projectSet(yield* openCheckouts(fleet, yield* Repository), []);
-    const found = checkouts.projects.find((candidate) => candidate.name === input.project);
+    const { policy } = yield* readPolicy((yield* Paths).policy);
+    const found = projectSet(policy).find((candidate) => candidate.name === input.project);
     if (found === undefined) {
       return yield* new FleetError({
         operation: "intake",
-        detail: `no open space is in a checkout named ${input.project}`,
+        detail: `${input.project} is not a registered project: foreman project add <checkout>`,
       });
     }
     const instructions = yield* (yield* Prompts).template("intake", { project: input.project });

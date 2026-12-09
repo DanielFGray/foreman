@@ -30,8 +30,6 @@ received.
   blocked, waiting, running, ended, parked, gone, idle or landed.
 - **link**: tasks of one project that wait for tasks of another, with their
   count.
-- **outside project**: a project that no open herdr-app space shows but that
-  holds a blocker of a shown task. Its card lists the tasks it holds.
 - **idle project**: a project with no tokens and no trouble.
 
 ## What foreman decides
@@ -91,10 +89,9 @@ reading.
   starts under the placed cards over it, and each card goes into the shortest
   column, so a short card leaves no gap under it. `arrange` computes every
   card's place, and the floor draws each card absolutely there, so the
-  drawing, the minimap, dragging and scrolling read one layout. A project no
-  open space shows (an outside project) is a card too, faded, with no say or
-  pipeline icon. Idle projects are cards with no step line or flow; only a
-  space in no project is a tile. The floor draws no pipeline, so a
+  drawing, the minimap, dragging and scrolling read one layout. Only
+  registered projects are cards. Idle projects are cards with no step line or
+  flow; only a space in no project is a tile. The floor draws no pipeline, so a
   link between projects ("waits for") and a block's out-of-quota state show
   nowhere on it.
 - **Cards.** `card.js` holds the pure data (`beltOf`, `cardOf`); `card-view.js`
@@ -103,30 +100,30 @@ reading.
   with none is left out, and a card with no busy step has no line. Flow reuses
   `blockStatsOf` and `clearsInHours` (`findings.js`); the power reading has no
   per-project history, so the card shows figures only.
-  - *The header's icons* carry a tooltip and an accessibility label each
+  - _The header's icons_ carry a tooltip and an accessibility label each
     (`iconButton` in `parts.js`; the Lucide icons are in `herdr/factory/icons`,
     see its `NOTICE`). The speech bubble is "say" (see Say below). The pencil
     opens the project's pipeline window (tasks and editing); for a project
     with no pipeline the window starts one from a standard pipeline.
-  - *The start button* is a plus icon at the end of the terminal chip row (see
+  - _The start button_ is a plus icon at the end of the terminal chip row (see
     "Terminals start and end"). A card with no terminals shows the row with only
     the plus.
   - The `Pipeline` streams stay open for every project, because the belt and
     the findings read the drawings.
-  `herdr/factory/floor.js` orders the cards (`floorOrder`); `bun test` runs it.
-  A summary card is a retained nested view (`card-entity.js`), because herdr-app
-  gives one render 50 ms and builds a nested view apart from its parent with a
-  budget of its own. The floor holds one card per project and mounts it; it never
-  builds one in `render`. `syncCards` (`main.js`) computes each card's props
-  (`cardPropsOf`, `card-props.js`: its data, terminals, filter dimming, badges,
-  previews, ages, zoom, theme stamp, open start menu), creates the card with
-  `cx.new`, pushes changed props with `set_props` (`cardMoves` decides which),
-  and releases the card of a project that left. It runs from the `Factory`
-  stream handler, and 30 ms after any floor render, because herdr-app's live
-  data (agents, panes, theme) and every floor state change rebuild only the
-  floor. A card draws only from its props. A handler that runs under a card
-  notifies the floor through `redraw`, since a card's own `cx.notify` redraws
-  only that card.
+    `herdr/factory/floor.js` orders the cards (`floorOrder`); `bun test` runs it.
+    A summary card is a retained nested view (`card-entity.js`), because herdr-app
+    gives one render 50 ms and builds a nested view apart from its parent with a
+    budget of its own. The floor holds one card per project and mounts it; it never
+    builds one in `render`. `syncCards` (`main.js`) computes each card's props
+    (`cardPropsOf`, `card-props.js`: its data, terminals, filter dimming, badges,
+    previews, ages, zoom, theme stamp, open start menu), creates the card with
+    `cx.new`, pushes changed props with `set_props` (`cardMoves` decides which),
+    and releases the card of a project that left. It runs from the `Factory`
+    stream handler, and 30 ms after any floor render, because herdr-app's live
+    data (agents, panes, theme) and every floor state change rebuild only the
+    floor. A card draws only from its props. A handler that runs under a card
+    notifies the floor through `redraw`, since a card's own `cx.notify` redraws
+    only that card.
 - **A project's drawing** comes from a `Pipeline` stream the mod keeps open for
   each project on the floor, and stops when the project leaves it. The pipeline
   window draws it, with the tokens as dots. A waiting
@@ -171,17 +168,17 @@ reading.
   (`herdr/factory/power.js` holds the rules, `power-panel.js` the drawing;
   `bun test` runs the rules). Sizes all go through `formatBytes` ("340M",
   "1.2G").
-  - *Badges*: a figure on each card's header and hand-terminal chip,
+  - _Badges_: a figure on each card's header and hand-terminal chip,
     grey below a tenth of the machine, warm to a quarter, hot above. Hovering a
     badge shows the terminal's CPU and top processes; a card's
     badge adds its terminals and leftovers.
-  - *The meter* in the top bar replaces the free-memory text: the machine's
+  - _The meter_ in the top bar replaces the free-memory text: the machine's
     CPU, used over total, a sparkline of the 5 s history level, the 1-minute
     load (all three in the tooltip), and the grid state from memory
     pressure: `brownout` when `some` reaches 10%, `blackout` when `full`
     reaches 5% (both show the "no power" icon). Without a power reading the
     old free-memory text stays. A click opens the power tab.
-  - *The power tab* of the side panel (`info` and `power` switch at its top)
+  - _The power tab_ of the side panel (`info` and `power` switch at its top)
     has the history graph (used memory against the machine, and `some`
     pressure; a toggle picks the 5 s, 1 min, 10 min or 1 h level), the
     leftovers, the consumers (projects, tasks, terminals with their top
@@ -191,7 +188,7 @@ reading.
     button arms on a right-click, the next click runs
     `kill` through the mod's `exec`, only while the pid still carries the name
     it was read with. Foreman never ends a leftover itself.
-  - *Findings* gain `hog` (a task or project holding 30% of the machine, or the
+  - _Findings_ gain `hog` (a task or project holding 30% of the machine, or the
     top consumer while the grid is under pressure) and `leftover`; a click on
     either opens the power tab. The icons are `herdr/factory/icons/*.svg`.
 - **Terminals start and end on the floor.** A plus icon ("Start a shell or
@@ -281,6 +278,7 @@ reading.
   Ten minutes after the send an unarrived answer expires: the card says "not
   delivered" and shows its options again. The menu popup (a separate copy of
   the mod) sends without this check.
+
 - **A double-click shows the agent.** A token's `terminal` is the hc terminal
   of its task's live agent: the role its block runs, else the author's
   (`terminalOf` in `src/fleet.ts`). A double-click on a block in the pipeline
@@ -362,7 +360,7 @@ reading.
   ("Add work: tell this project's intake agent what needs doing.") opens a small
   popup titled "Add work to <project>" with a text input and no picker; the
   top bar's "say" button opens the popup with a project picker that starts on
-  the selected token's project, else the first project.  project. Submitting runs `foreman intake <project> <words>`
+  the selected token's project, else the first project. project. Submitting runs `foreman intake <project> <words>`
   (`src/intake-command.ts`), which sends the words into the project's live
   intake agent, or starts one in its checkout (`Fleet.intake`; the model is the
   config's `intake.model`, the instructions are `prompts/intake.md`), and prints
@@ -454,8 +452,13 @@ A layout that drops its own title strip puts the window bar above the floor, in
 a block that drags the window (root `"titlebar": "none"`):
 
 ```json
-{ "id": "factory-bar", "type": "block", "size": { "px": 32 }, "window_drag": true,
-  "content": { "mod": "factory", "props": { "part": "bar" } } }
+{
+  "id": "factory-bar",
+  "type": "block",
+  "size": { "px": 32 },
+  "window_drag": true,
+  "content": { "mod": "factory", "props": { "part": "bar" } }
+}
 ```
 
 To keep the rest of a layout (the spaces and agents lists, tabs, pane
@@ -485,11 +488,20 @@ a terminal in the layout's terminal block:
 ```
 
 ```json
-{ "id": "factory-row", "type": "row", "children": [
-  { "id": "factory", "type": "block", "size": { "weight": 3 }, "content": { "mod": "factory" } },
-  { "id": "factory-agent", "type": "block", "size": { "weight": 2 }, "hidden": true,
-    "content": { "agent": "focused" } }
-] }
+{
+  "id": "factory-row",
+  "type": "row",
+  "children": [
+    { "id": "factory", "type": "block", "size": { "weight": 3 }, "content": { "mod": "factory" } },
+    {
+      "id": "factory-agent",
+      "type": "block",
+      "size": { "weight": 2 },
+      "hidden": true,
+      "content": { "agent": "focused" }
+    }
+  ]
+}
 ```
 
 ### Floor only, or floor above main
@@ -502,9 +514,11 @@ Floor only: the floor is the whole work area. Keep `window` (or `split`) as the
 choice; a chip opens a window.
 
 ```json
-{ "id": "work-body", "type": "column", "children": [
-  { "id": "factory", "type": "block", "content": { "mod": "factory" } }
-] }
+{
+  "id": "work-body",
+  "type": "column",
+  "children": [{ "id": "factory", "type": "block", "content": { "mod": "factory" } }]
+}
 ```
 
 Floor above main: the floor sits over a terminal block, and a divider between
@@ -521,10 +535,14 @@ one layout serves both; `set` changes a block's `hidden` by id:
 ```
 
 ```json
-{ "id": "center", "type": "column", "children": [
-  { "id": "factory", "type": "block", "size": { "weight": 3 }, "content": { "mod": "factory" } },
-  { "id": "main", "type": "block", "size": { "weight": 2 }, "content": { "tab": "active" } }
-] }
+{
+  "id": "center",
+  "type": "column",
+  "children": [
+    { "id": "factory", "type": "block", "size": { "weight": 3 }, "content": { "mod": "factory" } },
+    { "id": "main", "type": "block", "size": { "weight": 2 }, "content": { "tab": "active" } }
+  ]
+}
 ```
 
 A layout holds one block that shows a given terminal. herdr-app sizes a
@@ -541,12 +559,30 @@ the terminal block is its own layout, picked in Settings > Look. Above: list
 row under the window bar, in either order for left or right:
 
 ```json
-{ "id": "center", "type": "column", "children": [
-  { "id": "factory-bar", "type": "block", "size": { "px": 32 }, "window_drag": true,
-    "content": { "mod": "factory", "props": { "part": "bar" } } },
-  { "id": "factory-split", "type": "row", "children": [
-    { "id": "factory", "type": "block", "size": { "weight": 3 }, "content": { "mod": "factory" } },
-    { "id": "main", "type": "block", "size": { "weight": 2 }, "content": { "tab": "active" } }
-  ] }
-] }
+{
+  "id": "center",
+  "type": "column",
+  "children": [
+    {
+      "id": "factory-bar",
+      "type": "block",
+      "size": { "px": 32 },
+      "window_drag": true,
+      "content": { "mod": "factory", "props": { "part": "bar" } }
+    },
+    {
+      "id": "factory-split",
+      "type": "row",
+      "children": [
+        {
+          "id": "factory",
+          "type": "block",
+          "size": { "weight": 3 },
+          "content": { "mod": "factory" }
+        },
+        { "id": "main", "type": "block", "size": { "weight": 2 }, "content": { "tab": "active" } }
+      ]
+    }
+  ]
+}
 ```

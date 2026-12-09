@@ -356,23 +356,13 @@ describe("splitBody", () => {
 });
 
 describe("checkoutRepos", () => {
-  test("repoAt reads a checkout's repo once, and never resolves the projects", async () => {
+  test("repoAt reads a checkout's repo once, and never reads the registry", async () => {
     const calls: Array<string | undefined> = [];
-    // Any use of the fleet or the repository would resolve the project set:
-    // a git call per space and an hc roster read per project, every reading.
-    const untouchable = new Proxy(
-      {},
-      {
-        get: (_, name) => {
-          throw new Error(`repoAt used ${String(name)}`);
-        },
-      },
-    );
     const repos = await Effect.runPromise(
       Effect.gen(function* () {
+        // Any read of the policy would resolve the project set on every reading.
         const { repoAt } = yield* checkoutRepos(
-          untouchable as Fleet["Service"],
-          untouchable as Repository["Service"],
+          Effect.die("repoAt read the policy") as Effect.Effect<never>,
         );
         return [yield* repoAt("/a"), yield* repoAt("/a"), yield* repoAt("/b")];
       }).pipe(

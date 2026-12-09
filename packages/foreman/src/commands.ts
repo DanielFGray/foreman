@@ -359,7 +359,7 @@ export const dispatchQueued = Effect.fn("dispatchQueued")(function* (
 /**
  * Why a task the operator named is not in the dispatcher's queue.
  *
- * The queue holds only the ready tasks of projects with an open space, so a
+ * The queue holds only the ready tasks of registered projects, so a
  * task that `tasks ready` lists can still be missing from it. The refusal names
  * the projects that do take work, because "not in the queue" alone sends the
  * operator to `foreman queue -p`, which lists the task.
@@ -367,10 +367,12 @@ export const dispatchQueued = Effect.fn("dispatchQueued")(function* (
 export const notQueued = (id: string, state: Pick<FleetState, "projects" | "yours">): string => {
   if (state.yours.some((parked) => parked.id === id))
     return `${id} is parked for you: write the decision into the task, then foreman descend ${id}`;
-  const open = state.projects.filter((project) => project.open).map((project) => project.name);
-  return `${id} is not in the queue, which holds ready tasks of the projects with an open space (${
-    open.length > 0 ? open.join(", ") : "none"
-  }). If it is ready and its project is not listed, open a space on the project's checkout.`;
+  const taking = state.projects
+    .filter((project) => !project.removing)
+    .map((project) => project.name);
+  return `${id} is not in the queue, which holds ready tasks of the registered projects (${
+    taking.length > 0 ? taking.join(", ") : "none"
+  }). If it is ready and its project is not listed, register its checkout with foreman project add.`;
 };
 
 /**

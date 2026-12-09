@@ -5,7 +5,8 @@ import { Github } from "../github.ts";
 import { Paths } from "../paths.ts";
 import { Signals } from "../signals.ts";
 import { burstWait, gapWait } from "./pacing.ts";
-import { expire, modeOf } from "../policy.ts";
+import { expire, modeOf, unregisterProjects } from "../policy.ts";
+import { drainedOf } from "./drain.ts";
 import { makeCommands } from "./commands.ts";
 import { makeDispatch } from "./dispatch.ts";
 import { makeMaintenance } from "./maintenance.ts";
@@ -106,6 +107,11 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
         if (current.policy.grants.length > 0) {
           yield* writePolicy((policy) => expire(policy, current.scopes));
         }
+        // A draining project with nothing left under way loses its registration.
+        const drained = drainedOf(current);
+        if (drained.length > 0) {
+          yield* writePolicy((policy) => unregisterProjects(policy, drained));
+        }
         return "ran" as const;
       }).pipe(Effect.withSpan("foreman.tick"));
 
@@ -138,7 +144,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
       ) =>
         Effect.gen(function* () {
           yield* Effect.logInfo(
-            `foreman up: over the open spaces' projects, ticking on change and every ${settings.pollInterval}s at most, policy in ${paths.policy}`,
+            `foreman up: over the registered projects, ticking on change and every ${settings.pollInterval}s at most, policy in ${paths.policy}`,
           );
           yield* github.run(["auth", "status"]).pipe(
             Effect.as(Option.none<string>()),

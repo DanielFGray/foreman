@@ -75,22 +75,19 @@ describe("factoryOf", () => {
     expect(boxOf(factory, "app").column).toBe(1);
   });
 
-  test("shows a project with no open space as outside when it holds a shown task", () => {
+  test("draws no box for an unregistered project a shown task waits for", () => {
     const factory = factoryOf(reading({ projects: ["app"] }), [
       blocked("ts-1", "app", [blocker("ts-x", "far")]),
     ]);
-    const far = boxOf(factory, "far");
-    expect(far.outside).toBe(true);
-    expect(far.holds.map((held) => held.key)).toEqual(["ts-x"]);
-    expect(boxOf(factory, "app").outside).toBe(false);
+    expect(factory.boxes.map((box) => box.project)).toEqual(["app"]);
+    expect(factory.links).toEqual([]);
+    // The blocked card still says what it waits for.
+    expect(boxOf(factory, "app").tokens[0]?.waitsFor.map((held) => held.key)).toEqual(["ts-x"]);
   });
 
-  test("gives each box its checkout, or null for an outside project", () => {
-    const factory = factoryOf(reading({ projects: ["app"] }), [
-      blocked("ts-1", "app", [blocker("ts-x", "far")]),
-    ]);
+  test("gives each box its registered checkout", () => {
+    const factory = factoryOf(reading({ projects: ["app"] }), []);
     expect(boxOf(factory, "app").directory).toBe("/work/app");
-    expect(boxOf(factory, "far").directory).toBeNull();
   });
 
   test("alerts on attention rows with their actions, stopped pipelines and unreachable trackers", () => {

@@ -148,7 +148,7 @@ export const Published = S.Struct({
    */
   power: S.NullOr(Power),
   /**
-   * The managed projects and their checkouts, for a reader that offers a
+   * The registered projects and their checkouts, for a reader that offers a
    * choice of project. `grantSteps` are the steps a grant from a board gives a
    * task (`gatedSteps`); a reader takes no drop where they are empty.
    * `tracker` keeps the project's tasks, `repo` is the GitHub repo they live

@@ -55,6 +55,7 @@ import {
   policyRevoke,
   policySlots,
 } from "./policy-command.ts";
+import { projectAdd, projectList, projectRemove } from "./project-command.ts";
 import {
   taskAdopt,
   taskApprove,
@@ -253,6 +254,10 @@ export const uiHandlersLayer = UiContract.toLayer(
       PolicyPause: (payload) => infraAsDefects(policyPause(payload)),
       PolicyResume: (payload) => infraAsDefects(policyResume(payload)),
       PolicySlots: (payload) => infraAsDefects(policySlots(payload)),
+      ProjectList: () => infraAsDefects(projectList),
+      ProjectAdd: (payload) => infraAsDefects(projectAdd(payload)),
+      ProjectRemove: (payload) =>
+        infraAsDefects(projectRemove(payload)).pipe(Effect.provide(Dispatcher.Default)),
       TaskAction: (payload) =>
         infraAsDefects(runRowAction(payload.id, payload.action)).pipe(
           Effect.provide(Dispatcher.Default),

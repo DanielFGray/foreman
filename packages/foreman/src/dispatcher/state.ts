@@ -1,7 +1,7 @@
 import { Context, Effect, FileSystem, Option, Path, Queue, Ref, SubscriptionRef } from "effect";
 import { checkoutRepos } from "../github-tracker.ts";
-import { Fleet } from "../fleet.ts";
-import { Repository } from "../repository.ts";
+import { Paths } from "../paths.ts";
+import { readPolicy } from "../policy-file.ts";
 import { type DispatchFailure, nextFailure } from "./fleet-state.ts";
 import { EMPTY_FLEET, type FleetState } from "./model.ts";
 
@@ -41,16 +41,20 @@ export class DispatcherState extends Context.Service<DispatcherState, Dispatcher
 
 /** Builds the state the dispatcher layer provides to its modules. */
 export const makeDispatcherState = Effect.gen(function* () {
-  const fleet = yield* Fleet;
-  const repository = yield* Repository;
-  const { repoOf, repoAt } = yield* checkoutRepos(fleet, repository);
+  const paths = yield* Paths;
+  const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const { repoOf, repoAt } = yield* checkoutRepos(
+    readPolicy(paths.policy).pipe(
+      Effect.provideContext(platform),
+      Effect.map(({ policy }) => policy),
+    ),
+  );
   const fleetState = yield* SubscriptionRef.make<FleetState>(EMPTY_FLEET);
   const dispatchFailures = yield* Ref.make<ReadonlyMap<string, DispatchFailure>>(new Map());
   const everProbed = yield* Ref.make(false);
   const wake = yield* Queue.sliding<void>(1);
   const signedOut = yield* Ref.make(Option.none<string>());
   const lastBlind = yield* Ref.make<string | undefined>(undefined);
-  const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   return {
     fleet: fleetState,
     dispatchFailures,

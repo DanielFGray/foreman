@@ -1,27 +1,21 @@
-import { Effect } from "effect";
 import { dirname } from "node:path";
-import type { Fleet } from "./fleet.ts";
-import type { Repository } from "./repository.ts";
+import type { Policy } from "./policy.ts";
 
 /**
- * The projects foreman works in, derived from the world every tick.
+ * The projects foreman works in, registered by the operator in the policy file.
  *
- * A project is a git checkout, named for the tasks project its tasks live in:
- * the checkout's own folder name. The operator states which projects are in
- * play by keeping a herdr-app space open in them, so there is no list to keep
- * in step with the spaces.
+ * A project is a git checkout the operator registered: `projects.<name>.checkout`
+ * in the policy file (`foreman project add`). Its name is the tasks project its
+ * tasks live in, by default the checkout's folder name. Registered projects
+ * take work whether or not a herdr-app space is open in them; spaces never
+ * change the set.
  *
- * Two sets, because opening and closing a space are routine clicks:
- *
- * - **open** — a space is in the checkout. Only these take new work.
- * - **managed** — open, plus every checkout a foreman agent still runs in.
- *   Settling, review, landing and the sweep read this set, so closing a space
- *   drains the work already under way instead of abandoning a live agent.
- *
- * A project that leaves both sets with mid-pipeline tasks still in the store
- * is not finished by foreman: it surfaces as a stranded attention row so the
- * operator can reopen a space. Authored claims outside the managed set are
- * that signal (`strandedOf` in `src/dispatcher/placement.ts`).
+ * A project the operator is draining (`removing`) takes no new work. It stays
+ * in the set, so settling, review, landing and the sweep finish what is under
+ * way, and the dispatcher drops its registration once nothing is left. A
+ * checkout that is not on disk holds its project, with the path as the reason.
+ * A foreman worker in a checkout that no registered project names belongs to
+ * no project: the dispatcher neither settles nor stops it.
  */
 export interface Project {
   readonly name: string;
@@ -33,48 +27,25 @@ export interface Project {
   /** The project's own dev server, `scripts/preview`, when it keeps one. It runs in a task's worktree. */
   readonly preview: string | undefined;
 
-  /** A space is open in this checkout, so new work may start here. */
-  readonly open: boolean;
+  /** The project drains: it takes no new work, and its registration drops when nothing is left. */
+  readonly removing: boolean;
 }
 
-/** Two checkouts answer to one project name, so neither is worked in. */
-export interface Ambiguous {
-  readonly name: string;
-  readonly directories: ReadonlyArray<string>;
-}
-
-/**
- * The project set from the checkouts open spaces sit in and the checkouts
- * running agents belong to.
- *
- * A name that two checkouts share is ambiguous rather than resolved: tasks
- * name a project, not a directory, so picking one would land work in whichever
- * checkout happened to sort first.
- */
+/** The registered projects of a policy, by name. */
 export const projectSet = (
-  open: ReadonlyArray<string>,
-  running: ReadonlyArray<string>,
-): {
-  readonly projects: ReadonlyArray<Omit<Project, "verify" | "preview">>;
-  readonly ambiguous: ReadonlyArray<Ambiguous>;
-} => {
-  const opened = new Set(open);
-  const directories = [...new Set([...open, ...running])];
-  const byName = new Map<string, Array<string>>();
-  for (const directory of directories) {
-    const name = nameOf(directory);
-    byName.set(name, [...(byName.get(name) ?? []), directory]);
-  }
-  const projects = [...byName].flatMap(([name, found]) =>
-    found.length === 1 ? [{ name, directory: found[0]!, open: opened.has(found[0]!) }] : [],
-  );
-  const ambiguous = [...byName].flatMap(([name, found]) =>
-    found.length > 1 ? [{ name, directories: found }] : [],
-  );
-  return { projects, ambiguous };
-};
+  policy: Pick<Policy, "projects">,
+): ReadonlyArray<Omit<Project, "verify" | "preview">> =>
+  Object.entries(policy.projects)
+    .flatMap(([name, entry]) =>
+      entry.checkout === undefined
+        ? []
+        : [{ name, directory: entry.checkout, removing: entry.removing === true }],
+    )
+    .sort((first, second) => first.name.localeCompare(second.name));
 
-const nameOf = (directory: string) => directory.replace(/\/+$/, "").split("/").pop() ?? directory;
+/** The last folder of a path: a checkout's default project name. */
+export const folderName = (directory: string) =>
+  directory.replace(/\/+$/, "").split("/").pop() ?? directory;
 
 /**
  * The project a git common directory belongs to. Every checkout and linked
@@ -82,14 +53,4 @@ const nameOf = (directory: string) => directory.replace(/\/+$/, "").split("/").p
  * project `foo`, and a space inside a task's worktree names its checkout's
  * project. Same rule as `Repository.checkoutOf`, which gives the checkout folder.
  */
-export const projectOf = (commonDir: string) => nameOf(dirname(commonDir));
-
-/** The checkouts the operator's open spaces sit in: the projects that take new work. */
-export const openCheckouts = (fleet: Fleet["Service"], repository: Repository["Service"]) =>
-  Effect.gen(function* () {
-    const folders = yield* fleet.spaces;
-    const checkouts = yield* Effect.forEach(folders, (folder) => repository.checkoutOf(folder), {
-      concurrency: "unbounded",
-    });
-    return checkouts.filter((checkout) => checkout !== undefined);
-  });
+export const projectOf = (commonDir: string) => folderName(dirname(commonDir));

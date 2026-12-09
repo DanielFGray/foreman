@@ -32,10 +32,10 @@ export interface BlockedTask {
 }
 
 /**
- * The factory of a reading. Each shown project is a box: the projects with an
- * open space, and any project that holds a task, has a placed task or landed
- * one. A project shown only because one of its tasks blocks a shown task is
- * `outside`. A blocked task the reading also places stands where it is placed.
+ * The factory of a reading. Each registered project is a box. A task that
+ * waits for an unfinished task of an unregistered project shows that only in
+ * its own `waitsFor`: the other project gets no box. A blocked task the
+ * reading also places stands where it is placed.
  */
 /**
  * Whether two factory values say the same thing. `observedAt` moves with every
@@ -99,18 +99,10 @@ export const factoryOf = (
       startedAt: null,
     })),
   ];
-  const links = linksOf(tokens);
-  const inside = new Set([
-    ...reading.projects.map((project) => project.name),
-    ...tokens.map((token) => token.project),
-  ]);
-  const holds = new Map<string, Map<string, FactoryBlocker>>();
-  for (const blocker of tokens.flatMap((token) => token.waitsFor)) {
-    if (inside.has(blocker.project)) continue;
-    const held = holds.get(blocker.project) ?? new Map<string, FactoryBlocker>();
-    holds.set(blocker.project, held.set(blocker.key, blocker));
-  }
-  const projects = [...inside, ...holds.keys()];
+  const projects = reading.projects.map((project) => project.name);
+  const links = linksOf(tokens).filter(
+    (link) => projects.includes(link.from) && projects.includes(link.to),
+  );
   const placedBoxes = placeGraph(
     projects.map((project) => ({ id: project, priority: 0, parent: null })),
     links.map((link): Dependency => ({ item: link.from, dependsOn: link.to })),
@@ -119,12 +111,10 @@ export const factoryOf = (
     project,
     column,
     row,
-    outside: !inside.has(project),
-    directory: reading.projects.find((found) => found.name === project)?.directory ?? null,
+    directory: reading.projects.find((found) => found.name === project)?.directory ?? "",
     stopped: [...(reading.stopped.find((stop) => stop.project === project)?.problems ?? [])],
     unreachable: reading.projects.find((found) => found.name === project)?.unreachable ?? null,
     tokens: tokens.filter((token) => token.project === project),
-    holds: [...(holds.get(project)?.values() ?? [])],
     starved: reading.starved
       .filter((block) => block.project === project)
       .map(({ node, accounts }) => ({ node, accounts: [...accounts] })),
@@ -263,7 +253,7 @@ const alertsOf = (
 /**
  * Where an attention row shows: on its token when the key is one on the
  * floor, on its project's line when the row is keyed by the project it names
- * (a held or a stranded project: their actions take the project), and in the
+ * (a held project: its actions take the project), and in the
  * panel alone otherwise (a spent account, a task the floor does not draw).
  */
 const attentionScope = (

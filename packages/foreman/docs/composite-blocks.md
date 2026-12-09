@@ -35,40 +35,53 @@ The definitions live in the pipelines file, beside the pipelines, under
 
 ```jsonc
 {
-  "pipelines": { "foreman": { "nodes": [ /* ... */ ] } },
+  "pipelines": { "foreman": { "nodes": [/* ... */] } },
   "composites": {
     "review-loop": {
       "entries": [{ "id": "entry-review", "name": "review", "block": "review-gate" }],
       "exits": [
         { "id": "exit-landable", "name": "landable" },
-        { "id": "exit-rework", "name": "rework" }
+        { "id": "exit-rework", "name": "rework" },
       ],
       "params": [
-        { "name": "reviewer", "default": "reviewers",
-          "sets": [{ "block": "review", "field": "model" }] }
+        {
+          "name": "reviewer",
+          "default": "reviewers",
+          "sets": [{ "block": "review", "field": "model" }],
+        },
       ],
       "blocks": [
         { "kind": "gate", "id": "review-gate", "step": "review", "next": "review" },
-        { "kind": "agent", "id": "review", "role": "review", "model": "reviewers",
+        {
+          "kind": "agent",
+          "id": "review",
+          "role": "review",
+          "model": "reviewers",
           "exits": [
             { "id": "approved", "name": "approved", "to": "out:exit-landable" },
-            { "id": "returned", "name": "returned", "to": "out:exit-rework", "fails": "author" }
-          ] }
-      ]
-    }
-  }
+            { "id": "returned", "name": "returned", "to": "out:exit-rework", "fails": "author" },
+          ],
+        },
+      ],
+    },
+  },
 }
 ```
 
 An instance in a pipeline:
 
 ```jsonc
-{ "kind": "composite", "id": "checks", "of": "review-loop", "prefix": "checks.",
+{
+  "kind": "composite",
+  "id": "checks",
+  "of": "review-loop",
+  "prefix": "checks.",
   "set": { "reviewer": "opus" },
   "exits": [
     { "id": "exit-landable", "to": "land-gate" },
-    { "id": "exit-rework", "to": "climb" }
-  ] }
+    { "id": "exit-rework", "to": "climb" },
+  ],
+}
 ```
 
 - An exit has an id and a name, as an agent's exit does (`agent-exits.md`). A
@@ -77,7 +90,7 @@ An instance in a pipeline:
 - An entry has an id, a name and the block inside that it reaches. A definition
   has at least one entry, and the first is its **default entry**. A wire to
   `<instance id>` reaches the default entry. A wire to `<instance id>/<entry
-  id>` reaches that entry. Wires name entries by id, so a rename leaves every
+id>` reaches that entry. Wires name entries by id, so a rename leaves every
   wire in place. A part with two ways in, such as the start and climb gates in
   front of the author, is one definition with two entries.
 - `/` separates a block from one of its ports, in wires and in filters, so no
@@ -208,19 +221,19 @@ each definition beside the built-in kinds.
 
 Each rule below is changed by this record. The record wins in each case.
 
-| Rule | Where it stands | Change |
-| --- | --- | --- |
-| The pipelines file is `{ pipelines }` and the drafts file is `{ drafts }` | `AGENTS.md`, "The world holds the work" | The files also hold `composites`. |
-| A pipelines file that does not decode stops every project | `AGENTS.md`, same section | Still true. A definition that decodes but fails validation stops only the projects that use it. |
-| Durable state beyond the policy, pipelines, drafts and instructions files is a wall | `AGENTS.md` | No conflict: the definitions live in the pipelines and drafts files. |
-| "Block kinds and props as above" | `pipeline-engine.md`, Validation | Adds the kind `composite`. |
-| A pipeline is standard when it holds the standard blocks (`standardOf`) | `pipeline-engine.md`, The standard pipeline | `standardOf` reads the pipeline as written, so a pipeline with an instance is not standard. `pipeline use` is removed (2026-11-13), so nothing rewrites a standard pipeline any more. |
-| Each page action is a `PipelineChange` | `agent-exits.md`, The page | Adds `MakeComposite`, `Unpack`, `SetParam`, and `InsertOn` for kind `composite`. |
-| Block ids can be reused | open task "Block ids can be reused" | Not fixed here. A removed instance's prefix can come back, as a removed block's id can. The fix for that task covers prefixes too. |
-| A block id is any string | `pipeline-engine.md`, Validation | A block id holds no `/`. |
-| Filter terms `exit:<name>` and `exits:<name>` | `pipeline-engine.md`, Routers; `agent-exits.md`, rule 4 | Each also takes a block: `exit:<block>/<name>`, `exits:<block>/<name>`. |
-| An instructions file may use only `{{ task }}`, `{{ branch }}`, `{{ base }}` and `{{ worktree }}` | `agent-exits.md`, rule 6 and Prompts | It may also use each name in its block's `vars`. |
-| MakeComposite refuses a selection whose wires in reach two blocks; one `entry` per definition; `SetEntry { entry }` | this record, before the entries change | Several entries, the entry verbs above, and `SetEntry { id, block }`. |
+| Rule                                                                                                                | Where it stands                                         | Change                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The pipelines file is `{ pipelines }` and the drafts file is `{ drafts }`                                           | `AGENTS.md`, "The world holds the work"                 | The files also hold `composites`.                                                                                                                                                     |
+| A pipelines file that does not decode stops every project                                                           | `AGENTS.md`, same section                               | Still true. A definition that decodes but fails validation stops only the projects that use it.                                                                                       |
+| Durable state beyond the policy, pipelines, drafts and instructions files is a wall                                 | `AGENTS.md`                                             | No conflict: the definitions live in the pipelines and drafts files.                                                                                                                  |
+| "Block kinds and props as above"                                                                                    | `pipeline-engine.md`, Validation                        | Adds the kind `composite`.                                                                                                                                                            |
+| A pipeline is standard when it holds the standard blocks (`standardOf`)                                             | `pipeline-engine.md`, The standard pipeline             | `standardOf` reads the pipeline as written, so a pipeline with an instance is not standard. `pipeline use` is removed (2026-11-13), so nothing rewrites a standard pipeline any more. |
+| Each page action is a `PipelineChange`                                                                              | `agent-exits.md`, The page                              | Adds `MakeComposite`, `Unpack`, `SetParam`, and `InsertOn` for kind `composite`.                                                                                                      |
+| Block ids can be reused                                                                                             | open task "Block ids can be reused"                     | Not fixed here. A removed instance's prefix can come back, as a removed block's id can. The fix for that task covers prefixes too.                                                    |
+| A block id is any string                                                                                            | `pipeline-engine.md`, Validation                        | A block id holds no `/`.                                                                                                                                                              |
+| Filter terms `exit:<name>` and `exits:<name>`                                                                       | `pipeline-engine.md`, Routers; `agent-exits.md`, rule 4 | Each also takes a block: `exit:<block>/<name>`, `exits:<block>/<name>`.                                                                                                               |
+| An instructions file may use only `{{ task }}`, `{{ branch }}`, `{{ base }}` and `{{ worktree }}`                   | `agent-exits.md`, rule 6 and Prompts                    | It may also use each name in its block's `vars`.                                                                                                                                      |
+| MakeComposite refuses a selection whose wires in reach two blocks; one `entry` per definition; `SetEntry { entry }` | this record, before the entries change                  | Several entries, the entry verbs above, and `SetEntry { id, block }`.                                                                                                                 |
 
 ## Checks
 
@@ -248,4 +261,3 @@ Each rule below is changed by this record. The record wins in each case.
   refuses is a validation problem named on the instance.
 - A definition save that would break one project's pipeline is refused, and
   names that project.
-

@@ -573,7 +573,7 @@ forgiven.
 
 ## The queue
 
-One global `tasks ready`, restricted to the open spaces' projects after the task store has
+One global `tasks ready`, restricted to the registered projects after the task store has
 applied dependency gates. Tasks are highest priority first, with ties broken by
 rotating between projects — otherwise one project holding a hundred priority-1
 tasks would own the entire fleet until it ran dry.
@@ -595,7 +595,7 @@ dispatcher and `foreman queue`.
 
 The queue is not in `state.json`. The Foreman pane runs
 `foreman queue --project <name> --json`. It reads only the task store and
-the open spaces, with no agent roster and no branch checks, so it answers in
+the policy file, with no agent roster and no branch checks, so it answers in
 under a second.
 
 ## Configuration
@@ -627,12 +627,24 @@ strictly.
 }
 ```
 
-The projects are not configured. Foreman works in every herdr-app space you
-have open: each space's folder resolves to the git checkout it sits in, and the
-checkout's folder name is the tasks project. Open a space to enroll a project;
-close it and the project takes no new work, while what is already running there
-settles and lands. Two checkouts with one folder name are held, named on the
-dashboard, until you close one of their spaces.
+The config file lists no projects. The projects are the ones you register in
+the policy file, each with the absolute path of its git checkout:
+
+```
+foreman project add ~/build/app          # name = folder name; tracker from its GitHub remote
+foreman project add ~/build/lib --tracker tasks
+foreman project list
+foreman project remove app               # refuses while work is under way
+foreman project remove app --drain       # takes no new work; the registration drops when nothing is left
+foreman project remove app --stop        # ends the project's foreman agents, then removes it
+```
+
+`add` never guesses a tracker: `--tracker` sets it, else a GitHub remote gives
+`github`, else the command refuses and names `tasks|github|linear`. Removal
+clears only the checkout and the drain mark: the project's tracker, pipeline,
+schedules and tasks stay. A registered project whose checkout is gone from
+disk is held, and its row names the path. An open herdr-app space does not
+enroll a project, and closing one does not stop it.
 
 Opencode agents may not edit under the parent of a project's checkout (sibling
 projects share that parent wherever you keep them). `$FOREMAN_CHECKOUTS` sets

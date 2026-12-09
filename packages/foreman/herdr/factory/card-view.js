@@ -51,13 +51,6 @@ const status = (t, data, z, on, parts) =>
           el.child(muted(t, powerText(data.power, parts.badge !== null))),
         ),
     )
-    .when(data.holds.length > 0, (el) =>
-      el.child(
-        muted(t, `${data.holds.length} task${data.holds.length === 1 ? " here blocks" : "s here block"} other projects`)
-          .id(`holds-${data.project}`)
-          .tooltip(data.holds.join("\n")),
-      ),
-    )
     .when(data.attention.finding !== null, (el) => el.child(muted(t, data.attention.finding)));
 
 const muted = (t, text) => div().text_color(t.muted).child(text);

@@ -34,14 +34,6 @@ export interface FleetState {
    */
   readonly yours: ReadonlyArray<Item>;
 
-  /**
-   * Projects outside the managed set that still hold foreman's mid-pipeline
-   * tasks. Closing a project's last space drops it from every other column;
-   * these rows are the signal that work is waiting for a space to reopen.
-   * One row per project; no actions — the fix is outside the screen.
-   */
-  readonly stranded: ReadonlyArray<Stranded>;
-
   readonly working: ReadonlyArray<Active>;
   readonly review: ReadonlyArray<Active>;
   readonly landed: ReadonlyArray<Item>;
@@ -206,7 +198,7 @@ export interface StaleRow {
  */
 export interface Held {
   readonly project: string;
-  /** `ladder`: the registry's ladder cannot dispatch, so every open project is held. */
+  /** `ladder`: the registry's ladder cannot dispatch, so every registered project is held. */
   readonly reason: ProjectHoldReason;
   readonly detail: string;
   /** For a `busy` hold, the task branch the checkout has out; that task is not held. */
@@ -248,7 +240,7 @@ export type Authored =
       readonly seat: Exclude<BlockSeat["_tag"], "Dispatch">;
       readonly model: string;
     }
-  /** The task's project is no open space's checkout. */
+  /** The task's project is not registered, or its checkout is missing. */
   | { readonly _tag: "Unmanaged"; readonly project: string };
 
 /** Why an author was not started, as one line. */
@@ -258,7 +250,7 @@ export const notAuthored = (authored: Exclude<Authored, { readonly _tag: "Starte
       `${project}'s pipeline is stopped, or the task's route has no author block`,
     UnknownRung: ({ rung, rungs }) => `no dispatchable rung ${rung}; rungs: ${rungs.join(", ")}`,
     NoSeat: ({ seat, model }) => noSeat("author", model, seat),
-    Unmanaged: ({ project }) => `${project} is not an open project`,
+    Unmanaged: ({ project }) => `${project} is not a registered project`,
   });
 
 /** Why an agent block found no seat for a task. */
@@ -377,7 +369,6 @@ export const EMPTY_FLEET: FleetState = {
   projects: [],
   queue: [],
   yours: [],
-  stranded: [],
   working: [],
   review: [],
   landed: [],
@@ -406,22 +397,6 @@ export const EMPTY_FLEET: FleetState = {
   availableMemory: undefined,
   power: undefined,
 };
-
-/**
- * Mid-pipeline work in a project that is no longer managed.
- *
- * Closing a project's last space (and letting its agents finish) drops it from
- * the managed set, so settle, fill and landing never see its claimed tasks.
- * The store still holds them. One row per such project, so the operator can
- * reopen a space and resume; nothing here dispatches or lands on its own.
- * Authorship is the filter: a hand claim or never-dispatched backlog of an
- * unmanaged project is not foreman's to surface.
- */
-export interface Stranded {
-  readonly project: string;
-  /** Foreman's mid-pipeline tasks in this project, oldest activity first. Never empty. */
-  readonly tasks: readonly [Item, ...Array<Item>];
-}
 
 export interface DispatchState {
   readonly workers: ReadonlyArray<Worker>;

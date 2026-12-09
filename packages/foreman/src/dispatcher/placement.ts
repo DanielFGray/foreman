@@ -18,7 +18,7 @@ import type { Project } from "../projects.ts";
 import { worktreeIn } from "../paths.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import type { Stale } from "../repository.ts";
-import type { DispatchState, Held, Stranded } from "./model.ts";
+import type { DispatchState, Held } from "./model.ts";
 import type { Policy } from "../policy.ts";
 export const placementIn = (
   pipelines: ReadonlyMap<string, ProjectPipeline>,
@@ -303,35 +303,6 @@ export const handoffExpired = (task: Item, cutoff: DateTime.Utc): boolean =>
  */
 export const readyToLand = (pipeline: Pipeline, task: Item, worker: Worker | undefined): boolean =>
   awaitingLanding(pipeline, task) && (worker === undefined || worker.state !== "working");
-
-/**
- * Group authored mid-pipeline tasks whose project is outside the managed set.
- *
- * Managed is open spaces plus checkouts that still run a foreman agent
- * (`projectSet`): a closed space that still has agents drains rather than
- * strands. Projects sort by name; tasks inside a project by `lastActivityAt`.
- */
-export const strandedOf = (
-  claimed: ReadonlyArray<Item>,
-  managed: ReadonlySet<string>,
-): ReadonlyArray<Stranded> => {
-  // A project enters the map only with its first task, so every group is non-empty by construction.
-  const byProject = new Map<string, [Item, ...Array<Item>]>();
-  for (const task of claimed) {
-    if (managed.has(task.project) || authoredBy(task) === undefined) continue;
-    const found = byProject.get(task.project);
-    if (found === undefined) byProject.set(task.project, [task]);
-    else found.push(task);
-  }
-  return [...byProject]
-    .map(([project, tasks]): Stranded => ({
-      project,
-      tasks: tasks.sort(
-        (first, second) => first.lastActivityAt.getTime() - second.lastActivityAt.getTime(),
-      ),
-    }))
-    .sort((first, second) => first.project.localeCompare(second.project));
-};
 
 /**
  * Where a task's new workspace goes on its route: a worktree of its own, the

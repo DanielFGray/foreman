@@ -1,9 +1,8 @@
 import { Clock, Effect, Exit, Option, Ref, Schedule, Schema as S } from "effect";
 import { type Dependency, Item, type ListFilterInput, type Status } from "tasks";
-import type { Fleet } from "./fleet.ts";
 import { Github, GithubError } from "./github.ts";
-import { openCheckouts, projectSet } from "./projects.ts";
-import type { Repository } from "./repository.ts";
+import type { Policy } from "./policy.ts";
+import { projectSet } from "./projects.ts";
 import { Tracker } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { allTrackerPages } from "./tracker-pages.ts";
@@ -744,11 +743,9 @@ type Read = Exit.Exit<Snapshot, TrackerError>;
  * The GitHub repo, `OWNER/NAME`, of a checkout, read with `gh repo view` in
  * it, so the repo is never stored. Each checkout's repo is read once per
  * process. `repoAt` takes the checkout; `repoOf` takes a project and finds its
- * checkout as the dispatcher finds projects (the open spaces and the
- * checkouts running workers belong to), which costs a git call per space, so
- * a caller that already holds the checkout asks `repoAt`.
+ * checkout in the policy's registry, read anew on each call.
  */
-export const checkoutRepos = (fleet: Fleet["Service"], repository: Repository["Service"]) =>
+export const checkoutRepos = (policy: Effect.Effect<Policy>) =>
   Effect.gen(function* () {
     const github = yield* Github;
     const known = yield* Ref.make(new Map<string, string>());
@@ -769,17 +766,13 @@ export const checkoutRepos = (fleet: Fleet["Service"], repository: Repository["S
       );
     const repoOf = (project: string): Effect.Effect<string, TrackerError> =>
       Effect.gen(function* () {
-        const open = yield* openCheckouts(fleet, repository);
-        const running = (yield* fleet.roster).flatMap((worker) =>
-          worker.repository === undefined ? [] : [worker.repository],
-        );
-        const directory = projectSet(open, running).projects.find(
+        const directory = projectSet(yield* policy).find(
           (candidate) => candidate.name === project,
         )?.directory;
         if (directory === undefined) {
           return yield* new TrackerError({
             command: `repo of ${project}`,
-            detail: "no open space or running worker is in a checkout of that name",
+            detail: `${project} is not a registered project: foreman project add <checkout>`,
           });
         }
         return yield* repoAt(directory);
