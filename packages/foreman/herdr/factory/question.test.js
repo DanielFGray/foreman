@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { askOf, keysFor, refusal, staleAsks } from "./question.js";
+import {
+  askOf,
+  DELIVERY_EXPIRY_MS,
+  DELIVERY_WAIT_MS,
+  deliveryOf,
+  keysFor,
+  permissionOptions,
+  refusal,
+  staleAsks,
+} from "./question.js";
 
 // Screens as Claude Code draws an AskUserQuestion: one question, then one of two.
 const single = `  Ask · Colour
@@ -22,7 +31,7 @@ const several = `  Ask  Size   Toppings   Submit
     3. Type something else
   ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel`;
 
-const colour = { question: "Which colour?", options: ["Red", "Green", "Blue"] };
+const colour = { kind: "question", question: "Which colour?", options: ["Red", "Green", "Blue"] };
 
 describe("askOf", () => {
   test("reads the question and its option labels from hc's status", () => {
@@ -36,11 +45,13 @@ describe("askOf", () => {
     ).toEqual(colour);
   });
   test("a status that is no question is none", () => {
+    expect(askOf({ app: "claude-code", state: "idle" })).toBe(null);
     expect(askOf({ kind: "permission", msg: "allow: Bash" })).toBe(null);
     expect(askOf(undefined)).toBe(null);
   });
   test("a question with no listed options keeps its text", () => {
     expect(askOf({ kind: "question", msg: "answer: Go on?" })).toEqual({
+      kind: "question",
       question: "Go on?",
       options: [],
     });
@@ -65,13 +76,13 @@ describe("refusal", () => {
     );
   });
   test("one of several questions refuses: its keys are not known", () => {
-    expect(refusal(several, { question: "Pick a size?", options: ["Small", "Large"] })).toBe(
+    expect(refusal(several, { kind: "question", question: "Pick a size?", options: ["Small", "Large"] })).toBe(
       "it is one of several questions",
     );
   });
   test("a multi-select question refuses", () => {
     const boxes = "Pick toppings?\n ❯ 1. [ ] Cheese\n   2. [ ] Olives";
-    expect(refusal(boxes, { question: "Pick toppings?", options: ["Cheese", "Olives"] })).toBe(
+    expect(refusal(boxes, { kind: "question", question: "Pick toppings?", options: ["Cheese", "Olives"] })).toBe(
       "it takes several answers",
     );
   });
@@ -97,5 +108,162 @@ describe("staleAsks", () => {
   test("a changed since asks again", () => {
     const known = new Map([["t1", { since: 5, ask: colour }]]);
     expect(staleAsks(known, [agent("t1", "blocked", 6)]).ask).toEqual(["t1"]);
+  });
+});
+
+// Real captures: `hc get --json` status and `hc read` screen of a Claude Code
+// agent (v2.1.340) waiting on a Bash permission, and one on a Write.
+const bashStatus = {
+  app: "claude-code",
+  kind: "permission",
+  msg: "approve Bash: touch y && ls -l y",
+  state: "blocked",
+};
+const bashScreen = `❯ <hc from="t2c3">Run the shell command: touch y</hc>
+● Creating empty file y and listing it
+  ⎿  $ touch y && ls -l y
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Create empty file y and list it
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch y && ls -l y
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /work/proj from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ Tab to amend · ctrl+x r to report unwanted prompt · Esc to cancel`;
+const writeStatus = {
+  app: "claude-code",
+  kind: "permission",
+  msg: "approve Write: /work/proj/z.txt",
+  state: "blocked",
+};
+const writeScreen = ` Create file
+ z.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1 hi
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to create z.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)
+   3. No
+
+ Tab to amend · ctrl+x r to report unwanted prompt · Esc to cancel`;
+
+describe("permission asks", () => {
+  test("askOf reads the tool and target from hc's status", () => {
+    expect(askOf(bashStatus)).toEqual({
+      kind: "permission",
+      question: "Bash: touch y && ls -l y",
+      tool: "Bash",
+      target: "touch y && ls -l y",
+      options: [],
+    });
+    expect(askOf(writeStatus)?.target).toBe("/work/proj/z.txt");
+  });
+  test("the options are the numbered lines under the prompt", () => {
+    expect(permissionOptions(bashScreen)).toEqual([
+      "Yes",
+      "Yes, and always allow access to /work/proj from this project",
+      "Yes, and switch to auto mode · auto mode handles these prompts for you",
+      "No",
+    ]);
+    expect(permissionOptions(writeScreen)).toHaveLength(3);
+    expect(permissionOptions("$ ls")).toEqual([]);
+  });
+  test("a prompt that shows can be answered by the question's keys", () => {
+    const bash = { ...askOf(bashStatus), options: permissionOptions(bashScreen) };
+    const write = { ...askOf(writeStatus), options: permissionOptions(writeScreen) };
+    expect(refusal(bashScreen, bash)).toBe("");
+    expect(refusal(writeScreen, write)).toBe("");
+    expect(keysFor(3)).toEqual(["down", "down", "down", "enter"]);
+  });
+  test("a screen that moved on, or shows another prompt, refuses", () => {
+    const bash = { ...askOf(bashStatus), options: permissionOptions(bashScreen) };
+    expect(refusal("$ ls", bash)).toBe("the terminal does not show this prompt");
+    expect(refusal(writeScreen, bash)).toBe("the terminal does not show this prompt");
+    expect(refusal(bashScreen, askOf(bashStatus))).toBe("the prompt lists no options");
+  });
+  test("a cursor off the first option refuses", () => {
+    const bash = { ...askOf(bashStatus), options: permissionOptions(bashScreen) };
+    const moved = bashScreen.replace("❯ 1.", "  1.").replace("   4. No", " ❯ 4. No");
+    expect(refusal(moved, bash)).toBe("its cursor is not on the first option");
+  });
+  test("a permission with no options yet is asked again", () => {
+    const known = new Map([["t1", { since: 5, ask: askOf(bashStatus) }]]);
+    const agents = [{ address: "t1", status: "blocked", since: 5, app: "claude-code" }];
+    expect(staleAsks(known, agents).ask).toEqual(["t1"]);
+  });
+});
+
+// Real captures of a turn that ended on an API error (the endpoint refused
+// the connection), and of a login error. The `continue` message was sent to
+// the first live and started a turn.
+const errorStatus = {
+  app: "claude-code",
+  msg: "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
+  state: "error",
+};
+const errorScreen = `❯ <hc from="t2c3">say hi</hc>
+∷ API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)
+────────────────────────────────────────────────────────────────────────────────
+❯ Resend your message to try again
+────────────────────────────────────────────────────────────────────────────────`;
+const authStatus = {
+  app: "claude-code",
+  kind: "auth",
+  msg: "Please run /login · API Error: 401 Invalid bearer token",
+  state: "blocked",
+};
+const authScreen = `❯ <hc from="t2c3">say hi</hc>
+∷ Please run /login · API Error: 401 Invalid bearer token
+────────────────────────────────────────────────────────────────────────────────
+❯ Once fixed, resend your message`;
+
+describe("stopped asks", () => {
+  test("an error state offers Continue", () => {
+    expect(askOf(errorStatus)).toEqual({
+      kind: "stopped",
+      question: errorStatus.msg,
+      login: false,
+      options: ["Continue"],
+    });
+  });
+  test("a login error offers nothing but the terminal", () => {
+    for (const status of [authStatus, { ...errorStatus, msg: "Not logged in · Please run /login" }]) {
+      const ask = askOf(status);
+      expect(ask).toMatchObject({ kind: "stopped", login: true, options: [] });
+      expect(refusal(authScreen, ask)).toBe("it needs a login, done in the terminal");
+    }
+  });
+  test("Continue is allowed while the screen shows the error", () => {
+    const ask = askOf(errorStatus);
+    expect(refusal(errorScreen, ask)).toBe("");
+    expect(refusal("$ ls", ask)).toBe("the terminal does not show this error");
+  });
+});
+
+describe("deliveryOf", () => {
+  const base = { sentAt: 1_000, waiting: true, onScreen: true };
+  const at = (ms, over = {}) => deliveryOf({ ...base, now: 1_000 + ms, ...over });
+  test("too soon to tell is pending", () => {
+    expect(at(DELIVERY_WAIT_MS - 1)).toBe("pending");
+  });
+  test("an agent that left the wait got the answer", () => {
+    expect(at(10, { waiting: false })).toBe("delivered");
+    expect(at(DELIVERY_WAIT_MS, { waiting: false })).toBe("delivered");
+  });
+  test("still waiting with the ask on screen is undelivered, then expired", () => {
+    expect(at(DELIVERY_WAIT_MS)).toBe("undelivered");
+    expect(at(DELIVERY_EXPIRY_MS - 1)).toBe("undelivered");
+    expect(at(DELIVERY_EXPIRY_MS)).toBe("expired");
+  });
+  test("still waiting behind a screen that moved on counts as delivered", () => {
+    expect(at(DELIVERY_WAIT_MS, { onScreen: false })).toBe("delivered");
   });
 });

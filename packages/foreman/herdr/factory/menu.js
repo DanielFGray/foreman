@@ -29,17 +29,19 @@ export const chipMenu = (chip, ask) => {
   ];
 };
 
-// The question, then one item per option. Whether a click can answer it is
+const MARK = { question: "?", permission: "!", stopped: "x" };
+
+// The ask (a question, an approval or a stop), then one item per option. Whether a click can answer it is
 // read from the screen when the item runs (`sendAnswer`), and a refusal shows
 // the terminal instead.
 const questionItems = (terminal, chip, ask) => {
   if (ask === undefined || ask === null) return [];
   const text = ask.question.length > 40 ? `${ask.question.slice(0, 39)}…` : ask.question;
   return [
-    { id: "question", label: `? ${text}`, act: { do: "none" } },
+    { id: "question", label: `${MARK[ask.kind] ?? "?"} ${text}`, act: { do: "none" } },
     ...ask.options.map((label, index) => ({
       id: `answer:${index}`,
-      label: `answer: ${label}`,
+      label: ask.kind === "question" ? `answer: ${label}` : label,
       act: { do: "answer", terminal, chip, ask, index },
     })),
   ];

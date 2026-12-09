@@ -205,17 +205,37 @@ reading.
   picks blocks for a composite. Each change goes to the line's draft through
   `PipelineEdit`, and a line with a draft shows save and discard. A composite
   opened from a line is edited the same way through the `Composite` verbs.
-- **A question card answers an agent.** Claude Code reports its state to its
-  terminal (OSC 7501, the Program Status Protocol), and `hc get` keeps the
-  report: a question reads `answer: <question> (<A> · <B>)`. For each blocked
-  Claude Code agent the floor reads that status (`question.js`) and shows a
-  card in "needs you", under the selected token, and at the top of the chip's
-  right-click menu. A click on an option presses down once per option above it,
-  then Enter, which submits a lone question. The keys go only while the
-  terminal's screen shows the question and every option, and shows it as a lone
-  single-select question (`refusal`); otherwise the card says why and the menu
-  shows the terminal. One of several questions, and multi-select, are answered
-  in the terminal.
+- **A card answers what an agent waits on.** Claude Code reports its state to
+  its terminal (OSC 7501, the Program Status Protocol), and `hc get` keeps the
+  report. For each blocked or errored Claude Code agent the floor reads that
+  status (`question.js`) into one ask, `{ kind, question, options }`, and shows
+  a card in "needs you", under the selected token, and at the top of the chip's
+  right-click menu. There are three kinds:
+  - `question`: `answer: <question> (<A> · <B>)`. A click on an option presses
+    down once per option above it, then Enter, which submits a lone question.
+    One of several questions, and multi-select, are answered in the terminal.
+  - `permission`: `approve <tool>: <target>` (an approval card). The status
+    carries no options, so the card reads the dialog's numbered lines from the
+    screen (Yes / Yes, and always allow / No, as Claude draws them) and presses
+    the same keys. It also refuses unless the cursor stands on option 1.
+  - `stopped`: a turn that ended on an API error reports `state: "error"` with
+    the error text in `msg`; a login error reports `kind: "auth"` (or `/login`
+    in the text). The card has one button, Continue, which sends the message
+    `continue`. A login error has no Continue, only the terminal. The card only
+    shows: foreman's own workers are stopped by the dispatcher after
+    `stallGraceMinutes`, and the floor never presses Continue itself.
+
+  The keys go only while the terminal's screen shows the ask (`refusal`): the
+  question and every option, or the permission's target and exactly its
+  options, or the error text. Otherwise the card says why and the menu shows
+  the terminal.
+
+  A sent answer is checked (`deliveryOf`). Five seconds after it, if the agent
+  still waits in the same wait and the screen still shows the ask, the card
+  turns red with Retry. If the screen moved on, the floor reads the ask again.
+  Ten minutes after the send an unarrived answer expires: the card says "not
+  delivered" and shows its options again. The menu popup (a separate copy of
+  the mod) sends without this check.
 - **A double-click shows the agent.** A token's `terminal` is the hc terminal
   of its task's live agent: the role its block runs, else the author's
   (`terminalOf` in `src/fleet.ts`). A double-click on a token, or on a block
