@@ -103,6 +103,10 @@ const ZOOM_MAX = 2;
 // The floor scroll area's padding and the gap between lines, at zoom 1.
 const FLOOR_PAD = 16;
 const SIDE_MARGIN = 8;
+
+// A label that keeps at least `width` across its changing text, centred, so
+// the controls after it stay put.
+const fixed = (text, width) => h_flex().min_w(width).justify_center().child(text);
 const MINIMAP_BOX = { width: 180, height: 120 };
 // A goal (fit, zoom to a line) re-applies as the lines are re-measured at the new zoom.
 const GOAL_TRIES = 4;
@@ -1243,6 +1247,9 @@ export default class Factory extends View {
       );
   }
 
+  // The controls come first, each as wide as its longest label, and the status
+  // texts after them in one strip that truncates, so a count, a state or an
+  // error that changes or appears never moves a control.
   topBar(t) {
     const f = this.factory;
     const live = this.connection === "live";
@@ -1266,13 +1273,6 @@ export default class Factory extends View {
     const meter = meterOf(f.power ?? null, f.availableMemory);
     return bar
       .child(
-        div()
-          .font_semibold()
-          .text_color(state === "failed" ? t.blocked : state === "running" ? t.working : t.idle)
-          .child(state),
-      )
-      .when(!live, (el) => el.child(div().text_color(t.blocked).child(this.connection)))
-      .child(
         h_flex()
           .items_center()
           .child(this.groupButton(t, "need", `${triage.need.length} need you`, t.blocked))
@@ -1280,7 +1280,7 @@ export default class Factory extends View {
           .child(this.groupButton(t, "idle", `${triage.idle.length} idle`, t.idle)),
       )
       .child(
-        chip(t, f.paused ? "resume" : "pause", "pause", (cx) =>
+        chip(t, fixed(f.paused ? "resume" : "pause", 44), "pause", (cx) =>
           this.run(
             cx,
             f.paused ? "PolicyResume" : "PolicyPause",
@@ -1289,14 +1289,12 @@ export default class Factory extends View {
           ),
         ),
       )
-      .child(
-        chip(t, "say", "say", () => openSay(null, this.sayChoices())),
-      )
+      .child(chip(t, "say", "say", () => openSay(null, this.sayChoices())))
       .child(
         h_flex()
           .gap(4)
           .items_center()
-          .child(div().child(`${f.running} running / ${f.slots} slots`))
+          .child(fixed(`${f.running} running / ${f.slots} slots`, 128))
           .child(
             chip(
               t,
@@ -1313,39 +1311,50 @@ export default class Factory extends View {
             ),
           ),
       )
-      .when(meter !== null, (el) =>
-        el.child(
-          meterView(t, meter, f.power.machine.psi, (cx) => {
-            this.sideTab = this.sideTab === "power" ? "info" : "power";
-            cx.notify();
-          }),
-        ),
-      )
-      .when(meter === null && f.availableMemory !== null, (el) =>
-        el.child(
-          div()
-            .text_color(t.muted)
-            .child(`${(f.availableMemory / 2 ** 30).toFixed(1)} GiB free`),
-        ),
-      )
-      .when(f.observedAt !== null, (el) =>
-        el.child(
-          div()
-            .text_color(t.muted)
-            .child(`read ${clock(f.observedAt)}`),
-        ),
-      )
       .child(chip(t, "tidy", "tidy", () => this.tidy()))
       .when(this.following !== null, (el) =>
-        el.child(
-          h_flex()
-            .gap(4)
-            .items_center()
-            .child(div().text_color(t.accent).child(`following ${this.following}`))
-            .child(chip(t, "stop", "follow-stop", (cx) => (this.stopNavigating(), cx.notify()))),
-        ),
+        el.child(chip(t, "stop following", "follow-stop", (cx) => (this.stopNavigating(), cx.notify()))),
       )
-      .child(div().flex_1())
+      .child(
+        h_flex()
+          .flex_1()
+          .min_w(0)
+          .gap(14)
+          .items_center()
+          .overflow_hidden()
+          .child(
+            div()
+              .flex_none()
+              .font_semibold()
+              .text_color(state === "failed" ? t.blocked : state === "running" ? t.working : t.idle)
+              .child(state),
+          )
+          .when(meter !== null, (el) =>
+            el.child(
+              meterView(t, meter, f.power.machine.psi, (cx) => {
+                this.sideTab = this.sideTab === "power" ? "info" : "power";
+                cx.notify();
+              }).flex_none(),
+            ),
+          )
+          .when(meter === null && f.availableMemory !== null, (el) =>
+            el.child(
+              div()
+                .flex_none()
+                .text_color(t.muted)
+                .child(`${(f.availableMemory / 2 ** 30).toFixed(1)} GiB free`),
+            ),
+          )
+          .when(f.observedAt !== null, (el) =>
+            el.child(div().flex_none().text_color(t.muted).child(`read ${clock(f.observedAt)}`)),
+          )
+          .when(this.following !== null, (el) =>
+            el.child(div().flex_none().text_color(t.accent).child(`following ${this.following}`)),
+          )
+          .when(!live, (el) =>
+            el.child(div().min_w(0).truncate().text_color(t.blocked).child(this.connection)),
+          ),
+      )
       .children(f.meters.map((meter) => this.meter(t, meter)));
   }
 
@@ -1358,7 +1367,7 @@ export default class Factory extends View {
         .items_center()
         .gap(4)
         .child(div().size(6).rounded(3).bg(colour))
-        .child(label),
+        .child(div().min_w(64).child(label)),
       (cx) => this.toggleGroup(group, cx),
       { kind: this.group === group ? "selected" : "plain" },
     );
