@@ -78,6 +78,7 @@ import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
 import { blockedTasks, factoryOf } from "./factory.ts";
 import { floorPlace, readFloorLayout } from "./floor-layout-file.ts";
+import { taskEvidence } from "./task-evidence.ts";
 import { heavyReading } from "./heavy-queue.ts";
 import { type Published } from "./published-schema.ts";
 import { UiContract } from "./ui-contract.ts";
@@ -247,6 +248,10 @@ export const uiHandlersLayer = UiContract.toLayer(
       TaskAction: (payload) =>
         infraAsDefects(runRowAction(payload.id, payload.action)).pipe(
           Effect.provide(Dispatcher.Default),
+        ),
+      TaskEvidence: (payload) =>
+        SubscriptionRef.get(readings).pipe(
+          Effect.flatMap((reading) => infraAsDefects(taskEvidence(payload, reading))),
         ),
       CompositeShow: (payload) => infraAsDefects(compositeShow(payload)),
       CompositeEdit: (payload) => infraAsDefects(compositeEdit(payload)),

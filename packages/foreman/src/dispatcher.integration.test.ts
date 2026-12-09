@@ -641,6 +641,7 @@ class World {
             }),
       ),
     trunkBranch: () => Effect.succeed("main"),
+    history: () => Effect.succeed({ log: "", numstat: "" }),
     // The operator's branch is `main`; `checkedOut` holds a task's branch out.
     checkedOut: () => Effect.sync(() => this.checkedOut ?? "main"),
   };

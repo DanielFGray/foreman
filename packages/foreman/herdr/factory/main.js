@@ -87,8 +87,10 @@ import { sendAnswer } from "./question-send.js";
 import { questionCard } from "./question-view.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
-import { chipMenu, spaceMenu, spaceRows } from "./menu.js";
+import { chipMenu, spaceMenu, spaceRows, tokenMenu } from "./menu.js";
 import { initMenu, menuSize, menuView } from "./menu-view.js";
+import { initEvidence, evidenceView, openEvidence } from "./evidence-view.js";
+import { verbsOf } from "./evidence.js";
 import { listOf, showInMain, showTerminal } from "./show.js";
 
 const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
@@ -126,6 +128,7 @@ export default class Factory extends View {
     if (this.part === "bar") return initBar(this, cx);
     if (this.part === "window") return;
     if (this.part === "menu") return initMenu(this, cx);
+    if (this.part === "evidence") return initEvidence(this, cx);
     this.factory = null;
     // Where each alert is marked on the floor (`alertMarksOf`), kept with the last factory.
     this.marks = alertMarksOf([]);
@@ -740,6 +743,7 @@ export default class Factory extends View {
     const t = theme();
     if (this.part === "window") return windowBar(t, props());
     if (this.part === "menu") return menuView(t, this);
+    if (this.part === "evidence") return evidenceView(t, this);
     if (this.part === "bar") return chromeBar(t, this);
     if (this.tab === "production") return this.productionTab(t);
     this.hits = this.switcher === null || this.factory === null ? [] : this.rankedItems();
@@ -1796,6 +1800,7 @@ export default class Factory extends View {
       )
       .cursor_pointer()
       .hover((s) => s.border_color(t.accent))
+      .on_mouse_down("right", () => this.openMenu(token.key, tokenMenu(token, this.client.url)))
       .tooltip(
         `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${doing === "" ? "" : `\n${doing}`}${pace === null ? "" : `\n${paceText(pace)}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.askOf(token.terminal) === undefined ? "" : `\nasks: ${this.askOf(token.terminal).pending.questions[0].question}`}${this.glance?.key === token.key && this.glance.text !== "" ? `\n\n${this.glance.text}` : ""}`,
       )
@@ -2063,6 +2068,9 @@ export default class Factory extends View {
     return h_flex()
       .flex_wrap()
       .gap(4)
+      .when(verbsOf(names).accept !== null, (el) =>
+        el.child(chip(t, "evidence", `${id}-evidence`, () => this.showEvidence(key, names))),
+      )
       .children(
         choicesOf(names).map((choice) => {
           const armed = this.armed === `${key}:${choice.label}`;
@@ -2088,6 +2096,12 @@ export default class Factory extends View {
           );
         }),
       );
+  }
+
+  // Opens the accept card (`evidence-view.js`) of the task `key`.
+  showEvidence(key, actions) {
+    const token = this.factory.boxes.flatMap((box) => box.tokens).find((one) => one.key === key);
+    openEvidence({ key, label: token?.label ?? "", actions }, this.client.url);
   }
 
   // Sends one call, and shows what came of it in the side panel.

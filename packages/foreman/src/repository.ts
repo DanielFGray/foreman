@@ -935,6 +935,29 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         ),
 
       /**
+       * What `branch` holds beyond `base`, as git prints it: `log` is one
+       * `sha<US>subject` line per commit, newest first, and `numstat` the
+       * NUL-ended `added<TAB>removed<TAB>path` records of the change. Both
+       * compare two commits, so neither touches the index of the checkout.
+       */
+      history: (directory: string, base: string, branch: string) =>
+        Effect.all(
+          [
+            gitOutput(directory, "log", "--format=%H%x1f%s", `${base}..refs/heads/${branch}`),
+            gitRaw(
+              directory,
+              "diff",
+              "--numstat",
+              "-z",
+              "--no-renames",
+              base,
+              `refs/heads/${branch}`,
+            ),
+          ],
+          { concurrency: 2 },
+        ).pipe(Effect.map(([log, numstat]) => ({ log, numstat }))),
+
+      /**
        * How many commits `branch` has taken since `since`, or nothing when git
        * cannot say (no such branch, or no commit on it that old).
        *
