@@ -1545,7 +1545,6 @@ export default class Factory extends View {
         on: {
           say: () => openSay(project),
           edit: () => this.editProject(project),
-          draw: () => this.editProject(project),
         },
         parts: {
           measured: (size, cx) => this.measured(project, size, cx),

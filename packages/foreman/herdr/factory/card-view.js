@@ -9,8 +9,8 @@ import { fade } from "./style.js";
 export const CARD_WIDTH = 340;
 const STATE_ORDER = ["running", "waiting", "parked", "ended", "idle", "gone"];
 
-// `on` has `say(cx)`, `edit(cx)` (opens the project's pipeline window) and
-// `draw(cx)` (the same, for a project with no pipeline); `parts` has the
+// `on` has `say(cx)` and `edit(cx)` (opens the project's pipeline window,
+// where a project with no pipeline starts one); `parts` has the
 // elements the floor builds: `badge`, `hands` (the terminal chips, ending in
 // the start button), `alert` (each or null); `colour(t, state)` is a token
 // state's colour; `dim` fades the card.
@@ -35,7 +35,7 @@ export const cardView = (t, data, z, { on, parts, colour, dim }) => {
 };
 
 // Everything below the header that is short shares one wrapping row: the
-// terminals, the attention tags, the flow, the cpu and the draw button. One
+// terminals, the attention tags, the flow and the cpu. One
 // row each left most of a card's width empty.
 const status = (t, data, z, on, parts) =>
   v_flex()
@@ -50,9 +50,6 @@ const status = (t, data, z, on, parts) =>
         .when(data.flow !== null, (el) => el.child(muted(t, flowText(data.flow))))
         .when(powerText(data.power, parts.badge !== null) !== null, (el) =>
           el.child(muted(t, powerText(data.power, parts.badge !== null))),
-        )
-        .when(data.idle || data.undrawn, (el) =>
-          el.child(button(t, `draw-${data.project}`, "draw a pipeline", (cx) => on.draw(cx))),
         ),
     )
     .children(data.holds.map((held) => muted(t, held)))

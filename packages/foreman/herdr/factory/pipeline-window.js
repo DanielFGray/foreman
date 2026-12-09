@@ -7,7 +7,7 @@
 // herdr drags a window by any press the mod does not stop, so the body stops
 // every press; only the title bar drags the window.
 import { div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { checking, closeOverlay, openOverlay, props, settings } from "herdr";
 import { DEFAULT_URL, UiClient } from "./rpc.js";
 import { Desk } from "./desk.js";
@@ -16,6 +16,7 @@ import { tokensByBlock } from "./floor.js";
 import { button, stateColour } from "./parts.js";
 import { showTaskAgent } from "./show.js";
 import { pipelineSpec } from "./windows.js";
+import { fillZoom } from "./view.js";
 
 const INSPECTOR_WIDTH = 380;
 // The standard pipelines a project with none can start from (`StartFrom`).
@@ -44,6 +45,10 @@ export const initPipeline = (view, cx) => {
   };
   view.host = host;
   view.desk = new Desk(host);
+  view.scroll = ScrollHandle.new();
+  // The window opens with the whole drawing in view (`fitted` once done);
+  // after that the zoom is the operator's.
+  view.fitted = false;
   if (checking()) return;
   view.client = new UiClient(url ?? DEFAULT_URL);
   host.client = view.client;
@@ -102,6 +107,11 @@ export const pipelineView = (t, view) => {
             .min_w(0)
             .h_full()
             .overflow_scroll()
+            .track_scroll(view.scroll)
+            .on_scroll_wheel((event, cx) => {
+              if (event.modifiers.control) zoomBy(view, -event.delta.y / 400, cx);
+            })
+            .on_pinch((event, cx) => zoomBy(view, event.delta, cx))
             .gap(6)
             .p(10)
             .child(desk.tools(t, project) ?? div())
@@ -138,6 +148,14 @@ const titleBar = (t, view) =>
       el.child(div().text_color(view.host.flash.failed ? t.blocked : t.done).child(view.host.flash.text)),
     )
     .when(view.connection !== "live", (el) => el.child(div().text_color(t.muted).child(view.connection)))
+    .child(zoomButton(t, "pipeline-zoom-out", "−", "Zoom out (Ctrl+wheel)", (cx) => zoomBy(view, -0.2, cx)))
+    .child(
+      zoomButton(t, "pipeline-zoom-fit", `${Math.round(view.host.zoom * 100)}%`, "Fit the whole pipeline in the window", (cx) => {
+        fit(view);
+        cx.notify();
+      }),
+    )
+    .child(zoomButton(t, "pipeline-zoom-in", "+", "Zoom in (Ctrl+wheel)", (cx) => zoomBy(view, 0.2, cx)))
     .child(
       button(t, "pipeline-close", "×", (cx) => {
         cx.stop_propagation();
@@ -151,6 +169,7 @@ const drawingOf = (t, view) => {
   if (drawing === undefined) return div().text_color(t.muted).child("drawing…");
   if (drawing.failed !== undefined) return div().text_color(t.blocked).child(drawing.failed);
   if (drawing.blocks.length === 0) return starting(t, view);
+  if (!view.fitted) fit(view);
   const definitionOpen = desk.lines.get(project)?.definition != null;
   return projectDrawing(
     t,
@@ -190,3 +209,39 @@ const inspectorOf = (t, { desk, tokens }) => {
       : (tokensByBlock(desk.view().drawing, tokens).get(desk.selected) ?? []);
   return desk.inspector(t, here);
 };
+
+const ZOOM_MIN = 0.3;
+const ZOOM_MAX = 2;
+// Room the drawing needs beyond its blocks: the tool row above and the task
+// dots under the blocks.
+const MARGIN = { width: 30, height: 90 };
+
+// Sets the zoom so the whole drawing fits the drawing area. Does nothing until
+// the drawing and the area have sizes, so the first render that has both fits.
+const fit = (view) => {
+  const drawing = view.desk.drawingOf(view.project);
+  const room = view.scroll.viewport_size();
+  if (drawing?.blocks === undefined || drawing.blocks.length === 0 || room.width <= 0) return;
+  view.host.zoom = fillZoom(
+    { width: drawing.width + MARGIN.width, height: drawing.height + MARGIN.height },
+    room,
+    ZOOM_MIN,
+    ZOOM_MAX,
+  );
+  view.fitted = true;
+};
+
+const zoomBy = (view, delta, cx) => {
+  view.host.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, view.host.zoom * (1 + delta)));
+  view.fitted = true;
+  cx.notify();
+};
+
+// A title-bar button; it stops its press, which would otherwise drag the window.
+const zoomButton = (t, id, label, tip, onClick) =>
+  button(t, id, label, (cx) => {
+    cx.stop_propagation();
+    onClick(cx);
+  })
+    .tooltip(tip)
+    .on_mouse_down("left", (_event, cx) => cx.stop_propagation());

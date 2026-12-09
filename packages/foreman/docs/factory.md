@@ -81,7 +81,7 @@ reading.
   under it. A mod cannot read its own pane's width, so the layout engine places
   the cards. A project no open space shows (an outside project) is a card too,
   faded, with no say or pipeline icon. Idle projects are cards with no belt or
-  flow and a "draw a pipeline" button; only a space in no project is a tile.
+  flow; only a space in no project is a tile.
   A card is draggable to a place of its own (`places.js`); a card that grows
   pushes the placed cards it overlaps aside. The floor draws no pipeline, so a
   link between projects ("waits for") and a block's out-of-quota state show
@@ -96,9 +96,8 @@ reading.
   - *The header's icons* carry a tooltip and an accessibility label each
     (`iconButton` in `parts.js`; the Lucide icons are in `herdr/factory/icons`,
     see its `NOTICE`). The speech bubble is "say" (see Say below). The pencil
-    opens the project's pipeline window (tasks and editing). A card with no
-    pipeline keeps the text button "draw a pipeline", which opens the same
-    window.
+    opens the project's pipeline window (tasks and editing); for a project
+    with no pipeline the window starts one from a standard pipeline.
   - *The start button* is a plus icon at the end of the terminal chip row (see
     "Terminals start and end"). A card with no terminals shows the row with only
     the plus.
@@ -222,12 +221,16 @@ reading.
   has text, everything the matches do not light is dimmed and the floor scrolls
   to the best match's card. `herdr/factory/triage.js` holds the pure parts.
 - **Editing is in a window per project** (`herdr/factory/pipeline-window.js`).
-  The pencil icon on a card, or "draw a pipeline", opens that project's pipeline
+  The pencil icon on a card opens that project's pipeline
   window: a floating window (`part: "pipeline"`, key `pipeline-<project>`, so
   opening it again brings the open one back in place and herdr remembers where
   it was dropped). It is another copy of the mod with its own connection,
   `Pipeline` stream and `Desk` (`desk.js`; the floor's desk only holds the
-  readings the cards use). The window draws the pipeline with a dot per task. A
+  readings the cards use). The window draws the pipeline with a dot per task.
+  It opens fitted to show the whole drawing; Ctrl+wheel, a pinch, or the
+  title bar's −, percent (fit) and + buttons zoom it, and it scrolls. A block
+  is moved by dragging it: the release sends a `Move` draft edit, saved or
+  discarded with the others. A
   click on a block selects it and an inspector column shows the block's
   settings, exits and instructions, and the tasks at it; the drawing shows a "+"
   on each wire and the editor's prompt (`herdr/factory/editor.js`). Shift-click
