@@ -42,10 +42,23 @@ func _init() -> void:
 	var under: Vector2 = canvas.screen_to_world(pointer)
 	var zoom_before: float = canvas.zoom
 	for i in 3:
-		send(wheel(pointer, MOUSE_BUTTON_WHEEL_UP))
+		send(wheel(pointer, MOUSE_BUTTON_WHEEL_UP, true))
 	await settle()
 	check("three notches zoom in by 1.15 each", is_equal_approx(canvas.zoom, zoom_before * pow(1.15, 3)), canvas.zoom / zoom_before)
-	check("wheel keeps the point under the pointer", canvas.screen_to_world(pointer).distance_to(under) < 1.0, canvas.screen_to_world(pointer) - under)
+	check("ctrl+wheel keeps the point under the pointer", canvas.screen_to_world(pointer).distance_to(under) < 1.0, canvas.screen_to_world(pointer) - under)
+
+	# The wheel alone pans, down and (with Shift) sideways, at the same zoom.
+	var zoom_now: float = canvas.zoom
+	var at: Vector2 = canvas.pos
+	send(wheel(pointer, MOUSE_BUTTON_WHEEL_DOWN))
+	await settle()
+	check("wheel pans down", (canvas.pos - at).distance_to(Vector2(0, canvas.PAN_STEP) / canvas.zoom) < 0.5 and is_equal_approx(canvas.zoom, zoom_now), canvas.pos - at)
+	at = canvas.pos
+	var sideways := wheel(pointer, MOUSE_BUTTON_WHEEL_DOWN)
+	sideways.shift_pressed = true
+	send(sideways)
+	await settle()
+	check("shift+wheel pans sideways", (canvas.pos - at).distance_to(Vector2(canvas.PAN_STEP, 0) / canvas.zoom) < 0.5, canvas.pos - at)
 
 	# Fit everything, then drag a title bar.
 	canvas.fit(canvas._all_bounds(), true)
@@ -114,12 +127,13 @@ func send(e: InputEvent) -> void:
 	root.push_input(e)
 
 
-func wheel(at: Vector2, which: MouseButton) -> InputEventMouseButton:
+func wheel(at: Vector2, which: MouseButton, ctrl := false) -> InputEventMouseButton:
 	var e := InputEventMouseButton.new()
 	e.position = at
 	e.global_position = at
 	e.button_index = which
 	e.pressed = true
+	e.ctrl_pressed = ctrl
 	return e
 
 
