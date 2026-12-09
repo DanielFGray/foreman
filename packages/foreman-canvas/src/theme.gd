@@ -36,13 +36,13 @@ const THEMES := {
 			"muted": "#8b92a5",
 			"label": "#aab2c5",
 			"shadow": "#00000059",
-			# The floor and the lots on it.
+			# The floor and the project boxes on it.
 			"floor": "#121317",
 			"grid_dot": "#333740",
 			"panel": "#0d0e12d9",
 			"plate": "#0d0e12cc",
-			"lot_fill": "#ffffff06",
-			"lot_edge": "#ffffff12",
+			"project_fill": "#ffffff06",
+			"project_edge": "#ffffff12",
 			# The production line.
 			"wire": "#4c566a",
 			"block_agent": "#3b4252",

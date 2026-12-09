@@ -1,6 +1,6 @@
 # foreman canvas
 
-An infinite canvas of every live hc terminal, grouped into one lot per
+An infinite canvas of every live hc terminal, grouped into one box per
 project, with the busiest project's pipeline drawn as a production line:
 its tasks ride the line as tokens, and each task's agent card stands under the
 block it works at. Zoom out to see the whole machine, and zoom in to watch any
@@ -51,6 +51,25 @@ not a fork build.
 
 - **Opening a terminal.** The kept plugin `open-terminal` (`packages/foreman-plugins/plugins/open-terminal`, listed in `plugins.json`) puts a panel in the left HUD slot: choose a project (the camera flies to it), then a shell or a harness. It runs `hc run --bg --no-parent` in the project's folder as a plain terminal, so it is no foreman dispatch and carries no `fm.*` label, and it labels the terminal with the `herdr.space` and `herdr.tab` of the project's first local terminal that has them, so herdr-app shows it beside the others; a project with no such terminal gets new ids. Then it issues `Attach`, and the canvas flies to the card once the terminal appears. It is a plugin, not core, because it needs only the vocabulary and the Commands the canvas already has. The harness list is the distinct `harness` kinds of `foreman ladder --json`, read once when the plugin activates (the plugin host runs where foreman does, so the canvas holds no list of its own; the contract's `Factory` stream carries no harness names); a foreman that does not answer leaves the shell alone. A kind starts bare, with the harness's own model: `foreman reviewers --json` would add a model, but only for reviewer seats.
 
+- **Projects and places.** A project's box always wraps its cards, wherever
+  they are dragged, with its name in a header above the topmost. Dragging a
+  card's title bar moves the card; dragging the project's header moves the
+  project and its cards. Projects flow left to right and wrap to the window's
+  shape, and a project's cards flow four to a row. Where the operator placed a
+  project (its origin) or a card (its offset from that origin) is foreman's, in
+  the `canvas` part of its `FloorLayout`: the canvas reads the `FloorLayout`
+  stream and sends `CanvasPlace` when a drag ends, so the places survive a
+  restart and follow the operator to another window, and the canvas keeps none
+  on disk. A card's place is keyed by its address and creation time, so a
+  later terminal at the same address starts in its row; the canvas has foreman
+  forget the places of terminals that are gone. Dragging a card pins its
+  project where it stands, so the box does not follow the flow meanwhile, and
+  the card leaves an empty slot in its row. Tidy (the button in a placed
+  project's header, or T for every project) forgets the places, and the cards
+  and projects flow again. A card on the production line stands where the line
+  puts it, so its title bar moves the project. With no foreman, a drag lasts
+  until the canvas connects and foreman's layout replaces it.
+
 - **One feed.** `hc events --json` gives a snapshot of every live terminal and
   then an event per change (`src/hc_feed.gd`). `src/terminals.gd` folds those
   lines into the terminal map.
@@ -65,7 +84,8 @@ not a fork build.
   resized by its corner attaches plainly at the new grid, and that attach never
   detaches while the card holds: off screen it draws nothing, a new grid
   resizes it in place, and typing only moves the keyboard focus. The grid is
-  kept in `user://layout.json`, under the terminal's address and creation
+  kept in `user://layout.json` (the canvas's only durable file besides the font
+  size in `user://settings.json`), under the terminal's address and creation
   time, so a later terminal at the same address starts at its own size. When another client sizes the
   terminal, such as a herdr-app pane the operator typed in, the card lets go
   and follows the terminal again.
@@ -123,7 +143,9 @@ not a fork build.
 | shift+PageUp / PageDown / Home / End | scroll the typing card's history by a page, to the top, to the bottom |
 | mouse on a typing card's screen | goes to the program when it asks for mouse reports (shift selects text instead) |
 | drag empty floor, middle drag  | pan                                     |
-| drag a title bar               | move the card (kept in `user://layout.json`) |
+| drag a title bar               | move the card                           |
+| drag a project's header        | move the project and its cards          |
+| Tidy in a header, T            | forget the places: cards and projects flow again |
 | drag a card's corner           | resize the terminal                     |
 | × in a title bar               | close the terminal (twice for running work) |
 | click a live card's screen     | type into it                            |
@@ -131,7 +153,6 @@ not a fork build.
 | double-click a card            | fly to it                               |
 | double-click the floor, F, Esc | see everything                          |
 | C                              | CRT look                                |
-| R                              | forget moved cards                      |
 | + / - / 1                      | zoom in, out, 100%                      |
 | ctrl+= / ctrl+- / ctrl+0       | font size up, down, reset: the cards resize, the camera stays |
 

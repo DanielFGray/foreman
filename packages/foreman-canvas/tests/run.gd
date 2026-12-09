@@ -88,7 +88,7 @@ func layout_tests() -> void:
 	var placed := Layout.arrange(terms, Layout.sizes_of(terms, 14))
 	var cards: Dictionary = placed["cards"]
 	check("every card placed", cards.size() == 6)
-	check("two lots in name order", placed["lots"].map(func(l): return l["name"]) == ["alpha", "beta"])
+	check("two projects in name order", placed["projects"].map(func(b): return b["name"]) == ["alpha", "beta"])
 	var rects := cards.values()
 	var overlap := false
 	for i in rects.size():
@@ -97,8 +97,7 @@ func layout_tests() -> void:
 				overlap = true
 	check("no overlaps", not overlap)
 	check("fifth card wraps", cards["a4"].position.y > cards["a0"].position.y and cards["a4"].position.x == cards["a0"].position.x)
-	check("lot holds its cards", placed["lots"][0]["rect"].encloses(cards["a3"]))
-	var dragged := Layout.arrange(terms, Layout.sizes_of(terms, 14), { "b0": Vector2(-500, -500) })
+	check("a project box holds its cards", placed["projects"][0]["rect"].encloses(cards["a3"]))
 	var held := Layout.arrange(terms, Layout.sizes_of(terms, 14, { Terminals.key_of(terms["a0"]): Vector2i(40, 10) }))
 	check("a hold sizes only its own card", held["cards"]["a1"].size == Layout.card_size(Vector2i(80, 24), 14), held["cards"]["a1"])
 	var stale := Layout.sizes_of(terms, 14, { "a0@1": Vector2i(40, 10) })
@@ -110,7 +109,52 @@ func layout_tests() -> void:
 	check("grid_for rounds down", Layout.grid_for(Layout.term_size(Vector2i(132, 41), 14) + Vector2(8, 19), 14) == Vector2i(132, 41))
 	check("grid_for has a floor", Layout.grid_for(Vector2(5, 5), 14) == Layout.MIN_GRID)
 	check("grid_for has a ceiling", Layout.grid_for(Vector2(1e6, 1e6), 14) == Layout.MAX_GRID)
-	check("moved card keeps its spot", dragged["cards"]["b0"].position == Vector2(-500, -500))
+	box_tests(terms)
+
+
+## The project box wraps its cards wherever they stand, a project with a spot
+## leaves the flow, and a spot is a place in foreman's FloorLayout.
+func box_tests(terms: Dictionary) -> void:
+	var sizes := Layout.sizes_of(terms, 14)
+	var flowed := Layout.arrange(terms, sizes)
+	var alpha_box: Rect2 = flowed["projects"][0]["rect"]
+	var beta_box: Rect2 = flowed["projects"][1]["rect"]
+	check("project boxes do not overlap", not alpha_box.intersects(beta_box))
+	check("a box starts with its header above the first row", flowed["cards"]["a0"].position.y == alpha_box.position.y + Layout.PROJECT_HEADER)
+
+	var a0_key := Terminals.key_of(terms["a0"])
+	var out := Layout.no_spots()
+	out["terminals"][a0_key] = Vector2(-900, -700)
+	var dragged := Layout.arrange(terms, sizes, { "projects": { "alpha": flowed["projects"][0]["origin"] }, "terminals": out["terminals"] })
+	var box: Rect2 = dragged["projects"][0]["rect"]
+	var every := true
+	for a in ["a0", "a1", "a2", "a3", "a4"]:
+		every = every and box.encloses(dragged["cards"][a])
+	check("a card dragged out of its project is still in the box", every, box)
+	check("the dragged card stands at its offset from the origin", dragged["cards"]["a0"].position == flowed["projects"][0]["origin"] + Vector2(-900, -700), dragged["cards"]["a0"])
+	check("the header is above the topmost card", is_equal_approx(box.position.y, dragged["cards"]["a0"].position.y - Layout.PROJECT_HEADER), box)
+	check("the other cards of the project keep their places", dragged["cards"]["a1"] == flowed["cards"]["a1"], dragged["cards"]["a1"])
+
+	var moved := Layout.arrange(terms, sizes, { "projects": { "alpha": Vector2(7000, 5000) }, "terminals": {} })
+	check("a project with a spot has its origin there", moved["projects"][0]["origin"] == Vector2(7000, 5000), moved["projects"][0])
+	check("its cards go with it", moved["cards"]["a2"].position == Vector2(7000, 5000) + (flowed["cards"]["a2"].position - flowed["projects"][0]["origin"]))
+	check("a project that left the flow is not waited for", moved["projects"][1]["rect"].position == Vector2.ZERO, moved["projects"][1]["rect"])
+
+	var edit := Layout.forget_payload({ "projects": { "alpha": Vector2.ONE, "beta": Vector2.ONE }, "terminals": { a0_key: Vector2.ONE, "b0@5": Vector2.ONE } }, "alpha", [a0_key])
+	check("forgetting a project forgets it and its cards, not the others", edit == { "projects": { "alpha": null }, "terminals": { a0_key: null } }, edit)
+	var all := Layout.forget_payload({ "projects": { "alpha": Vector2.ONE }, "terminals": { a0_key: Vector2.ONE, "b0@5": Vector2.ONE } })
+	check("forgetting all names every spot", all["projects"].keys() == ["alpha"] and all["terminals"].size() == 2, all)
+	var kept := { "projects": { "alpha": Vector2(3.4, 5.6) }, "terminals": { a0_key: Vector2(-2.5, 8.0) } }
+	var payload := Layout.place_payload(kept, ["alpha"], [a0_key])
+	check("a place goes out in whole numbers", payload == { "projects": { "alpha": { "x": 3, "y": 6 } }, "terminals": { a0_key: { "x": -3, "y": 8 } } }, payload)
+	check("a place payload fits the CanvasPlace schema", JsonSchema.check(payload, Contract.schema_of("CanvasPlace")) == "")
+	check("so does a forget", JsonSchema.check(edit, Contract.schema_of("CanvasPlace")) == "")
+	Layout.apply(kept, edit)
+	check("applying a forget erases the places", kept["projects"].is_empty() and kept["terminals"].is_empty(), kept)
+	var layout := { "cards": {}, "canvas": { "projects": { "alpha": { "x": 4, "y": 6 } }, "terminals": { a0_key: { "x": -1, "y": 2 } } } }
+	check("a FloorLayout value fits the schema", JsonSchema.check(layout, Contract.schema_of("FloorLayout")) == "")
+	check("its places are the canvas's spots", Layout.spots_of(layout) == { "projects": { "alpha": Vector2(4, 6) }, "terminals": { a0_key: Vector2(-1, 2) } })
+	check("a value with no canvas has no spots", Layout.spots_of({ "cards": {} }) == Layout.no_spots())
 
 
 func lod_tests() -> void:
