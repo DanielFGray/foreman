@@ -11,7 +11,7 @@ import {
 } from "tasks";
 import { Fleet } from "./fleet.ts";
 import { HcFleet } from "./hc.ts";
-import { checkoutRepo, githubTracker } from "./github-tracker.ts";
+import { checkoutRepos, githubTracker } from "./github-tracker.ts";
 import { Github } from "./github.ts";
 import { Linear } from "./linear.ts";
 import { linearTracker } from "./linear-tracker.ts";
@@ -195,7 +195,9 @@ export const ProjectTracker = Layer.effect(
     const tasks = yield* TasksTracker;
     const fs = yield* FileSystem.FileSystem;
     const paths = yield* Paths;
-    const github = yield* githubTracker(yield* checkoutRepo(yield* Fleet, yield* Repository));
+    const github = yield* githubTracker(
+      (yield* checkoutRepos(yield* Fleet, yield* Repository)).repoOf,
+    );
     const choices = readPolicy(paths.policy).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.map(({ policy }) => policy),

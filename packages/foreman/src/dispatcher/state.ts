@@ -1,5 +1,5 @@
 import { Context, Effect, FileSystem, Option, Path, Queue, Ref, SubscriptionRef } from "effect";
-import { checkoutRepo } from "../github-tracker.ts";
+import { checkoutRepos } from "../github-tracker.ts";
 import { Fleet } from "../fleet.ts";
 import { Repository } from "../repository.ts";
 import { type DispatchFailure, nextFailure } from "./fleet-state.ts";
@@ -28,7 +28,9 @@ export interface DispatcherStateShape {
   /** The blind-seat warning last logged. */
   readonly lastBlind: Ref.Ref<string | undefined>;
   /** The GitHub repo of each project, cached per checkout. */
-  readonly repoOf: RepoOf;
+  readonly repoOf: Repos["repoOf"];
+  /** The GitHub repo of a checkout, cached. */
+  readonly repoAt: Repos["repoAt"];
   /** The policy file's file system, taken once and handed to every write. */
   readonly platform: Context.Context<FileSystem.FileSystem | Path.Path>;
 }
@@ -41,7 +43,7 @@ export class DispatcherState extends Context.Service<DispatcherState, Dispatcher
 export const makeDispatcherState = Effect.gen(function* () {
   const fleet = yield* Fleet;
   const repository = yield* Repository;
-  const repoOf = yield* checkoutRepo(fleet, repository);
+  const { repoOf, repoAt } = yield* checkoutRepos(fleet, repository);
   const fleetState = yield* SubscriptionRef.make<FleetState>(EMPTY_FLEET);
   const dispatchFailures = yield* Ref.make<ReadonlyMap<string, DispatchFailure>>(new Map());
   const everProbed = yield* Ref.make(false);
@@ -57,6 +59,7 @@ export const makeDispatcherState = Effect.gen(function* () {
     signedOut,
     lastBlind,
     repoOf,
+    repoAt,
     platform,
   } satisfies DispatcherStateShape;
 });
@@ -103,4 +106,4 @@ export const makeFailures = Effect.gen(function* () {
   return { recordFailure, clearFailure };
 });
 
-type RepoOf = Effect.Success<ReturnType<typeof checkoutRepo>>;
+type Repos = Effect.Success<ReturnType<typeof checkoutRepos>>;

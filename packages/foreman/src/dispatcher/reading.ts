@@ -57,7 +57,7 @@ export const makeReading = Effect.gen(function* () {
   const registry = yield* Registry;
   const dispatcherState = yield* DispatcherState;
   const state = dispatcherState.fleet;
-  const repoOf = dispatcherState.repoOf;
+  const repoAt = dispatcherState.repoAt;
   const everProbed = dispatcherState.everProbed;
   const dispatchFailures = dispatcherState.dispatchFailures;
   const lastBlind = dispatcherState.lastBlind;
@@ -365,9 +365,10 @@ export const makeReading = Effect.gen(function* () {
       // The GitHub repo of each project whose checkout is on GitHub, whatever
       // its tracker: the same read the pull-request landing makes, cached per
       // checkout once it answers. A checkout with no GitHub remote has none.
+      // The reading holds each checkout, so it asks by checkout (`repoAt`).
       const repos = new Map(
         yield* Effect.forEach(observation.everyProject, (project) =>
-          repoOf(project.name).pipe(
+          repoAt(project.directory).pipe(
             Effect.map((repo) => [[project.name, repo] as const]),
             Effect.orElseSucceed(() => []),
           ),

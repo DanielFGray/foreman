@@ -3,7 +3,9 @@ import { Duration, Effect, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
 import type { GhResult } from "./github.ts";
 import { fakeGh } from "./github-fixture.ts";
-import { githubTracker, splitBody, type IssueNode } from "./github-tracker.ts";
+import { checkoutRepos, githubTracker, splitBody, type IssueNode } from "./github-tracker.ts";
+import type { Fleet } from "./fleet.ts";
+import type { Repository } from "./repository.ts";
 import { TrackerError } from "./errors.ts";
 
 const node = (number: number, change: Partial<IssueNode> = {}): IssueNode => ({
@@ -302,5 +304,39 @@ describe("splitBody", () => {
       description: "Intro.\n\n## Notes\nMore.",
       definitionOfDone: "Tests pass.",
     });
+  });
+});
+
+describe("checkoutRepos", () => {
+  test("repoAt reads a checkout's repo once, and never resolves the projects", async () => {
+    const calls: Array<string | undefined> = [];
+    // Any use of the fleet or the repository would resolve the project set:
+    // a git call per space and an hc roster read per project, every reading.
+    const untouchable = new Proxy(
+      {},
+      {
+        get: (_, name) => {
+          throw new Error(`repoAt used ${String(name)}`);
+        },
+      },
+    );
+    const repos = await Effect.runPromise(
+      Effect.gen(function* () {
+        const { repoAt } = yield* checkoutRepos(
+          untouchable as Fleet["Service"],
+          untouchable as Repository["Service"],
+        );
+        return [yield* repoAt("/a"), yield* repoAt("/a"), yield* repoAt("/b")];
+      }).pipe(
+        Effect.provide(
+          fakeGh((_args, options) => {
+            calls.push(options.cwd);
+            return ok(`o/${options.cwd?.slice(1)}\n`);
+          }).layer,
+        ),
+      ),
+    );
+    expect(repos).toEqual(["o/a", "o/a", "o/b"]);
+    expect(calls).toEqual(["/a", "/b"]);
   });
 });

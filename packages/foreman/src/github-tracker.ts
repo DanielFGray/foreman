@@ -687,16 +687,33 @@ interface Snapshot {
 type Read = Exit.Exit<Snapshot, TrackerError>;
 
 /**
- * A project's GitHub repo, `OWNER/NAME`, read with `gh repo view` in its
- * checkout, so the repo is never stored. The checkout is found as the
- * dispatcher finds projects: the open spaces and the checkouts running
- * workers belong to. Each checkout's repo is read once per process.
+ * The GitHub repo, `OWNER/NAME`, of a checkout, read with `gh repo view` in
+ * it, so the repo is never stored. Each checkout's repo is read once per
+ * process. `repoAt` takes the checkout; `repoOf` takes a project and finds its
+ * checkout as the dispatcher finds projects (the open spaces and the
+ * checkouts running workers belong to), which costs a git call per space, so
+ * a caller that already holds the checkout asks `repoAt`.
  */
-export const checkoutRepo = (fleet: Fleet["Service"], repository: Repository["Service"]) =>
+export const checkoutRepos = (fleet: Fleet["Service"], repository: Repository["Service"]) =>
   Effect.gen(function* () {
     const github = yield* Github;
     const known = yield* Ref.make(new Map<string, string>());
-    return (project: string): Effect.Effect<string, TrackerError> =>
+    const repoAt = (directory: string): Effect.Effect<string, TrackerError> =>
+      Effect.gen(function* () {
+        const cached = (yield* Ref.get(known)).get(directory);
+        if (cached !== undefined) return cached;
+        const repo = (yield* github.run(
+          ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+          { cwd: directory },
+        )).trim();
+        yield* Ref.update(known, (all) => new Map(all).set(directory, repo));
+        return repo;
+      }).pipe(
+        Effect.mapError(
+          (error) => new TrackerError({ command: `repo at ${directory}`, detail: error.message }),
+        ),
+      );
+    const repoOf = (project: string): Effect.Effect<string, TrackerError> =>
       Effect.gen(function* () {
         const open = yield* openCheckouts(fleet, repository);
         const running = (yield* fleet.roster).flatMap((worker) =>
@@ -711,16 +728,7 @@ export const checkoutRepo = (fleet: Fleet["Service"], repository: Repository["Se
             detail: "no open space or running worker is in a checkout of that name",
           });
         }
-        const cached = (yield* Ref.get(known)).get(directory);
-        if (cached !== undefined) return cached;
-        const repo = (yield* github.run(
-          ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
-          {
-            cwd: directory,
-          },
-        )).trim();
-        yield* Ref.update(known, (all) => new Map(all).set(directory, repo));
-        return repo;
+        return yield* repoAt(directory);
       }).pipe(
         Effect.mapError((error) =>
           error._tag === "TrackerError"
@@ -728,4 +736,5 @@ export const checkoutRepo = (fleet: Fleet["Service"], repository: Repository["Se
             : new TrackerError({ command: `repo of ${project}`, detail: error.message }),
         ),
       );
+    return { repoAt, repoOf };
   });
