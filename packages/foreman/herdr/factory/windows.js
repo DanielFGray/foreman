@@ -95,6 +95,18 @@ export const windowSpec = (token) =>
 export const terminalWindowSpec = ({ terminal, title }) =>
   windowOf(`terminal/${terminal}`, { task: null, label: title }, terminal, { keep: true });
 
+// A project's pipeline editor (`pipeline-window.js`). Its key is per project,
+// so opening it again brings the open one back in place, and herdr remembers
+// where it was dropped. `url` is the UI server's, when the floor was given one.
+export const pipelineSpec = (project, url) => ({
+  mod: MOD,
+  kind: "window",
+  key: `pipeline-${project}`,
+  props: { part: "pipeline", project, ...(url === undefined ? {} : { url }) },
+  width: 1000,
+  height: 640,
+});
+
 // What the floor must do to its windows after a reading. `wanted` is the task
 // keys that have a window; `shown` is the terminal this floor last opened for
 // each, empty after a restart. `open` holds the tokens whose window must open

@@ -90,11 +90,10 @@ reading.
   (`findings.js`); the power reading has no per-project history, so the card
   shows figures only. A line draws its full pipeline when it is expanded (the
   expand button; kept in `localStorage` as `expanded`; the line spans the full
-  grid width), when the floor zoom reaches `EXPAND_ZOOM`, or while it holds the
-  selected task or the editor's focus. Drawing the pipeline is the render cost,
+  grid width), or when the floor zoom reaches `EXPAND_ZOOM`. Neither the
+  selected task nor an editor window widens a line. Drawing the pipeline is the render cost,
   so only those lines call `projectDrawing`; the `Pipeline` streams stay open
-  for every project. A project whose drawing has no blocks offers the three
-  standard pipelines (`StartFrom`) in its expanded line.
+  for every project. A full line is read-only: no "+" on wires, no block selection and no draft controls. A project whose drawing has no blocks offers a "draw a pipeline" button that opens its editor window.
   `herdr/factory/floor.js` picks the lines and the idle projects; `bun test`
   runs it.
 - **A line's drawing** comes from a `Pipeline` stream the mod keeps open for
@@ -199,13 +198,22 @@ reading.
   through the wire's corners, one straight slide per segment (a task that
   passed gates in one reading rides only the last wire). A token pulses while its agent runs. A click selects
   it; the side panel then shows the task, what it waits for, and its actions.
-- **Editing is always on** (`herdr/factory/desk.js`). A click on a block
-  selects it and focuses its line: the side panel shows the block's settings,
-  exits and instructions, and the tasks at it; the focused line shows a "+" on
-  each wire and the editor's prompt (`herdr/factory/editor.js`). Shift-click
-  picks blocks for a composite. Each change goes to the line's draft through
-  `PipelineEdit`, and a line with a draft shows save and discard. A composite
-  opened from a line is edited the same way through the `Composite` verbs.
+- **Editing is in a window per project** (`herdr/factory/pipeline-window.js`).
+  The floor's drawings are read-only. A click on a block, or the "edit" button
+  on a card or line, opens that project's editor: a floating window (`part:
+  "pipeline"`, key `pipeline-<project>`, so opening it again brings the open
+  one back in place and herdr remembers where it was dropped). It is another
+  copy of the mod with its own connection, `Pipeline` stream and editable desk
+  (`desk.js`; the floor's desk is the same class, read-only). In the window a
+  click on a block selects it and an inspector column shows the block's
+  settings, exits and instructions, and the tasks at it; the drawing shows a "+"
+  on each wire and the editor's prompt (`herdr/factory/editor.js`). Shift-click
+  picks blocks for a composite, and a drag moves a block. Each change goes to
+  the project's draft through `PipelineEdit`, and a draft shows save and
+  discard. A composite opened from the pipeline is edited the same way through
+  the `Composite` verbs. A project with no blocks starts from one of the
+  standard pipelines (`StartFrom`) in its window. The window takes no keyboard
+  when it opens, and only its title bar drags it: its body stops every press.
 - **A card answers what an agent waits on.** Claude Code reports its state to
   its terminal (OSC 7501, the Program Status Protocol), and `hc get` keeps the
   report. For each blocked or errored Claude Code agent the floor reads that
@@ -247,8 +255,8 @@ reading.
   below the floor (`main`). `split` and `tab` run herdr-app's `agent.focus`; an
   agent block shows the agent it chose. `main` runs `pane.focus` on
   the terminal's pane, which selects its space and tab. The side panel's
-  `agent` button does the same for the selected token and for each task at the
-  selected block; with any choice but `window`, a `window` button beside it
+  `agent` button does the same for the selected token (the editor window's
+  inspector has one for each task at the selected block); with any choice but `window`, a `window` button beside it
   opens the window instead.
 - **A task's window follows the task.** The window is a title bar (this mod,
   `part: "window"`) above the task's terminal. When the task's terminal
@@ -304,7 +312,7 @@ reading.
   each model spent, as cost, tokens or minutes. A click puts a row on the
   graph; a picked step row shows its parts and its run time (p50, p90, total), and
   the waste row its split by rung. The range, who launched the runs and the
-  project are filters; focusing a line sets the project. Foreman folds the
+  project are filters. Foreman folds the
   runs (`src/production.ts`, the `Production` verb; `src/production-view.ts`
   holds the Schemas), and the mod only draws. The mod asks again on each
   filter change and every minute, on either page, because the block labels
@@ -316,8 +324,8 @@ reading.
   drops the edits and saves made on top of it.
 - **Say** (`say.js`, `say-view.js`). A "say" button on each project card and one
   in the top bar open a small popup with a project picker and a text input; the
-  top bar's picker starts on the selected token's project, else the focused
-  line's. Submitting runs `foreman intake <project> <words>`
+  top bar's picker starts on the selected token's project, else the first
+  project. Submitting runs `foreman intake <project> <words>`
   (`src/intake-command.ts`), which sends the words into the project's live
   intake agent, or starts one in its checkout (`Fleet.intake`; the model is the
   config's `intake.model`, the instructions are `prompts/intake.md`), and prints
@@ -332,7 +340,7 @@ reading.
   `task` alert puts a red "!" on that task's token, a `line` alert (a stopped
   pipeline, an unreachable tracker, a held project) puts one on the line's
   header, and a `floor` alert has no icon. The tooltip gives the reason. A click
-  selects the token or focuses the line. The side panel still lists every alert
+  selects the token or expands the line. The side panel still lists every alert
   with its actions (`alertMarksOf` in `herdr/factory/floor.js`).
 - **Out-of-quota tag.** An agent block that cannot run now shows a red "quota"
   tag on its corner. Every seat its model rule may use is on a spent account.
@@ -359,7 +367,7 @@ reading.
   Enter shows it; Escape clears the group. The side panel lists each such agent as a row,
   longest waiting first, and a click shows its terminal where `factory_terminals`
   says.
-- **The side panel** shows the selected block, the selected token and the alerts, each with its
+- **The side panel** shows the selected token and the alerts, each with its
   actions. An action that ends or discards work (`cancel`, `close`, `kill`,
   `complete`, `release`, `requeue-fresh`) asks for a second click.
 

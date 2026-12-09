@@ -3,14 +3,11 @@
 // Pure rules here; the popup that asks is `say-view.js`.
 
 // The projects that can take words (those with a checkout, so an open space)
-// and the one the picker starts on: the selected token's project, else the
-// project the editor focuses, else the first.
-export const sayChoices = (boxes, tokenProject, focus) => {
+// and the one the picker starts on: the selected token's project, else the first.
+export const sayChoices = (boxes, tokenProject) => {
   const projects = boxes.filter((box) => box.directory !== null).map((box) => box.project);
-  const selected = [tokenProject, focus].find(
-    (project) => project !== null && project !== undefined && projects.includes(project),
-  );
-  return { projects, selected: selected ?? projects[0] ?? null };
+  const selected = projects.includes(tokenProject) ? tokenProject : projects[0];
+  return { projects, selected: selected ?? null };
 };
 
 // The popup's props: the picker's projects, and the one it starts on. A known

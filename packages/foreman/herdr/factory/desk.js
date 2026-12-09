@@ -1,8 +1,12 @@
 // The editing desk: every line's pipeline as foreman shows it, the requests
 // that change each one's draft, and the one block the operator has selected.
-// Editing is always on. A click on a block selects it and makes its line the
-// focused one; the focused line shows the "+" on its wires and what the editor
-// asks for next, and the side panel shows the selected block's settings.
+//
+// The floor's desk is read-only: it holds each line's reading for the cards and
+// the drawings, and a click on a block asks the floor to open that project's
+// editor window. A window's desk (`pipeline-window.js`) is editable: a click on
+// a block selects it and makes its line the focused one; the focused line shows
+// the "+" on its wires and what the editor asks for next, and the window's
+// inspector shows the selected block's settings.
 //
 // Each line reads its pipeline from a `Pipeline` stream, which foreman sends
 // again whenever the pipelines, drafts or prompts files change. A composite
@@ -27,10 +31,13 @@ import { droppedAt, moveOf } from "./block-drag.js";
 const FLOW = "across";
 
 export class Desk {
-  // `floor` gives the client, the zoom, and `later(fn)`, which runs `fn(cx)`
-  // with a context that outlives event handlers, for work a stream starts.
-  constructor(floor) {
+  // `floor` gives the client, the zoom, `redraw()`, `later(fn)` (which runs
+  // `fn(cx)` with a context that outlives event handlers, for work a stream
+  // starts), `flash`, `showAgent(token)` and `drawn(point)`. A read-only desk
+  // calls the floor's `editProject(project)` on a block's click.
+  constructor(floor, { editable = false } = {}) {
     this.floor = floor;
+    this.editable = editable;
     // By project: the line's pipeline requests, its stream, a stream failure,
     // and the composite definition open on it, if any.
     this.lines = new Map();
@@ -201,7 +208,6 @@ export class Desk {
       this.focus = project;
       this.selection = new Set();
       this.editor.abandon();
-      if (project !== null) this.floor.followLine(project);
     }
     this.selected = id;
     if (id === null) this.selection = new Set();
@@ -271,7 +277,8 @@ export class Desk {
 
   // ---- drawing ----
 
-  // One block on a line. A click selects it (shift-click picks it for a
+  // One block on a line. On the floor a click opens the project's editor
+  // window. In a window a click selects it (shift-click picks it for a
   // composite), or answers the editor when it waits for a block.
   blockView(t, project, shown, tokens, badge = null) {
     const z = this.zoom;
@@ -293,6 +300,7 @@ export class Desk {
         if (agent !== null) this.floor.showAgent(agent);
         return;
       }
+      if (!this.editable) return this.floor.editProject(project);
       if (focused && this.editor.clickedBlock(block, cx)) return;
       if (focused && event.modifiers?.shift === true && this.definition === null) {
         if (this.selection.has(block.id)) this.selection.delete(block.id);
@@ -310,9 +318,12 @@ export class Desk {
     return card(t, `block-${project}-${block.id}`, { onClick, selected: marked })
       .flex()
       .absolute()
-      .cursor_grab()
-      .on_mouse_down("left", (event, _cx) =>
-        this.pressBlock(project, shown, this.floor.drawn(event.position)),
+      .when(this.editable, (el) =>
+        // A press the mod does not stop drags the window instead.
+        el.cursor_grab().on_mouse_down("left", (event, cx) => {
+          cx.stop_propagation();
+          this.pressBlock(project, shown, this.floor.drawn(event.position));
+        }),
       )
       .left(block.x * z)
       .top(block.y * z)
@@ -347,7 +358,9 @@ export class Desk {
 
   // What sits under a line's name: its draft and its definition, with save
   // and discard, and, on the focused line, what the editor asks for next.
+  // Only an editable desk has them.
   tools(t, project) {
+    if (!this.editable) return null;
     const line = this.lines.get(project);
     if (line === undefined) return null;
     const shown = this.shownOf(line);
@@ -401,7 +414,7 @@ export class Desk {
       );
   }
 
-  // The selected block in the side panel: its words, the tasks at it, and its
+  // The selected block in the window's side column: its words, the tasks at it, and its
   // settings, exits and instructions.
   inspector(t, tokens) {
     const node = this.selectedNode();

@@ -1,7 +1,14 @@
 // Shows a terminal that is not a task's agent. The floor and its menu popup
 // (`menu-view.js`) are separate copies of the mod, so both call these.
 import { layoutOptions, openOverlay, panes, run, setShared, shared } from "herdr";
-import { placementOf, routeOf, terminalWindowSpec, TERMINAL_WINDOWS_KEY } from "./windows.js";
+import {
+  placementOf,
+  routeOf,
+  terminalWindowSpec,
+  TERMINAL_WINDOWS_KEY,
+  windowSpec,
+  WINDOWS_KEY,
+} from "./windows.js";
 
 // A shared list of keys (`windows.js`), empty when unset.
 export const listOf = (key) => {
@@ -19,6 +26,22 @@ export const showTerminal = (chip) => {
       return run("agent.focus", { terminal: chip.terminal });
     default:
       return windowTerminal(chip);
+  }
+};
+
+// Shows a task's agent where the layout's placement choice says. A window
+// stays beside the task (`WINDOWS_KEY`), so the floor follows it.
+export const showTaskAgent = (token) => {
+  switch (routeOf(placementOf(layoutOptions()), { task: true, agent: true })) {
+    case "window": {
+      const wanted = listOf(WINDOWS_KEY);
+      if (!wanted.includes(token.key)) setShared(WINDOWS_KEY, [...wanted, token.key]);
+      return openOverlay(windowSpec(token));
+    }
+    case "main":
+      return showInMain(token.terminal);
+    default:
+      return run("agent.focus", { terminal: token.terminal });
   }
 };
 
