@@ -4,7 +4,9 @@
 ## Wheel or pinch zooms about the pointer; dragging empty floor (or with the
 ## middle button anywhere) pans; dragging a title bar moves a card, and the
 ## spot is kept in user://layout.json. Double-click a card to fly to it, empty
-## floor (or F) to see everything. C toggles the CRT look.
+## floor (or F) to see everything. C toggles the CRT look. Click a live card's
+## screen to type into it; Shift+Esc, or a click anywhere else, stops typing.
+## Esc itself goes to the terminal, where programs use it.
 extends Node2D
 
 const Terminals := preload("res://src/terminals.gd")
@@ -33,6 +35,7 @@ var lot_rects := []        # [{ name, rect }]
 var moved := {}            # address -> Vector2, cards the operator dragged
 var crt := false
 var feed_note := ""
+var typing_card := ""      # address of the card keys go to, or ""
 
 var zoom := 0.2
 var pos := Vector2.ZERO
@@ -70,6 +73,8 @@ func _on_terminals(terminals: Dictionary) -> void:
 	feed_note = ""
 	for address in cards.keys():
 		if not terminals.has(address):
+			if address == typing_card:
+				typing_card = ""
 			cards[address].go_dark()
 			cards[address].queue_free()
 			cards.erase(address)
@@ -216,6 +221,9 @@ func _update_lod() -> void:
 		if card.is_live():
 			live[address] = true
 	var want := Lod.live_set(rects, view_rect(), zoom, live, Layout.CELL.y)
+	# The card being typed into stays live wherever the camera goes.
+	if typing_card != "" and not typing_card in want:
+		want.append(typing_card)
 	var settled := anchor == null and is_equal_approx(zoom, goal_zoom)
 	for address in cards:
 		var card: Node2D = cards[address]
@@ -229,6 +237,29 @@ func _update_lod() -> void:
 
 
 # --- input -----------------------------------------------------------------
+
+## Keys go to the typing card before anything else sees them, so the canvas's
+## own shortcuts (F, C, R...) are letters in the terminal while typing.
+func _input(event: InputEvent) -> void:
+	if typing_card == "" or not event is InputEventKey:
+		return
+	get_viewport().set_input_as_handled()
+	if event.pressed and event.keycode == KEY_ESCAPE and event.shift_pressed:
+		type_into("")
+		return
+	cards[typing_card].type(event)
+
+
+## Makes `address` the card keys go to ("" for none).
+func type_into(address: String) -> void:
+	if typing_card == address:
+		return
+	if typing_card != "" and cards.has(typing_card):
+		cards[typing_card].typing = false
+	typing_card = address
+	if address != "":
+		cards[address].typing = true
+
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
@@ -272,7 +303,12 @@ func _on_button(event: InputEventMouseButton) -> void:
 				_dragging = hit
 				_drag_offset = at - cards[hit].position
 				world.move_child(cards[hit], -1)
-			elif hit == "":
+				if hit != typing_card:
+					type_into("")
+			elif hit != "":
+				type_into(hit if cards[hit].is_live() else "")
+			else:
+				type_into("")
 				_panning = true
 
 
@@ -355,8 +391,10 @@ func _update_hud() -> void:
 			live += 1
 	var line := "%d terminals in %d projects   %d live   %d%%   %s" % [
 		cards.size(), lot_rects.size(), live, roundi(zoom * 100.0), "CRT" if crt else ""]
+	if typing_card != "":
+		line += "   typing into %s" % Terminals.title_of(cards[typing_card].record)
 	if feed_note != "":
 		line = feed_note + "\n" + line
 	elif cards.is_empty():
 		line = "waiting for hc…\n" + line
-	hud.text = line + "\nwheel zoom · drag floor pan · drag title move · double-click fly · F fit · C crt · R reset layout"
+	hud.text = line + "\nwheel zoom · drag floor pan · drag title move · click screen type · double-click fly · F fit · C crt · R reset layout"

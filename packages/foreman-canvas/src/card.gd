@@ -1,13 +1,16 @@
 ## One hc terminal on the canvas: a frame with a title bar, and, while it is
 ## live, the terminal's screen.
 ##
-## The screen is a godotty Terminal running `hc attach --observe <address>`
-## inside a SubViewport. The canvas shows the viewport's texture, so the
-## terminal renders at a resolution chosen for the zoom (crisp text when close,
-## cheap when far), and a CRT shader can treat the whole screen as one image.
-## Observing never types into or resizes the terminal, so a herdr-app pane
-## showing the same terminal is untouched. Freeing the Terminal ends its
-## observer process.
+## The screen is a godotty Terminal running `hc attach` inside a SubViewport.
+## The canvas shows the viewport's texture, so the terminal renders at a
+## resolution chosen for the zoom (crisp text when close, cheap when far), and
+## a CRT shader can treat the whole screen as one image.
+##
+## A card watches (`hc attach --observe`) until the operator picks it to type
+## into; then it attaches as a client that sends keys. hc sizes a terminal to
+## its attached client, and the card is always the terminal's own grid, so
+## neither kind of attach resizes it under a herdr-app pane showing it.
+## Freeing the Terminal ends its attach process.
 extends Node2D
 
 const Terminals := preload("res://src/terminals.gd")
@@ -15,6 +18,7 @@ const Layout := preload("res://src/layout.gd")
 const CRT := preload("res://src/crt.gdshader")
 const Fonts := preload("res://src/fonts.gd")
 
+const TYPING_COLOUR := Color("#f0c674")
 const STATUS_COLOURS := {
 	"working": Color("#e5b567"),
 	"blocked": Color("#e06c75"),
@@ -24,6 +28,18 @@ const STATUS_COLOURS := {
 
 var address := ""
 var record := {}
+## Whether keys typed on the canvas go to this terminal. Changing it while
+## live restarts the attach in the other kind.
+var typing := false:
+	set(value):
+		if value == typing:
+			return
+		typing = value
+		if is_live():
+			var at := _scale
+			go_dark()
+			go_live(at)
+		queue_redraw()
 var crt := false:
 	set(value):
 		crt = value
@@ -62,7 +78,13 @@ func set_hover(on: bool) -> void:
 		queue_redraw()
 
 
-## Starts the observer at `render_scale`, or re-renders a live one at a new
+## Sends one key event to the terminal; only a typing card takes them.
+func type(event: InputEvent) -> void:
+	if typing and is_live():
+		_viewport.push_input(event)
+
+
+## Starts the attach at `render_scale`, or re-renders a live one at a new
 ## scale. The Terminal keeps its logical size, so its grid never changes.
 func go_live(render_scale: float) -> void:
 	if is_live():
@@ -81,14 +103,16 @@ func go_live(render_scale: float) -> void:
 	_viewport.size_2d_override_stretch = true
 	_viewport.size = Vector2i((Vector2(logical) * _scale).ceil())
 	_viewport.transparent_bg = false
-	_viewport.gui_disable_input = true
+	_viewport.gui_disable_input = not typing
 	_terminal = ClassDB.instantiate("Terminal")
 	_terminal.font_size = Layout.FONT_SIZE
 	_terminal.login_shell = false
-	_terminal.shell = _observer_script()
+	_terminal.shell = _attach_script()
 	_terminal.size = Vector2(logical)
-	_terminal.focus_mode = Control.FOCUS_NONE
+	_terminal.focus_mode = Control.FOCUS_ALL if typing else Control.FOCUS_NONE
 	_viewport.add_child(_terminal)
+	if typing:
+		_terminal.grab_focus.call_deferred()
 	add_child(_viewport)
 	_sprite = Sprite2D.new()
 	_sprite.centered = false
@@ -126,7 +150,11 @@ func _draw() -> void:
 	draw_string(font, Vector2(22, 30), Terminals.title_of(record), HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.6, 22, Color("#d7dae0"))
 	var right := "%s  %s  %s" % [Terminals.program_of(record), status, address]
 	draw_string(font, Vector2(s.x * 0.6, 30), right.strip_edges(), HORIZONTAL_ALIGNMENT_RIGHT, s.x * 0.4 - 16, 18, Color("#8b92a5"))
-	draw_rect(Rect2(Vector2.ZERO, s), accent if _hover else Color("#363a46"), false, 3.0)
+	if typing:
+		draw_string(font, Vector2(s.x * 0.35, 30), "typing · shift+esc to stop", HORIZONTAL_ALIGNMENT_CENTER, s.x * 0.3, 18, TYPING_COLOUR)
+		draw_rect(Rect2(Vector2(-4, -4), s + Vector2(8, 8)), TYPING_COLOUR, false, 6.0)
+	else:
+		draw_rect(Rect2(Vector2.ZERO, s), accent if _hover else Color("#363a46"), false, 3.0)
 	if not is_live():
 		var body := Rect2(0, Layout.TITLE_H, s.x, s.y - Layout.TITLE_H)
 		var label := Terminals.program_of(record)
@@ -136,15 +164,17 @@ func _draw() -> void:
 		draw_string(font, Vector2(0, body.get_center().y + px * 0.35), label, HORIZONTAL_ALIGNMENT_CENTER, s.x, px, accent.darkened(0.15))
 
 
-## `shell` names a program and takes no arguments, so each observer runs a
-## two-line script written for its address.
-func _observer_script() -> String:
-	var dir := OS.get_user_data_dir().path_join("observe")
+## `shell` names a program and takes no arguments, so each attach runs a
+## two-line script written for its address and kind.
+func _attach_script() -> String:
+	var kind := "type" if typing else "observe"
+	var dir := OS.get_user_data_dir().path_join("attach")
 	DirAccess.make_dir_recursive_absolute(dir)
 	# A remote terminal's address is `machine/t7`; the file name keeps it flat.
-	var path := dir.path_join(address.validate_filename() + ".sh")
+	var path := dir.path_join("%s-%s.sh" % [address.validate_filename(), kind])
 	var file := FileAccess.open(path, FileAccess.WRITE)
-	file.store_string("#!/bin/sh\nexec hc attach --observe '%s'\n" % address)
+	var flag := "" if typing else " --observe"
+	file.store_string("#!/bin/sh\nexec hc attach%s '%s'\n" % [flag, address])
 	file.close()
 	OS.execute("chmod", PackedStringArray(["+x", path]))
 	return path
