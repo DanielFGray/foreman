@@ -4,7 +4,7 @@
 ## observer drawn at another size wraps or crops the screen hc sends it. The
 ## godotty Terminal node derives its grid from its pixel size and font size,
 ## so the size comes from godotty's cell metrics (`tests/probe.gd` measures
-## them against the godotty version scripts/fetch-godotty pins). The font size
+## them against the godotty build scripts/build-godotty makes). The font size
 ## is the operator's: a terminal's world cell is that font's cell, so a larger
 ## font makes every card larger against the project boxes and the belt. A card
 ## is rendered at whichever font size fits the screen (`Lod.render_font`), so
@@ -20,7 +20,7 @@ const MAX_GRID := Vector2i(400, 200)
 
 ## godotty's cell, in pixels, at each font size it is asked to draw. The cell
 ## is not linear in the font size (the font's metrics are rounded up), so the
-## table was measured: `tests/probe.gd` checks every row against the pinned
+## table was measured: `tests/probe.gd` checks every row against the built
 ## godotty. Its Terminal keeps TERM_PAD on each side of the cells.
 const CELLS := {
 	6: Vector2i(4, 9), 7: Vector2i(5, 11), 8: Vector2i(5, 12), 9: Vector2i(6, 13), 10: Vector2i(6, 14),

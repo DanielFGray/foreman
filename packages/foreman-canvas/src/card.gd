@@ -267,6 +267,12 @@ func _build(font: int) -> Dictionary:
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	var terminal: Control = ClassDB.instantiate("Terminal")
 	terminal.font_size = font
+	# The terminal's own default colours, set before it starts, so a reset
+	# inside it returns to the theme.
+	terminal.palette = Colours.palette()
+	terminal.foreground_color = Colours.role("foreground")
+	terminal.background_color = Colours.role("background")
+	terminal.cursor_color = Colours.role("cursor")
 	terminal.login_shell = false
 	terminal.shell = _attach_script()
 	terminal.size = px

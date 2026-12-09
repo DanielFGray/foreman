@@ -78,7 +78,9 @@ func _init() -> void:
 		check("zoom %s: sharp pixels, not smoothed" % z, card._sprite.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST)
 		var shot := root.get_texture().get_image()
 		await _check_margin(z, card, frame_colour)
-		midtone[z] = _midtone(shot.get_region(Rect2i(rect).intersection(Rect2i(Vector2i.ZERO, shot.get_size()))))
+		var screen := shot.get_region(Rect2i(rect).intersection(Rect2i(Vector2i.ZERO, shot.get_size())))
+		midtone[z] = _midtone(screen)
+		check("zoom %s: the screen's commonest colour is the theme's background" % z, _commonest(screen) == Colours.role("background").to_html(false), _commonest(screen))
 		print("sharp: zoom %.1f font %s  midtone %.3f  (camera %.3f, texture %s)" % [z, card.get("_font"), midtone[z], canvas.zoom, card._sprite.texture.get_size()])
 		if OS.get_environment("SHARP_SAVE") != "":
 			shot.save_png(OS.get_environment("SHARP_SAVE").path_join("zoom-%.1f.png" % z))

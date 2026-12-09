@@ -274,6 +274,11 @@ func theme_tests() -> void:
 		if file != "theme.gd" and not file.ends_with(".gdshader"):
 			for m in literal.search_all(text):
 				check("%s holds no colour literal" % file, false, text.substr(m.get_start(), 30))
+	# A card sets all four terminal colours from the theme, before the terminal starts.
+	var card_text := FileAccess.get_file_as_string("res://src/card.gd")
+	for property in ["palette = Colours.palette()", "foreground_color = Colours.role(\"foreground\")", "background_color = Colours.role(\"background\")", "cursor_color = Colours.role(\"cursor\")"]:
+		check("card.gd sets terminal.%s" % property, card_text.contains("terminal." + property))
+	check("the theme's palette is the 16 ANSI colours", Colours.palette().size() == 16 and Colours.palette()[1] == Colours.role("red"))
 	check("the floor names some roles", wanted.size() > 10, wanted)
 	for name in wanted:
 		check("role %s (used by %s) is in the theme" % [name, wanted[name]], Colours.has(name))
