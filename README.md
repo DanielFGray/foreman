@@ -111,9 +111,17 @@ directory (a drop-in sets `WorkingDirectory` to wherever you cloned):
 cd packages/foreman
 mkdir -p ~/.config/systemd/user/foreman.service.d
 printf '[Service]\nWorkingDirectory=%s\n' "$PWD" > ~/.config/systemd/user/foreman.service.d/cwd.conf
+mkdir -p ~/.config/systemd/user/foreman-plugins.service.d
+printf '[Service]\nWorkingDirectory=%s\n' "$(cd ../foreman-plugins && pwd)" > ~/.config/systemd/user/foreman-plugins.service.d/cwd.conf
+systemctl --user link "$PWD/systemd/foreman-plugins.service"
 systemctl --user link "$PWD/systemd/foreman.service"
 systemctl --user enable --now foreman.service
 ```
+
+`foreman.service` names `foreman-plugins.service` in `Wants=`, so starting
+foreman starts the plugin host (`packages/foreman-plugins`), which serves
+plugin views to the canvas on `127.0.0.1:7342`. Link the plugin unit first:
+systemd ignores a `Wants=` it cannot find, without an error.
 
 To add the pane to herdr-app:
 
