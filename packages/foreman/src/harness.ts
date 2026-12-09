@@ -51,7 +51,10 @@ export const harnessLaunch = (options: {
     case "cursor":
       // A task worktree is a folder cursor has never seen, and it asks before
       // working in one; foreman made this one, so the answer is known.
-      return { argv: [harnessProgram(kind), "--trust", ...launchArguments(options), prompt], env: {} };
+      return {
+        argv: [harnessProgram(kind), "--trust", ...launchArguments(options), prompt],
+        env: {},
+      };
     default:
       return { argv: [kind, ...launchArguments(options), prompt], env: {} };
   }
