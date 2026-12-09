@@ -18,7 +18,7 @@ export class Paths extends Context.Service<
     readonly policy: string;
     readonly pipelines: string;
     readonly drafts: string;
-    /** CommandKind definitions (`FOREMAN_COMMANDS`, else `commands.json` in the config directory). */
+    /** Command-kind definitions (`FOREMAN_COMMANDS`, else `commands.json` in the config directory). */
     readonly commands: string;
     /**
      * Where the operator placed each project's card on the factory floor
