@@ -34,7 +34,9 @@ or log the open decision and stop.
 ## Finish
 
 1. Run the full verification: definition of done, tests, linter, build. Update what
-   your change made stale.
+   your change made stale. Run each heavy one (the project's verify, a full test
+   suite, a large build or type-check) as `foreman heavy -- <command>`: other agents
+   share this machine's memory, and the queue runs it when there is room.
 2. Read the diff of your work, as the workspace section says, once as a stranger's
    diff: walk the definition of done and point at the code for each part. Fix what
    you find.
