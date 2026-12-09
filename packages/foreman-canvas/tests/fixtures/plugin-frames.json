@@ -1,0 +1,132 @@
+[
+ {
+  "_tag": "Opened",
+  "view": "spike/counter#1",
+  "slot": "hud.right"
+ },
+ {
+  "_tag": "Patch",
+  "view": "spike/counter#1",
+  "ops": [
+   {
+    "_tag": "Create",
+    "id": 1,
+    "tag": "stack"
+   },
+   {
+    "_tag": "Create",
+    "id": 2,
+    "tag": "text"
+   },
+   {
+    "_tag": "Text",
+    "id": 3,
+    "text": "count 0"
+   },
+   {
+    "_tag": "Insert",
+    "parent": 2,
+    "id": 3,
+    "before": null
+   },
+   {
+    "_tag": "Insert",
+    "parent": 1,
+    "id": 2,
+    "before": null
+   },
+   {
+    "_tag": "Create",
+    "id": 4,
+    "tag": "button"
+   },
+   {
+    "_tag": "Text",
+    "id": 5,
+    "text": "+"
+   },
+   {
+    "_tag": "Insert",
+    "parent": 4,
+    "id": 5,
+    "before": null
+   },
+   {
+    "_tag": "Listen",
+    "id": 4,
+    "events": [
+     "click"
+    ]
+   },
+   {
+    "_tag": "Insert",
+    "parent": 1,
+    "id": 4,
+    "before": null
+   },
+   {
+    "_tag": "Insert",
+    "parent": 0,
+    "id": 1,
+    "before": null
+   }
+  ]
+ },
+ {
+  "_tag": "Patch",
+  "view": "spike/counter#1",
+  "ops": [
+   {
+    "_tag": "SetText",
+    "id": 3,
+    "text": "count 1"
+   },
+   {
+    "_tag": "Listen",
+    "id": 4,
+    "events": [
+     "click"
+    ]
+   }
+  ]
+ },
+ {
+  "_tag": "Patch",
+  "view": "spike/counter#1",
+  "ops": [
+   {
+    "_tag": "SetText",
+    "id": 3,
+    "text": "count 2"
+   },
+   {
+    "_tag": "Listen",
+    "id": 4,
+    "events": [
+     "click"
+    ]
+   }
+  ]
+ },
+ {
+  "_tag": "Patch",
+  "view": "spike/counter#1",
+  "ops": [
+   {
+    "_tag": "Remove",
+    "id": 1
+   }
+  ]
+ },
+ {
+  "_tag": "Command",
+  "command": {
+   "_tag": "PanTo",
+   "project": "foreman"
+  }
+ },
+ {
+  "_tag": "Closed",
+  "view": "spike/counter#1"
+ }
+]
