@@ -2,7 +2,8 @@
 ## per project, on a floor the camera pans and zooms across.
 ##
 ## The wheel pans (Shift+wheel sideways); Ctrl+wheel or a pinch zooms about
-## the pointer; dragging empty floor (or with the middle button anywhere)
+## the pointer, and over a typing card's screen the mouse (wheel included, but
+## not Ctrl+wheel) goes to its terminal; dragging empty floor (or with the middle button)
 ## pans; dragging a title bar moves a card, and dragging its corner resizes
 ## the terminal; both are kept in user://layout.json. The × in a title bar
 ## closes the terminal, after a second click when that would end an agent or
@@ -68,6 +69,7 @@ var crt := false
 ## floor (Layout). Ctrl+= / Ctrl+- / Ctrl+0 change it.
 var font_size := Layout.FONT_SIZE
 var feed_note := ""
+var _grabbed := false      # a mouse press began on the typing card's screen and is still held
 var typing_card := ""      # address of the card keys go to, or ""
 
 var factory := {}          # the latest Factory value
@@ -513,6 +515,9 @@ func type_into(address: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _mouse_for_terminal(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton:
 		_on_button(event)
 	elif event is InputEventMouseMotion:
@@ -526,6 +531,42 @@ func _unhandled_input(event: InputEvent) -> void:
 		_zoom_at(event.factor, event.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		_on_key(event)
+
+
+## Gives the typing card's terminal the mouse while the pointer is over its
+## screen: buttons, motion and the wheel go to it (selection, copy, scrollback,
+## and reports to programs that ask for them), and the canvas does not pan,
+## drag or fly. Ctrl+wheel and pinch still zoom the canvas. A press that began
+## on the screen keeps the mouse until every button is up, wherever the pointer
+## goes, so a selection can be dragged past the card's edge. Returns whether
+## the terminal took the event.
+func _mouse_for_terminal(event: InputEvent) -> bool:
+	var card: Node2D = cards.get(typing_card)
+	if card == null or not card.is_live():
+		_grabbed = false
+		return false
+	if not (event is InputEventMouseButton or event is InputEventMouseMotion or event is InputEventPanGesture):
+		return false
+	var at := screen_to_world(event.position)
+	var over: bool = card.over_screen(at)
+	if event is InputEventMouseButton:
+		var wheel: bool = event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]
+		if wheel and event.ctrl_pressed:
+			return false
+		if event.pressed and not wheel and over:
+			_grabbed = true
+		elif not wheel and not event.pressed and _grabbed:
+			_grabbed = event.button_mask != 0
+		elif not (wheel and over):
+			return false
+	elif event is InputEventPanGesture:
+		if event.ctrl_pressed or not over:
+			return false
+	elif not (over or _grabbed):
+		return false
+	card.mouse(event, at)
+	# A bare pointer over the screen still lets the canvas track its hover.
+	return not (event is InputEventMouseMotion and not _grabbed)
 
 
 func _on_button(event: InputEventMouseButton) -> void:
