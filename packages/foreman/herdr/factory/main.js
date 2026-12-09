@@ -83,8 +83,8 @@ import {
   windowSpec,
   WINDOWS_KEY,
 } from "./windows.js";
-import { staleAsks } from "./question.js";
-import { readAsk, sendAnswer } from "./question-send.js";
+import { asksQuestions, DELIVERY_WAIT_MS, deliveryOf, staleAsks } from "./question.js";
+import { readAsk, sendAnswer, stillShown } from "./question-send.js";
 import { questionCard } from "./question-view.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
@@ -215,6 +215,7 @@ export default class Factory extends View {
     // The questions blocked agents wait on, by terminal (`pollAsks`).
     this.asks = new Map();
     this.asking = false;
+    this.checking = false;
     // The open start menu, { key, target }, and the agents it offers (read once).
     this.menu = null;
     this.agents = null;
@@ -276,10 +277,12 @@ export default class Factory extends View {
   }
 
   // Reads the question of each blocked Claude Code agent from hc (`staleAsks`
-  // picks them); `asks` holds them by terminal, `{ since, ask, sent? }`.
+  // picks them); `asks` holds them by terminal, `{ since, ask, sent?, delivery?,
+  // lost? }`. Each round also checks the answers sent (`checkDeliveries`).
   pollAsks() {
     const { drop, ask } = staleAsks(this.asks, agents());
     for (const terminal of drop) this.asks.delete(terminal);
+    this.checkDeliveries();
     if (ask.length === 0 || this.asking) return;
     this.asking = true;
     this.later(async () => {
@@ -288,6 +291,37 @@ export default class Factory extends View {
         this.asks.set(terminal, { since, ask: await readAsk(terminal).catch(() => null) });
       }
       this.asking = false;
+      this.redraw();
+    });
+  }
+
+  // For each answer sent and not yet seen to arrive: asks `deliveryOf` once
+  // it is old enough to judge, and records the verdict on the entry. An agent
+  // that still waits behind a screen that moved on is asked again.
+  checkDeliveries() {
+    if (this.checking) return;
+    const now = Date.now();
+    const due = [...this.asks].filter(
+      ([, entry]) => entry.sent !== undefined && now - entry.sent.at >= DELIVERY_WAIT_MS,
+    );
+    if (due.length === 0) return;
+    this.checking = true;
+    this.later(async () => {
+      try {
+      for (const [terminal, entry] of due) {
+        const agent = agents().find((one) => one.address === terminal);
+        const waiting = agent !== undefined && asksQuestions(agent) && agent.since === entry.since;
+        const onScreen = waiting && (await stillShown(terminal, entry.ask).catch(() => false));
+        const verdict = deliveryOf({ sentAt: entry.sent.at, now, waiting, onScreen });
+        if (this.asks.get(terminal) !== entry) continue;
+        if (verdict === "undelivered") this.asks.set(terminal, { ...entry, delivery: verdict });
+        else if (verdict === "expired")
+          this.asks.set(terminal, { since: entry.since, ask: entry.ask, lost: entry.sent.label });
+        else if (verdict === "delivered") this.asks.delete(terminal);
+      }
+      } finally {
+        this.checking = false;
+      }
       this.redraw();
     });
   }
@@ -318,7 +352,12 @@ export default class Factory extends View {
         ok: false,
         why: reasonOf(error),
       }));
-      if (result.ok) this.asks.set(terminal, { ...entry, sent: label });
+      if (result.ok)
+        this.asks.set(terminal, {
+          since: entry.since,
+          ask: entry.ask,
+          sent: { label, index, at: Date.now() },
+        });
       else this.flash = { text: `could not answer: ${result.why}`, failed: true };
       cx.notify();
     });

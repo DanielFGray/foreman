@@ -111,7 +111,7 @@ describe("spaceMenu", () => {
 
 describe("chipMenu with a question", () => {
   test("leads with the question and one answer per option", () => {
-    const items = chipMenu(chip, { question: "Which colour?", options: ["Red", "Blue"] });
+    const items = chipMenu(chip, { kind: "question", question: "Which colour?", options: ["Red", "Blue"] });
     expect(items.slice(0, 3).map((item) => item.id)).toEqual(["question", "answer:0", "answer:1"]);
     expect(items[2].act).toMatchObject({ do: "answer", terminal: "t1", index: 1 });
     expect(items[3].id).toBe("show");
