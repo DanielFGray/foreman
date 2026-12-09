@@ -14,15 +14,16 @@ const SEPARATOR = String.raw`\s*[-:|·•–—]\s+`;
 // Braille spinners, dingbats, geometric shapes and dots that lead a title.
 const LEADING = /^[\s⠀-⣿✀-➿⬀-⯿■-◿•·*]+/u;
 
+// Each program's name as a title prefix and as a suffix, built once: the
+// floor reads every pane's title on every render.
+const NAMES = PROGRAMS.map((program) => {
+  const name = program.replace(" ", String.raw`\s+`);
+  return [new RegExp(`^${name}(?:${SEPARATOR}|$)`, "iu"), new RegExp(`(?:${SEPARATOR})${name}$`, "iu")];
+});
+
 export const titleWords = (title) => {
   let words = (title ?? "").replace(LEADING, "").trim();
-  for (const program of PROGRAMS) {
-    const name = program.replace(" ", String.raw`\s+`);
-    words = words
-      .replace(new RegExp(`^${name}(?:${SEPARATOR}|$)`, "iu"), "")
-      .replace(new RegExp(`(?:${SEPARATOR})${name}$`, "iu"), "")
-      .trim();
-  }
+  for (const [prefix, suffix] of NAMES) words = words.replace(prefix, "").replace(suffix, "").trim();
   return words.replace(LEADING, "").replace(/\s+/gu, " ");
 };
 
