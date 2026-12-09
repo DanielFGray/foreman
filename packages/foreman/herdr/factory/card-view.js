@@ -143,16 +143,19 @@ const LIGHTS = {
   working: ["working", "An agent is working."],
   waiting: ["idle", "Tasks are waiting: for a slot, an approval, or the next step."],
   idle: ["dim", "Nothing to do."],
+  unbuilt: ["muted", "No pipeline yet: this project takes no task. The pencil opens it to start one."],
 };
 
 const light = (t, state, z) => {
   const [colour, tip] = LIGHTS[state];
+  // An unbuilt project's light is a hollow ring, like a building not yet placed.
   return div()
     .id(`light-${state}`)
     .size(8 * z)
     .rounded(8 * z)
     .flex_none()
-    .bg(t[colour])
+    .when(state === "unbuilt", (el) => el.border(1).border_color(t[colour]))
+    .when(state !== "unbuilt", (el) => el.bg(t[colour]))
     .tooltip(tip);
 };
 

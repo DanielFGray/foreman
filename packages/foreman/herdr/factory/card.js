@@ -75,7 +75,7 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
   const stuck = box.stopped.length + (box.unreachable === null ? 0 : 1);
   return {
     project: box.project,
-    light: lightOf(box.tokens, needsYou + stuck),
+    light: lightOf(box.tokens, needsYou + stuck, loaded && drawing.blocks.length === 0),
     tasks: box.tokens.length,
     // The tasks here that block a task in another project, for a tooltip.
     holds: box.holds.map((held) => `${held.key} ${held.label}`),
@@ -99,11 +99,13 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
 };
 
 // The card's status light, as a machine on a factory floor shows one: `alert`
-// when something waits on the operator, `working` while an agent runs,
-// `waiting` when tasks wait and none runs (out of slots, held, or between
-// steps), else `idle`.
-export const lightOf = (tokens, alerts) => {
+// when something waits on the operator, `unbuilt` when the project has no
+// pipeline (it takes no task until one is drawn), `working` while an agent
+// runs, `waiting` when tasks wait and none runs (out of slots, held, or
+// between steps), else `idle`.
+export const lightOf = (tokens, alerts, unbuilt = false) => {
   if (alerts > 0) return "alert";
+  if (unbuilt) return "unbuilt";
   if (tokens.some((token) => token.state === "running")) return "working";
   if (tokens.some((token) => token.state === "waiting")) return "waiting";
   return "idle";

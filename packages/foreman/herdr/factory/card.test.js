@@ -178,5 +178,7 @@ describe("lightOf", () => {
     expect(lightOf([token("a", "author", "running"), token("b", null)], 0)).toBe("working");
     expect(lightOf([token("b", null)], 0)).toBe("waiting");
     expect(lightOf([], 0)).toBe("idle");
+    expect(lightOf([token("b", null)], 0, true)).toBe("unbuilt");
+    expect(lightOf([], 2, true)).toBe("alert");
   });
 });
