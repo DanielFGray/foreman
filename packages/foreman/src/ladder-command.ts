@@ -126,6 +126,10 @@ const list = Command.make("list", { json }, ({ json }) =>
   Effect.gen(function* () {
     const rows = yield* ladderList();
     if (json) return yield* Console.log(JSON.stringify(rows, null, 2));
+    if (rows.length === 0)
+      return yield* Console.log(
+        "the ladder is empty: foreman models add <model> --harness <harness> --provider <provider>, then foreman ladder add <rung> <model>",
+      );
     for (const row of rows) {
       const record =
         row.slices === 0

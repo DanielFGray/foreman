@@ -51,6 +51,21 @@ describe("settings", () => {
     );
   };
 
+  test("a missing config file loads every default", async () => {
+    process.env["FOREMAN_CONFIG"] = join(
+      mkdtempSync(join(tmpdir(), "foreman-config-")),
+      "absent.jsonc",
+    );
+    expect(await loadPollInterval()).toBe(60);
+  });
+
+  test("a config file that does not parse still fails", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "foreman-config-")), "config.jsonc");
+    writeFileSync(file, "{ not json");
+    process.env["FOREMAN_CONFIG"] = file;
+    expect(loadPollInterval()).rejects.toThrow();
+  });
+
   test("intake.model defaults to opus", async () => {
     expect(await intakeModelOf("{}")).toBe("opus");
   });

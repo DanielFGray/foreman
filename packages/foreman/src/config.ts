@@ -23,10 +23,19 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
     // pulling in a parser or stripping comments by hand — which breaks on the
     // first "//" inside a string. The loader keys this off the extension, so a
     // config named .json is parsed strictly and comments in it are an error.
-    const raw = yield* Effect.tryPromise({
-      try: () => import(file).then((module) => module.default as unknown),
-      catch: (cause) => new ConfigError({ detail: `reading ${file}: ${cause}` }),
-    }).pipe(
+    //
+    // A missing file is the configuration of someone who has not written one:
+    // every field has a default, so it decodes as an empty file. A file that is
+    // present and does not parse still fails.
+    const present = yield* Effect.promise(() => Bun.file(file).exists());
+    const raw = yield* (
+      present
+        ? Effect.tryPromise({
+            try: () => import(file).then((module) => module.default as unknown),
+            catch: (cause) => new ConfigError({ detail: `reading ${file}: ${cause}` }),
+          })
+        : Effect.succeed({} as unknown)
+    ).pipe(
       Effect.flatMap((contents) =>
         Schema.decodeUnknownEffect(ConfigFile)(contents).pipe(
           Effect.mapError((cause) => new ConfigError({ detail: `parsing ${file}: ${cause}` })),
