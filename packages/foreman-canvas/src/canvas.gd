@@ -30,6 +30,7 @@ const Terminals := preload("res://src/terminals.gd")
 const Layout := preload("res://src/layout.gd")
 const Lod := preload("res://src/lod.gd")
 const Fonts := preload("res://src/fonts.gd")
+const Colours := preload("res://src/theme.gd")
 const CardScript := preload("res://src/card.gd")
 const FactoryWorld := preload("res://src/factory_world.gd")
 const VIEW_FILE := "user://layout.json"
@@ -94,6 +95,7 @@ var _font_note_until := 0  # msec ticks until which the HUD announces the font s
 
 
 func _ready() -> void:
+	_apply_theme()
 	_load_view()
 	_load_settings()
 	lots.draw.connect(_draw_lots)
@@ -220,15 +222,24 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	names.queue_redraw()
 
 
+## Gives the floor shader and the HUD their colours from the theme.
+func _apply_theme() -> void:
+	var mat := floor_rect.material as ShaderMaterial
+	mat.set_shader_parameter("floor_colour", Colours.role("floor"))
+	mat.set_shader_parameter("dot_colour", Colours.role("grid_dot"))
+	(hud.get_theme_stylebox("normal") as StyleBoxFlat).bg_color = Colours.role("panel")
+	hud.add_theme_color_override("font_color", Colours.role("label"))
+
+
 ## Close up, each lot's name sits in its header above the cards.
 func _draw_lots() -> void:
 	var font := Fonts.ui()
 	for lot in lot_rects:
 		var r: Rect2 = lot["rect"].grow(60)
-		lots.draw_rect(r, Color(1, 1, 1, 0.025))
-		lots.draw_rect(r, Color(1, 1, 1, 0.07), false, 4.0)
+		lots.draw_rect(r, Colours.role("lot_fill"))
+		lots.draw_rect(r, Colours.role("lot_edge"), false, 4.0)
 		if not _names_float():
-			lots.draw_string(font, r.position + Vector2(60, 150), lot["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 120, 110, Color("#aab2c5"))
+			lots.draw_string(font, r.position + Vector2(60, 150), lot["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 120, 110, Colours.role("label"))
 
 
 ## Far out, the header text would be a few pixels tall, so each name floats
@@ -243,8 +254,8 @@ func _draw_names() -> void:
 		var width := font.get_string_size(lot["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(px)).x
 		width = minf(width, r.size.x)
 		var at := Vector2(r.get_center().x - width * 0.5, r.position.y + px * 1.1)
-		names.draw_rect(Rect2(at - Vector2(px * 0.4, px * 1.05), Vector2(width + px * 0.8, px * 1.5)), Color(0.05, 0.055, 0.07, 0.8))
-		names.draw_string(font, at, lot["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x, int(px), Color("#d7dae0"))
+		names.draw_rect(Rect2(at - Vector2(px * 0.4, px * 1.05), Vector2(width + px * 0.8, px * 1.5)), Colours.role("plate"))
+		names.draw_string(font, at, lot["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x, int(px), Colours.role("text"))
 
 
 func _names_float() -> bool:

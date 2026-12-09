@@ -162,6 +162,22 @@ func _look_at(card, z: float) -> void:
 
 
 const Layout := preload("res://src/layout.gd")
+const Colours := preload("res://src/theme.gd")
+
+
+## The colour most pixels of the image have, as hex: a terminal's background
+## covers more of its screen than any one text colour does.
+func _commonest(img: Image) -> String:
+	var seen := {}
+	for y in img.get_height():
+		for x in img.get_width():
+			var hex := img.get_pixel(x, y).to_html(false)
+			seen[hex] = seen.get(hex, 0) + 1
+	var best := ""
+	for hex in seen:
+		if best == "" or seen[hex] > seen[best]:
+			best = hex
+	return best
 
 
 ## Screen pixels the sprite draws one texel across.

@@ -87,6 +87,13 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
   exactly; cell widths are not proportional to heights, so the frame is drawn
   around the text it shows (`Card.frame_size`), not at the layout's width.
   Zooms beyond the smallest and largest font's keep the zoom they have.
+- **Theme.** `src/theme.gd` holds every colour as a named role: the card and
+  floor roles, the 16 ANSI colours with foreground, background and cursor, and
+  the semantic roles (status, token state, block kind, typing, close) that name
+  one of those. Floor code asks `Colours.role("name")`; `tests/run.gd` fails on
+  a colour literal elsewhere in `src/`. Terminals keep godotty's own palette
+  until godotty's Terminal takes palette, foreground and background
+  properties.
 - **CRT.** Press C. `src/crt.gdshader` adds curvature, scanlines tied to the
   terminal's rows, colour fringing and a vignette. It works on the whole
   screen image because the screen is a texture.

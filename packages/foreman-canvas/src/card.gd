@@ -24,19 +24,12 @@ const Terminals := preload("res://src/terminals.gd")
 const Layout := preload("res://src/layout.gd")
 const CRT := preload("res://src/crt.gdshader")
 const Fonts := preload("res://src/fonts.gd")
+const Colours := preload("res://src/theme.gd")
 
 signal released(address: String)
 
-const TYPING_COLOUR := Color("#f0c674")
-const CLOSE_COLOUR := Color("#e06c75")
 const GRIP := 40.0
 const SWAP_S := 0.3           # how long a new Terminal draws before it replaces the live one
-const STATUS_COLOURS := {
-	"working": Color("#e5b567"),
-	"blocked": Color("#e06c75"),
-	"idle": Color("#7fb4ca"),
-	"done": Color("#8fbf7f"),
-}
 
 var address := ""
 var record := {}
@@ -335,39 +328,41 @@ func go_dark() -> void:
 func _draw() -> void:
 	var s := frame_size()
 	var status := Terminals.status_of(record)
-	var accent: Color = STATUS_COLOURS.get(status, Color("#5c6370"))
+	var accent := Colours.pick("status_", status)
+	var typing_colour := Colours.role("typing")
+	var close_colour := Colours.role("close")
 	var font := Fonts.ui()
-	draw_rect(Rect2(Vector2(10, 14), s), Color(0, 0, 0, 0.35))
-	draw_rect(Rect2(Vector2.ZERO, s), Color("#1a1b21"))
-	draw_rect(Rect2(0, 0, s.x, Layout.TITLE_H), Color("#262832") if not _hover else Color("#30333f"))
+	draw_rect(Rect2(Vector2(10, 14), s), Colours.role("shadow"))
+	draw_rect(Rect2(Vector2.ZERO, s), Colours.role("background"))
+	draw_rect(Rect2(0, 0, s.x, Layout.TITLE_H), Colours.role("surface") if not _hover else Colours.role("raised"))
 	draw_rect(Rect2(0, 0, 8, Layout.TITLE_H), accent)
-	draw_string(font, Vector2(22, 30), Terminals.title_of(record), HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.6, 22, Color("#d7dae0"))
+	draw_string(font, Vector2(22, 30), Terminals.title_of(record), HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.6, 22, Colours.role("text"))
 	var right := "%s  %s  %s" % [Terminals.program_of(record), status, address]
-	draw_string(font, Vector2(s.x * 0.6, 30), right.strip_edges(), HORIZONTAL_ALIGNMENT_RIGHT, s.x * 0.4 - 16, 18, Color("#8b92a5"))
+	draw_string(font, Vector2(s.x * 0.6, 30), right.strip_edges(), HORIZONTAL_ALIGNMENT_RIGHT, s.x * 0.4 - 16, 18, Colours.role("muted"))
 	if is_armed() or closing:
-		draw_rect(Rect2(0, 0, s.x, Layout.TITLE_H), CLOSE_COLOUR.darkened(0.45))
+		draw_rect(Rect2(0, 0, s.x, Layout.TITLE_H), close_colour.darkened(0.45))
 		var what := "closing…" if closing else "click × again to close %s" % Terminals.program_of(record)
-		draw_string(font, Vector2(22, 30), what, HORIZONTAL_ALIGNMENT_LEFT, s.x - Layout.TITLE_H - 30, 22, Color.WHITE)
+		draw_string(font, Vector2(22, 30), what, HORIZONTAL_ALIGNMENT_LEFT, s.x - Layout.TITLE_H - 30, 22, Colours.role("text_bright"))
 	elif typing:
-		draw_string(font, Vector2(s.x * 0.35, 30), "typing · shift+esc to stop", HORIZONTAL_ALIGNMENT_CENTER, s.x * 0.3, 18, TYPING_COLOUR)
+		draw_string(font, Vector2(s.x * 0.35, 30), "typing · shift+esc to stop", HORIZONTAL_ALIGNMENT_CENTER, s.x * 0.3, 18, typing_colour)
 	if typing:
-		draw_rect(Rect2(Vector2(-4, -4), s + Vector2(8, 8)), TYPING_COLOUR, false, 6.0)
+		draw_rect(Rect2(Vector2(-4, -4), s + Vector2(8, 8)), typing_colour, false, 6.0)
 	else:
-		draw_rect(Rect2(Vector2.ZERO, s), accent if _hover else Color("#363a46"), false, 3.0)
+		draw_rect(Rect2(Vector2.ZERO, s), accent if _hover else Colours.role("border"), false, 3.0)
 	# The close button and the corner grip.
 	var x := close_rect()
-	var mark := CLOSE_COLOUR if is_armed() or _hover else Color("#8b92a5")
+	var mark := close_colour if is_armed() or _hover else Colours.role("muted")
 	var c := x.get_center()
 	draw_line(c - Vector2(9, 9), c + Vector2(9, 9), mark, 3.0)
 	draw_line(c + Vector2(-9, 9), c + Vector2(9, -9), mark, 3.0)
 	if _hover or preview != Vector2i.ZERO:
 		for i in 3:
 			var k := 10.0 + i * 10.0
-			draw_line(s - Vector2(k, 4), s - Vector2(4, k), Color("#8b92a5"), 3.0)
+			draw_line(s - Vector2(k, 4), s - Vector2(4, k), Colours.role("muted"), 3.0)
 	if preview != Vector2i.ZERO:
 		var p := Layout.card_size(preview, font_size)
-		draw_rect(Rect2(Vector2.ZERO, p), TYPING_COLOUR, false, 4.0)
-		draw_string(font, p - Vector2(320, 24), "%d × %d" % [preview.x, preview.y], HORIZONTAL_ALIGNMENT_RIGHT, 300, 28, TYPING_COLOUR)
+		draw_rect(Rect2(Vector2.ZERO, p), typing_colour, false, 4.0)
+		draw_string(font, p - Vector2(320, 24), "%d × %d" % [preview.x, preview.y], HORIZONTAL_ALIGNMENT_RIGHT, 300, 28, typing_colour)
 	if not is_live():
 		var body := Rect2(0, Layout.TITLE_H, s.x, s.y - Layout.TITLE_H)
 		var label := Terminals.program_of(record)
