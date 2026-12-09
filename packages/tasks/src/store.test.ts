@@ -254,6 +254,18 @@ describe("refusals", () => {
     expect(Option.map(epic, (item) => item.status)).toEqual(Option.some("draft"));
   });
 
+  test("list by status finds an epic by its derived status, not its stored one", async () => {
+    const [epic, listed] = await withTasks((tasks) =>
+      Effect.gen(function* () {
+        const epic = yield* tasks.add({ title: "Drafting", project: "listing", type: "epic" });
+        yield* tasks.add({ title: "Sketch", project: "listing", parent: epic, status: "draft" });
+        return [epic, yield* tasks.list({ project: "listing", status: "draft" })] as const;
+      }),
+    );
+    expect(listed.map((item) => item.id).toSorted()).toContain(epic);
+    expect(listed.every((item) => item.status === "draft")).toBe(true);
+  });
+
   test("an epic's status is derived, so only done and cancel set it", async () => {
     const refused = await withTasks((tasks) => tasks.send(ids.epic!, "start").pipe(Effect.flip));
     expect(refused).toMatchObject({

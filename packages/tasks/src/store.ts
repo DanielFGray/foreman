@@ -144,6 +144,12 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
               ...Option.toArray(Option.map(filter.project, (project) => sql`project = ${project}`)),
               ...Option.toArray(Option.map(filter.type, (type) => sql`type = ${type}`)),
               ...Option.toArray(Option.map(filter.parent, (parent) => sql`parent_id = ${parent}`)),
+              // A task's stored status is the one it is shown under, so the store
+              // drops the others before decoding; an epic's comes from its
+              // children, so every epic is read and filtered below.
+              ...Option.toArray(
+                Option.map(filter.status, (status) => sql`(type = 'epic' OR status = ${status})`),
+              ),
               ...Option.toArray(
                 Option.flatMap(filter.labels, (labels) =>
                   labels.length === 0 ? Option.none() : Option.some(labelled(labels)),
