@@ -7,6 +7,7 @@ const Lod := preload("res://src/lod.gd")
 const FactoryWorld := preload("res://src/factory_world.gd")
 const JsonSchema := preload("res://src/json_schema.gd")
 const Contract := preload("res://src/contract.gd")
+const PluginView := preload("res://src/plugin_view.gd")
 
 var failures := 0
 var count := 0
@@ -26,6 +27,7 @@ func _init() -> void:
 	lod_tests()
 	factory_world_tests()
 	contract_tests()
+	plugin_tests()
 	print("%d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -177,8 +179,105 @@ func contract_tests() -> void:
 	for tag in Contract.STREAMS:
 		check("the %s schema uses only keywords the decoder knows" % tag, JsonSchema.unknown_keywords(Contract.schema_of(tag)).is_empty(),
 			JsonSchema.unknown_keywords(Contract.schema_of(tag)))
+	check("the PluginEvent schema uses only keywords the decoder knows", JsonSchema.unknown_keywords(Contract.schema_of("PluginEvent")).is_empty())
 	var schema := { "type": "object", "required": ["n"], "properties": { "n": { "type": "integer" }, "s": { "anyOf": [{ "type": "string", "enum": ["a"] }, { "type": "null" }] } } }
 	check("decodes", JsonSchema.check({ "n": 2.0, "s": null }, schema) == "")
 	check("refuses a non-integer", JsonSchema.check({ "n": 2.5 }, schema) != "")
 	check("refuses a missing key", JsonSchema.check({}, schema) != "")
 	check("refuses a literal outside the enum", JsonSchema.check({ "n": 1, "s": "b" }, schema) != "")
+
+
+## A tree of Controls as text: each Label or Button with its text, each
+## container with its children.
+func shape(c: Node) -> String:
+	if c is Label or c is Button:
+		return "%s(%s)" % [c.get_class(), c.text]
+	var kids := []
+	for child in c.get_children():
+		kids.append(shape(child))
+	return "%s[%s]" % [c.get_class(), ",".join(kids)]
+
+
+func find_button(c: Node) -> Button:
+	if c is Button:
+		return c
+	for child in c.get_children():
+		var found := find_button(child)
+		if found != null:
+			return found
+	return null
+
+
+func plugin_tests() -> void:
+	var frames: Array = JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/plugin-frames.json"))
+	var decoded := true
+	for frame in frames:
+		var d := Contract.decode("Views", frame)
+		decoded = decoded and d.has("value")
+		if d.has("error"):
+			check("fixture frame decodes", false, d["error"])
+	check("every recorded frame decodes against the contract", decoded)
+	check("a frame the contract refuses is refused", Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "hud.middle" }).has("error"))
+	check("an event the contract refuses is refused", JsonSchema.check({ "view": "v", "node": 1.5, "event": "click", "payload": {} }, Contract.schema_of("PluginEvent")) != "")
+
+	# The recorded session, frame by frame: the Control tree after each one.
+	var view: RefCounted
+	var seen := []
+	var after_close := true
+	for frame in frames:
+		match frame["_tag"]:
+			"Opened":
+				view = PluginView.new(frame["view"], frame["slot"])
+				check("opens in its slot", view.slot == "hud.right")
+				check("opens as an empty container", shape(view.root) == "PanelContainer[VBoxContainer[]]", shape(view.root))
+			"Patch":
+				view.apply(frame["ops"])
+				seen.append(shape(view.root))
+			"Closed":
+				view.close()
+				after_close = view.root == null
+	check("the first patch builds the tree", seen[0] == "PanelContainer[VBoxContainer[VBoxContainer[Label(count 0),Button(+)]]]", seen[0])
+	check("the count goes to 1 then 2", seen[1].contains("Label(count 1)") and seen[2].contains("Label(count 2)"), seen)
+	check("Remove empties the container", seen[3] == "PanelContainer[VBoxContainer[]]", seen[3])
+	check("Closed drops the container", after_close)
+
+	# A click goes out as an Event on the button's node.
+	var events := []
+	var clicking := PluginView.new("spike/counter#1", "hud.right")
+	clicking.event.connect(func(v, n, name, payload): events.append([v, n, name, payload]))
+	clicking.apply(frames[1]["ops"])
+	var button := find_button(clicking.root)
+	button.pressed.emit()
+	check("a click is an Event on the button's node", events == [["spike/counter#1", 4, "click", {}]], events)
+	clicking.apply([{ "_tag": "Listen", "id": 4, "events": [] }])
+	button.pressed.emit()
+	check("a node that stopped listening sends nothing", events.size() == 1, events)
+	clicking.close()
+
+	# Insert order, reparenting, text joins, unknown tags and stale nodes.
+	var tree := PluginView.new("v", "hud.left")
+	tree.apply([
+		{ "_tag": "Create", "id": 1, "tag": "row" },
+		{ "_tag": "Create", "id": 2, "tag": "text" },
+		{ "_tag": "Create", "id": 3, "tag": "text" },
+		{ "_tag": "Create", "id": 4, "tag": "stack" },
+		{ "_tag": "Text", "id": 5, "text": "a" },
+		{ "_tag": "Text", "id": 6, "text": "b" },
+		{ "_tag": "Insert", "parent": 2, "id": 6, "before": null },
+		{ "_tag": "Insert", "parent": 2, "id": 5, "before": 6 },
+		{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+		{ "_tag": "Insert", "parent": 1, "id": 3, "before": 2 },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+		{ "_tag": "Create", "id": 7, "tag": "marquee" },
+		{ "_tag": "Insert", "parent": 0, "id": 7, "before": null },
+		{ "_tag": "Insert", "parent": 0, "id": 4, "before": 1 },
+	])
+	check("text children join in order; before puts a node ahead", shape(tree.root) == "PanelContainer[VBoxContainer[VBoxContainer[],HBoxContainer[Label(),Label(ab)],Label(unknown element <marquee>)]]", shape(tree.root))
+	tree.apply([{ "_tag": "Insert", "parent": 4, "id": 2, "before": null }])
+	check("an Insert of a parented node moves it", shape(tree.root) == "PanelContainer[VBoxContainer[VBoxContainer[Label(ab)],HBoxContainer[Label()],Label(unknown element <marquee>)]]", shape(tree.root))
+	tree.apply([{ "_tag": "Remove", "id": 5 }, { "_tag": "Prop", "id": 4, "name": "gap", "value": 12 }, { "_tag": "Prop", "id": 4, "name": "nonsense", "value": 1 }])
+	check("Remove of a text node updates its parent's text", shape(tree.root).contains("Label(b)"), shape(tree.root))
+	var before := shape(tree.root)
+	tree.apply([{ "_tag": "SetText", "id": 99, "text": "x" }, { "_tag": "Insert", "parent": 98, "id": 1, "before": null }, { "_tag": "Remove", "id": 97 }])
+	check("operations on nodes that are gone change nothing", shape(tree.root) == before)
+	tree.close()

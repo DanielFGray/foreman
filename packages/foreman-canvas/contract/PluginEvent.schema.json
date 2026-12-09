@@ -1,0 +1,28 @@
+{
+ "dialect": "draft-2020-12",
+ "schema": {
+  "type": "object",
+  "properties": {
+   "view": {
+    "type": "string"
+   },
+   "node": {
+    "type": "integer",
+    "minimum": -9007199254740991,
+    "maximum": 9007199254740991
+   },
+   "event": {
+    "type": "string"
+   },
+   "payload": {}
+  },
+  "required": [
+   "view",
+   "node",
+   "event",
+   "payload"
+  ],
+  "additionalProperties": true
+ },
+ "definitions": {}
+}

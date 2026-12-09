@@ -15,9 +15,13 @@
 import { Option, Schema as S } from "effect";
 import { RpcSchema } from "effect/rpc";
 import { Factory, Pipeline } from "foreman/ui-contract";
+import { Event, Views } from "foreman-plugins/src/contract.ts";
 
-/** The streams the canvas reads. */
-export const STREAMS = { Factory, Pipeline } as const;
+/** The streams the canvas reads, by the schema file each decodes against. */
+export const STREAMS = { Factory, Pipeline, PluginFrame: Views } as const;
+
+/** The calls the canvas makes, by schema file: the schema is of the call's payload. */
+export const CALLS = { PluginEvent: Event } as const;
 
 /** The JSON a stream's values are sent as, for one Rpc of the contract. */
 export const wireSchema = (rpc: (typeof STREAMS)[keyof typeof STREAMS]) => {
@@ -26,16 +30,20 @@ export const wireSchema = (rpc: (typeof STREAMS)[keyof typeof STREAMS]) => {
   return S.toCodecJson(stream.value.success);
 };
 
-const documentOf = (rpc: (typeof STREAMS)[keyof typeof STREAMS]) =>
-  JSON.stringify(S.toJsonSchemaDocument(S.toEncoded(wireSchema(rpc))), null, 1) + "\n";
+const documentOf = (codec: S.Top) => JSON.stringify(S.toJsonSchemaDocument(S.toEncoded(codec)), null, 1) + "\n";
+
+/** Every schema file to write: its name and text. */
+const files = (): [string, string][] => [
+  ...Object.entries(STREAMS).map(([name, rpc]): [string, string] => [name, documentOf(wireSchema(rpc))]),
+  ...Object.entries(CALLS).map(([name, rpc]): [string, string] => [name, documentOf(S.toCodecJson(rpc.payloadSchema))]),
+];
 
 if (import.meta.main) {
   const check = process.argv.includes("--check");
   const dir = new URL("../contract/", import.meta.url);
   let stale = 0;
-  for (const [tag, rpc] of Object.entries(STREAMS)) {
+  for (const [tag, text] of files()) {
     const path = new URL(`${tag}.schema.json`, dir);
-    const text = documentOf(rpc);
     if (!check) {
       await Bun.write(path, text);
     } else if ((await Bun.file(path).exists() ? await Bun.file(path).text() : "") !== text) {

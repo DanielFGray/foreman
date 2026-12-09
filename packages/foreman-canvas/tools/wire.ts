@@ -19,17 +19,11 @@
  * Usage: bun tools/wire.ts  (exits 1 on any difference)
  */
 import { Arbitrary, Effect, Schema as S } from "effect";
-import { uiSerialization } from "foreman/ui-serialization";
 import { STREAMS, wireSchema } from "./contract.ts";
+import { fake, QUIET, url, server, type Frame, type Session } from "./wire-kit.ts";
 
-const serializer = uiSerialization.makeUnsafe();
-
-const TIMEOUT = 20_000;
-const QUIET = 800;
 const here = new URL("..", import.meta.url).pathname;
 const rpcJs = new URL("../../foreman/herdr/factory/rpc.js", import.meta.url).pathname;
-
-type Frame = { conn: number; message: any };
 
 // --- the values the server sends -------------------------------------------
 
@@ -99,75 +93,6 @@ const A = factory(2, 1);
 const B = factory(1, 3);
 for (const value of [A, B]) S.decodeUnknownSync(wireSchema(STREAMS.Factory))(value);
 
-// --- the fake server ---------------------------------------------------------
-
-class Session {
-  frames: Array<Frame> = [];
-  taken = new Set<number>();
-  conn = 0;
-  socket: any = null;
-  wake: () => void = () => {};
-
-  open(ws: any) {
-    this.conn++;
-    this.socket = ws;
-    this.wake();
-  }
-  frame(ws: any, text: string) {
-    if (ws !== this.socket) return;
-    this.frames.push({ conn: this.conn, message: JSON.parse(text) });
-    this.wake();
-  }
-  // As the UI server writes its messages.
-  send(message: unknown) {
-    this.socket.send(serializer.encode(message) as string);
-  }
-  drop() {
-    this.socket.close();
-    this.socket = null;
-  }
-
-  /** The first frame not yet taken that `match` accepts, waiting for one. */
-  async expect(what: string, match: (f: Frame) => boolean): Promise<any> {
-    const deadline = Date.now() + TIMEOUT;
-    for (;;) {
-      const at = this.frames.findIndex((f, i) => !this.taken.has(i) && match(f));
-      if (at >= 0) {
-        this.taken.add(at);
-        return this.frames[at]!.message;
-      }
-      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-      await new Promise<void>((resolve) => {
-        this.wake = resolve;
-        setTimeout(resolve, 100);
-      });
-    }
-  }
-
-  async connected(n: number) {
-    const deadline = Date.now() + TIMEOUT;
-    while (this.conn < n) {
-      if (Date.now() > deadline) throw new Error(`timed out waiting for connection ${n}`);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-}
-
-let session = new Session();
-
-const server = Bun.serve({
-  port: 0,
-  hostname: "127.0.0.1",
-  fetch(req, srv) {
-    return srv.upgrade(req) ? undefined : new Response("websocket only", { status: 400 });
-  },
-  websocket: {
-    open: (ws) => session.open(ws),
-    message: (ws, text) => session.frame(ws, String(text)),
-  },
-});
-const url = `ws://127.0.0.1:${server.port}/rpc`;
-
 const request = (tag: string, conn: number, project?: string) => (f: Frame) =>
   f.conn === conn &&
   f.message._tag === "Request" &&
@@ -197,50 +122,6 @@ async function scenario(s: Session) {
 }
 
 // --- the rpc.js client -------------------------------------------------------
-
-/** herdr-app's `websocket` module, over Bun's WebSocket. */
-class ShimSocket {
-  queue: Array<string> = [];
-  waiting: Array<{ resolve: (s: string) => void; reject: (e: Error) => void }> = [];
-  closed: Error | null = null;
-  constructor(readonly ws: WebSocket) {
-    ws.addEventListener("message", (e) => {
-      const w = this.waiting.shift();
-      if (w) w.resolve(String(e.data));
-      else this.queue.push(String(e.data));
-    });
-    ws.addEventListener("close", () => {
-      this.closed = new Error("closed");
-      for (const w of this.waiting.splice(0)) w.reject(this.closed);
-    });
-  }
-  static connect(target: string): Promise<ShimSocket> {
-    return new Promise((resolve, reject) => {
-      const ws = new WebSocket(target);
-      ws.addEventListener("open", () => resolve(new ShimSocket(ws)), { once: true });
-      ws.addEventListener("error", () => reject(new Error("connect failed")), { once: true });
-    });
-  }
-  read(): Promise<string> {
-    const next = this.queue.shift();
-    if (next !== undefined) return Promise.resolve(next);
-    if (this.closed) return Promise.reject(this.closed);
-    return new Promise((resolve, reject) => this.waiting.push({ resolve, reject }));
-  }
-  async write(text: string) {
-    this.ws.send(text);
-  }
-  async close() {
-    this.ws.close();
-  }
-}
-
-Bun.plugin({
-  name: "herdr-websocket",
-  setup(build) {
-    build.module("websocket", () => ({ exports: { WebSocket: ShimSocket }, loader: "object" }));
-  },
-});
 
 /** The canvas's rule: the box with the most tokens, the first on a tie. */
 const busiest = (value: any): string => {
@@ -275,7 +156,7 @@ async function runRpcJs(): Promise<Array<Frame>> {
   const cx = { sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)) };
   const running = client.run(cx, () => {});
   try {
-    return await scenario(session);
+    return await scenario(fake.session);
   } finally {
     await client.close();
     await running;
@@ -288,7 +169,7 @@ async function runCanvas(): Promise<{ frames: Array<Frame>; log: string }> {
     { stdout: "pipe", stderr: "pipe" },
   );
   try {
-    return { frames: await scenario(session), log: "" };
+    return { frames: await scenario(fake.session), log: "" };
   } catch (error) {
     godot.kill();
     const log = (await new Response(godot.stdout).text()) + (await new Response(godot.stderr).text());
@@ -316,7 +197,7 @@ const show = (frames: Array<Frame>) => frames.map((f) => `${f.conn} ${JSON.strin
 let failed = false;
 try {
   const herdr = await runRpcJs();
-  session = new Session();
+  fake.reset();
   const { frames: canvas } = await runCanvas();
 
   const left = show(herdr);

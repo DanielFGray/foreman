@@ -45,6 +45,7 @@ const NAME_PX := 15.0         # floating lot names, in screen pixels
 @onready var feed: Node = $Feed
 @onready var ui: Node = $Ui
 @onready var belt: Node2D = $World/Belt
+@onready var plugins: Node = $Plugins
 
 var cards := {}            # address -> card node
 var places := {}           # address -> Rect2, from Layout.arrange
@@ -88,6 +89,8 @@ func _ready() -> void:
 			_wanted = arg.trim_prefix("--project=")
 	ui.state.connect(func(text): factory_note = "" if text == "live" else "foreman: " + text)
 	ui.stream("Factory", null, _on_factory, func(why): factory_note = "Factory: " + why)
+	plugins.pan_to.connect(pan_to_project)
+	plugins.connect_to($PluginClient)
 
 
 func _process(delta: float) -> void:
@@ -243,6 +246,15 @@ func fit(rect: Rect2, now := false) -> void:
 	if now:
 		zoom = goal_zoom
 		pos = goal_pos
+
+
+## Flies the camera to a project's lot. False when the canvas has no such lot.
+func pan_to_project(name: String) -> bool:
+	for lot in lot_rects:
+		if lot["name"] == name:
+			fit(lot["rect"].grow(60))
+			return true
+	return false
 
 
 func _zoom_at(factor: float, screen_point: Vector2) -> void:
@@ -600,6 +612,8 @@ func _update_hud() -> void:
 	if not factory.is_empty():
 		line = "%s: %d tasks · %d of %d slots running · %d agent cards\n" % [
 			project, line_tokens(), int(factory["running"]), int(factory["slots"]), belt_line.get("cards", {}).size()] + line
+	if plugins.note != "":
+		line = plugins.note + "\n" + line
 	if factory_note != "":
 		line = factory_note + "\n" + line
 	if feed_note != "":

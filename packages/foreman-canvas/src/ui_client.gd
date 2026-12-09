@@ -10,6 +10,9 @@
 ## Streams survive a reconnect: each new socket asks again for every stream
 ## not stopped, ended ones included, with the same ids.
 ##
+## The same client serves the plugin host's socket: the canvas scene sets `url`
+## and `url_arg` on a second instance.
+##
 ## A Factory value is about 400 KB of JSON, so messages are parsed and decoded
 ## against the contract (`contract.gd`) on a thread of their own, in arrival
 ## order, and handed to the main thread whole.
@@ -17,8 +20,7 @@ extends Node
 
 const Contract := preload("res://src/contract.gd")
 
-## Where `foreman serve` listens unless `--url=` names another. Empty: no
-## socket, for a test that hands messages to `receive` itself.
+## Where `foreman serve` listens unless the command line names another.
 const DEFAULT_URL := "ws://127.0.0.1:7341/rpc"
 const RETRY := 2.0
 const BUFFER := 64 * 1024 * 1024
@@ -26,7 +28,11 @@ const BUFFER := 64 * 1024 * 1024
 ## Hears "live" on each connect and "lost: <why>" on each loss.
 signal state(text: String)
 
-var url := DEFAULT_URL
+## Where to connect. Empty: no socket, for a test that hands messages to
+## `receive` itself.
+@export var url := DEFAULT_URL
+## The command-line argument that overrides `url`.
+@export var url_arg := "--url="
 
 var _socket: WebSocketPeer
 var _was_open := false
@@ -45,8 +51,8 @@ var _stopping := false
 
 func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--url="):
-			url = arg.trim_prefix("--url=")
+		if arg.begins_with(url_arg):
+			url = arg.trim_prefix(url_arg)
 	_thread = Thread.new()
 	_thread.start(_decode_loop)
 	if url != "":
@@ -73,6 +79,17 @@ func stream(tag: String, payload, on_value: Callable, on_end: Callable) -> Strin
 	if _is_open():
 		_request(id)
 	return id
+
+
+## Sends a call that has one answer, and does not wait for it: the answer is
+## not read. False when the socket is not open, which drops the call.
+func send_call(tag: String, payload) -> bool:
+	if not _is_open():
+		return false
+	var id := str(_next)
+	_next += 1
+	_send({ "_tag": "Request", "id": id, "tag": tag, "payload": payload, "headers": [] })
+	return true
 
 
 ## Ends a stream this client opened.
@@ -189,7 +206,7 @@ static func _decoded(message, tags: Dictionary) -> Dictionary:
 	var tag: String = tags.get(id, "")
 	var values := []
 	for value in message.get("values", []):
-		values.append(Contract.decode(tag, value) if tag in Contract.STREAMS else { "value": value })
+		values.append(Contract.decode(tag, value) if Contract.STREAMS.has(tag) else { "value": value })
 	return { "_tag": "Chunk", "requestId": id, "values": values }
 
 
