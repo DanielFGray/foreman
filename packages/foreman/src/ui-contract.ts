@@ -43,6 +43,7 @@ import { Published, PublishedRow } from "./published-schema.ts";
 import { AgentHistoryView, DEFAULT_HISTORY_TURNS } from "./agent-history-view.ts";
 import { Check } from "./doctor.ts";
 import { FactoryView } from "./factory-view.ts";
+import { HudView } from "./hud-view.ts";
 import { TaskEvidenceView } from "./task-evidence-view.ts";
 import { FloorLayout, PlacedCard } from "./floor-layout.ts";
 import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
@@ -58,6 +59,15 @@ export const Readings = Rpc.make("Readings", {
 /** The factory (`factory.ts`): pushed at once and again after each reading. */
 export const Factory = Rpc.make("Factory", {
   success: FactoryView,
+  stream: true,
+});
+
+/**
+ * What the window bar shows of the fleet (`hud-view.ts`): pushed at once and
+ * again whenever a reading changes it.
+ */
+export const Hud = Rpc.make("Hud", {
+  success: HudView,
   stream: true,
 });
 
@@ -335,6 +345,7 @@ export const CompositePrompt = Rpc.make("CompositePrompt", {
 export const UiContract = RpcGroup.make(
   Readings,
   Factory,
+  Hud,
   Doctor,
   AgentHistory,
   FloorLayoutStream,

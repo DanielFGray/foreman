@@ -11,6 +11,7 @@ import { placeGraph } from "./pipeline-graph.ts";
 import { FINISHED } from "./pipeline-graph-view.ts";
 import type { Published } from "./published-schema.ts";
 import type { HeavyView } from "./heavy-view.ts";
+import type { HudView } from "./hud-view.ts";
 import { Tracker } from "./tracker.ts";
 import {
   FACTORY_LANES,
@@ -124,11 +125,7 @@ export const factoryOf = (
     dispatcher: reading.dispatcher,
     paused: reading.policy.paused,
     slots: reading.policy.slots,
-    // Agents in a terminal, as the slots count them. A task claimed by hand or
-    // by another session also places as running, but holds no slot.
-    running: reading.placements.filter(
-      (placement) => placement.state === "running" && placement.terminal !== null,
-    ).length,
+    running: runningOf(reading),
     availableMemory: reading.availableMemory,
     power: reading.power,
     lanes: [...FACTORY_LANES],
@@ -144,6 +141,33 @@ export const factoryOf = (
     heavy: { ...heavy, slots: reading.policy.heavy.slots },
   };
 };
+
+/**
+ * The heads-up view of a reading: the fleet's state, its alerts, its running
+ * agents against slots, and the machine. Counted by the same rules as
+ * `factoryOf`, so the window bar and the floor agree.
+ */
+export const hudOf = (reading: Published): HudView => {
+  const projects = new Set(reading.projects.map((project) => project.name));
+  return {
+    dispatcher: reading.dispatcher,
+    running: runningOf(reading),
+    slots: reading.policy.slots,
+    alerts: alertsOf(reading, new Set()).length,
+    taskTerminals: reading.placements.flatMap((placement) =>
+      placement.terminal !== null && projects.has(placement.project) ? [placement.terminal] : [],
+    ),
+    availableMemory: reading.availableMemory,
+    machine: reading.power?.machine ?? null,
+  };
+};
+
+// Agents in a terminal, as the slots count them. A task claimed by hand or by
+// another session also places as running, but holds no slot.
+const runningOf = (reading: Published): number =>
+  reading.placements.filter(
+    (placement) => placement.state === "running" && placement.terminal !== null,
+  ).length;
 
 /**
  * Each open task of `projects` that waits for an unfinished task, in any
