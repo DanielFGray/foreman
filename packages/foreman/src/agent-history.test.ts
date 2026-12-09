@@ -43,9 +43,8 @@ describe("launchOf", () => {
 });
 
 test("a history view decodes the turn kinds and no other", () => {
+  const decode: (input: unknown) => unknown = S.decodeUnknownSync(AgentHistoryView);
   const view = { source: "claude", sessionId: "s", turns: [{ kind: "note", text: "x" }] };
-  expect(S.decodeUnknownSync(AgentHistoryView)(view)).toEqual(view);
-  expect(() =>
-    S.decodeUnknownSync(AgentHistoryView)({ ...view, turns: [{ kind: "tool", text: "x" }] }),
-  ).toThrow();
+  expect(decode(view)).toEqual(view);
+  expect(() => decode({ ...view, turns: [{ kind: "tool", text: "x" }] })).toThrow();
 });
