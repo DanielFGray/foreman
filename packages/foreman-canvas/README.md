@@ -77,9 +77,9 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
 - **Reading size.** Ctrl+= and Ctrl+- step the font size the operator reads at,
   Ctrl+0 returns it to 14, and the camera flies to the zoom at which a cell is
   that size on screen (about the card being typed into, else the pointer). It
-  is kept in `user://settings.json`. A terminal that appears after the canvas
-  is up, and a corner drag, are capped at the grid that fits the window at the
-  reading size.
+  is kept in `user://settings.json`. A corner drag is capped at the grid that
+  fits the window at the reading size. A terminal the canvas did not size keeps
+  its grid, and its card draws a smaller font when it does not fit.
 - **CRT.** Press C. `src/crt.gdshader` adds curvature, scanlines tied to the
   terminal's rows, colour fringing and a vignette. It works on the whole
   screen image because the screen is a texture.

@@ -131,7 +131,6 @@ func _on_terminals(terminals: Dictionary) -> void:
 			cards[address] = card
 			fresh[address] = true
 			card.set_record(terminals[address])
-			_cap_new(terminals[address])
 			card.held = held.get(Terminals.key_of(terminals[address]), Vector2i.ZERO)
 		else:
 			cards[address].set_record(terminals[address])
@@ -366,21 +365,6 @@ func _grid_cap() -> Vector2i:
 	var scale := _screen_scale()
 	var title := Layout.TITLE_H * Lod.zoom_for_font(reading_font, scale) * scale
 	return Layout.fit_grid(get_viewport_rect().size * scale, reading_font, title)
-
-
-## A terminal that appears after the canvas is up gets held at the most that
-## fits the window, as a corner drag would have it. The ones already there at
-## the start are the operator's to size.
-func _cap_new(record: Dictionary) -> void:
-	if not _fitted:
-		return
-	var key := Terminals.key_of(record)
-	var grid := Terminals.grid_of(record)
-	var cap := _grid_cap()
-	if held.has(key) or (grid.x <= cap.x and grid.y <= cap.y):
-		return
-	held[key] = grid.min(cap)
-	_save_view()
 
 
 # --- level of detail -------------------------------------------------------

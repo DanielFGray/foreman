@@ -1,8 +1,8 @@
 ## The reading size, through real key events over stub terminals: Ctrl+= and
 ## Ctrl+- step it and the camera follows (also while typing into a card), Ctrl+0
 ## returns it, it is kept in user://settings.json for the next run, and a
-## terminal that appears larger than the window shows at the reading size is
-## capped to what fits. Needs a display and a scratch XDG_DATA_HOME
+## terminal that appears larger than the window keeps its grid: only the
+## operator's own resize is capped. Needs a display and a scratch XDG_DATA_HOME
 ## (scripts/test provides both).
 extends SceneTree
 
@@ -64,8 +64,7 @@ func _init() -> void:
 	stub.terminals = more
 	stub.changed.emit(more)
 	await settle()
-	var cap: Vector2i = canvas._grid_cap()
-	check("a terminal that appears too large is held at the cap", canvas.cards["r2"].held == Vector2i(200, 60).min(cap) and cap.x < 200, [canvas.cards["r2"].held, cap])
+	check("a terminal that appears too large keeps its grid", canvas.cards["r2"].held == Vector2i.ZERO and canvas._grid_cap().x < 200, [canvas.cards["r2"].held, canvas._grid_cap()])
 	check("one that fits is left alone", canvas.cards["r3"].held == Vector2i.ZERO, canvas.cards["r3"].held)
 	check("the one seen at the start stays as it was", canvas.cards["r1"].held == Vector2i.ZERO)
 
