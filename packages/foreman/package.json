@@ -28,7 +28,9 @@
     "./policy": "./src/policy.ts",
     "./policy-file": "./src/policy-file.ts",
     "./models-board": "./src/models-board.ts",
-    "./ui-serialization": "./src/ui-serialization.ts"
+    "./ui-serialization": "./src/ui-serialization.ts",
+    "./plugin-status": "./src/plugin-status.ts",
+    "./paths": "./src/paths.ts"
   },
   "scripts": {
     "test": "run-s format:check lint typecheck test:unit",

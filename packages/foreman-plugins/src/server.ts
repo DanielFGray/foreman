@@ -16,7 +16,7 @@ import { type Frame, PluginContract } from "./contract.ts";
 import type { PluginHost, RegisteredView } from "./plugin-host.ts";
 import { makeWireHost, type WireHost } from "./wire-host.ts";
 
-export const DEFAULT_PLUGIN_PORT = 7342;
+export { DEFAULT_PLUGIN_PORT } from "foreman/plugin-status";
 export const PLUGIN_RPC_PATH = "/rpc" as const;
 
 /** The Layer that answers `PluginContract` for `host`. */
@@ -78,6 +78,7 @@ export const pluginHandlers = (host: PluginHost) =>
 
       return PluginContract.toLayer({
         Views: () => views,
+        Status: () => host.status,
         Event: ({ view, node, event, payload }) =>
           Effect.sync(() => open.get(view)?.event(node, event, payload) ?? false),
       });
