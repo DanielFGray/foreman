@@ -13,15 +13,18 @@
  *
  * Usage: tools/record.ts <out.jsonl> [minutes=5] [ws://127.0.0.1:7341/rpc]
  */
+import { appendFileSync, writeFileSync } from "node:fs";
 const [out, minutesArg = "5", url = "ws://127.0.0.1:7341/rpc"] = process.argv.slice(2);
 if (out === undefined) {
   console.error("usage: tools/record.ts <out.jsonl> [minutes] [url]");
   process.exit(2);
 }
 const started = Date.now();
-const file = Bun.file(out).writer();
+writeFileSync(out, "");
+// One synchronous append per value: a value can run to hundreds of KB, and
+// the replay reads one whole JSON value per line.
 const write = (entry: Record<string, unknown>) =>
-  file.write(JSON.stringify({ at: Date.now() - started, ...entry }) + "\n");
+  appendFileSync(out, JSON.stringify({ at: Date.now() - started, ...entry }) + "\n");
 
 const hc = Bun.spawn(["hc", "events", "--json"], { stdout: "pipe", stderr: "inherit" });
 (async () => {
@@ -75,7 +78,6 @@ socket.addEventListener("close", () => console.error("socket closed"));
 setTimeout(async () => {
   socket.close();
   hc.kill();
-  await file.end();
   console.error(`recorded ${counts.factory} factory and ${counts.pipeline} pipeline values to ${out}`);
   process.exit(0);
 }, Number(minutesArg) * 60_000);
