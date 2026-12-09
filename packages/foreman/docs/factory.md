@@ -372,8 +372,8 @@ reading.
   never reads it as a worker.
 - **The top bar** holds the floor's own controls, each as wide as its longest
   label: the floor and production tabs, the needs-you, working and idle
-  counts, pause or resume, the say button, running agents against slots with
-  − and +, tidy, and stop following. The status follows in one strip that
+  counts, pause or resume, the say button, the slot count with − and + (the
+  window bar shows how many run), tidy, and stop following. The status follows in one strip that
   clips at the right edge: a lost connection, the last action's result while
   the side panel is hidden, the reading's time, what the floor follows. A
   status that changes never moves a control. The fleet's state and the

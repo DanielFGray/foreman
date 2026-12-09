@@ -1342,7 +1342,7 @@ export default class Factory extends View {
         h_flex()
           .gap(4)
           .items_center()
-          .child(fixed(`${f.running} running / ${f.slots} slots`, 128))
+          .child(fixed(`${f.slots} slots`, 52))
           .child(
             chip(
               t,
