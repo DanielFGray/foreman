@@ -72,6 +72,7 @@ describe("verdictsOf", () => {
         rounds: Option.none(),
         open: ending === undefined,
         landed: false,
+        startedAt: Option.none(),
       }) as const;
     expect(
       verdictsOf([
