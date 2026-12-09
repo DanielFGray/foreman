@@ -24,12 +24,19 @@ import { Records } from "./records.ts";
 import { Registry } from "./registry.ts";
 import { Tracker } from "./tracker.ts";
 
-/** The fields of `hc get <terminal> --json` a hand run reads. */
+/**
+ * The fields of `hc get <terminal> --json` a hand run and an agent's history
+ * read: where the terminal runs, what launched in it, and the program's name.
+ */
 export const HandTerminal = S.Struct({
   address: S.String,
   created_ms: S.Finite,
+  cwd: S.optional(S.String),
   labels: S.Record(S.String, S.String),
-  foreground: S.optional(S.NullOr(S.Struct({ argv: S.Array(S.String) }))),
+  foreground: S.optional(
+    S.NullOr(S.Struct({ argv: S.Array(S.String), cwd: S.optional(S.String) })),
+  ),
+  status: S.optional(S.NullOr(S.Struct({ app: S.optional(S.NullOr(S.String)) }))),
 });
 export type HandTerminal = typeof HandTerminal.Type;
 
@@ -189,7 +196,7 @@ export const handRunFor = (input: {
 });
 
 /** Runs `hc get <address> --json` and decodes the terminal it prints. */
-const readTerminal = (address: string) =>
+export const readTerminal = (address: string) =>
   Effect.gen(function* () {
     const { exitCode, stdout, stderr } = yield* Effect.scoped(
       Effect.gen(function* () {

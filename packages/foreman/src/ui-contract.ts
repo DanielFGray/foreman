@@ -39,6 +39,7 @@ import { TraceRequest } from "./trace-request.ts";
 import { ProductionQuery, ProductionView } from "./production-view.ts";
 import { Candidate, ModelBoard, ModelWrite } from "./models-board.ts";
 import { Published, PublishedRow } from "./published-schema.ts";
+import { AgentHistoryView, DEFAULT_HISTORY_TURNS } from "./agent-history-view.ts";
 import { FactoryView } from "./factory-view.ts";
 import { TaskEvidenceView } from "./task-evidence-view.ts";
 import { FloorLayout, PlacedCard } from "./floor-layout.ts";
@@ -56,6 +57,18 @@ export const Readings = Rpc.make("Readings", {
 export const Factory = Rpc.make("Factory", {
   success: FactoryView,
   stream: true,
+});
+
+/**
+ * The last turns of the agent in an hc terminal, from its session history, or
+ * null when the terminal's session cannot be found (`agent-history.ts`).
+ */
+export const AgentHistory = Rpc.make("AgentHistory", {
+  payload: {
+    terminal: S.String,
+    turns: S.Int.pipe(S.withDecodingDefault(Effect.succeed(DEFAULT_HISTORY_TURNS))),
+  },
+  success: S.NullOr(AgentHistoryView),
 });
 
 /** Where the operator placed each project's card on the floor: pushed at once and after each change. */
@@ -284,6 +297,7 @@ export const CompositePrompt = Rpc.make("CompositePrompt", {
 export const UiContract = RpcGroup.make(
   Readings,
   Factory,
+  AgentHistory,
   FloorLayoutStream,
   FloorPlace,
   Pipeline,

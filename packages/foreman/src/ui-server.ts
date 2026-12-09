@@ -8,6 +8,7 @@
  * address and the names in `FOREMAN_UI_HOSTS`; page tests pass vitest's
  * browser-page origin.
  */
+import { agentHistory } from "./agent-history.ts";
 import { productionView } from "./production-command.ts";
 import { ladderDocument } from "./ladder-command.ts";
 import { ModelCatalog } from "./model-candidates.ts";
@@ -218,6 +219,7 @@ export const uiHandlersLayer = UiContract.toLayer(
             ]).pipe(Effect.map(([blocked, heavy]) => factoryOf(reading, blocked, heavy))),
           ),
         ),
+      AgentHistory: (payload) => agentHistory(payload),
       FloorLayout: () => floorLayoutChanges,
       FloorPlace: (payload) => infraAsDefects(floorPlace(payload)),
       Pipeline: (payload) => pipelineChanges(payload.project, payload.flow),
