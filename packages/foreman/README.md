@@ -614,7 +614,12 @@ strictly.
   // reviewer rejection or a branch that will not land climbs at once and
   // spends none of it.
   "attemptsPerLevel": 2,
-  "pollSeconds": 20,
+  // A tick runs when the task store or hc changes, and at least this often
+  // otherwise. A burst of changes settles for debounceMillis, and two ticks
+  // start at least minGapMillis apart.
+  "pollSeconds": 60,
+  "debounceMillis": 200,
+  "minGapMillis": 1000,
   "staleAfterHours": 24,
   "landedWindowDays": 7,
   // The model `foreman intake` starts its Claude Code agent on.

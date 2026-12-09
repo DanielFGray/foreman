@@ -1,8 +1,10 @@
-import { Context, Duration, Effect, Layer, Option, Queue, Ref } from "effect";
+import { Clock, Context, Duration, Effect, Layer, Option, Queue, Ref, Stream } from "effect";
 import { Settings } from "../config.ts";
 import { Fleet, type Worker } from "../fleet.ts";
 import { Github } from "../github.ts";
 import { Paths } from "../paths.ts";
+import { Signals } from "../signals.ts";
+import { burstWait, gapWait } from "./pacing.ts";
 import { expire, modeOf } from "../policy.ts";
 import { makeCommands } from "./commands.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -115,9 +117,9 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
       tick: Effect.asVoid(tick(Effect.succeed(false))),
 
       /**
-       * Tells `run` to tick now instead of at the end of its poll interval. A
-       * host calls it after a one-shot command changed the world from another
-       * process, so the next reading shows what the command did.
+       * Tells `run` to tick soon instead of at the end of its poll interval:
+       * after the debounce, and no sooner than the minimum gap after the last
+       * tick began. A change signal from `Signals` does the same.
        */
       wake: nudge,
 
@@ -136,7 +138,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
       ) =>
         Effect.gen(function* () {
           yield* Effect.logInfo(
-            `foreman up: over the open spaces' projects, polling every ${settings.pollInterval}s, policy in ${paths.policy}`,
+            `foreman up: over the open spaces' projects, ticking on change and every ${settings.pollInterval}s at most, policy in ${paths.policy}`,
           );
           yield* github.run(["auth", "status"]).pipe(
             Effect.as(Option.none<string>()),
@@ -144,11 +146,46 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
             Effect.flatMap((reason) => Ref.set(signedOut, reason)),
           );
           yield* Effect.forkScoped(watchPolicy);
-          while ((yield* tick(codeMoved)) === "ran") {
-            yield* Effect.raceFirst(
-              Effect.sleep(Duration.seconds(settings.pollInterval)),
-              Queue.take(wake),
-            );
+          const signals = yield* Signals;
+          yield* Effect.forkScoped(Stream.runForEach(signals.stream, () => nudge));
+
+          /**
+           * Waits for the next reason to tick: the safety poll, or a wake that
+           * has settled for the debounce. Then waits out the minimum gap since
+           * the last tick began, and forgets the wakes that came meanwhile,
+           * because the tick about to start reads what they announced.
+           */
+          const untilNextTick = (lastStart: number) =>
+            Effect.gen(function* () {
+              const woken = yield* Effect.raceFirst(
+                Effect.sleep(Duration.seconds(settings.pollInterval)).pipe(Effect.as(false)),
+                Queue.take(wake).pipe(Effect.as(true)),
+              );
+              if (woken) {
+                const first = yield* Clock.currentTimeMillis;
+                let burst = { first, last: first };
+                for (;;) {
+                  const left = burstWait(burst, yield* Clock.currentTimeMillis, settings.debounce);
+                  if (left <= 0) break;
+                  const more = yield* Queue.take(wake).pipe(
+                    Effect.timeoutOption(Duration.millis(left)),
+                  );
+                  if (Option.isSome(more))
+                    burst = { ...burst, last: yield* Clock.currentTimeMillis };
+                }
+              }
+              yield* Effect.sleep(
+                Duration.millis(
+                  gapWait(lastStart, yield* Clock.currentTimeMillis, settings.minGap),
+                ),
+              );
+              yield* Queue.clear(wake);
+            });
+
+          for (;;) {
+            const startedAt = yield* Clock.currentTimeMillis;
+            if ((yield* tick(codeMoved)) !== "ran") break;
+            yield* untilNextTick(startedAt);
           }
           yield* Effect.logInfo(
             "foreman's own code has a new commit: stopping so the host starts again on it",

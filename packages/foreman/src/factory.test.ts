@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Schema as S } from "effect";
-import { factoryOf, type BlockedTask } from "./factory.ts";
+import { factoryOf, sameFactory, type BlockedTask } from "./factory.ts";
 import { Policy } from "./policy.ts";
 import {
   PUBLISHED_VERSION,
@@ -8,6 +8,16 @@ import {
   type PublishedPlacement,
   type PublishedRow,
 } from "./published-schema.ts";
+
+describe("sameFactory", () => {
+  test("ignores observedAt and nothing else", () => {
+    const later = { ...reading({ projects: ["app"] }), observedAt: "2026-12-08T10:00:00.000Z" };
+    const a = factoryOf(reading({ projects: ["app"] }), []);
+    expect(sameFactory(a, factoryOf(later, []))).toBe(true);
+    expect(sameFactory(a, factoryOf({ ...later, policyError: "bad" }, []))).toBe(false);
+    expect(sameFactory(a, factoryOf(reading({ projects: ["app", "web"] }), []))).toBe(false);
+  });
+});
 
 describe("factoryOf", () => {
   test("puts a blocked task in the blocked lane, a placed one in its column, a landed one in landed", () => {

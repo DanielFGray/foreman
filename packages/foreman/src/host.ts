@@ -28,6 +28,7 @@ import { queueFrom } from "./queue.ts";
 import { Registry, readLadder } from "./registry.ts";
 import { Repository } from "./repository.ts";
 import { RepositoryError } from "./errors.ts";
+import { Signals } from "./signals.ts";
 import { telemetry } from "./telemetry.ts";
 
 /**
@@ -59,6 +60,7 @@ export const services = Layer.provideMerge(
     Quota.Default,
     Machine.Default,
     Repository.Default,
+    Signals.live,
     logging(),
     telemetry.pipe(Layer.provide(settingsLayer)),
   ).pipe(Layer.provideMerge(Paths.layer)),

@@ -15,6 +15,8 @@ const settingsWith = (otlpEndpoint: string) =>
   Layer.succeed(Settings, {
     otlpEndpoint,
     pollInterval: 60,
+    debounce: 200,
+    minGap: 1000,
     staleAfter: 24,
     coachWindow: 60,
     stallGrace: 5,
