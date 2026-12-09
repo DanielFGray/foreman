@@ -65,11 +65,11 @@ import { cardOf } from "./card.js";
 import { CARD_WIDTH, cardView } from "./card-view.js";
 import { cardClass } from "./card-entity.js";
 import { cardMoves, cardPropsOf } from "./card-props.js";
-import { alignedRect, centeredAt, fillZoom, fitZoom, masonry, minimapOf, revealRect } from "./view.js";
+import { alignedRect, centeredAt, fillZoom, fitZoom, minimapOf, revealRect } from "./view.js";
 import { Desk } from "./desk.js";
 import { initPipeline, openPipeline, pipelineView } from "./pipeline-window.js";
 import { Drag } from "./drag.js";
-import { arrange, normalised, pushAside, settled, snap } from "./places.js";
+import { arrange, CARD_GAP, compacted, normalised, pushAside, settled, snap } from "./places.js";
 import {
   placementOf,
   routeOf,
@@ -954,9 +954,10 @@ export default class Factory extends View {
     // A selection change or a token that left the floor ends following.
     if (this.following !== null && (this.following !== this.selected || !this.selectedToken()))
       this.following = null;
-    const content = this.floor(t);
     const view = this.scroll.viewport_size();
-    const lines = this.linePlaces(view);
+    const laid = this.layout(view);
+    const content = this.floor(t, laid);
+    const lines = this.linePlaces(view, laid);
     if (this.following !== null) this.anchor = this.followRect(lines, view);
     const wrapper = v_flex().id("floor-content").w_full().p(FLOOR_PAD).child(content);
     const area = div()
@@ -990,20 +991,42 @@ export default class Factory extends View {
       if (this.following === null) this.anchor = null;
     }
     // A flex item's minimum width is its content's unless set: without
-    // min_w(0) a wide floor pushes the side panel off the window.
-    return div()
-      .relative()
+    // min_w(0) a wide floor pushes the side panel off the window. The
+    // Getting started card stands above the scroll area, not among the
+    // cards: it is about the fleet, not a project, and the cards' places
+    // are measured from the scroll area's corner.
+    const setup = setupOf(this.checks);
+    return v_flex()
       .flex_1()
       .min_w(0)
       .h_full()
-      .child(area)
-      .when(lines.places.length > 0, (el) => el.child(this.minimap(t, lines, view)));
+      .when(setup !== null, (el) =>
+        el.child(
+          div()
+            .flex_none()
+            .px(FLOOR_PAD)
+            .pt(FLOOR_PAD)
+            .child(
+              setupView(t, setup, this.zoom, {
+                copy: (text, cx) => cx.write_to_clipboard(text),
+                call: (tag, cx) => this.run(cx, tag, {}, "resumed"),
+              }),
+            ),
+        ),
+      )
+      .child(
+        div()
+          .relative()
+          .flex_1()
+          .min_h(0)
+          .child(area)
+          .when(lines.places.length > 0, (el) => el.child(this.minimap(t, lines, view))),
+      );
   }
 
-  // The cards' places in the scroll area, from their measured sizes, wrapped
-  // as the floor wraps them. Empty before the first layout.
-  linePlaces(view) {
-    const { known, arranged } = this.arranged(view);
+  // The measured cards' places in the scroll area. Empty before the first layout.
+  linePlaces(view, laid = this.layout(view)) {
+    const { known, arranged } = this.arranged(laid);
     const places = arranged.places.map((p) => ({ ...p, x: p.x + FLOOR_PAD, y: p.y + FLOOR_PAD }));
     return {
       known,
@@ -1013,25 +1036,42 @@ export default class Factory extends View {
     };
   }
 
-  // The measured cards in floor order, and where each stands in the floor's
-  // content (without its padding): placed cards at their saved places, the
-  // rest wrapped below them (`arrange`). Sizes are those last measured.
-  arranged(view) {
-    const order = this.factory === null ? [] : floorOrder(this.factory).map((box) => box.project);
-    const known = order.filter((project) => this.lineSizes.has(project));
+  // Where every card on the floor stands in the floor's content (without its
+  // padding): placed cards at their saved places, the rest packed around them
+  // (`arrange`). The floor draws from this, and every hit test and scroll
+  // reads it, so what is drawn is where it is computed. A card not measured
+  // yet counts as no height until it is; the card being dragged is left out.
+  layout(view) {
+    const lifted = this.cardDrag.dragging() ? this.dragged?.project : undefined;
+    const order =
+      this.factory === null
+        ? []
+        : floorOrder(this.factory)
+            .map((box) => box.project)
+            .filter((project) => project !== lifted);
     const arranged = arrange(
-      known.map((project) => {
+      order.map((project) => {
         const size = this.lineSizes.get(project);
+        if (size === undefined) return { key: project, w: CARD_WIDTH * this.zoom, h: 0 };
         const k = this.zoom / size.zoom;
         return { key: project, w: size.width * k, h: size.height * k };
       }),
       this.places,
       this.zoom,
       view.width - 2 * FLOOR_PAD,
-      16 * this.zoom,
+      CARD_GAP * this.zoom,
       CARD_WIDTH * this.zoom,
     );
-    return { known, arranged };
+    return { order, arranged };
+  }
+
+  // The measured cards of `laid`, in floor order, with their places.
+  arranged(laid) {
+    const measured = laid.order.map((project) => this.lineSizes.has(project));
+    return {
+      known: laid.order.filter((_, at) => measured[at]),
+      arranged: { ...laid.arranged, places: laid.arranged.places.filter((_, at) => measured[at]) },
+    };
   }
 
   minimap(t, lines, view) {
@@ -1119,7 +1159,7 @@ export default class Factory extends View {
     const room = { width: view.width - 2 * FLOOR_PAD, height: view.height - 2 * FLOOR_PAD };
     const zoom =
       goal.kind === "fit"
-        ? fitZoom(known.map(unit), room, 16, CARD_WIDTH, ZOOM_MIN, ZOOM_MAX)
+        ? fitZoom(known.map(unit), room, CARD_GAP, CARD_WIDTH, ZOOM_MIN, ZOOM_MAX)
         : known.includes(goal.project)
           ? fillZoom(unit(goal.project), room, ZOOM_MIN, ZOOM_MAX)
           : this.zoom;
@@ -1133,7 +1173,7 @@ export default class Factory extends View {
       this.places,
       zoom,
       room.width,
-      16 * zoom,
+      CARD_GAP * zoom,
       CARD_WIDTH * zoom,
     );
     const at = goal.kind === "fit" ? undefined : wrapped.places[known.indexOf(goal.project)];
@@ -1181,7 +1221,10 @@ export default class Factory extends View {
     )
       return;
     this.lineSizes.set(project, next);
+    // A size measured at another zoom only approximates the last one, so it
+    // pushes nothing; it may still leave a gap, which floating up closes.
     if (last !== undefined && last.zoom === next.zoom) this.pushFrom(project, cx);
+    else if (this.places.has(project)) this.compactPlaced();
     this.applyGoal();
     this.redraw();
   }
@@ -1376,61 +1419,34 @@ export default class Factory extends View {
     );
   }
 
-  floor(t) {
+  // The cards, each standing where `laid` (`layout`) puts it, then the hand
+  // tiles. The card being dragged is not in `laid`; it floats under the pointer.
+  floor(t, laid) {
     const f = this.factory;
     if (f === null) return div();
     const tiles = this.handsNow(f).unplaced;
     this.scheduleSync();
-    const place = (box) => this.cards.get(box.project) ?? div();
-    const boxes = floorOrder(f);
-    // A card the operator placed stands where `places` says, in a layer at the
-    // top of the floor; the others wrap below it. The card being dragged
-    // floats above both.
     const z = this.zoom;
+    const boxes = floorOrder(f);
+    const place = (box) => this.cards.get(box.project) ?? div();
+    const byKey = new Map(boxes.map((box) => [box.project, box]));
     const lifted = this.cardDrag.dragging() ? this.dragged?.project : undefined;
-    const placed = boxes.filter((box) => this.places.has(box.project) && box.project !== lifted);
-    const wrapped = boxes.filter((box) => !this.places.has(box.project) && box.project !== lifted);
-    const layer = arrange(
-      placed.flatMap((box) => {
-        const size = this.lineSizes.get(box.project);
-        return size === undefined ? [] : [{ key: box.project, w: size.width, h: size.height }];
-      }),
-      this.places,
-      z,
-      0,
-      16 * z,
-      CARD_WIDTH * z,
-    );
-    const setup = setupOf(this.checks);
     return v_flex()
       .relative()
-      .gap(16 * z)
-      .when(setup !== null, (el) =>
-        el.child(
-          div().child(
-            setupView(t, setup, z, {
-              copy: (text, cx) => cx.write_to_clipboard(text),
-              call: (tag, cx) => this.run(cx, tag, {}, "resumed"),
+      .gap(CARD_GAP * z)
+      .child(
+        div()
+          .relative()
+          .w_full()
+          .h(Math.max(0, laid.arranged.height))
+          .children(
+            laid.order.map((project, at) => {
+              const spot = laid.arranged.places[at];
+              return div().absolute().left(spot.x).top(spot.y).child(place(byKey.get(project)));
             }),
           ),
-        ),
-      )
-      .when(placed.length > 0, (el) =>
-        el.child(
-          div()
-            .relative()
-            .w_full()
-            .h(Math.max(0, layer.height))
-            .children(
-              placed.map((box) => {
-                const at = this.places.get(box.project);
-                return div().absolute().left(at.x * z).top(at.y * z).child(place(box));
-              }),
-            ),
-        ),
       )
       .when(lifted !== undefined, (el) => this.draggedCard(el, t, boxes, place))
-      .child(this.packed(wrapped, place))
       .when(tiles.length > 0, (el) =>
         el.child(
           h_flex()
@@ -1438,33 +1454,6 @@ export default class Factory extends View {
             .items_start()
             .gap(8 * this.zoom)
             .children(tiles.map((tile) => this.tile(t, tile))),
-        ),
-      );
-  }
-
-  // The unplaced cards in masonry columns, drawn from the same sizes and width
-  // `arranged` packs them with, so what the floor shows is where it computes.
-  // A card not measured yet counts as a card of no height until it is.
-  packed(boxes, draw) {
-    const z = this.zoom;
-    const view = this.scroll.viewport_size();
-    const sizes = boxes.map((box) => {
-      const size = this.lineSizes.get(box.project);
-      return size === undefined
-        ? { width: CARD_WIDTH * z, height: 0 }
-        : { width: (size.width * z) / size.zoom, height: (size.height * z) / size.zoom };
-    });
-    const { columns } = masonry(sizes, view.width - 2 * FLOOR_PAD, 16 * z, CARD_WIDTH * z);
-    return h_flex()
-      .items_start()
-      .gap(16 * z)
-      .children(
-        columns.map((column) =>
-          v_flex()
-            .flex_none()
-            .w(CARD_WIDTH * z)
-            .gap(16 * z)
-            .children(column.map((at) => draw(boxes[at]))),
         ),
       );
   }
@@ -1633,7 +1622,7 @@ export default class Factory extends View {
 
   // Where each measured card stands now, at zoom 1: `{ key, x, y, w, h }`, rounded.
   standing(view) {
-    const { known, arranged } = this.arranged(view);
+    const { known, arranged } = this.arranged(this.layout(view));
     const z = this.zoom;
     return known.map((project, at) => {
       const p = arranged.places[at];
@@ -1718,6 +1707,17 @@ export default class Factory extends View {
     const moved = settled(rects, pushAside(rects, project));
     if (moved.length > 0) this.save(moved);
     this.redraw();
+  }
+
+  // Floats the placed cards up into any gap (`compacted`), once every placed
+  // card on the floor is measured: an unmeasured one would be floated into.
+  compactPlaced() {
+    if (this.cardDrag.dragging() || this.factory === null) return;
+    const placed = floorOrder(this.factory).filter((box) => this.places.has(box.project));
+    if (placed.some((box) => !this.lineSizes.has(box.project))) return;
+    const rects = this.standing(this.scroll.viewport_size()).filter((rect) => this.places.has(rect.key));
+    const moved = compacted(rects);
+    if (moved.length > 0) this.save(moved);
   }
 
   // Keeps the places at once and has foreman save them; foreman's layout

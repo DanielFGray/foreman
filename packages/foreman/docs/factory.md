@@ -9,7 +9,8 @@ received.
 
 ## Terms
 
-- **Getting started card**: drawn first on the floor while a fleet-level check of
+- **Getting started card**: drawn above the floor's cards, outside their scroll
+  area, while a fleet-level check of
   `foreman doctor` fails (the `Doctor` stream, `docs/web-ui.md`), and gone when
   they all pass. One block per failing check: the problem, its fix command with
   a copy button, and a resume button when the fleet is paused. A check about
@@ -82,21 +83,24 @@ reading.
 
 ## What the mod draws
 
-- **The floor.** The cards pack in foreman's order into masonry columns one
-  card wide, each card into the shortest column, so a short card leaves no gap
-  under it. A mod cannot read its own pane's width, so the layout engine places
-  the cards. A project no open space shows (an outside project) is a card too,
-  faded, with no say or pipeline icon. Idle projects are cards with no belt or
-  flow; only a space in no project is a tile.
-  A card is draggable to a place of its own (`places.js`); a card that grows
-  pushes the placed cards it overlaps aside. The floor draws no pipeline, so a
+- **The floor.** A card is draggable to a place of its own (`places.js`); a
+  card that grows pushes the placed cards it overlaps aside, and after every
+  push or resize the placed cards float up to 16 px under the card above
+  them, so no empty rows build up. The other cards pack in foreman's order
+  into masonry columns one card wide around the placed ones: each column
+  starts under the placed cards over it, and each card goes into the shortest
+  column, so a short card leaves no gap under it. `arrange` computes every
+  card's place, and the floor draws each card absolutely there, so the
+  drawing, the minimap, dragging and scrolling read one layout. A project no
+  open space shows (an outside project) is a card too, faded, with no say or
+  pipeline icon. Idle projects are cards with no step line or flow; only a
+  space in no project is a tile. The floor draws no pipeline, so a
   link between projects ("waits for") and a block's out-of-quota state show
   nowhere on it.
 - **Cards.** `card.js` holds the pure data (`beltOf`, `cardOf`); `card-view.js`
-  draws it. The belt has one cell per step in drawing order (queued, then
-  agent, check, gate, composite and land blocks), tinted by the cell's
-  commonest task state; a cell with two or more waiting tasks has an edge.
-  Before the drawing loads the cells are the tasks' step names. Flow reuses
+  draws it. Under the header, one line of text names each step that holds
+  tasks, in drawing order, with its count ("11 queued · 2 author"); a step
+  with none is left out, and a card with no busy step has no line. Flow reuses
   `blockStatsOf` and `clearsInHours` (`findings.js`); the power reading has no
   per-project history, so the card shows figures only.
   - *The header's icons* carry a tooltip and an accessibility label each
@@ -212,8 +216,8 @@ reading.
   scroll or zoom, or a new selection, also stops it. A token is selected from
   the switcher or by stepping with N; the floor itself draws no tokens. A mod
   can read neither an element's place nor set a scroll offset, so the floor
-  measures each card's size, packs the cards itself (`masonry` in `view.js`,
-  which also decides the columns the floor draws) and scrolls by revealing an
+  measures each card's size, packs the cards itself (`arrange` in `places.js`,
+  over `masonry` in `view.js`) and scrolls by revealing an
   invisible anchor at the computed rectangle. A minimap in the floor's corner
   shows every card and the view; a click on it scrolls there. It hides when the
   view shows the whole floor.

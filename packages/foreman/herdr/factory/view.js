@@ -7,24 +7,28 @@
 
 // Where the floor's cards land: masonry columns `column` wide, as many as fit
 // `width`, each card into the column that is shortest so far (the leftmost of
-// equals), so a short card never leaves a row's worth of gap under it.
-// `columns` lists each column's card indexes, for drawing them the same way.
-export const masonry = (sizes, width, gap, column) => {
+// equals), so a short card never leaves a row's worth of gap under it. A
+// column starts `gap` below the lowest of `obstacles` (rectangles already
+// standing, such as the cards the operator placed) that shares any of its
+// width, so the packed cards fill the room beside them.
+export const masonry = (sizes, width, gap, column, obstacles = []) => {
   const count = Math.max(1, Math.floor((width + gap) / (column + gap)));
-  const heights = Array(count).fill(0);
-  const columns = heights.map(() => []);
+  const heights = Array.from({ length: count }, (_, c) => {
+    const left = c * (column + gap);
+    return obstacles
+      .filter((o) => o.x < left + column && left < o.x + o.w)
+      .reduce((low, o) => Math.max(low, o.y + o.h + gap), 0);
+  });
   let widest = 0;
-  const places = sizes.map(({ width: w, height: h }, at) => {
+  const places = sizes.map(({ width: w, height: h }) => {
     const c = heights.indexOf(Math.min(...heights));
     const place = { x: c * (column + gap), y: heights[c], w, h };
-    columns[c].push(at);
     heights[c] += h + gap;
     widest = Math.max(widest, place.x + w);
     return place;
   });
   return {
     places,
-    columns,
     width: widest,
     height: sizes.length === 0 ? 0 : Math.max(...heights) - gap,
   };

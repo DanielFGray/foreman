@@ -40,7 +40,29 @@ describe("masonry", () => {
   });
 
   test("no items make an empty floor", () => {
-    expect(masonry([], 100, 10, 50)).toEqual({ places: [], columns: [[]], width: 0, height: 0 });
+    expect(masonry([], 100, 10, 50)).toEqual({ places: [], width: 0, height: 0 });
+  });
+
+  test("a column starts below the obstacles over it, so cards fill the room beside them", () => {
+    // Three columns of 100; an obstacle 150 tall covers the first.
+    const { places } = masonry([size(100, 50), size(100, 50), size(100, 50)], 320, 10, 100, [
+      { x: 0, y: 0, w: 100, h: 150 },
+    ]);
+    expect(places.map((p) => [p.x, p.y])).toEqual([
+      [110, 0],
+      [220, 0],
+      [110, 60],
+    ]);
+  });
+
+  test("an obstacle straddling two columns starts both below it", () => {
+    const { places } = masonry([size(100, 50), size(100, 50)], 320, 10, 100, [
+      { x: 60, y: 0, w: 100, h: 40 },
+    ]);
+    expect(places.map((p) => [p.x, p.y])).toEqual([
+      [220, 0],
+      [0, 50],
+    ]);
   });
 });
 

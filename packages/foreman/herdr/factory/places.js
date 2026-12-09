@@ -1,7 +1,6 @@
 // Where the floor's cards stand. A card the operator placed has a saved place
 // (foreman's `FloorLayout`: the top-left corner at zoom 1, on a grid); a card
-// without one is wrapped into rows below the placed ones, as the floor always
-// did. Dragging snaps a card to the grid, and a card that grows or lands on
+// without one is packed into masonry columns around the placed ones. Dragging snaps a card to the grid, and a card that grows or lands on
 // others pushes them aside. This module uses no herdr-app globals, so
 // `bun test` runs it.
 //
@@ -10,10 +9,12 @@
 
 import { masonry } from "./view.js";
 
-// The grid a placed card snaps to, and the least space a push leaves between
-// two cards, at zoom 1.
+// The grid a dragged card snaps to, and the space between two cards, at zoom
+// 1: the gap the packed cards keep, the least a push leaves, and the gap a
+// card floats up to.
 export const GRID = 20;
-export const PUSH_GAP = GRID;
+export const CARD_GAP = 16;
+const PUSH_GAP = CARD_GAP;
 
 export const snap = (value) => Math.max(0, Math.round(value / GRID) * GRID);
 
@@ -59,9 +60,9 @@ export const pushAside = (rects, mover) => {
   return [...moved].map((key) => ({ key, x: now.get(key).x, y: now.get(key).y }));
 };
 
-// The cards floated up as far as they go: each, top to bottom, rises to the
-// grid line PUSH_GAP below the lowest card above it that shares any of its
-// width, or to the top. A push only moves cards down and right, and a card
+// The cards floated up as far as they go: each, top to bottom, rises to
+// PUSH_GAP below the lowest card above it that shares any of its width, or to
+// the top, so placed cards stand as close as packed ones. A push only moves cards down and right, and a card
 // that shrinks leaves its gap, so without this the placed layer fills with
 // empty rows. Columns and order are kept. Answers the cards that moved, as
 // `{ key, x, y }`.
@@ -71,7 +72,7 @@ export const compacted = (rects) => {
   for (const rect of [...rects].sort((a, b) => a.y - b.y || a.x - b.x)) {
     const y = done
       .filter((above) => above.x < rect.x + rect.w && rect.x < above.x + above.w)
-      .reduce((low, above) => Math.max(low, ceilToGrid(above.y + above.h + PUSH_GAP)), 0);
+      .reduce((low, above) => Math.max(low, above.y + above.h + PUSH_GAP), 0);
     done.push({ ...rect, y });
     if (y !== rect.y) moved.push({ key: rect.key, x: rect.x, y });
   }
@@ -98,9 +99,9 @@ const touches = (a, b) =>
 // Where each card stands, in drawing pixels at `scale` (the zoom). `cards` is
 // `{ key, w, h }` in drawing pixels, in floor order; `saved` maps a key to its
 // place at zoom 1. Placed cards stand at their saved places; the rest pack
-// into `column`-wide columns `width` wide, starting below the placed ones, as
-// `masonry` does. Answers `{ places, width, height, below }`: a place per card
-// in order, the extent of everything, and the y where the packed cards start.
+// into `column`-wide columns `width` wide around them, as `masonry` does.
+// Answers `{ places, width, height }`: a place per card in order, and the
+// extent of everything.
 export const arrange = (cards, saved, scale, width, gap, column) => {
   const placed = cards.map((card) => saved.get(card.key));
   const standing = cards.flatMap((card, at) =>
@@ -110,25 +111,24 @@ export const arrange = (cards, saved, scale, width, gap, column) => {
   );
   const bottom = standing.reduce((low, rect) => Math.max(low, rect.y + rect.h), 0);
   const right = standing.reduce((far, rect) => Math.max(far, rect.x + rect.w), 0);
-  const below = standing.length === 0 ? 0 : bottom + gap;
   const rest = cards.filter((_, at) => placed[at] === undefined);
   const wrapped = masonry(
     rest.map((card) => ({ width: card.w, height: card.h })),
     width,
     gap,
     column,
+    standing,
   );
   let next = 0;
   const places = cards.map((card, at) => {
     if (placed[at] !== undefined)
       return { x: placed[at].x * scale, y: placed[at].y * scale, w: card.w, h: card.h };
     const spot = wrapped.places[next++];
-    return { x: spot.x, y: spot.y + below, w: card.w, h: card.h };
+    return { x: spot.x, y: spot.y, w: card.w, h: card.h };
   });
   return {
     places,
     width: Math.max(right, wrapped.width),
-    height: rest.length === 0 ? bottom : below + wrapped.height,
-    below,
+    height: rest.length === 0 ? bottom : Math.max(bottom, wrapped.height),
   };
 };

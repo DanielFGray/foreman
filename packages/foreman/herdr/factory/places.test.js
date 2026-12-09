@@ -65,19 +65,17 @@ describe("arrange", () => {
   ];
 
   test("with nothing saved, packs as masonry does", () => {
-    const { places, below } = arrange(cards, new Map(), 1, 220, 10, 100);
+    const { places } = arrange(cards, new Map(), 1, 220, 10, 100);
     expect(places.map((p) => [p.x, p.y])).toEqual([[0, 0], [110, 0], [0, 60]]);
-    expect(below).toBe(0);
   });
 
-  test("a saved card stands at its place, scaled; the rest wrap below it", () => {
-    const saved = new Map([["b", { x: 40, y: 100 }]]);
-    const { places, height, below } = arrange(cards, saved, 2, 1000, 10, 100);
-    expect(places[1]).toEqual({ x: 80, y: 200, w: 100, h: 50 });
-    expect(below).toBe(260);
-    expect(places[0]).toEqual({ x: 0, y: 260, w: 100, h: 50 });
-    expect(places[2]).toEqual({ x: 110, y: 260, w: 100, h: 50 });
-    expect(height).toBe(310);
+  test("a saved card stands at its place, scaled; the rest pack beside and below it", () => {
+    const saved = new Map([["b", { x: 0, y: 100 }]]);
+    const { places, height } = arrange(cards, saved, 2, 320, 10, 100);
+    expect(places[1]).toEqual({ x: 0, y: 200, w: 100, h: 50 });
+    expect(places[0]).toEqual({ x: 110, y: 0, w: 100, h: 50 });
+    expect(places[2]).toEqual({ x: 220, y: 0, w: 100, h: 50 });
+    expect(height).toBe(250);
   });
 
   test("with every card saved, nothing wraps", () => {
@@ -114,18 +112,18 @@ describe("compacted", () => {
     const moved = compacted([card("a", 0, 0, 100, 100), card("b", 0, 300), card("c", 200, 200)]);
     expect(moved).toEqual([
       { key: "c", x: 200, y: 0 },
-      { key: "b", x: 0, y: 100 + 20 },
+      { key: "b", x: 0, y: 100 + 16 },
     ]);
   });
 
   test("a layout with no gaps does not move", () => {
-    expect(compacted([card("a", 0, 0), card("b", 0, 120)])).toEqual([]);
+    expect(compacted([card("a", 0, 0), card("b", 0, 116)])).toEqual([]);
   });
 });
 
 describe("settled", () => {
   test("a pushed card's move is kept, and then everything floats up", () => {
     const rects = [card("a", 0, 0), card("b", 0, 500)];
-    expect(settled(rects, [{ key: "b", x: 0, y: 600 }])).toEqual([{ key: "b", x: 0, y: 120 }]);
+    expect(settled(rects, [{ key: "b", x: 0, y: 600 }])).toEqual([{ key: "b", x: 0, y: 116 }]);
   });
 });
