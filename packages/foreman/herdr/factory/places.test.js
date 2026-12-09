@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { arrange, GRID, pushAside, snap } from "./places.js";
+import { normalised } from "./places.js";
 
 const card = (key, x, y, w = 100, h = 100) => ({ key, x, y, w, h });
 
@@ -85,5 +86,25 @@ describe("arrange", () => {
     expect(places.map((p) => p.x)).toEqual([0, 120, 240]);
     expect(width).toBe(340);
     expect(height).toBe(50);
+  });
+});
+
+describe("normalised", () => {
+  test("moves the layout so its top-left card is at the origin, keeping the gaps", () => {
+    const places = new Map([
+      ["a", { x: 360, y: 1040 }],
+      ["b", { x: 0, y: 1160 }],
+    ]);
+    expect([...normalised(places)]).toEqual([
+      ["a", { x: 360, y: 0 }],
+      ["b", { x: 0, y: 120 }],
+    ]);
+  });
+
+  test("a layout already at the origin, or empty, is returned as is", () => {
+    const at = new Map([["a", { x: 0, y: 0 }]]);
+    expect(normalised(at)).toBe(at);
+    const none = new Map();
+    expect(normalised(none)).toBe(none);
   });
 });

@@ -17,6 +17,19 @@ export const PUSH_GAP = GRID;
 
 export const snap = (value) => Math.max(0, Math.round(value / GRID) * GRID);
 
+// The places moved together so the top-left-most card stands at the origin.
+// A push only moves cards right and down, so without this the layout drifts
+// away from the corner and the floor opens on empty space. The cards keep
+// their places relative to each other.
+export const normalised = (places) => {
+  if (places.size === 0) return places;
+  const all = [...places.values()];
+  const dx = Math.min(...all.map((at) => at.x));
+  const dy = Math.min(...all.map((at) => at.y));
+  if (dx === 0 && dy === 0) return places;
+  return new Map([...places].map(([key, at]) => [key, { x: at.x - dx, y: at.y - dy }]));
+};
+
 const ceilToGrid = (value) => Math.ceil(value / GRID) * GRID;
 
 // The cards `mover` overlaps, or comes closer to than PUSH_GAP, are moved

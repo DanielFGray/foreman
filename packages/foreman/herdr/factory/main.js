@@ -67,7 +67,7 @@ import { alignedRect, centeredAt, fillZoom, fitZoom, masonry, minimapOf, revealR
 import { Desk } from "./desk.js";
 import { initPipeline, openPipeline, pipelineView } from "./pipeline-window.js";
 import { Drag } from "./drag.js";
-import { arrange, pushAside, snap } from "./places.js";
+import { arrange, normalised, pushAside, snap } from "./places.js";
 import {
   placementOf,
   routeOf,
@@ -250,7 +250,7 @@ export default class Factory extends View {
       "FloorLayout",
       null,
       (layout) => {
-        this.places = new Map(Object.entries(layout.cards));
+        this.places = normalised(new Map(Object.entries(layout.cards)));
         this.redraw();
       },
       (reason) => console.error(`floor layout ended: ${reason}`),
@@ -1683,12 +1683,15 @@ export default class Factory extends View {
   }
 
   // Keeps the places at once and has foreman save them; foreman's layout
-  // stream then confirms them.
+  // stream then confirms them. The whole layout is sent, because moving it
+  // back to the origin (`normalised`) moves every card, not only these.
   save(cards) {
     for (const { key, x, y } of cards) this.places.set(key, { x, y });
+    this.places = normalised(this.places);
     this.redraw();
+    const places = [...this.places].map(([project, { x, y }]) => ({ project, x, y }));
     this.client
-      .call("FloorPlace", { places: cards.map(({ key, x, y }) => ({ project: key, x, y })) })
+      .call("FloorPlace", { places })
       .catch((error) => console.error(`floor place: ${reasonOf(error)}`));
   }
 
