@@ -121,9 +121,48 @@ func lod_tests() -> void:
 	check("between keep and start stays dark", Lod.live_set(one, Rect2(0, 0, 1000, 1000), 0.2, {}, cell).is_empty())
 	check("live card kept above keep size", Lod.live_set(one, Rect2(0, 0, 1000, 1000), 0.2, { "x": true }, cell) == ["x"])
 	check("off screen dark", Lod.live_set({ "x": Rect2(5000, 0, 900, 600) }, Rect2(0, 0, 1000, 1000), 1.0, {}, cell).is_empty())
-	check("scale at least zoom", Lod.render_scale(1.2, Vector2(1000, 600)) == 1.5)
-	check("scale floor", Lod.render_scale(0.05, Vector2(1000, 600)) == 0.5)
-	check("texture cap", Lod.render_scale(3.0, Vector2(2000, 2400)) * 2400.0 <= Lod.MAX_TEXTURE + 0.01)
+	render_font_tests()
+
+
+func render_font_tests() -> void:
+	var grid := Vector2i(100, 30)
+	check("the layout font's cell is the world cell", Layout.cell_px(Layout.FONT_SIZE) == Layout.CELL)
+	check("a Terminal's pixels are its cells and padding", Layout.term_px(grid, 14) == Vector2(100 * 9 + 8, 30 * 20 + 8))
+	check("a cell of the layout's size renders at the layout font", Lod.render_font(Layout.CELL, grid) == { "font": 14, "scale": 1.0 })
+	check("a smaller cell renders at a smaller font", Lod.render_font(Layout.CELL * 0.7, grid) == { "font": 10, "scale": 1.0 }, Lod.render_font(Layout.CELL * 0.7, grid))
+	check("a larger cell renders at a larger font", Lod.render_font(Layout.CELL * 1.3, grid) == { "font": 18, "scale": 1.0 }, Lod.render_font(Layout.CELL * 1.3, grid))
+	var worst := 0.0
+	for i in 200:
+		var target: Vector2 = Layout.CELL * (0.45 + i * 0.012)
+		var pick := Lod.render_font(target, grid)
+		var cell := Layout.cell_px(pick["font"])
+		check("a font fits its cell at %s" % target, cell.x <= target.x and cell.y <= target.y and pick["scale"] == 1.0, pick)
+		var next := Layout.fonts().find(pick["font"]) + 1
+		if next < Layout.fonts().size():
+			var bigger := Layout.cell_px(Layout.fonts()[next])
+			check("no larger font fits at %s" % target, bigger.x > target.x or bigger.y > target.y, pick)
+		worst = maxf(worst, maxf(1.0 - cell.x / target.x, 1.0 - cell.y / target.y))
+	check("a cell is filled to within a font step", worst < 0.2, worst)
+	var below := Lod.render_font(Vector2(2, 4), grid)
+	check("below the smallest font its render shrinks", below["font"] == Layout.fonts()[0] and below["scale"] < 1.0, below)
+	var above := Lod.render_font(Vector2(100, 200), Vector2i(20, 5))
+	check("above the largest font its render grows", above["font"] == Layout.fonts()[-1] and above["scale"] > 1.0, above)
+	var big := Lod.render_font(Layout.CELL * 3.0, Layout.MAX_GRID)
+	check("a huge grid stays within the texture limit", Layout.term_px(Layout.MAX_GRID, big["font"]).x * big["scale"] <= Lod.MAX_TEXTURE + 0.01, big)
+	for font in range(Lod.READING_MIN, Lod.READING_MAX + 1):
+		for content_scale in [1.0, 1.5, 2.0]:
+			var at: float = Lod.zoom_for_font(font, content_scale)
+			check("the reading zoom of font %d at scale %s renders its cell height" % [font, content_scale], Layout.cell_px(Lod.render_font(Layout.CELL * at * content_scale, grid)["font"]).y == Layout.cell_px(font).y)
+	check("reading zoom of the layout font is 1", Lod.zoom_for_font(14, 1.0) == 1.0)
+	check("the content scale takes its share of the zoom", Lod.zoom_for_font(14, 2.0) == 0.5)
+	check("reading steps up", Lod.step_font(14, 1) == 15)
+	check("reading steps over a font of the same cell height", Lod.step_font(57, 1) == 59 and Lod.step_font(58, -1) == 56)
+	check("reading stops at the top", Lod.step_font(Lod.READING_MAX, 1) == Lod.READING_MAX)
+	check("reading stops at the bottom", Lod.step_font(Lod.READING_MIN, -1) == Lod.READING_MIN)
+	check("a window's fit at the reading font", Layout.fit_grid(Vector2(1608, 1008), 14, 100.0) == Vector2i(177, 45), Layout.fit_grid(Vector2(1608, 1008), 14, 100.0))
+	check("a tiny window still gets the least grid", Layout.fit_grid(Vector2(50, 50), 14, 10.0) == Layout.MIN_GRID)
+	check("a corner drag is capped", Layout.grid_for(Vector2(1e6, 1e6), Vector2i(100, 40)) == Vector2i(100, 40))
+	check("a cap does not go below the least grid", Layout.grid_for(Vector2(1e6, 1e6), Vector2i(1, 1)) == Layout.MIN_GRID)
 
 
 func token(key: String, node, terminal = null) -> Dictionary:

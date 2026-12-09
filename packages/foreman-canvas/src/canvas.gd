@@ -9,7 +9,9 @@
 ## a running command. Double-click a card to fly to it, empty
 ## floor (or F) to see everything. C toggles the CRT look. Click a live card's
 ## screen to type into it; Shift+Esc, or a click anywhere else, stops typing.
-## Esc itself goes to the terminal, where programs use it.
+## Esc itself goes to the terminal, where programs use it. Ctrl+= and Ctrl+-
+## step the reading size, Ctrl+0 resets it, and the camera follows, typing or
+## not; new and resized terminals are capped at what fits the window at it.
 ##
 ## The busiest project's lot (or the one `--project=<name>` names) shows its
 ## pipeline as a production line, from foreman's UI contract (`ui_client.gd`):
@@ -26,6 +28,7 @@ const Fonts := preload("res://src/fonts.gd")
 const CardScript := preload("res://src/card.gd")
 const FactoryWorld := preload("res://src/factory_world.gd")
 const VIEW_FILE := "user://layout.json"
+const SETTINGS_FILE := "user://settings.json"
 const GRIP_PX := 18.0         # the corner grip's least size on screen
 const ARM_MS := 3000          # how long a first click on × waits for the second
 
@@ -52,6 +55,9 @@ var lot_rects := []        # [{ name, rect }]
 var moved := {}            # address -> Vector2, cards the operator dragged
 var held := {}             # Terminals.key_of -> Vector2i, grids the operator resized terminals to
 var crt := false
+## The font size the operator reads at: Ctrl+= / Ctrl+- / Ctrl+0 step it and
+## the camera follows, so a terminal's cells are that font's size on screen.
+var reading_font := Layout.FONT_SIZE
 var feed_note := ""
 var typing_card := ""      # address of the card keys go to, or ""
 
@@ -79,6 +85,7 @@ var _lod_wait := 0.0
 
 func _ready() -> void:
 	_load_view()
+	_load_settings()
 	lots.draw.connect(_draw_lots)
 	names.draw.connect(_draw_names)
 	feed.changed.connect(_on_terminals)
@@ -121,6 +128,7 @@ func _on_terminals(terminals: Dictionary) -> void:
 			cards[address] = card
 			fresh[address] = true
 			card.set_record(terminals[address])
+			_cap_new(terminals[address])
 			card.held = held.get(Terminals.key_of(terminals[address]), Vector2i.ZERO)
 		else:
 			cards[address].set_record(terminals[address])
@@ -297,6 +305,72 @@ func _all_bounds() -> Rect2:
 	return Layout.bounds(rects).grow(200)
 
 
+# --- reading size ----------------------------------------------------------
+
+## Pixels the screen draws per canvas unit: the window's content scale. The
+## camera's zoom comes on top of it.
+func _screen_scale() -> float:
+	return get_viewport().get_final_transform().get_scale().x
+
+
+## Ctrl+= and Ctrl+- step the reading font, Ctrl+0 returns it to the layout's;
+## whether `event` was one of them.
+func _reading_key(event: InputEventKey) -> bool:
+	if not event.pressed or not event.ctrl_pressed:
+		return false
+	match event.keycode:
+		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
+			_set_reading(Lod.step_font(reading_font, 1))
+		KEY_MINUS, KEY_KP_SUBTRACT:
+			_set_reading(Lod.step_font(reading_font, -1))
+		KEY_0, KEY_KP_0:
+			_set_reading(Layout.FONT_SIZE)
+		_:
+			return false
+	return true
+
+
+## Sets the reading font and flies the camera to the zoom at which a cell is
+## that font's size on screen, about the card being typed into, else the pointer.
+func _set_reading(font: int) -> void:
+	reading_font = font
+	_save_settings()
+	var target := Lod.zoom_for_font(font, _screen_scale())
+	_zoom_at(target / goal_zoom, _reading_focus())
+
+
+func _reading_focus() -> Vector2:
+	var screen := get_viewport_rect().size
+	if typing_card != "" and cards.has(typing_card):
+		var card: Node2D = cards[typing_card]
+		return (card.position + card.size() * 0.5 - pos) * zoom + screen * 0.5
+	var mouse := get_viewport().get_mouse_position()
+	return mouse if Rect2(Vector2.ZERO, screen).has_point(mouse) else screen * 0.5
+
+
+## The most cols x rows a terminal may have: what fits the window at the
+## reading font, under a title bar, so it reads without panning.
+func _grid_cap() -> Vector2i:
+	var scale := _screen_scale()
+	var title := Layout.TITLE_H * Lod.zoom_for_font(reading_font, scale) * scale
+	return Layout.fit_grid(get_viewport_rect().size * scale, reading_font, title)
+
+
+## A terminal that appears after the canvas is up gets held at the most that
+## fits the window, as a corner drag would have it. The ones already there at
+## the start are the operator's to size.
+func _cap_new(record: Dictionary) -> void:
+	if not _fitted:
+		return
+	var key := Terminals.key_of(record)
+	var grid := Terminals.grid_of(record)
+	var cap := _grid_cap()
+	if held.has(key) or (grid.x <= cap.x and grid.y <= cap.y):
+		return
+	held[key] = grid.min(cap)
+	_save_view()
+
+
 # --- level of detail -------------------------------------------------------
 
 func _update_lod() -> void:
@@ -312,17 +386,20 @@ func _update_lod() -> void:
 	if typing_card != "" and not typing_card in want:
 		want.append(typing_card)
 	var settled := anchor == null and is_equal_approx(zoom, goal_zoom)
+	var screen_scale := _screen_scale()
 	for address in cards:
 		var card: Node2D = cards[address]
 		if address in want:
-			# A new render scale reallocates the texture, so wait for the zoom
-			# to settle before changing it on a card that is already live.
+			var pick := Lod.render_font(Layout.CELL * zoom * screen_scale, card.grid())
+			# A new font builds a second Terminal, so wait for the zoom to
+			# settle before changing it on a card that is already live.
 			if not card.is_live() or settled:
-				card.go_live(Lod.render_scale(zoom, Layout.term_size(card.grid())))
+				card.go_live(pick["font"])
+			card.present(pick["font"], pick["scale"], zoom * screen_scale, settled)
 		elif card.held != Vector2i.ZERO:
 			# Off screen, a held card keeps its attach, which keeps its grid.
 			if not card.is_live():
-				card.go_live(Lod.SCALES[0])
+				card.go_live(Layout.FONT_SIZE)
 			card.set_shown(false)
 		else:
 			card.go_dark()
@@ -336,6 +413,10 @@ func _input(event: InputEvent) -> void:
 	if typing_card == "" or not event is InputEventKey:
 		return
 	get_viewport().set_input_as_handled()
+	# The reading size is the canvas's even while typing: Ctrl+= is not a
+	# program's key here.
+	if _reading_key(event):
+		return
 	if event.pressed and event.keycode == KEY_ESCAPE and event.shift_pressed:
 		type_into("")
 		return
@@ -417,7 +498,7 @@ func _on_button(event: InputEventMouseButton) -> void:
 func _on_motion(event: InputEventMouseMotion) -> void:
 	if _resizing != "":
 		var card: Node2D = cards[_resizing]
-		card.preview = Layout.grid_for(screen_to_world(event.position) - card.position - Vector2(0, Layout.TITLE_H))
+		card.preview = Layout.grid_for(screen_to_world(event.position) - card.position - Vector2(0, Layout.TITLE_H), _grid_cap())
 	elif _dragging != "":
 		var card: Node2D = cards[_dragging]
 		card.position = screen_to_world(event.position) - _drag_offset
@@ -430,6 +511,8 @@ func _on_motion(event: InputEventMouseMotion) -> void:
 
 
 func _on_key(event: InputEventKey) -> void:
+	if _reading_key(event):
+		return
 	match event.keycode:
 		KEY_F, KEY_HOME, KEY_ESCAPE:
 			fit(_all_bounds())
@@ -565,6 +648,21 @@ func _load_view() -> void:
 		var g = parsed["held"][key]
 		if typeof(g) == TYPE_ARRAY and g.size() == 2:
 			held[key] = Vector2i(int(g[0]), int(g[1]))
+
+
+## user://settings.json: { reading_font }. Kept apart from layout.json, which
+## holds the operator's arrangement and resets with R.
+func _load_settings() -> void:
+	if not FileAccess.file_exists(SETTINGS_FILE):
+		return
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_FILE))
+	if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("reading_font")) in [TYPE_INT, TYPE_FLOAT]:
+		reading_font = clampi(int(parsed["reading_font"]), Lod.READING_MIN, Lod.READING_MAX)
+
+
+func _save_settings() -> void:
+	var file := FileAccess.open(SETTINGS_FILE, FileAccess.WRITE)
+	file.store_string(JSON.stringify({ "reading_font": reading_font }))
 
 
 func _save_view() -> void:

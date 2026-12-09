@@ -30,6 +30,7 @@ signal released(address: String)
 const TYPING_COLOUR := Color("#f0c674")
 const CLOSE_COLOUR := Color("#e06c75")
 const GRIP := 40.0
+const SWAP_S := 0.3           # how long a new Terminal draws before it replaces the live one
 const STATUS_COLOURS := {
 	"working": Color("#e5b567"),
 	"blocked": Color("#e06c75"),
@@ -69,7 +70,10 @@ var crt := false:
 var _viewport: SubViewport
 var _sprite: Sprite2D
 var _terminal: Control
-var _scale := 0.0
+var _font := 0                   # the live Terminal's font size
+var _next := {}                  # the Terminal being built at another font size, until it replaces the live one
+var _shown := true               # false while a held card is parked off screen
+var _view := {}                  # the last `present` call
 var _grid := Vector2i.ZERO       # the live Terminal's grid
 var _plain := false              # whether the live attach is plain (else --observe)
 var _hover := false
@@ -127,12 +131,16 @@ func _sync_attach() -> void:
 		return
 	var plain := typing or held != Vector2i.ZERO
 	if plain != _plain or (grid() != _grid and not plain):
-		var at := _scale
+		var at := _font
 		go_dark()
 		go_live(at)
 		return
 	if grid() != _grid:
 		_resize_live()
+	_sync_focus()
+
+
+func _sync_focus() -> void:
 	_viewport.gui_disable_input = not typing
 	_terminal.focus_mode = Control.FOCUS_ALL if typing else Control.FOCUS_NONE
 	if typing:
@@ -143,17 +151,19 @@ func _sync_attach() -> void:
 
 func _resize_live() -> void:
 	_grid = grid()
-	var logical := Vector2i(Layout.term_size(_grid))
-	_viewport.size_2d_override = logical
-	_viewport.size = Vector2i((Vector2(logical) * _scale).ceil())
-	_terminal.size = Vector2(logical)
+	_drop_next()
+	var px := Layout.term_px(_grid, _font)
+	_viewport.size = Vector2i(px)
+	_terminal.size = px
 	if crt:
 		_sprite.material = _crt_material()
+	_present()
 
 
 ## Shows or parks a live card. A parked card keeps its attach (and so the
 ## grid it holds) but stops rendering.
 func set_shown(shown: bool) -> void:
+	_shown = shown
 	if not is_live():
 		return
 	_sprite.visible = shown
@@ -172,59 +182,127 @@ func type(event: InputEvent) -> void:
 		_viewport.push_input(event)
 
 
-## Starts the attach at `render_scale`, or re-renders a live one at a new
-## scale. The Terminal keeps its logical size, so its grid never changes.
-func go_live(render_scale: float) -> void:
+## Starts the attach at font size `font`, or moves a live card to it. godotty
+## draws glyphs at its font size alone, so a card shows a crisp render only at
+## the font that fits the screen (`Lod.render_font`), and a font cannot change
+## on a running Terminal: the card builds a second Terminal at the new font
+## beside the live one, and swaps them once the new one has drawn. Both attach
+## at the same grid, so a plain attach never hands the terminal's size back.
+func go_live(font: int) -> void:
 	if is_live():
 		set_shown(true)
-		if not is_equal_approx(render_scale, _scale):
-			_scale = render_scale
-			_viewport.size = Vector2i((_viewport.size_2d_override * _scale).ceil())
-			_sprite.scale = Vector2.ONE / _scale
+		if font != _next.get("font", _font):
+			_drop_next()
+			if font != _font:
+				_start_next(font)
 		return
 	if not ClassDB.class_exists("Terminal"):
 		return
 	_grid = grid()
 	_plain = typing or held != Vector2i.ZERO
-	_scale = render_scale
-	var logical := Vector2i(Layout.term_size(_grid))
-	_viewport = SubViewport.new()
-	_viewport.size_2d_override = logical
-	_viewport.size_2d_override_stretch = true
-	_viewport.size = Vector2i((Vector2(logical) * _scale).ceil())
-	_viewport.transparent_bg = false
-	_viewport.gui_disable_input = not typing
-	_terminal = ClassDB.instantiate("Terminal")
-	_terminal.font_size = Layout.FONT_SIZE
-	_terminal.login_shell = false
-	_terminal.shell = _attach_script()
-	_terminal.size = Vector2(logical)
-	_terminal.focus_mode = Control.FOCUS_ALL if typing else Control.FOCUS_NONE
-	_viewport.add_child(_terminal)
+	var built := _build(font)
+	_viewport = built["viewport"]
+	_terminal = built["terminal"]
+	_sprite = built["sprite"]
+	_font = font
+	_sprite.visible = true
 	if typing:
 		_terminal.grab_focus.call_deferred()
-	add_child(_viewport)
-	_sprite = Sprite2D.new()
-	_sprite.centered = false
-	_sprite.position = Vector2(0, Layout.TITLE_H)
-	_sprite.texture = _viewport.get_texture()
-	_sprite.scale = Vector2.ONE / _scale
-	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	if crt:
 		_sprite.material = _crt_material()
-	add_child(_sprite)
+	_present()
 	queue_redraw()
+
+
+## How the live render is drawn, given the font `font` and `fit` that
+## `Lod.render_font` chose for the camera, and `zoom_total` screen pixels per
+## world unit. Once the camera has settled on that font, the texture is drawn
+## one texel per screen pixel (nearest, so any fractional offset stays sharp)
+## from the terminal's corner; until then, and while a new font is being built,
+## it is stretched to fill the terminal's area.
+func present(font: int, fit: float, zoom_total: float, settled: bool) -> void:
+	_view = { "font": font, "fit": fit, "zoom": zoom_total, "settled": settled }
+	_present()
+
+
+func _present() -> void:
+	if not is_live() or _view.is_empty():
+		return
+	if _view["settled"] and _view["font"] == _font:
+		_sprite.scale = Vector2.ONE * _view["fit"] / _view["zoom"]
+		_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if _view["fit"] == 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR
+	else:
+		_sprite.scale = Layout.term_size(_grid) / Layout.term_px(_grid, _font)
+		_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+
+
+## A Terminal at `font`, with its viewport and the sprite that shows it. The
+## sprite starts hidden, and the viewport renders always, so the Terminal has
+## drawn by the time the sprite is shown.
+func _build(font: int) -> Dictionary:
+	var px := Layout.term_px(_grid, font)
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(px)
+	viewport.transparent_bg = false
+	viewport.gui_disable_input = not typing
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var terminal: Control = ClassDB.instantiate("Terminal")
+	terminal.font_size = font
+	terminal.login_shell = false
+	terminal.shell = _attach_script()
+	terminal.size = px
+	terminal.focus_mode = Control.FOCUS_ALL if typing else Control.FOCUS_NONE
+	viewport.add_child(terminal)
+	add_child(viewport)
+	var sprite := Sprite2D.new()
+	sprite.centered = false
+	sprite.position = Vector2(0, Layout.TITLE_H)
+	sprite.texture = viewport.get_texture()
+	sprite.visible = false
+	add_child(sprite)
+	return { "font": font, "viewport": viewport, "terminal": terminal, "sprite": sprite }
+
+
+func _start_next(font: int) -> void:
+	_next = _build(font)
+	get_tree().create_timer(SWAP_S).timeout.connect(_swap.bind(_next["viewport"]))
+
+
+func _swap(viewport: SubViewport) -> void:
+	if _next.is_empty() or _next["viewport"] != viewport:
+		return
+	_sprite.queue_free()
+	_viewport.queue_free()
+	_viewport = _next["viewport"]
+	_terminal = _next["terminal"]
+	_sprite = _next["sprite"]
+	_font = _next["font"]
+	_next = {}
+	set_shown(_shown)
+	_sync_focus()
+	if crt:
+		_sprite.material = _crt_material()
+	_present()
+
+
+func _drop_next() -> void:
+	if _next.is_empty():
+		return
+	_next["sprite"].queue_free()
+	_next["viewport"].queue_free()
+	_next = {}
 
 
 func go_dark() -> void:
 	if not is_live():
 		return
+	_drop_next()
 	_sprite.queue_free()
 	_viewport.queue_free()
 	_sprite = null
 	_viewport = null
 	_terminal = null
-	_scale = 0.0
+	_font = 0
 	queue_redraw()
 
 
