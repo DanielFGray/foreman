@@ -959,7 +959,9 @@ reads (`placementOf`).
 
 **Only work in progress refuses a dispatch.** A role that is `working` or
 `blocked` rejects a second agent, because two agents in one worktree edit over
-each other. A _settled_ one does not: it has stopped, it is editing nothing, and
+each other. Work in progress is a role whose run is open and has named no
+exit; a correction turn after the author's run closed holds no slot. A
+_settled_ one does not: it has stopped, it is editing nothing, and
 nothing will ever end it. Reading settled as live turns every worker foreman
 deliberately keeps into a permanent stall — the dispatch is refused, the caller
 hands the claim back, the queue offers the task again, and the refusal repeats
@@ -972,12 +974,16 @@ order is what ends the settled agent inside it.
 **A settled agent is ended at the settle, not at the next dispatch.** It is
 editing nothing and will never work another turn, but it still holds its model's
 resident memory — enough of it that a full fleet exhausts this machine. `slots`
-does not bound that: `busy` counts `working` and `blocked`, so a settled agent
+does not bound that: `busy` counts `working` and `blocked` (as corrected by the
+run record), so a settled agent
 frees its slot and keeps its process. Each settle path that has already written
 its record to the store therefore ends with `stopAgents`: the reviewer that
 returned work, the reviewer that stopped without an exit, and the reviewer
 waiting out a held project. An agent that named an exit is ended once its pane
-is idle, and the next tick places its task where the exit leads. The author
+is idle, and the next tick places its task where the exit leads. For slots,
+dispatch and landing, a role whose newest run named an exit or closed is
+settled whatever its pane reports (`scopeRoster`): foreman's run record
+decides, because a harness can keep reporting `working` after its run ended. The author
 that named `done` is the exception until
 `coachWindowMinutes` pass (`handoffExpired`), so a reviewer can send it a
 correction with `foreman correct`. What the agent did is in the task's log,
