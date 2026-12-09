@@ -262,7 +262,7 @@ export const noAuthorBlock = (found: ProjectPipeline | undefined, project: strin
 export const notAuthored = (authored: Exclude<Authored, { readonly _tag: "Started" }>): string =>
   Match.valueTags(authored, {
     Undrawn: ({ project }) =>
-      `${project} has no pipeline drawn, so foreman starts none of its tasks: draw one on the floor or with foreman pipeline edit ${project}`,
+      `${project} has no pipeline drawn, so foreman starts none of its tasks: draw one on the floor or with foreman pipeline edit ${project}, or copy one from examples/blueprints`,
     Stopped: ({ project, problems }) => `${project}'s pipeline is stopped: ${problems.join("; ")}`,
     NoAuthorBlock: ({ project }) =>
       `the task's route in ${project}'s pipeline has no author block ahead of it`,

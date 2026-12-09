@@ -17,7 +17,7 @@ import type { Published, PublishedRow } from "foreman/published-schema";
 import { Records } from "../../foreman/src/records.ts";
 import { Paths } from "../../foreman/src/paths.ts";
 import { Drawing } from "../../foreman/src/pipeline.ts";
-import checkoutBlueprint from "../../foreman/examples/blueprints/checkout.json";
+import checkoutBlueprint from "../../foreman/examples/blueprints/checkout.json" with { type: "json" };
 import { Repository } from "../../foreman/src/repository.ts";
 import { scratchStore, seed } from "../../foreman/src/scratch-store.ts";
 import { ReadingsRef, serveGate, uiServerOn, type UiServerOptions } from "foreman/ui-server";
