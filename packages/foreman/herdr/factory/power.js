@@ -23,20 +23,22 @@ export const BLACKOUT_FULL = 5;
 export const LEFTOVER_MIN_BYTES = 256 * MiB;
 
 // The one place a size becomes text: "900B", "12K", "340M", "1.2G", "15G".
+// Units are spelled out ("340 MB", "25 min") because the short forms collide
+// on a chip: "12m 123M" read as one unit twice.
 export const formatBytes = (bytes) => {
-  const whole = (value, unit) => `${Math.round(value)}${unit}`;
-  const giga = (value) => `${value.toFixed(1).replace(/\.0$/, "")}G`;
+  const whole = (value, unit) => `${Math.round(value)} ${unit}`;
+  const giga = (value) => `${value.toFixed(1).replace(/\.0$/, "")} GB`;
   if (bytes < KiB) return whole(bytes, "B");
-  if (Math.round(bytes / KiB) < 1024) return whole(bytes / KiB, "K");
-  if (Math.round(bytes / MiB) < 1024) return whole(bytes / MiB, "M");
+  if (Math.round(bytes / KiB) < 1024) return whole(bytes / KiB, "KB");
+  if (Math.round(bytes / MiB) < 1024) return whole(bytes / MiB, "MB");
   return giga(bytes / GiB);
 };
 
 export const formatAge = (ms) => {
-  if (ms < 60_000) return `${Math.floor(ms / 1000)}s`;
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m`;
-  if (ms < 24 * 3_600_000) return `${Math.floor(ms / 3_600_000)}h`;
-  return `${Math.floor(ms / (24 * 3_600_000))}d`;
+  if (ms < 60_000) return `${Math.floor(ms / 1000)} s`;
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)} min`;
+  if (ms < 24 * 3_600_000) return `${Math.floor(ms / 3_600_000)} h`;
+  return `${Math.floor(ms / (24 * 3_600_000))} d`;
 };
 
 export const toneOf = (share) =>

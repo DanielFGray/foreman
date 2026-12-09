@@ -19,22 +19,22 @@ const GiB = 1024 ** 3;
 
 describe("formatBytes", () => {
   test("one short figure per size, with the unit's letter and no trailing .0", () => {
-    expect(formatBytes(0)).toBe("0B");
-    expect(formatBytes(900)).toBe("900B");
-    expect(formatBytes(12 * 1024)).toBe("12K");
-    expect(formatBytes(340 * MiB)).toBe("340M");
-    expect(formatBytes(1.24 * GiB)).toBe("1.2G");
-    expect(formatBytes(15 * GiB)).toBe("15G");
-    expect(formatBytes(1023.9 * MiB)).toBe("1G");
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(900)).toBe("900 B");
+    expect(formatBytes(12 * 1024)).toBe("12 KB");
+    expect(formatBytes(340 * MiB)).toBe("340 MB");
+    expect(formatBytes(1.24 * GiB)).toBe("1.2 GB");
+    expect(formatBytes(15 * GiB)).toBe("15 GB");
+    expect(formatBytes(1023.9 * MiB)).toBe("1 GB");
   });
 });
 
 describe("formatAge", () => {
   test("seconds, minutes, hours, days", () => {
-    expect(formatAge(30_000)).toBe("30s");
-    expect(formatAge(25 * 60_000)).toBe("25m");
-    expect(formatAge(2 * 3_600_000)).toBe("2h");
-    expect(formatAge(50 * 3_600_000)).toBe("2d");
+    expect(formatAge(30_000)).toBe("30 s");
+    expect(formatAge(25 * 60_000)).toBe("25 min");
+    expect(formatAge(2 * 3_600_000)).toBe("2 h");
+    expect(formatAge(50 * 3_600_000)).toBe("2 d");
   });
 });
 
@@ -57,25 +57,25 @@ describe("powerBadges", () => {
   });
 
   test("the text is the formatted size and the tone follows the share of the machine", () => {
-    expect(badges.lines.get("foreman")).toMatchObject({ text: "10.9G", tone: "hot" });
-    expect(badges.tasks.get("ts-b2c4d1")).toMatchObject({ text: "1.1G", tone: "quiet" });
+    expect(badges.lines.get("foreman")).toMatchObject({ text: "10.9 GB", tone: "hot" });
+    expect(badges.tasks.get("ts-b2c4d1")).toMatchObject({ text: "1.1 GB", tone: "quiet" });
     expect(badges.tasks.get("ts-9f01aa").tone).toBe("warm");
-    expect(badges.terminals.get("t2c3")).toMatchObject({ text: "1.5G", tone: "quiet" });
+    expect(badges.terminals.get("t2c3")).toMatchObject({ text: "1.5 GB", tone: "quiet" });
   });
 
   test("a terminal's tip lists its CPU and top processes, biggest first", () => {
     expect(badges.terminals.get("t371").tip.split("\n")).toEqual([
-      "t371  6.1G  cpu 311%",
-      "  tsc  4.9G",
-      "  claude  620M",
-      "  bun  410M",
+      "t371  6.1 GB  cpu 311%",
+      "  tsc  4.9 GB",
+      "  claude  620 MB",
+      "  bun  410 MB",
     ]);
   });
 
   test("a task's tip adds the leftovers in its worktree", () => {
     const tip = badges.tasks.get("ts-9f01aa").tip;
     expect(tip).toContain("leftover");
-    expect(tip).toContain("bun  3.4G");
+    expect(tip).toContain("bun  3.4 GB");
   });
 
   test("a null CPU reads as unknown", () => {
@@ -99,7 +99,7 @@ describe("meterOf", () => {
     expect(meter).toMatchObject({
       used: 13 * GiB,
       total: 15 * GiB,
-      text: "13G/15G",
+      text: "13 GB/15 GB",
       state: "blackout",
     });
     expect(meter.share).toBeCloseTo(13 / 15);
@@ -132,7 +132,7 @@ describe("panelOf", () => {
   test("consumers are ranked biggest first with their share", () => {
     expect(panel.lines.map((row) => row.name)).toEqual(["foreman", "app"]);
     expect(panel.tasks.map((row) => row.name)).toEqual(["ts-ed85e7", "ts-9f01aa", "ts-b2c4d1"]);
-    expect(panel.terminals[0]).toMatchObject({ name: "t371", task: "ts-ed85e7", text: "6.1G" });
+    expect(panel.terminals[0]).toMatchObject({ name: "t371", task: "ts-ed85e7", text: "6.1 GB" });
     expect(panel.terminals[0].top.map((one) => one.name)).toEqual(["tsc", "claude", "bun"]);
   });
 
@@ -148,16 +148,16 @@ describe("panelOf", () => {
   test("a leftover row says where it runs and for how long", () => {
     expect(panel.leftovers[0]).toMatchObject({
       pid: 455310,
-      text: "3.4G",
+      text: "3.4 GB",
       where: "ts-9f01aa",
-      age: "2h",
+      age: "2 h",
     });
   });
 
   test("kills are listed newest first; a name-only kill says its owner is unknown", () => {
     expect(panel.kills.map((kill) => kill.name)).toEqual(["node", "baloo_file_extr"]);
-    expect(panel.kills[0].line).toBe("node 3.6G, ts-77e0aa, 25m ago");
-    expect(panel.kills[1].line).toBe("baloo_file_extr 880M, owner unknown, 52m ago");
+    expect(panel.kills[0].line).toBe("node 3.6 GB, ts-77e0aa, 25 min ago");
+    expect(panel.kills[1].line).toBe("baloo_file_extr 880 MB, owner unknown, 52 min ago");
   });
 
   test("kills are null when the kernel log was unreadable", () => {
@@ -175,7 +175,7 @@ describe("killLine", () => {
       task: null,
       how: "seen",
     };
-    expect(killLine(kill, POWER_NOW)).toBe("x, p, 1m ago");
+    expect(killLine(kill, POWER_NOW)).toBe("x, p, 1 min ago");
   });
 });
 

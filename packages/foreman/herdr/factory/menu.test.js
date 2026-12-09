@@ -6,11 +6,11 @@ const chip = { terminal: "t1", pane: "p1", name: "build", title: "zsh", status: 
 describe("ageText", () => {
   test("is empty without a time and reads the time since a state began", () => {
     expect(ageText(null, 1000)).toBe("");
-    expect(ageText(1000, 1000 + 3 * 60_000)).toBe("3m");
-    expect(ageText(0, 3_600_000 * 2)).toBe("2h");
+    expect(ageText(1000, 1000 + 3 * 60_000)).toBe("3 min");
+    expect(ageText(0, 3_600_000 * 2)).toBe("2 h");
   });
   test("a time in the future reads as zero", () => {
-    expect(ageText(5000, 1000)).toBe("0s");
+    expect(ageText(5000, 1000)).toBe("0 s");
   });
 });
 

@@ -194,21 +194,21 @@ describe("findingText for power", () => {
       share: 0.4,
       brownout: false,
     };
-    expect(findingText(hog)).toBe("ts-1 in p holds 6G, 40% of the machine");
+    expect(findingText(hog)).toBe("ts-1 in p holds 6 GB, 40% of the machine");
     expect(findingText({ ...hog, brownout: true })).toBe(
-      "ts-1 in p holds 6G, 40% of the machine, while memory is under pressure",
+      "ts-1 in p holds 6 GB, 40% of the machine, while memory is under pressure",
     );
     expect(findingText({ ...hog, scope: "line", name: "p", project: "p" })).toBe(
-      "line p holds 6G, 40% of the machine",
+      "line p holds 6 GB, 40% of the machine",
     );
   });
 
   test("a leftover says what runs, how big, and where", () => {
     expect(findingText({ kind: "leftover", ...POWER.leftovers[0] })).toBe(
-      "bun (3.4G) still runs in ts-9f01aa after its terminal ended",
+      "bun (3.4 GB) still runs in ts-9f01aa after its terminal ended",
     );
     expect(findingText({ kind: "leftover", ...POWER.leftovers[0], task: null, project: "p" })).toBe(
-      "bun (3.4G) still runs in p after its terminal ended",
+      "bun (3.4 GB) still runs in p after its terminal ended",
     );
   });
 });

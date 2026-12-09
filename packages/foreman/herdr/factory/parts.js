@@ -195,7 +195,7 @@ export const handStrip = (t, chips, z, { onOpen, onMenu, onHover, preview, badge
           .cursor_pointer()
           .hover((s) => s.bg(t.hover).border_color(t.accent))
           .tooltip(
-            `${chip.title}\n${chip.folder}${badge === undefined ? "" : `\n${badge.tip}`}\nright-click: menu${screen === "" ? "" : `\n\n${screen}`}`,
+            `${chip.title}\n${chip.folder}${since === "" ? "" : `\n${chip.status} for ${since}`}${badge === undefined ? "" : `\n${badge.tip}`}\nright-click: menu${screen === "" ? "" : `\n\n${screen}`}`,
           )
           .on_hover((hovered) => {
             if (hovered) onHover(chip);

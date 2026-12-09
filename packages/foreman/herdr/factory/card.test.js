@@ -146,7 +146,7 @@ describe("cardOf", () => {
 
   test("power is the line's RAM and CPU, and carries no trend", () => {
     const card = cardOf(box([]), null, POWER, [], null);
-    expect(card.power).toMatchObject({ text: "10.9G", cpu: 315 });
+    expect(card.power).toMatchObject({ text: "10.9 GB", cpu: 315 });
     expect(card.power).not.toHaveProperty("trend");
     expect(cardOf(box([], { project: "none" }), null, POWER, [], null).power).toBeNull();
   });
