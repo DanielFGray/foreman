@@ -103,7 +103,8 @@ reading.
   per-project history, so the card shows figures only.
   - _The header's icons_ carry a tooltip and an accessibility label each
     (`iconButton` in `parts.js`; the Lucide icons are in `herdr/factory/icons`,
-    see its `NOTICE`). The speech bubble is "say" (see Say below). The pencil
+    see its `NOTICE`). The speech bubble is "say" (see Say below). The tree
+    icon opens the project's Tasks window (see "The Tasks window"). The pencil
     opens the project's pipeline window (tasks and editing); for a project
     with no pipeline the window offers `+ source` to start drawing one.
   - _The start button_ is a plus icon at the end of the terminal chip row (see
@@ -353,6 +354,33 @@ reading.
   least two tasks waiting, a rung that failed a quarter of five or more ended
   runs) and returns data; `findingText` only phrases it. A click on a finding
   about a block opens that project's pipeline window.
+- **The Tasks window.** The tree icon on a card opens the project's Tasks
+  window (`herdr/factory/tasks-window.js`), a tech tree of its open and
+  in-progress tasks. The window is another copy of the mod with its own
+  connection. It calls `PipelineGraph` for the tree and asks again whenever a
+  task enters, leaves or moves on the project's `Factory` tokens
+  (`tokensSignature`). `layoutOf` (`tech-tree.js`, pure, run by `bun test`)
+  places each task as a node at the server's column and row, packed to close
+  the gaps the epics leave, and joins each node by a line to every task it
+  waits for. An epic that has tasks in the graph is a coloured frame round
+  them, not a node. A task that waits for others is locked and drawn dim. A
+  task in progress glows and names its step, taken from the floor's token with
+  the task's key (`token.node`, else its lane); a click on that step opens the
+  project's pipeline window with that task's block selected. With no open task
+  the window says how to add one.
+  A click picks a task and shift-click adds or removes one
+  (`pickedAfter`, `grant-set.js`). **Grant** opens a confirmation, "This grants
+  N tasks:" and one `<id> <title>` line per task: the picks plus every unfinished
+  task a pick waits for, found by walking `waitsFor` over the graph's items
+  (`grantSetOf`; a prerequisite outside the graph is listed by id and marked).
+  A task that already holds a grant keeps it and is left out. Confirm sends
+  `PolicyGrant` ({scope: task, steps: the graph's `grantSteps`}) for each task,
+  then loads the graph again. A granted task shows a mark; **Revoke** sends
+  `PolicyRevoke` for each picked task that has one. With no `grantSteps` (every
+  gated step is on), nothing picked, or every pick already granted, the Grant
+  button says why on the window's line. A failed call shows on the title
+  bar's flash line. The step name on an in-progress node is the link to the
+  pipeline window, so a click elsewhere on the node only picks it.
 - **The production tab.** The top bar switches between the floor and the
   production tab (`herdr/factory/production.js`, pure geometry in
   `chart.js`). Tasks are the items, blocks the machines, and models spend

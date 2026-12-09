@@ -72,6 +72,7 @@ import { cardMoves, cardPropsOf } from "./card-props.js";
 import { alignedRect, centeredAt, fillZoom, fitZoom, minimapOf, revealRect } from "./view.js";
 import { Desk } from "./desk.js";
 import { initPipeline, openPipeline, pipelineView } from "./pipeline-window.js";
+import { initTasks, openTasks, tasksView } from "./tasks-window.js";
 import { Drag } from "./drag.js";
 import { arrange, CARD_GAP, compacted, normalised, pushAside, settled, snap } from "./places.js";
 import {
@@ -141,6 +142,7 @@ export default class Factory extends View {
     if (this.part === "say") return initSay(this, cx);
     if (this.part === "evidence") return initEvidence(this, cx);
     if (this.part === "pipeline") return initPipeline(this, cx);
+    if (this.part === "tasks") return initTasks(this, cx);
     if (this.part === "usage") return;
     this.factory = null;
     // `foreman doctor`'s checks, as the `Doctor` stream last sent them.
@@ -506,6 +508,11 @@ export default class Factory extends View {
   // Opens `project`'s pipeline editor window (`pipeline-window.js`).
   editProject(project) {
     openPipeline(project, props()?.url);
+  }
+
+  // Opens `project`'s Tasks window (`tasks-window.js`).
+  openProjectTasks(project) {
+    openTasks(project, props()?.url);
   }
 
   // Shows a task's agent where the layout's placement choice says (`routeOf`).
@@ -888,6 +895,7 @@ export default class Factory extends View {
     if (this.part === "evidence") return evidenceView(t, this);
     if (this.part === "bar") return chromeBar(t, this);
     if (this.part === "pipeline") return pipelineView(t, this);
+    if (this.part === "tasks") return tasksView(t, this);
     if (this.part === "usage") return usagePanel(t);
     this.answerNeedsYou();
     if (this.tab === "production") return this.productionTab(t);
@@ -1583,6 +1591,7 @@ export default class Factory extends View {
         on: {
           say: () => openSay(project),
           edit: () => this.editProject(project),
+          tasks: () => this.openProjectTasks(project),
           select: (key) => this.selectTask(key),
         },
         parts: {

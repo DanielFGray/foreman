@@ -97,14 +97,31 @@ export const terminalWindowSpec = ({ terminal, title }) =>
 
 // A project's pipeline editor (`pipeline-window.js`). Its key is per project,
 // so opening it again brings the open one back in place, and herdr remembers
-// where it was dropped. `url` is the UI server's, when the floor was given one.
-export const pipelineSpec = (project, url) => ({
+// where it was dropped. `url` is the UI server's, when the floor was given one;
+// `task` is the task to select when the window opens.
+export const pipelineSpec = (project, url, task) => ({
   mod: MOD,
   kind: "window",
   key: `pipeline-${project}`,
-  props: { part: "pipeline", project, ...(url === undefined ? {} : { url }) },
+  props: {
+    part: "pipeline",
+    project,
+    ...(url === undefined ? {} : { url }),
+    ...(task === undefined ? {} : { task }),
+  },
   width: 1000,
   height: 640,
+});
+
+// A project's Tasks window (`tasks-window.js`), one per project like the
+// pipeline's.
+export const tasksSpec = (project, url) => ({
+  mod: MOD,
+  kind: "window",
+  key: `tasks-${project}`,
+  props: { part: "tasks", project, ...(url === undefined ? {} : { url }) },
+  width: 900,
+  height: 560,
 });
 
 // What the floor must do to its windows after a reading. `wanted` is the task

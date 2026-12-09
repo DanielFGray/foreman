@@ -12,7 +12,7 @@ import { checking, closeOverlay, openOverlay, props, settings } from "herdr";
 import { DEFAULT_URL, UiClient } from "./rpc.js";
 import { Desk } from "./desk.js";
 import { projectDrawing } from "./drawing.js";
-import { tokensByBlock } from "./floor.js";
+import { shows, tokensByBlock } from "./floor.js";
 import { button, stateColour } from "./parts.js";
 import { showTaskAgent } from "./show.js";
 import { pipelineSpec } from "./windows.js";
@@ -23,11 +23,15 @@ const INSPECTOR_WIDTH = 380;
 // rather than as a queue of slow animations.
 const GLIDE = { duration: 450, easing: "ease-in-out" };
 
-export const openPipeline = (project, url) => openOverlay(pipelineSpec(project, url));
+// `task` is a task key to select once the window knows where it stands.
+export const openPipeline = (project, url, task) =>
+  openOverlay(pipelineSpec(project, url, task));
 
 export const initPipeline = (view, cx) => {
-  const { project, url } = props();
+  const { project, url, task } = props();
   view.project = project;
+  // The task to select; cleared once its block is selected.
+  view.pendingTask = task ?? null;
   // The project's tasks, from the `Factory` stream.
   view.tokens = [];
   view.connection = "connecting";
@@ -36,7 +40,10 @@ export const initPipeline = (view, cx) => {
     zoom: 1,
     flash: null,
     client: null,
-    redraw: () => cx.notify(),
+    redraw: () => {
+      selectPending(view, cx);
+      cx.notify();
+    },
     later: (fn) => cx.spawn(async (cx) => fn(cx)),
     showAgent: showTaskAgent,
     drawn: (point) => {
@@ -58,6 +65,7 @@ export const initPipeline = (view, cx) => {
     null,
     (factory) => {
       view.tokens = factory.boxes.find((box) => box.project === project)?.tokens ?? [];
+      selectPending(view, cx);
       cx.notify();
     },
     (reason) => {
@@ -73,6 +81,19 @@ export const initPipeline = (view, cx) => {
       cx.notify();
     }),
   );
+};
+
+// Selects the block the pending task stands at, once both its token and the
+// project's drawing have arrived. A task at no block of the drawing selects
+// nothing.
+const selectPending = (view, cx) => {
+  if (view.pendingTask === null) return;
+  const drawing = view.desk.drawingOf(view.project);
+  const token = view.tokens.find((one) => one.key === view.pendingTask);
+  if (drawing?.blocks === undefined || token === undefined) return;
+  view.pendingTask = null;
+  const block = token.node === null ? undefined : drawing.blocks.find((one) => shows(one, token.node));
+  if (block !== undefined) view.desk.select(view.project, block.id, cx);
 };
 
 export const pipelineView = (t, view) => {
