@@ -45,6 +45,17 @@
         "foreman": "workspace:*",
       },
     },
+    "packages/foreman-plugins": {
+      "name": "foreman-plugins",
+      "dependencies": {
+        "effect": "4.2.0",
+      },
+      "devDependencies": {
+        "@effect/tsgo": "0.63.0",
+        "@types/bun": "^1.3.14",
+        "typescript": "7.0.2",
+      },
+    },
     "packages/foreman-ui": {
       "name": "foreman-ui",
       "dependencies": {
@@ -435,6 +446,8 @@
     "foreman-canvas": ["foreman-canvas@workspace:packages/foreman-canvas"],
 
     "foreman-canvas-tools": ["foreman-canvas-tools@workspace:packages/foreman-canvas/tools"],
+
+    "foreman-plugins": ["foreman-plugins@workspace:packages/foreman-plugins"],
 
     "foreman-ui": ["foreman-ui@workspace:packages/foreman-ui"],
 

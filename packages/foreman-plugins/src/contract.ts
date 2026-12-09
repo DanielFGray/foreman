@@ -1,0 +1,87 @@
+/**
+ * The plugin contract: what the plugin host and a canvas client say to each
+ * other over the plugin host's Effect RPC WebSocket
+ * (`packages/foreman/docs/design/plugins.md`).
+ *
+ * The host mounts each plugin view once per client, through a WireHost, and
+ * streams what the effect/ui renderer did to it as `Op`s. The client keeps one
+ * node tree per view, applies each patch in order, and sends events back by
+ * node id. The renderer computes the diff; the client never diffs.
+ */
+import { Schema as S } from "effect";
+import { Rpc, RpcGroup } from "effect/rpc";
+
+/**
+ * One mounted view. The host mints it, and it changes when the view mounts
+ * again (a new plugin generation, or a reconnect), so an event for a view that
+ * is gone names an id nothing answers. A client treats it as opaque.
+ */
+export const ViewId = S.String;
+
+/**
+ * A node of one view. Unique within its view; 0 is the view's container,
+ * which the client makes when the view opens.
+ */
+export const NodeId = S.Int;
+
+/** Where a view's container goes. HUD slots are fixed on screen. */
+export const Slot = S.Literals(["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]);
+
+/** One Host call of the effect/ui renderer, as the client applies it. */
+export const Op = S.Union([
+  /** Make an element of the foreman vocabulary (`stack`, `row`, `text`, `button`, ...). */
+  S.TaggedStruct("Create", { id: NodeId, tag: S.String }),
+  /** Make a text node. */
+  S.TaggedStruct("Text", { id: NodeId, text: S.String }),
+  /** Replace a text node's text. */
+  S.TaggedStruct("SetText", { id: NodeId, text: S.String }),
+  /** Set one prop of an element; `null` removes it. */
+  S.TaggedStruct("Prop", { id: NodeId, name: S.String, value: S.Json }),
+  /**
+   * Move `id` under `parent`, before `before`, or last when `before` is null.
+   * A node that already has a parent leaves it first.
+   */
+  S.TaggedStruct("Insert", { parent: NodeId, id: NodeId, before: S.NullOr(NodeId) }),
+  /** Detach a node and drop it with its subtree. */
+  S.TaggedStruct("Remove", { id: NodeId }),
+  /** The events an element answers, replacing the last list sent for it. */
+  S.TaggedStruct("Listen", { id: NodeId, events: S.Array(S.String) }),
+]);
+export type Op = typeof Op.Type;
+
+/** What a plugin may ask of the client that drew its view. */
+export const CanvasCommand = S.Union([
+  /** Fly the camera to a project's place on the canvas. */
+  S.TaggedStruct("PanTo", { project: S.String }),
+]);
+export type CanvasCommand = typeof CanvasCommand.Type;
+
+/** One item of the `Views` stream, in order. */
+export const Frame = S.Union([
+  /** A view mounts: the client makes node 0 in `slot`, empty. */
+  S.TaggedStruct("Opened", { view: ViewId, slot: Slot }),
+  /** Ops for one view, from one renderer commit, applied in order. */
+  S.TaggedStruct("Patch", { view: ViewId, ops: S.Array(Op) }),
+  /** A view unmounts: the client drops its container and every node in it. */
+  S.TaggedStruct("Closed", { view: ViewId }),
+  /** A plugin's Command for this client. */
+  S.TaggedStruct("Command", { command: CanvasCommand }),
+]);
+export type Frame = typeof Frame.Type;
+
+/**
+ * Every view this client should show, from the views open when it subscribes
+ * on: an `Opened` and a full `Patch` for each, then changes.
+ */
+export const Views = Rpc.make("Views", { success: Frame, stream: true });
+
+/**
+ * An event on a node. The answer says whether a handler took it; an event
+ * for a view or node that is gone is not an error, and answers false.
+ */
+export const Event = Rpc.make("Event", {
+  payload: { view: ViewId, node: NodeId, event: S.String, payload: S.Json },
+  success: S.Boolean,
+});
+
+export const PluginContract = RpcGroup.make(Views, Event);
