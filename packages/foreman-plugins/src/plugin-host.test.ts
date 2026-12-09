@@ -94,8 +94,7 @@ describe("plugin host", () => {
     const failing = definePlugin({
       id: "failing",
       provide: [Other],
-      activate: (context) =>
-        context.provide(Other, "x").pipe(Effect.andThen(Effect.fail(new Error("boom")))),
+      activate: (context) => context.provide(Other, "x").pipe(Effect.andThen(Effect.fail("boom"))),
     });
     const waiting = definePlugin({
       id: "waiting",
