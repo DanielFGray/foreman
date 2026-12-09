@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { policyCommand } from "./policy-command.ts";
+import { callerFleet } from "./fleet-fixture.ts";
 import { Paths } from "./paths.ts";
 import { Records } from "./records.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
@@ -35,6 +36,7 @@ const run = (...args: ReadonlyArray<string>) =>
         Records.layer.pipe(
           Layer.provideMerge(store.layer),
           Layer.provideMerge(Paths.layer),
+          Layer.provideMerge(callerFleet(false)),
           Layer.provideMerge(BunServices.layer),
         ),
       ),

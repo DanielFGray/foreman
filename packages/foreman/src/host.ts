@@ -72,8 +72,8 @@ export const intakeServices = Layer.mergeAll(HcFleet, Prompts.Default, settingsL
   Layer.provideMerge(BunServices.layer),
 );
 
-/** What `foreman project add` needs: git, to read a checkout and its remote. */
-export const projectServices = Repository.Default;
+/** What `foreman project add` needs: git, to read a checkout and its remote, and the multiplexer, to tell a worker's terminal from the operator's. */
+export const projectServices = Layer.merge(Repository.Default, HcFleet);
 
 /** What the store reads need: the task store, and the policy's registry for the queue's projects. */
 export const storeServices = Layer.mergeAll(Records.layer, settingsLayer, Registry.layerSql).pipe(

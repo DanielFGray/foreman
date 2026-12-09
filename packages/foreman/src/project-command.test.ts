@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { NoTracker, WorkUnderWay } from "./errors.ts";
 import { projectAdd, projectList, projectRemove } from "./project-command.ts";
+import { Fleet } from "./fleet.ts";
+import { callerFleet } from "./fleet-fixture.ts";
 import { Repository } from "./repository.ts";
 
 const folder = realpathSync(mkdtempSync(join(tmpdir(), "foreman-project-")));
@@ -27,9 +29,13 @@ const checkout = (name: string, remote?: string) => {
   return directory;
 };
 
-const run = <A, E>(effect: Effect.Effect<A, E, Repository | FileSystem.FileSystem | Path.Path>) =>
+const run = <A, E>(
+  effect: Effect.Effect<A, E, Repository | FileSystem.FileSystem | Path.Path | Fleet>,
+) =>
   Effect.runPromise(
-    effect.pipe(Effect.provide(Layer.mergeAll(Repository.Default, BunServices.layer))),
+    effect.pipe(
+      Effect.provide(Layer.mergeAll(Repository.Default, BunServices.layer, callerFleet(false))),
+    ),
   );
 
 const add = (path: string, over: { name?: string; tracker?: "tasks" | "github" | "linear" } = {}) =>
@@ -145,7 +151,7 @@ describe("typed refusals", () => {
     );
     const error = await Effect.runPromise(
       projectRemove({ name: "app", mode: "refuse" }).pipe(
-        Effect.provide(Layer.mergeAll(stub, BunServices.layer)),
+        Effect.provide(Layer.mergeAll(stub, BunServices.layer, callerFleet(false))),
         Effect.flip,
       ),
     );

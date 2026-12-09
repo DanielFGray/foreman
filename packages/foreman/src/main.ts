@@ -20,6 +20,7 @@ import { stats } from "./stats.ts";
 import { subcommands } from "./commands.ts";
 import { pipelineCommand } from "./pipeline-command.ts";
 import { compositeCommand } from "./composite-command.ts";
+import { HcFleet } from "./hc.ts";
 import { policyCommand } from "./policy-command.ts";
 import { projectCommand } from "./project-command.ts";
 import { pluginsCommand } from "./plugins-command.ts";
@@ -167,12 +168,12 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(blocksCommand, storeServices),
     Command.provide(listCommand, storeServices),
     Command.provide(runsCommand, storeServices),
-    Command.provide(policyCommand, storeServices),
+    Command.provide(policyCommand, Layer.merge(storeServices, HcFleet)),
     projectCommand,
     pluginsCommand,
     heavyCommand,
     intakeCommand,
-    scheduleCommand,
+    Command.provide(scheduleCommand, HcFleet),
     linearCommand,
     Command.provide(pipelineCommand(services), Layer.merge(Registry.layer, Paths.layer)),
     Command.provide(compositeCommand, Layer.merge(Registry.layer, Paths.layer)),

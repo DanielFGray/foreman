@@ -1,5 +1,6 @@
 import { Context, Effect, FileSystem, Option, Path, Queue, Ref, SubscriptionRef } from "effect";
 import { checkoutRepos } from "../github-tracker.ts";
+import { Fleet } from "../fleet.ts";
 import { Paths } from "../paths.ts";
 import { readPolicy } from "../policy-file.ts";
 import { type DispatchFailure, nextFailure } from "./fleet-state.ts";
@@ -32,7 +33,7 @@ export interface DispatcherStateShape {
   /** The GitHub repo of a checkout, cached. */
   readonly repoAt: Repos["repoAt"];
   /** The policy file's file system, taken once and handed to every write. */
-  readonly platform: Context.Context<FileSystem.FileSystem | Path.Path>;
+  readonly platform: Context.Context<FileSystem.FileSystem | Path.Path | Fleet>;
 }
 
 export class DispatcherState extends Context.Service<DispatcherState, DispatcherStateShape>()(
@@ -42,7 +43,8 @@ export class DispatcherState extends Context.Service<DispatcherState, Dispatcher
 /** Builds the state the dispatcher layer provides to its modules. */
 export const makeDispatcherState = Effect.gen(function* () {
   const paths = yield* Paths;
-  const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  // Fleet rides along because the dispatcher's own policy writes pass `updatePolicy`'s caller check.
+  const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path | Fleet>();
   const { repoOf, repoAt } = yield* checkoutRepos(
     readPolicy(paths.policy).pipe(
       Effect.provideContext(platform),

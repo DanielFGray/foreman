@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { Effect, Option, Schema as S } from "effect";
+import { Effect, Layer, Option, Schema as S } from "effect";
+import { Fleet } from "./fleet.ts";
+import { callerFleet } from "./fleet-fixture.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -254,8 +256,10 @@ describe("the cleanup write", () => {
 describe("the policy file", () => {
   const folder = mkdtempSync(join(tmpdir(), "foreman-policy-test-"));
   afterAll(() => rmSync(folder, { recursive: true, force: true }));
-  const run = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices>) =>
-    Effect.runPromise(effect.pipe(Effect.provide(BunServices.layer)));
+  const run = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices | Fleet>) =>
+    Effect.runPromise(
+      effect.pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(false)))),
+    );
 
   test("a missing file is the default policy", async () => {
     const read = await run(readPolicy(join(folder, "missing.json")));
@@ -297,6 +301,22 @@ describe("the policy file", () => {
     expect(calls).toBe(2);
     // The other writer's pause survives, and this writer's change is on top.
     expect(written).toMatchObject({ slots: 4, paused: true });
+  });
+
+  test("an update from a fleet worker is refused and leaves the file as it was", async () => {
+    // A no-op change still rewrites a file whose text is not the current
+    // encoding (an older shape, an unknown key), which is how a worker's
+    // checkout migrates the live file; the refusal must come before the read.
+    const path = join(folder, "worker.json");
+    const before = JSON.stringify({ slots: 2, grants: { "ts-live": { land: "on" } } });
+    writeFileSync(path, before);
+    const result = await Effect.runPromise(
+      Effect.flip(updatePolicy(path, (policy) => policy)).pipe(
+        Effect.provide(Layer.merge(BunServices.layer, callerFleet(true))),
+      ),
+    );
+    expect(result._tag).toBe("PolicyError");
+    expect(readFileSync(path, "utf8")).toBe(before);
   });
 
   test("an update refuses a file that does not decode", async () => {
@@ -503,7 +523,7 @@ describe("schedules", () => {
       await Effect.runPromise(
         updatePolicy(path, (policy) =>
           addSchedule(policy, "alpha", { ...retro, every: { landed: 7 } }),
-        ).pipe(Effect.provide(BunServices.layer)),
+        ).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(false)))),
       );
       const again = await Effect.runPromise(
         readPolicy(path).pipe(Effect.provide(BunServices.layer)),

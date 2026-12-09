@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { Cause, Effect } from "effect";
+import { Cause, Effect, Layer } from "effect";
+import { callerFleet } from "./fleet-fixture.ts";
 import { Command } from "effect/cli";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -30,7 +31,7 @@ describe("foreman schedule add", () => {
         "Retro",
         "--template",
         "retro.md",
-      ]).pipe(Effect.provide(BunServices.layer)),
+      ]).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(false)))),
     );
 
     expect(exit._tag).toBe("Failure");

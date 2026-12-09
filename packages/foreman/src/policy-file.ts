@@ -7,6 +7,7 @@
  */
 import { Effect, FileSystem, Option, Schema as S } from "effect";
 import { PolicyError } from "./errors.ts";
+import { Fleet } from "./fleet.ts";
 import { policyPath } from "./paths.ts";
 import { DEFAULT_POLICY, Policy, type Policy as PolicyType } from "./policy.ts";
 import { rewrite } from "./shared-file.ts";
@@ -44,8 +45,28 @@ export const readPolicy = (path: string) =>
  * Losing the race `rewrite` describes loses one write: a dropped scope the
  * dispatcher drops again next tick, or an operator's change that the next
  * reading shows did not happen.
+ *
+ * The file is the operator's intent, so a caller inside a fleet worker's
+ * terminal is refused, as `foreman dispatch` is. The check is part of the
+ * requirements (`Fleet`), so no writer can skip it. A worker's checkout runs
+ * code that may encode the policy in a schema the live file does not yet use,
+ * and any write, even a no-op change, would migrate the live file with it.
  */
 export const updatePolicy = (path: string, change: (policy: PolicyType) => PolicyType) =>
+  Effect.gen(function* () {
+    const fleet = yield* Fleet;
+    const worker = yield* fleet.inWorker.pipe(
+      Effect.mapError((error) => new PolicyError({ detail: error.detail })),
+    );
+    if (worker) {
+      return yield* new PolicyError({
+        detail: `a fleet worker never writes ${path}: the policy is the operator's. Point FOREMAN_POLICY at a scratch file for a test, or ask the operator.`,
+      });
+    }
+    return yield* rewritePolicy(path, change);
+  });
+
+const rewritePolicy = (path: string, change: (policy: PolicyType) => PolicyType) =>
   rewrite(
     path,
     Policy,
