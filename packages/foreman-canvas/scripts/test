@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the canvas's tests: the pure modules headless; then, under a virtual
 # display, real input events over stub terminals, and, when godotty is
-# fetched, the cell-metric probe, and text sharpness, typing, resizing and closing on
+# built, the cell-metric probe, and text sharpness, theme background, typing,
+# resizing and closing on
 # terminals of their own.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,7 +38,7 @@ if [ -f "$here/recordings/fleet.jsonl" ]; then
 else
   echo "foreman-canvas: replay skipped (record one with tools/record.ts recordings/fleet.jsonl)"
 fi
-if [ -f "$here/addons/godotty/.version" ]; then
+if [ -f "$here/addons/godotty/godotty.gdextension" ]; then
   display res://tests/probe.gd
   if command -v hc >/dev/null; then
     display res://tests/typing.gd
@@ -47,5 +48,5 @@ if [ -f "$here/addons/godotty/.version" ]; then
     echo "foreman-canvas: typing and panes tests skipped (needs hc)"
   fi
 else
-  echo "foreman-canvas: cell-metric probe, typing and panes tests skipped (run scripts/fetch-godotty)"
+  echo "foreman-canvas: cell-metric probe, typing and panes tests skipped (run scripts/build-godotty)"
 fi

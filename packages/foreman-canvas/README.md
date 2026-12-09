@@ -18,8 +18,17 @@ tools/contract.ts     # rewrite contract/*.schema.json after the contract change
 ```
 
 Requires `godot` (4.7+), `hc` and `gh` on PATH, `bun` for the tools, and
-`weston` for the bench. A running `foreman serve` feeds the production line. `scripts/fetch-godotty` puts
-the pinned godotty release in `addons/godotty`, which is not checked in.
+`weston` for the bench. A running `foreman serve` feeds the production line.
+
+The terminals are drawn by a fork of godotty whose Terminal takes `palette`,
+`foreground_color`, `background_color` and `cursor_color`. A fresh checkout
+builds it once with `GODOTTY_SRC=<the fork's checkout> scripts/build-godotty`
+(or the checkout as an argument). That script runs `cargo build --release` in
+the fork, which needs Rust and Zig 0.15.2 on PATH (no other Zig builds ghostty),
+unless the fork's release build is newer than its sources. It copies the
+library and addon files to `addons/godotty`, which is not checked in, and
+registers the extension with Godot. `scripts/canvas` runs it when the addon is
+missing, so set `GODOTTY_SRC` first.
 
 ## How it works
 
@@ -62,7 +71,7 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
 - **Exact grids.** An observer drawn at another size wraps or crops the screen
   hc sends it. So each card is exactly the terminal's `cols × rows` in godotty
   cells (`src/layout.gd`), and `tests/probe.gd` checks those metrics against
-  the pinned godotty.
+  the built godotty.
 - **Level of detail.** A card goes live when one cell is at least 5 screen
   pixels tall, nearest the centre first, at most 12 at a time (`src/lod.gd`).
   godotty draws glyphs at its font size alone (a SubViewport's scale only
@@ -91,9 +100,9 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
   floor roles, the 16 ANSI colours with foreground, background and cursor, and
   the semantic roles (status, token state, block kind, typing, close) that name
   one of those. Floor code asks `Colours.role("name")`; `tests/run.gd` fails on
-  a colour literal elsewhere in `src/`. Terminals keep godotty's own palette
-  until godotty's Terminal takes palette, foreground and background
-  properties.
+  a colour literal elsewhere in `src/`. Each card sets its Terminal's `palette`,
+  `foreground_color`, `background_color` and `cursor_color` from the theme
+  before the terminal starts, so a program's colour reset returns to them.
 - **CRT.** Press C. `src/crt.gdshader` adds curvature, scanlines tied to the
   terminal's rows, colour fringing and a vignette. It works on the whole
   screen image because the screen is a texture.

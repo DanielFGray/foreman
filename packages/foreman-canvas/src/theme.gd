@@ -91,6 +91,14 @@ static func role(name: String) -> Color:
 	return c if c != null else Color.MAGENTA
 
 
+## The terminal's 16 ANSI colours in the current theme, in ANSI order.
+static func palette() -> PackedColorArray:
+	var colours := PackedColorArray()
+	for name in ANSI_NAMES:
+		colours.append(role(name))
+	return colours
+
+
 ## The role `prefix + key`, or `prefix + "other"` when the theme has none for
 ## the key: a status or a block kind the canvas does not know still draws.
 static func pick(prefix: String, key: String) -> Color:

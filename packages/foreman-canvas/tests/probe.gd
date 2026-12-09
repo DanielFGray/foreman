@@ -11,7 +11,7 @@ const FONT_GRID := Vector2i(37, 9)
 
 func _init() -> void:
 	if not ClassDB.class_exists("Terminal"):
-		printerr("godotty is not loaded; run scripts/fetch-godotty")
+		printerr("godotty is not loaded; run scripts/build-godotty")
 		quit(1)
 		return
 	var dir := OS.get_user_data_dir().path_join("probe")
