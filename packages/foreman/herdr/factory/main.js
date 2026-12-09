@@ -102,6 +102,7 @@ const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 2;
 // The floor scroll area's padding and the gap between lines, at zoom 1.
 const FLOOR_PAD = 16;
+const SIDE_MARGIN = 8;
 const MINIMAP_BOX = { width: 180, height: 120 };
 // A goal (fit, zoom to a line) re-applies as the lines are re-measured at the new zoom.
 const GOAL_TRIES = 4;
@@ -832,7 +833,7 @@ export default class Factory extends View {
       .text_color(t.foreground)
       .text_size(12)
       .child(this.topBar(t))
-      .child(h_flex().flex_1().min_h(0).child(this.floorArea(t)).child(this.side(t)))
+      .child(h_flex().relative().flex_1().min_h(0).child(this.floorArea(t)).child(this.side(t)))
       .when(this.switcher !== null, (el) => el.child(this.switcherView(t)));
   }
 
@@ -1988,14 +1989,23 @@ export default class Factory extends View {
       .child("quota");
   }
 
+  // The side panel floats over the floor's top right corner, only as tall as
+  // what it shows, so the floor runs under it to the pane's edge instead of
+  // stopping at a column that is mostly empty. Past the floor's height it
+  // scrolls.
   side(t) {
     const inspector = this.inspector(t);
+    const room = this.scroll.viewport_size().height - 2 * SIDE_MARGIN;
     const panel = v_flex()
       .id("side")
+      .absolute()
+      .top(SIDE_MARGIN)
+      .right(SIDE_MARGIN)
       .w(inspector === null ? 320 : 420)
-      .h_full()
+      .when(room > 0, (el) => el.max_h(room))
       .overflow_y_scroll()
-      .border_l(1)
+      .rounded(8)
+      .border(1)
       .border_color(t.border)
       .bg(t.surface)
       .p(10)
