@@ -1,7 +1,9 @@
 # Issue trackers: tasks, GitHub issues and Linear; landing by pull request
 
-A project keeps its task list in one of three trackers: `tasks` (the default),
-GitHub issues, or Linear. foreman reads and changes GitHub issues with the
+A project keeps its task list in one of three trackers: `tasks`, GitHub
+issues, or Linear. `foreman project add` asks which: `--tracker`, else
+`github` when the checkout has a GitHub remote, else it refuses. A policy entry
+that names no tracker reads as `tasks`. foreman reads and changes GitHub issues with the
 `gh` CLI and Linear issues with Linear's GraphQL API. foreman keeps its own
 records (runs, charges, parks) in the tasks store's tables for every tracker.
 A project whose checkout is on GitHub can land a task by opening a pull request
