@@ -1,11 +1,9 @@
 // What the factory floor shows, in order. Foreman decides the order
 // (`src/factory.ts`: each box's column and row by the projects' dependencies);
-// this module only picks the lines and folds the rest, so `bun test` runs it.
+// this module only orders the cards, so `bun test` runs it.
 //
-// Each busy project is one production line: its pipeline drawing with its
-// tokens on it (`drawing.js`). A link between projects shows on the waiting
-// line as "waits for <project> (n)". A project with no tokens and no trouble
-// is idle: it gets no line, only its name in the idle list.
+// Each project is one summary card (`card.js`); busy projects come first, then
+// the idle ones: a project with no tokens and no trouble.
 
 import { doingNow } from "./progress.js";
 
@@ -19,19 +17,9 @@ export const LANE_NAMES = {
   landed: "landed",
 };
 
-export const floorOf = (factory) => {
+export const floorOrder = (factory) => {
   const ordered = [...factory.boxes].sort((a, b) => a.column - b.column || a.row - b.row);
-  return {
-    lines: ordered
-      .filter((box) => !isIdle(box))
-      .map((box) => ({
-        box,
-        waitsFor: factory.links
-          .filter((link) => link.from === box.project)
-          .map((link) => ({ project: link.to, count: link.count })),
-      })),
-    idle: ordered.filter(isIdle).map((box) => box.project),
-  };
+  return [...ordered.filter((box) => !isIdle(box)), ...ordered.filter(isIdle)];
 };
 
 // The terminals that are not a task's agent, grouped by project. A space
@@ -109,19 +97,16 @@ export const startCommand = ({ project, folder, space }, argv) => {
 
 const within = (directory, folder) => folder === directory || folder.startsWith(`${directory}/`);
 
-// Which alerts the floor marks where they stand, by the scope the server
-// gives each (`FactoryAlert.scope`): `tasks` maps a token's key to its alerts,
-// `lines` a project to the alerts that mark its line header. Floor-scope
-// alerts mark nothing; the side panel lists every alert regardless.
+// Which alerts a card marks, by the scope the server gives each
+// (`FactoryAlert.scope`): `lines` maps a project to the alerts that mark its
+// card. Task- and floor-scope alerts mark nothing; the side panel lists every
+// alert regardless.
 export const alertMarksOf = (alerts) => {
-  const tasks = new Map();
   const lines = new Map();
-  const add = (map, key, alert) => map.set(key, [...(map.get(key) ?? []), alert]);
-  for (const alert of alerts) {
-    if (alert.scope === "task" && alert.key !== null) add(tasks, alert.key, alert);
-    else if (alert.scope === "line" && alert.project !== null) add(lines, alert.project, alert);
-  }
-  return { tasks, lines };
+  for (const alert of alerts)
+    if (alert.scope === "line" && alert.project !== null)
+      lines.set(alert.project, [...(lines.get(alert.project) ?? []), alert]);
+  return { lines };
 };
 
 // What needs the operator: foreman's alerts and every herdr agent in state
@@ -287,54 +272,3 @@ export const beltSlots = (points, count) => {
 // Whether a drawn block stands for pipeline node `node`: the block itself, or
 // a composite whose expansion holds it.
 export const shows = (block, node) => block.id === node || (block.covers?.includes(node) ?? false);
-
-// The spent accounts that stop a drawn block (`FactoryBox.starved`): its own,
-// or those of any block inside a composite it stands for. Empty when none.
-export const starvedAt = (starved, block) => [
-  ...new Set(
-    starved.filter((entry) => shows(block, entry.node)).flatMap((entry) => entry.accounts),
-  ),
-];
-
-// How fast a token rides a belt, in drawing px per ms: the same speed on every
-// segment, so a long wire takes longer than a short one.
-export const RIDE_SPEED = 0.25;
-
-// Where a token stands, as a string that changes when it moves to another
-// block or arrives by another wire. A move to a new place is what starts a ride.
-export const placeOf = (token) =>
-  `${token.node}|${token.via ? `${token.via.from}:${token.via.port}` : ""}`;
-
-// The way a token takes to its slot on a wire: out of the wire's start, through
-// each corner before the slot, to the slot. GPUI transitions only straight
-// lines, so the path is a list of steps, one straight slide each: `{x, y, ms}`
-// is where the step ends and how long it takes. The first step slides from
-// `fromXY` (where the token was drawn) to the wire's start. The slot is taken
-// to lie on the wire.
-export const ridePath = (wirePoints, fromXY, toXY) => {
-  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  const distToLeg = (k) => {
-    const [a, b] = [wirePoints[k], wirePoints[k + 1]];
-    const len2 = dist(a, b) ** 2;
-    const f =
-      len2 === 0
-        ? 0
-        : Math.max(
-            0,
-            Math.min(
-              1,
-              ((toXY[0] - a[0]) * (b[0] - a[0]) + (toXY[1] - a[1]) * (b[1] - a[1])) / len2,
-            ),
-          );
-    return dist([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], toXY);
-  };
-  let leg = 0;
-  for (let k = 1; k < wirePoints.length - 1; k++) if (distToLeg(k) < distToLeg(leg)) leg = k;
-  const way = [fromXY, ...wirePoints.slice(0, leg + 1), toXY];
-  const steps = [];
-  for (let k = 1; k < way.length; k++) {
-    const length = dist(way[k - 1], way[k]);
-    if (length > 0) steps.push({ x: way[k][0], y: way[k][1], ms: length / RIDE_SPEED });
-  }
-  return steps;
-};

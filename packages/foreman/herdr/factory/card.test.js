@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { POWER } from "./power-fixture.js";
-import { EXPAND_ZOOM, beltOf, cardOf, detailOf } from "./card.js";
+import { beltOf, cardOf } from "./card.js";
 
 const block = (id, kind) => ({ id, kind, x: 0, y: 0, w: 100, h: 40 });
 const drawing = {
@@ -162,14 +162,13 @@ describe("cardOf", () => {
     const card = cardOf(box([token("a", "author")]), null, null, [], { failed: "boom" });
     expect(card.belt.map((step) => step.id)).toEqual(["author"]);
   });
-});
 
-describe("detailOf", () => {
-  test("a card by default, full when expanded or zoomed past the threshold", () => {
-    expect(detailOf("p", new Set(), 1)).toBe("card");
-    expect(detailOf("p", new Set(["p"]), 1)).toBe("full");
-    expect(detailOf("q", new Set(["p"]), 1)).toBe("card");
-    expect(detailOf("p", new Set(), EXPAND_ZOOM)).toBe("full");
-    expect(detailOf("p", new Set(), EXPAND_ZOOM - 0.01)).toBe("card");
+  test("an outside project has no belt and names the tasks it holds", () => {
+    const outside = box([], { outside: true, holds: [{ key: "ts-1", label: "blocker" }] });
+    expect(cardOf(outside, null, null, [], null)).toMatchObject({
+      outside: true,
+      belt: null,
+      holds: ["holds ts-1 blocker"],
+    });
   });
 });

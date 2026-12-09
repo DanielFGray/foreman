@@ -3,19 +3,20 @@
 // wrap into a grid.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { button, card, tag } from "./parts.js";
+import { button, card, iconButton, tag } from "./parts.js";
 import { fade } from "./style.js";
 
 export const CARD_WIDTH = 340;
 const STATE_ORDER = ["running", "waiting", "parked", "ended", "idle", "gone"];
 
-// `on` has `expand(cx)`, `say(cx)`, `edit(cx)` (opens the project's editor
-// window) and `draw(cx)` (the same, for a project with no pipeline); `parts` has the elements the floor
-// already builds for a line: `badge`, `hands`, `starter`, `alert` (each or
-// null); `colour(t, state)` is a token state's colour; `dim` fades the card.
+// `on` has `say(cx)`, `edit(cx)` (opens the project's pipeline window) and
+// `draw(cx)` (the same, for a project with no pipeline); `parts` has the
+// elements the floor builds: `badge`, `hands` (the terminal chips, ending in
+// the start button), `alert` (each or null); `colour(t, state)` is a token
+// state's colour; `dim` fades the card.
 export const cardView = (t, data, z, { on, parts, colour, dim }) => {
   const id = data.project;
-  return card(t, `line-${id}`)
+  return card(t, `card-${id}`)
     .flex()
     .flex_col()
     .flex_none()
@@ -24,6 +25,7 @@ export const cardView = (t, data, z, { on, parts, colour, dim }) => {
     .p(8 * z)
     .text_size(11 * z)
     .when(data.attention.stuck > 0, (el) => el.border_color(t.blocked))
+    .when(data.outside, (el) => el.opacity(0.55))
     .when(dim, (el) => el.opacity(0.3))
     .when(parts.measured !== undefined, (el) => el.on_size_change(parts.measured))
     .on_mouse_down("right", (event, cx) => parts.menu?.(event, cx))
@@ -44,7 +46,7 @@ const status = (t, data, z, on, parts) =>
         .items_center()
         .gap(4 * z)
         .when(parts.hands !== null, (el) => el.child(parts.hands))
-        .children(attentionTags(t, data.attention, data.undrawn))
+        .children(attentionTags(t, data.attention, data.undrawn || data.outside))
         .when(data.flow !== null, (el) => el.child(muted(t, flowText(data.flow))))
         .when(powerText(data.power, parts.badge !== null) !== null, (el) =>
           el.child(muted(t, powerText(data.power, parts.badge !== null))),
@@ -53,12 +55,13 @@ const status = (t, data, z, on, parts) =>
           el.child(button(t, `draw-${data.project}`, "draw a pipeline", (cx) => on.draw(cx))),
         ),
     )
+    .children(data.holds.map((held) => muted(t, held)))
     .when(data.attention.finding !== null, (el) => el.child(muted(t, data.attention.finding)));
 
 const muted = (t, text) => div().text_color(t.muted).child(text);
 
-// The header's badge already shows the line's memory, so the row adds only
-// cpu, and only when the line uses any.
+// The header's badge already shows the project's memory, so the row adds only
+// cpu, and only when the project uses any.
 const powerText = (power, badged) => {
   if (power === null) return null;
   const cpu = power.cpu === null || power.cpu === 0 ? null : `${power.cpu}% cpu`;
@@ -80,10 +83,27 @@ const header = (t, data, z, on, parts) =>
         .child(`${data.tasks} task${data.tasks === 1 ? "" : "s"}`),
     )
     .when(parts.badge !== null, (el) => el.child(parts.badge))
-    .child(button(t, `say-${data.project}`, "say", (cx) => on.say(cx)))
-    .child(button(t, `expand-${data.project}`, "expand", (cx) => on.expand(cx)))
-    .child(button(t, `edit-${data.project}`, "edit", (cx) => on.edit(cx)))
-    .when(parts.starter !== null, (el) => el.child(parts.starter));
+    .when(!data.outside, (el) =>
+      el
+        .child(
+          iconButton(
+            t,
+            `say-${data.project}`,
+            "message-square",
+            "Add work: tell this project's intake agent what needs doing.",
+            (cx) => on.say(cx),
+          ),
+        )
+        .child(
+          iconButton(
+            t,
+            `edit-${data.project}`,
+            "square-pen",
+            "Open the pipeline: its tasks, and editing.",
+            (cx) => on.edit(cx),
+          ),
+        ),
+    );
 
 // A step is a bar tinted by its tasks' most common state, over its name and
 // count; a step with a backlog gets an edge.
@@ -139,7 +159,7 @@ const flowText = (flow) => {
   return `${Number(flow.perHour.toFixed(2))}/h landed · ${clears}`;
 };
 
-// "nothing needs you" is news only on a line that runs work: a project with
+// "nothing needs you" is news only on a project that runs work: a project with
 // no pipeline has nothing that could need the operator.
 const attentionTags = (t, a, undrawn) => [
   ...(a.needsYou > 0 ? [tag(t, `${a.needsYou} need you`, t.blocked)] : []),

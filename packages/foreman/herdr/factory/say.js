@@ -10,15 +10,13 @@ export const sayChoices = (boxes, tokenProject) => {
   return { projects, selected: selected ?? null };
 };
 
-// The popup's props: the picker's projects, and the one it starts on. A known
-// `project` (a card's button) wins over the choices' selection (the top bar's).
-export const sayProps = (project, choices) => {
-  const start = project ?? choices.selected;
-  return {
-    projects: start !== null && !choices.projects.includes(start) ? [start, ...choices.projects] : choices.projects,
-    project: start,
-  };
-};
+// The popup's props. A card's button knows its `project`, so the popup names
+// it and offers no picker (`projects` is null). The top bar's button passes
+// `choices` instead: the picker's projects, starting on the selection.
+export const sayProps = (project, choices) =>
+  project === null
+    ? { projects: choices.projects, project: choices.selected }
+    : { projects: null, project };
 
 // The `foreman` arguments that say `words` to `project`'s intake agent.
 export const sayArgs = (project, words) => ["intake", project, words.trim()];

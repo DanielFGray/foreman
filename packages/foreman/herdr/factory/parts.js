@@ -94,6 +94,18 @@ export const button = (t, id, label, onClick, { kind = "plain", armed = false } 
     .child(label);
 };
 
+// The mod's folder under the app root, where `svg` resolves paths.
+const ICONS = "mods/factory/icons";
+
+// A button that shows one of the mod's icons (`icons/<icon>.svg`) in place of
+// a label. `tip` is both its tooltip and its accessibility label: an icon says
+// nothing to a reader without one.
+export const iconButton = (t, id, icon, tip, onClick, options) =>
+  button(t, id, svg(`${ICONS}/${icon}.svg`).size(12).flex_none(), onClick, options)
+    .flex_none()
+    .accessibility_label(tip)
+    .tooltip(tip);
+
 // A button under its old name: a label, an id, a click.
 export const chip = (t, label, id, onClick, options) => button(t, id, label, onClick, options);
 
@@ -158,7 +170,8 @@ export const portName = (wire) =>
 // lasted, and its RAM badge. A click calls `onOpen`; a right-click calls
 // `onMenu` (it opens the chip's menu, `menu.js`). Hovering calls `onHover` and
 // shows `preview(chip)`, the terminal's last screen lines, under the tooltip; `age(chip)` is how long its state has lasted.
-export const handStrip = (t, chips, z, { onOpen, onMenu, onHover, preview, badges, age }) =>
+// `tail`, when given, is an element that ends the row (a card's start button).
+export const handStrip = (t, chips, z, { onOpen, onMenu, onHover, preview, badges, age, tail = null }) =>
   h_flex()
     .flex_wrap()
     .items_center()
@@ -214,7 +227,8 @@ export const handStrip = (t, chips, z, { onOpen, onMenu, onHover, preview, badge
             el.child(div().max_w(160 * z).truncate().child(chip.doing)),
           );
       }),
-    );
+    )
+    .when(tail !== null, (el) => el.child(tail));
 
 // A RAM badge's colour for its tone (`toneOf` in `power.js`).
 export const toneColour = (t, tone) => (tone === "hot" ? t.blocked : tone === "warm" ? t.idle : t.muted);

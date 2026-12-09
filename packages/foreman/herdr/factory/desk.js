@@ -1,11 +1,10 @@
 // The editing desk: every line's pipeline as foreman shows it, the requests
 // that change each one's draft, and the one block the operator has selected.
 //
-// The floor's desk is read-only: it holds each line's reading for the cards and
-// the drawings, and a click on a block asks the floor to open that project's
-// editor window. A window's desk (`pipeline-window.js`) is editable: a click on
-// a block selects it and makes its line the focused one; the focused line shows
-// the "+" on its wires and what the editor asks for next, and the window's
+// The floor's desk only holds each project's reading for the cards (`drawingOf`).
+// A window's desk (`pipeline-window.js`) also draws it: a click on a block
+// selects it and makes its line the focused one; the focused line shows the
+// "+" on its wires and what the editor asks for next, and the window's
 // inspector shows the selected block's settings.
 //
 // Each line reads its pipeline from a `Pipeline` stream, which foreman sends
@@ -33,11 +32,9 @@ const FLOW = "across";
 export class Desk {
   // `floor` gives the client, the zoom, `redraw()`, `later(fn)` (which runs
   // `fn(cx)` with a context that outlives event handlers, for work a stream
-  // starts), `flash`, `showAgent(token)` and `drawn(point)`. A read-only desk
-  // calls the floor's `editProject(project)` on a block's click.
-  constructor(floor, { editable = false } = {}) {
+  // starts), `flash`, `showAgent(token)` and `drawn(point)`.
+  constructor(floor) {
     this.floor = floor;
-    this.editable = editable;
     // By project: the line's pipeline requests, its stream, a stream failure,
     // and the composite definition open on it, if any.
     this.lines = new Map();
@@ -277,10 +274,9 @@ export class Desk {
 
   // ---- drawing ----
 
-  // One block on a line. On the floor a click opens the project's editor
-  // window. In a window a click selects it (shift-click picks it for a
+  // One block on a line. A click selects it (shift-click picks it for a
   // composite), or answers the editor when it waits for a block.
-  blockView(t, project, shown, tokens, badge = null) {
+  blockView(t, project, shown, tokens) {
     const z = this.zoom;
     const block = this.placed(project, shown);
     const focused = this.focus === project;
@@ -300,7 +296,6 @@ export class Desk {
         if (agent !== null) this.floor.showAgent(agent);
         return;
       }
-      if (!this.editable) return this.floor.editProject(project);
       if (focused && this.editor.clickedBlock(block, cx)) return;
       if (focused && event.modifiers?.shift === true && this.definition === null) {
         if (this.selection.has(block.id)) this.selection.delete(block.id);
@@ -318,13 +313,12 @@ export class Desk {
     return card(t, `block-${project}-${block.id}`, { onClick, selected: marked })
       .flex()
       .absolute()
-      .when(this.editable, (el) =>
-        // A press the mod does not stop drags the window instead.
-        el.cursor_grab().on_mouse_down("left", (event, cx) => {
-          cx.stop_propagation();
-          this.pressBlock(project, shown, this.floor.drawn(event.position));
-        }),
-      )
+      // A press the mod does not stop drags the window instead.
+      .cursor_grab()
+      .on_mouse_down("left", (event, cx) => {
+        cx.stop_propagation();
+        this.pressBlock(project, shown, this.floor.drawn(event.position));
+      })
       .left(block.x * z)
       .top(block.y * z)
       .w(block.w * z)
@@ -346,8 +340,7 @@ export class Desk {
           .flex_1()
           .truncate()
           .child(block.summary || block.id),
-      )
-      .children(badge === null ? [] : [badge]);
+      );
   }
 
   // The "+" on each wire of the focused line.
@@ -358,9 +351,7 @@ export class Desk {
 
   // What sits under a line's name: its draft and its definition, with save
   // and discard, and, on the focused line, what the editor asks for next.
-  // Only an editable desk has them.
   tools(t, project) {
-    if (!this.editable) return null;
     const line = this.lines.get(project);
     if (line === undefined) return null;
     const shown = this.shownOf(line);

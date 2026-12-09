@@ -726,9 +726,9 @@ reaching it through DNS rebinding.
 
 Two clients use it:
 
-- **The factory floor**, a herdr-app mod in `herdr/factory/`: every busy
-  project as a production line, its pipeline drawing with a token per task at
-  the block the task stands at, live, with the fleet controls, the quota meters
+- **The factory floor**, a herdr-app mod in `herdr/factory/`: every
+  project as a summary card (its pipeline and editing open in a window), live,
+  with the fleet controls, the quota meters
   and what needs you. Ctrl+wheel zooms it. Link the folder into herdr-app's mods folder and put it in a layout:
 
   ```bash
