@@ -19,6 +19,9 @@ import { pipelineSpec } from "./windows.js";
 import { fillZoom } from "./view.js";
 
 const INSPECTOR_WIDTH = 380;
+// How a token moves to its next place: quick, so a busy belt reads as motion
+// rather than as a queue of slow animations.
+const GLIDE = { duration: 450, easing: "ease-in-out" };
 
 export const openPipeline = (project, url) => openOverlay(pipelineSpec(project, url));
 
@@ -176,8 +179,19 @@ const drawingOf = (t, view) => {
     {
       block: (block, tokens) => desk.blockView(t, project, block, tokens),
       // A token is a dot here; the floor draws the tokens with their detail.
+      // Its id is its task, so when a reading moves the task the same element
+      // slides to its new place instead of a new dot appearing there.
       token: (token, x, y, size) =>
-        div().absolute().left(x).top(y).size(size).rounded(size).bg(stateColour(t, token.state)),
+        div()
+          .id(`token-${token.key}`)
+          .absolute()
+          .left(x)
+          .top(y)
+          .transition("left", GLIDE)
+          .transition("top", GLIDE)
+          .size(size)
+          .rounded(size)
+          .bg(stateColour(t, token.state)),
       over: desk.pluses(t, project, drawing),
     },
     view.host.zoom,
