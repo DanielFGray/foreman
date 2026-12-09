@@ -33,6 +33,7 @@ const world = (over: Partial<GraphWorld>): GraphWorld => {
     policy: DEFAULT_POLICY,
     scopes: new Map(),
     pipeline: EXAMPLE_PIPELINES.worktree,
+    queue: [],
     ...over,
   };
 };
@@ -128,6 +129,23 @@ describe("graphReport", () => {
       }),
     );
     expect(report.items.map((it) => `${it.id}${it.row}`)).toEqual(["z0", "y1", "x2"]);
+  });
+});
+
+describe("queue rank order", () => {
+  test("rows in a column follow the queue, then unqueued items by priority", () => {
+    const report = graphReport(
+      world({
+        items: [
+          item("a", { priority: 1 }),
+          item("b", { priority: 3 }),
+          item("c", { priority: 2 }),
+          item("d", { priority: 2, status: "in_progress" }),
+        ],
+        queue: ["c", "b"],
+      }),
+    );
+    expect(report.items.map((it) => `${it.id}${it.row}`)).toEqual(["c0", "b1", "a2", "d3"]);
   });
 });
 

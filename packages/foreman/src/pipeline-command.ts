@@ -31,6 +31,7 @@ import { applyChange, PipelineChange } from "./pipeline-edit.ts";
 import { choicesOf } from "./pipeline-belt.ts";
 import { scopesOf } from "./policy.ts";
 import { policyPath, readPolicy } from "./policy-file.ts";
+import { queueOf } from "./host.ts";
 import { graphReport } from "./pipeline-graph.ts";
 import { GRAPH_STATUSES } from "./pipeline-graph-view.ts";
 import { Tracker } from "./tracker.ts";
@@ -557,7 +558,9 @@ export const pipelineGraph = (input: {
       if (Option.isSome(found)) known.set(id, found.value.status);
     }
     const { policy } = yield* readPolicy(policyPath());
+    const { queue } = yield* queueOf(Option.some(input.project));
     return graphReport({
+      queue: queue.map((task) => task.id),
       project: input.project,
       items,
       dependencies,
