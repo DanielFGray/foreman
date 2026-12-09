@@ -466,6 +466,22 @@ describe("UiContract handlers", () => {
     expect(Option.map(first, (factory) => factory.lanes[0])).toEqual(Option.some("blocked"));
   });
 
+  test("Doctor stream sends the checks `foreman doctor` prints", async () => {
+    const first = await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        return yield* client.Doctor().pipe(Stream.take(1), Stream.runHead);
+      }).pipe(Effect.scoped),
+    );
+    const checks = Option.getOrThrow(first);
+    expect(checks.find((check) => check.name === "hc")?.ok).toBe(true);
+    expect(checks.find((check) => check.name === "project")?.detail).toBe("actp");
+    expect(checks.find((check) => check.name === "pipeline actp")).toMatchObject({
+      ok: false,
+      project: "actp",
+    });
+  });
+
   test("Readings stream sends the fixed reading", async () => {
     const first = await runtime.runPromise(
       Effect.gen(function* () {

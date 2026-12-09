@@ -1,3 +1,4 @@
+import { Schema as S } from "effect";
 import type { Mode } from "./policy.ts";
 
 /**
@@ -32,21 +33,30 @@ export interface DoctorReading {
   readonly policy: { readonly mode: Mode; readonly error?: string };
 }
 
-export interface Check {
-  readonly name: string;
-  readonly ok: boolean;
+/**
+ * One precondition. `act` names what a front end can do for it without the
+ * command: `resume` the paused fleet.
+ * `project` is set on a check about one project, and absent on a fleet-level one.
+ */
+export const Check = S.Struct({
+  name: S.String,
+  ok: S.Boolean,
   /** What was found: the state when ok, the problem when not. */
-  readonly detail: string;
+  detail: S.String,
   /** The one command that fixes a failing check. */
-  readonly fix?: string;
-}
+  fix: S.optional(S.String),
+  project: S.optional(S.String),
+  act: S.optional(S.Literal("resume")),
+});
+export type Check = typeof Check.Type;
 
 const pass = (name: string, detail: string): Check => ({ name, ok: true, detail });
-const fail = (name: string, detail: string, fix: string): Check => ({
+const fail = (name: string, detail: string, fix: string, rest: Partial<Check> = {}): Check => ({
   name,
   ok: false,
   detail,
   fix,
+  ...rest,
 });
 
 /** Every precondition for the first dispatch, in the order to fix them. */
@@ -135,6 +145,7 @@ const projectChecks = (
             `pipeline ${project.name}`,
             "none drawn: the project runs the empty pipeline and takes no task",
             `foreman pipeline edit ${project.name} '{"_tag":"StartFrom","standard":"worktree"}' && foreman pipeline save ${project.name}`,
+            { project: project.name },
           ),
     ),
   ];
@@ -146,6 +157,6 @@ const policyCheck = (policy: DoctorReading["policy"]): Check => {
     return fail(name, policy.error, "repair the policy file; `foreman policy show` reads it");
   if (policy.mode === "running") return pass(name, "running");
   return policy.mode === "paused"
-    ? fail(name, "the fleet is paused", "foreman policy resume")
+    ? fail(name, "the fleet is paused", "foreman policy resume", { act: "resume" })
     : fail(name, "idle: no step is on, so nothing is dispatched", "foreman policy set author on");
 };

@@ -75,9 +75,12 @@ const gather = Effect.gen(function* () {
   return reading;
 });
 
+/** The checks now: the one gather `foreman doctor` prints and the UI contract's `Doctor` pushes. */
+export const doctorNow = gather.pipe(Effect.map(doctorChecks));
+
 export const doctorCommand = Command.make("doctor", { json }, ({ json }) =>
   Effect.gen(function* () {
-    const checks = doctorChecks(yield* gather);
+    const checks = yield* doctorNow;
     if (json) yield* Console.log(JSON.stringify(checks, null, 2));
     else for (const line of doctorLines(checks)) yield* Console.log(line);
     if (!doctorPasses(checks)) process.exitCode = 1;

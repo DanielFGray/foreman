@@ -9,6 +9,12 @@ received.
 
 ## Terms
 
+- **Getting started card**: drawn first on the floor while a fleet-level check of
+  `foreman doctor` fails (the `Doctor` stream, `docs/web-ui.md`), and gone when
+  they all pass. One block per failing check: the problem, its fix command with
+  a copy button, and a resume button when the fleet is paused. A check about
+  one project is left to that project's card. `herdr/factory/setup.js` picks the lines.
+
 - **box**: one project in the `Factory` view, with its tokens.
 - **summary card**: a fixed-width card for one project, the floor's only way to
   draw a project: the name, task count, RAM badge, a say icon and a pipeline

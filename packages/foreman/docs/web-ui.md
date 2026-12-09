@@ -55,6 +55,8 @@ The procedures are of two kinds:
 - **Streams**, which send a value at once and again at each change:
   - `Readings`: each new `Published` value.
   - `Factory`: the factory floor's view of each reading (`src/factory.ts`).
+  - `Doctor`: the checks `foreman doctor` prints (`src/doctor.ts`), from the
+    same gather (`doctorNow`), sent again when they change.
   - `FloorLayout`: where the operator placed each project's card on the floor
     (`src/floor-layout.ts`), read from `floor-layout.json` beside the config file
     (`FOREMAN_FLOOR_LAYOUT` overrides). The `FloorPlace { places }` call saves
