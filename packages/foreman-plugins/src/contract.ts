@@ -54,6 +54,14 @@ export type Op = typeof Op.Type;
 export const CanvasCommand = S.Union([
   /** Fly the camera to a project's place on the canvas. */
   S.TaggedStruct("PanTo", { project: S.String }),
+  /** Fly the camera to a terminal's card, by its hc address, and give it the keyboard. */
+  S.TaggedStruct("FocusTerminal", { address: S.String }),
+  /**
+   * Show a terminal the floor does not have a card for yet: the canvas flies
+   * to its card when the terminal appears. For a terminal already on the
+   * floor, it flies there at once, without taking the keyboard.
+   */
+  S.TaggedStruct("Attach", { address: S.String }),
 ]);
 export type CanvasCommand = typeof CanvasCommand.Type;
 

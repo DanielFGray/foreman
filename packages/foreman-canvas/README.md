@@ -35,7 +35,7 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
   `terminal`; `src/belt.gd` draws the line `SCALE` times larger and moves the
   tokens, one MultiMesh, between readings.
 
-- **Plugins.** A second socket, `--plugins-url=` (default `ws://127.0.0.1:7342/rpc`), runs the same client against the plugin host. Its `Views` stream feeds `src/plugins.gd`, which keeps one node tree per view (`src/plugin_view.gd`) as Controls in a fixed HUD slot, sends clicks back as `Event` calls and flies the camera for a `PanTo` command. With no host listening the canvas runs as before and says so. `scripts/check-wire` compares the plugin requests with rpc.js.
+- **Plugins.** A second socket, `--plugins-url=` (default `ws://127.0.0.1:7342/rpc`), runs the same client against the plugin host. Its `Views` stream feeds `src/plugins.gd`, which keeps one node tree per view (`src/plugin_view.gd`) as Controls in a fixed HUD slot, sends the operator's events (click, input change and submit, list select) back as `Event` calls, and runs the plugin's Commands: `PanTo` flies the camera to a project, `FocusTerminal` to a terminal's card with the keyboard on it, `Attach` to a card, waiting for a terminal the floor does not show yet. A `terminal` element in a view holds a card (`src/card.gd`) for its address, fed by the canvas's terminals. With no host listening the canvas runs as before and says so. `scripts/check-wire` compares the plugin requests with rpc.js.
 
 - **One feed.** `hc events --json` gives a snapshot of every live terminal and
   then an event per change (`src/hc_feed.gd`). `src/terminals.gd` folds those

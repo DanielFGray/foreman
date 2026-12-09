@@ -80,16 +80,30 @@ const Hello = component({
 });
 ```
 
-- The tags that exist today: `stack` and `row` (containers, children are
-  elements), `text` and `button` (hold text). `button` emits `click`.
-  There is no input, list, panel or terminal element yet.
+- The tags, each with a Schema per prop and per event payload:
+  - `stack` and `row`: containers; children are elements. Prop: `.gap(n)`.
+  - `panel`: a framed container with a heading. Props: `.title(s)`, `.gap(n)`.
+  - `text`: holds text. `button`: holds text; emits `click`; prop `disabled`.
+  - `input`: one line of text. Props: `.value(s)`, `.placeholder(s)`,
+    `.disabled(b)`. Events: `change` and `submit`, each with `{ value }`. Keep
+    the Model's text and `.value(...)` in step: the canvas leaves what the
+    operator typed alone while the prop equals it.
+  - `list`: rows of labels. Props: `.items(strings)`, `.selected(index | null)`.
+    Event: `select` with `{ index }`.
+  - `terminal`: the card of an hc terminal. Prop: `.address(s)`. It shows the
+    terminal the canvas has under that address.
+    The input, list and terminal elements have no children. A prop or an event
+    the tag does not declare is refused, so a typo shows at once.
 - `viewOf(name, slot, component)` shows it. Slots: `hud.left`, `hud.right`,
   `hud.top`, `hud.bottom`, `hud.overlay`. The canvas mounts the view once per
   client; each client has its own Model. State clients share belongs in a
   service.
 - A reload mounts the view again with a fresh Model.
-- The one canvas Command is `PanTo` (fly the camera to a project):
-  `$.run(PanTo.make({ project }))` from `update`.
+- The canvas Commands, each run from `update` as `$.run(Command.make({...}))`:
+  `PanTo({ project })` flies the camera to a project; `FocusTerminal({ address })`
+  flies to a terminal's card and gives it the keyboard; `Attach({ address })`
+  flies to a terminal's card, or waits for a terminal the canvas does not show
+  yet and flies there when it appears (no keyboard).
 - Read `plugins/needs-you/index.ts` in the foreman-plugins package for a view
   fed by a service.
 

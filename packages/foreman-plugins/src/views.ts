@@ -29,8 +29,24 @@ export class PanTo extends Command.Service<PanTo>()("foreman/PanTo", {
   args: { project: Schema.String },
 }) {}
 
+/**
+ * The FocusTerminal Command: fly the client's camera to a terminal's card, by
+ * its hc address, and give that card the keyboard.
+ */
+export class FocusTerminal extends Command.Service<FocusTerminal>()("foreman/FocusTerminal", {
+  args: { address: Schema.String },
+}) {}
+
+/**
+ * The Attach Command: show a terminal the client's floor has no card for yet.
+ * The client flies to the card when the terminal appears.
+ */
+export class Attach extends Command.Service<Attach>()("foreman/Attach", {
+  args: { address: Schema.String },
+}) {}
+
 /** The Commands a view may issue. */
-export type ViewCommands = PanTo;
+export type ViewCommands = PanTo | FocusTerminal | Attach;
 
 export interface ViewSpec {
   readonly name: string;
@@ -54,6 +70,10 @@ export const viewOf = (
         Layer.mergeAll(
           wire.layer,
           PanTo.toLayer(({ project }) => canvas.command({ _tag: "PanTo", project })),
+          FocusTerminal.toLayer(({ address }) =>
+            canvas.command({ _tag: "FocusTerminal", address }),
+          ),
+          Attach.toLayer(({ address }) => canvas.command({ _tag: "Attach", address })),
         ),
       ),
     ),

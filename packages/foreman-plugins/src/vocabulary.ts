@@ -4,21 +4,58 @@
  * canvas draws every tag in it. Declared the way `@effect/ui-opentui` declares
  * OpenTUI's: builders, a `Vocabulary` value, and a `component` constructor.
  *
- * The tracer's tags are `stack` and `row` (layout containers that hold only
- * elements), `text` and `button` (which hold text). Props are JSON data.
+ * `stack`, `row` and `panel` are containers that hold only elements; `text`
+ * and `button` hold text; `input`, `list` and `terminal` hold nothing. Props
+ * are JSON data: `props` gives each one its Schema, and `events` gives each
+ * event's payload its Schema. The WireHost encodes and decodes with them.
  */
+import { Schema as S } from "effect";
 import * as Context from "effect/Context";
 import * as Component from "effect/ui/Component";
 import * as View from "effect/ui/View";
 
-/** The events a button answers. `click` carries no payload. */
-export interface ButtonEvents {
-  readonly click: {};
-}
-
-export const layoutTags = ["stack", "row"] as const;
+export const layoutTags = ["stack", "row", "panel"] as const;
 export const textParents = ["text", "button"] as const;
-export type TagName = (typeof layoutTags)[number] | (typeof textParents)[number];
+export const leafTags = ["input", "list", "terminal"] as const;
+export type TagName =
+  | (typeof layoutTags)[number]
+  | (typeof textParents)[number]
+  | (typeof leafTags)[number];
+
+/** What each tag's props are: one Schema per prop, in the JSON form the wire carries. */
+export const props = {
+  stack: { gap: S.Finite },
+  row: { gap: S.Finite },
+  /** A titled, framed container. */
+  panel: { title: S.String, gap: S.Finite },
+  text: {},
+  button: { disabled: S.Boolean },
+  input: { value: S.String, placeholder: S.String, disabled: S.Boolean },
+  /** `items` are the rows' labels; `selected` is a row's index, or null for none. */
+  list: { items: S.Array(S.String), selected: S.NullOr(S.Int) },
+  /** An hc terminal's card, by the terminal's address. */
+  terminal: { address: S.String },
+} as const satisfies Record<TagName, Record<string, S.Top>>;
+
+/** The payload of each event a tag answers, one Schema per event. */
+export const events = {
+  button: { click: S.Struct({}) },
+  /** `change` fires on each edit; `submit` on Enter. Both carry the whole text. */
+  input: { change: S.Struct({ value: S.String }), submit: S.Struct({ value: S.String }) },
+  /** `select` carries the index of the row the operator chose. */
+  list: { select: S.Struct({ index: S.Int }) },
+} as const satisfies Partial<Record<TagName, Record<string, S.Top>>>;
+
+export interface ButtonEvents {
+  readonly click: typeof events.button.click.Type;
+}
+export interface InputEvents {
+  readonly change: typeof events.input.change.Type;
+  readonly submit: typeof events.input.submit.Type;
+}
+export interface ListEvents {
+  readonly select: typeof events.list.select.Type;
+}
 
 /**
  * Marks a host that shows this vocabulary: `Renderer.mount` requires it in
@@ -64,6 +101,92 @@ export class LayoutElement<
   }
 }
 
+/** `panel`: a framed container of elements, with a heading. */
+export class PanelElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends LayoutElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: PanelElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  /** The heading shown above the children. */
+  title(title: string): this {
+    return this.prop("title", title);
+  }
+}
+
+/** `input`, `list` and `terminal`: elements with no children. */
+export class LeafElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends View.ElementBuilder<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: LeafElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  children<This>(this: This): View.WithRequirements<This, never>;
+  children(): unknown {
+    return View.withContent(this, []);
+  }
+}
+
+/** `input`: one line of editable text. */
+export class InputElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends LeafElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: InputElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  value(value: string): this {
+    return this.prop("value", value);
+  }
+  placeholder(placeholder: string): this {
+    return this.prop("placeholder", placeholder);
+  }
+  disabled(disabled: boolean): this {
+    return this.prop("disabled", disabled);
+  }
+}
+
+/** `list`: rows of labels, one of them selected. */
+export class ListElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends LeafElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: ListElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  items(items: ReadonlyArray<string>): this {
+    return this.prop("items", items);
+  }
+  selected(index: number | null): this {
+    return this.prop("selected", index);
+  }
+}
+
+/** `terminal`: an hc terminal's card. */
+export class TerminalElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends LeafElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: TerminalElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  address(address: string): this {
+    return this.prop("address", address);
+  }
+}
+
 /** `text` and `button`: containers of text. */
 export class TextElement<
   out Msg,
@@ -84,12 +207,14 @@ export class TextElement<
 }
 
 export type Tags<Msg> = {
-  readonly [K in (typeof layoutTags)[number]]: View.Shorthand<
-    LayoutElement<Msg, never, {}, unknown, K>
-  >;
-} & {
+  readonly stack: View.Shorthand<LayoutElement<Msg, never, {}, unknown, "stack">>;
+  readonly row: View.Shorthand<LayoutElement<Msg, never, {}, unknown, "row">>;
+  readonly panel: View.Shorthand<PanelElement<Msg, never, {}, unknown, "panel">>;
   readonly text: View.Shorthand<TextElement<Msg, never, {}, unknown, "text">>;
   readonly button: View.Shorthand<TextElement<Msg, never, ButtonEvents, unknown, "button">>;
+  readonly input: View.Shorthand<InputElement<Msg, never, InputEvents, unknown, "input">>;
+  readonly list: View.Shorthand<ListElement<Msg, never, ListEvents, unknown, "list">>;
+  readonly terminal: View.Shorthand<TerminalElement<Msg, never, {}, unknown, "terminal">>;
 };
 
 export interface Elements extends View.Elements {
@@ -98,9 +223,15 @@ export interface Elements extends View.Elements {
 }
 
 /** The element builders of this vocabulary, as installed on `h`. */
-export const tags: Readonly<Record<string, TextElement<any> | LayoutElement<any>>> = {
-  ...Object.fromEntries(layoutTags.map((tag) => [tag, View.shorthand(new LayoutElement(tag))])),
-  ...Object.fromEntries(textParents.map((tag) => [tag, View.shorthand(new TextElement(tag))])),
+export const tags: Readonly<Record<string, View.ElementBuilder<any, any, any, any>>> = {
+  stack: View.shorthand(new LayoutElement("stack")),
+  row: View.shorthand(new LayoutElement("row")),
+  panel: View.shorthand(new PanelElement("panel")),
+  text: View.shorthand(new TextElement("text")),
+  button: View.shorthand(new TextElement("button")),
+  input: View.shorthand(new InputElement("input")),
+  list: View.shorthand(new ListElement("list")),
+  terminal: View.shorthand(new TerminalElement("terminal")),
 };
 
 export const name = "foreman";

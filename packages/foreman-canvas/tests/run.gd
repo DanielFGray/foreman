@@ -29,6 +29,7 @@ func _init() -> void:
 	factory_world_tests()
 	contract_tests()
 	plugin_tests()
+	plugin_vocabulary_tests()
 	theme_tests()
 	print("%d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
@@ -226,6 +227,13 @@ func contract_tests() -> void:
 func shape(c: Node) -> String:
 	if c is Label or c is Button:
 		return "%s(%s)" % [c.get_class(), c.text]
+	if c is LineEdit:
+		return "LineEdit(%s|%s)" % [c.text, c.placeholder_text]
+	if c is ItemList:
+		var labels := []
+		for i in c.item_count:
+			labels.append(c.get_item_text(i) + ("*" if c.is_selected(i) else ""))
+		return "ItemList(%s)" % ",".join(labels)
 	var kids := []
 	for child in c.get_children():
 		kids.append(shape(child))
@@ -360,6 +368,100 @@ func plugin_tests() -> void:
 	tree.apply([{ "_tag": "SetText", "id": 99, "text": "x" }, { "_tag": "Insert", "parent": 98, "id": 1, "before": null }, { "_tag": "Remove", "id": 97 }])
 	check("operations on nodes that are gone change nothing", shape(tree.root) == before)
 	tree.close()
+
+
+## The vocabulary's `input`, `list`, `panel` and `terminal`, and the Commands
+## beside PanTo, from the session the plugin host's own test records.
+func plugin_vocabulary_tests() -> void:
+	var frames: Array = JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/plugin-vocabulary.json"))
+	var decoded := true
+	for frame in frames:
+		var d := Contract.decode("Views", frame)
+		decoded = decoded and d.has("value")
+		if d.has("error"):
+			check("vocabulary frame decodes", false, d["error"])
+	check("every frame of the vocabulary session decodes", decoded)
+	for bad in [
+		{ "_tag": "Command", "command": { "_tag": "FocusTerminal" } },
+		{ "_tag": "Command", "command": { "_tag": "Attach", "address": 3 } },
+	]:
+		check("a Command the contract refuses is refused", Contract.decode("Views", bad).has("error"), bad)
+
+	var view := PluginView.new("v", "hud.right")
+	var events := []
+	view.event.connect(func(_v, n, name, payload): events.append([n, name, payload]))
+	view.set_terminals({ "term-1": { "address": "term-1", "cols": 80, "rows": 24, "cwd": "/w/demo" } })
+	view.apply(frames[1]["ops"])
+	var drawn := shape(view.root)
+	check("the first patch draws every tag", drawn == "PanelContainer[VBoxContainer[PanelContainer[VBoxContainer[Label(story),VBoxContainer[Label(draft: ),LineEdit(|an address),ItemList(term-1,term-2),Control[Node2D[]],Button(pan)]]]]]", drawn)
+
+	var edit := find_of(view.root, LineEdit) as LineEdit
+	var list := find_of(view.root, ItemList) as ItemList
+	var terminal := find_card(view.root)
+	check("the terminal element holds a card for its address", terminal != null and terminal.address == "term-1" and terminal.record["cwd"] == "/w/demo")
+	check("the card's frame sizes its slot", terminal != null and terminal.get_parent().custom_minimum_size == terminal.frame_size() and terminal.frame_size().x > 0.0)
+
+	# A node that stopped listening sends nothing.
+	view.apply([{ "_tag": "Listen", "id": 4, "events": [] }])
+	edit.text_changed.emit("x")
+	check("an input that nobody listens to sends nothing", events.is_empty(), events)
+	view.apply([{ "_tag": "Listen", "id": 4, "events": ["change", "submit"] }, { "_tag": "Listen", "id": 5, "events": ["select"] }])
+	edit.text = "term-2"
+	edit.text_changed.emit("term-2")
+	edit.text_submitted.emit("term-2")
+	list.select(1)
+	list.item_selected.emit(1)
+	check("input and list events carry their payloads", events == [[4, "change", { "value": "term-2" }], [4, "submit", { "value": "term-2" }], [5, "select", { "index": 1 }]], events)
+
+	# The plugin's own props change the controls and are not the operator.
+	events.clear()
+	view.apply(frames[5]["ops"] if frames[5]["_tag"] == "Patch" else [])
+	var after := shape(view.root)
+	check("a patch moves the input's text and the list's selection", after.contains("LineEdit(term-2|an address)") and after.contains("ItemList(term-1,term-2*)"), after)
+	check("a prop the plugin sets is not an event", events.is_empty(), events)
+	view.apply([{ "_tag": "Prop", "id": 4, "name": "disabled", "value": true }, { "_tag": "Prop", "id": 1, "name": "title", "value": null }, { "_tag": "Prop", "id": 5, "name": "selected", "value": null }])
+	check("disabled makes the input read-only", not edit.editable)
+	check("a null selection clears the list", list.get_selected_items().is_empty())
+
+	# A terminal the canvas learns of later fills its card.
+	view.apply([{ "_tag": "Prop", "id": 6, "name": "address", "value": "term-9" }])
+	check("an address with no record leaves the card empty", terminal.address == "term-9" and terminal.record.is_empty())
+	view.set_terminals({ "term-9": { "address": "term-9", "cols": 100, "rows": 30 } })
+	check("a terminal that appears fills the card", terminal.record.get("cols") == 100, terminal.record)
+	view.close()
+
+	# The Commands reach the canvas as signals of the plugins node.
+	var plugins = load("res://src/plugins.gd").new()
+	var got := []
+	plugins.pan_to.connect(func(p): got.append(["PanTo", p]))
+	plugins.focus_terminal.connect(func(a): got.append(["FocusTerminal", a]))
+	plugins.attach.connect(func(a): got.append(["Attach", a]))
+	for frame in frames:
+		if frame["_tag"] == "Command":
+			plugins.apply(frame)
+	check("each Command of the session is a signal", got == [["FocusTerminal", "term-2"], ["Attach", "term-2"], ["PanTo", "demo"]], got)
+	plugins.free()
+
+
+func find_of(c: Node, type) -> Node:
+	if is_instance_of(c, type):
+		return c
+	for child in c.get_children():
+		var found := find_of(child, type)
+		if found != null:
+			return found
+	return null
+
+
+## The card inside a view's `terminal` element, if any.
+func find_card(c: Node) -> Node2D:
+	if c is Node2D and c.get("address") != null:
+		return c
+	for child in c.get_children():
+		var found := find_card(child)
+		if found != null:
+			return found
+	return null
 
 
 ## The zooms at which a font's cell is the world cell, on screen exactly.

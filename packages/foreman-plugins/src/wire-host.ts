@@ -8,14 +8,16 @@
  * Handlers are opaque values that stay here. The client sends
  * `(node, event, payload)` and `event` finds the handler and dispatches it.
  */
-import { Layer, Schema as S } from "effect";
+import { Layer, Option, Schema as S } from "effect";
 import * as Renderer from "effect/ui/Renderer";
 import type { Op } from "./contract.ts";
-import { Canvas } from "./vocabulary.ts";
+import { Canvas, events, props } from "./vocabulary.ts";
 
 /** One node of the host's copy of the view's tree. */
 export interface WireNode {
   readonly id: number;
+  /** The element's tag; "container" for node 0, "#text" for a text node. */
+  readonly tag: string;
   parent: WireNode | undefined;
   readonly children: Array<WireNode>;
   /** The event names last sent to the client for this node, sorted. */
@@ -29,8 +31,10 @@ export interface WireHost {
   /** The view's container, node 0: the client makes it when the view opens. */
   readonly root: WireNode;
   /**
-   * Run the handler a client event names. True when a handler took it; an
-   * event for a node that is gone or does not listen is dropped, and false.
+   * Run the handler a client event names. The payload is decoded with the
+   * Schema the vocabulary gives that tag's event. True when a handler took
+   * it; an event for a node that is gone, does not listen, or whose payload
+   * does not decode is dropped, and false.
    */
   readonly event: (node: number, name: string, payload: unknown) => boolean;
   /** Send the queued ops now. The renderer calls this at each commit. */
@@ -39,7 +43,17 @@ export interface WireHost {
   readonly layer: Layer.Layer<Canvas | Renderer.Renderer>;
 }
 
-const isJson = S.is(S.Json);
+/** The Schema of a tag's prop or event, when the vocabulary declares one. */
+const declared = (
+  table: Readonly<Record<string, Readonly<Record<string, S.Codec<any, any>>>>>,
+  tag: string,
+  name: string,
+): Option.Option<S.Codec<any, any>> =>
+  Option.fromNullishOr(Object.hasOwn(table, tag) ? table[tag] : undefined).pipe(
+    Option.flatMapNullishOr((entries) =>
+      Object.hasOwn(entries, name) ? entries[name] : undefined,
+    ),
+  );
 
 /**
  * A WireHost that gives each non-empty commit to `send`, in order. A prop
@@ -50,9 +64,10 @@ export const makeWireHost = (send: (ops: ReadonlyArray<Op>) => void): WireHost =
   let queue: Array<Op> = [];
   const nodes = new Map<number, WireNode>();
 
-  const make = (id: number): WireNode => {
+  const make = (id: number, tag: string): WireNode => {
     const node: WireNode = {
       id,
+      tag,
       parent: undefined,
       children: [],
       listening: [],
@@ -74,24 +89,38 @@ export const makeWireHost = (send: (ops: ReadonlyArray<Op>) => void): WireHost =
     for (const child of node.children) forget(child);
   };
 
+  /**
+   * A known tag's prop is encoded with the vocabulary's Schema for it, and a
+   * prop the vocabulary does not declare, or a value its Schema refuses, is a
+   * defect at the renderer's call site. A tag the canvas does not know sends
+   * its props as JSON. `null` removes a prop.
+   */
   const prop = (node: WireNode, name: string, value: unknown) => {
     const json = value === undefined ? null : value;
-    if (!isJson(json)) {
-      throw new Error(`prop '${name}' is not JSON: ${String(value)}`);
+    const schema = declared(props, node.tag, name);
+    if (json !== null && Object.hasOwn(props, node.tag) && Option.isNone(schema)) {
+      throw new Error(`<${node.tag}> has no prop '${name}'`);
     }
-    queue.push({ _tag: "Prop", id: node.id, name, value: json });
+    const encoded =
+      json === null
+        ? null
+        : Option.match(schema, {
+            onNone: () => S.decodeUnknownSync(S.Json)(json),
+            onSome: (one) => S.encodeUnknownSync(S.toCodecJson(one))(json),
+          });
+    queue.push({ _tag: "Prop", id: node.id, name, value: encoded });
   };
 
-  const root = make(0);
+  const root = make(0, "container");
 
   const host: Renderer.Host<WireNode> = {
     createElement(tag) {
-      const node = make(nextId++);
+      const node = make(nextId++, tag);
       queue.push({ _tag: "Create", id: node.id, tag });
       return node;
     },
     createText(text) {
-      const node = make(nextId++);
+      const node = make(nextId++, "#text");
       queue.push({ _tag: "Text", id: node.id, text });
       return node;
     },
@@ -150,7 +179,16 @@ export const makeWireHost = (send: (ops: ReadonlyArray<Op>) => void): WireHost =
     const node = nodes.get(id);
     const handler = node?.handlers[name];
     if (node === undefined || node.dispatch === undefined || handler === undefined) return false;
-    return node.dispatch(name, handler as never, payload);
+    const dispatch = node.dispatch;
+    // An event whose tag declares no payload Schema is not part of the vocabulary.
+    return Option.match(declared(events, node.tag, name), {
+      onNone: () => false,
+      onSome: (schema) =>
+        Option.match(S.decodeUnknownOption(S.toCodecJson(schema))(payload), {
+          onNone: () => false,
+          onSome: (decoded) => dispatch(name, handler as never, decoded),
+        }),
+    });
   };
 
   return {

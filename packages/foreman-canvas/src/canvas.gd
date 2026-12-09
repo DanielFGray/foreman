@@ -76,6 +76,7 @@ var drawing := {}          # that project's latest DrawingView
 var belt_line := {}        # what the belt shows, from FactoryWorld
 var factory_note := ""
 var _wanted := ""          # --project=<name>
+var _awaited := ""         # address of a terminal a plugin attached before the floor had it
 var _pipeline_stream := ""
 
 var zoom := 0.2
@@ -108,6 +109,8 @@ func _ready() -> void:
 	ui.state.connect(func(text): factory_note = "" if text == "live" else "foreman: " + text)
 	ui.stream("Factory", null, _on_factory, func(why): factory_note = "Factory: " + why)
 	plugins.pan_to.connect(pan_to_project)
+	plugins.focus_terminal.connect(focus_terminal)
+	plugins.attach.connect(attach_terminal)
 	plugins.connect_to($PluginClient)
 
 
@@ -148,7 +151,12 @@ func _on_terminals(terminals: Dictionary) -> void:
 		else:
 			cards[address].set_record(terminals[address])
 	_relayout(terminals, fresh)
-	if not _fitted and not cards.is_empty():
+	plugins.set_terminals(terminals)
+	if _awaited != "" and cards.has(_awaited):
+		fly_to_card(_awaited)
+		_awaited = ""
+		_fitted = true
+	elif not _fitted and not cards.is_empty():
 		_fitted = true
 		fit(_all_bounds(), true)
 
@@ -283,6 +291,34 @@ func pan_to_project(name: String) -> bool:
 		if lot["name"] == name:
 			fit(lot["rect"].grow(60))
 			return true
+	return false
+
+
+## Flies the camera to a terminal's card. False when the floor has no such card.
+func fly_to_card(address: String) -> bool:
+	if not places.has(address):
+		return false
+	fit(places[address])
+	return true
+
+
+## A plugin's FocusTerminal: flies to the card and gives it the keyboard. The
+## card types only while it is live, so a terminal that is not drawn yet
+## takes no keys. False when the floor has no such card.
+func focus_terminal(address: String) -> bool:
+	if not fly_to_card(address):
+		return false
+	type_into(address)
+	return true
+
+
+## A plugin's Attach: flies to the card of a terminal. A terminal the floor
+## has no card for yet gets one when `hc events` reports it; the camera flies
+## there then. Only the latest wait is kept.
+func attach_terminal(address: String) -> bool:
+	if fly_to_card(address):
+		return true
+	_awaited = address
 	return false
 
 
