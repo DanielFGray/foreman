@@ -65,9 +65,21 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
   the pinned godotty.
 - **Level of detail.** A card goes live when one cell is at least 5 screen
   pixels tall, nearest the centre first, at most 12 at a time (`src/lod.gd`).
-  Each live card renders in a SubViewport at a scale picked for the zoom, so
-  text stays sharp close up and costs little far away. A card that is not
-  live shows its program's name in its status colour.
+  godotty draws glyphs at its font size alone (a SubViewport's scale only
+  stretches the bitmap), so a live card renders at the largest font size whose
+  cell fits a cell's size on screen and, once the camera settles, draws the
+  texture one texel per screen pixel, at the window's content scale
+  (`Lod.render_font`). A font cannot change on a running Terminal, so the card
+  builds a second one beside the live one and swaps them. Cell sizes per font
+  are a measured table in `src/layout.gd`; what a cell leaves over is a gutter
+  of terminal background. A card that is not live shows its program's name in
+  its status colour.
+- **Reading size.** Ctrl+= and Ctrl+- step the font size the operator reads at,
+  Ctrl+0 returns it to 14, and the camera flies to the zoom at which a cell is
+  that size on screen (about the card being typed into, else the pointer). It
+  is kept in `user://settings.json`. A terminal that appears after the canvas
+  is up, and a corner drag, are capped at the grid that fits the window at the
+  reading size.
 - **CRT.** Press C. `src/crt.gdshader` adds curvature, scanlines tied to the
   terminal's rows, colour fringing and a vignette. It works on the whole
   screen image because the screen is a texture.
@@ -89,6 +101,7 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
 | C                              | CRT look                                |
 | R                              | forget moved cards                      |
 | + / - / 1                      | zoom in, out, 100%                      |
+| ctrl+= / ctrl+- / ctrl+0       | reading size up, down, reset; the camera follows |
 
 A terminal that changes size sends a `size` event. Its card then rebuilds at
 the new grid.
