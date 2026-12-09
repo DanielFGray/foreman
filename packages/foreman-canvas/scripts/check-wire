@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks that the canvas sends the same request JSON as the herdr floor's
-# rpc.js for each action, against one fake UI server (tools/wire.ts).
+# rpc.js for each action, against one fake UI server (tools/wire.ts), and the
+# same for the plugin host's Views and Event (tools/plugin-wire.ts).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 if ! command -v godot >/dev/null; then
@@ -8,4 +9,5 @@ if ! command -v godot >/dev/null; then
   exit 0
 fi
 cd "$here"
-exec bun tools/wire.ts
+bun tools/wire.ts
+exec bun tools/plugin-wire.ts

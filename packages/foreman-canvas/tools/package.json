@@ -4,6 +4,7 @@
   "description": "The canvas's TypeScript tools: the contract schemas, the recorder and the checks' generators. A folder of its own, with .gdignore, so Godot does not scan its node_modules.",
   "devDependencies": {
     "effect": "4.2.0",
-    "foreman": "workspace:*"
+    "foreman": "workspace:*",
+    "foreman-plugins": "workspace:*"
   }
 }

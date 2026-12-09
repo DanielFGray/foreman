@@ -8,8 +8,10 @@ extends RefCounted
 
 const JsonSchema := preload("res://src/json_schema.gd")
 
-## The streams the canvas reads, by Rpc tag.
-const STREAMS := ["Factory", "Pipeline"]
+## The streams the canvas reads, by Rpc tag, each with the schema file it
+## decodes against (`contract/<file>.schema.json`). A call the canvas makes has
+## a schema file too, named the same way, for `schema_of`.
+const STREAMS := { "Factory": "Factory", "Pipeline": "Pipeline", "Views": "PluginFrame" }
 
 static var _schemas := {}
 
@@ -21,7 +23,9 @@ static func decode(tag: String, value) -> Dictionary:
 	return { "value": value } if why == "" else { "error": "%s: %s" % [tag, why] }
 
 
+## The schema of a stream's tag, or of a schema file's name.
 static func schema_of(tag: String) -> Dictionary:
+	tag = STREAMS.get(tag, tag)
 	if not _schemas.has(tag):
 		var path := "res://contract/%s.schema.json" % tag
 		var document = JSON.parse_string(FileAccess.get_file_as_string(path))
