@@ -942,7 +942,7 @@ export default class Factory extends View {
         this.cardDrag.pressedAnywhere();
       })
       .on_mouse_move((event, cx) => {
-        const point = this.drawn(event.position);
+        const point = this.drawnPoint(event.position);
         const block = this.desk.dragMoved(point);
         const card = this.cardDrag.moved(point);
         if (block || card) cx.notify();
@@ -1144,7 +1144,7 @@ export default class Factory extends View {
   }
 
   // A reported point in drawn lengths (events are in window pixels).
-  drawn(point) {
+  drawnPoint(point) {
     const k = windowZoom();
     return { x: point.x / k, y: point.y / k };
   }
@@ -1595,7 +1595,7 @@ export default class Factory extends View {
     if (stood === undefined) return;
     this.dragged = { project, start: { x: stood.x, y: stood.y }, size: { w: stood.w, h: stood.h } };
     // The rectangle sits at the origin, so `floating()` is how far the pointer moved.
-    this.cardDrag.press(project, this.drawn(event.position), { x: 0, y: 0, width: 0, height: 0 }, () => []);
+    this.cardDrag.press(project, this.drawnPoint(event.position), { x: 0, y: 0, width: 0, height: 0 }, () => []);
   }
 
   // The dragged card's place now, at zoom 1: where the pointer took it, and
