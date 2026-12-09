@@ -7,7 +7,7 @@
 // the measured rates (`run-rates.ts`). Nothing is read from or written to the
 // store.
 import { Option } from "effect";
-import { drawSeat, type PerRole } from "./agent-rung.ts";
+import { drawSeat, NO_SEATS, type PerRole } from "./agent-rung.ts";
 import {
   candidatesFrom,
   type Held,
@@ -404,7 +404,8 @@ const planOf = (sim: Sim) => {
     committed: new Set(claimed.map((task) => task.id)),
     pipelines,
     seats: rules,
-    walled: { author: new Set(), review: new Set() },
+    walled: NO_SEATS,
+    paced: NO_SEATS,
     held,
   });
   const plan = planFrom({
@@ -454,7 +455,7 @@ const dispatch = (sim: Sim, dispatches: Plan["dispatches"], now: number) => {
   for (const { task, block, role } of dispatches) {
     const authors = role === "author" ? drawn : undefined;
     const walled = { author: new Set<string>(), review: new Set<string>() };
-    const rung = drawSeat(sim.rules, block, task, walled, authors);
+    const rung = drawSeat(sim.rules, block, task, walled, NO_SEATS, authors);
     if (rung._tag !== "Dispatch") continue;
     const opened = started(sim.tasks.get(task.id)!, block, rung.seat, sim.rules);
     sim.tasks.set(task.id, opened);

@@ -134,9 +134,9 @@ export const makeDispatch = Effect.gen(function* () {
       block,
       task,
       walledSeats(providers),
+      pacedSeats(providers),
       drawn,
       started,
-      pacedSeats(providers),
     );
     if (choice._tag !== "Dispatch") {
       yield* Effect.logInfo(

@@ -3,7 +3,7 @@
  * live Quota readings, and catalog load. Pure ranking lives in model-advice.ts.
  */
 
-import { Effect, Option, Schema as S } from "effect";
+import { Clock, Effect, Option, Schema as S } from "effect";
 import { SqlClient } from "effect/sql";
 import { Runs } from "tasks";
 import { floorFor, isMetered, type Choice, type Ladder, providerOf, type Rung } from "./ladder.ts";
@@ -103,6 +103,7 @@ export const runSuggest = (rawOptions: unknown) =>
       .lastStarts("author")
       .pipe(storeStep("reading the rungs' last starts"));
 
+    const now = new Date(yield* Clock.currentTimeMillis);
     const byAccount = yield* readAccounts(
       rows.filter((row) => row.enabled && !row.retired && row.level >= floor.level),
     );
@@ -129,6 +130,7 @@ export const runSuggest = (rawOptions: unknown) =>
         Option.toArray(floor.label),
         (provider) => usageIn(readingOf(provider)),
         starts,
+        now,
       ),
     );
 

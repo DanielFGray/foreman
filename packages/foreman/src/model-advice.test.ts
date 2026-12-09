@@ -35,7 +35,7 @@ import {
   providersOf,
   rungsOn,
 } from "./ladder.ts";
-import { Quota, QuotaError, type Usage, walledSeats } from "./quota.ts";
+import { overPace, pacedSeats, Quota, QuotaError, type Usage, walledSeats } from "./quota.ts";
 import { Registry } from "./registry.ts";
 import { RegistryError } from "./errors.ts";
 import { seed } from "./scratch-store.ts";
@@ -257,6 +257,8 @@ const rowsOf = (ladder: Ladder): ReadonlyArray<RawCandidate> =>
     }),
   );
 
+const NOW = new Date("2026-10-25T00:00:00Z");
+
 const usage = (provider: string, used: number): Usage => ({
   provider,
   plan: "pro",
@@ -283,7 +285,7 @@ const suggested = (
           usage: found,
         })),
       ),
-    ladderChoice(ladder, failures, usageOf, starts),
+    ladderChoice(ladder, failures, usageOf, starts, NOW),
   );
 };
 
@@ -298,9 +300,23 @@ const dispatched = (
     const found = readings.get(provider);
     return found === undefined
       ? []
-      : [{ ...found, rungs: rungsOn(ladder, provider), reviewers: [] }];
+      : [
+          {
+            ...found,
+            rungs: rungsOn(ladder, provider),
+            reviewers: [],
+            overPace: overPace(found, NOW),
+          },
+        ];
   });
-  return authorFor(ladder, failures, walledSeats(providers).author, new Set(), starts);
+  return authorFor(
+    ladder,
+    failures,
+    walledSeats(providers).author,
+    new Set(),
+    starts,
+    pacedSeats(providers).author,
+  );
 };
 
 describe("ladder suggest picks as dispatch does", () => {
@@ -407,6 +423,55 @@ describe("ladder suggest picks as dispatch does", () => {
     const report = suggested(ladder, ["promo"], readings, starts);
     expect(report.recommendation).toEqual(Option.none());
     expect(report.selectionRule).toContain("spent account: top");
+  });
+});
+
+describe("ladder suggest prefers an on-pace account as dispatch does", () => {
+  const peer = (name: string, account: string): Ladder[number] => ({
+    name,
+    harness: "pi",
+    provider: undefined,
+    level: 0,
+    model: `${account}/m`,
+    enabled: true,
+    author: true,
+    unmetered: false,
+  });
+  const ladder: Ladder = [peer("hot", "acct-hot"), peer("cool", "acct-cool")];
+  // Half through a 24h window: 80% used is over pace, 20% is not.
+  const day = (provider: string, used: number): Usage => ({
+    provider,
+    plan: undefined,
+    allowances: [
+      {
+        window: "daily",
+        usedPercent: used,
+        minutes: 1440,
+        resetsAt: new Date(NOW.getTime() + 12 * 3_600_000),
+      },
+    ],
+  });
+  // `hot` started longer ago, so without pace it would take the turn.
+  const starts: LastStarts = new Map([["cool", new Date("2026-10-02T00:00:00Z")]]);
+
+  test("passes over the over-pace account, as dispatch does", () => {
+    const readings = new Map([
+      ["acct-hot", day("acct-hot", 80)],
+      ["acct-cool", day("acct-cool", 20)],
+    ]);
+    const choice = dispatched(ladder, [], readings, starts);
+    expect(choice._tag === "Dispatch" ? choice.rung.name : choice._tag).toBe("cool");
+    const report = suggested(ladder, [], readings, starts);
+    expect(Option.map(report.recommendation, (c) => c.rung)).toEqual(Option.some("cool"));
+  });
+
+  test("still recommends the over-pace rung when it is the only one with room", () => {
+    const readings = new Map([
+      ["acct-hot", day("acct-hot", 80)],
+      ["acct-cool", day("acct-cool", 100)],
+    ]);
+    const report = suggested(ladder, [], readings, starts);
+    expect(Option.map(report.recommendation, (c) => c.rung)).toEqual(Option.some("hot"));
   });
 });
 
