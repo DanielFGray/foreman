@@ -40,6 +40,14 @@ const STATUS_COLOURS := {
 
 var address := ""
 var record := {}
+## The world font size: the terminal's cells are that font's cells, in world
+## units (Layout), whatever font the screen renders them at.
+var font_size := Layout.FONT_SIZE:
+	set(value):
+		if value != font_size:
+			font_size = value
+			_present()
+			queue_redraw()
 ## Whether keys typed on the canvas go to this terminal.
 var typing := false:
 	set(value):
@@ -84,21 +92,32 @@ func grid() -> Vector2i:
 	return held if held != Vector2i.ZERO else Terminals.grid_of(record)
 
 
+## The card's place in the layout, in world units.
 func size() -> Vector2:
-	return Layout.card_size(grid())
+	return Layout.card_size(grid(), font_size)
+
+
+## The frame as drawn: the layout's size, except that a live card's frame
+## wraps the texture it shows, so no band of background is left where the
+## font's cells do not match the world cells (below, or at the right).
+func frame_size() -> Vector2:
+	if not is_live():
+		return size()
+	return Vector2(0, Layout.TITLE_H) + _sprite.texture.get_size() * _sprite.scale
 
 
 ## The × in the title bar, in the card's own coordinates.
 func close_rect() -> Rect2:
-	return Rect2(size().x - Layout.TITLE_H, 0, Layout.TITLE_H, Layout.TITLE_H)
+	return Rect2(frame_size().x - Layout.TITLE_H, 0, Layout.TITLE_H, Layout.TITLE_H)
 
 
 ## The corner grip, `reach` world units square, so it stays grabbable when the
 ## card is small on screen; never under GRIP, nor over a quarter of the card,
 ## which leaves the rest for moving and double-clicking it.
 func grip_rect(reach := GRIP) -> Rect2:
-	var r := maxf(GRIP, minf(reach, minf(size().x, size().y) * 0.25))
-	return Rect2(size() - Vector2(r, r), Vector2(r, r))
+	var frame := frame_size()
+	var r := maxf(GRIP, minf(reach, minf(frame.x, frame.y) * 0.25))
+	return Rect2(frame - Vector2(r, r), Vector2(r, r))
 
 
 func is_armed() -> bool:
@@ -228,11 +247,18 @@ func present(font: int, fit: float, zoom_total: float, settled: bool) -> void:
 func _present() -> void:
 	if not is_live() or _view.is_empty():
 		return
+	var frame := frame_size()
+	_place_sprite()
+	if frame_size() != frame:
+		queue_redraw()
+
+
+func _place_sprite() -> void:
 	if _view["settled"] and _view["font"] == _font:
 		_sprite.scale = Vector2.ONE * _view["fit"] / _view["zoom"]
 		_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if _view["fit"] == 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR
 	else:
-		_sprite.scale = Layout.term_size(_grid) / Layout.term_px(_grid, _font)
+		_sprite.scale = Layout.term_size(_grid, font_size) / Layout.term_px(_grid, _font)
 		_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 
 
@@ -307,7 +333,7 @@ func go_dark() -> void:
 
 
 func _draw() -> void:
-	var s := size()
+	var s := frame_size()
 	var status := Terminals.status_of(record)
 	var accent: Color = STATUS_COLOURS.get(status, Color("#5c6370"))
 	var font := Fonts.ui()
@@ -339,7 +365,7 @@ func _draw() -> void:
 			var k := 10.0 + i * 10.0
 			draw_line(s - Vector2(k, 4), s - Vector2(4, k), Color("#8b92a5"), 3.0)
 	if preview != Vector2i.ZERO:
-		var p := Layout.card_size(preview)
+		var p := Layout.card_size(preview, font_size)
 		draw_rect(Rect2(Vector2.ZERO, p), TYPING_COLOUR, false, 4.0)
 		draw_string(font, p - Vector2(320, 24), "%d × %d" % [preview.x, preview.y], HORIZONTAL_ALIGNMENT_RIGHT, 300, 28, TYPING_COLOUR)
 	if not is_live():

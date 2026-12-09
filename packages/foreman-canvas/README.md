@@ -67,19 +67,26 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
   pixels tall, nearest the centre first, at most 12 at a time (`src/lod.gd`).
   godotty draws glyphs at its font size alone (a SubViewport's scale only
   stretches the bitmap), so a live card renders at the largest font size whose
-  cell fits a cell's size on screen and, once the camera settles, draws the
-  texture one texel per screen pixel, at the window's content scale
-  (`Lod.render_font`). A font cannot change on a running Terminal, so the card
-  builds a second one beside the live one and swaps them. Cell sizes per font
-  are a measured table in `src/layout.gd`; what a cell leaves over is a gutter
-  of terminal background. A card that is not live shows its program's name in
-  its status colour.
-- **Reading size.** Ctrl+= and Ctrl+- step the font size the operator reads at,
-  Ctrl+0 returns it to 14, and the camera flies to the zoom at which a cell is
-  that size on screen (about the card being typed into, else the pointer). It
-  is kept in `user://settings.json`. A corner drag is capped at the grid that
-  fits the window at the reading size. A terminal the canvas did not size keeps
-  its grid, and its card draws a smaller font when it does not fit.
+  cell is no taller than a cell's height on screen and, once the camera has
+  settled, draws the texture one texel per screen pixel, at the window's
+  content scale (`Lod.render_font`). A font cannot change on a running
+  Terminal, so the card builds a second one beside the live one and swaps
+  them. Cell sizes per font are a measured table in `src/layout.gd`. A card
+  that is not live shows its program's name in its status colour.
+- **Font size.** A terminal's cell against the floor is the cell of the font
+  size (`Layout.cell_px`): Ctrl+= and Ctrl+- step the size, Ctrl+0 returns it
+  to 14, and every card grows or shrinks beside the project boxes and the belt
+  at the same zoom while the camera stays. The HUD shows the size, and the keys
+  for a few seconds after it changes. It is kept in `user://settings.json`. A
+  corner drag is capped at the grid that fits the window at the font size. A
+  terminal the canvas did not size keeps its grid.
+- **Snap and hug.** Once the camera has been still for a moment it eases (about
+  the middle of the window) to the nearest zoom at which some font's cell
+  height is the world cell's height on screen exactly (`Lod.snap_zoom`). There
+  the card draws its terminal one texel per pixel and its rows fill the card
+  exactly; cell widths are not proportional to heights, so the frame is drawn
+  around the text it shows (`Card.frame_size`), not at the layout's width.
+  Zooms beyond the smallest and largest font's keep the zoom they have.
 - **CRT.** Press C. `src/crt.gdshader` adds curvature, scanlines tied to the
   terminal's rows, colour fringing and a vignette. It works on the whole
   screen image because the screen is a texture.
@@ -101,7 +108,7 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
 | C                              | CRT look                                |
 | R                              | forget moved cards                      |
 | + / - / 1                      | zoom in, out, 100%                      |
-| ctrl+= / ctrl+- / ctrl+0       | reading size up, down, reset; the camera follows |
+| ctrl+= / ctrl+- / ctrl+0       | font size up, down, reset: the cards resize, the camera stays |
 
 A terminal that changes size sends a `size` event. Its card then rebuilds at
 the new grid.

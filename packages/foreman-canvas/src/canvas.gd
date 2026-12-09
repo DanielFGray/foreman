@@ -10,8 +10,13 @@
 ## floor (or F) to see everything. C toggles the CRT look. Click a live card's
 ## screen to type into it; Shift+Esc, or a click anywhere else, stops typing.
 ## Esc itself goes to the terminal, where programs use it. Ctrl+= and Ctrl+-
-## step the reading size, Ctrl+0 resets it, and the camera follows, typing or
-## not; new and resized terminals are capped at what fits the window at it.
+## step the font size, Ctrl+0 resets it, typing or not: the font's cells are
+## the terminals' cells against the floor, so every card grows or shrinks, and
+## the camera stays. New and resized terminals are capped at what fits the
+## window at that size. Once the camera has been still for SNAP_AFTER it eases
+## to the nearest zoom at which some font's cells are exactly the world cells
+## on screen (`Lod.snap_zoom`), where each card draws its text 1:1 and its
+## frame wraps it.
 ##
 ## The busiest project's lot (or the one `--project=<name>` names) shows its
 ## pipeline as a production line, from foreman's UI contract (`ui_client.gd`):
@@ -38,6 +43,8 @@ const EASE := 14.0
 const ZOOM_STEP := 1.15       # Ctrl+wheel, per notch
 const PAN_STEP := 90.0        # wheel, screen pixels per notch
 const NAME_PX := 15.0         # floating lot names, in screen pixels
+const SNAP_AFTER := 0.15      # how long the camera is still before it snaps to a font's zoom
+const FONT_NOTE_S := 3.0      # how long the HUD announces a font size change
 
 @onready var camera: Camera2D = $Camera
 @onready var floor_rect: ColorRect = $Floor/Rect
@@ -56,9 +63,9 @@ var lot_rects := []        # [{ name, rect }]
 var moved := {}            # address -> Vector2, cards the operator dragged
 var held := {}             # Terminals.key_of -> Vector2i, grids the operator resized terminals to
 var crt := false
-## The font size the operator reads at: Ctrl+= / Ctrl+- / Ctrl+0 step it and
-## the camera follows, so a terminal's cells are that font's size on screen.
-var reading_font := Layout.FONT_SIZE
+## The world font size: a terminal's cells are that font's cells against the
+## floor (Layout). Ctrl+= / Ctrl+- / Ctrl+0 change it.
+var font_size := Layout.FONT_SIZE
 var feed_note := ""
 var typing_card := ""      # address of the card keys go to, or ""
 
@@ -82,6 +89,8 @@ var _resizing := ""        # address of the card whose corner is dragged
 var _drag_offset := Vector2.ZERO
 var _fitted := false
 var _lod_wait := 0.0
+var _still := 0.0          # how long the camera has stood still, in seconds
+var _font_note_until := 0  # msec ticks until which the HUD announces the font size
 
 
 func _ready() -> void:
@@ -102,6 +111,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_ease_camera(delta)
+	_snap_camera(delta)
 	_lod_wait -= delta
 	if _lod_wait <= 0.0:
 		_lod_wait = 0.1
@@ -126,6 +136,7 @@ func _on_terminals(terminals: Dictionary) -> void:
 			var card: Node2D = CardScript.new()
 			card.address = address
 			card.crt = crt
+			card.font_size = font_size
 			card.released.connect(_on_released)
 			world.add_child(card)
 			cards[address] = card
@@ -170,7 +181,7 @@ func _line_of(terminals: Dictionary) -> Dictionary:
 	var box = FactoryWorld.box_of(factory, project)
 	if box == null:
 		return {}
-	var placed := FactoryWorld.card_places(box, drawing, Layout.sizes_of(terminals, held))
+	var placed := FactoryWorld.card_places(box, drawing, Layout.sizes_of(terminals, font_size, held))
 	var offsets := {}
 	for address in placed["cards"]:
 		offsets[address] = placed["cards"][address]["at"]
@@ -189,7 +200,7 @@ func _line_of(terminals: Dictionary) -> Dictionary:
 func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	var screen := get_viewport_rect().size
 	belt_line = _line_of(terminals)
-	var placed := Layout.arrange(terminals, Layout.sizes_of(terminals, held), moved, screen.x / screen.y, belt_line)
+	var placed := Layout.arrange(terminals, Layout.sizes_of(terminals, font_size, held), moved, screen.x / screen.y, belt_line)
 	places = placed["cards"]
 	lot_rects = placed["lots"]
 	belt.visible = not belt_line.is_empty()
@@ -293,6 +304,35 @@ func _ease_camera(delta: float) -> void:
 	mat.set_shader_parameter("origin", pos - screen * 0.5 / zoom)
 
 
+## Once the camera has stood still for SNAP_AFTER, eases its zoom to the
+## nearest one at which a font's cell is the world cell on screen. The point at
+## the middle of the window stays put.
+func _snap_camera(delta: float) -> void:
+	if anchor != null or _panning or not is_equal_approx(zoom, goal_zoom) or pos.distance_to(goal_pos) > 0.5 / zoom:
+		_still = 0.0
+		return
+	_still += delta
+	if _still < SNAP_AFTER:
+		return
+	var to := _snapped_zoom(goal_zoom)
+	if not is_equal_approx(to, goal_zoom):
+		_zoom_at(to / goal_zoom, get_viewport_rect().size * 0.5)
+
+
+## Runs the camera's easing and snapping to rest at once, in fixed steps, not
+## real time: for tests and tools that read the camera after a move.
+func rest_camera() -> void:
+	for i in 400:
+		_ease_camera(0.1)
+		_snap_camera(SNAP_AFTER)
+		if _still >= SNAP_AFTER and anchor == null and is_equal_approx(zoom, goal_zoom):
+			return
+
+
+func _snapped_zoom(at: float) -> float:
+	return Lod.snap_zoom(at, font_size, _screen_scale(), MIN_ZOOM, MAX_ZOOM)
+
+
 ## The camera position that puts `world_point` under `screen_point` at `z`.
 func _pos_holding(world_point: Vector2, screen_point: Vector2, z: float) -> Vector2:
 	return world_point - (screen_point - get_viewport_rect().size * 0.5) / z
@@ -316,7 +356,7 @@ func _all_bounds() -> Rect2:
 	return Layout.bounds(rects).grow(200)
 
 
-# --- reading size ----------------------------------------------------------
+# --- font size -------------------------------------------------------------
 
 ## Pixels the screen draws per canvas unit: the window's content scale. The
 ## camera's zoom comes on top of it.
@@ -324,47 +364,41 @@ func _screen_scale() -> float:
 	return get_viewport().get_final_transform().get_scale().x
 
 
-## Ctrl+= and Ctrl+- step the reading font, Ctrl+0 returns it to the layout's;
+## Ctrl+= and Ctrl+- step the font size, Ctrl+0 returns it to the layout's;
 ## whether `event` was one of them.
-func _reading_key(event: InputEventKey) -> bool:
+func _font_key(event: InputEventKey) -> bool:
 	if not event.pressed or not event.ctrl_pressed:
 		return false
 	match event.keycode:
 		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
-			_set_reading(Lod.step_font(reading_font, 1))
+			set_font_size(Lod.step_font(font_size, 1))
 		KEY_MINUS, KEY_KP_SUBTRACT:
-			_set_reading(Lod.step_font(reading_font, -1))
+			set_font_size(Lod.step_font(font_size, -1))
 		KEY_0, KEY_KP_0:
-			_set_reading(Layout.FONT_SIZE)
+			set_font_size(Layout.FONT_SIZE)
 		_:
 			return false
 	return true
 
 
-## Sets the reading font and flies the camera to the zoom at which a cell is
-## that font's size on screen, about the card being typed into, else the pointer.
-func _set_reading(font: int) -> void:
-	reading_font = font
+## Sets the world font size and lays the cards out again at it. The camera
+## stays where it is.
+func set_font_size(font: int) -> void:
+	_font_note_until = Time.get_ticks_msec() + int(FONT_NOTE_S * 1000.0)
+	if font == font_size:
+		return
+	font_size = font
 	_save_settings()
-	var target := Lod.zoom_for_font(font, _screen_scale())
-	_zoom_at(target / goal_zoom, _reading_focus())
-
-
-func _reading_focus() -> Vector2:
-	var screen := get_viewport_rect().size
-	if typing_card != "" and cards.has(typing_card):
-		var card: Node2D = cards[typing_card]
-		return (card.position + card.size() * 0.5 - pos) * zoom + screen * 0.5
-	var mouse := get_viewport().get_mouse_position()
-	return mouse if Rect2(Vector2.ZERO, screen).has_point(mouse) else screen * 0.5
+	for address in cards:
+		cards[address].font_size = font_size
+	_relayout(feed.terminals)
 
 
 ## The most cols x rows a terminal may have: what fits the window at the
-## reading font, under a title bar, so it reads without panning.
+## font size, under a title bar, so it reads without panning. At the zoom
+## where the world font is drawn 1:1 a world unit is a screen pixel.
 func _grid_cap() -> Vector2i:
-	var scale := _screen_scale()
-	var title := Layout.TITLE_H * Lod.zoom_for_font(reading_font, scale) * scale
-	return Layout.fit_grid(get_viewport_rect().size * scale, reading_font, title)
+	return Layout.fit_grid(get_viewport_rect().size * _screen_scale(), font_size, Layout.TITLE_H)
 
 
 # --- level of detail -------------------------------------------------------
@@ -377,16 +411,17 @@ func _update_lod() -> void:
 		rects[address] = Rect2(card.position, card.size())
 		if card.is_live():
 			live[address] = true
-	var want := Lod.live_set(rects, view_rect(), zoom, live, Layout.CELL.y)
+	var want := Lod.live_set(rects, view_rect(), zoom, live, Layout.cell_px(font_size).y)
 	# The card being typed into stays live wherever the camera goes.
 	if typing_card != "" and not typing_card in want:
 		want.append(typing_card)
-	var settled := anchor == null and is_equal_approx(zoom, goal_zoom)
+	# Crisp 1:1 drawing waits for the snap, so a font changes once, not twice.
+	var settled := anchor == null and is_equal_approx(zoom, goal_zoom) and is_equal_approx(_snapped_zoom(zoom), zoom)
 	var screen_scale := _screen_scale()
 	for address in cards:
 		var card: Node2D = cards[address]
 		if address in want:
-			var pick := Lod.render_font(Layout.CELL * zoom * screen_scale, card.grid())
+			var pick := Lod.render_font(Layout.cell_px(font_size) * zoom * screen_scale, card.grid())
 			# A new font builds a second Terminal, so wait for the zoom to
 			# settle before changing it on a card that is already live.
 			if not card.is_live() or settled:
@@ -395,7 +430,7 @@ func _update_lod() -> void:
 		elif card.held != Vector2i.ZERO:
 			# Off screen, a held card keeps its attach, which keeps its grid.
 			if not card.is_live():
-				card.go_live(Layout.FONT_SIZE)
+				card.go_live(font_size)
 			card.set_shown(false)
 		else:
 			card.go_dark()
@@ -409,9 +444,9 @@ func _input(event: InputEvent) -> void:
 	if typing_card == "" or not event is InputEventKey:
 		return
 	get_viewport().set_input_as_handled()
-	# The reading size is the canvas's even while typing: Ctrl+= is not a
+	# The font size is the canvas's even while typing: Ctrl+= is not a
 	# program's key here.
-	if _reading_key(event):
+	if _font_key(event):
 		return
 	if event.pressed and event.keycode == KEY_ESCAPE and event.shift_pressed:
 		type_into("")
@@ -494,7 +529,7 @@ func _on_button(event: InputEventMouseButton) -> void:
 func _on_motion(event: InputEventMouseMotion) -> void:
 	if _resizing != "":
 		var card: Node2D = cards[_resizing]
-		card.preview = Layout.grid_for(screen_to_world(event.position) - card.position - Vector2(0, Layout.TITLE_H), _grid_cap())
+		card.preview = Layout.grid_for(screen_to_world(event.position) - card.position - Vector2(0, Layout.TITLE_H), font_size, _grid_cap())
 	elif _dragging != "":
 		var card: Node2D = cards[_dragging]
 		card.position = screen_to_world(event.position) - _drag_offset
@@ -507,7 +542,7 @@ func _on_motion(event: InputEventMouseMotion) -> void:
 
 
 func _on_key(event: InputEventKey) -> void:
-	if _reading_key(event):
+	if _font_key(event):
 		return
 	match event.keycode:
 		KEY_F, KEY_HOME, KEY_ESCAPE:
@@ -572,7 +607,7 @@ func _pan_by(screen_delta: Vector2) -> void:
 func _card_at(at: Vector2) -> String:
 	for i in range(world.get_child_count() - 1, -1, -1):
 		var node := world.get_child(i)
-		if node.get_script() == CardScript and Rect2(node.position, node.size()).has_point(at):
+		if node.get_script() == CardScript and Rect2(node.position, node.frame_size()).has_point(at):
 			return node.address
 	return ""
 
@@ -646,19 +681,19 @@ func _load_view() -> void:
 			held[key] = Vector2i(int(g[0]), int(g[1]))
 
 
-## user://settings.json: { reading_font }. Kept apart from layout.json, which
+## user://settings.json: { font_size }. Kept apart from layout.json, which
 ## holds the operator's arrangement and resets with R.
 func _load_settings() -> void:
 	if not FileAccess.file_exists(SETTINGS_FILE):
 		return
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_FILE))
-	if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("reading_font")) in [TYPE_INT, TYPE_FLOAT]:
-		reading_font = clampi(int(parsed["reading_font"]), Lod.READING_MIN, Lod.READING_MAX)
+	if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("font_size")) in [TYPE_INT, TYPE_FLOAT]:
+		font_size = clampi(int(parsed["font_size"]), Lod.FONT_MIN, Lod.FONT_MAX)
 
 
 func _save_settings() -> void:
 	var file := FileAccess.open(SETTINGS_FILE, FileAccess.WRITE)
-	file.store_string(JSON.stringify({ "reading_font": reading_font }))
+	file.store_string(JSON.stringify({ "font_size": font_size }))
 
 
 func _save_view() -> void:
@@ -687,8 +722,8 @@ func _update_hud() -> void:
 	for address in cards:
 		if cards[address].is_live():
 			live += 1
-	var line := "%d terminals in %d projects   %d live   %d%%   %s" % [
-		cards.size(), lot_rects.size(), live, roundi(zoom * 100.0), "CRT" if crt else ""]
+	var line := "%d terminals in %d projects   %d live   %d%%   font %d   %s" % [
+		cards.size(), lot_rects.size(), live, roundi(zoom * 100.0), font_size, "CRT" if crt else ""]
 	if typing_card != "":
 		line += "   typing into %s" % Terminals.title_of(cards[typing_card].record)
 	if not factory.is_empty():
@@ -702,4 +737,6 @@ func _update_hud() -> void:
 		line = feed_note + "\n" + line
 	elif cards.is_empty():
 		line = "waiting for hc…\n" + line
-	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag corner resize · × close · click screen type · double-click fly · F fit · C crt · R reset layout"
+	if Time.get_ticks_msec() < _font_note_until:
+		line = "font size %d  ·  ctrl+= larger  ·  ctrl+- smaller  ·  ctrl+0 back to %d\n" % [font_size, Layout.FONT_SIZE] + line
+	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag corner resize · × close · click screen type · double-click fly · F fit · C crt · R reset layout · ctrl+= / ctrl+- / ctrl+0 font size"

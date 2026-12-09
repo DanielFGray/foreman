@@ -1,9 +1,11 @@
-## The reading size, through real key events over stub terminals: Ctrl+= and
-## Ctrl+- step it and the camera follows (also while typing into a card), Ctrl+0
-## returns it, it is kept in user://settings.json for the next run, and a
-## terminal that appears larger than the window keeps its grid: only the
-## operator's own resize is capped. Needs a display and a scratch XDG_DATA_HOME
-## (scripts/test provides both).
+## The font size, through real key events over stub terminals: Ctrl+= and
+## Ctrl+- step it, Ctrl+0 returns it; the cards grow and shrink at the same zoom
+## and the camera stays (also while typing into a card); the HUD says so; it is
+## kept in user://settings.json for the next run; a settled camera eases to a
+## zoom at which a font's cells are the world cells; and a terminal that
+## appears larger than the window keeps its grid: only the operator's own
+## resize is capped. Needs a display and a scratch XDG_DATA_HOME (scripts/test
+## provides both).
 extends SceneTree
 
 const Layout := preload("res://src/layout.gd")
@@ -32,31 +34,57 @@ func _init() -> void:
 	stub.changed.emit(terminals)
 	await settle()
 	check("the first sight of a terminal leaves its grid", canvas.cards["r1"].held == Vector2i.ZERO, canvas.cards["r1"].held)
-	check("the reading font starts at the layout's", canvas.reading_font == Layout.FONT_SIZE)
+	check("the font size starts at the layout's", canvas.font_size == Layout.FONT_SIZE)
+	check("the HUD shows the font size", "font 14" in canvas.hud.text, canvas.hud.text)
+	check("the HUD names the keys", "ctrl+=" in canvas.hud.text, canvas.hud.text)
+	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
+	await settle()
+	var zoom_was: float = canvas.zoom
+	var pos_was: Vector2 = canvas.pos
+	var size_was: Vector2 = canvas.cards["r1"].size()
+	var lot_was: Rect2 = canvas.lot_rects[0]["rect"]
 
 	press(KEY_EQUAL)
+	check("the camera is not moved by the key", canvas.goal_zoom == zoom_was and canvas.goal_pos == pos_was, [canvas.goal_zoom, canvas.goal_pos])
+	await process_frame
+	await process_frame
+	check("the HUD announces the new font size and the keys", "font size 15" in canvas.hud.text and "ctrl+-" in canvas.hud.text, canvas.hud.text)
 	await settle()
-	check("ctrl+= steps the reading font up", canvas.reading_font == 15, canvas.reading_font)
-	check("the camera follows to the font's zoom", is_equal_approx(canvas.zoom, Lod.zoom_for_font(15, 1.0)), canvas.zoom)
+	check("ctrl+= steps the font size up", canvas.font_size == 15, canvas.font_size)
+	check("a card is laid out at the font's cells", canvas.cards["r1"].size() == Layout.card_size(Vector2i(200, 60), 15), canvas.cards["r1"].size())
+	check("a card grows against the floor at the same zoom", canvas.cards["r1"].size().y > size_was.y and canvas.zoom == zoom_was, [size_was, canvas.cards["r1"].size(), canvas.zoom])
+	check("so does the project box", canvas.lot_rects[0]["rect"].size.y > lot_was.size.y, [lot_was, canvas.lot_rects[0]["rect"]])
+	check("the camera stays put", canvas.pos == pos_was, canvas.pos)
 	press(KEY_MINUS)
 	press(KEY_MINUS)
 	await settle()
-	check("ctrl+- steps it down", canvas.reading_font == 13, canvas.reading_font)
-	check("the camera follows down", is_equal_approx(canvas.zoom, Lod.zoom_for_font(13, 1.0)), canvas.zoom)
+	check("ctrl+- steps it down", canvas.font_size == 13, canvas.font_size)
+	check("a card shrinks", canvas.cards["r1"].size().y < size_was.y, canvas.cards["r1"].size())
 	press(KEY_0)
 	await settle()
-	check("ctrl+0 returns to the layout font", canvas.reading_font == Layout.FONT_SIZE and is_equal_approx(canvas.zoom, 1.0), [canvas.reading_font, canvas.zoom])
+	check("ctrl+0 returns to the layout font", canvas.font_size == Layout.FONT_SIZE and canvas.cards["r1"].size() == size_was, [canvas.font_size, canvas.cards["r1"].size()])
 
-	# The cap is what fits the window at the reading font.
+	# The cap is what fits the window at the font size.
 	check("the cap is what fits the window", canvas._grid_cap() == Layout.fit_grid(Vector2(1600, 1000), 14, Layout.TITLE_H), canvas._grid_cap())
 	press(KEY_EQUAL)
 	press(KEY_EQUAL)
 	press(KEY_EQUAL)
 	await settle()
 	var larger: Vector2i = canvas._grid_cap()
-	check("a larger reading font caps lower", larger.x < 176 and larger.y < 47, larger)
+	check("a larger font size caps lower", larger.x < 176 and larger.y < 47, larger)
 	press(KEY_0)
 	await settle()
+
+	# A still camera eases to the nearest zoom at which a font's cells are the
+	# world cells, about the middle of the window.
+	look_at(0.93, canvas.pos)
+	var middle: Vector2 = canvas.screen_to_world(Vector2(root.size) * 0.5)
+	await settle()
+	var snap := Lod.snap_zoom(0.93, 14, 1.0, canvas.MIN_ZOOM, canvas.MAX_ZOOM)
+	check("a still camera snaps to a font's zoom", snap != 0.93 and is_equal_approx(canvas.zoom, snap), [canvas.zoom, snap])
+	check("the point at the window's middle stays", canvas.screen_to_world(Vector2(root.size) * 0.5).distance_to(middle) < 0.5, canvas.screen_to_world(Vector2(root.size) * 0.5))
+	var font: int = Lod.render_font(Layout.cell_px(14) * canvas.zoom, Vector2i(80, 24))["font"]
+	check("some font's cell is as high as the world cell on screen", is_equal_approx(Layout.cell_px(font).y, Layout.cell_px(14).y * canvas.zoom), font)
 
 	var more := terminals.duplicate()
 	more["r2"] = record("r2", 200, 60)
@@ -71,22 +99,24 @@ func _init() -> void:
 	# Keys go to a typing card, but not Ctrl+=.
 	canvas.type_into("r0")
 	var card = canvas.cards["r0"]
-	var before := card_centre(card)
+	var at_was: Vector2 = canvas.goal_pos
+	var goal_was: float = canvas.goal_zoom
 	press(KEY_EQUAL)
+	check("the camera is not moved by the key while typing", canvas.goal_zoom == goal_was and canvas.goal_pos == at_was, [canvas.goal_zoom, canvas.goal_pos])
 	await settle()
-	check("ctrl+= steps the reading font while typing", canvas.reading_font == 15 and canvas.typing_card == "r0", canvas.reading_font)
-	check("the camera zooms about the typing card", card_centre(card).distance_to(before) < 1.0, [before, card_centre(card)])
+	check("ctrl+= steps the font size while typing", canvas.font_size == 15 and canvas.typing_card == "r0", canvas.font_size)
+	check("the card follows the font", card.size() == Layout.card_size(Vector2i(80, 24), 15), card.size())
 	canvas.type_into("")
 
-	# The reading font survives a restart.
+	# The font size survives a restart.
 	var saved := FileAccess.get_file_as_string("user://settings.json")
-	check("the reading font is kept in settings", JSON.parse_string(saved) == { "reading_font": 15.0 }, saved)
+	check("the font size is kept in settings", JSON.parse_string(saved) == { "font_size": 15.0 }, saved)
 	canvas.queue_free()
 	await process_frame
 	canvas = make_canvas()
 	await process_frame
-	check("a new run reads it back", canvas.reading_font == 15, canvas.reading_font)
-	check("layout.json is not where it lives", not FileAccess.file_exists("user://layout.json") or "reading" not in FileAccess.get_file_as_string("user://layout.json"))
+	check("a new run reads it back", canvas.font_size == 15, canvas.font_size)
+	check("layout.json is not where it lives", not FileAccess.file_exists("user://layout.json") or "font" not in FileAccess.get_file_as_string("user://layout.json"))
 
 	print("reading: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
@@ -105,8 +135,13 @@ func make_canvas() -> Node:
 	return c
 
 
-func card_centre(card) -> Vector2:
-	return (card.position + card.size() * 0.5 - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+## Puts the camera, still, at `zoom` over `at`.
+func look_at(zoom: float, at: Vector2) -> void:
+	canvas.anchor = null
+	canvas.zoom = zoom
+	canvas.goal_zoom = zoom
+	canvas.pos = at
+	canvas.goal_pos = at
 
 
 func record(address: String, cols: int, rows: int) -> Dictionary:
@@ -122,9 +157,11 @@ func press(code: Key) -> void:
 	root.push_input(e)
 
 
+## Long enough, in time as well as frames, for the camera to ease and snap.
 func settle() -> void:
-	for i in 60:
+	for i in 5:
 		await process_frame
+	await create_timer(1.2).timeout
 
 
 func _stub_feed() -> GDScript:
