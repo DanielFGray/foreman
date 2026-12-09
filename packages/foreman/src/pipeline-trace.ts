@@ -6,7 +6,7 @@
 import { Option } from "effect";
 import type { TraceRequest } from "./trace-request.ts";
 import type { Run } from "tasks";
-import { type BlockSeat, seatAt } from "./agent-rung.ts";
+import { type BlockSeat, NO_SEATS, seatAt } from "./agent-rung.ts";
 import { wallAccountOf } from "./harness.ts";
 import { providerOf, type Seat } from "./ladder.ts";
 import {
@@ -212,7 +212,7 @@ const dispatched = (
     const open = placement._tag === "At" && placement.node.kind === "agent";
     return { task, placement, rung: open ? openRung(task, rules) : undefined };
   }
-  const rung = seatAt(rules, placement.node, task, { author: new Set(), review: new Set() });
+  const rung = seatAt(rules, placement.node, task, NO_SEATS, NO_SEATS);
   if (rung._tag !== "Dispatch") return { task, placement, rung };
   const opened = started(task, placement.node, rung.seat, rules);
   return {

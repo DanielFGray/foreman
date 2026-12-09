@@ -22,7 +22,8 @@ import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts"
  */
 export type PerRole<A> = { readonly [Role in AgentRole]: A };
 
-const NO_SEATS: PerRole<ReadonlySet<string>> = { author: new Set(), review: new Set() };
+/** No seat of either role: for a caller that holds no quota reading to judge pace or walls from. */
+export const NO_SEATS: PerRole<ReadonlySet<string>> = { author: new Set(), review: new Set() };
 
 /**
  * The seat an agent block runs a task on, given this reading's allowances.
@@ -54,9 +55,9 @@ export const seatAt = (
   block: AgentNode,
   task: Pick<Item, "runs" | "charges">,
   walled: PerRole<ReadonlySet<string>>,
+  paced: PerRole<ReadonlySet<string>>,
   drawn: ReadonlySet<string> = new Set(),
   lastStarts: PerRole<LastStarts> = { author: new Map(), review: new Map() },
-  paced: PerRole<ReadonlySet<string>> = NO_SEATS,
 ): BlockSeat => {
   const spent = taskWalls(seats, task, walled);
   return block.role === "author"
@@ -141,11 +142,11 @@ export const drawSeat = (
   block: AgentNode,
   task: Pick<Item, "runs" | "charges">,
   walled: PerRole<ReadonlySet<string>>,
+  paced: PerRole<ReadonlySet<string>>,
   drawn: Set<string> | undefined,
   started?: PerRole<Map<string, Date>>,
-  paced?: PerRole<ReadonlySet<string>>,
 ): BlockSeat => {
-  const choice = seatAt(seats, block, task, walled, drawn, started, paced);
+  const choice = seatAt(seats, block, task, walled, paced, drawn, started);
   if (choice._tag !== "Dispatch") return choice;
   const provider = providerOf(choice.seat);
   if (provider !== undefined) drawn?.add(provider);

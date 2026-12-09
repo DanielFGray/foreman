@@ -90,7 +90,7 @@ const seatOf = (choice: ReturnType<typeof seatAt>) =>
   choice._tag === "Dispatch" ? choice.seat.name : choice._tag;
 
 const at = (ladder: Ladder, block: AgentNode, on: ReturnType<typeof task>, walled = walls()) =>
-  seatOf(seatAt({ ladder, reviewers: REVIEWERS }, block, on, walled));
+  seatOf(seatAt({ ladder, reviewers: REVIEWERS }, block, on, walled, walls()));
 
 describe("the rung an agent block runs a task on", () => {
   test("ladder climbs above the task's failures", () => {

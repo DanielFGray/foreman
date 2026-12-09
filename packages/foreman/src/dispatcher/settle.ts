@@ -10,7 +10,7 @@ import { type Pipeline, QUEUE, isUnderReview, place } from "../pipeline.ts";
 import { phaseOf } from "../task-phase.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { Repository } from "../repository.ts";
-import { walledSeats } from "../quota.ts";
+import { pacedSeats, walledSeats } from "../quota.ts";
 import { reviewedBy, authoredBy } from "../lap.ts";
 import { stoppedAt } from "../run-step.ts";
 import { Tracker } from "../tracker.ts";
@@ -89,6 +89,7 @@ export const makeSettle = Effect.gen(function* () {
     worker: Worker,
     wall: UsageWall,
     walled: PerRole<ReadonlySet<string>>,
+    paced: PerRole<ReadonlySet<string>>,
     seats: Seats,
     pipeline: Pipeline | undefined,
   ) =>
@@ -113,6 +114,9 @@ export const makeSettle = Effect.gen(function* () {
           ...taskWalls(seats, task, walled).author,
           ...rungsOn(seats.ladder, wall.provider),
         ]),
+        new Set(),
+        new Map(),
+        paced.author,
       );
       const takeover =
         next._tag === "Dispatch"
@@ -141,6 +145,7 @@ export const makeSettle = Effect.gen(function* () {
       DateTime.subtract(yield* DateTime.now, { minutes: settings.stallGrace }),
     );
     const walledNow = walledSeats(current.providers);
+    const pacedNow = pacedSeats(current.providers);
 
     // A stopped project's tasks stay as they are: its pipeline cannot say
     // which block they stand at, so no ending of theirs can be classified.
@@ -375,7 +380,8 @@ export const makeSettle = Effect.gen(function* () {
                     { _tag: "Stopped", ending: "vanished" },
                     pipelineOf(task),
                   ),
-                onSome: (hit) => handOffWall(task, worker, hit, walledNow, seats, pipelineOf(task)),
+                onSome: (hit) =>
+                  handOffWall(task, worker, hit, walledNow, pacedNow, seats, pipelineOf(task)),
               }),
             ),
             Match.when("VanishedEmpty", () =>
@@ -462,7 +468,8 @@ export const makeSettle = Effect.gen(function* () {
                           ),
                         ),
                       ),
-                onSome: (hit) => handOffWall(task, worker, hit, walledNow, seats, pipelineOf(task)),
+                onSome: (hit) =>
+                  handOffWall(task, worker, hit, walledNow, pacedNow, seats, pipelineOf(task)),
               }),
             ),
             Match.exhaustive,

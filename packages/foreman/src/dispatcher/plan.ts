@@ -217,7 +217,7 @@ export const candidatesFrom = (reading: {
   readonly seats: Seats;
   readonly walled: PerRole<ReadonlySet<string>>;
   /** The seats on an over-pace account: passed over while another seat can take the task. */
-  readonly paced?: PerRole<ReadonlySet<string>>;
+  readonly paced: PerRole<ReadonlySet<string>>;
   readonly held: ReadonlyArray<Held>;
 }) => {
   const { pipelines, held } = reading;
@@ -239,15 +239,7 @@ export const candidatesFrom = (reading: {
         task,
         worker,
         role: block.role,
-        rung: seatAt(
-          reading.seats,
-          block,
-          task,
-          reading.walled,
-          undefined,
-          undefined,
-          reading.paced,
-        ),
+        rung: seatAt(reading.seats, block, task, reading.walled, reading.paced),
       },
     ];
   });
