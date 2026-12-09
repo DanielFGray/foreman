@@ -72,7 +72,10 @@ mode for any step, which replace the default for that project's tasks only,
 and its `schedules` (recurring patterns filed from a template on a cadence). A paused project takes no step; slots stay
 fleet-wide, and an agent block's `slots` caps that block's running tasks inside
 them. `foreman policy`, `foreman schedule` and the Foreman pane write it
-through `updatePolicy`. The dispatcher reads it every pass, and
+through `updatePolicy`. `updatePolicy` refuses a caller inside a fleet
+worker's terminal (`Fleet.inWorker`), because any write, even a no-op change,
+re-encodes the file in the caller's schema. The dispatcher's own write passes
+because `serve` is not a worker terminal. The dispatcher reads it every pass, and
 writes only to drop a scope whose task or epic is closed or gone. It is a
 file, not process state, because a
 restart of the host is not an operator. The dispatcher also watches the file
@@ -1123,7 +1126,8 @@ Agents read, log and file tasks with `foreman show <id>`, `foreman log <id> -`,
 `ProjectTracker`, so no prompt names a tracker's own CLI. A worker files but
 never dispatches: starting agents is the operator's, so `foreman dispatch` and
 `foreman add --dispatch` refuse a caller whose hc terminal carries the fleet
-label (`Fleet.inWorker`), and `add` refuses before it files.
+label (`Fleet.inWorker`), and `add` refuses before it files. `foreman policy`,
+`schedule` and `project` writes refuse a worker the same way.
 
 `foreman --skill` prints `src/skill.md`, read at runtime like the prompts, so
 the usage an agent reads ships with the binary it describes.
@@ -1222,7 +1226,10 @@ not to have been earned.
   `foreman log`, `foreman add` without `--dispatch`, and `foreman exit` for
   your own task. Otherwise point `TASKS_DB`, `FOREMAN_STATE`, `FOREMAN_POLICY`,
   `FOREMAN_PIPELINES`, `FOREMAN_COMMANDS` and `FOREMAN_CONFIG` at scratch paths. To read real data, copy the store first:
-  `sqlite3 ~/.tasks/tasks.db ".backup <scratch>/tasks.db"`.
+  `sqlite3 ~/.tasks/tasks.db ".backup <scratch>/tasks.db"`. `bun test`
+  preloads `src/test-environment.ts`, which points the XDG directories,
+  `FOREMAN_*` and `TASKS_DB` at a scratch folder. A test that needs a specific
+  file sets its own variable.
 - **oxfmt runs from `packages/foreman`.** Its config is
   `packages/foreman/.oxfmtrc.json`.
 - **`CLAUDE.md` is a symlink to `AGENTS.md`.** `sed -i` or `perl -i` on it
