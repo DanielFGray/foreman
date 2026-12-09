@@ -1,4 +1,3 @@
-import { dirname } from "node:path";
 import type { Policy } from "./policy.ts";
 
 /**
@@ -52,5 +51,8 @@ export const folderName = (directory: string) =>
  * worktree of one repository shares that directory, so `/build/foo/.git` is
  * project `foo`, and a space inside a task's worktree names its checkout's
  * project. Same rule as `Repository.checkoutOf`, which gives the checkout folder.
+ * Plain string work, not `node:path`: the status page's browser bundle imports
+ * this module through `project-view.ts`.
  */
-export const projectOf = (commonDir: string) => folderName(dirname(commonDir));
+export const projectOf = (commonDir: string) =>
+  folderName(commonDir.replace(/\/+$/, "").replace(/\/[^/]*$/, ""));
