@@ -38,6 +38,13 @@
     "packages/foreman-canvas": {
       "name": "foreman-canvas",
     },
+    "packages/foreman-canvas/tools": {
+      "name": "foreman-canvas-tools",
+      "devDependencies": {
+        "effect": "4.2.0",
+        "foreman": "workspace:*",
+      },
+    },
     "packages/foreman-ui": {
       "name": "foreman-ui",
       "dependencies": {
@@ -426,6 +433,8 @@
     "foreman": ["foreman@workspace:packages/foreman"],
 
     "foreman-canvas": ["foreman-canvas@workspace:packages/foreman-canvas"],
+
+    "foreman-canvas-tools": ["foreman-canvas-tools@workspace:packages/foreman-canvas/tools"],
 
     "foreman-ui": ["foreman-ui@workspace:packages/foreman-ui"],
 

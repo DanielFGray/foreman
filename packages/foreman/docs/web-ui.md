@@ -37,7 +37,14 @@ pipelines through the CLI, as before.
 - **The factory floor speaks the wire format by hand.** A mod cannot load
   foreman's modules, so `herdr/factory/rpc.js` writes Effect RPC's JSON
   messages itself: `Request`, an `Ack` per `Chunk`, and the `Exit` that ends a
-  call or a stream.
+  call or a stream. The Godot canvas (`packages/foreman-canvas`) sends the
+  same messages from `src/ui_client.gd`.
+- **Every string the server sends is one any client can hold.** The JSON is
+  I-JSON (RFC 7493) with no U+0000: a lone UTF-16 surrogate or a NUL goes out
+  as U+FFFD (`src/ui-serialization.ts`). A strict parser refuses a whole
+  message over one lone surrogate, and a client whose strings end at NUL
+  reads another string than the one sent. So a stream's text can differ from
+  the matching command's `--json` output in those characters only.
 - **Effect runs on both sides.** The page uses Effect 4's `Atom` with
   `@effect/atom-react` for state, `AtomRpc` for the contract's client, and
   `@effect/platform-browser` for the WebSocket. `@effect/atom-react` needs a
@@ -142,7 +149,8 @@ and it lands before the handlers for that module.
 ## The UI server
 
 `src/ui-server.ts` gives one Layer: the HTTP router, the contract's handlers on
-a WebSocket route (`RpcServer.layerProtocolWebsocket`, JSON serialization), and
+a WebSocket route (`RpcServer.layerProtocolWebsocket`, the JSON serialization
+of `src/ui-serialization.ts`), and
 the page's files. `foreman serve` provides it beside `supervise`.
 
 - **Readings that live as long as serve.** `supervise` builds a new dispatcher

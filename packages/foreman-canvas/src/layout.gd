@@ -34,11 +34,19 @@ static func card_size(grid: Vector2i) -> Vector2:
 ## (width / height) of the window; inside a lot, cards in title order, PER_ROW
 ## to a row. `moved` (address -> position) holds cards the operator
 ## dragged; they keep their spot and the rest stay where the flow puts them.
+##
+## `belt` is one project's line ({ project, size, cards: {address: offset} },
+## from FactoryWorld.card_places): it fills the top of that project's lot,
+## each of its cards stands at its offset there whatever its terminal's
+## project and wherever it was dragged, and the lot's other cards flow below.
 ## Returns { cards: {address: Rect2}, lots: [{ name, rect }] }.
-static func arrange(terminals: Dictionary, moved: Dictionary = {}, aspect := 1.6) -> Dictionary:
+static func arrange(terminals: Dictionary, moved: Dictionary = {}, aspect := 1.6, belt := {}) -> Dictionary:
+	var on_belt: Dictionary = belt.get("cards", {})
 	var by_project := {}
+	if not belt.is_empty():
+		by_project[belt["project"]] = []
 	for address in terminals:
-		var project := Terminals.project_of(terminals[address])
+		var project: String = belt["project"] if on_belt.has(address) else Terminals.project_of(terminals[address])
 		if not by_project.has(project):
 			by_project[project] = []
 		by_project[project].append(address)
@@ -50,7 +58,7 @@ static func arrange(terminals: Dictionary, moved: Dictionary = {}, aspect := 1.6
 	for project in names:
 		var members: Array = by_project[project]
 		members.sort_custom(func(a, b): return Terminals.title_of(terminals[a]) < Terminals.title_of(terminals[b]))
-		built[project] = _lot(members, terminals)
+		built[project] = _lot(members, terminals, belt if not belt.is_empty() and project == belt["project"] else {})
 		var padded: Vector2 = built[project].size + Vector2(LOT_GAP, LOT_GAP)
 		area += padded.x * padded.y
 	var wrap := sqrt(area * aspect)
@@ -66,7 +74,7 @@ static func arrange(terminals: Dictionary, moved: Dictionary = {}, aspect := 1.6
 			row_h = 0.0
 		for address in lot.places:
 			var size := card_size(Terminals.grid_of(terminals[address]))
-			var at: Vector2 = moved.get(address, cursor + lot.places[address])
+			var at: Vector2 = cursor + lot.places[address] if on_belt.has(address) else moved.get(address, cursor + lot.places[address])
 			cards[address] = Rect2(at, size)
 		lots.append({ "name": project, "rect": Rect2(cursor, lot.size) })
 		cursor.x += lot.size.x + LOT_GAP
@@ -74,24 +82,32 @@ static func arrange(terminals: Dictionary, moved: Dictionary = {}, aspect := 1.6
 	return { "cards": cards, "lots": lots }
 
 
-## Card offsets inside one lot, and the lot's size.
-static func _lot(members: Array, terminals: Dictionary) -> Dictionary:
+## Card offsets inside one lot, and the lot's size. A belt's cards keep its
+## offsets under the header; the rest flow PER_ROW to a row below the belt.
+static func _lot(members: Array, terminals: Dictionary, belt := {}) -> Dictionary:
 	var places := {}
+	var on_belt: Dictionary = belt.get("cards", {})
+	var belt_size: Vector2 = belt.get("size", Vector2.ZERO)
 	var x := 0.0
-	var y := LOT_HEADER
+	var y := LOT_HEADER + (belt_size.y + GAP if not belt.is_empty() else 0.0)
 	var row_h := 0.0
-	var width := 0.0
-	for i in members.size():
-		if i > 0 and i % PER_ROW == 0:
+	var width := belt_size.x
+	var flowed := 0
+	for address in members:
+		if on_belt.has(address):
+			places[address] = Vector2(0, LOT_HEADER) + on_belt[address]
+			continue
+		if flowed > 0 and flowed % PER_ROW == 0:
 			x = 0.0
 			y += row_h + GAP
 			row_h = 0.0
-		var size := card_size(Terminals.grid_of(terminals[members[i]]))
-		places[members[i]] = Vector2(x, y)
+		var size := card_size(Terminals.grid_of(terminals[address]))
+		places[address] = Vector2(x, y)
 		x += size.x + GAP
 		width = maxf(width, x - GAP)
 		row_h = maxf(row_h, size.y)
-	return { "places": places, "size": Vector2(maxf(width, 600.0), y + row_h) }
+		flowed += 1
+	return { "places": places, "size": Vector2(maxf(width, 600.0), maxf(y + row_h, LOT_HEADER + belt_size.y)) }
 
 
 ## The smallest rect holding every rect in `rects`, or an empty Rect2.

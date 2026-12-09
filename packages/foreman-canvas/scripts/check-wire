@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Checks that the canvas sends the same request JSON as the herdr floor's
+# rpc.js for each action, against one fake UI server (tools/wire.ts).
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+if ! command -v godot >/dev/null; then
+  echo "foreman-canvas: godot is not installed; the wire check did not run" >&2
+  exit 0
+fi
+cd "$here"
+exec bun tools/wire.ts
