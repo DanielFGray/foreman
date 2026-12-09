@@ -9,8 +9,9 @@ import { card, iconButton, tag } from "./parts.js";
 export const CARD_WIDTH = 340;
 const STATE_ORDER = ["running", "waiting", "parked", "ended", "idle", "gone"];
 
-// `on` has `say(cx)` and `edit(cx)` (opens the project's pipeline window,
-// where a project with no pipeline starts one); `parts` has the
+// `on` has `say(cx)`, `edit(cx)` (opens the project's pipeline window,
+// where a project with no pipeline starts one) and `select(key, cx)` (selects a
+// task on the floor); `parts` has the
 // elements the floor builds: `badge`, `hands` (the terminal chips, ending in
 // the start button), `alert` (each or null); `colour(t, state)` is a token
 // state's colour; `dim` fades the card.
@@ -45,7 +46,7 @@ const status = (t, data, z, on, parts) =>
         .items_center()
         .gap(4 * z)
         .when(parts.hands !== null, (el) => el.child(parts.hands))
-        .children(attentionTags(t, data.attention))
+        .children(attentionTags(t, data.attention, on))
         .when(data.flow !== null, (el) => el.child(muted(t, flowText(data.flow))))
         .when(powerText(data.power, parts.badge !== null) !== null, (el) =>
           el.child(muted(t, powerText(data.power, parts.badge !== null))),
@@ -161,8 +162,17 @@ const flowText = (flow) => {
 };
 
 // Only what needs a look; a card with nothing to say says nothing.
-const attentionTags = (t, a) => [
+const attentionTags = (t, a, on) => [
   ...(a.needsYou > 0 ? [tag(t, `${a.needsYou} need you`, t.blocked)] : []),
   ...(a.stuck > 0 ? [tag(t, `${a.stuck} stuck`, t.blocked)] : []),
-  ...(a.held > 0 ? [tag(t, `${a.held} held`, t.idle)] : []),
+  ...(a.blocked.length > 0 ? [blockedTag(t, a.blocked, on)] : []),
 ];
+
+// The tasks waiting on other tasks: the tooltip names each and its blockers; a
+// click selects the first, so the side panel shows what it waits for.
+const blockedTag = (t, blocked, on) =>
+  tag(t, `${blocked.length} blocked`, t.idle)
+    .id("blocked-tag")
+    .cursor_pointer()
+    .tooltip(blocked.map((task) => task.text).join("\n"))
+    .on_click((_event, cx) => on.select(blocked[0].key, cx));
