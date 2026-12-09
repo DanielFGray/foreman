@@ -97,14 +97,18 @@ describe("cardOf", () => {
     expect(cardOf(box(tokens), production, POWER, [], noLanding).flow).toBeNull();
   });
 
-  test("attention counts needs-you, stuck and held tasks", () => {
+  test("attention counts needs-you and stuck tasks, and lists the blocked ones with their blockers", () => {
     const tokens = [
       token("a", "author", "waiting", "needs-you"),
-      token("b", null, "blocked", "blocked"),
-      token("c", null, "blocked", "blocked"),
+      { ...token("b", null, "blocked", "blocked"), label: "fix x", waitsFor: [{ key: "a", status: "open" }] },
+      { ...token("c", null, "blocked", "blocked"), label: "fix y", waitsFor: [] },
     ];
     const card = cardOf(box(tokens, { stopped: ["x"], unreachable: "down" }), null, null, [], null);
-    expect(card.attention).toMatchObject({ needsYou: 1, stuck: 2, held: 2 });
+    expect(card.attention).toMatchObject({ needsYou: 1, stuck: 2 });
+    expect(card.attention.blocked).toEqual([
+      { key: "b", text: "b fix x: waits for a (open)" },
+      { key: "c", text: "c fix y: waits for another task" },
+    ]);
   });
 
   test("the top finding is the line's bottleneck, then hog, then slow check; other lines' are ignored", () => {

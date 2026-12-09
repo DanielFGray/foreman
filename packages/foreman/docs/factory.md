@@ -21,8 +21,9 @@ received.
   draw a project: the name, task count, RAM badge, a say icon and a pipeline
   icon; a belt of task counts per step; the terminal chips, ending in the
   start button; landed per hour and the hours to clear the waiting tasks;
-  needs-you, stuck and held counts with the project's top finding; RAM and
-  CPU.
+  needs-you and stuck counts, and the blocked count (tasks waiting for
+  other tasks: its tooltip names each blocker, a click selects the first
+  task) with the project's top finding; RAM and CPU.
 - **lane**: a token's stage: `blocked`, then the board columns (`queue`,
   `needs-you`, `authoring`, `review`, `fixing`, `landed`).
 - **token**: one task, drawn as a dot in the project's pipeline window. Its

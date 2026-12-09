@@ -384,6 +384,13 @@ export default class Factory extends View {
     });
   }
 
+  // Selects a task on the floor, as a click on its token does; the side
+  // panel then shows its detail.
+  selectTask(key) {
+    this.selected = key;
+    this.redraw();
+  }
+
   selectedToken() {
     if (this.selected === null || !this.factory) return undefined;
     return this.factory.boxes.flatMap((box) => box.tokens).find((x) => x.key === this.selected);
@@ -1576,6 +1583,7 @@ export default class Factory extends View {
         on: {
           say: () => openSay(project),
           edit: () => this.editProject(project),
+          select: (key) => this.selectTask(key),
         },
         parts: {
           measured: (size, cx) => this.measured(project, size, cx),

@@ -82,7 +82,7 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
     attention: {
       needsYou,
       stuck,
-      held: lane("blocked"),
+      blocked: blockedOf(box.tokens),
       finding: top === undefined ? null : findingText(top),
     },
     power:
@@ -95,6 +95,20 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
           },
   };
 };
+
+// The tasks that wait for other tasks to finish (their blockers in the
+// tracker), each with what it waits for: `{ key, text }`, `text` one line such as
+// "ts-a fix x: waits for ts-b (open)".
+export const blockedOf = (tokens) =>
+  tokens
+    .filter((token) => token.lane === "blocked")
+    .map((token) => ({
+      key: token.key,
+      text: `${token.key} ${token.label}: waits for ${
+        token.waitsFor.map((blocker) => `${blocker.key} (${blocker.status})`).join(", ") ||
+        "another task"
+      }`,
+    }));
 
 // The card's status light, as a machine on a factory floor shows one: `alert`
 // when something waits on the operator, `unbuilt` when the project has no
