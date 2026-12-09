@@ -140,9 +140,17 @@ place for it. The tasks themselves stay safe in the queue either way.
 `nextFailure` in `src/dispatcher/fleet-state.ts` is the pure counting; `recordFailure`
 writes the one log line per failure instead of one per tick.
 
-The wake queue beside it holds no state: it only ends the poll wait early, after
-`commanded` in the dispatcher's own process. A one-shot command in another
-process does not wake it: the dispatcher reads its change on the next poll.
+The wake queue beside it holds no state: it only ends the poll wait early. Three
+things put a wake in it: `commanded` in the dispatcher's own process, a write to
+the task store's database or write-ahead log (`src/signals.ts`), and a line of
+`hc events` that changes a terminal's state, labels or existence
+(`src/hc-events.ts`). So a one-shot command in another process that writes the
+task store does wake the dispatcher; a command that changes only git or the
+operator's files does not, and the safety poll (`pollSeconds`, default 60) reads
+it. A burst of wakes settles for `debounceMillis` (default 200, at most 1 s) and
+ticks start at least `minGapMillis` (default 1000) apart. A signal source that
+fails to start is logged and left to the safety poll, and a lost signal costs
+delay, never correctness.
 
 **Durable state beyond the policy, pipelines, drafts, plugins and instructions
 files and foreman's own records is a wall.** Foreman's own records are what it writes about its
@@ -1047,8 +1055,9 @@ runs, on one seed, so the pane can compare the two and animate the draft
 own `candidatesFrom` and `planFrom` and folds the trace's events; only each
 run's outcome and minutes, and each check's result, are drawn, from the runs
 table's rates per rung, blended toward the role's pool (`src/run-rates.ts`).
-Landings and checks wait for the next tick, one poll interval after the tick
-before, as in the fleet. Each frame holds only the tasks that moved, so the
+Landings and checks wait for the next tick, as in the fleet: the simulation
+spaces ticks by the poll interval (the fleet ticks sooner when the task store or
+hc changes). Each frame holds only the tasks that moved, so the
 board at a frame is the fold of the frames up to it. Its `assumes` names every
 fact it does not read from the world. The pane's fleet controls
 (`herdr/foreman/fleet.js`) call it on demand and after each change to
@@ -1070,8 +1079,9 @@ contract when it takes more than the key.
 
 A one-shot command runs `Dispatcher.read` — a tick's observation, acting on
 nothing — then finds the row its id keys. It does not talk to the dispatcher:
-the world and the operator's two files are the only channels, so what it changes the
-dispatcher reads on its next tick. **Settle, land and tick have no command.**
+the world and the operator's two files are the only channels, so what it changes the dispatcher reads on its next tick. A task-store write
+starts that tick within the debounce; a change to git alone waits for the safety
+poll. **Settle, land and tick have no command.**
 Landings and checks are serialised by the dispatcher's one fiber over one
 proving ground per project, checks after the landings; a second process landing races it.
 
@@ -1115,8 +1125,8 @@ no action: the fix is reopening a space for that project.
 
 Every reading carries `observedAt`, when the dispatcher last read the world. A
 running tick publishes its reading and _then_ works, so its age tells a reader what the
-fleet is doing: seconds mean a fleet cycling on its poll interval; minutes mean a
-tick is inside something long, usually a landing running a test suite. Without
+fleet is doing: seconds mean a fleet whose world is changing, up to the poll interval (60 s by
+default) a quiet one; minutes beyond that mean a tick is inside something long, usually a landing running a test suite. Without
 it a working fleet and a wedged one look identical. The same reading carries
 `availableMemory` and `power` (what each terminal, task and project line holds
 in PSS, leftover processes in checkouts, memory pressure and recent OOM kills),
