@@ -118,6 +118,28 @@ export class Refused extends S.TaggedError<Refused>()("Refused", {
   }
 }
 
+/** A project cannot be registered: no tracker was named, kept or inferable from a GitHub remote. */
+export class NoTracker extends S.TaggedError<NoTracker>()("NoTracker", {
+  project: S.String,
+  detail: S.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
+/** A project cannot be removed now: tasks or workers are still in it. */
+export class WorkUnderWay extends S.TaggedError<WorkUnderWay>()("WorkUnderWay", {
+  project: S.String,
+  tasks: S.Array(S.String),
+  directories: S.Array(S.String),
+  detail: S.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
 /** A git command that failed in a checkout. */
 export class RepositoryError extends S.TaggedError<RepositoryError>()("RepositoryError", {
   directory: S.String,

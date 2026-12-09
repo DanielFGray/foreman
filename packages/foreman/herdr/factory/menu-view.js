@@ -133,7 +133,7 @@ const callProject = (view, act, cx) => {
       close();
     } catch (error) {
       view.failed = true;
-      view.after = refusedItems(act, reasonOf(error));
+      view.after = refusedItems(act, reasonOf(error), error.tag);
     }
     view.calling = false;
     cx.notify();

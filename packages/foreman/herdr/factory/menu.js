@@ -81,33 +81,34 @@ const registerItem = (path) => ({
 const unregisterItem = (name) => ({
   id: "unregister",
   label: "stop handling this project",
+  confirm: `stop handling ${name}? its tracker, pipeline and tasks stay`,
   act: { do: "project", tag: "ProjectRemove", payload: { name, mode: "refuse" } },
 });
 
-// What a refused project call leaves in the popup: the refusal's text, then the
-// way on that the text names. `ProjectAdd` without a tracker asks for one
-// ("--tracker"): one item per tracker. `ProjectRemove` with work under way
-// offers "--drain": the project takes no new work and drops when none is left.
-// The contract carries a refusal as text only, so the text is what is matched.
-export const refusedItems = (act, text) => {
-  const { tag, payload } = act;
+// What a refused project call leaves in the popup: the refusal's text, then
+// the way on that its error `tag` names. `NoTracker` (an add that could infer
+// no tracker): one item per tracker. `WorkUnderWay` (a removal with work in the
+// project): a drain, which takes no new work and drops the project when none is
+// left. Any other refusal is its text alone.
+export const refusedItems = (act, text, tag) => {
+  const { payload } = act;
   const note = { id: "refused", label: text, act: { do: "none" } };
-  if (tag === "ProjectAdd" && payload.tracker === undefined && text.includes("--tracker"))
+  if (act.tag === "ProjectAdd" && tag === "NoTracker")
     return [
       note,
       ...TRACKERS.map((tracker) => ({
         id: `tracker:${tracker}`,
         label: `register with ${tracker}`,
-        act: { do: "project", tag, payload: { ...payload, tracker } },
+        act: { do: "project", tag: act.tag, payload: { ...payload, tracker } },
       })),
     ];
-  if (tag === "ProjectRemove" && payload.mode === "refuse" && text.includes("--drain"))
+  if (act.tag === "ProjectRemove" && tag === "WorkUnderWay")
     return [
       note,
       {
         id: "drain",
         label: "drain: take no new work, stop handling it when done",
-        act: { do: "project", tag, payload: { ...payload, mode: "drain" } },
+        act: { do: "project", tag: act.tag, payload: { ...payload, mode: "drain" } },
       },
     ];
   return [note];

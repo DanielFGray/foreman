@@ -1,10 +1,12 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { Effect, type FileSystem, Layer, Option, type Path } from "effect";
+import { Effect, type FileSystem, Layer, Option, type Path, SubscriptionRef } from "effect";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { projectAdd, projectList } from "./project-command.ts";
+import { Dispatcher } from "./dispatcher/index.ts";
+import { NoTracker, WorkUnderWay } from "./errors.ts";
+import { projectAdd, projectList, projectRemove } from "./project-command.ts";
 import { Repository } from "./repository.ts";
 
 const folder = realpathSync(mkdtempSync(join(tmpdir(), "foreman-project-")));
@@ -115,5 +117,40 @@ describe("foreman project list", () => {
       { name: "alpha", checkout: "/work/alpha", tracker: "github", removing: true },
       { name: "zeta", checkout: "/work/zeta", tracker: "tasks", removing: false },
     ]);
+  });
+});
+
+describe("typed refusals", () => {
+  test("add without a tracker fails NoTracker, carrying the project name", async () => {
+    const path = checkout("bare");
+    const error = await run(add(path)).catch((caught) => caught);
+    expect(error).toBeInstanceOf(NoTracker);
+    expect(error.project).toBe("bare");
+    expect(error.message).toContain("--tracker tasks|github|linear");
+  });
+
+  test("remove with a worker in the checkout fails WorkUnderWay with what is there", async () => {
+    const stub = Layer.effect(
+      Dispatcher,
+      Effect.gen(function* () {
+        const state = yield* SubscriptionRef.make({
+          policy: { projects: { app: { checkout: "/work/app" } } },
+          working: [],
+          review: [],
+          decisions: [],
+          workers: [{ repository: "/work/app", directory: "/work/app" }],
+        });
+        return { read: Effect.void, state } as never;
+      }),
+    );
+    const error = await Effect.runPromise(
+      projectRemove({ name: "app", mode: "refuse" }).pipe(
+        Effect.provide(Layer.mergeAll(stub, BunServices.layer)),
+        Effect.flip,
+      ),
+    );
+    expect(error).toBeInstanceOf(WorkUnderWay);
+    expect(error).toMatchObject({ project: "app", tasks: [], directories: ["/work/app"] });
+    expect(error.message).toContain("--drain");
   });
 });

@@ -139,6 +139,7 @@ describe("project registry items", () => {
     const items = spaceMenu({ project: "api", folder: "/w/api", checkout: "/w/api", spaces: rows });
     expect(ids(items)).toContain("unregister");
     expect(ids(items)).not.toContain("register");
+    expect(items.find((one) => one.id === "unregister").confirm).toContain("api");
     expect(items.find((one) => one.id === "unregister").act.payload).toEqual({
       name: "api",
       mode: "refuse",
@@ -146,21 +147,21 @@ describe("project registry items", () => {
   });
   test("a refused add that wants a tracker offers each tracker", () => {
     const act = { do: "project", tag: "ProjectAdd", payload: { path: "/w/api" } };
-    const items = refusedItems(act, "api has no GitHub remote: pass --tracker tasks|github|linear");
+    const items = refusedItems(act, "no tracker", "NoTracker");
     expect(ids(items)).toEqual(["refused", "tracker:tasks", "tracker:github", "tracker:linear"]);
     expect(items[1].act.payload).toEqual({ path: "/w/api", tracker: "tasks" });
   });
   test("a refused add that is not about the tracker offers nothing", () => {
     const act = { do: "project", tag: "ProjectAdd", payload: { path: "/w/api" } };
-    expect(ids(refusedItems(act, "/w/api is not a git checkout"))).toEqual(["refused"]);
+    expect(ids(refusedItems(act, "/w/api is not a git checkout", "Refused"))).toEqual(["refused"]);
   });
   test("a refused removal offers the drain once, and a drain refusal does not", () => {
     const act = { do: "project", tag: "ProjectRemove", payload: { name: "api", mode: "refuse" } };
-    const items = refusedItems(act, "api has work under way: remove it with --stop, or --drain");
+    const items = refusedItems(act, "api has work under way", "WorkUnderWay");
     expect(ids(items)).toEqual(["refused", "drain"]);
     expect(items[1].act.payload).toEqual({ name: "api", mode: "drain" });
     const again = { ...act, payload: { name: "api", mode: "drain" } };
-    expect(ids(refusedItems(again, "--drain failed"))).toEqual(["refused"]);
+    expect(ids(refusedItems(again, "no", "Refused"))).toEqual(["refused"]);
   });
   test("doneText names what was done", () => {
     expect(doneText("ProjectAdd", { name: "api", tracker: "github" })).toContain("registered api");
