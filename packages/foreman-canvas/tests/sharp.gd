@@ -59,6 +59,8 @@ func _init() -> void:
 		check("zoom %s: one texel per screen pixel" % z, is_equal_approx(_texel_px(card), 1.0), _texel_px(card))
 		check("zoom %s: sharp pixels, not smoothed" % z, card._sprite.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST)
 		var shot := root.get_texture().get_image()
+		var screen_area := shot.get_region(Rect2i(rect).intersection(Rect2i(Vector2i.ZERO, shot.get_size())))
+		check("zoom %s: the terminal's background is the theme's" % z, _commonest(screen_area) == Colours.role("background").to_html(false), _commonest(screen_area))
 		midtone[z] = _midtone(shot.get_region(Rect2i(rect).intersection(Rect2i(Vector2i.ZERO, shot.get_size()))))
 		print("sharp: zoom %.1f font %s  midtone %.3f  (camera %.3f, texture %s)" % [z, card.get("_font"), midtone[z], canvas.zoom, card._sprite.texture.get_size()])
 		if OS.get_environment("SHARP_SAVE") != "":
@@ -95,6 +97,22 @@ func _look_at(card, z: float) -> void:
 
 
 const Layout := preload("res://src/layout.gd")
+const Colours := preload("res://src/theme.gd")
+
+
+## The colour most pixels of the image have, as hex: a terminal's background
+## covers more of its screen than any one text colour does.
+func _commonest(img: Image) -> String:
+	var seen := {}
+	for y in img.get_height():
+		for x in img.get_width():
+			var hex := img.get_pixel(x, y).to_html(false)
+			seen[hex] = seen.get(hex, 0) + 1
+	var best := ""
+	for hex in seen:
+		if best == "" or seen[hex] > seen[best]:
+			best = hex
+	return best
 
 
 ## Screen pixels the sprite draws one texel across.

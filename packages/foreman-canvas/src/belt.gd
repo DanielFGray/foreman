@@ -9,24 +9,9 @@ extends Node2D
 
 const FactoryWorld := preload("res://src/factory_world.gd")
 const Fonts := preload("res://src/fonts.gd")
+const Colours := preload("res://src/theme.gd")
 
 const MOVE := 0.6
-const STATE_COLOURS := {
-	"blocked": Color("#e06c75"),
-	"waiting": Color("#e5b567"),
-	"running": Color("#98c379"),
-	"ended": Color("#7fb4ca"),
-	"parked": Color("#c678dd"),
-	"gone": Color("#5c6370"),
-	"idle": Color("#abb2bf"),
-	"landed": Color("#56b6c2"),
-}
-const KIND_COLOURS := {
-	"agent": Color("#3b4252"),
-	"gate": Color("#2e3440"),
-	"source": Color("#2b3a42"),
-	"land": Color("#2b3d33"),
-}
 
 var drawing := {}
 var leaders := []
@@ -70,7 +55,7 @@ func show_reading(next_drawing: Dictionary, places: Dictionary, next_leaders: Ar
 		_index[key] = i
 		_to[key] = places[key]["at"] * FactoryWorld.SCALE
 		_side[key] = places[key]["side"] * FactoryWorld.SCALE
-		multimesh.set_instance_color(i, STATE_COLOURS.get(places[key]["state"], Color.WHITE))
+		multimesh.set_instance_color(i, Colours.pick("token_", places[key]["state"]))
 	_from = from
 	_moved = 0.0
 	_place_tokens(0.0)
@@ -125,12 +110,12 @@ func _draw() -> void:
 		var points := PackedVector2Array()
 		for p in wire["points"]:
 			points.append(Vector2(p[0], p[1]) * s)
-		var colour := Color("#4c566a") if not wire["back"] else Color("#4c566a", 0.5)
+		var colour := Colours.role("wire") if not wire["back"] else Color(Colours.role("wire"), 0.5)
 		draw_polyline(points, colour, 3.0 * s * 0.5, false)
 	for block in drawing["blocks"]:
 		var r := Rect2(FactoryWorld.rect_of(block).position * s, FactoryWorld.rect_of(block).size * s)
-		draw_rect(r, KIND_COLOURS.get(block["kind"], Color("#2a2d37")))
-		draw_rect(r, Color("#5c6370"), false, 6.0)
-		draw_string(font, r.position + Vector2(24, -24), block["id"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x * 2.0, 72, Color("#aab2c5"))
+		draw_rect(r, Colours.pick("block_", block["kind"]))
+		draw_rect(r, Colours.role("block_edge"), false, 6.0)
+		draw_string(font, r.position + Vector2(24, -24), block["id"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x * 2.0, 72, Colours.role("label"))
 	for leader in leaders:
-		draw_line(leader["from"], leader["to"], Color("#e5b567", 0.6), 8.0)
+		draw_line(leader["from"], leader["to"], Color(Colours.role("leader"), 0.6), 8.0)

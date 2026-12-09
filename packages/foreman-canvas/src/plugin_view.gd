@@ -12,6 +12,8 @@
 ## only through `event`.
 extends RefCounted
 
+const Colours := preload("res://src/theme.gd")
+
 ## Emitted when the operator triggers an event a node listens for. The plugin
 ## host receives it as an `Event` call.
 signal event(view: String, node: int, name: String, payload: Dictionary)
@@ -25,7 +27,6 @@ const TAGS := {
 	"button": { "make": "_make_button", "props": ["disabled"] },
 }
 
-const PANEL_BG := Color(0.05, 0.055, 0.07, 0.85)
 const DEFAULT_GAP := 4
 
 var view := ""
@@ -56,7 +57,7 @@ func _init(view_id: String, slot_name: String) -> void:
 	slot = slot_name
 	var panel := PanelContainer.new()
 	var style := StyleBoxFlat.new()
-	style.bg_color = PANEL_BG
+	style.bg_color = Colours.role("panel")
 	style.set_content_margin_all(10)
 	style.set_corner_radius_all(6)
 	panel.add_theme_stylebox_override("panel", style)
@@ -211,7 +212,7 @@ func _make_box(_n: PNode, spec: Dictionary) -> Control:
 func _make_label(n: PNode, _spec: Dictionary) -> Control:
 	n.shows_text = true
 	var label := Label.new()
-	label.add_theme_color_override("font_color", Color("#d7dae0"))
+	label.add_theme_color_override("font_color", Colours.role("text"))
 	return label
 
 
@@ -227,7 +228,7 @@ func _make_button(n: PNode, _spec: Dictionary) -> Control:
 func _make_placeholder(tag: String) -> Control:
 	var label := Label.new()
 	label.text = "unknown element <%s>" % tag
-	label.add_theme_color_override("font_color", Color("#ff6b6b"))
+	label.add_theme_color_override("font_color", Colours.role("error"))
 	return label
 
 

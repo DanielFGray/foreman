@@ -5,6 +5,8 @@ shader_type canvas_item;
 
 uniform vec2 origin = vec2(0.0);   // world point at the screen's top-left
 uniform float zoom = 1.0;          // screen pixels per world unit
+uniform vec4 floor_colour = vec4(0.07, 0.075, 0.09, 1.0);  // set from the theme
+uniform vec4 dot_colour = vec4(0.2, 0.215, 0.25, 1.0);
 
 float dots(vec2 world, float spacing, float radius_px) {
 	vec2 cell = mod(world, spacing) - spacing * 0.5;
@@ -17,5 +19,5 @@ void fragment() {
 	float level = log2(zoom);
 	float base = 64.0 * exp2(-floor(level));
 	float a = max(dots(world, base, 1.5), dots(world, base * 0.5, 1.5) * fract(level));
-	COLOR = vec4(vec3(0.07, 0.075, 0.09) + a * vec3(0.13, 0.14, 0.17), 1.0);
+	COLOR = vec4(mix(floor_colour.rgb, dot_colour.rgb, a), 1.0);
 }

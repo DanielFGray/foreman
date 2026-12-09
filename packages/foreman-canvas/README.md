@@ -80,6 +80,14 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
   is kept in `user://settings.json`. A corner drag is capped at the grid that
   fits the window at the reading size. A terminal the canvas did not size keeps
   its grid, and its card draws a smaller font when it does not fit.
+- **Theme.** `src/theme.gd` holds every colour as a named role: the card and
+  floor roles, the 16 ANSI colours with foreground, background and cursor, and
+  the semantic roles (status, token state, block kind, typing, close) that name
+  one of those. Floor code asks `Colours.role("name")`; `tests/run.gd` fails on
+  a colour literal elsewhere in `src/`. godotty has no palette property (only
+  `color_scheme`), so each card's attach script prints the theme's OSC 4, 10, 11
+  and 12 escapes before it runs `hc attach`, and `tests/sharp.gd` checks the
+  terminal's background on screen.
 - **CRT.** Press C. `src/crt.gdshader` adds curvature, scanlines tied to the
   terminal's rows, colour fringing and a vignette. It works on the whole
   screen image because the screen is a texture.

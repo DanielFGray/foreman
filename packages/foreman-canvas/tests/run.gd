@@ -8,6 +8,7 @@ const FactoryWorld := preload("res://src/factory_world.gd")
 const JsonSchema := preload("res://src/json_schema.gd")
 const Contract := preload("res://src/contract.gd")
 const PluginView := preload("res://src/plugin_view.gd")
+const Colours := preload("res://src/theme.gd")
 
 var failures := 0
 var count := 0
@@ -28,6 +29,7 @@ func _init() -> void:
 	factory_world_tests()
 	contract_tests()
 	plugin_tests()
+	theme_tests()
 	print("%d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -245,6 +247,53 @@ func find_button(c: Node) -> Button:
 		if found != null:
 			return found
 	return null
+
+
+## The theme defines every colour the floor asks for, a full terminal palette,
+## and the floor holds no colour of its own.
+func theme_tests() -> void:
+	for theme in Colours.THEMES:
+		var t: Dictionary = Colours.THEMES[theme]
+		check("%s: 16 ANSI colours" % theme, t["ansi"].size() == 16 and Colours.ANSI_NAMES.size() == 16, t["ansi"].size())
+		for hex in t["ansi"]:
+			check("%s: ANSI %s is a colour" % [theme, hex], Color.html_is_valid(hex), hex)
+		for field in ["background", "foreground", "cursor", "surface", "raised", "border", "text", "muted"]:
+			check("%s: has %s" % [theme, field], t["colours"].has(field))
+		for name in Colours.roles(theme):
+			check("%s: role %s resolves" % [theme, name], Colours.has(name, theme))
+		var osc: String = Colours.terminal_setup(theme)
+		check("%s: the terminal setup sets 16 palette entries, the foreground, background and cursor" % theme, osc.count("\\033]") == 19, osc)
+	# Roles the floor names outright, and the families it picks from by a
+	# status, a token state or a block kind.
+	var wanted := {}
+	var families := {}
+	var literal := RegEx.create_from_string("Color\\(\\s*[0-9.\"#]|Color\\.[A-Z]|\"#[0-9a-fA-F]{3,8}\"")
+	var role_call := RegEx.create_from_string("Colours\\.(role|has)\\(\"([a-z_]+)\"")
+	var pick_call := RegEx.create_from_string("Colours\\.pick\\(\"([a-z_]+)\"")
+	var sources := []
+	for file in DirAccess.get_files_at("res://src"):
+		if file.ends_with(".gd") or file.ends_with(".tscn"):
+			sources.append(file)
+	for file in sources:
+		var text := FileAccess.get_file_as_string("res://src/" + file)
+		for m in role_call.search_all(text):
+			wanted[m.get_string(2)] = file
+		for m in pick_call.search_all(text):
+			families[m.get_string(1)] = file
+		if file != "theme.gd" and not file.ends_with(".gdshader"):
+			for m in literal.search_all(text):
+				check("%s holds no colour literal" % file, false, text.substr(m.get_start(), 30))
+	check("the floor names some roles", wanted.size() > 10, wanted)
+	for name in wanted:
+		check("role %s (used by %s) is in the theme" % [name, wanted[name]], Colours.has(name))
+	for prefix in families:
+		check("%s has a fallback" % prefix, Colours.has(prefix + "other"))
+	for status in ["working", "blocked", "idle", "done"]:
+		check("status %s has a colour" % status, Colours.has("status_" + status))
+	for state in ["blocked", "waiting", "running", "ended", "parked", "gone", "idle", "landed"]:
+		check("token state %s has a colour" % state, Colours.has("token_" + state))
+	for kind in ["agent", "gate", "source", "land"]:
+		check("block kind %s has a colour" % kind, Colours.has("block_" + kind))
 
 
 func plugin_tests() -> void:
