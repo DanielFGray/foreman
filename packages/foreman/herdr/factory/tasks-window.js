@@ -243,8 +243,6 @@ const confirmation = (t, view, graph) => {
     );
 };
 
-const FRAME_COLOURS = ["accent", "working", "idle", "done", "run"];
-
 const tree = (t, view, layout) => {
   const tokens = tokenIndex(view.tokens);
   return div()
@@ -258,7 +256,7 @@ const tree = (t, view, layout) => {
 
 // An epic: a tinted box round its tasks, titled with the epic's.
 const frameView = (t, frame) => {
-  const colour = t[FRAME_COLOURS[frame.index % FRAME_COLOURS.length]];
+  const colour = t[frame.hue];
   return div()
     .id(`epic-${frame.epic.id}`)
     .absolute()
