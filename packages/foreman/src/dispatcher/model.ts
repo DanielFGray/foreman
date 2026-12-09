@@ -1,6 +1,7 @@
 import { DateTime, Match } from "effect";
 import type { BlockSeat } from "../agent-rung.ts";
 import type { AgentRole, Worker } from "../fleet.ts";
+import type { SendBack } from "../lap.ts";
 import type { Project } from "../projects.ts";
 import { DEFAULT_POLICY, type Permit, type Policy, type Scopes, type Step } from "../policy.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
@@ -458,11 +459,15 @@ export interface Plan {
  * `rung` is the rung the decision turns on: the author's for a review, the
  * reviewer's for a landing. An author's rung is chosen at dispatch, so it is
  * absent here.
+ *
+ * `sendBack` is where an operator can return the task to its author from this
+ * gate, absent when the work waiting here came from no review.
  */
 export interface Ask {
   readonly task: Pick<Item, "id" | "title" | "project">;
   readonly step: Step;
   readonly rung: string | undefined;
+  readonly sendBack: SendBack | undefined;
 }
 
 /**

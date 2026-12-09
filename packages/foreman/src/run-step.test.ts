@@ -6,10 +6,13 @@ import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option } from "effect";
 import { connectionAt } from "tasks";
 import type { CommandNode } from "./pipeline.ts";
-import { QUEUE, STANDARD_PIPELINES } from "./pipeline.ts";
+import { place, QUEUE, STANDARD_PIPELINES } from "./pipeline.ts";
 import { Paths } from "./paths.ts";
 import { type Item, Records } from "./records.ts";
+import { sendBackOf } from "./lap.ts";
+import { factsOf } from "./pipeline-facts.ts";
 import { newRunFor } from "./run-record.ts";
+import { notesLines } from "./run-summary.ts";
 import { applyRow, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 
@@ -90,6 +93,19 @@ const checked = (id: string, ending: "passed" | "failed", commit: string): RunEv
   },
 });
 
+const sentBack = (id: string, commit: string, notes: string): RunEvent => ({
+  _tag: "SentBack",
+  verdict: {
+    project: "foreman",
+    task: id,
+    slice: id,
+    node: "review",
+    ending: "returned",
+    commit,
+    notes,
+  },
+});
+
 const authorOn = (rung: string) => (id: string) =>
   ({ _tag: "AuthorStarted", run: started(id, "author", rung) }) as const;
 const reviewOn = (rung: string, commit: string) => (id: string) =>
@@ -114,6 +130,16 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
     reviewOn("dear", "c1"),
     fixed({ _tag: "ExitNamed", exit: "returned", commit: "c1", notes: Option.none() }),
     fixed({ _tag: "ReviewReturned" }),
+    authorOn("dear"),
+  ],
+  "an operator sends an approved task back to its author": [
+    authorOn("cheap"),
+    fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
+    fixed({ _tag: "HandedOff", tip: "c1" }),
+    reviewOn("dear", "c1"),
+    fixed({ _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() }),
+    fixed({ _tag: "HandedOff", tip: "c1" }),
+    (id) => sentBack(id, "c1", "the migration drops a column"),
     authorOn("dear"),
   ],
   "stops spend the rung's attempts, then climb": [
@@ -249,6 +275,51 @@ describe("applyRow agrees with the store", () => {
     });
   }
 
+  test("a task rejected at a gate goes back to its author, with the note as the findings", async () => {
+    const id = await run((_, tracker) =>
+      tracker.add({ project: "foreman", title: "gated", description: "", labels: [] }),
+    );
+    const events: ReadonlyArray<RunEvent> = [
+      authorOn("cheap")(id),
+      { _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() },
+      { _tag: "HandedOff", tip: "c1" },
+      reviewOn("dear", "c1")(id),
+      { _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() },
+      { _tag: "HandedOff", tip: "c1" },
+    ];
+    for (const event of events) {
+      const stored = await run((records) => records.show(id));
+      await run((records) => records.write(id, stepOf(stored, event, rules).row));
+    }
+    const gated = await run((records) => records.show(id));
+    expect(sendBackOf(gated, rules.pipeline!)).toMatchObject({ node: "review" });
+    expect(place(rules.pipeline!, factsOf({ ...gated, tip: "c1" }, rules.pipeline!))).toMatchObject(
+      {
+        _tag: "At",
+        node: { id: "land" },
+      },
+    );
+
+    const sent = stepOf(gated, sentBack(id, "c1", "the migration drops a column"), rules);
+    expect(sent.row.charges).toEqual(["cheap"]);
+    await run((records) => records.write(id, sent.row));
+
+    const sentTask = await run((records) => records.show(id));
+    // The author's next step is where a reviewer's return leads: through the climb gate.
+    expect(
+      place(rules.pipeline!, factsOf({ ...sentTask, tip: "c1" }, rules.pipeline!)),
+    ).toMatchObject({
+      _tag: "At",
+      node: { id: "author" },
+    });
+    expect(sendBackOf(sentTask, rules.pipeline!)).toBeUndefined();
+    const history = await run((records) => records.history([id]));
+    expect(notesLines(history)).toEqual([
+      expect.stringMatching(/^run \d+ review returned:$/),
+      "  the migration drops a column",
+    ]);
+  });
+
   test("the scenarios write every part of a row", () => {
     expect([...written].sort()).toEqual([
       "charges",
@@ -261,6 +332,7 @@ describe("applyRow agrees with the store", () => {
       "open",
       "park",
       "reopen",
+      "verdict",
     ]);
   });
 });

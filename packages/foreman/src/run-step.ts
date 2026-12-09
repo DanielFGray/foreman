@@ -5,12 +5,12 @@
 // folds the same rows over a task held in memory with `applyRow`, so both read
 // one copy of the rules.
 import { Option } from "effect";
-import type { Charge, CheckRun, Ending, NewRunInput, Run } from "tasks";
+import type { Charge, CheckRun, Ending, NewRunInput, Run, VerdictRun } from "tasks";
 import { authoredBy, lapOf, reviewedBy, reviewFailedBy } from "./lap.ts";
 import { authorFor, type Choice, type Ladder, levelSpent, levelPeers } from "./ladder.ts";
 import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts";
 import type { AgentNode, CommandNode, Exit, Pipeline } from "./pipeline.ts";
-import { QUEUE } from "./pipeline.ts";
+import { exitAt, QUEUE } from "./pipeline.ts";
 import { attemptsOf, failuresOf, isResearch, type Item, type TaskStatus } from "./records.ts";
 
 /** What happened to a task: what the dispatcher observed, or what the tracer pretends. */
@@ -61,6 +61,11 @@ export type RunEvent =
   | { readonly _tag: "Walled"; readonly role: "author" | "review" }
   /** A command block's command ran on the task's tip; `check` is the run it records. */
   | { readonly _tag: "Checked"; readonly block: CommandNode; readonly check: CheckRun }
+  /**
+   * The operator sent the task back where a reviewer's exit led it, naming
+   * that exit at the review block with the findings the next author reads.
+   */
+  | { readonly _tag: "SentBack"; readonly verdict: VerdictRun }
   /** The task's work is in the operator's checkout: merged, already present, or done. */
   | { readonly _tag: "Landed" }
   /** The branch would not merge because the trunk moved after the branch was cut from it. */
@@ -112,6 +117,8 @@ export interface Row {
     | undefined;
   /** A check run, written closed. */
   readonly check: CheckRun | undefined;
+  /** An operator's verdict at a review block, written closed. */
+  readonly verdict: VerdictRun | undefined;
   /** The rungs charged with failing the task. */
   readonly charges: ReadonlyArray<string>;
   /** Why the task is parked for the operator. */
@@ -178,6 +185,8 @@ export const stepOf = (task: Stepping, event: RunEvent, rules: StepRules): RunSt
       );
     case "Checked":
       return checked(task, event, rules);
+    case "SentBack":
+      return sentBack(task, event, rules);
     case "Landed":
       return step({
         move: "complete",
@@ -278,6 +287,7 @@ export const NO_WRITES: Row = {
   close: undefined,
   exit: undefined,
   check: undefined,
+  verdict: undefined,
   charges: [],
   park: undefined,
   open: undefined,
@@ -352,6 +362,25 @@ const checked = (
   });
 };
 
+/**
+ * An operator's verdict, which has the effect of the exit it names: that exit's
+ * `fails` is charged and its wire to the queue reopens the task, as for an agent
+ * that named it. The verdict is written as a run of its own, because the
+ * reviewer's run is closed and a closed run keeps its exit.
+ */
+const sentBack = (
+  task: Stepping,
+  event: Extract<RunEvent, { _tag: "SentBack" }>,
+  rules: StepRules,
+): RunStep => {
+  const { node, ending } = event.verdict;
+  const exit = rules.pipeline && exitAt(rules.pipeline, node, ending);
+  return adding(charge(task, exit?.fails, Option.none(), rules), {
+    verdict: event.verdict,
+    move: exit?.to === QUEUE ? "reopen" : undefined,
+  });
+};
+
 /** The status each tracker move leaves. */
 const STATUS_AFTER: Record<TrackerMove, TaskStatus> = {
   claim: "in_progress",
@@ -364,11 +393,32 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
   const closedRuns =
     row.close === undefined ? task.runs : task.runs.map((run) => closed(run, row.close!));
   const named = row.exit === undefined ? closedRuns : namedExit(closedRuns, row.exit);
-  if (row.check === undefined) return named;
+  const { verdict } = row;
+  const judged =
+    verdict === undefined
+      ? named
+      : [
+          ...named,
+          {
+            id: nextId(named),
+            task: task.id,
+            role: "review" as const,
+            rung: Option.none(),
+            node: Option.some(verdict.node),
+            commit: Option.some(verdict.commit),
+            base: Option.none(),
+            ending: Option.some(verdict.ending),
+            rounds: Option.none(),
+            open: false,
+            landed: false,
+            startedAt: Option.none(),
+          },
+        ];
+  if (row.check === undefined) return judged;
   return [
-    ...named,
+    ...judged,
     {
-      id: nextId(named),
+      id: nextId(judged),
       task: task.id,
       role: "check",
       rung: Option.none(),

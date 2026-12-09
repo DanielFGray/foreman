@@ -68,7 +68,9 @@ it:
 `default` holds for every task, and each step is one of three modes: `on` runs
 it, `ask` makes the dispatcher report the task and wait for one approval, and
 `off` does nothing. `foreman approve <id>` gives one approval: it writes a grant
-for that task and that step, once. `foreman wait --asks` returns when a new ask
+for that task and that step, once. `foreman reject <id> --notes <findings>`
+answers an ask that a review put there the other way: it sends the task back to
+its author, as a returned review does, with the notes as the findings. `foreman wait --asks` returns when a new ask
 appears. A grant widens `default` for one task, or for an epic
 and every task under it. `remaining` counts tasks: the grant takes on at most
 that many, and keeps covering each one until it is finished, so a task it

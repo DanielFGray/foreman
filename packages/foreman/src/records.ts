@@ -216,6 +216,7 @@ export class Records extends Context.Service<Records>()("Records", {
                 notes: Option.getOrUndefined(row.exit.notes),
               });
             if (row.check !== undefined) yield* runs.recordCheck(row.check);
+            if (row.verdict !== undefined) yield* runs.recordVerdict(row.verdict);
             for (const rung of row.charges) yield* runs.charge(task, rung);
             if (row.park !== undefined) yield* runs.park(task, row.park);
             if (row.open !== undefined) yield* runs.openRun(row.open);

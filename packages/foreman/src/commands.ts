@@ -1,8 +1,18 @@
 import { Argument, Command, Flag } from "effect/cli";
-import { Clock, Console, Duration, Effect, type Layer, Option, SubscriptionRef } from "effect";
+import {
+  Clock,
+  Console,
+  Duration,
+  Effect,
+  type Layer,
+  Option,
+  Schema,
+  SubscriptionRef,
+} from "effect";
 import {
   performAdopt,
   performApprove,
+  performReject,
   performClose,
   performComplete,
   performDescend,
@@ -214,11 +224,20 @@ export const taskAdopt = (input: { readonly id: string }) =>
 export const taskApprove = (input: { readonly id: string }) =>
   runAction("approve", input.id, performApprove);
 
+/** Send a task waiting at a gate back to its author, with the findings it reads next. */
+export const taskReject = (input: { readonly id: string; readonly notes: string }) =>
+  runAction("reject", input.id, (dispatcher, row) => performReject(dispatcher, row, input.notes));
+
 /** Run the project's preview script in a task's worktree; returns the terminal it runs in. */
 export const taskPreview = (input: { readonly id: string }) =>
   runAction("preview", input.id, performPreview);
 
 const reason = Flag.String("reason").pipe(Flag.withDescription("What the task log says"));
+
+const notes = Flag.String("notes").pipe(
+  Flag.withSchema(Schema.NonEmptyString),
+  Flag.withDescription("The findings the author reads next"),
+);
 
 const how = Flag.Literals("how", INTERVENTIONS).pipe(
   Flag.withDescription("Resume at a rung, or diagnose or review the last attempt"),
@@ -246,6 +265,12 @@ const actionCommand = <E>(action: Action, services: Services<E>) => {
       return finish(
         Command.make(commandName(action), { id, reason }, (args) =>
           taskComplete(args).pipe(Effect.andThen(printDone(action, args.id))),
+        ),
+      );
+    case "reject":
+      return finish(
+        Command.make(commandName(action), { id, notes }, (args) =>
+          taskReject(args).pipe(Effect.andThen(printDone(action, args.id))),
         ),
       );
     case "kill":

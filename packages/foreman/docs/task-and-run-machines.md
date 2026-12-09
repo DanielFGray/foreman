@@ -78,6 +78,9 @@ A run's state comes from its columns. There is no state column.
 - An abandoned run is deleted. An agent that named an exit started, so the
   delete never removes a named run.
 - A check run is written closed. It has no agent.
+- An operator's verdict is written closed, as a review run with no rung: it names
+  an exit of the review block that placed the task, with the operator's notes. A
+  closed run keeps its exit, so the verdict is a run of its own.
 - A correction round changes `rounds`. That is data, not state.
 - A charge is a row in `charges`, not data on the run. An operator's floor
   charges rungs that never ran.
@@ -91,7 +94,7 @@ writes on. Then the dispatcher does its own I/O: logs, notices, git and stopping
 panes.
 
 A row writes in this order: complete, close, name the exit, record the check,
-charge, park, open, land, then claim or reopen. A charge records the task's
+record the verdict, charge, park, open, land, then claim or reopen. A charge records the task's
 newest run. So a charge follows the check run it is about, and comes before the
 run the row opens.
 
@@ -112,6 +115,7 @@ run the row opens.
 | `Walled` reviewer | | | close `walled` | | |
 | `Checked`, passed | | | | | check, written closed |
 | `Checked`, failed | reopen if `failed` goes to `queue` | close `released` if it reopens | close `released` if it reopens | the `failed` exit's `fails` | check, written closed |
+| `SentBack` | reopen if the exit's wire goes to `queue` | | | the exit's `fails` | verdict, written closed |
 | `Landed` | complete | close `released`, then land (`answered` for a `research` task) | close `released` | | |
 | `Conflicted` | reopen | close `released` | close `released` | | |
 | `Withdrawn` | reopen | close `released` | close `released` | | |

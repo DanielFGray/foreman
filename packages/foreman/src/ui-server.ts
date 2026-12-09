@@ -56,6 +56,7 @@ import {
 import {
   taskAdopt,
   taskApprove,
+  taskReject,
   taskClose,
   taskComplete,
   taskDescend,
@@ -485,6 +486,8 @@ const runRowAction = (id: string, action: RowAction) =>
     switch (action._tag) {
       case "complete":
         return yield* Effect.asVoid(taskComplete({ id, reason: action.reason }));
+      case "reject":
+        return yield* Effect.asVoid(taskReject({ id, notes: action.notes }));
       case "kill":
         return yield* Effect.asVoid(taskKill({ id, reason: action.reason }));
       case "intervene":

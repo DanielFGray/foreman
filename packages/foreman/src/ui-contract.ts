@@ -212,11 +212,13 @@ export const PolicySlots = Rpc.make("PolicySlots", {
 
 /**
  * A row action and what it takes beyond the row's key: `complete` a reason for
- * the task log, `kill` an optional one, and `intervene` how to resume and,
+ * the task log, `reject` the findings the author reads, `kill` an optional
+ * reason, and `intervene` how to resume and,
  * except for a review, the rung.
  */
 export const RowAction = S.Union([
   S.TaggedStruct("complete", { reason: S.String }),
+  S.TaggedStruct("reject", { notes: S.NonEmptyString }),
   S.TaggedStruct("kill", { reason: S.OptionFromOptional(S.String) }),
   S.TaggedStruct("intervene", {
     how: S.Literals(INTERVENTIONS),

@@ -574,12 +574,35 @@ describe("orphaned workspaces", () => {
   });
 });
 
+describe("an ask's reject", () => {
+  const ask = {
+    task: { id: "ts-ask", title: "task ts-ask", project: "fibrae" },
+    step: "land" as const,
+    rung: "pro",
+  };
+  const returnExit = { id: "returned", name: "returned", to: "climb", fails: "author" as const };
+
+  test("is offered where a review put the task at the gate", () => {
+    const row = taskRowOf(
+      { ...state, asks: [{ ...ask, sendBack: { node: "review", exit: returnExit } }] },
+      ask.task.id,
+    );
+    expect(row?.actions).toEqual(["approve", "reject"]);
+  });
+
+  test("is not offered where no review did", () => {
+    const row = taskRowOf({ ...state, asks: [{ ...ask, sendBack: undefined }] }, ask.task.id);
+    expect(row?.actions).toEqual(["approve"]);
+  });
+});
+
 describe("taskRowOf", () => {
   test("uses the dashboard actions for approval and returned landing rows", () => {
     const ask = {
       task: { id: "ts-ask", title: "task ts-ask", project: "fibrae" },
       step: "land" as const,
       rung: "pro",
+      sendBack: undefined,
     };
     const approval = taskRowOf({ ...state, asks: [ask] }, ask.task.id);
     expect(approval).toMatchObject({
@@ -860,6 +883,7 @@ describe("asks", () => {
         ),
         step: "land",
         rung: "cheap",
+        sendBack: undefined,
       },
     ],
   };
@@ -901,7 +925,8 @@ describe("pull requests and projects in the published reading", () => {
     ...state,
     merging: new Set(gate === "merge" ? [atLand.id] : []),
     placed: [{ task: atLand, placement: { _tag: "Outside" } }],
-    asks: gate === "ask" ? [{ task: atLand, step: "land", rung: undefined }] : [],
+    asks:
+      gate === "ask" ? [{ task: atLand, step: "land", rung: undefined, sendBack: undefined }] : [],
     pullRequests: new Map([
       [atLand.id, { _tag: "Open", pr, checks: { verdict: checks, output: "" } }],
     ]),

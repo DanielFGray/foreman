@@ -24,10 +24,13 @@ describe("verbsOf", () => {
     expect(verbsOf(["approve"]).accept.action).toEqual({ _tag: "approve" });
     expect(verbsOf(["adopt"]).accept.action).toEqual({ _tag: "adopt" });
   });
-  test("send back is release, which asks for a second click", () => {
-    const { sendBack } = verbsOf(["approve", "release"]);
-    expect(sendBack.action).toEqual({ _tag: "release" });
-    expect(sendBack.confirm).toBe(true);
+  test("send back is reject at a gate, and asks for notes", () => {
+    const { sendBack } = verbsOf(["approve", "reject"]);
+    expect(sendBack.action).toEqual({ _tag: "reject" });
+    expect(sendBack.needsNotes).toBe(true);
+  });
+  test("a gate no review put the task at offers no send back", () => {
+    expect(verbsOf(["approve", "release"]).sendBack).toBeNull();
   });
   test("a task that offers neither has neither", () => {
     expect(verbsOf(["focus"])).toEqual({ accept: null, sendBack: null });
