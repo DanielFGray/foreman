@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { Navigation } from "./navigation.js";
 import { setTimeout as sleep } from "node:timers/promises";
+import { gpuiBase, gpuiKit } from "./gpui-stub.js";
 
 // The pane's own methods (follow, loadDrawing, openDefinition, closeDefinition,
 // ask) run on a Foreman instance whose host modules are stubbed and whose
@@ -17,24 +18,8 @@ mock.module("herdr", () => ({
   notify: () => {},
   settings: () => ({}),
 }));
-const chainable = new Proxy(function () {}, {
-  get: () => chainable,
-  apply: () => chainable,
-});
-mock.module("gpui-kit", () => ({ View: class {}, div: chainable, PathBuilder: class {} }));
-mock.module("gpui-base", () => ({
-  v_flex: chainable,
-  h_flex: chainable,
-  InputState: class {},
-  Input: chainable,
-  EditorState: class {},
-  SliderState: class {},
-  Slider: chainable,
-  SliderTrack: chainable,
-  SliderIndicator: chainable,
-  SliderThumb: chainable,
-  Editor: class {},
-}));
+mock.module("gpui-kit", gpuiKit);
+mock.module("gpui-base", gpuiBase);
 const { default: Foreman } = await import("./main.js");
 
 const reading = (name) => ({

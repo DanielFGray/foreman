@@ -1,8 +1,9 @@
 import { expect, mock, test } from "bun:test";
+import { gpuiBase, gpuiKit } from "./gpui-stub.js";
 
 // columns.js draws with herdr-app's element builders; scrolling needs none of them.
-mock.module("gpui-kit", () => ({ div: () => ({}) }));
-mock.module("gpui-base", () => ({ h_flex: () => ({}) }));
+mock.module("gpui-kit", gpuiKit);
+mock.module("gpui-base", gpuiBase);
 const { scrolledBy } = await import("./columns.js");
 
 // A wheel at window x `x`, carrying no bounds, as herdr-app may send it.
