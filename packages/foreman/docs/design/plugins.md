@@ -195,6 +195,17 @@ The plugin host offers Commands that act on the client that drew the view:
 `FocusTerminal`, `PanTo` and `Attach`. The WireHost forwards each one to its
 client. A needs-you row uses `PanTo` to fly the camera to its project.
 
+- `FocusTerminal(address)` flies to the terminal's card and gives it the
+  keyboard. It does nothing for a terminal the floor has no card for.
+- `Attach(address)` flies to the terminal's card. For a terminal the floor
+  does not show yet, the canvas waits (one address, the latest) and flies
+  there when `hc events` reports it. It never takes the keyboard.
+
+The `terminal` element holds a second card for its address inside the view's
+slot, built from the canvas's card class and fed the same terminal records as
+the floor. The input's `value` is not a controlled prop: the canvas keeps what
+the operator typed until the plugin sets a different value.
+
 ## Settings
 
 A setting is declared once, as a value, after amux's options vocabulary: a

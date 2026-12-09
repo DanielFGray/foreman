@@ -110,6 +110,27 @@ func _init() -> void:
 	var view: Rect2 = canvas.view_rect()
 	check("double-click flies to the card", view.encloses(Rect2(card.position, card.size())) and view.size.x < Rect2(card.position, card.size()).size.x * 1.4, view)
 
+	# A plugin's FocusTerminal flies to a card and gives it the keyboard.
+	canvas.fit(canvas._all_bounds(), true)
+	check("FocusTerminal of a terminal the floor lacks does nothing", not canvas.focus_terminal("nope") and canvas.typing_card == "")
+	check("FocusTerminal finds the card", canvas.focus_terminal("s1"))
+	await settle()
+	var focused: Rect2 = canvas.places["s1"]
+	check("FocusTerminal flies to the card", canvas.view_rect().encloses(focused) and canvas.view_rect().size.x < focused.size.x * 1.4, canvas.view_rect())
+	check("FocusTerminal gives the card the keyboard", canvas.typing_card == "s1" and canvas.cards["s1"].typing)
+	canvas.type_into("")
+
+	# Attach waits for a terminal the floor has no card for, then flies there.
+	canvas.fit(canvas._all_bounds(), true)
+	check("Attach of a terminal the floor lacks waits", not canvas.attach_terminal("s9"))
+	terminals["s9"] = { "address": "s9", "cols": 80, "rows": 24, "cwd": "/w/demo" }
+	stub.terminals = terminals
+	stub.changed.emit(terminals)
+	await settle()
+	var attached: Rect2 = canvas.places["s9"]
+	check("Attach flies to the card once the terminal appears", canvas.view_rect().encloses(attached) and canvas.view_rect().size.x < attached.size.x * 1.4, canvas.view_rect())
+	check("Attach does not take the keyboard", canvas.typing_card == "")
+
 	print("input: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 

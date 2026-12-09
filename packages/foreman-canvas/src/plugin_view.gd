@@ -8,11 +8,17 @@
 ## `button` element it sits under, which shows its text children joined in
 ## order. Node 0 is the view's container, made when the view opens.
 ##
+## A `terminal` element holds a card (`card.gd`, the class the floor's cards
+## are) for the hc terminal at its `address`; the canvas hands this view the
+## terminals it knows with `set_terminals`.
+##
 ## It touches no socket, so it runs headless in a test, and it tells the world
 ## only through `event`.
 extends RefCounted
 
 const Colours := preload("res://src/theme.gd")
+const CardScript := preload("res://src/card.gd")
+const Layout := preload("res://src/layout.gd")
 
 ## Emitted when the operator triggers an event a node listens for. The plugin
 ## host receives it as an `Event` call.
@@ -25,6 +31,10 @@ const TAGS := {
 	"row": { "make": "_make_box", "vertical": false, "props": ["gap"] },
 	"text": { "make": "_make_label", "props": [] },
 	"button": { "make": "_make_button", "props": ["disabled"] },
+	"panel": { "make": "_make_panel", "props": ["gap", "title"] },
+	"input": { "make": "_make_input", "props": ["value", "placeholder", "disabled"] },
+	"list": { "make": "_make_list", "props": ["items", "selected"] },
+	"terminal": { "make": "_make_terminal", "props": ["address"] },
 }
 
 const DEFAULT_GAP := 4
@@ -35,6 +45,11 @@ var slot := ""
 var root: Control
 
 var _nodes := {}
+## The hc terminals the canvas knows, address -> record.
+var _terminals := {}
+## Set while the plugin's own prop changes a control, so the control's signal
+## is not taken for the operator.
+var _applying := false
 
 
 ## One node of the view: an element, a text node (no Control), or the container.
@@ -50,6 +65,9 @@ class PNode:
 	var listens: Array = []
 	## Whether the control's text is its text children, joined.
 	var shows_text := false
+	## A `panel`'s heading; a `terminal`'s card.
+	var title: Label
+	var card: Node2D
 
 
 func _init(view_id: String, slot_name: String) -> void:
@@ -84,6 +102,15 @@ func apply(ops: Array) -> void:
 			"Listen": _listen(int(op["id"]), op["events"])
 
 
+## Takes the canvas's terminals: each `terminal` element shows the card of its
+## address, from this record.
+func set_terminals(terminals: Dictionary) -> void:
+	_terminals = terminals
+	for id in _nodes:
+		if _nodes[id].card != null:
+			_sync_card(_nodes[id])
+
+
 ## Drops the view: its container and every Control in it.
 func close() -> void:
 	for id in _nodes:
@@ -101,7 +128,8 @@ func _create(id: int, tag: String) -> void:
 	n.id = id
 	n.tag = tag
 	n.control = call(TAGS[tag]["make"], n, TAGS[tag]) if TAGS.has(tag) else _make_placeholder(tag)
-	n.body = n.control
+	if n.body == null:
+		n.body = n.control
 	_nodes[id] = n
 
 
@@ -120,11 +148,38 @@ func _prop(id: int, name: String, value) -> void:
 	var n: PNode = _nodes.get(id)
 	if n == null or not name in TAGS.get(n.tag, {}).get("props", []):
 		return
+	_applying = true
 	match name:
 		"gap":
-			n.control.add_theme_constant_override("separation", int(value) if value != null else DEFAULT_GAP)
+			n.body.add_theme_constant_override("separation", int(value) if value != null else DEFAULT_GAP)
+		"title":
+			n.title.text = value if value != null else ""
+			n.title.visible = n.title.text != ""
 		"disabled":
-			(n.control as Button).disabled = value == true
+			if n.control is LineEdit:
+				(n.control as LineEdit).editable = value != true
+			else:
+				(n.control as Button).disabled = value == true
+		"value":
+			var edit := n.control as LineEdit
+			var text: String = value if value != null else ""
+			# The operator's own edit comes back as this prop: leave it, so the caret stays.
+			if edit.text != text:
+				edit.text = text
+				edit.caret_column = text.length()
+		"placeholder":
+			(n.control as LineEdit).placeholder_text = value if value != null else ""
+		"items":
+			_set_items(n.control as ItemList, value if value != null else [])
+		"selected":
+			var list := n.control as ItemList
+			list.deselect_all()
+			if value != null and int(value) >= 0 and int(value) < list.item_count:
+				list.select(int(value))
+		"address":
+			n.card.address = value if value != null else ""
+			_sync_card(n)
+	_applying = false
 
 
 func _insert(parent_id: int, id: int, before) -> void:
@@ -219,8 +274,81 @@ func _make_label(n: PNode, _spec: Dictionary) -> Control:
 func _make_button(n: PNode, _spec: Dictionary) -> Control:
 	n.shows_text = true
 	var button := Button.new()
-	button.pressed.connect(_fire.bind(n, "click"))
+	button.pressed.connect(func(): _fire(null, n, "click"))
 	return button
+
+
+## A framed container with a heading (hidden while it is empty) above its children.
+func _make_panel(n: PNode, _spec: Dictionary) -> Control:
+	var frame := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Colours.role("panel")
+	style.set_border_width_all(1)
+	style.border_color = Colours.role("text")
+	style.set_content_margin_all(6)
+	style.set_corner_radius_all(4)
+	frame.add_theme_stylebox_override("panel", style)
+	var outer := VBoxContainer.new()
+	frame.add_child(outer)
+	n.title = Label.new()
+	n.title.visible = false
+	n.title.add_theme_color_override("font_color", Colours.role("text"))
+	outer.add_child(n.title)
+	n.body = VBoxContainer.new()
+	outer.add_child(n.body)
+	return frame
+
+
+func _make_input(n: PNode, _spec: Dictionary) -> Control:
+	var edit := LineEdit.new()
+	edit.custom_minimum_size.x = 160
+	edit.text_changed.connect(_fire.bind(n, "change", "value"))
+	edit.text_submitted.connect(_fire.bind(n, "submit", "value"))
+	return edit
+
+
+func _make_list(n: PNode, _spec: Dictionary) -> Control:
+	var list := ItemList.new()
+	list.auto_height = true
+	list.item_selected.connect(_fire.bind(n, "select", "index"))
+	return list
+
+
+## The card of an hc terminal, in a Control that is as big as the card's frame.
+## Its record comes from `set_terminals`; with none, the card is as the floor
+## draws a terminal it has no record of.
+func _make_terminal(n: PNode, _spec: Dictionary) -> Control:
+	var slot := Control.new()
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	n.card = CardScript.new()
+	slot.add_child(n.card)
+	slot.custom_minimum_size = n.card.frame_size()
+	# The card's frame changes as its record and screen come and go.
+	n.card.draw.connect(_fit_slot.bind(n))
+	return slot
+
+
+func _set_items(list: ItemList, items: Array) -> void:
+	list.clear()
+	for label in items:
+		list.add_item(str(label))
+
+
+## Gives a `terminal` element's card the record of its address, and the
+## terminal's screen when the card has a record to attach to.
+func _sync_card(n: PNode) -> void:
+	var record: Dictionary = _terminals.get(n.card.address, {})
+	n.card.set_record(record)
+	if record.is_empty():
+		n.card.go_dark()
+	else:
+		n.card.go_live(n.card.font_size)
+		n.card.present(n.card.font_size, 1.0, 1.0, true)
+	_fit_slot(n)
+
+
+func _fit_slot(n: PNode) -> void:
+	n.control.custom_minimum_size = n.card.frame_size()
 
 
 ## What a tag the canvas does not know draws as: the view still shows, with
@@ -232,6 +360,11 @@ func _make_placeholder(tag: String) -> Control:
 	return label
 
 
-func _fire(n: PNode, name: String) -> void:
-	if name in n.listens:
-		event.emit(view, n.id, name, {})
+## Sends an event the operator caused. `field` names the one payload field
+## `value` fills ("" for an event with no payload); the Schema the plugin host
+## decodes it with is the vocabulary's for that tag's event. The `bind` of a
+## control's signal appends its arguments after `n`, `name` and `field`.
+func _fire(value, n: PNode, name: String, field := "") -> void:
+	if _applying or not name in n.listens:
+		return
+	event.emit(view, n.id, name, { field: value } if field != "" else {})

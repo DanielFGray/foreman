@@ -20,6 +20,12 @@ const SLOTS := ["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]
 ## A plugin asked the camera to fly to a project's place.
 signal pan_to(project: String)
 
+## A plugin asked for the camera at a terminal's card, and the keyboard on it.
+signal focus_terminal(address: String)
+
+## A plugin asked for a terminal's card, wherever it is on the floor.
+signal attach(address: String)
+
 ## "" while the host is live; else why it is not, for the HUD.
 var note := "plugins: connecting"
 
@@ -29,6 +35,7 @@ var views := {}
 ## The `ui_client.gd` this talks through. The canvas scene wires it.
 var client: Node
 var _slots := {}
+var _terminals := {}
 
 
 func _ready() -> void:
@@ -60,8 +67,22 @@ func apply(frame: Dictionary) -> void:
 			_close(frame["view"])
 		"Command":
 			var command: Dictionary = frame["command"]
-			if command["_tag"] == "PanTo":
-				pan_to.emit(command["project"])
+			match command["_tag"]:
+				"PanTo":
+					pan_to.emit(command["project"])
+				"FocusTerminal":
+					focus_terminal.emit(command["address"])
+				"Attach":
+					attach.emit(command["address"])
+
+
+## The hc terminals the floor shows, address -> record: what a view's
+## `terminal` elements draw their cards from. The canvas calls this at each
+## change of the terminals.
+func set_terminals(terminals: Dictionary) -> void:
+	_terminals = terminals
+	for view in views.values():
+		view.set_terminals(terminals)
 
 
 # --- views -----------------------------------------------------------------
@@ -69,6 +90,7 @@ func apply(frame: Dictionary) -> void:
 func _open(id: String, slot: String) -> void:
 	_close(id)
 	var view := PluginView.new(id, slot)
+	view.set_terminals(_terminals)
 	view.event.connect(_send_event)
 	views[id] = view
 	_slots[slot].add_child(view.root)

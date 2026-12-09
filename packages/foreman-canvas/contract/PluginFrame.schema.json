@@ -298,6 +298,44 @@
          "project"
         ],
         "additionalProperties": true
+       },
+       {
+        "type": "object",
+        "properties": {
+         "_tag": {
+          "type": "string",
+          "enum": [
+           "FocusTerminal"
+          ]
+         },
+         "address": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "_tag",
+         "address"
+        ],
+        "additionalProperties": true
+       },
+       {
+        "type": "object",
+        "properties": {
+         "_tag": {
+          "type": "string",
+          "enum": [
+           "Attach"
+          ]
+         },
+         "address": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "_tag",
+         "address"
+        ],
+        "additionalProperties": true
        }
       ]
      }
