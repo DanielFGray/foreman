@@ -59,6 +59,8 @@ import { INITIAL_PICKS, toggled } from "./chart.js";
 import { productionPage } from "./production.js";
 import { choicesOf } from "./actions.js";
 import { findingsOf, findingText } from "./findings.js";
+import { setupOf } from "./setup.js";
+import { setupView } from "./setup-view.js";
 import { cardOf } from "./card.js";
 import { CARD_WIDTH, cardView } from "./card-view.js";
 import { cardClass } from "./card-entity.js";
@@ -137,6 +139,8 @@ export default class Factory extends View {
     if (this.part === "usage") return;
     startUsage(cx);
     this.factory = null;
+    // `foreman doctor`'s checks, as the `Doctor` stream last sent them.
+    this.checks = [];
     // Where each alert is marked on the floor (`alertMarksOf`), kept with the last factory.
     this.marks = alertMarksOf([]);
     this.connection = "connecting";
@@ -245,6 +249,15 @@ export default class Factory extends View {
         this.connection = `stream ended: ${reason}`;
         this.redraw();
       },
+    );
+    this.client.stream(
+      "Doctor",
+      null,
+      (checks) => {
+        this.checks = checks;
+        this.redraw();
+      },
+      (reason) => console.error(`doctor ended: ${reason}`),
     );
     this.client.stream(
       "FloorLayout",
@@ -1374,9 +1387,20 @@ export default class Factory extends View {
       16 * z,
       CARD_WIDTH * z,
     );
+    const setup = setupOf(this.checks);
     return v_flex()
       .relative()
       .gap(16 * z)
+      .when(setup !== null, (el) =>
+        el.child(
+          div().child(
+            setupView(t, setup, z, {
+              copy: (text, cx) => cx.write_to_clipboard(text),
+              call: (tag, cx) => this.run(cx, tag, {}, "resumed"),
+            }),
+          ),
+        ),
+      )
       .when(placed.length > 0, (el) =>
         el.child(
           div()
