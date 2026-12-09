@@ -32,7 +32,7 @@
        "type": "string"
       }
      },
-     "plugins": {
+     "commands": {
       "type": "array",
       "items": {
        "type": "object",
@@ -118,7 +118,7 @@
     "required": [
      "insertable",
      "composites",
-     "plugins",
+     "commands",
      "steps",
      "roles",
      "landings",
@@ -906,7 +906,7 @@
      "additionalProperties": true
     }
    },
-   "plugins": {
+   "commands": {
     "type": "object",
     "additionalProperties": {
      "type": "object",
@@ -3128,7 +3128,7 @@
    "drawn",
    "choices",
    "composites",
-   "plugins",
+   "commands",
    "offers",
    "pipeline",
    "problems",

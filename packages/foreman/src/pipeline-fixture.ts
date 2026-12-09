@@ -6,10 +6,10 @@ import { expand } from "./composite.ts";
 import { type Drawing, EMPTY_PIPELINE, Pipeline } from "./pipeline.ts";
 import { insertOn } from "./pipeline-belt.ts";
 import { applyChange, type PipelineChange } from "./pipeline-edit.ts";
-import { type Plugins, pluginsOf } from "./plugins.ts";
+import { type CommandKinds, kindsOf } from "./command-kinds.ts";
 
-/** The plugins a test's `problemsOf` or `applyChange` reads: the built-in check, nothing else. */
-export const PLUGINS: Plugins = pluginsOf({ plugins: {} });
+/** The kinds a test's `problemsOf` or `applyChange` reads: the built-in check, nothing else. */
+export const COMMAND_KINDS: CommandKinds = kindsOf({ commands: {} });
 
 /**
  * The engine pipeline of a drawing that holds no composite instance, for
@@ -87,7 +87,7 @@ export const CHECKOUT_BUILD: ReadonlyArray<PipelineChange> = [
 export const stagesOf = (changes: ReadonlyArray<PipelineChange>): ReadonlyArray<Drawing> =>
   changes.reduce<ReadonlyArray<Drawing>>(
     (stages, change) => {
-      const result = applyChange(stages.at(-1)!, change, {}, new Set(), PLUGINS);
+      const result = applyChange(stages.at(-1)!, change, {}, new Set(), COMMAND_KINDS);
       if (result._tag === "Refused") throw new Error(`${change._tag}: ${result.reason}`);
       return [...stages, result.pipeline];
     },

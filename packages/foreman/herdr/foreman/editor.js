@@ -244,17 +244,17 @@ export class Editor {
       .border_color(t.border);
     if (this.inserting !== null) {
       const { from, port, to } = this.inserting;
-      const { insertable = [], composites = [], plugins = [] } = this.pane.shown.choices;
+      const { insertable = [], composites = [], kinds = [] } = this.pane.shown.choices;
       return bar
         .child(div().text_color(t.muted).child(`put on ${from} → ${to}:`))
         .children(
           insertable.flatMap((kind) =>
             kind === "command"
-              ? plugins.map((plugin) =>
-                  chip(t, plugin.name, `insert-command-${plugin.name}`, (cx) => {
+              ? kinds.map((commandKind) =>
+                  chip(t, commandKind.name, `insert-command-${commandKind.name}`, (cx) => {
                     this.inserting = null;
                     this.pane.change(
-                      { _tag: "InsertOn", wire: { from, port }, kind: "command", of: plugin.name },
+                      { _tag: "InsertOn", wire: { from, port }, kind: "command", of: commandKind.name },
                       cx,
                     );
                   }),
@@ -507,10 +507,10 @@ export class Editor {
           .child(this.field(t, "newRoute"))
           .child(actions);
       case "command": {
-        const plugin = (this.pane.shown.choices.plugins ?? []).find(
+        const commandKind = (this.pane.shown.choices.commands ?? []).find(
           (one) => one.name === node.of,
         );
-        const canSetCommand = (plugin?.params ?? []).includes("command");
+        const canSetCommand = (commandKind?.params ?? []).includes("command");
         return box
           .child(div().text_color(t.muted).child(`of ${node.of}`))
           .when(canSetCommand, (el) => el.child(this.field(t, "command")))

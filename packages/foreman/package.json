@@ -16,7 +16,7 @@
     "./pipeline-fixture": "./src/pipeline-fixture.ts",
     "./pipeline-layout": "./src/pipeline-layout.ts",
     "./pipeline-view": "./src/pipeline-view.ts",
-    "./plugins": "./src/plugins.ts",
+    "./command-kinds": "./src/command-kinds.ts",
     "./published-schema": "./src/published-schema.ts",
     "./ui-contract": "./src/ui-contract.ts",
     "./ui-server": "./src/ui-server.ts",

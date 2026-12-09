@@ -17,7 +17,7 @@ import {
 } from "./pipeline.ts";
 import { Paths } from "./paths.ts";
 import { readPipelines } from "./pipeline-file.ts";
-import { readPlugins } from "./plugins-file.ts";
+import { readCommandKinds } from "./command-kinds-file.ts";
 import { PipelineError } from "./errors.ts";
 import { Prompts } from "./prompt.ts";
 import { readLadder, readReviewers } from "./registry.ts";
@@ -30,11 +30,11 @@ export const pipelinesNow = Effect.gen(function* () {
   return read.value;
 });
 
-/** The plugins as stored, with the built-in `check` filling the gap. */
-export const pluginsNow = Effect.gen(function* () {
+/** The kinds as stored, with the built-in `check` filling the gap. */
+export const commandKindsNow = Effect.gen(function* () {
   const paths = yield* Paths;
-  const read = yield* readPlugins(paths.plugins);
-  return read.value.plugins;
+  const read = yield* readCommandKinds(paths.commands);
+  return read.value.commands;
 });
 
 /**
@@ -45,11 +45,11 @@ export const pluginsNow = Effect.gen(function* () {
 export const problemsAgainstLadder = (pipeline: Pipeline) =>
   Effect.gen(function* () {
     const offers = yield* offersNow;
-    const plugins = yield* pluginsNow;
+    const kinds = yield* commandKindsNow;
     const texts = yield* (yield* Prompts).instructions(instructionNames(pipeline));
     return {
-      problems: [...problemsOf(pipeline, offers, plugins), ...instructionProblems(pipeline, texts)],
-      warnings: warningsOf(pipeline, plugins),
+      problems: [...problemsOf(pipeline, offers, kinds), ...instructionProblems(pipeline, texts)],
+      warnings: warningsOf(pipeline, kinds),
     };
   }).pipe(Effect.provide(Prompts.Default));
 

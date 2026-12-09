@@ -280,8 +280,8 @@ export const afterEvent = <T extends Pretend>(
     // the block does not declare, and records nothing.
     const exit = node.exits.find((candidate) => candidate.name === event);
     if (exit === undefined) return task;
-    // Only the built-in check plugin runs in this build; a drawn command of any
-    // other plugin leaves the task at the block and records nothing, exactly as
+    // Only the built-in check command runs in this build; a drawn command of any
+    // other command leaves the task at the block and records nothing, exactly as
     // the dispatcher's runCheck does. Recording a check run here would give the
     // block an ending it does not hold.
     if (node.of !== "check") return task;

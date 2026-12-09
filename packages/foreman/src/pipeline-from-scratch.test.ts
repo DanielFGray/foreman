@@ -12,7 +12,7 @@ import { applyChange, type PipelineChange } from "./pipeline-edit.ts";
 import {
   CHECKOUT_STAGES,
   pipelineOf,
-  PLUGINS,
+  COMMAND_KINDS,
   stagesOf,
   EXAMPLE_PIPELINES,
 } from "./pipeline-fixture.ts";
@@ -55,7 +55,8 @@ describe("a pipeline built from nothing", () => {
   });
 
   test("every drawing on the way is valid: a loose end idles a block, it is no problem", () => {
-    for (const stage of stages) expect(problemsOf(pipelineOf(stage), OFFERS, PLUGINS)).toEqual([]);
+    for (const stage of stages)
+      expect(problemsOf(pipelineOf(stage), OFFERS, COMMAND_KINDS)).toEqual([]);
   });
 
   test("every drawing on the way lays out every block in a finite size, and a stub with no end for each loose end", () => {
@@ -95,7 +96,7 @@ describe("a pipeline built from nothing", () => {
 
 describe("edits that name what the drawing lacks are refused", () => {
   const refusal = (drawing: Drawing, change: PipelineChange) =>
-    applyChange(drawing, change, {}, new Set(), PLUGINS)._tag;
+    applyChange(drawing, change, {}, new Set(), COMMAND_KINDS)._tag;
 
   test("an insert on a way out no block has", () => {
     expect(
@@ -126,7 +127,7 @@ describe("a new source in an empty drawing", () => {
       { _tag: "AddSource", filter: "" },
       {},
       new Set(),
-      PLUGINS,
+      COMMAND_KINDS,
     );
     expect(result._tag === "Changed" && result.pipeline.nodes).toMatchObject([
       { kind: "source", filter: "" },

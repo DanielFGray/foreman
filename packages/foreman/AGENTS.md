@@ -59,8 +59,8 @@ instead of orphaning them.
 
 The policy file (`src/policy-file.ts`, Schemas and pure rules in `src/policy.ts`),
 the pipelines file (`src/pipeline-file.ts`), the drafts file beside it
-(`src/pipeline-draft.ts`), the plugins file beside them (`src/plugins-file.ts`,
-Schemas and pure rules in `src/plugins.ts`) and the instructions files in
+(`src/pipeline-draft.ts`), the commands file beside them (`src/command-kinds-file.ts`,
+Schemas and pure rules in `src/command-kinds.ts`) and the instructions files in
 `prompts/` beside them (`src/prompt.ts`) are the only durable things foreman
 holds, because nothing in the world records the operator's intention. The
 policy holds `paused`, `slots`, a default for each spending step
@@ -84,8 +84,8 @@ sits in the policy file's directory, and both are written through `rewrite` in
 the pipeline the operator is still drawing for a project, with the drawn
 pipeline the draft began from. The files are `{ pipelines, composites }` and `{ drafts, composites }`:
 the composite definitions sit beside the pipelines, and definition drafts beside
-the project drafts (`docs/composite-blocks.md`). The plugins file
-(`{ plugins }`, beside them) holds the named command-block kinds a pipeline may
+the project drafts (`docs/composite-blocks.md`). The commands file
+(`{ commands }`, beside them) holds the named command-block kinds a pipeline may
 name (`docs/command-blocks.md`); a file with no `check` entry still runs the
 built-in check. A pipelines file that does not decode stops every project. A
 definition that decodes but fails expansion or validation stops only the
@@ -152,7 +152,7 @@ ticks start at least `minGapMillis` (default 1000) apart. A signal source that
 fails to start is logged and left to the safety poll, and a lost signal costs
 delay, never correctness.
 
-**Durable state beyond the policy, pipelines, drafts, plugins and instructions
+**Durable state beyond the policy, pipelines, drafts, commands and instructions
 files and foreman's own records is a wall.** Foreman's own records are what it writes about its
 runs, in its database beside the task store: the runs, the charges (a rung
 charged with failing a task) and the parks (a task waiting for the operator),
@@ -1209,7 +1209,7 @@ not to have been earned.
   that writes them changes the live fleet. Write them only through
   `foreman log`, `foreman add` without `--dispatch`, and `foreman exit` for
   your own task. Otherwise point `TASKS_DB`, `FOREMAN_STATE`, `FOREMAN_POLICY`,
-  `FOREMAN_PIPELINES`, `FOREMAN_PLUGINS` and `FOREMAN_CONFIG` at scratch paths. To read real data, copy the store first:
+  `FOREMAN_PIPELINES`, `FOREMAN_COMMANDS` and `FOREMAN_CONFIG` at scratch paths. To read real data, copy the store first:
   `sqlite3 ~/.tasks/tasks.db ".backup <scratch>/tasks.db"`.
 - **oxfmt runs from `packages/foreman`.** Its config is
   `packages/foreman/.oxfmtrc.json`.

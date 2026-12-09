@@ -11,7 +11,7 @@ gives what each block does for each ending.
 
 - **exit**: a name that ends a run, with a wire to the block that comes next.
   An agent names its exit, such as `approved`. A command block's exits are its
-  plugin's, such as a check's `passed` and `failed`.
+  command's, such as a check's `passed` and `failed`.
 - **exit id**: the exit's identity. A run stores the id, and placement looks the
   id up. A rename changes the name, not the id. A new exit gets a random id of
   the form `exit-<letters>`. An id has the form of a name (`[a-z-]+`), because
@@ -59,8 +59,8 @@ park` parks the task instead.
 - `instructions` names a file in the prompts directory. The name uses `a-z`,
   `0-9` and `-`.
 
-**Command block.** It names a plugin (`of`), fills its parameters (`set`), and
-wires the exits the plugin declares. The built-in `check` plugin has the exits
+**Command block.** It names a command (`of`), fills its parameters (`set`), and
+wires the exits the command declares. The built-in `check` command has the exits
 `passed` and `failed`. The example blueprints have no command block. Saved
 pipelines may wire a check's `failed` to `queue` with `fails: author`
 (`docs/command-blocks.md`).
@@ -203,7 +203,7 @@ The Foreman pane's inspector lists an agent's or a command's exits from the bloc
 Each exit shows where it leads and the rung it charges.
 
 The operator adds, renames and removes an agent's exits. A command block's
-exits are its plugin's, so the operator wires and charges them but does not add,
+exits are its command's, so the operator wires and charges them but does not add,
 rename or remove them. The operator charges an
 exit, and leads an exit to any block, an earlier one included, or to the queue.
 Each action is a `PipelineChange` (`AddExit`, `RenameExit`, `RemoveExit`,

@@ -18,8 +18,8 @@ export class Paths extends Context.Service<
     readonly policy: string;
     readonly pipelines: string;
     readonly drafts: string;
-    /** Plugin definitions (`FOREMAN_PLUGINS`, else `plugins.json` in the config directory). */
-    readonly plugins: string;
+    /** CommandKind definitions (`FOREMAN_COMMANDS`, else `commands.json` in the config directory). */
+    readonly commands: string;
     /**
      * Where the operator placed each project's card on the factory floor
      * (`FOREMAN_FLOOR_LAYOUT`, else `floor-layout.json` beside the config file).
@@ -80,7 +80,7 @@ export class Paths extends Context.Service<
       policy: override("FOREMAN_POLICY", path.join(configDirectory, "policy.json")),
       pipelines,
       drafts,
-      plugins: override("FOREMAN_PLUGINS", path.join(configDirectory, "plugins.json")),
+      commands: override("FOREMAN_COMMANDS", path.join(configDirectory, "commands.json")),
       floorLayout: override(
         "FOREMAN_FLOOR_LAYOUT",
         path.join(path.dirname(configFile), "floor-layout.json"),
@@ -104,7 +104,7 @@ export const resolve = (): {
   readonly policy: string;
   readonly pipelines: string;
   readonly drafts: string;
-  readonly plugins: string;
+  readonly commands: string;
   readonly floorLayout: string;
   readonly published: string;
   readonly checkouts: string;
@@ -120,8 +120,8 @@ export const pipelinesPath = (): string => resolve().pipelines;
 /** Draft pipelines: `$FOREMAN_DRAFTS`, else beside the live pipelines file. */
 export const draftsPath = (): string => resolve().drafts;
 
-/** `$FOREMAN_PLUGINS`, else `plugins.json` under the config directory. */
-export const pluginsPath = (): string => resolve().plugins;
+/** `$FOREMAN_COMMANDS`, else `commands.json` under the config directory. */
+export const commandKindsPath = (): string => resolve().commands;
 
 /** `$FOREMAN_STATE`, else under `$XDG_STATE_HOME/foreman`. */
 export const publishedPath = (): string => resolve().published;

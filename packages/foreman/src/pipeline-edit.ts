@@ -47,7 +47,7 @@ import {
   unpack,
 } from "./pipeline-belt.ts";
 import { STEPS } from "./policy.ts";
-import { type Plugins } from "./plugins.ts";
+import { type CommandKinds } from "./command-kinds.ts";
 
 /**
  * What a block does, as `configure` takes it, named by the kind of block it is
@@ -155,7 +155,7 @@ export type ApplyDefinitionResult =
  * rejoin that names a
  * block the pipeline lacks, a setting for another kind of block, a new exit
  * name the block already has, an exit added, renamed or removed on a command,
- * whose exits are its plugin's, a claim on a block that is no author, an
+ * whose exits are its command's, a claim on a block that is no author, an
  * insert on a way out the pipeline lacks, a removal or a move of a block it
  * lacks, a position in the canvas's negative corner, or a placed block whose id is
  * taken or holds a `/`. Any other change that names a block, wire or exit the pipeline
@@ -164,7 +164,7 @@ export type ApplyDefinitionResult =
  * `composites` are the definitions the drawing may use: InsertOn of a
  * composite, Unpack and landing-gate placement read them; MakeComposite
  * refuses a name that is already among them and returns the new definition.
- * `plugins` are the command plugins a command block may name.
+ * `kinds` are the command kinds a command block may name.
  *
  * `outs` are exit ids a definition draft may wire to as `out:<id>`.
  */
@@ -173,7 +173,7 @@ export const applyChange = (
   change: PipelineChange,
   composites: Composites,
   outs: ReadonlySet<string>,
-  plugins: Plugins,
+  kinds: CommandKinds,
 ): ApplyResult => {
   const changed = (next: Drawing, added?: string, created: Composites = {}) =>
     ({
@@ -184,9 +184,9 @@ export const applyChange = (
     }) as const;
   switch (change._tag) {
     case "InsertOn": {
-      const unknown = choiceProblem(change._tag, change.kind, change.of, composites, plugins);
+      const unknown = choiceProblem(change._tag, change.kind, change.of, composites, kinds);
       if (unknown !== undefined) return { _tag: "Refused", reason: unknown };
-      const inserted = insertOn(pipeline, change.wire, change.kind, change.of, composites, plugins);
+      const inserted = insertOn(pipeline, change.wire, change.kind, change.of, composites, kinds);
       return inserted === undefined
         ? {
             _tag: "Refused",
@@ -195,7 +195,7 @@ export const applyChange = (
         : changed(inserted.pipeline, inserted.id);
     }
     case "Place": {
-      const unknown = choiceProblem(change._tag, change.kind, change.of, composites, plugins);
+      const unknown = choiceProblem(change._tag, change.kind, change.of, composites, kinds);
       if (unknown !== undefined) return { _tag: "Refused", reason: unknown };
       if (change.id.trim() === "" || change.id.includes("/")) {
         return { _tag: "Refused", reason: `"${change.id}" is no block id: name it, with no "/"` };
@@ -203,7 +203,7 @@ export const applyChange = (
       if (pipeline.nodes.some((node) => node.id === change.id)) {
         return { _tag: "Refused", reason: `the pipeline already has a block ${change.id}` };
       }
-      const placed = placeBlock(pipeline, change.kind, change.id, change.of, composites, plugins);
+      const placed = placeBlock(pipeline, change.kind, change.id, change.of, composites, kinds);
       if (placed === undefined) {
         return { _tag: "Refused", reason: `the block ${change.id} cannot be placed` };
       }
@@ -303,7 +303,7 @@ export const applyDefinitionChange = (
   definition: CompositeDefinition,
   change: CompositeChange,
   composites: Composites,
-  plugins: Plugins,
+  kinds: CommandKinds,
 ): ApplyDefinitionResult => {
   // A definition draws its blocks by the belt layout and stores no positions;
   // a position is part of one project's drawing, not of the shared definition.
@@ -394,7 +394,7 @@ export const applyDefinitionChange = (
       return { _tag: "Refused", reason: "a composite definition holds no source" };
     default: {
       const outs = new Set(definition.exits.map((exit) => exit.id));
-      const result = applyChange({ nodes: definition.blocks }, change, composites, outs, plugins);
+      const result = applyChange({ nodes: definition.blocks }, change, composites, outs, kinds);
       if (result._tag === "Refused") return result;
       return {
         _tag: "Changed",
@@ -454,14 +454,14 @@ const positionRefusal = (at: { readonly x: number; readonly y: number }): string
 
 /**
  * Why an exit cannot be added, renamed to `name`, or (with no name) removed on
- * block `id`: a command's exits are its plugin's, a legacy check's are fixed,
+ * block `id`: a command's exits are its command's, a legacy check's are fixed,
  * and two exits of one block may not share a name, since a port names its exit
  * by name.
  */
 const exitRefusal = (pipeline: Drawing, id: string, name: string | undefined) => {
   const node = pipeline.nodes.find((one) => one.id === id);
   if (node?.kind === "command") {
-    return `${id} is a command, and its exits are the plugin's`;
+    return `${id} is a command, and its exits are the command's`;
   }
   if (node?.kind === "check") {
     return `${id} is a check, which is deleted; draw a command block with of "check"`;
@@ -472,13 +472,13 @@ const exitRefusal = (pipeline: Drawing, id: string, name: string | undefined) =>
   return undefined;
 };
 
-/** Why a new block cannot be made: no definition or plugin named, or one that is unknown. */
+/** Why a new block cannot be made: no definition or command named, or one that is unknown. */
 const choiceProblem = (
   verb: "InsertOn" | "Place",
   kind: string,
   of: string | undefined,
   composites: Composites,
-  plugins: Plugins,
+  kinds: CommandKinds,
 ): string | undefined => {
   if (kind === "composite") {
     if (of === undefined) return `${verb} of a composite needs of`;
@@ -486,7 +486,7 @@ const choiceProblem = (
   }
   if (kind === "command") {
     if (of === undefined) return `${verb} of a command needs of`;
-    return plugins[of] === undefined ? `the plugin ${of} is unknown` : undefined;
+    return kinds[of] === undefined ? `the command ${of} is unknown` : undefined;
   }
   return undefined;
 };

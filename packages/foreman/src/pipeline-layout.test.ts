@@ -1,7 +1,7 @@
 import { QUEUE } from "./pipeline.ts";
 import { Option } from "effect";
 import { addRoute, beltOf, rejoin } from "./pipeline-belt.ts";
-import { insertedOn, PLUGINS, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
+import { insertedOn, COMMAND_KINDS, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { describe, expect, it } from "bun:test";
 import {
   besideOf,
@@ -14,7 +14,8 @@ import {
 
 const branched = () => {
   const withRoute = addRoute(EXAMPLE_PIPELINES.worktree, "retry", "size>=3");
-  return insertedOn(withRoute, { from: "retry", port: 2 }, "gate", undefined, {}, PLUGINS).pipeline;
+  return insertedOn(withRoute, { from: "retry", port: 2 }, "gate", undefined, {}, COMMAND_KINDS)
+    .pipeline;
 };
 
 /** The review's approval led back to the start gate: a second back wire beside the returned one. */
