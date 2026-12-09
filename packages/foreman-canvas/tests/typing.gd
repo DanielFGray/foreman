@@ -105,6 +105,7 @@ func _click(at: Vector2, down: bool) -> InputEventMouseButton:
 func frames(n: int) -> void:
 	for i in n:
 		await process_frame
+	canvas.rest_camera()
 
 
 func _stub_feed() -> GDScript:

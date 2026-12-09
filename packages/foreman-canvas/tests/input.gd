@@ -43,9 +43,13 @@ func _init() -> void:
 	var zoom_before: float = canvas.zoom
 	for i in 3:
 		send(wheel(pointer, MOUSE_BUTTON_WHEEL_UP, true))
-	await settle()
+	# Ease by fixed steps, not frames, so the camera has not yet snapped to a
+	# font's zoom (which holds the window's middle still, not the pointer).
+	for i in 200:
+		canvas._ease_camera(0.1)
 	check("three notches zoom in by 1.15 each", is_equal_approx(canvas.zoom, zoom_before * pow(1.15, 3)), canvas.zoom / zoom_before)
 	check("ctrl+wheel keeps the point under the pointer", canvas.screen_to_world(pointer).distance_to(under) < 1.0, canvas.screen_to_world(pointer) - under)
+	canvas.rest_camera()
 
 	# The wheel alone pans, down and (with Shift) sideways, at the same zoom.
 	var zoom_now: float = canvas.zoom
@@ -133,6 +137,7 @@ func world_to_screen(p: Vector2) -> Vector2:
 func settle() -> void:
 	for i in 60:
 		await process_frame
+	canvas.rest_camera()
 
 
 func send(e: InputEvent) -> void:

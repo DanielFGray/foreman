@@ -60,7 +60,7 @@ func _init() -> void:
 	for target in [Vector2i(100, 30), Vector2i(120, 36)]:
 		await drag_corner(card, target)
 		await until(func(): return grid_of(hc_get(idle)) == target, 5.0)
-		check("resize to %s holds" % target, card.held == target and card.size() == Layout.card_size(target), card.held)
+		check("resize to %s holds" % target, card.held == target and card.size() == Layout.card_size(target, canvas.font_size), card.held)
 		check("hc reports %s" % target, grid_of(hc_get(idle)) == target, grid_of(hc_get(idle)))
 	var saved = read_saved()
 	check("the hold is saved under the terminal's key", saved.get("held", {}).has(Terminals.key_of(card.record)), saved)
@@ -142,10 +142,10 @@ func _forward(all: Dictionary) -> void:
 
 
 func drag_corner(card, target: Vector2i) -> void:
-	canvas.fit(Rect2(card.position, Layout.card_size(Vector2i(130, 40))), true)
+	canvas.fit(Rect2(card.position, Layout.card_size(Vector2i(130, 40), canvas.font_size)), true)
 	await frames(30)
 	var corner: Vector2 = to_screen(card.position + card.size() - Vector2(6, 6))
-	var drop: Vector2 = to_screen(card.position + Vector2(0, Layout.TITLE_H) + Layout.term_size(target) + Vector2(4, 4))
+	var drop: Vector2 = to_screen(card.position + Vector2(0, Layout.TITLE_H) + Layout.term_size(target, canvas.font_size) + Vector2(4, 4))
 	root.push_input(click(corner, true))
 	root.push_input(motion(drop))
 	await frames(5)
@@ -223,3 +223,4 @@ func until(ready: Callable, seconds: float) -> void:
 func frames(n: int) -> void:
 	for i in n:
 		await process_frame
+	canvas.rest_camera()

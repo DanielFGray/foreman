@@ -3,14 +3,16 @@
 ## A card's terminal area must hold exactly the hc terminal's grid: an
 ## observer drawn at another size wraps or crops the screen hc sends it. The
 ## godotty Terminal node derives its grid from its pixel size and font size,
-## so the size comes from godotty's cell metrics at FONT_SIZE (`tests/probe.gd`
-## measures them against the godotty version scripts/fetch-godotty pins). A card
-## is laid out in world units at FONT_SIZE and rendered at whichever font size
-## fits the screen (`Lod.render_font`), so its terminal is `term_px` pixels.
+## so the size comes from godotty's cell metrics (`tests/probe.gd` measures
+## them against the godotty version scripts/fetch-godotty pins). The font size
+## is the operator's: a terminal's world cell is that font's cell, so a larger
+## font makes every card larger against the project boxes and the belt. A card
+## is rendered at whichever font size fits the screen (`Lod.render_font`), so
+## its terminal is `term_px` pixels.
 extends RefCounted
 
+## Where Ctrl+0 returns the font size.
 const FONT_SIZE := 14
-const CELL := Vector2(9, 20)
 const PAD := Vector2(10, 10)
 const TITLE_H := 44.0
 const MIN_GRID := Vector2i(20, 5)
@@ -43,9 +45,10 @@ const LOT_GAP := 320.0
 const Terminals := preload("res://src/terminals.gd")
 
 
-## The pixel size of a Terminal node that holds `grid` cells.
-static func term_size(grid: Vector2i) -> Vector2:
-	return Vector2(grid) * CELL + PAD
+## The size in world units of a Terminal area that holds `grid` cells at the
+## world font size `font`.
+static func term_size(grid: Vector2i, font: int) -> Vector2:
+	return Vector2(grid) * cell_px(font) + PAD
 
 
 ## The pixel size of a Terminal node at `font` that holds `grid` cells: the
@@ -55,6 +58,7 @@ static func term_px(grid: Vector2i, font: int) -> Vector2:
 	return Vector2(grid) * cell_px(font) + Vector2(TERM_PAD, TERM_PAD) * 2.0
 
 
+## godotty's cell at `font`, in pixels; at the world font, in world units.
 static func cell_px(font: int) -> Vector2:
 	return Vector2(CELLS[font])
 
@@ -68,30 +72,32 @@ static func fonts() -> Array:
 
 ## The largest grid whose Terminal at `font` fits in `window` pixels under a
 ## title bar `title_px` tall, within MIN_GRID and MAX_GRID: what a terminal
-## may be at a reading size, so it can be read without panning.
+## may be at a font size, so it can be read without panning.
 static func fit_grid(window: Vector2, font: int, title_px: float) -> Vector2i:
 	var cells := ((window - Vector2(0, title_px) - Vector2(TERM_PAD, TERM_PAD) * 2.0) / cell_px(font)).floor()
 	return Vector2i(cells).clamp(MIN_GRID, MAX_GRID)
 
 
-static func card_size(grid: Vector2i) -> Vector2:
-	return term_size(grid) + Vector2(0, TITLE_H)
+static func card_size(grid: Vector2i, font: int) -> Vector2:
+	return term_size(grid, font) + Vector2(0, TITLE_H)
 
 
-## The largest grid whose Terminal fits in `px` pixels, within MIN_GRID and
-## `cap` (at most MAX_GRID): what a card's corner drag asks for.
-static func grid_for(px: Vector2, cap := MAX_GRID) -> Vector2i:
-	var cells := ((px - PAD) / CELL).floor()
+## The largest grid whose Terminal area at world font `font` fits in `px`
+## world units, within MIN_GRID and `cap` (at most MAX_GRID): what a card's
+## corner drag asks for.
+static func grid_for(px: Vector2, font: int, cap := MAX_GRID) -> Vector2i:
+	var cells := ((px - PAD) / cell_px(font)).floor()
 	return Vector2i(cells).clamp(MIN_GRID, cap.max(MIN_GRID).min(MAX_GRID))
 
 
-## Each terminal's card size: the grid in `held` (Terminals.key_of -> grid)
-## when the canvas holds one for it, else the terminal's own.
-static func sizes_of(terminals: Dictionary, held: Dictionary = {}) -> Dictionary:
+## Each terminal's card size at world font `font`: the grid in `held`
+## (Terminals.key_of -> grid) when the canvas holds one for it, else the
+## terminal's own.
+static func sizes_of(terminals: Dictionary, font: int, held: Dictionary = {}) -> Dictionary:
 	var out := {}
 	for address in terminals:
 		var record: Dictionary = terminals[address]
-		out[address] = card_size(held.get(Terminals.key_of(record), Terminals.grid_of(record)))
+		out[address] = card_size(held.get(Terminals.key_of(record), Terminals.grid_of(record)), font)
 	return out
 
 

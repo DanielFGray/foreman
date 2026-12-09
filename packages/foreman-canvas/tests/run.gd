@@ -76,12 +76,13 @@ func fold_tests() -> void:
 
 
 func layout_tests() -> void:
-	check("term size", Layout.term_size(Vector2i(110, 29)) == Vector2(1000, 590))
+	check("term size", Layout.term_size(Vector2i(110, 29), 14) == Vector2(1000, 590))
+	check("a larger font makes a larger world cell", Layout.term_size(Vector2i(110, 29), 20) == Vector2(110 * 12 + 10, 29 * 27 + 10))
 	var terms := {}
 	for i in 5:
 		terms["a%d" % i] = { "address": "a%d" % i, "created_ms": 5, "cols": 80, "rows": 24, "cwd": "/w/alpha" }
 	terms["b0"] = { "address": "b0", "created_ms": 5, "cols": 80, "rows": 24, "cwd": "/w/beta" }
-	var placed := Layout.arrange(terms, Layout.sizes_of(terms))
+	var placed := Layout.arrange(terms, Layout.sizes_of(terms, 14))
 	var cards: Dictionary = placed["cards"]
 	check("every card placed", cards.size() == 6)
 	check("two lots in name order", placed["lots"].map(func(l): return l["name"]) == ["alpha", "beta"])
@@ -94,16 +95,18 @@ func layout_tests() -> void:
 	check("no overlaps", not overlap)
 	check("fifth card wraps", cards["a4"].position.y > cards["a0"].position.y and cards["a4"].position.x == cards["a0"].position.x)
 	check("lot holds its cards", placed["lots"][0]["rect"].encloses(cards["a3"]))
-	var dragged := Layout.arrange(terms, Layout.sizes_of(terms), { "b0": Vector2(-500, -500) })
-	var held := Layout.arrange(terms, Layout.sizes_of(terms, { Terminals.key_of(terms["a0"]): Vector2i(40, 10) }))
-	check("a hold sizes only its own card", held["cards"]["a1"].size == Layout.card_size(Vector2i(80, 24)), held["cards"]["a1"])
-	var stale := Layout.sizes_of(terms, { "a0@1": Vector2i(40, 10) })
-	check("a hold on an earlier terminal at the address is ignored", stale["a0"] == Layout.card_size(Terminals.grid_of(terms["a0"])), stale["a0"])
-	check("a held grid sizes its card", held["cards"]["a0"].size == Layout.card_size(Vector2i(40, 10)), held["cards"]["a0"])
-	check("grid_for inverts term_size", Layout.grid_for(Layout.term_size(Vector2i(132, 41))) == Vector2i(132, 41))
-	check("grid_for rounds down", Layout.grid_for(Layout.term_size(Vector2i(132, 41)) + Vector2(8, 19)) == Vector2i(132, 41))
-	check("grid_for has a floor", Layout.grid_for(Vector2(5, 5)) == Layout.MIN_GRID)
-	check("grid_for has a ceiling", Layout.grid_for(Vector2(1e6, 1e6)) == Layout.MAX_GRID)
+	var dragged := Layout.arrange(terms, Layout.sizes_of(terms, 14), { "b0": Vector2(-500, -500) })
+	var held := Layout.arrange(terms, Layout.sizes_of(terms, 14, { Terminals.key_of(terms["a0"]): Vector2i(40, 10) }))
+	check("a hold sizes only its own card", held["cards"]["a1"].size == Layout.card_size(Vector2i(80, 24), 14), held["cards"]["a1"])
+	var stale := Layout.sizes_of(terms, 14, { "a0@1": Vector2i(40, 10) })
+	check("a hold on an earlier terminal at the address is ignored", stale["a0"] == Layout.card_size(Terminals.grid_of(terms["a0"]), 14), stale["a0"])
+	check("a held grid sizes its card", held["cards"]["a0"].size == Layout.card_size(Vector2i(40, 10), 14), held["cards"]["a0"])
+	check("a larger font sizes every card larger", Layout.sizes_of(terms, 20)["a1"].x > Layout.sizes_of(terms, 14)["a1"].x and Layout.sizes_of(terms, 20)["a1"].y > Layout.sizes_of(terms, 14)["a1"].y)
+	check("grid_for inverts term_size", Layout.grid_for(Layout.term_size(Vector2i(132, 41), 14), 14) == Vector2i(132, 41))
+	check("grid_for inverts term_size at another font", Layout.grid_for(Layout.term_size(Vector2i(132, 41), 20), 20) == Vector2i(132, 41))
+	check("grid_for rounds down", Layout.grid_for(Layout.term_size(Vector2i(132, 41), 14) + Vector2(8, 19), 14) == Vector2i(132, 41))
+	check("grid_for has a floor", Layout.grid_for(Vector2(5, 5), 14) == Layout.MIN_GRID)
+	check("grid_for has a ceiling", Layout.grid_for(Vector2(1e6, 1e6), 14) == Layout.MAX_GRID)
 	check("moved card keeps its spot", dragged["cards"]["b0"].position == Vector2(-500, -500))
 
 
@@ -128,43 +131,33 @@ func lod_tests() -> void:
 
 func render_font_tests() -> void:
 	var grid := Vector2i(100, 30)
-	check("the layout font's cell is the world cell", Layout.cell_px(Layout.FONT_SIZE) == Layout.CELL)
+	var world := Layout.cell_px(Layout.FONT_SIZE)
 	check("a Terminal's pixels are its cells and padding", Layout.term_px(grid, 14) == Vector2(100 * 9 + 8, 30 * 20 + 8))
-	check("a cell of the layout's size renders at the layout font", Lod.render_font(Layout.CELL, grid) == { "font": 14, "scale": 1.0 })
-	check("a smaller cell renders at a smaller font", Lod.render_font(Layout.CELL * 0.7, grid) == { "font": 10, "scale": 1.0 }, Lod.render_font(Layout.CELL * 0.7, grid))
-	check("a larger cell renders at a larger font", Lod.render_font(Layout.CELL * 1.3, grid) == { "font": 18, "scale": 1.0 }, Lod.render_font(Layout.CELL * 1.3, grid))
+	check("a cell of the layout's size renders at the layout font", Lod.render_font(world, grid) == { "font": 14, "scale": 1.0 })
+	check("a smaller cell renders at a smaller font", Lod.render_font(world * 0.7, grid) == { "font": 10, "scale": 1.0 }, Lod.render_font(world * 0.7, grid))
+	check("a larger cell renders at a larger font", Lod.render_font(world * 1.3, grid) == { "font": 19, "scale": 1.0 }, Lod.render_font(world * 1.3, grid))
 	var worst := 0.0
 	for i in 200:
-		var target: Vector2 = Layout.CELL * (0.45 + i * 0.012)
+		var target: Vector2 = world * (0.45 + i * 0.012)
 		var pick := Lod.render_font(target, grid)
 		var cell := Layout.cell_px(pick["font"])
-		check("a font fits its cell at %s" % target, cell.x <= target.x and cell.y <= target.y and pick["scale"] == 1.0, pick)
+		check("a font fits its cell height at %s" % target, cell.y <= target.y and pick["scale"] == 1.0, pick)
 		var next := Layout.fonts().find(pick["font"]) + 1
 		if next < Layout.fonts().size():
-			var bigger := Layout.cell_px(Layout.fonts()[next])
-			check("no larger font fits at %s" % target, bigger.x > target.x or bigger.y > target.y, pick)
-		worst = maxf(worst, maxf(1.0 - cell.x / target.x, 1.0 - cell.y / target.y))
+			check("no taller font fits at %s" % target, Layout.cell_px(Layout.fonts()[next]).y > target.y, pick)
+		worst = maxf(worst, 1.0 - cell.y / target.y)
 	check("a cell is filled to within a font step", worst < 0.2, worst)
 	var below := Lod.render_font(Vector2(2, 4), grid)
 	check("below the smallest font its render shrinks", below["font"] == Layout.fonts()[0] and below["scale"] < 1.0, below)
 	var above := Lod.render_font(Vector2(100, 200), Vector2i(20, 5))
 	check("above the largest font its render grows", above["font"] == Layout.fonts()[-1] and above["scale"] > 1.0, above)
-	var big := Lod.render_font(Layout.CELL * 3.0, Layout.MAX_GRID)
+	var big := Lod.render_font(world * 3.0, Layout.MAX_GRID)
 	check("a huge grid stays within the texture limit", Layout.term_px(Layout.MAX_GRID, big["font"]).x * big["scale"] <= Lod.MAX_TEXTURE + 0.01, big)
-	for font in range(Lod.READING_MIN, Lod.READING_MAX + 1):
-		for content_scale in [1.0, 1.5, 2.0]:
-			var at: float = Lod.zoom_for_font(font, content_scale)
-			check("the reading zoom of font %d at scale %s renders its cell height" % [font, content_scale], Layout.cell_px(Lod.render_font(Layout.CELL * at * content_scale, grid)["font"]).y == Layout.cell_px(font).y)
-	check("reading zoom of the layout font is 1", Lod.zoom_for_font(14, 1.0) == 1.0)
-	check("the content scale takes its share of the zoom", Lod.zoom_for_font(14, 2.0) == 0.5)
-	check("reading steps up", Lod.step_font(14, 1) == 15)
-	check("reading steps over a font of the same cell height", Lod.step_font(57, 1) == 59 and Lod.step_font(58, -1) == 56)
-	check("reading stops at the top", Lod.step_font(Lod.READING_MAX, 1) == Lod.READING_MAX)
-	check("reading stops at the bottom", Lod.step_font(Lod.READING_MIN, -1) == Lod.READING_MIN)
-	check("a window's fit at the reading font", Layout.fit_grid(Vector2(1608, 1008), 14, 100.0) == Vector2i(177, 45), Layout.fit_grid(Vector2(1608, 1008), 14, 100.0))
+	snap_tests(grid)
+	check("a window's fit at the font size", Layout.fit_grid(Vector2(1608, 1008), 14, 100.0) == Vector2i(177, 45), Layout.fit_grid(Vector2(1608, 1008), 14, 100.0))
 	check("a tiny window still gets the least grid", Layout.fit_grid(Vector2(50, 50), 14, 10.0) == Layout.MIN_GRID)
-	check("a corner drag is capped", Layout.grid_for(Vector2(1e6, 1e6), Vector2i(100, 40)) == Vector2i(100, 40))
-	check("a cap does not go below the least grid", Layout.grid_for(Vector2(1e6, 1e6), Vector2i(1, 1)) == Layout.MIN_GRID)
+	check("a corner drag is capped", Layout.grid_for(Vector2(1e6, 1e6), 14, Vector2i(100, 40)) == Vector2i(100, 40))
+	check("a cap does not go below the least grid", Layout.grid_for(Vector2(1e6, 1e6), 14, Vector2i(1, 1)) == Layout.MIN_GRID)
 
 
 func token(key: String, node, terminal = null) -> Dictionary:
@@ -320,3 +313,28 @@ func plugin_tests() -> void:
 	tree.apply([{ "_tag": "SetText", "id": 99, "text": "x" }, { "_tag": "Insert", "parent": 98, "id": 1, "before": null }, { "_tag": "Remove", "id": 97 }])
 	check("operations on nodes that are gone change nothing", shape(tree.root) == before)
 	tree.close()
+
+
+## The zooms at which a font's cell is the world cell, on screen exactly.
+func snap_tests(grid: Vector2i) -> void:
+	for world_font in [10, 14, 20, 33]:
+		for font in range(Lod.FONT_MIN, Lod.FONT_MAX + 1):
+			for content_scale in [1.0, 1.5, 2.0]:
+				var at: float = Lod.zoom_for_font(font, world_font, content_scale)
+				var cell: Vector2 = Layout.cell_px(world_font) * at * content_scale
+				var pick := Lod.render_font(cell, grid)
+				check("font %d at world font %d, scale %s: its cell height is the screen cell's" % [font, world_font, content_scale], Layout.cell_px(pick["font"]).y == Layout.cell_px(font).y and pick["scale"] == 1.0, pick)
+				check("a snap zoom stays", is_equal_approx(Lod.snap_zoom(at, world_font, content_scale, 0.0, 100.0), at))
+	check("the zoom of the world font is 1", Lod.zoom_for_font(14, 14, 1.0) == 1.0)
+	check("the content scale takes its share of the zoom", Lod.zoom_for_font(14, 14, 2.0) == 0.5)
+	check("a bigger world font needs less zoom", Lod.zoom_for_font(14, 20, 1.0) < 1.0)
+	var near := Lod.zoom_for_font(20, 14, 1.0)
+	check("a zoom just off a font's snaps to it", is_equal_approx(Lod.snap_zoom(near * 1.004, 14, 1.0, 0.02, 4.0), near))
+	check("snapping takes the nearer of two fonts", Lod.snap_zoom(Lod.zoom_for_font(20, 14, 1.0) * 1.02, 14, 1.0, 0.02, 4.0) == Lod.zoom_for_font(20, 14, 1.0) or Lod.snap_zoom(Lod.zoom_for_font(20, 14, 1.0) * 1.02, 14, 1.0, 0.02, 4.0) == Lod.zoom_for_font(21, 14, 1.0))
+	check("below the smallest font's zoom nothing snaps", Lod.snap_zoom(0.1, 14, 1.0, 0.02, 4.0) == 0.1)
+	check("above the largest allowed zoom nothing snaps", Lod.snap_zoom(3.9, 14, 1.0, 0.02, 2.0) == 3.9)
+	check("snap zooms outside the camera's range are not offered", Lod.snap_zoom(3.97, 8, 1.0, 0.02, 4.0) <= 4.0)
+	check("font steps up", Lod.step_font(14, 1) == 15)
+	check("font steps over a font of the same cell height", Lod.step_font(57, 1) == 59 and Lod.step_font(58, -1) == 56)
+	check("font stops at the top", Lod.step_font(Lod.FONT_MAX, 1) == Lod.FONT_MAX)
+	check("font stops at the bottom", Lod.step_font(Lod.FONT_MIN, -1) == Lod.FONT_MIN)

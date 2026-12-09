@@ -15,13 +15,13 @@ const MAX_LIVE := 12
 const START_CELL_PX := 5.0
 const KEEP_CELL_PX := 3.5
 const MAX_TEXTURE := 4096.0
-## The font sizes the operator can read at (Ctrl+= and Ctrl+-); Layout.FONT_SIZE
-## is where Ctrl+0 returns.
-## A zoom that is a font's reading zoom is a float; this much under a cell
-## still holds it.
+## A zoom that is a font's snap zoom is a float; this much under a cell still
+## holds it.
 const FIT_SLACK := 0.001
-const READING_MIN := 8
-const READING_MAX := 60
+## The font sizes the operator can pick (Ctrl+= and Ctrl+-); Layout.FONT_SIZE
+## is where Ctrl+0 returns.
+const FONT_MIN := 8
+const FONT_MAX := 60
 
 
 ## The addresses that should be live. `cards` is address -> world Rect2,
@@ -43,11 +43,13 @@ static func live_set(cards: Dictionary, view: Rect2, zoom: float, live: Dictiona
 
 
 ## The font size to render a terminal of `grid` at, for a cell that is `cell`
-## screen pixels: the largest font whose cell fits both ways and whose texture
-## stays within MAX_TEXTURE, so each texel is one screen pixel. godotty rasters
-## glyphs at the font size alone (a viewport scale only stretches its bitmap),
-## so this is the only way to a crisp render. What the cell leaves over, up to
-## the next font's size, is a gutter of terminal background.
+## screen pixels: the largest font whose cell is no taller than that and whose
+## texture stays within MAX_TEXTURE, so each texel is one screen pixel. godotty
+## rasters glyphs at the font size alone (a viewport scale only stretches its
+## bitmap), so this is the only way to a crisp render. Only the height counts:
+## cell widths are not proportional to heights, and a card whose text comes out
+## a little wider or narrower than its layout cell draws its frame around the
+## text it shows (Card.frame_size).
 ## Returns { font, scale }: `scale` is 1 when a font fits, else the factor to
 ## draw the nearest font at to fill the cell (below the smallest font's cell,
 ## or above the largest's).
@@ -55,30 +57,54 @@ static func render_font(cell: Vector2, grid: Vector2i) -> Dictionary:
 	var fonts := Layout.fonts()
 	var best := 0
 	for font in fonts:
-		var size := Layout.cell_px(font)
-		if size.x > cell.x + FIT_SLACK or size.y > cell.y + FIT_SLACK or _long_side(grid, font) > MAX_TEXTURE:
+		if Layout.cell_px(font).y > cell.y + FIT_SLACK or _long_side(grid, font) > MAX_TEXTURE:
 			break
 		best = font
 	var edge: int = fonts[0] if best == 0 else best
 	var c := Layout.cell_px(edge)
-	var fill := minf(cell.x / c.x, cell.y / c.y)
+	var fill := cell.y / c.y
 	if best == 0:
 		return { "font": edge, "scale": minf(fill, MAX_TEXTURE / _long_side(grid, edge)) }
 	return { "font": best, "scale": fill if best == fonts[-1] else 1.0 }
 
 
-## The camera zoom at which a cell is exactly `font`'s on screen, for a screen
-## that draws `content_scale` pixels per canvas unit: the reading zoom.
-static func zoom_for_font(font: int, content_scale: float) -> float:
-	var c := Layout.cell_px(font)
-	return maxf(c.x / Layout.CELL.x, c.y / Layout.CELL.y) / content_scale
+## The camera zoom at which a world cell at `world_font` is exactly `font`'s
+## cell high on screen, for a screen that draws `content_scale` pixels per
+## canvas unit: a zoom at which `font` draws one texel per screen pixel and its
+## rows fill the card's rows exactly.
+static func zoom_for_font(font: int, world_font: int, content_scale: float) -> float:
+	return Layout.cell_px(font).y / Layout.cell_px(world_font).y / content_scale
 
 
-## The reading font one step (`dir` is 1 or -1) from `font`: the next whose
-## cell is taller, since a reading size is a cell height.
+## The zoom a settled camera eases to: the nearest (in ratio) of the zooms at
+## which some font's cell height equals the world cell's on screen, among those
+## within `lo` and `hi`. A zoom outside the span of those zooms stays: no font
+## draws there at its own size.
+static func snap_zoom(zoom: float, world_font: int, content_scale: float, lo: float, hi: float) -> float:
+	var best := zoom
+	var gap := INF
+	var first := INF
+	var last := 0.0
+	for font in Layout.fonts():
+		var at := zoom_for_font(font, world_font, content_scale)
+		if at < lo or at > hi:
+			continue
+		first = minf(first, at)
+		last = maxf(last, at)
+		var away := absf(log(zoom / at))
+		if away < gap:
+			gap = away
+			best = at
+	if zoom < first or zoom > last:
+		return zoom
+	return best
+
+
+## The font one step (`dir` is 1 or -1) from `font`: the next whose cell is
+## taller, since a font's size to the eye is its cell height.
 static func step_font(font: int, dir: int) -> int:
-	var next := clampi(font + dir, READING_MIN, READING_MAX)
-	while next != font and next > READING_MIN and next < READING_MAX and Layout.cell_px(next).y == Layout.cell_px(font).y:
+	var next := clampi(font + dir, FONT_MIN, FONT_MAX)
+	while next != font and next > FONT_MIN and next < FONT_MAX and Layout.cell_px(next).y == Layout.cell_px(font).y:
 		next += dir
 	return next
 

@@ -8,9 +8,13 @@
 ## ink ("midtone"): a bitmap drawn at a fraction of its size smears each glyph
 ## edge over two pixels and raises it. The zooms 0.7 and 1.3 sit between font
 ## sizes; 1.0 is the layout's own font drawn 1:1, the reference.
+##
+## The same screenshots measure the card's frame: no band of the frame's
+## background shows below the terminal, and under one cell of it at its right,
+## whatever the zoom: a zoom that is no font's snaps to one that is.
 extends SceneTree
 
-const ZOOMS := [1.0, 0.7, 1.3, 2.4]
+const ZOOMS := [1.0, 0.7, 1.3, 2.4, 0.75, 1.8]
 const TEXT := "The quick brown fox jumps over the lazy dog 0123456789 {}[]()"
 
 var failures := 0
@@ -45,20 +49,35 @@ func _init() -> void:
 	canvas.add_child(stub)
 	root.add_child(canvas)
 	await process_frame
+	# A grid that fits the window at every zoom, whatever the terminal's own.
+	record["cols"] = 100
+	record["rows"] = 30
 	stub.terminals = { address: record }
 	stub.changed.emit(stub.terminals)
 	await frames(30)
 	var card = canvas.cards[address]
 
+	# The frame's own background, sampled on the card before its terminal
+	# shows: near the bottom right, where its program's name is not.
+	canvas.set_process(false)
+	card.go_dark()
+	await frames(3)
+	var dark := root.get_texture().get_image()
+	var corner: Vector2 = (root.get_final_transform() * card.get_global_transform_with_canvas()) * (card.size() - Vector2(40, 40))
+	var frame_colour := dark.get_pixelv(Vector2i(corner))
+	canvas.set_process(true)
+	check("the frame's background was sampled", frame_colour.a == 1.0 and frame_colour.get_luminance() > 0.0, frame_colour)
+
 	var midtone := {}
 	for z in ZOOMS:
 		_look_at(card, z)
-		await create_timer(1.5).timeout
+		await _settled(card)
 		var rect := _screen_rect(card)
 		check("zoom %s: the card is live" % z, card.is_live())
 		check("zoom %s: one texel per screen pixel" % z, is_equal_approx(_texel_px(card), 1.0), _texel_px(card))
 		check("zoom %s: sharp pixels, not smoothed" % z, card._sprite.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST)
 		var shot := root.get_texture().get_image()
+		await _check_margin(z, card, frame_colour)
 		midtone[z] = _midtone(shot.get_region(Rect2i(rect).intersection(Rect2i(Vector2i.ZERO, shot.get_size()))))
 		print("sharp: zoom %.1f font %s  midtone %.3f  (camera %.3f, texture %s)" % [z, card.get("_font"), midtone[z], canvas.zoom, card._sprite.texture.get_size()])
 		if OS.get_environment("SHARP_SAVE") != "":
@@ -73,7 +92,7 @@ func _init() -> void:
 	root.content_scale_factor = 2.0
 	await frames(5)
 	_look_at(card, 0.5)
-	await create_timer(1.5).timeout
+	await _settled(card)
 	check("content scale 2: the screen scale is read", is_equal_approx(canvas._screen_scale(), 2.0), canvas._screen_scale())
 	check("content scale 2: one texel per screen pixel", is_equal_approx(_texel_px(card), 1.0), _texel_px(card))
 	check("content scale 2: the font fits a screen cell, as at scale 1 and zoom 1", card._font == 14, card._font)
@@ -82,6 +101,54 @@ func _init() -> void:
 	OS.execute("hc", PackedStringArray(["rm", address]))
 	print("sharp: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
+
+
+## Waits until the camera has stopped and snapped, and the card, live, draws
+## its settled font one texel per pixel, with no second Terminal still being
+## built. Waits for those states, not for a time.
+func _settled(card) -> void:
+	for i in 1200:
+		await process_frame
+		var still: bool = canvas.anchor == null and is_equal_approx(canvas.zoom, canvas.goal_zoom) and is_equal_approx(canvas._snapped_zoom(canvas.zoom), canvas.zoom)
+		if still and card.is_live() and card._next.is_empty() and card._view.get("settled", false) and card._view["font"] == card._font:
+			break
+	await frames(5)
+
+
+## The card's frame wraps its terminal: none of the frame's background shows
+## in the rows below the terminal's last row, and less than a cell of it at
+## the right of its last column. Looks at the card's bottom right corner, which
+## is brought to the middle of the window.
+func _check_margin(z: float, card, frame_colour: Color) -> void:
+	var corner: Vector2 = _screen_rect(card).end
+	var shift: Vector2 = (corner - Vector2(root.size) * 0.5) / canvas.zoom / root.get_final_transform().get_scale().x
+	canvas.pos += shift
+	canvas.goal_pos = canvas.pos
+	await frames(5)
+	var shot := root.get_texture().get_image()
+	var rect := _screen_rect(card)
+	var cell := Layout.cell_px(card._font) * root.get_final_transform().get_scale().x
+	var below := 0
+	var x := int(rect.end.x) - 30
+	for y in range(ceili(rect.end.y), shot.get_height()):
+		if not _is(shot.get_pixel(x, y), frame_colour):
+			break
+		below += 1
+	var right := 0
+	var row := int(rect.end.y) - 30
+	for col in range(ceili(rect.end.x), shot.get_width()):
+		if not _is(shot.get_pixel(col, row), frame_colour):
+			break
+		right += 1
+	var inside := rect.end.y < shot.get_height() - 4 and rect.end.x < shot.get_width() - 4
+	check("zoom %s: the terminal's corner is on screen to measure" % z, inside, rect)
+	print("sharp: zoom %.2f frame margin: %d px below, %d px right (a cell is %s)" % [z, below, right, cell])
+	check("zoom %s: no frame background below the terminal" % z, below == 0, below)
+	check("zoom %s: under a cell of frame background at its right" % z, right < cell.x, [right, cell])
+
+
+func _is(a: Color, b: Color) -> bool:
+	return absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b) < 0.02
 
 
 ## Puts the camera, settled, at `z` over the card's top-left.
