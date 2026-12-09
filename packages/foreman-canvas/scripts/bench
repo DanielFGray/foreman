@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Measures the canvas's frame time on this machine's GPU (tests/bench.gd),
+# inside a headless weston so no window opens on the operator's screen.
+# Usage: scripts/bench <recording.jsonl> [--cards=N] [--workload=flood|stream|idle]
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+recording="$(realpath "${1:?usage: scripts/bench <recording.jsonl>}")"
+socket="canvas-bench-$$"
+weston --backend=headless --renderer=gl --width=1920 --height=1080 --socket="$socket" >/dev/null 2>&1 &
+weston_pid=$!
+data="$(mktemp -d)"
+trap 'kill "$weston_pid" 2>/dev/null; rm -rf "${data:?}"' EXIT
+for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/$socket" ] && break; sleep 0.1; done
+WAYLAND_DISPLAY="$socket" XDG_DATA_HOME="$data" \
+  timeout 600 godot --display-driver wayland --rendering-driver opengl3 --resolution 1920x1080 --path "$here" \
+  --script res://tests/bench.gd -- "$recording" "${@:2}" 2>&1 |
+  grep -v '^Godot Engine\|^Initialize godot-rust\|^$'

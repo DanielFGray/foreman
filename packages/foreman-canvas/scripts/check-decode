@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Check 1: Factory values from Effect's Arbitrary decode in Godot headless.
+#
+# Generates COUNT values (default 1000) and mutants that Effect refuses,
+# decodes both with the canvas's contract decoder (tests/decode.gd), then
+# compares what Godot read of each value with what Effect generated. Exits
+# non-zero on any refused value, accepted mutant or projection mismatch.
+#
+# A second, diagnostic pass runs the same seed with every string made
+# well-formed Unicode without NUL (tools/arbitrary.ts --well-formed). It
+# does not change the exit status: it tells a limit of Godot's JSON parser
+# apart from a fault of the decoder.
+#
+# Usage: scripts/check-decode [count] [seed]
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(mktemp -d)"
+trap 'rm -rf "${root:?}"' EXIT
+
+# Runs one pass in its own folder; its status says whether every check held.
+pass() {
+  local dir="$root/$1"
+  shift
+  mkdir -p "$dir"
+  bun "$here/tools/arbitrary.ts" "$dir" "${COUNT}" "${SEED}" "$@"
+  local status=0
+  timeout 900 godot --headless --path "$here" --script res://tests/decode.gd -- "$dir" >"$dir/godot.log" 2>&1 || status=1
+  grep -v '^Godot Engine\|^Initialize godot-rust\|^$\|Unicode parsing error' "$dir/godot.log" || true
+  bun "$here/tools/compare-projections.ts" "$dir" || status=1
+  return $status
+}
+
+COUNT="${1:-1000}"
+SEED="${2:-1}"
+echo "== check: Arbitrary values as Effect samples them"
+status=0
+pass check || status=1
+echo "== diagnostic: the same values with well-formed strings (does not count)"
+pass well-formed --well-formed || true
+exit $status

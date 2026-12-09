@@ -1,0 +1,152 @@
+## One project's line on the canvas: where its tokens and its agents' cards
+## go, from a Factory value (`factory-view.ts`) and the project's laid-out
+## drawing (`DrawingView`, from the Pipeline stream). Pure.
+##
+## foreman places each block (the drawing's x, y, w, h) and each task (the
+## token's `node`); this file only puts things inside or under those places.
+## The drawing is in foreman's pixels, which are about a tenth of a terminal
+## card's, so the line is drawn SCALE times larger: a block is then about as
+## wide as the card of the agent working at it.
+extends RefCounted
+
+const SCALE := 8.0
+## A token's side, in drawing pixels, when its block has room (the herdr
+## floor's TOKEN).
+const TOKEN := 12.0
+## How far below the drawing the agents' cards stand, and the gap between two.
+const CARD_DROP := 400.0
+const CARD_GAP := 60.0
+
+
+## The project whose line the canvas draws: `wanted` when the Factory has a
+## box for it, else the box with the most tokens.
+static func project_of(factory: Dictionary, wanted := "") -> String:
+	var best := ""
+	var most := -1
+	for box in factory["boxes"]:
+		if box["project"] == wanted:
+			return wanted
+		if box["tokens"].size() > most:
+			best = box["project"]
+			most = box["tokens"].size()
+	return best
+
+
+static func box_of(factory: Dictionary, project: String) -> Variant:
+	for box in factory["boxes"]:
+		if box["project"] == project:
+			return box
+	return null
+
+
+## The drawn block that stands for pipeline node `node`: the block itself, or
+## the composite whose expansion covers it. Null when the drawing has none.
+static func block_of(drawing: Dictionary, node) -> Variant:
+	if node == null:
+		return null
+	for block in drawing["blocks"]:
+		if block["id"] == node or node in block.get("covers", []):
+			return block
+	return null
+
+
+static func rect_of(block: Dictionary) -> Rect2:
+	return Rect2(block["x"], block["y"], block["w"], block["h"])
+
+
+## Where each token stands, in drawing pixels: { key: { at, side, state } }.
+## A block's tokens share its rect in a grid of equal cells, shrinking below
+## TOKEN when there are too many to fit, so every token stays inside the block
+## foreman placed it at. A token at no block (blocked, landed, or a node this
+## drawing lacks) is left out.
+static func token_places(box: Dictionary, drawing: Dictionary) -> Dictionary:
+	var by_block := {}
+	for token in box["tokens"]:
+		var block = block_of(drawing, token["node"])
+		if block == null:
+			continue
+		if not by_block.has(block["id"]):
+			by_block[block["id"]] = { "rect": rect_of(block), "tokens": [] }
+		by_block[block["id"]]["tokens"].append(token)
+	var out := {}
+	for id in by_block:
+		var rect: Rect2 = by_block[id]["rect"]
+		var tokens: Array = by_block[id]["tokens"]
+		var n := tokens.size()
+		var cols := maxi(1, ceili(sqrt(n * rect.size.x / maxf(rect.size.y, 1.0))))
+		var rows := ceili(float(n) / cols)
+		var cell := Vector2(rect.size.x / cols, rect.size.y / rows)
+		var side := minf(TOKEN, minf(cell.x, cell.y) * 0.8)
+		for i in n:
+			var at := rect.position + Vector2((i % cols + 0.5) * cell.x, (i / cols + 0.5) * cell.y)
+			out[tokens[i]["key"]] = { "at": at, "side": side, "state": tokens[i]["state"] }
+	return out
+
+
+## Where the card of each token's agent stands, in world units from the
+## line's top-left: { terminal: { at: Vector2, block: id } }, and the leader
+## from each block with cards to the top of its cards. Cards stand in a group
+## under their block, the group's middle under the block's middle, pushed
+## right only as far as it takes to clear the group before it. `sizes` holds
+## the card size of each terminal the canvas has; a token whose terminal is
+## not there, or whose block the drawing lacks, has no card.
+## Returns { cards, leaders: [{ block, from, to }], size }.
+static func card_places(box: Dictionary, drawing: Dictionary, sizes: Dictionary) -> Dictionary:
+	var groups := {}
+	for token in box["tokens"]:
+		var terminal = token["terminal"]
+		var block = block_of(drawing, token["node"])
+		if terminal == null or block == null or not sizes.has(terminal):
+			continue
+		if not groups.has(block["id"]):
+			groups[block["id"]] = { "block": block, "terminals": [] }
+		if terminal not in groups[block["id"]]["terminals"]:
+			groups[block["id"]]["terminals"].append(terminal)
+	var order := groups.keys()
+	order.sort_custom(func(a, b): return _mid_x(groups[a]["block"]) < _mid_x(groups[b]["block"]))
+	var top := float(drawing["height"]) * SCALE + CARD_DROP
+	var cards := {}
+	var leaders := []
+	var right := -INF
+	var size := Vector2(float(drawing["width"]), float(drawing["height"])) * SCALE
+	for id in order:
+		var members: Array = groups[id]["terminals"]
+		members.sort()
+		var grid := _grid(members, sizes)
+		var left := maxf(_mid_x(groups[id]["block"]) * SCALE - grid["size"].x * 0.5, right + CARD_GAP)
+		for terminal in members:
+			cards[terminal] = { "at": Vector2(left, top) + grid["places"][terminal], "block": id }
+		var block_rect := rect_of(groups[id]["block"])
+		leaders.append({
+			"block": id,
+			"from": Vector2(block_rect.get_center().x, block_rect.end.y) * SCALE,
+			"to": Vector2(left + grid["size"].x * 0.5, top),
+		})
+		right = left + grid["size"].x
+		size = size.max(Vector2(right, top + grid["size"].y))
+	return { "cards": cards, "leaders": leaders, "size": size }
+
+
+static func _mid_x(block: Dictionary) -> float:
+	return float(block["x"]) + float(block["w"]) * 0.5
+
+
+## A group's cards in rows of about the square root of their count.
+static func _grid(members: Array, sizes: Dictionary) -> Dictionary:
+	var per_row := maxi(1, ceili(sqrt(members.size())))
+	var places := {}
+	var x := 0.0
+	var y := 0.0
+	var row_h := 0.0
+	var width := 0.0
+	for i in members.size():
+		if i > 0 and i % per_row == 0:
+			x = 0.0
+			y += row_h + CARD_GAP
+			row_h = 0.0
+		var s: Vector2 = sizes[members[i]]
+		places[members[i]] = Vector2(x, y)
+		x += s.x + CARD_GAP
+		width = maxf(width, x - CARD_GAP)
+		row_h = maxf(row_h, s.y)
+	return { "places": places, "size": Vector2(width, y + row_h) }

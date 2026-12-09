@@ -1,0 +1,1130 @@
+{
+ "dialect": "draft-2020-12",
+ "schema": {
+  "type": "object",
+  "properties": {
+   "observedAt": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "dispatcher": {
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "state": {
+        "type": "string",
+        "enum": [
+         "running",
+         "paused",
+         "idle"
+        ]
+       }
+      },
+      "required": [
+       "state"
+      ],
+      "additionalProperties": true
+     },
+     {
+      "type": "object",
+      "properties": {
+       "state": {
+        "type": "string",
+        "enum": [
+         "failed"
+        ]
+       },
+       "detail": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "state",
+       "detail"
+      ],
+      "additionalProperties": true
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "paused": {
+    "type": "boolean"
+   },
+   "slots": {
+    "type": "integer",
+    "minimum": -9007199254740991,
+    "maximum": 9007199254740991
+   },
+   "running": {
+    "type": "integer",
+    "minimum": -9007199254740991,
+    "maximum": 9007199254740991
+   },
+   "availableMemory": {
+    "anyOf": [
+     {
+      "type": "number"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "power": {
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "machine": {
+        "type": "object",
+        "properties": {
+         "total": {
+          "type": "number"
+         },
+         "psi": {
+          "anyOf": [
+           {
+            "type": "object",
+            "properties": {
+             "some": {
+              "type": "number"
+             },
+             "full": {
+              "type": "number"
+             }
+            },
+            "required": [
+             "some",
+             "full"
+            ],
+            "additionalProperties": true
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "load": {
+          "anyOf": [
+           {
+            "type": "object",
+            "properties": {
+             "one": {
+              "type": "number"
+             },
+             "five": {
+              "type": "number"
+             },
+             "fifteen": {
+              "type": "number"
+             }
+            },
+            "required": [
+             "one",
+             "five",
+             "fifteen"
+            ],
+            "additionalProperties": true
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "cpu": {
+          "anyOf": [
+           {
+            "type": "number"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "required": [
+         "total",
+         "psi",
+         "load",
+         "cpu"
+        ],
+        "additionalProperties": true
+       },
+       "terminals": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "address": {
+           "type": "string"
+          },
+          "task": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "project": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "pss": {
+           "type": "number"
+          },
+          "cpu": {
+           "anyOf": [
+            {
+             "type": "number"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "processes": {
+           "type": "integer",
+           "minimum": -9007199254740991,
+           "maximum": 9007199254740991
+          },
+          "top": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "pid": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "name": {
+              "type": "string"
+             },
+             "pss": {
+              "type": "number"
+             }
+            },
+            "required": [
+             "pid",
+             "name",
+             "pss"
+            ],
+            "additionalProperties": true
+           }
+          }
+         },
+         "required": [
+          "address",
+          "task",
+          "project",
+          "pss",
+          "cpu",
+          "processes",
+          "top"
+         ],
+         "additionalProperties": true
+        }
+       },
+       "projects": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "project": {
+           "type": "string"
+          },
+          "pss": {
+           "type": "number"
+          },
+          "cpu": {
+           "anyOf": [
+            {
+             "type": "number"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "project",
+          "pss",
+          "cpu"
+         ],
+         "additionalProperties": true
+        }
+       },
+       "tasks": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "task": {
+           "type": "string"
+          },
+          "project": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "pss": {
+           "type": "number"
+          },
+          "cpu": {
+           "anyOf": [
+            {
+             "type": "number"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "task",
+          "project",
+          "pss",
+          "cpu"
+         ],
+         "additionalProperties": true
+        }
+       },
+       "leftovers": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "pid": {
+           "type": "integer",
+           "minimum": -9007199254740991,
+           "maximum": 9007199254740991
+          },
+          "name": {
+           "type": "string"
+          },
+          "cwd": {
+           "type": "string"
+          },
+          "pss": {
+           "type": "number"
+          },
+          "project": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "task": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "since": {
+           "anyOf": [
+            {
+             "type": "number"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "pid",
+          "name",
+          "cwd",
+          "pss",
+          "project",
+          "task",
+          "since"
+         ],
+         "additionalProperties": true
+        }
+       },
+       "history": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "stepMs": {
+           "type": "integer",
+           "minimum": -9007199254740991,
+           "maximum": 9007199254740991
+          },
+          "points": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "at": {
+              "type": "number"
+             },
+             "used": {
+              "type": "number"
+             },
+             "some": {
+              "type": "number"
+             },
+             "full": {
+              "type": "number"
+             }
+            },
+            "required": [
+             "at",
+             "used",
+             "some",
+             "full"
+            ],
+            "additionalProperties": true
+           }
+          }
+         },
+         "required": [
+          "stepMs",
+          "points"
+         ],
+         "additionalProperties": true
+        }
+       },
+       "kills": {
+        "anyOf": [
+         {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "at": {
+             "type": "number"
+            },
+            "pid": {
+             "type": "integer",
+             "minimum": -9007199254740991,
+             "maximum": 9007199254740991
+            },
+            "name": {
+             "type": "string"
+            },
+            "bytes": {
+             "anyOf": [
+              {
+               "type": "number"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "project": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "task": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "terminal": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "how": {
+             "type": "string",
+             "enum": [
+              "seen",
+              "name only"
+             ]
+            }
+           },
+           "required": [
+            "at",
+            "pid",
+            "name",
+            "bytes",
+            "project",
+            "task",
+            "terminal",
+            "how"
+           ],
+           "additionalProperties": true
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "machine",
+       "terminals",
+       "projects",
+       "tasks",
+       "leftovers",
+       "history",
+       "kills"
+      ],
+      "additionalProperties": true
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "lanes": {
+    "type": "array",
+    "items": {
+     "type": "string",
+     "enum": [
+      "blocked",
+      "queue",
+      "needs-you",
+      "authoring",
+      "review",
+      "fixing",
+      "landed"
+     ]
+    }
+   },
+   "boxes": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "project": {
+       "type": "string"
+      },
+      "column": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      },
+      "row": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      },
+      "directory": {
+       "type": "string"
+      },
+      "stopped": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "unreachable": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "tokens": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "key": {
+          "type": "string"
+         },
+         "label": {
+          "type": "string"
+         },
+         "project": {
+          "type": "string"
+         },
+         "parent": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "lane": {
+          "type": "string",
+          "enum": [
+           "blocked",
+           "queue",
+           "needs-you",
+           "authoring",
+           "review",
+           "fixing",
+           "landed"
+          ]
+         },
+         "state": {
+          "type": "string",
+          "enum": [
+           "blocked",
+           "waiting",
+           "running",
+           "ended",
+           "parked",
+           "gone",
+           "idle",
+           "landed"
+          ]
+         },
+         "node": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "via": {
+          "anyOf": [
+           {
+            "type": "object",
+            "properties": {
+             "from": {
+              "type": "string"
+             },
+             "port": {
+              "anyOf": [
+               {
+                "type": "string",
+                "enum": [
+                 "next",
+                 "else"
+                ]
+               },
+               {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+               },
+               {
+                "type": "string",
+                "pattern": "^exit:[\\s\\S]*?$"
+               }
+              ]
+             }
+            },
+            "required": [
+             "from",
+             "port"
+            ],
+            "additionalProperties": true
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "waitsFor": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "key": {
+             "type": "string"
+            },
+            "label": {
+             "type": "string"
+            },
+            "project": {
+             "type": "string"
+            },
+            "status": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "key",
+            "label",
+            "project",
+            "status"
+           ],
+           "additionalProperties": true
+          }
+         },
+         "actions": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "url": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "terminal": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "startedAt": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "required": [
+         "key",
+         "label",
+         "project",
+         "parent",
+         "lane",
+         "state",
+         "node",
+         "via",
+         "waitsFor",
+         "actions",
+         "url",
+         "terminal",
+         "startedAt"
+        ],
+        "additionalProperties": true
+       }
+      },
+      "starved": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "node": {
+          "type": "string"
+         },
+         "accounts": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        },
+        "required": [
+         "node",
+         "accounts"
+        ],
+        "additionalProperties": true
+       }
+      }
+     },
+     "required": [
+      "project",
+      "column",
+      "row",
+      "directory",
+      "stopped",
+      "unreachable",
+      "tokens",
+      "starved"
+     ],
+     "additionalProperties": true
+    }
+   },
+   "links": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "from": {
+       "type": "string"
+      },
+      "to": {
+       "type": "string"
+      },
+      "count": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      }
+     },
+     "required": [
+      "from",
+      "to",
+      "count"
+     ],
+     "additionalProperties": true
+    }
+   },
+   "alerts": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "scope": {
+       "type": "string",
+       "enum": [
+        "task",
+        "line",
+        "floor"
+       ]
+      },
+      "key": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "project": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "text": {
+       "type": "string"
+      },
+      "detail": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "actions": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "scope",
+      "key",
+      "project",
+      "text",
+      "detail",
+      "actions"
+     ],
+     "additionalProperties": true
+    }
+   },
+   "meters": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "provider": {
+       "type": "string"
+      },
+      "plan": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "unreadable": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "windows": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "window": {
+          "type": "string"
+         },
+         "usedPercent": {
+          "type": "number"
+         },
+         "resetsAt": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "required": [
+         "window",
+         "usedPercent",
+         "resetsAt"
+        ],
+        "additionalProperties": true
+       }
+      }
+     },
+     "required": [
+      "provider",
+      "plan",
+      "unreadable",
+      "windows"
+     ],
+     "additionalProperties": true
+    }
+   },
+   "heavy": {
+    "type": "object",
+    "properties": {
+     "slots": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+     },
+     "running": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "slot": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "pid": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "cwd": {
+         "type": "string"
+        },
+        "command": {
+         "type": "string"
+        },
+        "label": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "since": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "slot",
+        "pid",
+        "cwd",
+        "command",
+        "label",
+        "since"
+       ],
+       "additionalProperties": true
+      }
+     },
+     "waiting": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "pid": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "cwd": {
+         "type": "string"
+        },
+        "command": {
+         "type": "string"
+        },
+        "label": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "since": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "pid",
+        "cwd",
+        "command",
+        "label",
+        "since"
+       ],
+       "additionalProperties": true
+      }
+     },
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "command": {
+         "type": "string"
+        },
+        "project": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "runs": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "p50Minutes": {
+         "type": "number"
+        },
+        "maxPeakBytes": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "lastExit": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "lastAt": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "command",
+        "project",
+        "runs",
+        "p50Minutes",
+        "maxPeakBytes",
+        "lastExit",
+        "lastAt"
+       ],
+       "additionalProperties": true
+      }
+     }
+    },
+    "required": [
+     "slots",
+     "running",
+     "waiting",
+     "commands"
+    ],
+    "additionalProperties": true
+   }
+  },
+  "required": [
+   "observedAt",
+   "dispatcher",
+   "paused",
+   "slots",
+   "running",
+   "availableMemory",
+   "power",
+   "lanes",
+   "boxes",
+   "links",
+   "alerts",
+   "meters",
+   "heavy"
+  ],
+  "additionalProperties": true
+ },
+ "definitions": {}
+}

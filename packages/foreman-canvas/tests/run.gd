@@ -4,6 +4,9 @@ extends SceneTree
 const Terminals := preload("res://src/terminals.gd")
 const Layout := preload("res://src/layout.gd")
 const Lod := preload("res://src/lod.gd")
+const FactoryWorld := preload("res://src/factory_world.gd")
+const JsonSchema := preload("res://src/json_schema.gd")
+const Contract := preload("res://src/contract.gd")
 
 var failures := 0
 var count := 0
@@ -21,6 +24,8 @@ func _init() -> void:
 	fold_tests()
 	layout_tests()
 	lod_tests()
+	factory_world_tests()
+	contract_tests()
 	print("%d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -106,3 +111,61 @@ func lod_tests() -> void:
 	check("scale at least zoom", Lod.render_scale(1.2, Vector2(1000, 600)) == 1.5)
 	check("scale floor", Lod.render_scale(0.05, Vector2(1000, 600)) == 0.5)
 	check("texture cap", Lod.render_scale(3.0, Vector2(2000, 2400)) * 2400.0 <= Lod.MAX_TEXTURE + 0.01)
+
+
+func token(key: String, node, terminal = null) -> Dictionary:
+	return { "key": key, "node": node, "state": "waiting", "terminal": terminal }
+
+
+func factory_world_tests() -> void:
+	var drawing := { "width": 400, "height": 100, "wires": [], "blocks": [
+		{ "id": "queue", "kind": "source", "x": 10, "y": 10, "w": 100, "h": 44 },
+		{ "id": "author", "kind": "agent", "x": 150, "y": 10, "w": 60, "h": 60 },
+		{ "id": "pair", "kind": "composite", "x": 250, "y": 10, "w": 80, "h": 40, "covers": ["write", "check"] },
+	] }
+	var tokens := []
+	for i in 300:
+		tokens.append(token("q%d" % i, "queue"))
+	tokens.append(token("c", "check"))
+	tokens.append(token("b", null))
+	tokens.append(token("x", "gone-block"))
+	var places := FactoryWorld.token_places({ "tokens": tokens }, drawing)
+	var inside := true
+	for i in 300:
+		inside = inside and Rect2(10, 10, 100, 44).has_point(places["q%d" % i]["at"])
+	check("300 tokens fit inside their block", inside)
+	check("a covered node stands at its composite", Rect2(250, 10, 80, 40).has_point(places["c"]["at"]))
+	check("a token at no block, or at a block the drawing lacks, has no place", not places.has("b") and not places.has("x"))
+
+	var sizes := { "t1": Vector2(1000, 800), "t2": Vector2(1000, 800), "t3": Vector2(1000, 800), "t9": Vector2(10, 10) }
+	var box := { "tokens": [token("a", "author", "t1"), token("b", "author", "t2"), token("c", "check", "t3"),
+		token("d", "queue", "absent"), token("e", null, "t9")] }
+	var placed := FactoryWorld.card_places(box, drawing, sizes)
+	var cards: Dictionary = placed["cards"]
+	check("a card per token terminal the canvas has, at a drawn block", cards.keys().size() == 3 and not cards.has("t9"), cards.keys())
+	check("cards keep their token's block", cards["t1"]["block"] == "author" and cards["t3"]["block"] == "pair")
+	var below := true
+	var rects := []
+	for t in cards:
+		rects.append(Rect2(cards[t]["at"], sizes[t]))
+		below = below and cards[t]["at"].y >= 100 * FactoryWorld.SCALE
+	check("cards stand below the drawing", below)
+	var overlap := false
+	for i in rects.size():
+		for j in range(i + 1, rects.size()):
+			overlap = overlap or rects[i].intersects(rects[j])
+	check("cards do not overlap", not overlap)
+	check("the line holds its cards", Rect2(Vector2.ZERO, placed["size"]).encloses(Layout.bounds(rects)))
+	check("busiest project", FactoryWorld.project_of({ "boxes": [{ "project": "a", "tokens": [1] }, { "project": "b", "tokens": [1, 2] }] }) == "b")
+	check("named project wins", FactoryWorld.project_of({ "boxes": [{ "project": "a", "tokens": [1] }, { "project": "b", "tokens": [1, 2] }] }, "a") == "a")
+
+
+func contract_tests() -> void:
+	for tag in Contract.STREAMS:
+		check("the %s schema uses only keywords the decoder knows" % tag, JsonSchema.unknown_keywords(Contract.schema_of(tag)).is_empty(),
+			JsonSchema.unknown_keywords(Contract.schema_of(tag)))
+	var schema := { "type": "object", "required": ["n"], "properties": { "n": { "type": "integer" }, "s": { "anyOf": [{ "type": "string", "enum": ["a"] }, { "type": "null" }] } } }
+	check("decodes", JsonSchema.check({ "n": 2.0, "s": null }, schema) == "")
+	check("refuses a non-integer", JsonSchema.check({ "n": 2.5 }, schema) != "")
+	check("refuses a missing key", JsonSchema.check({}, schema) != "")
+	check("refuses a literal outside the enum", JsonSchema.check({ "n": 1, "s": "b" }, schema) != "")

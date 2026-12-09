@@ -1,20 +1,39 @@
 # foreman canvas
 
 An infinite canvas of every live hc terminal, grouped into one lot per
-project. Zoom out to see the whole machine, and zoom in to watch any terminal
-live. Built with Godot 4.7. Each terminal is drawn by
+project, with the busiest project's pipeline drawn as a production line:
+its tasks ride the line as tokens, and each task's agent card stands under the
+block it works at. Zoom out to see the whole machine, and zoom in to watch any
+terminal live. It is a client of foreman's UI contract, beside the herdr
+factory floor. Built with Godot 4.7. Each terminal is drawn by
 [godotty](https://github.com/ingur/godotty), a GDExtension over Ghostty's VT
 engine.
 
 ```sh
-scripts/canvas        # fetches godotty on first run, then opens the window
-scripts/test          # pure tests headless, then the cell-metric probe under xvfb-run
+scripts/canvas [-- --project=<name>] [-- --url=ws://…/rpc]
+scripts/test          # pure tests, contract and wire checks, then display tests under xvfb-run
+scripts/bench <recording.jsonl> [--workload=flood|stream|idle]   # frame time on the GPU, in a headless weston
+tools/record.ts recordings/fleet.jsonl 15   # record the streams for the replay test
+tools/contract.ts     # rewrite contract/*.schema.json after the contract changes
 ```
 
-Requires `godot` (4.7+), `hc` and `gh` on PATH. `scripts/fetch-godotty` puts
+Requires `godot` (4.7+), `hc` and `gh` on PATH, `bun` for the tools, and
+`weston` for the bench. A running `foreman serve` feeds the production line. `scripts/fetch-godotty` puts
 the pinned godotty release in `addons/godotty`, which is not checked in.
 
 ## How it works
+
+- **The contract.** `src/ui_client.gd` speaks Effect RPC's JSON over a
+  WebSocket to `foreman serve`, sending the same messages as the herdr floor's
+  `rpc.js` (`scripts/check-wire` compares them). It reads the `Factory` stream
+  and the `Pipeline` stream of one project, and decodes each value on a thread
+  against `contract/*.schema.json`, which `tools/contract.ts` writes from
+  foreman's own Schemas. The canvas keeps only each stream's latest value.
+- **The line.** foreman lays out the pipeline (each block's box) and places
+  each task (its token's `node`). `src/factory_world.gd` only puts tokens
+  inside their block and agent cards under it, joined by the token's
+  `terminal`; `src/belt.gd` draws the line `SCALE` times larger and moves the
+  tokens, one MultiMesh, between readings.
 
 - **One feed.** `hc events --json` gives a snapshot of every live terminal and
   then an event per change (`src/hc_feed.gd`). `src/terminals.gd` folds those

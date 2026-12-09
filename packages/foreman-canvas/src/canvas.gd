@@ -7,6 +7,13 @@
 ## floor (or F) to see everything. C toggles the CRT look. Click a live card's
 ## screen to type into it; Shift+Esc, or a click anywhere else, stops typing.
 ## Esc itself goes to the terminal, where programs use it.
+##
+## The busiest project's lot (or the one `--project=<name>` names) shows its
+## pipeline as a production line, from foreman's UI contract (`ui_client.gd`):
+## the Factory stream says where each task stands, the Pipeline stream where
+## each block is, and the card of each task's agent stands under its block,
+## joined by the token's `terminal`. The canvas keeps only the latest value of
+## each stream.
 extends Node2D
 
 const Terminals := preload("res://src/terminals.gd")
@@ -14,6 +21,7 @@ const Layout := preload("res://src/layout.gd")
 const Lod := preload("res://src/lod.gd")
 const Fonts := preload("res://src/fonts.gd")
 const CardScript := preload("res://src/card.gd")
+const FactoryWorld := preload("res://src/factory_world.gd")
 const MOVED_FILE := "user://layout.json"
 
 const MIN_ZOOM := 0.02
@@ -28,6 +36,8 @@ const NAME_PX := 15.0         # floating lot names, in screen pixels
 @onready var names: Node2D = $Names
 @onready var hud: Label = $Hud/Label
 @onready var feed: Node = $Feed
+@onready var ui: Node = $Ui
+@onready var belt: Node2D = $World/Belt
 
 var cards := {}            # address -> card node
 var places := {}           # address -> Rect2, from Layout.arrange
@@ -36,6 +46,14 @@ var moved := {}            # address -> Vector2, cards the operator dragged
 var crt := false
 var feed_note := ""
 var typing_card := ""      # address of the card keys go to, or ""
+
+var factory := {}          # the latest Factory value
+var project := ""          # whose line the belt draws
+var drawing := {}          # that project's latest DrawingView
+var belt_line := {}        # what the belt shows, from FactoryWorld
+var factory_note := ""
+var _wanted := ""          # --project=<name>
+var _pipeline_stream := ""
 
 var zoom := 0.2
 var pos := Vector2.ZERO
@@ -56,6 +74,11 @@ func _ready() -> void:
 	names.draw.connect(_draw_names)
 	feed.changed.connect(_on_terminals)
 	feed.down.connect(func(reason): feed_note = reason)
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--project="):
+			_wanted = arg.trim_prefix("--project=")
+	ui.state.connect(func(text): factory_note = "" if text == "live" else "foreman: " + text)
+	ui.stream("Factory", null, _on_factory, func(why): factory_note = "Factory: " + why)
 
 
 func _process(delta: float) -> void:
@@ -94,13 +117,67 @@ func _on_terminals(terminals: Dictionary) -> void:
 		fit(_all_bounds(), true)
 
 
+# --- the factory -----------------------------------------------------------
+
+func _on_factory(value: Dictionary) -> void:
+	factory = value
+	var next := FactoryWorld.project_of(value, _wanted)
+	if next != project:
+		if _pipeline_stream != "":
+			ui.stop(_pipeline_stream)
+		project = next
+		drawing = {}
+		_pipeline_stream = ""
+		if next != "":
+			_pipeline_stream = ui.stream("Pipeline", { "project": next, "flow": "across" }, _on_pipeline,
+				func(why): factory_note = "Pipeline: " + why)
+	_relayout(feed.terminals)
+
+
+func _on_pipeline(shown: Dictionary) -> void:
+	drawing = shown["drawing"]
+	_relayout(feed.terminals)
+
+
+## The belt's contents for the latest readings, or {} until both streams have
+## spoken: the line's size, each agent card's offset, the leaders and tokens.
+func _line_of(terminals: Dictionary) -> Dictionary:
+	if factory.is_empty() or drawing.is_empty():
+		return {}
+	var box = FactoryWorld.box_of(factory, project)
+	if box == null:
+		return {}
+	var sizes := {}
+	for address in terminals:
+		sizes[address] = Layout.card_size(Terminals.grid_of(terminals[address]))
+	var placed := FactoryWorld.card_places(box, drawing, sizes)
+	var offsets := {}
+	for address in placed["cards"]:
+		offsets[address] = placed["cards"][address]["at"]
+	return {
+		"project": project,
+		"size": placed["size"],
+		"cards": offsets,
+		"blocks": placed["cards"],
+		"leaders": placed["leaders"],
+		"tokens": FactoryWorld.token_places(box, drawing),
+	}
+
+
 ## Moves every card to its place. A new card appears there; one that already
 ## stood somewhere slides, so a terminal joining a lot visibly makes room.
 func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	var screen := get_viewport_rect().size
-	var placed := Layout.arrange(terminals, moved, screen.x / screen.y)
+	belt_line = _line_of(terminals)
+	var placed := Layout.arrange(terminals, moved, screen.x / screen.y, belt_line)
 	places = placed["cards"]
 	lot_rects = placed["lots"]
+	belt.visible = not belt_line.is_empty()
+	if not belt_line.is_empty():
+		for lot in lot_rects:
+			if lot["name"] == project:
+				belt.position = lot["rect"].position + Vector2(0, Layout.LOT_HEADER)
+		belt.show_reading(drawing, belt_line["tokens"], belt_line["leaders"])
 	for address in places:
 		var card: Node2D = cards[address]
 		var to: Vector2 = places[address].position
@@ -384,6 +461,11 @@ func _save_moved() -> void:
 
 # --- heads-up display ------------------------------------------------------
 
+func line_tokens() -> int:
+	var box = FactoryWorld.box_of(factory, project)
+	return 0 if box == null else box["tokens"].size()
+
+
 func _update_hud() -> void:
 	var live := 0
 	for address in cards:
@@ -393,6 +475,11 @@ func _update_hud() -> void:
 		cards.size(), lot_rects.size(), live, roundi(zoom * 100.0), "CRT" if crt else ""]
 	if typing_card != "":
 		line += "   typing into %s" % Terminals.title_of(cards[typing_card].record)
+	if not factory.is_empty():
+		line = "%s: %d tasks · %d of %d slots running · %d agent cards\n" % [
+			project, line_tokens(), int(factory["running"]), int(factory["slots"]), belt_line.get("cards", {}).size()] + line
+	if factory_note != "":
+		line = factory_note + "\n" + line
 	if feed_note != "":
 		line = feed_note + "\n" + line
 	elif cards.is_empty():

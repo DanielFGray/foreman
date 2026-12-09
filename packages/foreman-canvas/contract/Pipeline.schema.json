@@ -1,0 +1,3142 @@
+{
+ "dialect": "draft-2020-12",
+ "schema": {
+  "type": "object",
+  "properties": {
+   "project": {
+    "type": "string"
+   },
+   "drawn": {
+    "type": "boolean"
+   },
+   "choices": {
+    "type": "object",
+    "properties": {
+     "insertable": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "branch",
+        "worktree",
+        "gate",
+        "agent",
+        "command",
+        "router"
+       ]
+      }
+     },
+     "composites": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "plugins": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "exits": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id",
+           "name"
+          ],
+          "additionalProperties": true
+         }
+        },
+        "params": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        }
+       },
+       "required": [
+        "name",
+        "exits",
+        "params"
+       ],
+       "additionalProperties": true
+      }
+     },
+     "steps": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "author",
+        "climb",
+        "review",
+        "publish",
+        "land"
+       ]
+      }
+     },
+     "roles": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "author",
+        "review"
+       ]
+      }
+     },
+     "landings": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "merge",
+        "fast-forward",
+        "pull-request"
+       ]
+      }
+     },
+     "unsaved": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "insertable",
+     "composites",
+     "plugins",
+     "steps",
+     "roles",
+     "landings",
+     "unsaved"
+    ],
+    "additionalProperties": true
+   },
+   "composites": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "object",
+     "properties": {
+      "entries": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         },
+         "block": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name",
+         "block"
+        ],
+        "additionalProperties": true
+       }
+      },
+      "exits": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": true
+       }
+      },
+      "params": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "default": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "sets": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "block": {
+             "type": "string"
+            },
+            "field": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "block",
+            "field"
+           ],
+           "additionalProperties": true
+          }
+         }
+        },
+        "required": [
+         "name",
+         "sets"
+        ],
+        "additionalProperties": true
+       }
+      },
+      "blocks": {
+       "type": "array",
+       "items": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "source"
+            ]
+           },
+           "id": {
+            "type": "string"
+           },
+           "filter": {
+            "type": "string"
+           },
+           "next": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "kind",
+           "id",
+           "filter"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "router"
+            ]
+           },
+           "id": {
+            "type": "string"
+           },
+           "routes": {
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "when": {
+               "type": "string"
+              },
+              "to": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "when"
+             ],
+             "additionalProperties": true
+            }
+           },
+           "else": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "kind",
+           "id",
+           "routes"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "gate"
+            ]
+           },
+           "id": {
+            "type": "string"
+           },
+           "step": {
+            "type": "string",
+            "enum": [
+             "author",
+             "climb",
+             "review",
+             "publish",
+             "land"
+            ]
+           },
+           "next": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "kind",
+           "id",
+           "step"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "agent"
+            ]
+           },
+           "id": {
+            "type": "string"
+           },
+           "role": {
+            "type": "string",
+            "enum": [
+             "author",
+             "review"
+            ]
+           },
+           "model": {
+            "type": "string"
+           },
+           "instructions": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "slots": {
+            "anyOf": [
+             {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "exits": {
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string"
+              },
+              "name": {
+               "type": "string"
+              },
+              "to": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "fails": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "enum": [
+                  "author",
+                  "self"
+                 ]
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "empty": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "enum": [
+                  "claim"
+                 ]
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "id",
+              "name"
+             ],
+             "additionalProperties": true
+            }
+           },
+           "stopped": {
+            "anyOf": [
+             {
+              "type": "string",
+              "enum": [
+               "retry",
+               "park"
+              ]
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "vars": {
+            "anyOf": [
+             {
+              "type": "object",
+              "additionalProperties": {
+               "type": "string"
+              }
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "kind",
+           "id",
+           "role",
+           "model",
+           "exits"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "command"
+            ]
+           },
+           "id": {
+            "type": "string"
+           },
+           "of": {
+            "type": "string"
+           },
+           "set": {
+            "anyOf": [
+             {
+              "type": "object",
+              "additionalProperties": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "integer",
+                 "minimum": -9007199254740991,
+                 "maximum": 9007199254740991
+                }
+               ]
+              }
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "heavy": {
+            "anyOf": [
+             {
+              "type": "boolean"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "exits": {
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string"
+              },
+              "name": {
+               "type": "string"
+              },
+              "to": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "fails": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "enum": [
+                  "author",
+                  "self"
+                 ]
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "empty": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "enum": [
+                  "claim"
+                 ]
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "id",
+              "name"
+             ],
+             "additionalProperties": true
+            }
+           }
+          },
+          "required": [
+           "kind",
+           "id",
+           "of",
+           "exits"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "branch"
+            ]
+           },
+           "id": {
+            "type": "string"
+           },
+           "next": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "kind",
+           "id"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "worktree"
+            ]
+           },
+           "id": {
+            "type": "string"
+           },
+           "next": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "kind",
+           "id"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "land"
+            ]
+           },
+           "id": {
+            "type": "string"
+           },
+           "how": {
+            "anyOf": [
+             {
+              "type": "string",
+              "enum": [
+               "merge",
+               "fast-forward",
+               "pull-request"
+              ]
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "onto": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "kind",
+           "id"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "done"
+            ]
+           },
+           "id": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "kind",
+           "id"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "park"
+            ]
+           },
+           "id": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "kind",
+           "id"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "composite"
+            ]
+           },
+           "id": {
+            "type": "string"
+           },
+           "of": {
+            "type": "string"
+           },
+           "prefix": {
+            "type": "string"
+           },
+           "set": {
+            "type": "object",
+            "additionalProperties": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "integer",
+               "minimum": -9007199254740991,
+               "maximum": 9007199254740991
+              }
+             ]
+            }
+           },
+           "exits": {
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string"
+              },
+              "to": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "id"
+             ],
+             "additionalProperties": true
+            }
+           }
+          },
+          "required": [
+           "kind",
+           "id",
+           "of",
+           "prefix",
+           "set",
+           "exits"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "check"
+            ]
+           },
+           "id": {
+            "type": "string"
+           },
+           "command": {
+            "type": "string"
+           },
+           "exits": {
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string"
+              },
+              "name": {
+               "type": "string"
+              },
+              "to": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "fails": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "enum": [
+                  "author",
+                  "self"
+                 ]
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "empty": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "enum": [
+                  "claim"
+                 ]
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "id",
+              "name"
+             ],
+             "additionalProperties": true
+            }
+           }
+          },
+          "required": [
+           "kind",
+           "id",
+           "command",
+           "exits"
+          ],
+          "additionalProperties": true
+         }
+        ]
+       }
+      }
+     },
+     "required": [
+      "entries",
+      "exits",
+      "params",
+      "blocks"
+     ],
+     "additionalProperties": true
+    }
+   },
+   "plugins": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "object",
+     "properties": {
+      "command": {
+       "anyOf": [
+        {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "boundary": {
+       "type": "string",
+       "enum": [
+        "inside",
+        "outside"
+       ]
+      },
+      "ground": {
+       "type": "string",
+       "enum": [
+        "worktree",
+        "proving",
+        "none"
+       ]
+      },
+      "exitFromStatus": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "compareBase": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "exits": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": true
+       }
+      },
+      "params": {
+       "anyOf": [
+        {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "name"
+          ],
+          "additionalProperties": true
+         }
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "requirements": {
+       "anyOf": [
+        {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "enum": [
+             "env",
+             "bin"
+            ]
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "kind",
+           "name"
+          ],
+          "additionalProperties": true
+         }
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "idempotent": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "compensate": {
+       "anyOf": [
+        {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "timeoutMinutes": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "maximum": 9007199254740991,
+         "exclusiveMinimum": 0
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "slots": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "maximum": 9007199254740991,
+         "exclusiveMinimum": 0
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "boundary",
+      "ground",
+      "exits"
+     ],
+     "additionalProperties": true
+    }
+   },
+   "offers": {
+    "type": "object",
+    "properties": {
+     "rungs": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "author": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "name",
+        "author"
+       ],
+       "additionalProperties": true
+      }
+     },
+     "reviewers": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "rungs",
+     "reviewers"
+    ],
+    "additionalProperties": true
+   },
+   "pipeline": {
+    "type": "object",
+    "properties": {
+     "nodes": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "source"
+           ]
+          },
+          "id": {
+           "type": "string"
+          },
+          "filter": {
+           "type": "string"
+          },
+          "next": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "kind",
+          "id",
+          "filter"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "router"
+           ]
+          },
+          "id": {
+           "type": "string"
+          },
+          "routes": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "when": {
+              "type": "string"
+             },
+             "to": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             }
+            },
+            "required": [
+             "when"
+            ],
+            "additionalProperties": true
+           }
+          },
+          "else": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "kind",
+          "id",
+          "routes"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "gate"
+           ]
+          },
+          "id": {
+           "type": "string"
+          },
+          "step": {
+           "type": "string",
+           "enum": [
+            "author",
+            "climb",
+            "review",
+            "publish",
+            "land"
+           ]
+          },
+          "next": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "kind",
+          "id",
+          "step"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "agent"
+           ]
+          },
+          "id": {
+           "type": "string"
+          },
+          "role": {
+           "type": "string",
+           "enum": [
+            "author",
+            "review"
+           ]
+          },
+          "model": {
+           "type": "string"
+          },
+          "instructions": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "slots": {
+           "anyOf": [
+            {
+             "type": "integer",
+             "maximum": 9007199254740991,
+             "exclusiveMinimum": 0
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "exits": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             },
+             "to": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "fails": {
+              "anyOf": [
+               {
+                "type": "string",
+                "enum": [
+                 "author",
+                 "self"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "empty": {
+              "anyOf": [
+               {
+                "type": "string",
+                "enum": [
+                 "claim"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             }
+            },
+            "required": [
+             "id",
+             "name"
+            ],
+            "additionalProperties": true
+           }
+          },
+          "stopped": {
+           "anyOf": [
+            {
+             "type": "string",
+             "enum": [
+              "retry",
+              "park"
+             ]
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "vars": {
+           "anyOf": [
+            {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             }
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "kind",
+          "id",
+          "role",
+          "model",
+          "exits"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "command"
+           ]
+          },
+          "id": {
+           "type": "string"
+          },
+          "of": {
+           "type": "string"
+          },
+          "set": {
+           "anyOf": [
+            {
+             "type": "object",
+             "additionalProperties": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+               }
+              ]
+             }
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "heavy": {
+           "anyOf": [
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "exits": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             },
+             "to": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "fails": {
+              "anyOf": [
+               {
+                "type": "string",
+                "enum": [
+                 "author",
+                 "self"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "empty": {
+              "anyOf": [
+               {
+                "type": "string",
+                "enum": [
+                 "claim"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             }
+            },
+            "required": [
+             "id",
+             "name"
+            ],
+            "additionalProperties": true
+           }
+          }
+         },
+         "required": [
+          "kind",
+          "id",
+          "of",
+          "exits"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "branch"
+           ]
+          },
+          "id": {
+           "type": "string"
+          },
+          "next": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "kind",
+          "id"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "worktree"
+           ]
+          },
+          "id": {
+           "type": "string"
+          },
+          "next": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "kind",
+          "id"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "land"
+           ]
+          },
+          "id": {
+           "type": "string"
+          },
+          "how": {
+           "anyOf": [
+            {
+             "type": "string",
+             "enum": [
+              "merge",
+              "fast-forward",
+              "pull-request"
+             ]
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "onto": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "kind",
+          "id"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "done"
+           ]
+          },
+          "id": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "kind",
+          "id"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "park"
+           ]
+          },
+          "id": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "kind",
+          "id"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "composite"
+           ]
+          },
+          "id": {
+           "type": "string"
+          },
+          "of": {
+           "type": "string"
+          },
+          "prefix": {
+           "type": "string"
+          },
+          "set": {
+           "type": "object",
+           "additionalProperties": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             }
+            ]
+           }
+          },
+          "exits": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "to": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             }
+            },
+            "required": [
+             "id"
+            ],
+            "additionalProperties": true
+           }
+          }
+         },
+         "required": [
+          "kind",
+          "id",
+          "of",
+          "prefix",
+          "set",
+          "exits"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string",
+           "enum": [
+            "check"
+           ]
+          },
+          "id": {
+           "type": "string"
+          },
+          "command": {
+           "type": "string"
+          },
+          "exits": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             },
+             "to": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "fails": {
+              "anyOf": [
+               {
+                "type": "string",
+                "enum": [
+                 "author",
+                 "self"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "empty": {
+              "anyOf": [
+               {
+                "type": "string",
+                "enum": [
+                 "claim"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             }
+            },
+            "required": [
+             "id",
+             "name"
+            ],
+            "additionalProperties": true
+           }
+          }
+         },
+         "required": [
+          "kind",
+          "id",
+          "command",
+          "exits"
+         ],
+         "additionalProperties": true
+        }
+       ]
+      }
+     },
+     "positions": {
+      "anyOf": [
+       {
+        "type": "object",
+        "additionalProperties": {
+         "type": "object",
+         "properties": {
+          "x": {
+           "type": "number"
+          },
+          "y": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "x",
+          "y"
+         ],
+         "additionalProperties": true
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "nodes"
+    ],
+    "additionalProperties": true
+   },
+   "problems": {
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
+   },
+   "warnings": {
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
+   },
+   "drawing": {
+    "type": "object",
+    "properties": {
+     "flow": {
+      "type": "string",
+      "enum": [
+       "across",
+       "down"
+      ]
+     },
+     "width": {
+      "type": "number"
+     },
+     "height": {
+      "type": "number"
+     },
+     "blocks": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string",
+         "enum": [
+          "source",
+          "router",
+          "gate",
+          "agent",
+          "command",
+          "check",
+          "branch",
+          "worktree",
+          "land",
+          "done",
+          "park",
+          "composite"
+         ]
+        },
+        "icon": {
+         "type": "string"
+        },
+        "summary": {
+         "type": "string"
+        },
+        "covers": {
+         "anyOf": [
+          {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "entries": {
+         "anyOf": [
+          {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             },
+             "target": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "id",
+             "name",
+             "target"
+            ],
+            "additionalProperties": true
+           }
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "exits": {
+         "anyOf": [
+          {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             },
+             "to": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             }
+            },
+            "required": [
+             "id",
+             "name"
+            ],
+            "additionalProperties": true
+           }
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "x": {
+         "type": "number"
+        },
+        "y": {
+         "type": "number"
+        },
+        "w": {
+         "type": "number"
+        },
+        "h": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "id",
+        "kind",
+        "icon",
+        "summary",
+        "x",
+        "y",
+        "w",
+        "h"
+       ],
+       "additionalProperties": true
+      }
+     },
+     "wires": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "from": {
+         "type": "string"
+        },
+        "port": {
+         "anyOf": [
+          {
+           "type": "string",
+           "enum": [
+            "next",
+            "else"
+           ]
+          },
+          {
+           "type": "integer",
+           "minimum": -9007199254740991,
+           "maximum": 9007199254740991
+          },
+          {
+           "type": "string",
+           "pattern": "^exit:[\\s\\S]*?$"
+          }
+         ]
+        },
+        "to": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "label": {
+         "type": "string"
+        },
+        "entry": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "back": {
+         "type": "boolean"
+        },
+        "points": {
+         "type": "array",
+         "items": {
+          "type": "array",
+          "prefixItems": [
+           {
+            "type": "number"
+           },
+           {
+            "type": "number"
+           }
+          ],
+          "maxItems": 2,
+          "minItems": 2
+         }
+        },
+        "anchor": {
+         "type": "array",
+         "prefixItems": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "number"
+          }
+         ],
+         "maxItems": 2,
+         "minItems": 2
+        },
+        "plus": {
+         "type": "array",
+         "prefixItems": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "number"
+          }
+         ],
+         "maxItems": 2,
+         "minItems": 2
+        }
+       },
+       "required": [
+        "from",
+        "port",
+        "label",
+        "back",
+        "points",
+        "anchor",
+        "plus"
+       ],
+       "additionalProperties": true
+      }
+     }
+    },
+    "required": [
+     "flow",
+     "width",
+     "height",
+     "blocks",
+     "wires"
+    ],
+    "additionalProperties": true
+   },
+   "draft": {
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "pipeline": {
+        "type": "object",
+        "properties": {
+         "nodes": {
+          "type": "array",
+          "items": {
+           "anyOf": [
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "source"
+               ]
+              },
+              "id": {
+               "type": "string"
+              },
+              "filter": {
+               "type": "string"
+              },
+              "next": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "kind",
+              "id",
+              "filter"
+             ],
+             "additionalProperties": true
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "router"
+               ]
+              },
+              "id": {
+               "type": "string"
+              },
+              "routes": {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "when": {
+                  "type": "string"
+                 },
+                 "to": {
+                  "anyOf": [
+                   {
+                    "type": "string"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 }
+                },
+                "required": [
+                 "when"
+                ],
+                "additionalProperties": true
+               }
+              },
+              "else": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "kind",
+              "id",
+              "routes"
+             ],
+             "additionalProperties": true
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "gate"
+               ]
+              },
+              "id": {
+               "type": "string"
+              },
+              "step": {
+               "type": "string",
+               "enum": [
+                "author",
+                "climb",
+                "review",
+                "publish",
+                "land"
+               ]
+              },
+              "next": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "kind",
+              "id",
+              "step"
+             ],
+             "additionalProperties": true
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "agent"
+               ]
+              },
+              "id": {
+               "type": "string"
+              },
+              "role": {
+               "type": "string",
+               "enum": [
+                "author",
+                "review"
+               ]
+              },
+              "model": {
+               "type": "string"
+              },
+              "instructions": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "slots": {
+               "anyOf": [
+                {
+                 "type": "integer",
+                 "maximum": 9007199254740991,
+                 "exclusiveMinimum": 0
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "exits": {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "id": {
+                  "type": "string"
+                 },
+                 "name": {
+                  "type": "string"
+                 },
+                 "to": {
+                  "anyOf": [
+                   {
+                    "type": "string"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 },
+                 "fails": {
+                  "anyOf": [
+                   {
+                    "type": "string",
+                    "enum": [
+                     "author",
+                     "self"
+                    ]
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 },
+                 "empty": {
+                  "anyOf": [
+                   {
+                    "type": "string",
+                    "enum": [
+                     "claim"
+                    ]
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 }
+                },
+                "required": [
+                 "id",
+                 "name"
+                ],
+                "additionalProperties": true
+               }
+              },
+              "stopped": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "enum": [
+                  "retry",
+                  "park"
+                 ]
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "vars": {
+               "anyOf": [
+                {
+                 "type": "object",
+                 "additionalProperties": {
+                  "type": "string"
+                 }
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "kind",
+              "id",
+              "role",
+              "model",
+              "exits"
+             ],
+             "additionalProperties": true
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "command"
+               ]
+              },
+              "id": {
+               "type": "string"
+              },
+              "of": {
+               "type": "string"
+              },
+              "set": {
+               "anyOf": [
+                {
+                 "type": "object",
+                 "additionalProperties": {
+                  "anyOf": [
+                   {
+                    "type": "string"
+                   },
+                   {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                   }
+                  ]
+                 }
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "heavy": {
+               "anyOf": [
+                {
+                 "type": "boolean"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "exits": {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "id": {
+                  "type": "string"
+                 },
+                 "name": {
+                  "type": "string"
+                 },
+                 "to": {
+                  "anyOf": [
+                   {
+                    "type": "string"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 },
+                 "fails": {
+                  "anyOf": [
+                   {
+                    "type": "string",
+                    "enum": [
+                     "author",
+                     "self"
+                    ]
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 },
+                 "empty": {
+                  "anyOf": [
+                   {
+                    "type": "string",
+                    "enum": [
+                     "claim"
+                    ]
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 }
+                },
+                "required": [
+                 "id",
+                 "name"
+                ],
+                "additionalProperties": true
+               }
+              }
+             },
+             "required": [
+              "kind",
+              "id",
+              "of",
+              "exits"
+             ],
+             "additionalProperties": true
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "branch"
+               ]
+              },
+              "id": {
+               "type": "string"
+              },
+              "next": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "kind",
+              "id"
+             ],
+             "additionalProperties": true
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "worktree"
+               ]
+              },
+              "id": {
+               "type": "string"
+              },
+              "next": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "kind",
+              "id"
+             ],
+             "additionalProperties": true
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "land"
+               ]
+              },
+              "id": {
+               "type": "string"
+              },
+              "how": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "enum": [
+                  "merge",
+                  "fast-forward",
+                  "pull-request"
+                 ]
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "onto": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "required": [
+              "kind",
+              "id"
+             ],
+             "additionalProperties": true
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "done"
+               ]
+              },
+              "id": {
+               "type": "string"
+              }
+             },
+             "required": [
+              "kind",
+              "id"
+             ],
+             "additionalProperties": true
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "park"
+               ]
+              },
+              "id": {
+               "type": "string"
+              }
+             },
+             "required": [
+              "kind",
+              "id"
+             ],
+             "additionalProperties": true
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "composite"
+               ]
+              },
+              "id": {
+               "type": "string"
+              },
+              "of": {
+               "type": "string"
+              },
+              "prefix": {
+               "type": "string"
+              },
+              "set": {
+               "type": "object",
+               "additionalProperties": {
+                "anyOf": [
+                 {
+                  "type": "string"
+                 },
+                 {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                 }
+                ]
+               }
+              },
+              "exits": {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "id": {
+                  "type": "string"
+                 },
+                 "to": {
+                  "anyOf": [
+                   {
+                    "type": "string"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 }
+                },
+                "required": [
+                 "id"
+                ],
+                "additionalProperties": true
+               }
+              }
+             },
+             "required": [
+              "kind",
+              "id",
+              "of",
+              "prefix",
+              "set",
+              "exits"
+             ],
+             "additionalProperties": true
+            },
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "check"
+               ]
+              },
+              "id": {
+               "type": "string"
+              },
+              "command": {
+               "type": "string"
+              },
+              "exits": {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "id": {
+                  "type": "string"
+                 },
+                 "name": {
+                  "type": "string"
+                 },
+                 "to": {
+                  "anyOf": [
+                   {
+                    "type": "string"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 },
+                 "fails": {
+                  "anyOf": [
+                   {
+                    "type": "string",
+                    "enum": [
+                     "author",
+                     "self"
+                    ]
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 },
+                 "empty": {
+                  "anyOf": [
+                   {
+                    "type": "string",
+                    "enum": [
+                     "claim"
+                    ]
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 }
+                },
+                "required": [
+                 "id",
+                 "name"
+                ],
+                "additionalProperties": true
+               }
+              }
+             },
+             "required": [
+              "kind",
+              "id",
+              "command",
+              "exits"
+             ],
+             "additionalProperties": true
+            }
+           ]
+          }
+         },
+         "positions": {
+          "anyOf": [
+           {
+            "type": "object",
+            "additionalProperties": {
+             "type": "object",
+             "properties": {
+              "x": {
+               "type": "number"
+              },
+              "y": {
+               "type": "number"
+              }
+             },
+             "required": [
+              "x",
+              "y"
+             ],
+             "additionalProperties": true
+            }
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "required": [
+         "nodes"
+        ],
+        "additionalProperties": true
+       },
+       "problems": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "warnings": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "drawing": {
+        "type": "object",
+        "properties": {
+         "flow": {
+          "type": "string",
+          "enum": [
+           "across",
+           "down"
+          ]
+         },
+         "width": {
+          "type": "number"
+         },
+         "height": {
+          "type": "number"
+         },
+         "blocks": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string"
+            },
+            "kind": {
+             "type": "string",
+             "enum": [
+              "source",
+              "router",
+              "gate",
+              "agent",
+              "command",
+              "check",
+              "branch",
+              "worktree",
+              "land",
+              "done",
+              "park",
+              "composite"
+             ]
+            },
+            "icon": {
+             "type": "string"
+            },
+            "summary": {
+             "type": "string"
+            },
+            "covers": {
+             "anyOf": [
+              {
+               "type": "array",
+               "items": {
+                "type": "string"
+               }
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "entries": {
+             "anyOf": [
+              {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "id": {
+                  "type": "string"
+                 },
+                 "name": {
+                  "type": "string"
+                 },
+                 "target": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "id",
+                 "name",
+                 "target"
+                ],
+                "additionalProperties": true
+               }
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "exits": {
+             "anyOf": [
+              {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "id": {
+                  "type": "string"
+                 },
+                 "name": {
+                  "type": "string"
+                 },
+                 "to": {
+                  "anyOf": [
+                   {
+                    "type": "string"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ]
+                 }
+                },
+                "required": [
+                 "id",
+                 "name"
+                ],
+                "additionalProperties": true
+               }
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "x": {
+             "type": "number"
+            },
+            "y": {
+             "type": "number"
+            },
+            "w": {
+             "type": "number"
+            },
+            "h": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "id",
+            "kind",
+            "icon",
+            "summary",
+            "x",
+            "y",
+            "w",
+            "h"
+           ],
+           "additionalProperties": true
+          }
+         },
+         "wires": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "from": {
+             "type": "string"
+            },
+            "port": {
+             "anyOf": [
+              {
+               "type": "string",
+               "enum": [
+                "next",
+                "else"
+               ]
+              },
+              {
+               "type": "integer",
+               "minimum": -9007199254740991,
+               "maximum": 9007199254740991
+              },
+              {
+               "type": "string",
+               "pattern": "^exit:[\\s\\S]*?$"
+              }
+             ]
+            },
+            "to": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "label": {
+             "type": "string"
+            },
+            "entry": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "back": {
+             "type": "boolean"
+            },
+            "points": {
+             "type": "array",
+             "items": {
+              "type": "array",
+              "prefixItems": [
+               {
+                "type": "number"
+               },
+               {
+                "type": "number"
+               }
+              ],
+              "maxItems": 2,
+              "minItems": 2
+             }
+            },
+            "anchor": {
+             "type": "array",
+             "prefixItems": [
+              {
+               "type": "number"
+              },
+              {
+               "type": "number"
+              }
+             ],
+             "maxItems": 2,
+             "minItems": 2
+            },
+            "plus": {
+             "type": "array",
+             "prefixItems": [
+              {
+               "type": "number"
+              },
+              {
+               "type": "number"
+              }
+             ],
+             "maxItems": 2,
+             "minItems": 2
+            }
+           },
+           "required": [
+            "from",
+            "port",
+            "label",
+            "back",
+            "points",
+            "anchor",
+            "plus"
+           ],
+           "additionalProperties": true
+          }
+         }
+        },
+        "required": [
+         "flow",
+         "width",
+         "height",
+         "blocks",
+         "wires"
+        ],
+        "additionalProperties": true
+       }
+      },
+      "required": [
+       "pipeline",
+       "problems",
+       "warnings",
+       "drawing"
+      ],
+      "additionalProperties": true
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "project",
+   "drawn",
+   "choices",
+   "composites",
+   "plugins",
+   "offers",
+   "pipeline",
+   "problems",
+   "warnings",
+   "drawing",
+   "draft"
+  ],
+  "additionalProperties": true
+ },
+ "definitions": {}
+}

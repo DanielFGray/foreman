@@ -10,6 +10,11 @@ if ! command -v godot >/dev/null; then
 fi
 quiet() { grep -v '^Godot Engine\|^Initialize godot-rust\|^$\|V-Sync\|set_use_vsync\|^OpenGL API'; }
 godot --headless --path "$here" --script res://tests/run.gd 2>&1 | quiet
+if command -v bun >/dev/null; then
+  bun "$here/tools/contract.ts" --check
+  "$here/scripts/check-wire"
+  "$here/scripts/check-decode"
+fi
 if ! command -v xvfb-run >/dev/null; then
   echo "foreman-canvas: input and probe tests skipped (needs xvfb-run)"
   exit 0
@@ -18,10 +23,17 @@ display() {
   # Dragging a card writes user://layout.json; keep that out of the user's own.
   data="$(mktemp -d)"
   XDG_DATA_HOME="$data" xvfb-run -a -s '-screen 0 1600x1000x24' \
-    godot --rendering-driver opengl3 --path "$here" --script "$1" 2>&1 | quiet
+    godot --rendering-driver opengl3 --path "$here" --script "$1" -- "${@:2}" 2>&1 | quiet
   rm -rf "${data:?}"
 }
 display res://tests/input.gd
+# The replay needs a recording of this machine's fleet (tools/record.ts),
+# which stays out of the repository.
+if [ -f "$here/recordings/fleet.jsonl" ]; then
+  display res://tests/tour.gd "$here/recordings/fleet.jsonl"
+else
+  echo "foreman-canvas: replay skipped (record one with tools/record.ts recordings/fleet.jsonl)"
+fi
 if [ -f "$here/addons/godotty/.version" ]; then
   display res://tests/probe.gd
   if command -v hc >/dev/null; then

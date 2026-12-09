@@ -1,8 +1,10 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://src/canvas.gd" id="1"]
 [ext_resource type="Script" path="res://src/hc_feed.gd" id="2"]
 [ext_resource type="Shader" path="res://src/grid.gdshader" id="3"]
+[ext_resource type="Script" path="res://src/ui_client.gd" id="4"]
+[ext_resource type="Script" path="res://src/belt.gd" id="5"]
 
 [sub_resource type="ShaderMaterial" id="floor"]
 shader = ExtResource("3")
@@ -37,6 +39,9 @@ mouse_filter = 2
 
 [node name="Lots" type="Node2D" parent="World"]
 
+[node name="Belt" type="Node2D" parent="World"]
+script = ExtResource("5")
+
 [node name="Names" type="Node2D" parent="."]
 
 [node name="Hud" type="CanvasLayer" parent="."]
@@ -50,3 +55,6 @@ theme_override_font_sizes/font_size = 14
 
 [node name="Feed" type="Node" parent="."]
 script = ExtResource("2")
+
+[node name="Ui" type="Node" parent="."]
+script = ExtResource("4")
