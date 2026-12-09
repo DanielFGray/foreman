@@ -20,7 +20,7 @@
  * Usage: bun tools/plugin-wire.ts  (exits 1 on any difference)
  */
 import { Schema as S } from "effect";
-import { Event } from "foreman-plugins/src/contract.ts";
+import { Event } from "foreman-plugins/contract";
 import { fake, QUIET, server, url, type Frame, type Session } from "./wire-kit.ts";
 
 const here = new URL("..", import.meta.url).pathname;

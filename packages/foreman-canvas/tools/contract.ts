@@ -15,7 +15,7 @@
 import { Option, Schema as S } from "effect";
 import { RpcSchema } from "effect/rpc";
 import { Factory, Pipeline } from "foreman/ui-contract";
-import { Event, Views } from "foreman-plugins/src/contract.ts";
+import { Event, Views } from "foreman-plugins/contract";
 
 /** The streams the canvas reads, by the schema file each decodes against. */
 export const STREAMS = { Factory, Pipeline, PluginFrame: Views } as const;
