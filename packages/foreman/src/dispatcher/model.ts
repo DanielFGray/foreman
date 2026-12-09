@@ -230,7 +230,11 @@ export interface Provider extends Usage {
  */
 export type Authored =
   | { readonly _tag: "Started"; readonly rung: string }
-  /** The project's pipeline is stopped, or the task's route has no author block. */
+  /** The project has no pipeline drawn, so it takes no task. */
+  | { readonly _tag: "Undrawn"; readonly project: string }
+  /** The project's pipeline does not run: `problems` says why. */
+  | { readonly _tag: "Stopped"; readonly project: string; readonly problems: ReadonlyArray<string> }
+  /** The project's pipeline runs, and the task's route has no author block ahead. */
   | { readonly _tag: "NoAuthorBlock"; readonly project: string }
   /** The named rung is not one foreman can dispatch. */
   | { readonly _tag: "UnknownRung"; readonly rung: string; readonly rungs: ReadonlyArray<string> }
@@ -243,11 +247,25 @@ export type Authored =
   /** The task's project is not registered, or its checkout is missing. */
   | { readonly _tag: "Unmanaged"; readonly project: string };
 
+/**
+ * Why a project offers a task no author block: it has no drawing, its drawing
+ * does not run, or the task's route has none left.
+ */
+export const noAuthorBlock = (found: ProjectPipeline | undefined, project: string): Authored =>
+  found?._tag === "Stopped"
+    ? { _tag: "Stopped", project, problems: found.problems }
+    : found?._tag === "Runs" && !found.drawn
+      ? { _tag: "Undrawn", project }
+      : { _tag: "NoAuthorBlock", project };
+
 /** Why an author was not started, as one line. */
 export const notAuthored = (authored: Exclude<Authored, { readonly _tag: "Started" }>): string =>
   Match.valueTags(authored, {
+    Undrawn: ({ project }) =>
+      `${project} has no pipeline drawn, so foreman starts none of its tasks: draw one on the floor or with foreman pipeline edit ${project}`,
+    Stopped: ({ project, problems }) => `${project}'s pipeline is stopped: ${problems.join("; ")}`,
     NoAuthorBlock: ({ project }) =>
-      `${project}'s pipeline is stopped, or the task's route has no author block`,
+      `the task's route in ${project}'s pipeline has no author block ahead of it`,
     UnknownRung: ({ rung, rungs }) => `no dispatchable rung ${rung}; rungs: ${rungs.join(", ")}`,
     NoSeat: ({ seat, model }) => noSeat("author", model, seat),
     Unmanaged: ({ project }) => `${project} is not a registered project`,

@@ -14,7 +14,7 @@ import { Tracker } from "../tracker.ts";
 import { instrumentRun, runFor, spawnAs } from "./agents.ts";
 import type { Dispatchable } from "./dispatch-plan.ts";
 import { DispatcherState, makeFailures } from "./state.ts";
-import { type Authored, noSeat, type Park } from "./model.ts";
+import { type Authored, noAuthorBlock, noSeat, type Park } from "./model.ts";
 import { runningPipeline } from "./placement.ts";
 import { makeRunActions } from "./run-actions.ts";
 import { makePolicyModule } from "./policy.ts";
@@ -165,7 +165,8 @@ export const makeDispatch = Effect.gen(function* () {
     Effect.gen(function* () {
       const block = yield* blockFor(task, "author");
       if (block === undefined) {
-        return { _tag: "NoAuthorBlock", project: task.project } satisfies Authored;
+        const { pipelines } = yield* SubscriptionRef.get(state);
+        return noAuthorBlock(pipelines.get(task.project), task.project);
       }
       const seats = yield* seatsNow;
       return rung === undefined
