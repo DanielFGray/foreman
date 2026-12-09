@@ -28,20 +28,41 @@ export const cardView = (t, data, z, { on, parts, colour, dim }) => {
     .on_mouse_down("right", (event, cx) => parts.menu?.(event, cx))
     .child(header(t, data, z, on, parts))
     .when(data.belt !== null, (el) => el.child(belt(t, data.belt, z, colour)))
-    .when(data.flow !== null, (el) => el.child(flowRow(t, data.flow)))
-    .child(attention(t, data.attention, z))
-    .when(data.power !== null, (el) =>
-      el.child(
-        div()
-          .text_color(t.muted)
-          .child(
-            `${data.power.text} ram${data.power.cpu === null ? "" : ` · ${data.power.cpu}% cpu`}`,
-          ),
-      ),
+    .child(status(t, data, z, on, parts));
+};
+
+// Everything below the header that is short shares one wrapping row: the
+// terminals, the attention tags, the flow, the cpu and the draw button. One
+// row each left most of a card's width empty.
+const status = (t, data, z, on, parts) =>
+  v_flex()
+    .gap(2 * z)
+    .child(
+      h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap(4 * z)
+        .when(parts.hands !== null, (el) => el.child(parts.hands))
+        .children(attentionTags(t, data.attention))
+        .when(data.flow !== null, (el) => el.child(muted(t, flowText(data.flow))))
+        .when(powerText(data.power, parts.badge !== null) !== null, (el) =>
+          el.child(muted(t, powerText(data.power, parts.badge !== null))),
+        )
+        .when(data.idle || data.undrawn, (el) =>
+          el.child(button(t, `draw-${data.project}`, "draw a pipeline", (cx) => on.draw(cx))),
+        ),
     )
-    .when(data.idle || data.undrawn, (el) =>
-      el.child(h_flex().child(button(t, `draw-${id}`, "draw a pipeline", (cx) => on.draw(cx)))),
-    );
+    .when(data.attention.finding !== null, (el) => el.child(muted(t, data.attention.finding)));
+
+const muted = (t, text) => div().text_color(t.muted).child(text);
+
+// The header's badge already shows the line's memory, so the row adds only
+// cpu, and only when the line uses any.
+const powerText = (power, badged) => {
+  if (power === null) return null;
+  const cpu = power.cpu === null || power.cpu === 0 ? null : `${power.cpu}% cpu`;
+  if (badged) return cpu;
+  return cpu === null ? `${power.text} ram` : `${power.text} ram · ${cpu}`;
 };
 
 const header = (t, data, z, on, parts) =>
@@ -60,8 +81,7 @@ const header = (t, data, z, on, parts) =>
     .when(parts.badge !== null, (el) => el.child(parts.badge))
     .child(button(t, `say-${data.project}`, "say", (cx) => on.say(cx)))
     .child(button(t, `expand-${data.project}`, "expand", (cx) => on.expand(cx)))
-    .when(parts.starter !== null, (el) => el.child(parts.starter))
-    .when(parts.hands !== null, (el) => el.child(parts.hands));
+    .when(parts.starter !== null, (el) => el.child(parts.starter));
 
 // A step is a bar tinted by its tasks' most common state, over its name and
 // count; a step with a backlog gets an edge.
@@ -107,28 +127,19 @@ const belt = (t, steps, z, colour) =>
       }),
     );
 
-const flowRow = (t, flow) => {
+const flowText = (flow) => {
   const clears =
     flow.clearsInHours === null
       ? "nothing lands"
       : flow.clearsInHours === 0
         ? "nothing waiting"
         : `clears in ${Number(flow.clearsInHours.toFixed(1))} h`;
-  return div()
-    .text_color(t.muted)
-    .child(`${Number(flow.perHour.toFixed(2))}/h landed · ${clears}`);
+  return `${Number(flow.perHour.toFixed(2))}/h landed · ${clears}`;
 };
 
-const attention = (t, a, z) =>
-  v_flex()
-    .gap(2 * z)
-    .child(
-      h_flex()
-        .flex_wrap()
-        .gap(4 * z)
-        .when(a.needsYou > 0, (el) => el.child(tag(t, `${a.needsYou} need you`, t.blocked)))
-        .when(a.stuck > 0, (el) => el.child(tag(t, `${a.stuck} stuck`, t.blocked)))
-        .when(a.held > 0, (el) => el.child(tag(t, `${a.held} held`, t.idle)))
-        .when(a.needsYou + a.stuck + a.held === 0, (el) => el.child(tag(t, "nothing needs you"))),
-    )
-    .when(a.finding !== null, (el) => el.child(div().text_color(t.muted).child(a.finding)));
+const attentionTags = (t, a) => [
+  ...(a.needsYou > 0 ? [tag(t, `${a.needsYou} need you`, t.blocked)] : []),
+  ...(a.stuck > 0 ? [tag(t, `${a.stuck} stuck`, t.blocked)] : []),
+  ...(a.held > 0 ? [tag(t, `${a.held} held`, t.idle)] : []),
+  ...(a.needsYou + a.stuck + a.held === 0 ? [tag(t, "nothing needs you")] : []),
+];
