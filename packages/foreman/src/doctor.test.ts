@@ -79,15 +79,14 @@ describe("doctor", () => {
     expect(checks.find((c) => !c.ok)?.fix).toBe("foreman project add <checkout>");
   });
 
-  test("an undrawn project fails with the start command", () => {
+  test("an undrawn project fails and says to draw one or copy an example", () => {
     const checks = doctorChecks({
       ...healthy,
       projects: [{ name: "app", directory: "/b/app", present: true, drawn: false }],
     });
     const bad = checks.find((c) => !c.ok);
     expect(bad?.name).toBe("pipeline app");
-    expect(bad?.fix).toContain("StartFrom");
-    expect(bad?.fix).toContain("foreman pipeline save app");
+    expect(bad?.fix).toContain("examples/blueprints");
   });
 
   test("paused and idle policies fail with their own fix", () => {

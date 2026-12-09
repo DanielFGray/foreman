@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import type { Ladder } from "./ladder.ts";
-import { type Pipeline, STANDARD_PIPELINES, standardExits } from "./pipeline.ts";
-import { CHECKOUT_STAGES, pipelineOf } from "./pipeline-fixture.ts";
+import { type Pipeline, defaultExits } from "./pipeline.ts";
+import { CHECKOUT_STAGES, pipelineOf, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { MAX_FRAMES, simulate, simulateReport, type SimulateWorld } from "./pipeline-simulate.ts";
 import type { Frame } from "./pipeline-simulate-view.ts";
 import type { Item } from "./records.ts";
@@ -106,9 +106,9 @@ const played = (pipeline: Pipeline, measured: Measured, count = 5) =>
     hours: 72,
   });
 
-/** The standard pipeline with its author block changed by `change`. */
+/** The example pipeline with its author block changed by `change`. */
 const withAuthor = (change: object): Pipeline => ({
-  nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+  nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
     node.id === "author" ? { ...node, ...change } : node,
   ),
 });
@@ -122,7 +122,7 @@ const NO_REVIEW: Pipeline = {
       id: "author",
       role: "author",
       model: "ladder",
-      exits: standardExits({ kind: "agent", role: "author" }, "land"),
+      exits: defaultExits({ kind: "agent", role: "author" }, "land"),
     },
     { kind: "land", id: "land", how: "merge" },
   ],
@@ -182,7 +182,7 @@ describe("simulate", () => {
         world(4),
         {
           draft: undefined,
-          live: { pipeline: STANDARD_PIPELINES.worktree, drawn: false, problems: [], warnings: [] },
+          live: { pipeline: EXAMPLE_PIPELINES.worktree, drawn: false, problems: [], warnings: [] },
         },
         ratesOf(measured),
         RULES,
@@ -192,7 +192,7 @@ describe("simulate", () => {
   });
 
   test("lands every task when every run succeeds, never running more agents than slots", () => {
-    const run = played(STANDARD_PIPELINES.worktree, always("approved"));
+    const run = played(EXAMPLE_PIPELINES.worktree, always("approved"));
     expect(run.landed).toBe(5);
     expect(run.tasks.every((task) => task.landedAt !== null)).toBe(true);
     for (const index of run.frames.keys()) {
@@ -206,7 +206,7 @@ describe("simulate", () => {
 
   for (const shape of ["checkout", "direct"] as const) {
     test(`${shape}: the checkout runs one task at a time, whatever the slots`, () => {
-      const run = played(STANDARD_PIPELINES[shape], always("approved"));
+      const run = played(EXAMPLE_PIPELINES[shape], always("approved"));
       expect(run.landed).toBe(5);
       for (const index of run.frames.keys()) {
         const running = [...boardAt(run.frames, index).values()].filter(
@@ -228,7 +228,7 @@ describe("simulate", () => {
 
   test("ends when every rung has stopped on every task, which parks them", () => {
     const stops: Measured = { agents: [sample("cheap", "author", "stopped", 3)], checks: [] };
-    const run = played(STANDARD_PIPELINES.worktree, stops, 3);
+    const run = played(EXAMPLE_PIPELINES.worktree, stops, 3);
     expect(run.parked).toBe(3);
     // Two tries on each rung before the climb, as attemptsPerLevel says.
     expect(run.runsBySeat).toEqual({ author: { cheap: 6, dear: 6 }, review: {} });
@@ -237,7 +237,7 @@ describe("simulate", () => {
   test("counts a task parked before the start as parked from the start", () => {
     const run = simulate({
       world: { ...world(1), ready: [item("ts-0", { parked: "the operator's" })] },
-      pipeline: STANDARD_PIPELINES.worktree,
+      pipeline: EXAMPLE_PIPELINES.worktree,
       drawn: false,
       rates: ratesOf(always("approved")),
       rules: RULES,
@@ -254,7 +254,7 @@ describe("simulateReport", () => {
       world(3),
       {
         draft: { pipeline: NO_REVIEW, problems: [], warnings: [] },
-        live: { pipeline: STANDARD_PIPELINES.worktree, drawn: true, problems: [], warnings: [] },
+        live: { pipeline: EXAMPLE_PIPELINES.worktree, drawn: true, problems: [], warnings: [] },
       },
       ratesOf(always("returned")),
       RULES,
@@ -273,14 +273,14 @@ describe("simulateReport", () => {
       world(1),
       {
         draft: undefined,
-        live: { pipeline: STANDARD_PIPELINES.worktree, drawn: false, problems: [], warnings: [] },
+        live: { pipeline: EXAMPLE_PIPELINES.worktree, drawn: false, problems: [], warnings: [] },
       },
       ratesOf(always("approved")),
       RULES,
       { seed: 1, hours: 72 },
     );
     expect(report.draft).toBeNull();
-    expect(report.saved.source).toBe("standard");
+    expect(report.saved.source).toBe("undrawn");
     expect(report.rates.map((rate) => [rate.rung, rate.role, rate.label])).toEqual([
       ["cheap", "author", "Measured"],
       ["dear", "author", "Assumed"],

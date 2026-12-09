@@ -21,19 +21,13 @@ import {
   routeTarget,
   routeWorkspace,
   targetsOf,
-  type Landing,
-  LANDINGS,
-  type Standard,
-  standardOf,
-  standardPipeline,
   EMPTY_PIPELINE,
-  STANDARD_PIPELINES,
-  WORKSPACE_CHOICES,
   toMermaid,
   warningsOf,
 } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { pipelineFor, projectPipeline } from "./pipeline-file.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const facts = (over: Partial<Facts> = {}): Facts => ({
   status: "open",
@@ -126,7 +120,7 @@ describe("facts read from labels, runs and charges", () => {
         charges: [charged("cheap", cheap.id)],
         tip: "c1",
       },
-      STANDARD_PIPELINES.worktree,
+      EXAMPLE_PIPELINES.worktree,
     );
     expect([...read.failedBy]).toEqual(["cheap"]);
     expect(read.attempts).toBe(2);
@@ -144,7 +138,7 @@ describe("facts read from labels, runs and charges", () => {
 describe("the block a board draws a task on", () => {
   const done = { node: "author", id: "done", name: "done", commit: "c1" };
   const stands = (over: Partial<Facts>) => {
-    const placement = place(STANDARD_PIPELINES.worktree, facts(over));
+    const placement = place(EXAMPLE_PIPELINES.worktree, facts(over));
     return placement._tag === "At" ? placement.stands : placement._tag;
   };
 
@@ -166,7 +160,7 @@ describe("the block a board draws a task on", () => {
 describe("the wire a task arrived by", () => {
   const done = { node: "author", id: "done", name: "done", commit: "c1" };
   const viaOf = (over: Partial<Facts>) => {
-    const placement = place(STANDARD_PIPELINES.worktree, facts(over));
+    const placement = place(EXAMPLE_PIPELINES.worktree, facts(over));
     return placement._tag === "At" ? placement.via : placement._tag;
   };
 
@@ -187,7 +181,7 @@ describe("the wire a task arrived by", () => {
   });
 });
 
-describe("placement on the standard pipeline", () => {
+describe("placement on the example pipeline", () => {
   const done = { node: "author", id: "done", name: "done", commit: "c1" };
   const approved = { node: "review", id: "approved", name: "approved", commit: "c1" };
 
@@ -296,13 +290,13 @@ describe("placement on the standard pipeline", () => {
       { node: "review", state: "waiting", gates: ["review-gate"], ahead: 1 },
     ],
   ])("%s", (_, over, expected) => {
-    expect(at(STANDARD_PIPELINES.worktree, over)).toEqual(expected);
+    expect(at(EXAMPLE_PIPELINES.worktree, over)).toEqual(expected);
   });
 
   test.each(["done", "canceled", "proposed", "draft", "blocked"] as const)(
     "a %s task is outside the flow",
     (status) => {
-      expect(place(STANDARD_PIPELINES.worktree, facts({ status }))._tag).toBe("Outside");
+      expect(place(EXAMPLE_PIPELINES.worktree, facts({ status }))._tag).toBe("Outside");
     },
   );
 });
@@ -375,10 +369,10 @@ describe("placement on a drawn pipeline", () => {
 
 describe("the block an agent started by hand runs at", () => {
   test("is the first block of its role on the route", () => {
-    expect(nextAgent(STANDARD_PIPELINES.worktree, facts(), "author")?.id).toBe("author");
+    expect(nextAgent(EXAMPLE_PIPELINES.worktree, facts(), "author")?.id).toBe("author");
     // A review started before the author handed off still runs at the review
     // block: the blocks before it count as passed.
-    expect(nextAgent(STANDARD_PIPELINES.worktree, facts(), "review")?.id).toBe("review");
+    expect(nextAgent(EXAMPLE_PIPELINES.worktree, facts(), "review")?.id).toBe("review");
   });
 
   test("is nothing when the route has no such block", () => {
@@ -394,7 +388,7 @@ describe("the block an agent started by hand runs at", () => {
 
 // An acyclic drawing lets each invalid-route test introduce its own defect.
 const forwardPipeline: Pipeline = {
-  nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+  nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
     node.kind === "agent" && node.role === "review"
       ? {
           ...node,
@@ -416,18 +410,18 @@ describe("validation", () => {
     (node): node is AgentNode => node.kind === "agent" && node.role === "review",
   )!;
 
-  test("the standard pipeline is valid", () => {
-    expect(problemsOf(STANDARD_PIPELINES.worktree, OFFERS, PLUGINS)).toEqual([]);
+  test("the example pipeline is valid", () => {
+    expect(problemsOf(EXAMPLE_PIPELINES.worktree, OFFERS, PLUGINS)).toEqual([]);
   });
 
   describe("a pull-request land", () => {
-    // The standard worktree pipeline landing by pull request, with `gates`
+    // The worktree example landing by pull request, with `gates`
     // between its review and its land.
     const landingBy = (gates: ReadonlyArray<"publish" | "land">): Pipeline => {
       const ids = gates.map((step) => `${step}-gate`);
       return {
         nodes: [
-          ...STANDARD_PIPELINES.worktree.nodes.flatMap((node): ReadonlyArray<PipelineNode> =>
+          ...EXAMPLE_PIPELINES.worktree.nodes.flatMap((node): ReadonlyArray<PipelineNode> =>
             node.kind === "land"
               ? [{ ...node, how: "pull-request" }]
               : node.kind === "gate" && node.step === "land"
@@ -486,50 +480,6 @@ describe("validation", () => {
       drawn: false,
     });
     expect(problemsOf(EMPTY_PIPELINE, OFFERS, PLUGINS)).toEqual([]);
-  });
-
-  test("each standard pipeline is valid, and is named by its blocks", () => {
-    const standards: ReadonlyArray<Standard> = [
-      { workspace: "direct" },
-      ...(["checkout", "worktree"] as const).flatMap((workspace) =>
-        LANDINGS.flatMap((how) => [
-          { workspace, how },
-          { workspace, how, onto: "develop" },
-        ]),
-      ),
-    ];
-    for (const standard of standards) {
-      const pipeline = standardPipeline(standard);
-      expect(problemsOf(pipeline, OFFERS, PLUGINS)).toEqual([]);
-      expect(standardOf(pipeline)).toEqual(Option.some(standard));
-      expect(standardOf({ nodes: pipeline.nodes.toReversed() })).toEqual(Option.some(standard));
-    }
-    for (const choice of WORKSPACE_CHOICES) {
-      expect(standardOf(STANDARD_PIPELINES[choice])).toEqual(
-        Option.some(
-          choice === "direct" ? { workspace: choice } : { workspace: choice, how: "merge" },
-        ),
-      );
-    }
-    const kinds = STANDARD_PIPELINES.direct.nodes.map((node) => node.kind);
-    expect(kinds).not.toContain("branch");
-    expect(kinds).toContain("done");
-    const pinned = {
-      nodes: STANDARD_PIPELINES.checkout.nodes.map((node) =>
-        node.id === "author" ? { ...node, model: "cheap" } : node,
-      ),
-    };
-    expect(standardOf(pinned)).toEqual(Option.none());
-  });
-
-  test("a standard pull-request land is behind a publish gate, and no other land is", () => {
-    const gates = (how: Landing) =>
-      standardPipeline({ workspace: "worktree", how }).nodes.flatMap((node) =>
-        node.kind === "gate" ? [node.step] : [],
-      );
-    expect(gates("pull-request")).toContain("publish");
-    expect(gates("merge")).not.toContain("publish");
-    expect(gates("fast-forward")).not.toContain("publish");
   });
 
   test("names a duplicate block, a loose wire and a filter that means nothing", () => {
@@ -883,7 +833,7 @@ describe("a check block", () => {
 
 describe("the Mermaid drawing", () => {
   test("draws every block and one arrow per wire", () => {
-    const lines = toMermaid(STANDARD_PIPELINES.worktree).split("\n");
+    const lines = toMermaid(EXAMPLE_PIPELINES.worktree).split("\n");
     expect(lines[0]).toBe("flowchart LR");
     // The author's done and already-done are two arrows to the same gate.
     expect(lines.filter((line) => line.includes("-->"))).toHaveLength(14);
@@ -901,7 +851,7 @@ describe("workspace blocks", () => {
       .filter((node) => node.id !== id)
       .map((node) => ("next" in node && node.next === id ? { ...node, next } : node)),
   });
-  const branchOnly = drop(STANDARD_PIPELINES.worktree, "worktree", "retry");
+  const branchOnly = drop(EXAMPLE_PIPELINES.worktree, "worktree", "retry");
   const direct = swap(drop(branchOnly, "branch", "retry"), { kind: "done", id: "land" });
   const workspaceOf = (pipeline: Pipeline, over: Partial<Facts> = {}) => {
     const placement = place(pipeline, facts(over));
@@ -911,10 +861,10 @@ describe("workspace blocks", () => {
   };
 
   test("each of the three shapes is valid, and places the agent in its workspace", () => {
-    for (const pipeline of [STANDARD_PIPELINES.worktree, branchOnly, direct]) {
+    for (const pipeline of [EXAMPLE_PIPELINES.worktree, branchOnly, direct]) {
       expect(problemsOf(pipeline, OFFERS, PLUGINS)).toEqual([]);
     }
-    expect(workspaceOf(STANDARD_PIPELINES.worktree)).toEqual(["author", "worktree"]);
+    expect(workspaceOf(EXAMPLE_PIPELINES.worktree)).toEqual(["author", "worktree"]);
     expect(workspaceOf(branchOnly)).toEqual(["author", "branch"]);
     expect(workspaceOf(direct)).toEqual(["author", "none"]);
   });
@@ -923,14 +873,14 @@ describe("workspace blocks", () => {
   const approved = { node: "review", id: "approved", name: "approved", commit: "c1" };
 
   test("a task in flight places at the same block as before the workspace blocks", () => {
-    const old = drop(drop(STANDARD_PIPELINES.worktree, "worktree", "retry"), "branch", "retry");
+    const old = drop(drop(EXAMPLE_PIPELINES.worktree, "worktree", "retry"), "branch", "retry");
     for (const over of [
       {},
       { status: "in_progress" as const },
       { status: "in_progress" as const, named: [done] },
       { status: "in_progress" as const, named: [done, approved] },
     ]) {
-      expect(at(STANDARD_PIPELINES.worktree, over)).toEqual(at(old, over));
+      expect(at(EXAMPLE_PIPELINES.worktree, over)).toEqual(at(old, over));
     }
   });
 
@@ -943,7 +893,7 @@ describe("workspace blocks", () => {
 
   test("refuses a worktree with no branch before it", () => {
     expect(
-      problemsOf(drop(STANDARD_PIPELINES.worktree, "branch", "worktree"), OFFERS, PLUGINS),
+      problemsOf(drop(EXAMPLE_PIPELINES.worktree, "branch", "worktree"), OFFERS, PLUGINS),
     ).toEqual([
       "a route from queue reaches worktree with no branch before it",
       "a route from queue reaches land with no branch before it",
@@ -958,7 +908,7 @@ describe("workspace blocks", () => {
 
   test("refuses a route from a branch that ends at done", () => {
     expect(
-      problemsOf(swap(STANDARD_PIPELINES.worktree, { kind: "done", id: "land" }), OFFERS, PLUGINS),
+      problemsOf(swap(EXAMPLE_PIPELINES.worktree, { kind: "done", id: "land" }), OFFERS, PLUGINS),
     ).toEqual(["a route from branch ends at land: work on this branch never lands"]);
   });
 
@@ -1014,7 +964,7 @@ describe("a cycle", () => {
   // The review sends a returned task straight back to the author's gate, a
   // wire inside the graph rather than a return to the queue.
   const looped = (returned: Exit): Pipeline => ({
-    nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+    nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
       node.id === "review" && node.kind === "agent"
         ? { ...node, exits: [{ id: "approved", name: "approved", to: "land-gate" }, returned] }
         : node,
@@ -1111,7 +1061,7 @@ describe("a cycle", () => {
 
 describe("exits", () => {
   const replace = (node: PipelineNode): Pipeline => ({
-    nodes: STANDARD_PIPELINES.worktree.nodes.map((n) => (n.id === node.id ? node : n)),
+    nodes: EXAMPLE_PIPELINES.worktree.nodes.map((n) => (n.id === node.id ? node : n)),
   });
   const review = (exits: ReadonlyArray<Exit>): PipelineNode => ({
     kind: "agent",
@@ -1229,7 +1179,7 @@ describe("the branch a task lands on", () => {
   // work through a second land block.
   const twoLands = (big: string | undefined): Pipeline => ({
     nodes: [
-      ...onto(STANDARD_PIPELINES.worktree, "develop").nodes.map((node) =>
+      ...onto(EXAMPLE_PIPELINES.worktree, "develop").nodes.map((node) =>
         node.id === "land-gate" && node.kind === "gate" ? { ...node, next: "size" } : node,
       ),
       { kind: "router", id: "size", routes: [{ when: "size>=3", to: "land-big" }], else: "land" },
@@ -1238,10 +1188,10 @@ describe("the branch a task lands on", () => {
   });
 
   test("is the onto the route's lands name, else the checkout's branch", () => {
-    expect(routeTarget(onto(STANDARD_PIPELINES.worktree, "develop"), facts())).toBe("develop");
-    expect(routeTarget(STANDARD_PIPELINES.worktree, facts())).toBeUndefined();
+    expect(routeTarget(onto(EXAMPLE_PIPELINES.worktree, "develop"), facts())).toBe("develop");
+    expect(routeTarget(EXAMPLE_PIPELINES.worktree, facts())).toBeUndefined();
     // A direct route has no branch, so it stays on the checkout's branch.
-    expect(routeTarget(onto(STANDARD_PIPELINES.direct, "develop"), facts())).toBeUndefined();
+    expect(routeTarget(onto(EXAMPLE_PIPELINES.direct, "develop"), facts())).toBeUndefined();
   });
 
   test("lands a branch reaches must name one target", () => {
@@ -1256,20 +1206,20 @@ describe("the branch a task lands on", () => {
 
   test("refuses an onto that names a task's branch", () => {
     expect(
-      problemsOf(onto(STANDARD_PIPELINES.worktree, "foreman/ts-123456"), OFFERS, PLUGINS),
+      problemsOf(onto(EXAMPLE_PIPELINES.worktree, "foreman/ts-123456"), OFFERS, PLUGINS),
     ).toContain('land lands onto "foreman/ts-123456", which is no branch a task lands on');
   });
 
   test("names the targets that must exist, and those the checkout must have out", () => {
-    expect(targetsOf(onto(STANDARD_PIPELINES.worktree, "develop"))).toEqual({
+    expect(targetsOf(onto(EXAMPLE_PIPELINES.worktree, "develop"))).toEqual({
       named: ["develop"],
       inCheckout: [],
     });
-    expect(targetsOf(onto(STANDARD_PIPELINES.checkout, "develop"))).toEqual({
+    expect(targetsOf(onto(EXAMPLE_PIPELINES.checkout, "develop"))).toEqual({
       named: ["develop"],
       inCheckout: ["develop"],
     });
-    expect(targetsOf(STANDARD_PIPELINES.checkout)).toEqual({ named: [], inCheckout: [] });
+    expect(targetsOf(EXAMPLE_PIPELINES.checkout)).toEqual({ named: [], inCheckout: [] });
   });
 });
 

@@ -2,11 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import { planFrom as plan } from "./plan.ts";
 import { DEFAULT_POLICY, type Policy } from "../policy.ts";
-import { place, type PipelineNode, STANDARD_PIPELINES } from "../pipeline.ts";
+import { place, type PipelineNode } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { authoredOn, charged, stoppedRun } from "../task-fixture.ts";
 import type { Item } from "../records.ts";
 import { active, PROJECT_PIPELINES, task, worker } from "./test-fixtures.ts";
+import { EXAMPLE_PIPELINES } from "../pipeline-fixture.ts";
 
 const dispatchesFor = (...args: Parameters<typeof plan>) => plan(...args).dispatches;
 
@@ -59,7 +60,7 @@ describe("the policy gate on dispatch", () => {
     // The gate reads the changes themselves, so a reading that publishes no
     // dirty row cannot let the start into the tree.
     const checkout = new Map([
-      ["foreman", { _tag: "Runs" as const, pipeline: STANDARD_PIPELINES.checkout, drawn: false }],
+      ["foreman", { _tag: "Runs" as const, pipeline: EXAMPLE_PIPELINES.checkout, drawn: false }],
     ]);
     const policy = allowing({ author: "on" });
 
@@ -118,8 +119,8 @@ describe("the policy gate on dispatch", () => {
   });
 
   describe("an agent block with slots of its own", () => {
-    // The standard pipeline with one author at a time.
-    const single = STANDARD_PIPELINES.worktree.nodes.map((node) =>
+    // The example pipeline with one author at a time.
+    const single = EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
       node.id === "author" ? { ...node, slots: 1 } : node,
     );
     const pipelines = new Map([
@@ -156,24 +157,23 @@ describe("the policy gate on dispatch", () => {
   });
 
   test("a command takes no slot and runs once its gate permits it", () => {
-    const checked = STANDARD_PIPELINES.worktree.nodes.flatMap(
-      (node): ReadonlyArray<PipelineNode> =>
-        node.kind === "agent" && node.id === "author"
-          ? [
-              { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
-              { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
-              {
-                kind: "command",
-                id: "lint",
-                of: "check",
-                set: { command: "bun run lint" },
-                exits: [
-                  { id: "passed", name: "passed", to: "review-gate" },
-                  { id: "failed", name: "failed", to: "queue", fails: "author" },
-                ],
-              },
-            ]
-          : [node],
+    const checked = EXAMPLE_PIPELINES.worktree.nodes.flatMap((node): ReadonlyArray<PipelineNode> =>
+      node.kind === "agent" && node.id === "author"
+        ? [
+            { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+            { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
+            {
+              kind: "command",
+              id: "lint",
+              of: "check",
+              set: { command: "bun run lint" },
+              exits: [
+                { id: "passed", name: "passed", to: "review-gate" },
+                { id: "failed", name: "failed", to: "queue", fails: "author" },
+              ],
+            },
+          ]
+        : [node],
     );
     const handed = active(authoredOn(task("ts-c", []), "cheap", true), undefined);
     const planFor = (steps: Partial<Policy["default"]>) =>
@@ -299,7 +299,7 @@ describe("the policy gate on dispatch", () => {
           drawn: true,
           pipeline: {
             nodes: [
-              ...STANDARD_PIPELINES.worktree.nodes.map((node) =>
+              ...EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
                 node.id === "start" ? { ...node, next: "second" } : node,
               ),
               { kind: "gate" as const, id: "second", step: "review" as const, next: "author" },

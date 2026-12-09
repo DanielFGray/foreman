@@ -150,7 +150,7 @@ const projectChecks = (projects: DoctorReading["projects"]): ReadonlyArray<Check
         : fail(
             `pipeline ${project.name}`,
             "none drawn: the project runs the empty pipeline and takes no task",
-            `foreman pipeline edit ${project.name} '{"_tag":"StartFrom","standard":"worktree"}' && foreman pipeline save ${project.name}`,
+            `draw one in the factory window, or copy an example from examples/blueprints into the pipelines file under "${project.name}"`,
             { project: project.name },
           ),
     ),

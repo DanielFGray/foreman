@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { Ladder } from "./ladder.ts";
-import { type Pipeline, STANDARD_PIPELINES } from "./pipeline.ts";
+import { type Pipeline } from "./pipeline.ts";
 import { configure } from "./pipeline-belt.ts";
-import { CHECKOUT_STAGES, pipelineOf } from "./pipeline-fixture.ts";
+import { CHECKOUT_STAGES, pipelineOf, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { traceOf, traceReport } from "./pipeline-trace.ts";
 
 const RULES = {
@@ -22,14 +22,14 @@ const RULES = {
   attemptsPerLevel: 2,
 };
 const REQUEST = { task: { labels: [], size: 2, priority: 2, parent: undefined }, events: [] };
-const SAVED = { pipeline: STANDARD_PIPELINES.worktree, drawn: true };
+const SAVED = { pipeline: EXAMPLE_PIPELINES.worktree, drawn: true };
 
 describe("traceReport", () => {
   test("traces the draft when the project has one, else the pipeline it runs", () => {
-    const sourceId = STANDARD_PIPELINES.worktree.nodes.find((node) => node.kind === "source")!.id;
+    const sourceId = EXAMPLE_PIPELINES.worktree.nodes.find((node) => node.kind === "source")!.id;
     // A draft whose source takes only research work leaves this task outside it.
     const draft = pipelineOf(
-      configure(STANDARD_PIPELINES.worktree, sourceId, {
+      configure(EXAMPLE_PIPELINES.worktree, sourceId, {
         kind: "source",
         filter: "label:research",
       }),
@@ -42,13 +42,13 @@ describe("traceReport", () => {
     expect(saved.source).toBe("saved");
     expect(saved.steps[0]!.placement._tag).toBe("At");
 
-    const standard = traceReport(
+    const undrawn = traceReport(
       "p",
       REQUEST,
-      { draft: undefined, live: { pipeline: STANDARD_PIPELINES.worktree, drawn: false } },
+      { draft: undefined, live: { pipeline: EXAMPLE_PIPELINES.worktree, drawn: false } },
       RULES,
     );
-    expect(standard.source).toBe("standard");
+    expect(undrawn.source).toBe("undrawn");
   });
 
   test("writes an absent value as null and names the chosen rung", () => {

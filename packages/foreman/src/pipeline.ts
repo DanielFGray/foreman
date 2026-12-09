@@ -737,7 +737,7 @@ export const warningsOf = (pipeline: Pipeline, plugins: Plugins): ReadonlyArray<
  * problems: a pipeline that only warns runs, and `warningsOf` lists them.
  *
  * A pipeline that fails is not run at all: its project takes no step. It never
- * falls back to the standard pipeline, because running a flow the operator did
+ * falls back to another pipeline, because running a flow the operator did
  * not draw is worse than stopping.
  */
 export const problemsOf = (
@@ -1098,7 +1098,7 @@ const isRole =
  * `already-done` is the claim; a reviewer's `approved` advances and `returned`
  * sends the task back to the queue charged to its author.
  */
-export const standardExits = (
+export const defaultExits = (
   node: { readonly kind: "agent"; readonly role: AgentNode["role"] },
   next: string | undefined,
 ): ReadonlyArray<Exit> =>
@@ -1113,155 +1113,10 @@ export const standardExits = (
       ];
 
 /**
- * Where a standard pipeline puts its agents (docs/workspace-blocks.md):
- *
- * - `checkout`: the operator's checkout, on the task's branch.
- * - `worktree`: a separate worktree, on the task's branch.
- * - `direct`: the operator's checkout, on the operator's branch. It has no
- *   branch to land, so it ends at `done`.
- */
-export const WORKSPACE_CHOICES = ["checkout", "worktree", "direct"] as const;
-export type WorkspaceChoice = (typeof WORKSPACE_CHOICES)[number];
-
-/**
- * A standard pipeline's choices: where agents work, and for a route on a
- * branch, how and onto which branch its land lands. A direct route has no
- * branch to land, so it takes no landing.
- */
-export type Standard =
-  | { readonly workspace: "direct" }
-  | {
-      readonly workspace: "checkout" | "worktree";
-      readonly how: Landing;
-      readonly onto?: string;
-    };
-
-/**
- * The standard pipeline of `standard`: author, review, then land (or done for
- * direct).
- *
- * A returned review goes straight to `climb`, keeping the claim and workspace.
- * The router sends queued retries there too, so the `climb` step governs
- * retries apart from a first try. A pull-request land takes a publish gate
- * between its land gate and itself, where a change of a land's `how` puts one
- * (`configure` in `src/pipeline-belt.ts`).
- */
-export function standardPipeline(standard: Standard): Pipeline {
-  if (standard.workspace === "direct") return standardRoute([], { kind: "done", id: "done" });
-  const land: LandNode = { kind: "land", id: "land", how: standard.how, onto: standard.onto };
-  const workspace: ReadonlyArray<PipelineNode> =
-    standard.workspace === "checkout"
-      ? [{ kind: "branch", id: "branch", next: "retry" }]
-      : [
-          { kind: "branch", id: "branch", next: "worktree" },
-          { kind: "worktree", id: "worktree", next: "retry" },
-        ];
-  return standard.how === "pull-request"
-    ? standardRoute(
-        workspace,
-        { kind: "gate", id: "publish-gate", step: "publish", next: "land" },
-        land,
-      )
-    : standardRoute(workspace, land);
-}
-
-/** Each workspace's standard pipeline with the default landing: a merge onto the checkout's branch. */
-export const STANDARD_PIPELINES = {
-  checkout: standardPipeline({ workspace: "checkout", how: "merge" }),
-  worktree: standardPipeline({ workspace: "worktree", how: "merge" }),
-  direct: standardPipeline({ workspace: "direct" }),
-} satisfies Record<WorkspaceChoice, Pipeline>;
-
-/**
  * The pipeline of a project that has drawn none: no block, so it takes no task.
  * The operator builds each project's pipeline from blocks.
  */
 export const EMPTY_PIPELINE: Pipeline = { nodes: [] };
-
-/**
- * The standard pipeline `drawing` is, if any. Reads the drawing as written: a
- * composite instance means it is not standard, even when its expansion would
- * match (`docs/composite-blocks.md`).
- */
-export const standardOf = (drawing: Drawing): Option.Option<Standard> => {
-  const nodes: Array<PipelineNode> = [];
-  for (const node of drawing.nodes) {
-    if (node.kind === "composite" || node.kind === "check") return Option.none();
-    nodes.push(node);
-  }
-  const pipeline: Pipeline = { nodes };
-  const has = (kind: PipelineNode["kind"]) => pipeline.nodes.some((node) => node.kind === kind);
-  const land = pipeline.nodes.find((node): node is LandNode => node.kind === "land");
-  const workspace = has("worktree") ? "worktree" : has("branch") ? "checkout" : "direct";
-  const candidate: Standard =
-    workspace === "direct"
-      ? { workspace }
-      : { workspace, how: land?.how ?? "merge", onto: land?.onto };
-  return sameBlocks(pipeline, standardPipeline(candidate)) ? Option.some(candidate) : Option.none();
-};
-
-/** A standard pipeline in words, as `pipeline show` names it. */
-export const describeStandard = (standard: Standard): string =>
-  standard.workspace === "direct"
-    ? "the standard direct pipeline"
-    : `the standard ${standard.workspace} pipeline, landing by ${standard.how} onto ${standard.onto ?? "the checkout's branch"}`;
-
-/** Whether two pipelines hold the same blocks, in any order. */
-const sameBlocks = (one: Pipeline, other: Pipeline): boolean => {
-  const encoded = (pipeline: Pipeline) =>
-    JSON.stringify(
-      S.encodeSync(Pipeline)(pipeline).nodes.toSorted((a, b) => a.id.localeCompare(b.id)),
-    );
-  return encoded(one) === encoded(other);
-};
-
-/**
- * The standard blocks after `workspace`, which leads from the source into the
- * router `retry`, ending with `end` after the land gate. A function
- * declaration, so the constants above can call it while the module loads.
- */
-function standardRoute(
-  workspace: ReadonlyArray<PipelineNode>,
-  ...end: readonly [PipelineNode, ...ReadonlyArray<PipelineNode>]
-): Pipeline {
-  return {
-    nodes: [
-      { kind: "source", id: "queue", filter: "", next: workspace[0]?.id ?? "retry" },
-      ...workspace,
-      {
-        kind: "router",
-        id: "retry",
-        routes: [
-          { when: "failed", to: "climb" },
-          { when: "attempts>=1", to: "climb" },
-        ],
-        else: "start",
-      },
-      { kind: "gate", id: "start", step: "author", next: "author" },
-      { kind: "gate", id: "climb", step: "climb", next: "author" },
-      {
-        kind: "agent",
-        id: "author",
-        role: "author",
-        model: "ladder",
-        exits: standardExits({ kind: "agent", role: "author" }, "review-gate"),
-      },
-      { kind: "gate", id: "review-gate", step: "review", next: "review" },
-      {
-        kind: "agent",
-        id: "review",
-        role: "review",
-        model: "reviewers",
-        exits: [
-          { id: "approved", name: "approved", to: "land-gate" },
-          { id: "returned", name: "returned", to: "climb", fails: "author" },
-        ],
-      },
-      { kind: "gate", id: "land-gate", step: "land", next: end[0].id },
-      ...end,
-    ],
-  };
-}
 
 /**
  * The pipeline as a Mermaid flowchart, one arrow per wire. A return to the

@@ -107,7 +107,7 @@ export const traceOf = (
 /** The pipelines a project could be traced through: its draft, if any, and the one it runs. */
 export interface TraceSources {
   readonly draft: Pipeline | undefined;
-  /** The pipeline the project runs, and whether the operator drew it or it is the standard one. */
+  /** The pipeline the project runs, and whether the operator drew it or it is the empty one. */
   readonly live: { readonly pipeline: Pipeline; readonly drawn: boolean };
 }
 
@@ -126,7 +126,7 @@ export const traceReport = (
   const traced = traceOf(request.task, request.events, { ...rules, pipeline });
   return {
     project,
-    source: sources.draft !== undefined ? "draft" : sources.live.drawn ? "saved" : "standard",
+    source: sources.draft !== undefined ? "draft" : sources.live.drawn ? "saved" : "undrawn",
     assumes: TRACE_ASSUMES,
     ladder: rules.ladder.map((rung) => rung.name),
     attemptsPerLevel: rules.attemptsPerLevel,

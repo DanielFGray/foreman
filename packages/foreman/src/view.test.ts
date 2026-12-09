@@ -14,7 +14,7 @@ import {
   staleReview,
 } from "./view.ts";
 import { DEFAULT_POLICY } from "./policy.ts";
-import { STANDARD_PIPELINES, type AgentNode } from "./pipeline.ts";
+import { type AgentNode } from "./pipeline.ts";
 import {
   publishedOf,
   publishedQueue,
@@ -28,6 +28,7 @@ import { BunServices } from "@effect/platform-bun";
 import { DateTime, Effect, Option, Schema as S } from "effect";
 import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const task = (id: string, status: TaskStatus, labels: ReadonlyArray<string>): Item => ({
   id,
@@ -640,7 +641,7 @@ describe("publishedOf", () => {
   });
 
   test("publishes where each task stands and which projects are stopped", () => {
-    const author = STANDARD_PIPELINES.worktree.nodes.find(
+    const author = EXAMPLE_PIPELINES.worktree.nodes.find(
       (node): node is AgentNode => node.kind === "agent" && node.role === "author",
     )!;
     const published = publishedOf(
@@ -746,7 +747,7 @@ describe("publishedOf", () => {
   });
 
   test("names the terminal of the role a placement's block runs, else none", () => {
-    const review = STANDARD_PIPELINES.worktree.nodes.find(
+    const review = EXAMPLE_PIPELINES.worktree.nodes.find(
       (node): node is AgentNode => node.kind === "agent" && node.role === "review",
     )!;
     const published = publishedOf(

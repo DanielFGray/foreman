@@ -193,7 +193,7 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
 /**
  * What one agent run works on. `workspace` decides what the agent may do to
  * the checkout and how it reads trunk; with none, the task works in a
- * worktree, as in the standard pipeline. `base` is the commit the work
+ * worktree, as in the worktree example blueprint. `base` is the commit the work
  * starts from, the only way to name the work on the operator's own branch.
  * `trunk` is the branch the work lands on, which the agent reads trunk from.
  * `verify` is the project's own verification command, which a reviewer is

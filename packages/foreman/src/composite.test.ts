@@ -10,10 +10,9 @@ import {
   type Pipeline,
   problemsOf,
   type SeatOffers,
-  STANDARD_PIPELINES,
 } from "./pipeline.ts";
 import { pipelineFor, projectPipeline } from "./pipeline-file.ts";
-import { PLUGINS } from "./pipeline-fixture.ts";
+import { PLUGINS, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const OFFERS: SeatOffers = {
   rungs: [
@@ -23,7 +22,7 @@ const OFFERS: SeatOffers = {
   reviewers: ["sharp", "opus"],
 };
 
-/** The review-gate + review pair from the standard checkout pipeline, as a definition. */
+/** The review-gate + review pair from the checkout example, as a definition. */
 const reviewLoop: CompositeDefinition = {
   entries: [{ id: "entry-review-gate", name: "review-gate", block: "review-gate" }],
   exits: [
@@ -59,7 +58,7 @@ const INSTRUCTIONS = new Map([
   ["review", "Read the diff."],
 ]);
 
-/** Standard checkout with the review loop replaced by one or two instances. */
+/** The checkout example with the review loop replaced by one or two instances. */
 const withReviewInstances = (
   ...instances: ReadonlyArray<{
     readonly id: string;
@@ -67,7 +66,7 @@ const withReviewInstances = (
     readonly set?: Record<string, string | number>;
   }>
 ): Drawing => {
-  const base = STANDARD_PIPELINES.checkout;
+  const base = EXAMPLE_PIPELINES.checkout;
   const without = base.nodes.filter((node) => node.id !== "review-gate" && node.id !== "review");
   const first = instances[0];
   if (first === undefined) throw new Error("withReviewInstances needs an instance");
@@ -330,7 +329,7 @@ describe("expand", () => {
       {
         pipelines: {
           broken: drawn,
-          fine: STANDARD_PIPELINES.checkout,
+          fine: EXAMPLE_PIPELINES.checkout,
         },
         composites: {},
       },
@@ -338,7 +337,7 @@ describe("expand", () => {
     );
     expect(projectPipeline(fineReading, undefined, OFFERS, INSTRUCTIONS, PLUGINS)).toEqual({
       _tag: "Runs",
-      pipeline: STANDARD_PIPELINES.checkout,
+      pipeline: EXAMPLE_PIPELINES.checkout,
       drawn: true,
     });
     const brokenReading = pipelineFor({ pipelines: { broken: drawn }, composites: {} }, "broken");
@@ -390,7 +389,7 @@ describe("expand", () => {
       projectPipeline(
         pipelineFor(
           {
-            pipelines: { broken: drawn, fine: STANDARD_PIPELINES.checkout },
+            pipelines: { broken: drawn, fine: EXAMPLE_PIPELINES.checkout },
             composites: looped,
           },
           "fine",

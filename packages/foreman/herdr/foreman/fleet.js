@@ -114,7 +114,7 @@ export class Fleet {
     return bar.child(controls)
       .child(div().text_color(t.muted).child(`${saved.tasks.length} tasks, ${report.slots} slot${report.slots === 1 ? "" : "s"}, ${report.hours} h`))
       .when(draft !== null, (el) => el.child(runLine(t, "draft", draft, saved)))
-      .child(runLine(t, saved.source === "standard" ? "standard" : "saved", saved, draft))
+      .child(runLine(t, saved.source, saved, draft))
       .child(h_flex().gap(8).items_center()
         .when(draft !== null, (el) => el.child(picker(t, "board", ["draft", "saved"], this.which, (which, cx) => { this.which = which; cx.notify(); })))
         .child(chip(t, this.playing === null ? "play" : "pause", "fleet-play", (cx) => this.play(cx)))

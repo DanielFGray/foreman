@@ -193,7 +193,7 @@ export const simulateReport = (
             ...played(draft.pipeline, true),
           },
     saved: {
-      source: live.drawn ? "saved" : "standard",
+      source: live.drawn ? "saved" : "undrawn",
       problems: live.problems,
       warnings: live.warnings,
       ...played(live.pipeline, live.drawn),

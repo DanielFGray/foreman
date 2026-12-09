@@ -28,7 +28,7 @@ export type TraceStepView = typeof TraceStepView.Type;
 
 export const TraceReportView = S.Struct({
   project: S.String,
-  source: S.Literals(["draft", "saved", "standard"]),
+  source: S.Literals(["draft", "saved", "undrawn"]),
   /** The facts the trace reads from the world instead of assuming (`TRACE_ASSUMES`). */
   assumes: S.Struct({ accounts: S.String, gates: S.String }),
   ladder: S.Array(S.String),

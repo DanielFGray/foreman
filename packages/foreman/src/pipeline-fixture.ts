@@ -1,5 +1,9 @@
+import { Schema as S } from "effect";
+import checkout from "../examples/blueprints/checkout.json";
+import direct from "../examples/blueprints/direct.json";
+import worktree from "../examples/blueprints/worktree.json";
 import { expand } from "./composite.ts";
-import { type Drawing, EMPTY_PIPELINE, type Pipeline } from "./pipeline.ts";
+import { type Drawing, EMPTY_PIPELINE, Pipeline } from "./pipeline.ts";
 import { insertOn } from "./pipeline-belt.ts";
 import { applyChange, type PipelineChange } from "./pipeline-edit.ts";
 import { type Plugins, pluginsOf } from "./plugins.ts";
@@ -18,6 +22,16 @@ export const pipelineOf = (drawing: Drawing): Pipeline => {
   return result.pipeline;
 };
 
+/**
+ * The example blueprints (`examples/blueprints/`) as engine pipelines. Tests
+ * read the files users copy, so an example cannot rot unnoticed.
+ */
+export const EXAMPLE_PIPELINES = {
+  checkout: S.decodeUnknownSync(Pipeline)(checkout),
+  worktree: S.decodeUnknownSync(Pipeline)(worktree),
+  direct: S.decodeUnknownSync(Pipeline)(direct),
+} satisfies Record<string, Pipeline>;
+
 /** `insertOn` for a wire the fixture has, so a test reads the result directly. */
 export const insertedOn = (...args: Parameters<typeof insertOn>) => {
   const inserted = insertOn(...args);
@@ -26,7 +40,7 @@ export const insertedOn = (...args: Parameters<typeof insertOn>) => {
 };
 
 /**
- * The standard checkout pipeline, built from nothing the way an operator
+ * The checkout example, built from nothing the way an operator
  * builds one: place each block by name, set it, then wire it.
  */
 export const CHECKOUT_BUILD: ReadonlyArray<PipelineChange> = [

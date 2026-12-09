@@ -1,7 +1,7 @@
-import { QUEUE, STANDARD_PIPELINES } from "./pipeline.ts";
+import { QUEUE } from "./pipeline.ts";
 import { Option } from "effect";
 import { addRoute, beltOf, rejoin } from "./pipeline-belt.ts";
-import { insertedOn, PLUGINS } from "./pipeline-fixture.ts";
+import { insertedOn, PLUGINS, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { describe, expect, it } from "bun:test";
 import {
   besideOf,
@@ -13,14 +13,14 @@ import {
 } from "./pipeline-layout.ts";
 
 const branched = () => {
-  const withRoute = addRoute(STANDARD_PIPELINES.worktree, "retry", "size>=3");
+  const withRoute = addRoute(EXAMPLE_PIPELINES.worktree, "retry", "size>=3");
   return insertedOn(withRoute, { from: "retry", port: 2 }, "gate", undefined, {}, PLUGINS).pipeline;
 };
 
 /** The review's approval led back to the start gate: a second back wire beside the returned one. */
 const looped = () =>
   Option.getOrThrow(
-    rejoin(STANDARD_PIPELINES.worktree, { from: "review", port: "exit:approved" }, "start"),
+    rejoin(EXAMPLE_PIPELINES.worktree, { from: "review", port: "exit:approved" }, "start"),
   );
 
 const crosses = (a: Point, b: Point, box: Box): boolean => {
@@ -31,9 +31,9 @@ const crosses = (a: Point, b: Point, box: Box): boolean => {
 
 describe("layoutOf", () => {
   for (const [name, pipeline, flow] of [
-    ["standard", STANDARD_PIPELINES.worktree, "across"],
+    ["worktree example", EXAMPLE_PIPELINES.worktree, "across"],
     ["branched", branched(), "across"],
-    ["standard", STANDARD_PIPELINES.worktree, "down"],
+    ["worktree example", EXAMPLE_PIPELINES.worktree, "down"],
     ["branched", branched(), "down"],
     ["looped", looped(), "across"],
     ["looped", looped(), "down"],
@@ -127,7 +127,7 @@ describe("layoutOf", () => {
   // The factory floor queues waiting tokens along a wire, back from the block it enters:
   // 4 tokens of 15px, plus a margin at each end.
   it("every forward wire is long enough to queue 4 tokens", () => {
-    const layout = layoutOf(beltOf(STANDARD_PIPELINES.worktree), "across");
+    const layout = layoutOf(beltOf(EXAMPLE_PIPELINES.worktree), "across");
     for (const { wire, points } of layout.wires) {
       if (wire.back || wire.to === undefined || wire.to === QUEUE) continue;
       const length = points
@@ -140,8 +140,8 @@ describe("layoutOf", () => {
     }
   });
 
-  it("the standard pipeline fits in about 1870px", () => {
-    const layout = layoutOf(beltOf(STANDARD_PIPELINES.worktree), "across");
+  it("the example pipeline fits in about 1870px", () => {
+    const layout = layoutOf(beltOf(EXAMPLE_PIPELINES.worktree), "across");
     expect(layout.width).toBeLessThan(1900);
   });
 });
@@ -179,7 +179,7 @@ describe("drawingOf", () => {
 
   it("draws a return to the queue as a stub that starts on its exit's edge", () => {
     const placed = rejoin(
-      STANDARD_PIPELINES.worktree,
+      EXAMPLE_PIPELINES.worktree,
       { from: "review", port: "exit:approved" },
       QUEUE,
     ).pipe(
@@ -208,13 +208,13 @@ describe("drawingOf", () => {
 
 describe("a drawing the operator positioned", () => {
   const positioned = {
-    ...STANDARD_PIPELINES.checkout,
+    ...EXAMPLE_PIPELINES.checkout,
     positions: { climb: { x: 300, y: 260 } },
   };
 
   it("draws a positioned block where it stands, and every other block where its belt put it", () => {
     const free = drawingOf(positioned, "across");
-    const belt = drawingOf(STANDARD_PIPELINES.checkout, "across");
+    const belt = drawingOf(EXAMPLE_PIPELINES.checkout, "across");
     const climb = free.blocks.find((block) => block.id === "climb")!;
     expect([climb.x, climb.y]).toEqual([300, 260]);
     for (const id of ["queue", "author", "review"]) {
@@ -260,42 +260,42 @@ describe("a drawing the operator positioned", () => {
   });
 
   it("draws a drawing with no stored position exactly as the belt lays it out", () => {
-    const belt = drawingOf(STANDARD_PIPELINES.checkout, "across");
-    expect(drawingOf({ ...STANDARD_PIPELINES.checkout, positions: {} }, "across")).toEqual(belt);
+    const belt = drawingOf(EXAMPLE_PIPELINES.checkout, "across");
+    expect(drawingOf({ ...EXAMPLE_PIPELINES.checkout, positions: {} }, "across")).toEqual(belt);
     // A position left for a block the drawing no longer has changes nothing.
     expect(
-      drawingOf({ ...STANDARD_PIPELINES.checkout, positions: { gone: { x: 9, y: 9 } } }, "across"),
+      drawingOf({ ...EXAMPLE_PIPELINES.checkout, positions: { gone: { x: 9, y: 9 } } }, "across"),
     ).toEqual(belt);
   });
 });
 
 describe("a block's size", () => {
-  const blockOf = (pipeline: typeof STANDARD_PIPELINES.worktree, id: string) =>
+  const blockOf = (pipeline: typeof EXAMPLE_PIPELINES.worktree, id: string) =>
     drawingOf(pipeline, "down").blocks.find((block) => block.id === id)!;
   const renamed = (from: string, to: string) => ({
-    nodes: STANDARD_PIPELINES.worktree.nodes.map((node) => {
+    nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) => {
       const named = node.id === from ? { ...node, id: to } : node;
       return "next" in named && named.next === from ? { ...named, next: to } : named;
     }),
   });
 
   it("widens with its id, so the renderer never cuts a long one", () => {
-    const short = blockOf(STANDARD_PIPELINES.worktree, "start");
+    const short = blockOf(EXAMPLE_PIPELINES.worktree, "start");
     const long = blockOf(renamed("start", "start-for-authors"), "start-for-authors");
     expect(long.w).toBeGreaterThan(short.w);
     expect(long.w - short.w).toBeGreaterThanOrEqual("start-for-authors".length - "start".length);
   });
 
   it("keeps a gate's mode chip and a three-digit count beside the id", () => {
-    const gate = blockOf(STANDARD_PIPELINES.worktree, "review-gate");
-    const plain = blockOf(STANDARD_PIPELINES.worktree, "worktree");
+    const gate = blockOf(EXAMPLE_PIPELINES.worktree, "review-gate");
+    const plain = blockOf(EXAMPLE_PIPELINES.worktree, "worktree");
     // Both ids are about as long, but only the gate draws a mode chip.
     expect(gate.w).toBeGreaterThan(plain.w + 20);
   });
 
   it("names a pull-request landing on its card", () => {
     const pipeline = {
-      nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+      nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
         node.kind === "land" ? { ...node, how: "pull-request" as const } : node,
       ),
     };

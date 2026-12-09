@@ -17,9 +17,9 @@ import {
   roundsOf,
   routedCommit,
 } from "./lap.ts";
-import { place, STANDARD_PIPELINES } from "./pipeline.ts";
+import { place } from "./pipeline.ts";
 import { renameExit, setEmpty } from "./pipeline-belt.ts";
-import { pipelineOf } from "./pipeline-fixture.ts";
+import { pipelineOf, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { Paths } from "./paths.ts";
 import { Records } from "./records.ts";
@@ -31,10 +31,10 @@ import { authorRun, authorDone, reviewRun } from "./task-fixture.ts";
 // ProjectTracker reads the policy file; a path with no file is the default, every project on tasks.
 process.env["FOREMAN_POLICY"] = join(tmpdir(), "foreman-test-no-policy", "policy.json");
 
-/** The block a reviewing task with these runs stands at on the standard pipeline. */
+/** The block a reviewing task with these runs stands at on the example pipeline. */
 const blockOf = (runs: ReadonlyArray<Run>, tip: string | undefined) => {
   const placement = place(
-    STANDARD_PIPELINES.worktree,
+    EXAMPLE_PIPELINES.worktree,
     factsOf(
       {
         status: "in_progress",
@@ -45,7 +45,7 @@ const blockOf = (runs: ReadonlyArray<Run>, tip: string | undefined) => {
         charges: [],
         tip,
       },
-      STANDARD_PIPELINES.worktree,
+      EXAMPLE_PIPELINES.worktree,
     ),
   );
   return placement._tag === "At" ? placement.node.id : placement._tag;
@@ -141,14 +141,14 @@ describe("a task's lap", () => {
   });
 
   test("reads the author's claim from the declared property of the exit it named", () => {
-    const pipeline = STANDARD_PIPELINES.worktree;
+    const pipeline = EXAMPLE_PIPELINES.worktree;
     const claimed = { runs: [authorRun("low", { open: false, ending: "already-done" })] };
     expect(authorClaim(claimed, pipeline)?.id).toBe("already-done");
     expect(authorClaim({ runs: [authorDone("low")] }, pipeline)).toBeUndefined();
   });
 
   test("a renamed claim exit keeps its meaning, and a claim exit by name alone has none", () => {
-    const pipeline = STANDARD_PIPELINES.worktree;
+    const pipeline = EXAMPLE_PIPELINES.worktree;
     const renamed = pipelineOf(renameExit(pipeline, "author", "already-done", "nothing-to-do"));
     const claimed = { runs: [authorRun("low", { open: false, ending: "already-done" })] };
     expect(authorClaim(claimed, renamed)?.name).toBe("nothing-to-do");
