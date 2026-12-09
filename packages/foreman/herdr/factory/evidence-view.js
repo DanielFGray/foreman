@@ -1,0 +1,126 @@
+// The accept card: a popup (`part: "evidence"`, another copy of this mod) that
+// shows the proof a task has before it lands, with accept and send back. It
+// holds its own connection to the UI server and asks `TaskEvidence` once; the
+// buttons run the same `TaskAction` the floor's action chips run.
+import { div } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { checking, closeOverlay, openOverlay, props } from "herdr";
+import { UiClient, reasonOf } from "./rpc.js";
+import { button } from "./parts.js";
+import { sectionsOf, verbsOf } from "./evidence.js";
+
+const SIZE = { width: 540, height: 600 };
+
+// Opens the card for `task` ({ key, label, actions }); `url` is the UI
+// server's, which the popup connects to by itself.
+export const openEvidence = (task, url) =>
+  openOverlay({
+    mod: "factory",
+    kind: "popup",
+    props: { part: "evidence", task, url },
+    ...SIZE,
+  });
+
+export const initEvidence = (view, cx) => {
+  view.evidence = null;
+  view.failed = null;
+  view.armed = false;
+  view.flash = null;
+  if (checking()) return;
+  const { task, url } = props();
+  view.client = new UiClient(url);
+  cx.spawn((cx) =>
+    view.client.run(cx, (state) => {
+      if (state === "live" && view.evidence === null) {
+        view.client.call("TaskEvidence", { id: task.key }).then(
+          (evidence) => {
+            view.evidence = evidence;
+            view.failed = null;
+            cx.notify();
+          },
+          (error) => {
+            view.failed = reasonOf(error);
+            cx.notify();
+          },
+        );
+      }
+      cx.notify();
+    }),
+  );
+};
+
+export const evidenceView = (t, view) => {
+  const { task } = props();
+  const { accept, sendBack } = verbsOf(task.actions);
+  const body = v_flex()
+    .id("evidence-body")
+    .flex_1()
+    .overflow_y_scroll()
+    .gap(8)
+    .p(2)
+    .children(bodyOf(t, view));
+  const verb = (choice, kind) => {
+    const armed = view.armed === choice.label;
+    return button(
+      t,
+      `evidence-${choice.label}`,
+      armed ? `${choice.label}?` : choice.label,
+      (cx) => {
+        if (choice.confirm && !armed) {
+          view.armed = choice.label;
+          cx.notify();
+          return;
+        }
+        run(view, cx, task.key, choice);
+      },
+      { kind: choice.confirm ? "danger" : kind, armed },
+    );
+  };
+  return v_flex()
+    .size_full()
+    .p(8)
+    .gap(6)
+    .bg(t.popover)
+    .text_color(t.foreground)
+    .text_size(12)
+    .child(div().text_color(t.muted).truncate().child(`${task.key}  ${task.label}`))
+    .child(body)
+    .when(view.flash !== null, (el) => el.child(div().text_color(t.blocked).child(view.flash)))
+    .child(
+      h_flex()
+        .gap(6)
+        .when(accept !== null, (el) => el.child(verb(accept, "primary")))
+        .when(sendBack !== null, (el) => el.child(verb(sendBack, "plain")))
+        .child(button(t, "evidence-close", "close", () => closeOverlay(props().overlay))),
+    );
+};
+
+// The lines of the card's body: what failed, a wait, or the evidence.
+const bodyOf = (t, view) => {
+  if (view.failed !== null) return [div().text_color(t.blocked).child(view.failed)];
+  if (view.evidence === null) return [div().text_color(t.muted).child("reading...")];
+  return [
+    div().font_semibold().child(`${view.evidence.id}  ${view.evidence.title}`),
+    ...sectionsOf(view.evidence).map((section) =>
+      v_flex()
+        .gap(2)
+        .child(div().text_color(t.muted).text_size(11).child(section.title))
+        .children(section.lines.map((line) => div().text_size(12).child(line)))
+        .when(section.more !== null, (el) =>
+          el.child(div().text_color(t.muted).text_size(11).child(section.more)),
+        ),
+    ),
+  ];
+};
+
+// Runs a choice's `TaskAction` and closes the card; a refusal stays on it.
+const run = (view, cx, key, choice) => {
+  view.armed = false;
+  view.client.call("TaskAction", { id: key, action: choice.action }).then(
+    () => closeOverlay(props().overlay),
+    (error) => {
+      view.flash = `${choice.label}: ${reasonOf(error)}`;
+      cx.notify();
+    },
+  );
+};

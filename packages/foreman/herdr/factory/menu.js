@@ -27,6 +27,20 @@ export const chipMenu = (chip) => {
   ];
 };
 
+// The menu of a task token: its accept card (`evidence-view.js`). `url` is the
+// UI server's, which the card's popup connects to.
+export const tokenMenu = (token, url) => [
+  {
+    id: "evidence",
+    label: "evidence",
+    act: {
+      do: "evidence",
+      task: { key: token.key, label: token.label, actions: token.actions },
+      url,
+    },
+  },
+];
+
 // The wanted spaces that still exist, with the count of terminals each holds.
 export const spaceRows = (ids, spaces, panes) =>
   ids.flatMap((id) => {

@@ -6,6 +6,7 @@ import { div } from "gpui-kit";
 import { v_flex, InputState, Input } from "gpui-base";
 import { closeOverlay, props, run } from "herdr";
 import { row } from "./parts.js";
+import { openEvidence } from "./evidence-view.js";
 import { showTerminal, windowTerminal } from "./show.js";
 
 const ITEM_HEIGHT = 26;
@@ -84,6 +85,7 @@ const pick = (view, item, cx) => {
   close();
   if (act.do === "show") showTerminal(act.chip);
   else if (act.do === "window") windowTerminal(act.chip);
+  else if (act.do === "evidence") openEvidence(act.task, act.url);
   else run(act.command, act.args);
 };
 
