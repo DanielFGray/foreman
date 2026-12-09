@@ -599,6 +599,18 @@ a model — so the ordinary rung is chosen again once the account resets.
   cannot succeed until the operator acts — no usage source, a missing key, an
   expired token — is `permanent` and repeats on every poll, so it is never
   logged; only a transient failure, which may clear by itself, is worth a line.
+- **Pace is a preference, never a wall.** A window is over pace when it will
+  run out before it resets: with `e` the elapsed fraction of its length, once
+  `e >= 0.1` and `usedPercent / e > 100`. An account is over pace when any
+  window is. `authorFor` passes over an over-pace rung while another peer of the
+  same level can take the task, and never climbs a level to avoid one;
+  `reviewerFor` passes over an over-pace reviewer before it prefers a model
+  other than the author's. When no other seat can take the task, the over-pace
+  one is used, because a wallet's pace is a forecast, not evidence of a wall.
+  The verdict is read once per tick with the allowances (`overPace`,
+  `pacedSeats` in `src/quota.ts`) and passed like `walled`, to every caller
+  that picks a seat. A window whose length the provider does not state has no
+  pace, and neither has an unreadable account: unknown room stays room.
 - **Every probe has 30 seconds.** The tick waits for every provider's reading,
   so one probe that never answers stops the fleet: `codex app-server` has
   waited all night for a reply after the machine slept. `boundedBy` interrupts
