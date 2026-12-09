@@ -64,8 +64,9 @@ func _init() -> void:
 	at = canvas.pos
 	for i in 3:
 		send(wheel(pointer, MOUSE_BUTTON_WHEEL_DOWN))
-	await process_frame
-	await process_frame
+	# One fixed 60 Hz step, not real frames: under load a frame's delta is
+	# long enough to finish the glide, which is not what this checks.
+	canvas._ease_camera(1.0 / 60.0)
 	var first: float = (canvas.pos - at).y * canvas.zoom
 	check("a scroll glides", first > 0.0 and first < 3.0 * canvas.PAN_STEP * 0.9, first)
 	await settle()
