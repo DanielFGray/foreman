@@ -40,7 +40,7 @@ export { pipelinesPath };
  * The pipelines file as stored: each project's drawing and the composite
  * definitions beside them.
  *
- * A missing file holds none, so every project runs the standard pipeline. A
+ * A missing file holds none, so every project runs the empty pipeline. A
  * file that does not decode holds none either, with the reason: what reads it
  * decides what an unreadable drawing stops.
  */
@@ -86,7 +86,7 @@ const readFile = (path: string) =>
 /**
  * Expansion of a project's drawing: either the engine pipeline, or the
  * expansion problems. Callers that need the drawing as written read
- * `pipelines[project]` themselves (`standardOf`, draft base).
+ * `pipelines[project]` themselves (the draft base).
  */
 export type PipelineReading =
   | { readonly _tag: "Expanded"; readonly pipeline: Pipeline; readonly drawn: boolean }
@@ -111,7 +111,7 @@ export const pipelineFor = (file: PipelinesFile, project: string): PipelineReadi
  * A project's pipeline as one reading found it.
  *
  * A stopped project takes no step, and `problems` says why: its drawing fails
- * validation, or the file does not decode. It never runs the standard pipeline
+ * validation, or the file does not decode. It never runs another pipeline
  * instead, because a flow the operator did not draw is worse than stopping.
  * A definition that decodes but fails expansion stops only the projects that
  * use it.

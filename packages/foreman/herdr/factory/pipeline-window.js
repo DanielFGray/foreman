@@ -19,8 +19,6 @@ import { pipelineSpec } from "./windows.js";
 import { fillZoom } from "./view.js";
 
 const INSPECTOR_WIDTH = 380;
-// The standard pipelines a project with none can start from (`StartFrom`).
-const STANDARDS = ["checkout", "worktree", "direct"];
 
 export const openPipeline = (project, url) => openOverlay(pipelineSpec(project, url));
 
@@ -168,7 +166,7 @@ const drawingOf = (t, view) => {
   const drawing = desk.drawingOf(project);
   if (drawing === undefined) return div().text_color(t.muted).child("drawing…");
   if (drawing.failed !== undefined) return div().text_color(t.blocked).child(drawing.failed);
-  if (drawing.blocks.length === 0) return starting(t, view);
+  if (drawing.blocks.length === 0) return starting(t);
   if (!view.fitted) fit(view);
   const definitionOpen = desk.lines.get(project)?.definition != null;
   return projectDrawing(
@@ -186,18 +184,13 @@ const drawingOf = (t, view) => {
   );
 };
 
-// A project with no blocks starts from one of the standard pipelines (`StartFrom`).
-const starting = (t, { desk, project }) =>
-  h_flex()
-    .gap(6)
-    .items_center()
-    .child(div().text_color(t.muted).child("no pipeline yet, start from"))
-    .children(
-      STANDARDS.map((standard) =>
-        button(t, `start-from-${standard}`, standard, (cx) =>
-          desk.change({ _tag: "StartFrom", standard }, cx),
-        ),
-      ),
+// A project with no blocks has nothing to draw yet. The "+ source" chip in the
+// tool row above is how its drawing starts.
+const starting = (t) =>
+  div()
+    .text_color(t.muted)
+    .child(
+      "no pipeline yet: add a source with + source above, or copy an example from examples/blueprints",
     );
 
 // The selected block's inspector, with the tasks standing at it.

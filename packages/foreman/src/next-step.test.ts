@@ -5,13 +5,14 @@ import { planFrom, reviewable } from "./dispatcher/index.ts";
 import type { Ladder } from "./ladder.ts";
 import { authoredBy, reviewedBy } from "./lap.ts";
 import { DEFAULT_POLICY, type Policy } from "./policy.ts";
-import { isUnderReview, place, type Placement, STANDARD_PIPELINES } from "./pipeline.ts";
+import { isUnderReview, place, type Placement } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import type { Item, TaskStatus } from "./records.ts";
 import { queueFrom } from "./queue.ts";
 import type { Landing } from "./repository.ts";
 import type { TaskPhase } from "./task-phase.ts";
 import { authorRun, authorDone, charged, reviewRun, withRuns } from "./task-fixture.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 /**
  * The step a task takes next after each way settle can find a run ended, and
@@ -21,8 +22,8 @@ import { authorRun, authorDone, charged, reviewRun, withRuns } from "./task-fixt
  * takes from there: `author` or `climb` for an author, `review`, `land`, or
  * `none` when no step is due (the task is done, parked, or its run is still
  * going). `step` is the step the fixed flow took before placement replaced
- * it, so the standard pipeline must take the same one. `at` is where the task
- * stands in the standard pipeline: the block, its state, and the gate on the
+ * it, so the example pipeline must take the same one. `at` is where the task
+ * stands in the example pipeline: the block, its state, and the gate on the
  * route to it.
  *
  * A parked task is placed waiting at the author, and takes no
@@ -251,7 +252,7 @@ const ASKING: Policy = {
   default: { author: "ask", climb: "ask", review: "ask", publish: "off", land: "ask" },
 };
 
-/** Where the task stands in the standard pipeline, in words. */
+/** Where the task stands in the example pipeline, in words. */
 const at = (placement: Placement): string =>
   placement._tag === "Outside"
     ? "outside"
@@ -277,13 +278,13 @@ const placedStep = (item: Item): string => {
         }).queue
       : [];
   // Under review when placement puts the task past the author's running turn.
-  const placement = place(STANDARD_PIPELINES.worktree, factsOf(item, STANDARD_PIPELINES.worktree));
+  const placement = place(EXAMPLE_PIPELINES.worktree, factsOf(item, EXAMPLE_PIPELINES.worktree));
   const review = isUnderReview(placement)
     ? reviewable(
         [{ task: item, worker: undefined, kind: reviewedBy(item) ?? authoredBy(item) }],
         new Set([item.id]),
         new Map([
-          [item.project, { _tag: "Runs", pipeline: STANDARD_PIPELINES.worktree, drawn: false }],
+          [item.project, { _tag: "Runs", pipeline: EXAMPLE_PIPELINES.worktree, drawn: false }],
         ]),
       ).review
     : [];
@@ -296,7 +297,7 @@ const placedStep = (item: Item): string => {
     policy: ASKING,
     scopes: new Map<string, ReadonlySet<string>>(),
     pipelines: new Map([
-      ["foreman", { _tag: "Runs", pipeline: STANDARD_PIPELINES.worktree, drawn: false }],
+      ["foreman", { _tag: "Runs", pipeline: EXAMPLE_PIPELINES.worktree, drawn: false }],
     ]),
     placed: [],
     changes: new Map(),
@@ -309,7 +310,7 @@ describe("the next step after a run ends", () => {
   for (const row of PHASES) {
     test(`${row.phase} (${row.after}) → ${row.step} at ${row.at}`, () => {
       expect(
-        at(place(STANDARD_PIPELINES.worktree, factsOf(row.task, STANDARD_PIPELINES.worktree))),
+        at(place(EXAMPLE_PIPELINES.worktree, factsOf(row.task, EXAMPLE_PIPELINES.worktree))),
       ).toBe(row.at);
       expect(placedStep(row.task)).toBe(row.step);
     });
@@ -320,7 +321,7 @@ describe("the next step after a landing", () => {
   for (const row of LANDINGS) {
     test(`${row.result} (${row.after}) → ${row.step} at ${row.at}`, () => {
       expect(
-        at(place(STANDARD_PIPELINES.worktree, factsOf(row.task, STANDARD_PIPELINES.worktree))),
+        at(place(EXAMPLE_PIPELINES.worktree, factsOf(row.task, EXAMPLE_PIPELINES.worktree))),
       ).toBe(row.at);
       expect(placedStep(row.task)).toBe(row.step);
     });

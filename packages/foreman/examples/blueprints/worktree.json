@@ -1,0 +1,102 @@
+{
+  "nodes": [
+    {
+      "kind": "source",
+      "id": "queue",
+      "filter": "",
+      "next": "branch"
+    },
+    {
+      "kind": "branch",
+      "id": "branch",
+      "next": "worktree"
+    },
+    {
+      "kind": "worktree",
+      "id": "worktree",
+      "next": "retry"
+    },
+    {
+      "kind": "router",
+      "id": "retry",
+      "routes": [
+        {
+          "when": "failed",
+          "to": "climb"
+        },
+        {
+          "when": "attempts>=1",
+          "to": "climb"
+        }
+      ],
+      "else": "start"
+    },
+    {
+      "kind": "gate",
+      "id": "start",
+      "step": "author",
+      "next": "author"
+    },
+    {
+      "kind": "gate",
+      "id": "climb",
+      "step": "climb",
+      "next": "author"
+    },
+    {
+      "kind": "agent",
+      "id": "author",
+      "role": "author",
+      "model": "ladder",
+      "exits": [
+        {
+          "id": "done",
+          "name": "done",
+          "to": "review-gate"
+        },
+        {
+          "id": "already-done",
+          "name": "already-done",
+          "to": "review-gate",
+          "empty": "claim"
+        }
+      ]
+    },
+    {
+      "kind": "gate",
+      "id": "review-gate",
+      "step": "review",
+      "next": "review"
+    },
+    {
+      "kind": "agent",
+      "id": "review",
+      "role": "review",
+      "model": "reviewers",
+      "exits": [
+        {
+          "id": "approved",
+          "name": "approved",
+          "to": "land-gate"
+        },
+        {
+          "id": "returned",
+          "name": "returned",
+          "to": "climb",
+          "fails": "author"
+        }
+      ]
+    },
+    {
+      "kind": "gate",
+      "id": "land-gate",
+      "step": "land",
+      "next": "land"
+    },
+    {
+      "kind": "land",
+      "id": "land",
+      "how": "merge"
+    }
+  ]
+}

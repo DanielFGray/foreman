@@ -6,15 +6,9 @@ import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option, Schema as S } from "effect";
 import { Paths } from "./paths.ts";
 import { Policy, schedulesOf } from "./policy.ts";
-import {
-  type AgentNode,
-  instructionProblems,
-  instructionsOf,
-  STANDARD_PIPELINES,
-  type Workspace,
-} from "./pipeline.ts";
+import { type AgentNode, instructionProblems, instructionsOf, type Workspace } from "./pipeline.ts";
 import { renameExit } from "./pipeline-belt.ts";
-import { pipelineOf } from "./pipeline-fixture.ts";
+import { pipelineOf, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { Prompts, STALE_BRIEF_COMMITS } from "./prompt.ts";
 import type { Item } from "./records.ts";
 import type { CatchUp } from "./repository.ts";
@@ -35,7 +29,7 @@ const run = (f: (prompts: Prompts["Service"]) => Effect.Effect<string, unknown>)
     prompt.replace(/\s+/g, " "),
   );
 
-const blockOf = (role: AgentNode["role"], pipeline = STANDARD_PIPELINES.worktree): AgentNode => {
+const blockOf = (role: AgentNode["role"], pipeline = EXAMPLE_PIPELINES.worktree): AgentNode => {
   const block = pipeline.nodes.find(
     (node): node is AgentNode => node.kind === "agent" && node.role === role,
   );
@@ -58,7 +52,7 @@ const authorPrompt = (
     workspace,
     base,
     trunk: "develop",
-    pipeline: STANDARD_PIPELINES.worktree,
+    pipeline: EXAMPLE_PIPELINES.worktree,
   });
 
 const reviewPrompt = (
@@ -78,7 +72,7 @@ const reviewPrompt = (
     base,
     trunk: "develop",
     verify,
-    pipeline: STANDARD_PIPELINES.worktree,
+    pipeline: EXAMPLE_PIPELINES.worktree,
   });
 const item: Item = {
   id: "ts-123456",
@@ -431,7 +425,7 @@ describe("Prompts", () => {
     ]);
     expect(
       instructionProblems(
-        STANDARD_PIPELINES.worktree,
+        EXAMPLE_PIPELINES.worktree,
         new Map([
           ["author", "{{ base }}"],
           ["review", ""],
@@ -490,7 +484,7 @@ describe("Prompts", () => {
 // block itself.
 describe("the instructions foreman ships for agent blocks", () => {
   const exitNames = new Set(
-    Object.values(STANDARD_PIPELINES).flatMap((pipeline) =>
+    Object.values(EXAMPLE_PIPELINES).flatMap((pipeline) =>
       pipeline.nodes.flatMap((node) =>
         node.kind === "agent" || node.kind === "command" ? node.exits.map((exit) => exit.name) : [],
       ),
@@ -498,7 +492,7 @@ describe("the instructions foreman ships for agent blocks", () => {
   );
 
   const shipped = new Set(
-    Object.values(STANDARD_PIPELINES).flatMap((pipeline) =>
+    Object.values(EXAMPLE_PIPELINES).flatMap((pipeline) =>
       pipeline.nodes.flatMap((node) => (node.kind === "agent" ? [instructionsOf(node)] : [])),
     ),
   );
@@ -513,7 +507,7 @@ describe("the instructions foreman ships for agent blocks", () => {
 
   test("the claim guidance follows the declared claim, under the name it is drawn with", async () => {
     const pipeline = pipelineOf(
-      renameExit(STANDARD_PIPELINES.worktree, "author", "already-done", "nothing-to-do"),
+      renameExit(EXAMPLE_PIPELINES.worktree, "author", "already-done", "nothing-to-do"),
     );
     const author = blockOf("author", pipeline);
     const prompt = (block: AgentNode) =>
@@ -663,7 +657,7 @@ describe("an author on old work", () => {
         workspace: "worktree",
         base: "abc1234",
         trunk: "develop",
-        pipeline: STANDARD_PIPELINES.worktree,
+        pipeline: EXAMPLE_PIPELINES.worktree,
         ...extra,
       }),
     );

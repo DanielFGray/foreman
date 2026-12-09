@@ -5,12 +5,12 @@ import { Command } from "effect/cli";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { compositeCommand } from "./composite-command.ts";
 import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { Paths } from "./paths.ts";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-composite-command-"));
 const path = join(folder, "pipelines.json");
@@ -108,7 +108,7 @@ const reviewLoop = {
 };
 
 const pipelineWithReviewLoop = (of = "review-loop") => {
-  const nodes = STANDARD_PIPELINES.checkout.nodes
+  const nodes = EXAMPLE_PIPELINES.checkout.nodes
     .filter((node) => node.id !== "review-gate" && node.id !== "review")
     .map((node) =>
       node.kind === "agent" && node.id === "author"
@@ -342,7 +342,7 @@ describe("foreman composite", () => {
   });
 
   test("a definition a project draft made is not readable until that draft is saved", async () => {
-    writeFileSync(path, JSON.stringify({ pipelines: { amux: STANDARD_PIPELINES.checkout } }));
+    writeFileSync(path, JSON.stringify({ pipelines: { amux: EXAMPLE_PIPELINES.checkout } }));
     await runPipeline(
       "edit",
       "amux",

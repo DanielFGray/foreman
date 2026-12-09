@@ -31,12 +31,11 @@ Agents work where the blocks before them put the task:
 | none                    | your checkout       | your current branch (`direct`) |
 
 A project with no drawn pipeline runs the empty pipeline and takes no task. An
-empty drawing can start from the standard pipeline of one of these workspaces:
-the palette's Start from on the project's page, or `foreman pipeline edit` with
-`{"_tag":"StartFrom","standard":"worktree"}` (or `checkout`, `direct`). The
-start goes into the draft like any edit, so the operator changes the land's
-`how` and `onto` there and saves. A start is refused on a drawing that has
-blocks, so a hand-drawn pipeline is never lost.
+empty drawing starts with `+ source` in the factory window or
+`foreman pipeline edit` with `AddSource`. Each of these workspaces has an
+example blueprint to copy into the pipelines file (`examples/blueprints/`:
+`worktree.json`, `checkout.json`, `direct.json`); the operator changes the
+land's `how` and `onto` in a draft and saves.
 
 A worktree task can be served for a look. `foreman preview <task>` runs the
 project's `scripts/preview` in the task's worktree, in the hc terminal

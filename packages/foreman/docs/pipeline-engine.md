@@ -5,10 +5,9 @@ A **pipeline** is the flow each project runs. It is a graph of **blocks**
 runs the block where the task stands. A project with no pipeline runs the
 **empty pipeline** (`EMPTY_PIPELINE`): no block, so it takes no task, and it is
 valid. The operator builds each project's pipeline from blocks, in the page or
-with `foreman pipeline edit`, or starts an empty drawing from a standard
-pipeline (`StartFrom`, one of `STANDARD_PIPELINES`) and edits it. Foreman
-applies none by default. The standard pipelines are those starts, and the
-drawing a pipeline built from nothing must be able to reach.
+with `foreman pipeline edit`, or copies an example blueprint
+(`examples/blueprints/`) into the pipelines file and edits it. Foreman knows no
+pipeline and applies none by default.
 
 The executors do the work inside a block: dispatching an agent into the task's
 worktree, reading how its run ended, landing, usage walls, trials and teardown.
@@ -54,9 +53,9 @@ exit is evidence of what the agent said. Its wire is read from the drawing as
 it is now, so an edit to the wire moves the task.
 
 An exit may wire back to an earlier block, so the graph may hold a cycle.
-Validation refuses a cycle that cannot end. In the standard pipeline, a returned
+Validation refuses a cycle that cannot end. In the worktree example, a returned
 review follows a cycle through the `climb` gate to the next author, and keeps
-the claim and the workspace. See "The standard pipeline, drawn with exits" in
+the claim and the workspace. See "The worktree example, drawn with exits" in
 `agent-exits.md`. A saved pipeline keeps its drawn returns to the queue.
 
 ## Blocks
@@ -90,7 +89,7 @@ not a work block: readers see only its expansion.
 | command of `check` | `passed`: `command` exits 0 on the branch tip, or fails at the commit the branch was cut from as well                | `failed`: `command` fails twice on the tip and passes where the branch was cut (`fails: author`, with the output in the task's log) |
 | other command      | the exit its plugin names: a status, or the first line of stdout (`docs/command-blocks.md`, section 2)               | the same rule, wired by the operator                                                                                                |
 
-This table is the standard wiring. An operator may wire any exit to any block
+This table is the example blueprints' wiring. An operator may wire any exit to any block
 or to `queue`. An exit with `fails: author` charges the rung of the task's last
 author run. An exit with `fails: self` charges the author block's own rung.
 
@@ -343,7 +342,7 @@ them:
 ## Validation
 
 A pipeline that fails validation is not run. The reading says why, and the
-project takes no step. It never falls back to the standard pipeline, because
+project takes no step. It never falls back to another pipeline, because
 running a flow the operator did not draw is worse than stopping.
 
 - Block kinds and props as above, including `composite`. A block id holds no
@@ -414,19 +413,22 @@ running a flow the operator did not draw is worse than stopping.
 These are reachability checks with `effect/Graph`. The same graph finds cycles and
 draws the pipeline as Mermaid (`foreman pipeline show`).
 
-## The standard pipeline
+## The example blueprints
 
-The standard pipeline takes a workspace and, for a route on a branch, a landing:
-`standardPipeline` in `src/pipeline.ts`. The blocks between the source and the
-router say where the agents work:
+Foreman ships three drawings in `examples/blueprints/` to copy by hand, and
+runs none of them unless the operator copies one into the pipelines file
+(`examples/blueprints/README.md`). Tests read the files, so an example cannot
+rot: each decodes as a `Drawing` and expands with no problems
+(`src/example-blueprints.test.ts`). They differ in where the agents work, which
+is the blocks between the source and the router:
 
-- `branch`: the operator's checkout. This is the default.
-- `branch → worktree`: a worktree.
-- none: direct. Direct ends at `done` in place of `land`, so it takes no landing.
+- `checkout.json`: `branch`, the operator's checkout on the task's branch.
+- `worktree.json`: `branch → worktree`, a worktree on the task's branch.
+- `direct.json`: no workspace block. It ends at `done` in place of `land`.
 
-The other two end at a land with the `how` and `onto` given. The default is
-`merge` with no `onto`. A pull-request land takes a publish gate between its land
-gate and itself.
+The other two end at a land that merges onto the checkout's branch. A land set
+to `pull-request` takes a publish gate between its land gate and itself, which
+`foreman pipeline edit` adds with the change of `how`.
 
 ```
 source(all) → workspace blocks
@@ -437,11 +439,6 @@ gate(author), gate(climb) → agent(author, ladder)
   → gate(review) → agent(review, above)
   → gate(land) → [gate(publish), pull-request only] → land
 ```
-
-A pipeline is standard when it holds the same blocks as the standard pipeline of
-its own workspace blocks and land, in any order (`standardOf`). `standardOf`
-reads the pipeline as written, so a pipeline with a composite instance is not
-standard. `pipeline show` names a standard drawing.
 
 The router is `authorStep` in `src/policy.ts`, drawn as a block. A conflict
 returns with no evidence. So the router reads the same labels as before, and the

@@ -1,16 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { expand } from "./composite.ts";
 import { applyChange, applyDefinitionChange, type CompositeChange } from "./pipeline-edit.ts";
-import {
-  type Composites,
-  type Drawing,
-  problemsOf,
-  type SeatOffers,
-  STANDARD_PIPELINES,
-} from "./pipeline.ts";
+import { type Composites, type Drawing, problemsOf, type SeatOffers } from "./pipeline.ts";
 import { makeComposite, setParam, unpack } from "./pipeline-belt.ts";
 import { writtenDrawingOf } from "./pipeline-layout.ts";
-import { PLUGINS } from "./pipeline-fixture.ts";
+import { PLUGINS, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const OFFERS: SeatOffers = {
   rungs: [
@@ -38,9 +32,9 @@ const sameExpansion = (before: Drawing, after: Drawing, composites: Composites) 
   );
 };
 
-describe("MakeComposite round-trips on the standard pipeline", () => {
+describe("MakeComposite round-trips on the example pipeline", () => {
   test("the review loop expands to the same graph, ids and validation", () => {
-    const before = STANDARD_PIPELINES.checkout;
+    const before = EXAMPLE_PIPELINES.checkout;
     const made = makeComposite(before, ["review-gate", "review"], "review-loop");
     expect(made._tag).toBe("Made");
     if (made._tag !== "Made") return;
@@ -51,7 +45,7 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
 
   test("positions stay on the blocks the drawing keeps, and go with the blocks it packs", () => {
     const before = {
-      ...STANDARD_PIPELINES.checkout,
+      ...EXAMPLE_PIPELINES.checkout,
       positions: { queue: { x: 10, y: 20 }, review: { x: 30, y: 40 } },
     };
     const made = makeComposite(before, ["review-gate", "review"], "review-loop");
@@ -61,7 +55,7 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
   });
 
   test("the author alone expands to the same graph, ids and validation", () => {
-    const before = STANDARD_PIPELINES.checkout;
+    const before = EXAMPLE_PIPELINES.checkout;
     const made = makeComposite(before, ["author"], "author-step");
     expect(made._tag).toBe("Made");
     if (made._tag !== "Made") return;
@@ -69,7 +63,7 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
   });
 
   test("the land tail expands to the same graph, ids and validation", () => {
-    const before = STANDARD_PIPELINES.checkout;
+    const before = EXAMPLE_PIPELINES.checkout;
     const made = makeComposite(before, ["land-gate", "land"], "land-tail");
     expect(made._tag).toBe("Made");
     if (made._tag !== "Made") return;
@@ -77,7 +71,7 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
   });
 
   test("start + climb + author makes two entries, keeps ids and validation, and leaves a task at the author in place", () => {
-    const before = STANDARD_PIPELINES.checkout;
+    const before = EXAMPLE_PIPELINES.checkout;
     const made = makeComposite(before, ["start", "climb", "author"], "authors");
     expect(made._tag).toBe("Made");
     if (made._tag !== "Made") return;
@@ -89,11 +83,7 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
   });
 
   test("a second instance with both entries wired validates", () => {
-    const made = makeComposite(
-      STANDARD_PIPELINES.checkout,
-      ["start", "climb", "author"],
-      "authors",
-    );
+    const made = makeComposite(EXAMPLE_PIPELINES.checkout, ["start", "climb", "author"], "authors");
     if (made._tag !== "Made") throw new Error("expected Made");
     const [climb, start] = made.definition.entries;
     const second = {
@@ -123,7 +113,7 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
   });
 
   test("a block id holding a slash is a validation problem", () => {
-    const pipeline = expansionOf(STANDARD_PIPELINES.checkout, {});
+    const pipeline = expansionOf(EXAMPLE_PIPELINES.checkout, {});
     const renamed = {
       nodes: pipeline.nodes.map((node) =>
         node.id === "review" ? { ...node, id: "re/view" } : node,
@@ -133,11 +123,7 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
   });
 
   test("Rejoin to <instance>/<entry id> is allowed, and to an unknown entry is not", () => {
-    const made = makeComposite(
-      STANDARD_PIPELINES.checkout,
-      ["start", "climb", "author"],
-      "authors",
-    );
+    const made = makeComposite(EXAMPLE_PIPELINES.checkout, ["start", "climb", "author"], "authors");
     if (made._tag !== "Made") throw new Error("expected Made");
     const composites = { authors: made.definition };
     const wire = { from: "review", port: "exit:returned" } as const;
@@ -160,7 +146,7 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
   });
 
   test("Unpack of a made instance restores the same expansion", () => {
-    const before = STANDARD_PIPELINES.checkout;
+    const before = EXAMPLE_PIPELINES.checkout;
     const made = makeComposite(before, ["review-gate", "review"], "review-loop");
     expect(made._tag).toBe("Made");
     if (made._tag !== "Made") return;
@@ -178,7 +164,7 @@ describe("MakeComposite round-trips on the standard pipeline", () => {
 describe("SetParam and InsertOn composite through applyChange", () => {
   test("SetParam sets a parameter on an instance", () => {
     const made = makeComposite(
-      STANDARD_PIPELINES.checkout,
+      EXAMPLE_PIPELINES.checkout,
       ["review-gate", "review"],
       "review-loop",
     );
@@ -208,7 +194,7 @@ describe("SetParam and InsertOn composite through applyChange", () => {
 
   test("InsertOn kind composite places an instance with prefix <id>.", () => {
     const made = makeComposite(
-      STANDARD_PIPELINES.checkout,
+      EXAMPLE_PIPELINES.checkout,
       ["review-gate", "review"],
       "review-loop",
     );
@@ -216,7 +202,7 @@ describe("SetParam and InsertOn composite through applyChange", () => {
     if (made._tag !== "Made") return;
     const composites = { "review-loop": made.definition };
     const result = applyChange(
-      STANDARD_PIPELINES.checkout,
+      EXAMPLE_PIPELINES.checkout,
       {
         _tag: "InsertOn",
         wire: { from: "author", port: "exit:done" },
@@ -240,7 +226,7 @@ describe("SetParam and InsertOn composite through applyChange", () => {
 
   test("MakeComposite through applyChange returns the definition", () => {
     const result = applyChange(
-      STANDARD_PIPELINES.checkout,
+      EXAMPLE_PIPELINES.checkout,
       {
         _tag: "MakeComposite",
         ids: ["author"],
@@ -409,11 +395,7 @@ describe("MakeComposite names an exit as the exit of its source block", () => {
 
 describe("the entry verbs on a definition", () => {
   const authors = () => {
-    const made = makeComposite(
-      STANDARD_PIPELINES.checkout,
-      ["start", "climb", "author"],
-      "authors",
-    );
+    const made = makeComposite(EXAMPLE_PIPELINES.checkout, ["start", "climb", "author"], "authors");
     if (made._tag !== "Made") throw new Error("expected Made");
     return made.definition;
   };
@@ -499,11 +481,7 @@ describe("the entry verbs on a definition", () => {
 
 describe("the written drawing of a multi-entry instance", () => {
   test("lists one way in per entry, and a wire into a later entry ends on the instance and names it", () => {
-    const made = makeComposite(
-      STANDARD_PIPELINES.checkout,
-      ["start", "climb", "author"],
-      "authors",
-    );
+    const made = makeComposite(EXAMPLE_PIPELINES.checkout, ["start", "climb", "author"], "authors");
     if (made._tag !== "Made") throw new Error("expected Made");
     const drawing = writtenDrawingOf(made.pipeline, { authors: made.definition }, "across");
     const block = drawing.blocks.find((one) => one.id === "authors");
@@ -518,7 +496,7 @@ describe("the written drawing of a multi-entry instance", () => {
 
 describe("a definition takes no drawing position", () => {
   test("Move and Place at are refused, so a definition never stores a project's layout", () => {
-    const made = makeComposite(STANDARD_PIPELINES.checkout, ["author"], "solo");
+    const made = makeComposite(EXAMPLE_PIPELINES.checkout, ["author"], "solo");
     if (made._tag !== "Made") throw new Error("expected Made");
     const moved = applyDefinitionChange(
       made.definition,
@@ -534,22 +512,5 @@ describe("a definition takes no drawing position", () => {
       PLUGINS,
     );
     expect(placed._tag).toBe("Refused");
-  });
-});
-
-describe("a standard pipeline is no start for a definition", () => {
-  test("StartFrom is refused, so the definition keeps its blocks and gains no source", () => {
-    const made = makeComposite(STANDARD_PIPELINES.checkout, ["author"], "solo");
-    if (made._tag !== "Made") throw new Error("expected Made");
-    const result = applyDefinitionChange(
-      made.definition,
-      {
-        _tag: "StartFrom",
-        standard: "direct",
-      },
-      {},
-      PLUGINS,
-    );
-    expect(result._tag).toBe("Refused");
   });
 });

@@ -2,9 +2,9 @@ import { Option } from "effect";
 import { authoredBy, reviewedBy } from "../lap.ts";
 import { authoredOn, reviewRun, withRuns } from "../task-fixture.ts";
 import type { AgentRole, Worker, WorkerState } from "../fleet.ts";
-import { STANDARD_PIPELINES } from "../pipeline.ts";
 import type { Item, TaskStatus } from "../records.ts";
 import type { Owned } from "./model.ts";
+import { EXAMPLE_PIPELINES } from "../pipeline-fixture.ts";
 
 export const task = (
   id: string,
@@ -93,7 +93,7 @@ export const owned = (
   };
 };
 
-/** Every task in these tests is in project "foreman", which runs the standard pipeline. */
+/** Every task in these tests is in project "foreman", which runs an example pipeline. */
 export const PROJECT_PIPELINES = new Map([
-  ["foreman", { _tag: "Runs" as const, pipeline: STANDARD_PIPELINES.worktree, drawn: false }],
+  ["foreman", { _tag: "Runs" as const, pipeline: EXAMPLE_PIPELINES.worktree, drawn: false }],
 ]);

@@ -342,8 +342,8 @@ export interface Interpretation extends FleetState {
  * Each task is placed in its project's pipeline. A task waiting at a work block
  * is a candidate when every gate on its route permits it, and candidates are
  * taken nearest the end of the pipeline first (fewest work blocks left), then
- * in the order given: the review column, then the queue. In the standard
- * pipeline that is landings, then reviews, then new work.
+ * in the order given: the review column, then the queue. In an author,
+ * review, land pipeline that is landings, then reviews, then new work.
  *
  * Each dispatch carries the permits its gates gave it, so the caller can
  * record which grants admitted the task once the dispatch has happened. A task

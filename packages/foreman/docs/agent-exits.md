@@ -61,7 +61,7 @@ park` parks the task instead.
 
 **Command block.** It names a plugin (`of`), fills its parameters (`set`), and
 wires the exits the plugin declares. The built-in `check` plugin has the exits
-`passed` and `failed`. The standard pipeline has no command block. Saved
+`passed` and `failed`. The example blueprints have no command block. Saved
 pipelines may wire a check's `failed` to `queue` with `fails: author`
 (`docs/command-blocks.md`).
 
@@ -270,7 +270,7 @@ own state is in the runs table and two small tables in the same SQLite store.
   tracker adapter therefore carries only task state. The database is the same
   file as the built-in task store.
 
-## The standard pipeline, drawn with exits
+## The worktree example, drawn with exits
 
 - author: `done` goes to the review gate. `already-done` goes to the review gate
   and is the `empty: claim` exit. `stopped: retry`.

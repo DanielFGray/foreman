@@ -53,8 +53,8 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
      * to take.
      *
      * Order matters. The plan takes the tasks nearest the end of their
-     * pipeline first (fewest work blocks left), then in queue order. In the
-     * standard pipeline that dispatches reviews before new work: a task waiting
+     * pipeline first (fewest work blocks left), then in queue order. In an
+     * author, review, land pipeline that dispatches reviews before new work: a task waiting
      * to be reviewed is nearly finished and is blocking whatever depends on it,
      * whereas an unclaimed task has not started costing anything yet. Filling
      * slots with new work while reviews pile up is how a queue grows a

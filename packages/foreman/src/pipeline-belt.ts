@@ -33,7 +33,7 @@ import {
   QUEUE,
   routesWithoutGate,
   splitTarget,
-  standardExits,
+  defaultExits,
   strandedPublishGates,
 } from "./pipeline.ts";
 import { STEPS, type Step } from "./policy.ts";
@@ -297,7 +297,7 @@ const newBlock = (
         id,
         role: "author",
         model: "ladder",
-        exits: freshExits(pipeline, standardExits({ kind, role: "author" }, to)),
+        exits: freshExits(pipeline, defaultExits({ kind, role: "author" }, to)),
       };
     case "router":
       return { kind, id, routes: [], else: to };
@@ -965,7 +965,7 @@ const expandedOf = (drawing: Drawing, composites: Composites): Pipeline => {
 
 /**
  * Puts a gate of `step` directly before block `id`: every wire into the block
- * leads into the gate. The gate is `<step>-gate`, as the standard pipelines
+ * leads into the gate. The gate is `<step>-gate`, as the example blueprints
  * name it, unless the pipeline already has a block of that id.
  */
 const gatedBefore = (pipeline: Drawing, id: string, step: Step): Drawing => {

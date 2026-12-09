@@ -104,6 +104,6 @@ export const SimulateReportView = S.Struct({
   /** The run through the project's draft, or null when it has none. */
   draft: S.NullOr(S.Struct({ source: S.Literal("draft"), ...PlayedFields })),
   /** The run through the pipeline the project runs. */
-  saved: S.Struct({ source: S.Literals(["saved", "standard"]), ...PlayedFields }),
+  saved: S.Struct({ source: S.Literals(["saved", "undrawn"]), ...PlayedFields }),
 });
 export type SimulateReportView = typeof SimulateReportView.Type;

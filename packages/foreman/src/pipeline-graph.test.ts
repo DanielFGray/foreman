@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import { Item } from "tasks";
-import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { type GraphWorld, graphReport, placeGraph } from "./pipeline-graph.ts";
 import { DEFAULT_POLICY, grant } from "./policy.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const item = (id: string, over: Partial<Item> = {}): Item =>
   Item.make({
@@ -32,7 +32,7 @@ const world = (over: Partial<GraphWorld>): GraphWorld => {
     statusOf: (id) => items.find((it) => it.id === id)?.status,
     policy: DEFAULT_POLICY,
     scopes: new Map(),
-    pipeline: STANDARD_PIPELINES.worktree,
+    pipeline: EXAMPLE_PIPELINES.worktree,
     ...over,
   };
 };

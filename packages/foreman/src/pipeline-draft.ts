@@ -13,7 +13,7 @@ import { type Read, rewrite } from "./shared-file.ts";
 
 /**
  * A project's draft, and the drawing the operator had when it began: none when
- * the project ran the standard pipeline. Saving compares that with the drawing
+ * the project had no drawing. Saving compares that with the drawing
  * now, so a draft never overwrites a change made since.
  *
  * `composites` holds definitions MakeComposite added with this draft, so a

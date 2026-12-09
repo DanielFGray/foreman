@@ -1,17 +1,17 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer } from "effect";
 import { Command } from "effect/cli";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { STANDARD_PIPELINES, standardOf, standardPipeline, WORKSPACE_CHOICES } from "./pipeline.ts";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { readPipelines } from "./pipeline-file.ts";
 import { Paths } from "./paths.ts";
 import { Registry } from "./registry.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-pipeline-command-"));
 const path = join(folder, "pipelines.json");
@@ -70,7 +70,7 @@ const fileWith = (pipeline: unknown) => {
 };
 
 const pinned = {
-  nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+  nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
     node.id === "author" ? { ...node, model: "cheap" } : node,
   ),
 };
@@ -89,7 +89,7 @@ describe("foreman pipeline", () => {
 
   test("set refuses a pipeline the ladder cannot run, and writes nothing", async () => {
     const gone = {
-      nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+      nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
         node.id === "author" ? { ...node, model: "strong" } : node,
       ),
     };
@@ -121,18 +121,39 @@ describe("reading the pipelines file", () => {
   });
 });
 
+describe("drawing a project that has no pipeline", () => {
+  const change = (value: unknown) => JSON.stringify(value);
+  const draftOf = () => JSON.parse(readFileSync(drafts, "utf8")).drafts.amux;
+
+  test("a new source opens a draft, and the + on its loose way on inserts a block", async () => {
+    expect(existsSync(path)).toBe(false);
+    await run("edit", "amux", change({ _tag: "AddSource", filter: "" }));
+    expect(draftOf().base).toBeNull();
+    expect(draftOf().pipeline.nodes).toMatchObject([{ kind: "source", filter: "" }]);
+    const source = draftOf().pipeline.nodes[0].id;
+    await run(
+      "edit",
+      "amux",
+      change({ _tag: "InsertOn", wire: { from: source, port: "next" }, kind: "gate" }),
+    );
+    const nodes = draftOf().pipeline.nodes;
+    expect(nodes.map((node: { kind: string }) => node.kind)).toEqual(["source", "gate"]);
+    expect(nodes[0].next).toBe(nodes[1].id);
+  });
+});
+
 describe("drawing a draft", () => {
   // A project with no drawing runs the empty pipeline; these edits start from the checkout one.
-  beforeEach(() => run("set", "amux", fileWith(STANDARD_PIPELINES.checkout)));
+  beforeEach(() => run("set", "amux", fileWith(EXAMPLE_PIPELINES.checkout)));
   const change = (value: unknown) => JSON.stringify(value);
   const draftOf = () => JSON.parse(readFileSync(drafts, "utf8")).drafts.amux;
 
   test("edit starts a draft from the pipeline the project runs, and leaves that pipeline as it is", async () => {
     await run("edit", "amux", change({ _tag: "Remove", id: "climb" }));
     expect(JSON.parse(readFileSync(path, "utf8")).pipelines.amux).toEqual(
-      STANDARD_PIPELINES.checkout,
+      EXAMPLE_PIPELINES.checkout,
     );
-    expect(draftOf().base).toEqual(STANDARD_PIPELINES.checkout);
+    expect(draftOf().base).toEqual(EXAMPLE_PIPELINES.checkout);
     expect(draftOf().pipeline.nodes.some((node: { id: string }) => node.id === "climb")).toBe(
       false,
     );
@@ -143,12 +164,12 @@ describe("drawing a draft", () => {
     expect(draftOf().pipeline.positions).toEqual({ climb: { x: 240, y: 120 } });
     // The drawing the project runs is untouched until save, and its wires are the same ones.
     expect(JSON.parse(readFileSync(path, "utf8")).pipelines.amux).toEqual(
-      STANDARD_PIPELINES.checkout,
+      EXAMPLE_PIPELINES.checkout,
     );
     await run("save", "amux");
     const saved = JSON.parse(readFileSync(path, "utf8")).pipelines.amux;
     expect(saved.positions).toEqual({ climb: { x: 240, y: 120 } });
-    expect(saved.nodes).toEqual(STANDARD_PIPELINES.checkout.nodes);
+    expect(saved.nodes).toEqual(EXAMPLE_PIPELINES.checkout.nodes);
   });
 
   test("place puts a dragged-in block at the point it was dropped", async () => {
@@ -173,7 +194,7 @@ describe("drawing a draft", () => {
   });
 
   test("an instance inserted from the palette draws every exit by the definition's name, the queue ones too", async () => {
-    await run("set", "amux", fileWith(STANDARD_PIPELINES.checkout));
+    await run("set", "amux", fileWith(EXAMPLE_PIPELINES.checkout));
     await run(
       "edit",
       "amux",
@@ -223,7 +244,7 @@ describe("drawing a draft", () => {
   });
 
   test("MakeComposite carries the definition on the draft, and save writes both", async () => {
-    await run("set", "amux", fileWith(STANDARD_PIPELINES.checkout));
+    await run("set", "amux", fileWith(EXAMPLE_PIPELINES.checkout));
     await run(
       "edit",
       "amux",
@@ -245,8 +266,8 @@ describe("drawing a draft", () => {
   });
 
   test("a save refuses a definition another project's save already created, and keeps the first", async () => {
-    await run("set", "amux", fileWith(STANDARD_PIPELINES.checkout));
-    await run("set", "fibrae", fileWith(STANDARD_PIPELINES.checkout));
+    await run("set", "amux", fileWith(EXAMPLE_PIPELINES.checkout));
+    await run("set", "fibrae", fileWith(EXAMPLE_PIPELINES.checkout));
     const make = change({ _tag: "MakeComposite", ids: ["review-gate", "review"], name: "shared" });
     await run("edit", "amux", make);
     await run("edit", "fibrae", make);
@@ -261,7 +282,7 @@ describe("drawing a draft", () => {
   });
 
   test("one change of a land to pull-request leaves a draft that saves", async () => {
-    await run("set", "amux", fileWith(STANDARD_PIPELINES.worktree));
+    await run("set", "amux", fileWith(EXAMPLE_PIPELINES.worktree));
     await run(
       "edit",
       "amux",
@@ -271,9 +292,9 @@ describe("drawing a draft", () => {
     const read = await Effect.runPromise(
       readPipelines(path).pipe(Effect.provide(BunServices.layer)),
     );
-    expect(standardOf(read.value.pipelines["amux"] ?? { nodes: [] })).toEqual(
-      Option.some({ workspace: "worktree", how: "pull-request" }),
-    );
+    const saved = read.value.pipelines["amux"]?.nodes ?? [];
+    expect(saved.find((node) => node.kind === "land")).toMatchObject({ how: "pull-request" });
+    expect(saved.some((node) => node.kind === "gate" && node.step === "publish")).toBe(true);
   });
 
   test("save refuses a draft that cannot run, and keeps it", async () => {
@@ -289,7 +310,7 @@ describe("drawing a draft", () => {
     );
     expect(await refusal("save", "amux")).toMatch(/cannot run/);
     expect(JSON.parse(readFileSync(path, "utf8")).pipelines.amux).toEqual(
-      STANDARD_PIPELINES.checkout,
+      EXAMPLE_PIPELINES.checkout,
     );
     expect(draftOf()).toBeDefined();
   });
@@ -473,7 +494,7 @@ const printed = async (...args: ReadonlyArray<string>) => {
 };
 
 describe("foreman pipeline prompt and instructions", () => {
-  beforeEach(() => run("set", "amux", fileWith(STANDARD_PIPELINES.checkout)));
+  beforeEach(() => run("set", "amux", fileWith(EXAMPLE_PIPELINES.checkout)));
   const change = (value: unknown) => JSON.stringify(value);
   const own = join(folder, "foreman", "prompts", "author.md");
   beforeEach(() => rmSync(join(folder, "foreman"), { recursive: true, force: true }));
@@ -522,7 +543,7 @@ describe("foreman pipeline check", () => {
   test("refuses an instance whose definition the file lacks, and names the definition", async () => {
     const drawn = {
       nodes: [
-        ...STANDARD_PIPELINES.checkout.nodes,
+        ...EXAMPLE_PIPELINES.checkout.nodes,
         { kind: "composite", id: "unknown", of: "absent", prefix: "unknown.", set: {}, exits: [] },
       ],
     };
@@ -555,7 +576,7 @@ describe("foreman pipeline check", () => {
       path,
       JSON.stringify({ pipelines: {}, composites: { "review-loop": reviewLoop } }),
     );
-    const nodes = STANDARD_PIPELINES.checkout.nodes
+    const nodes = EXAMPLE_PIPELINES.checkout.nodes
       .filter((node) => node.id !== "review-gate" && node.id !== "review")
       .map((node) =>
         node.kind === "agent" && node.id === "author"
@@ -624,7 +645,7 @@ describe("foreman pipeline prompt with vars", () => {
   });
   const drawn = {
     nodes: [
-      ...STANDARD_PIPELINES.checkout.nodes
+      ...EXAMPLE_PIPELINES.checkout.nodes
         .filter((node) => node.id !== "review-gate" && node.id !== "review")
         .map((node) =>
           node.kind === "agent" && node.id === "author"

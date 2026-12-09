@@ -7,11 +7,15 @@ import {
   place,
   problemsOf,
   type SeatOffers,
-  STANDARD_PIPELINES,
-  WORKSPACE_CHOICES,
 } from "./pipeline.ts";
 import { applyChange, type PipelineChange } from "./pipeline-edit.ts";
-import { CHECKOUT_STAGES, pipelineOf, PLUGINS, stagesOf } from "./pipeline-fixture.ts";
+import {
+  CHECKOUT_STAGES,
+  pipelineOf,
+  PLUGINS,
+  stagesOf,
+  EXAMPLE_PIPELINES,
+} from "./pipeline-fixture.ts";
 import { writtenDrawingOf } from "./pipeline-layout.ts";
 
 const OFFERS: SeatOffers = {
@@ -46,8 +50,8 @@ const open: Facts = {
 describe("a pipeline built from nothing", () => {
   const stages = CHECKOUT_STAGES;
 
-  test("edits alone build the standard checkout pipeline, all but its exit ids", () => {
-    expect(withoutExitIds(stages.at(-1)!)).toEqual(withoutExitIds(STANDARD_PIPELINES.checkout));
+  test("edits alone build the checkout example, all but its exit ids", () => {
+    expect(withoutExitIds(stages.at(-1)!)).toEqual(withoutExitIds(EXAMPLE_PIPELINES.checkout));
   });
 
   test("every drawing on the way is valid: a loose end idles a block, it is no problem", () => {
@@ -132,30 +136,5 @@ describe("a new source in an empty drawing", () => {
         ? result.pipeline.nodes[0].next
         : "wired",
     ).toBeUndefined();
-  });
-});
-
-describe("starting an empty drawing from a standard pipeline", () => {
-  test.each(WORKSPACE_CHOICES)("%s draws exactly the standard pipeline", (standard) => {
-    const result = applyChange(
-      EMPTY_PIPELINE,
-      { _tag: "StartFrom", standard },
-      {},
-      new Set(),
-      PLUGINS,
-    );
-    expect(result).toEqual({
-      _tag: "Changed",
-      pipeline: STANDARD_PIPELINES[standard],
-      added: undefined,
-      composites: {},
-    });
-  });
-
-  test("is refused on a drawing with a block, which is left as it was", () => {
-    const one = stagesOf([{ _tag: "Place", kind: "source", id: "queue" }]).at(-1)!;
-    expect(
-      applyChange(one, { _tag: "StartFrom", standard: "checkout" }, {}, new Set(), PLUGINS)._tag,
-    ).toBe("Refused");
   });
 });

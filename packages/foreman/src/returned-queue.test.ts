@@ -7,12 +7,12 @@ import { Effect, Layer, Option } from "effect";
 import { connectionAt } from "tasks";
 import type { Ladder } from "./ladder.ts";
 import { queueFrom } from "./queue.ts";
-import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { Paths } from "./paths.ts";
 import { Records } from "./records.ts";
 import { newRunFor } from "./run-record.ts";
 import { type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 // ProjectTracker reads the policy file; a path with no file is the default, every project on tasks.
 process.env["FOREMAN_POLICY"] = join(tmpdir(), "foreman-test-no-policy", "policy.json");
@@ -53,7 +53,7 @@ const rules: StepRules = {
     },
   ],
   attemptsPerLevel: 2,
-  pipeline: STANDARD_PIPELINES.worktree,
+  pipeline: EXAMPLE_PIPELINES.worktree,
 };
 
 const started = (id: string, role: "author" | "review", rung: string, commit?: string) =>

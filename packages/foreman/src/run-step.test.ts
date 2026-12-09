@@ -6,7 +6,7 @@ import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option } from "effect";
 import { connectionAt } from "tasks";
 import type { CommandNode } from "./pipeline.ts";
-import { place, QUEUE, STANDARD_PIPELINES } from "./pipeline.ts";
+import { place, QUEUE } from "./pipeline.ts";
 import { Paths } from "./paths.ts";
 import { type Item, Records } from "./records.ts";
 import { sendBackOf } from "./lap.ts";
@@ -15,6 +15,7 @@ import { newRunFor } from "./run-record.ts";
 import { notesLines } from "./run-summary.ts";
 import { applyRow, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 // ProjectTracker reads the policy file; a path with no file is the default, every project on tasks.
 process.env["FOREMAN_POLICY"] = join(tmpdir(), "foreman-test-no-policy", "policy.json");
@@ -53,7 +54,7 @@ const rules: StepRules = {
     },
   ],
   attemptsPerLevel: 2,
-  pipeline: STANDARD_PIPELINES.worktree,
+  pipeline: EXAMPLE_PIPELINES.worktree,
 };
 
 const lint: CommandNode = {

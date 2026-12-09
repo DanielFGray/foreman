@@ -5,15 +5,10 @@ import { expand } from "./composite.ts";
 import {
   type Composites,
   EMPTY_PIPELINE,
-  describeStandard,
   Drawing,
   LANDINGS,
   type Placement,
-  type Standard,
-  standardOf,
-  standardPipeline,
   toMermaid,
-  WORKSPACE_CHOICES,
 } from "./pipeline.ts";
 import { Prompts } from "./prompt.ts";
 import { agentPrompt } from "./pipeline-prompt.ts";
@@ -92,14 +87,8 @@ export const pipelineShow = (input: { readonly project: string; readonly flow: F
   Effect.gen(function* () {
     const shown = yield* shownOf(input.project, input.flow);
     const reading = yield* livePipeline(input.project);
-    // standardOf reads the drawing as written, so an instance is never "standard".
-    const label = Option.match(standardOf(shown.pipeline), {
-      onNone: () => "its own pipeline",
-      onSome: describeStandard,
-    });
     return {
       ...shown,
-      label,
       mermaid: reading._tag === "Expanded" ? toMermaid(reading.pipeline) : null,
     };
   });
@@ -108,10 +97,14 @@ const show = Command.make("show", { project, json, flow }, ({ project, json, flo
   Effect.gen(function* () {
     const shown = yield* pipelineShow({ project, flow });
     if (json) {
-      const { mermaid: _m, label: _l, ...body } = shown;
+      const { mermaid: _m, ...body } = shown;
       return yield* Console.log(JSON.stringify(body, null, 2));
     }
-    yield* Console.log(`${project} runs ${shown.label}${shown.drawn ? "" : " (none drawn)"}:`);
+    yield* Console.log(
+      shown.drawn
+        ? `${project} runs its drawn pipeline:`
+        : `${project} has no pipeline drawn and takes no task: draw one, or copy an example from examples/blueprints:`,
+    );
     if (shown.mermaid !== null) yield* Console.log(shown.mermaid);
     for (const problem of shown.problems) yield* Console.error(`problem: ${problem}`);
     if (shown.draft !== null)

@@ -101,7 +101,7 @@ export const directBase = (task: Runs): string | undefined =>
  * at a more expensive model, forever.
  *
  * So the finding is a claim the author records by naming its block's claim
- * exit (`empty: claim`, `already-done` in the standard pipelines), and the
+ * exit (`empty: claim`, `already-done` in the example blueprints), and the
  * branch it hands over is legitimately empty. The property, not the name,
  * makes the claim, so a rename keeps it; the prompt explains the exit, under
  * its name as drawn, only to a block that declares one (`exitsSection` in

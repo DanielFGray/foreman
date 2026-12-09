@@ -104,7 +104,7 @@ reading.
     (`iconButton` in `parts.js`; the Lucide icons are in `herdr/factory/icons`,
     see its `NOTICE`). The speech bubble is "say" (see Say below). The pencil
     opens the project's pipeline window (tasks and editing); for a project
-    with no pipeline the window starts one from a standard pipeline.
+    with no pipeline the window offers `+ source` to start drawing one.
   - _The start button_ is a plus icon at the end of the terminal chip row (see
     "Terminals start and end"). A card with no terminals shows the row with only
     the plus.
@@ -259,8 +259,8 @@ reading.
   picks blocks for a composite, and a drag moves a block. Each change goes to
   the project's draft through `PipelineEdit`, and a draft shows save and
   discard. A composite opened from the pipeline is edited the same way through
-  the `Composite` verbs. A project with no blocks starts from one of the
-  standard pipelines (`StartFrom`) in its window. The window takes no keyboard
+  the `Composite` verbs. A project with no blocks starts
+  from `+ source` in its window. The window takes no keyboard
   when it opens, and only its title bar drags it: its body stops every press.
 - **A card answers what an agent waits on.** Claude Code reports its state to
   its terminal (OSC 7501, the Program Status Protocol), and `hc get` keeps the

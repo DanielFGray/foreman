@@ -28,7 +28,6 @@ import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { Records } from "./records.ts";
 import { Repository } from "./repository.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
-import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { UiContract } from "./ui-contract.ts";
 import type { HudView } from "./hud-view.ts";
 import { GRAPH_STATUSES } from "./pipeline-graph-view.ts";
@@ -48,6 +47,7 @@ import {
   uiHosts,
   uiServerOn,
 } from "./ui-server.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-ui-server-"));
 const path = join(folder, "pipelines.json");
@@ -201,7 +201,7 @@ const change = {
 };
 
 const pinned = {
-  nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+  nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
     node.id === "author" ? { ...node, model: "cheap" } : node,
   ),
 };
@@ -879,7 +879,7 @@ describe("Pipeline and Queue streams", () => {
       mkdirSync(join(injected, "prompts"), { recursive: true });
       writeFileSync(join(injected, "prompts", "review-custom.md"), "Review the branch.");
       const drawing = {
-        nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+        nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
           node.id === "review" && node.kind === "agent"
             ? { ...node, instructions: "review-custom" }
             : node,

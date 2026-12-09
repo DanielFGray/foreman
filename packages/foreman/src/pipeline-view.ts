@@ -132,10 +132,9 @@ export const ShownPipeline = S.Struct({
 });
 export type ShownPipeline = typeof ShownPipeline.Type;
 
-/** What `pipeline show --json` prints: the shown pipeline, its label and its mermaid text. */
+/** What `pipeline show --json` prints: the shown pipeline and its mermaid text. */
 export const PipelineShowView = S.Struct({
   ...ShownPipeline.fields,
-  label: S.String,
   mermaid: S.NullOr(S.String),
 });
 export type PipelineShowView = typeof PipelineShowView.Type;

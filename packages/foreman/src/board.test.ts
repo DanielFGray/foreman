@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { DateTime, Option, Schema as S } from "effect";
 import type { BoardColumn } from "./board-columns.ts";
 import { EMPTY_FLEET, placementIn, type FleetState } from "./dispatcher/index.ts";
-import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { POWER } from "../herdr/factory/power-fixture.js";
 import { Policy } from "./policy.ts";
 import { Power } from "./power-view.ts";
@@ -10,6 +9,7 @@ import { publishedOf } from "./published.ts";
 import { Published } from "./published-schema.ts";
 import type { Item, TaskStatus } from "./records.ts";
 import { approvalOf, authorDone, authorRun, reviewRun, stoppedRun } from "./task-fixture.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const task = (id: string, status: TaskStatus, runs: Item["runs"] = []): Item => ({
   id,
@@ -32,7 +32,7 @@ const task = (id: string, status: TaskStatus, runs: Item["runs"] = []): Item => 
 });
 
 const pipelines: FleetState["pipelines"] = new Map([
-  ["fibrae", { _tag: "Runs", pipeline: STANDARD_PIPELINES.worktree, drawn: false }],
+  ["fibrae", { _tag: "Runs", pipeline: EXAMPLE_PIPELINES.worktree, drawn: false }],
 ]);
 
 /** The published board for these tasks, each placed the way the dispatcher places it. */

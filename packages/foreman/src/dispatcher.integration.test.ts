@@ -55,19 +55,14 @@ import { authorRun, authorDone, charged, reviewRun, stoppedRun, withRuns } from 
 import type { Ladder } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
 import { pipelineCommand } from "./pipeline-command.ts";
-import {
-  type AgentNode,
-  type Pipeline,
-  type PipelineNode,
-  place,
-  STANDARD_PIPELINES,
-} from "./pipeline.ts";
+import { type AgentNode, type Pipeline, type PipelineNode, place } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { traceOf, type TraceEvent } from "./pipeline-trace.ts";
 import { registryOf, scratchStore } from "./scratch-store.ts";
 import { fakeGh } from "./github-fixture.ts";
 import type { GhOptions, GhResult } from "./github.ts";
 import { scheduleLabel } from "./records.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const now = new Date();
 
@@ -807,7 +802,7 @@ const usePolicy = (policy: Record<string, unknown> & { projects?: Record<string,
 beforeEach(() => usePolicy(ALLOWED));
 const operatorPolicy = process.env["FOREMAN_POLICY"];
 // A pipelines file of the tests' own, so the operator's drawings stay out of
-// them. The fixture project draws the standard worktree pipeline before each
+// them. The fixture project draws the worktree example before each
 // test, because its tasks run side by side; a test that needs another drawing
 // writes its own.
 const operatorPipelines = process.env["FOREMAN_PIPELINES"];
@@ -815,7 +810,7 @@ process.env["FOREMAN_PIPELINES"] = join(policies, "pipelines.json");
 beforeEach(() =>
   writeFileSync(
     join(policies, "pipelines.json"),
-    JSON.stringify({ pipelines: { test: STANDARD_PIPELINES.worktree } }),
+    JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.worktree } }),
   ),
 );
 afterAll(() => {
@@ -1345,7 +1340,7 @@ describe("Dispatcher tick", () => {
     usePolicy({ slots: 1, default: quiet });
     writeFileSync(
       join(policies, "pipelines.json"),
-      JSON.stringify({ pipelines: { test: STANDARD_PIPELINES.checkout } }),
+      JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.checkout } }),
     );
     const task = item("ts-conflict", "in_progress", [], "test", [
       authorDone("cheap"),
@@ -1426,7 +1421,7 @@ describe("a landing that returned its task", () => {
     usePolicy({ slots: 1, default: quiet });
     writeFileSync(
       join(policies, "pipelines.json"),
-      JSON.stringify({ pipelines: { test: STANDARD_PIPELINES[pipeline] } }),
+      JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES[pipeline] } }),
     );
     const task = item("ts-conflict", "in_progress", [], "test", [
       authorDone("cheap"),
@@ -2605,7 +2600,7 @@ describe("a usage wall", () => {
       JSON.stringify({
         pipelines: {
           test: {
-            nodes: STANDARD_PIPELINES.worktree.nodes.map((node) =>
+            nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
               node.kind === "agent" && node.id === "author"
                 ? { ...node, exits: node.exits.map(({ to: _, ...exit }) => exit) }
                 : node,
@@ -2878,8 +2873,8 @@ describe("a route's workspace blocks", () => {
     writeFileSync(drawn, JSON.stringify({ pipelines: { test: { nodes } } }));
   afterEach(() => rmSync(drawn, { force: true }));
 
-  const BRANCH_ONLY = STANDARD_PIPELINES.checkout.nodes;
-  const DIRECT = STANDARD_PIPELINES.direct.nodes;
+  const BRANCH_ONLY = EXAMPLE_PIPELINES.checkout.nodes;
+  const DIRECT = EXAMPLE_PIPELINES.direct.nodes;
 
   const settled = (world: World, id: string, role: "author" | "review") => {
     const current = world.workers.get(id);
@@ -3142,7 +3137,7 @@ describe("a route's workspace blocks", () => {
     nodes.map((node) => (node.kind === "land" ? { ...node, onto } : node));
 
   test("a target that does not exist holds the project, and names the target", async () => {
-    draw(landingOnto(STANDARD_PIPELINES.worktree.nodes, "develop"));
+    draw(landingOnto(EXAMPLE_PIPELINES.worktree.nodes, "develop"));
     const world = new World(item("ts-new", "open", []));
 
     const state = await reading(world);
@@ -3158,7 +3153,7 @@ describe("a route's workspace blocks", () => {
   });
 
   test("a worktree task is opened on the branch its route lands on", async () => {
-    draw(landingOnto(STANDARD_PIPELINES.worktree.nodes, "develop"));
+    draw(landingOnto(EXAMPLE_PIPELINES.worktree.nodes, "develop"));
     const world = new World(item("ts-new", "open", []));
     world.movedTips.set("develop", "d1");
 
@@ -3248,7 +3243,7 @@ describe("a route's workspace blocks", () => {
         routes: [{ when: "label:direct", to: "d-start" }],
         else: "branch",
       },
-      ...STANDARD_PIPELINES.worktree.nodes.filter((node) => node.kind !== "source"),
+      ...EXAMPLE_PIPELINES.worktree.nodes.filter((node) => node.kind !== "source"),
       { kind: "gate", id: "d-start", step: "author", next: "d-author" },
       {
         kind: "agent",
@@ -3325,7 +3320,7 @@ describe("a route's workspace blocks", () => {
         routes: [{ when: "label:direct", to: "d-start" }],
         else: "branch",
       },
-      ...STANDARD_PIPELINES.worktree.nodes.filter((node) => node.kind !== "source"),
+      ...EXAMPLE_PIPELINES.worktree.nodes.filter((node) => node.kind !== "source"),
       { kind: "gate", id: "d-start", step: "author", next: "d-author" },
       {
         kind: "agent",
@@ -3389,7 +3384,7 @@ describe("a route's workspace blocks", () => {
     await tick(world);
     expect(world.spawned).toEqual([]);
 
-    draw(STANDARD_PIPELINES.worktree.nodes);
+    draw(EXAMPLE_PIPELINES.worktree.nodes);
     await tick(world);
     expect(world.spawned).toEqual([[direct.id, "author"]]);
   });
@@ -3413,7 +3408,7 @@ describe("a route's workspace blocks", () => {
   });
 
   test("a dirty worktree project publishes no hold, and the worktree start goes ahead", async () => {
-    draw(STANDARD_PIPELINES.worktree.nodes);
+    draw(EXAMPLE_PIPELINES.worktree.nodes);
     const task = item("ts-dirty-worktree", "open", []);
     const world = new World(task);
     world.treeDirty = true;
@@ -3627,7 +3622,7 @@ describe("a reviewer that stops without naming an exit, and one that names retur
 
   test("a charging exit wired back to the author, not the queue, charges the author's rung when its run closes", async () => {
     const drawn = join(policies, "pipelines.json");
-    const nodes = STANDARD_PIPELINES.worktree.nodes.map((node) =>
+    const nodes = EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
       node.id === "review" && node.kind === "agent"
         ? {
             ...node,
@@ -3691,9 +3686,9 @@ describe("a drawn pipeline", () => {
     writeFileSync(drawn, JSON.stringify({ pipelines: { test: { nodes } } }));
   afterEach(() => rmSync(drawn, { force: true }));
 
-  /** The standard pipeline with `change` made to its author block. */
+  /** The example pipeline with `change` made to its author block. */
   const withAuthor = (change: (author: AgentNode) => ReadonlyArray<PipelineNode>) =>
-    STANDARD_PIPELINES.worktree.nodes.flatMap((node) =>
+    EXAMPLE_PIPELINES.worktree.nodes.flatMap((node) =>
       node.kind === "agent" && node.id === "author" ? change(node) : [node],
     );
 
@@ -3711,7 +3706,7 @@ describe("a drawn pipeline", () => {
     return world;
   };
 
-  /** The standard pipeline with the author's `done` exit given the name `name` and the id `id`. */
+  /** The example pipeline with the author's `done` exit given the name `name` and the id `id`. */
   const authorDoneAs = (name: string, id: string) =>
     withAuthor((author) => [
       {
@@ -3759,8 +3754,8 @@ describe("a drawn pipeline", () => {
     expect(reading.queue.map((task) => task.id)).not.toContain("ts-lost");
   });
 
-  /** The standard pipeline with the author's gate and the review's gate wired to nothing. */
-  const IDLE_GATES = STANDARD_PIPELINES.worktree.nodes.map((node): PipelineNode =>
+  /** The example pipeline with the author's gate and the review's gate wired to nothing. */
+  const IDLE_GATES = EXAMPLE_PIPELINES.worktree.nodes.map((node): PipelineNode =>
     node.kind === "gate" && (node.id === "start" || node.id === "review-gate")
       ? { kind: "gate", id: node.id, step: node.step }
       : node,
@@ -3860,7 +3855,7 @@ describe("a drawn pipeline", () => {
 
   test("a park block hands the task to the operator once", async () => {
     draw(
-      STANDARD_PIPELINES.worktree.nodes
+      EXAMPLE_PIPELINES.worktree.nodes
         .map((node) =>
           node.kind === "router" && node.id === "retry"
             ? { ...node, routes: [{ when: "label:hold", to: "operator" }, ...node.routes] }
@@ -4193,7 +4188,7 @@ describe("foreman pipeline trace", () => {
 
   /** Runs the events through the dispatcher and through the trace, and compares where each puts the task. */
   const agree = async (ladder: Ladder, pipeline: Pipeline, events: ReadonlyArray<TraceEvent>) => {
-    if (pipeline !== STANDARD_PIPELINES.worktree) {
+    if (pipeline !== EXAMPLE_PIPELINES.worktree) {
       writeFileSync(drawn, JSON.stringify({ pipelines: { test: pipeline } }));
     }
     const world = await played(ladder, pipeline, events);
@@ -4209,15 +4204,15 @@ describe("foreman pipeline trace", () => {
     return trace;
   };
 
-  /** The standard pipeline with `change` made to its author block. */
+  /** The example pipeline with `change` made to its author block. */
   const withAuthor = (change: (author: AgentNode) => ReadonlyArray<PipelineNode>): Pipeline => ({
-    nodes: STANDARD_PIPELINES.worktree.nodes.flatMap((node) =>
+    nodes: EXAMPLE_PIPELINES.worktree.nodes.flatMap((node) =>
       node.kind === "agent" && node.id === "author" ? change(node) : [node],
     ),
   });
 
   test("an approved review lands", async () => {
-    const trace = await agree(THREE, STANDARD_PIPELINES.worktree, [
+    const trace = await agree(THREE, EXAMPLE_PIPELINES.worktree, [
       "exit:done",
       "exit:approved",
       "landed",
@@ -4226,7 +4221,7 @@ describe("foreman pipeline trace", () => {
   });
 
   test("a returned review fails its author, and the next author climbs", async () => {
-    const trace = await agree(THREE, STANDARD_PIPELINES.worktree, [
+    const trace = await agree(THREE, EXAMPLE_PIPELINES.worktree, [
       "exit:done",
       "exit:returned",
       "exit:done",
@@ -4239,7 +4234,7 @@ describe("foreman pipeline trace", () => {
   });
 
   test("stops spend a rung's attempts, then climb", async () => {
-    const trace = await agree(THREE, STANDARD_PIPELINES.worktree, ["stop", "stop", "stop"]);
+    const trace = await agree(THREE, EXAMPLE_PIPELINES.worktree, ["stop", "stop", "stop"]);
     expect(
       trace.steps.map((step) => step.rung?._tag === "Dispatch" && step.rung.seat.name),
     ).toEqual(["low", "low", "mid", "mid"]);
@@ -4248,7 +4243,7 @@ describe("foreman pipeline trace", () => {
   });
 
   test("a wall moves the author to another account", async () => {
-    const trace = await agree(WALLED, STANDARD_PIPELINES.worktree, ["wall"]);
+    const trace = await agree(WALLED, EXAMPLE_PIPELINES.worktree, ["wall"]);
     expect(trace.steps[0]?.offers).toContain("wall");
     expect(trace.steps.at(-1)?.rung).toMatchObject({ _tag: "Dispatch", seat: { name: "dear" } });
   });
@@ -4296,11 +4291,11 @@ describe("foreman pipeline trace", () => {
 
 describe("a pull-request landing", () => {
   const drawn = join(policies, "pipelines.json");
-  // The standard worktree pipeline, landing by pull request, with a publish
+  // The worktree example, landing by pull request, with a publish
   // gate between the review and the land gate.
   const PULL_REQUEST: Pipeline = {
     nodes: [
-      ...STANDARD_PIPELINES.worktree.nodes.map((node): PipelineNode =>
+      ...EXAMPLE_PIPELINES.worktree.nodes.map((node): PipelineNode =>
         node.kind === "land"
           ? { ...node, how: "pull-request" }
           : node.kind === "agent" && node.role === "review"
@@ -4977,8 +4972,8 @@ describe("the registry decides the project set", () => {
       join(policies, "pipelines.json"),
       JSON.stringify({
         pipelines: {
-          test: STANDARD_PIPELINES.worktree,
-          ...Object.fromEntries(projects.map((name) => [name, STANDARD_PIPELINES.checkout])),
+          test: EXAMPLE_PIPELINES.worktree,
+          ...Object.fromEntries(projects.map((name) => [name, EXAMPLE_PIPELINES.checkout])),
         },
       }),
     );

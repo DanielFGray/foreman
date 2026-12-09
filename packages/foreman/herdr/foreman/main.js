@@ -794,7 +794,7 @@ export default class Foreman extends View {
       .child(
         div()
           .text_color(t.muted)
-          .child(this.shown.drawn ? "its own pipeline" : "the standard pipeline"),
+          .child(this.shown.drawn ? "its own pipeline" : "no pipeline drawn"),
       )
       .child(
         div()

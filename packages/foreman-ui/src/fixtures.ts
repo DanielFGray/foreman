@@ -3,7 +3,7 @@
  * Mirrors the fake Fleet / scratch store pattern in foreman's ui-server tests.
  */
 import { BunServices } from "@effect/platform-bun";
-import { Effect, Fiber, Layer, Option, SubscriptionRef } from "effect";
+import { Effect, Fiber, Layer, Option, Schema, SubscriptionRef } from "effect";
 import { createServer } from "node:net";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +16,8 @@ import { publishedOf } from "../../foreman/src/published.ts";
 import type { Published, PublishedRow } from "foreman/published-schema";
 import { Records } from "../../foreman/src/records.ts";
 import { Paths } from "../../foreman/src/paths.ts";
-import { STANDARD_PIPELINES } from "../../foreman/src/pipeline.ts";
+import { Drawing } from "../../foreman/src/pipeline.ts";
+import checkoutBlueprint from "../../foreman/examples/blueprints/checkout.json";
 import { Repository } from "../../foreman/src/repository.ts";
 import { scratchStore, seed } from "../../foreman/src/scratch-store.ts";
 import { ReadingsRef, serveGate, uiServerOn, type UiServerOptions } from "foreman/ui-server";
@@ -24,8 +25,8 @@ import { offlineHost } from "../../foreman/src/offline-host.ts";
 import { ModelCatalog } from "../../foreman/src/model-candidates.ts";
 import type { Candidate } from "foreman/models-board";
 
-/** The pipelines file the fixture server starts with: amux runs the standard checkout. */
-const FIXTURE_PIPELINES = { amux: STANDARD_PIPELINES.checkout };
+/** The pipelines file the fixture server starts with: amux runs the checkout example blueprint. */
+const FIXTURE_PIPELINES = { amux: Schema.decodeUnknownSync(Drawing)(checkoutBlueprint) };
 
 /** A free TCP port on 127.0.0.1. */
 export const freePort = (): Promise<number> =>
