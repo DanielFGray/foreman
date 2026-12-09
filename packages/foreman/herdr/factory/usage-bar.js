@@ -140,13 +140,26 @@ function segment(t, reading) {
     // The window bar drags the window on a press it does not stop.
     .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
     .on_click(() => openOverlay({ mod: "factory", kind: "popup", props: { part: "usage", panel: reading.id }, width: PANEL_WIDTH }))
+    .tooltip(segmentTip(reading, worst))
     .child(div().text_color(t.foreground).child(reading.name))
-    .when(worst, (el) => el.child(meter(t, worst.used)))
+    .when(worst, (el) =>
+      el
+        .child(meter(t, worst.used))
+        .child(div().text_color(t.muted).child(`${100 - Math.round(worst.used)}%`)),
+    )
     // A service that meters money rather than a window shows what is left or spent.
     .when(balance, (el) => el.child(money(balance.amount)))
     // The numbers are the last good ones; the popup says why.
     .when(reading.error, (el) => el.child(div().flex_none().text_color(t.ansi3).child("!")));
 }
+
+/** The tightest window in words, for the segment's tooltip. */
+const segmentTip = (reading, worst) =>
+  worst
+    ? `${reading.name}: ${worst.label} ${100 - Math.round(worst.used)}% left${
+        worst.resetsAt == null ? "" : `, resets in ${resetIn(worst.resetsAt)}`
+      }. Click for every window.`
+    : `${reading.name}: click for details.`;
 
 /** "Weekly 89% left", its reset, a bar of what is left with a tick where an even spend would have left it, and whether the rest lasts. */
 function limit(t, w) {
