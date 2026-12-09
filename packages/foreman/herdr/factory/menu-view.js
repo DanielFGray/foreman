@@ -4,24 +4,32 @@
 // must be made in `init` or a handler, never in `render`.
 import { div } from "gpui-kit";
 import { v_flex, InputState, Input } from "gpui-base";
-import { closeOverlay, props, run } from "herdr";
+import { checking, closeOverlay, props, run } from "herdr";
+import { doneText, refusedItems } from "./menu.js";
 import { row } from "./parts.js";
+import { UiClient, reasonOf } from "./rpc.js";
 import { sendAnswer } from "./question-send.js";
 import { showTerminal, windowTerminal } from "./show.js";
 
 const ITEM_HEIGHT = 26;
 const PAD = 12;
 const RENAME_HEIGHT = 70;
+const REFUSAL_HEIGHT = 110;
 
-// The popup's size for a menu of `count` items.
-export const menuSize = (count) => ({
-  width: 260,
-  height: Math.max(RENAME_HEIGHT, count * ITEM_HEIGHT + PAD + 22),
+// The popup's size for a menu of `count` items. A menu with a project call
+// (`calls`) has room for a refusal's text and the items that follow it.
+export const menuSize = (count, calls = false) => ({
+  width: calls ? 340 : 260,
+  height: Math.max(RENAME_HEIGHT, count * ITEM_HEIGHT + PAD + 22) + (calls ? REFUSAL_HEIGHT : 0),
 });
 
-export const initMenu = (view, _cx) => {
+export const initMenu = (view, cx) => {
   view.armed = null;
   view.renaming = null;
+  // The items a project call left in place of the menu's (`refusedItems`), and
+  // whether a call is in flight.
+  view.after = null;
+  view.calling = false;
   view.input = InputState.new({ placeholder: "name" });
   view.input.on("submit", () => {
     const { command, args } = view.renaming;
@@ -30,10 +38,16 @@ export const initMenu = (view, _cx) => {
     close();
     run(command, { ...args, name });
   });
+  // Only a menu with a project call connects to the UI server.
+  const { url } = props();
+  if (url === undefined || checking()) return;
+  view.client = new UiClient(url);
+  cx.spawn((cx) => view.client.run(cx, () => {}));
 };
 
 export const menuView = (t, view) => {
-  const { title, items } = props();
+  const { title } = props();
+  const items = view.after ?? props().items;
   if (view.renaming !== null)
     return v_flex()
       .size_full()
@@ -54,13 +68,16 @@ export const menuView = (t, view) => {
     .children(
       items.map((item) => {
         const asking = view.armed === item.id;
+        // A project call's reply (a refusal, or what was done) wraps; the rest are one line.
+        const reply = item.id === "refused";
         return row(t, `menu-${item.id}`, (_event, cx) => pick(view, item, cx))
           .px(6)
-          .h(ITEM_HEIGHT)
+          .when(reply, (el) => el.py(4))
+          .when(!reply, (el) => el.h(ITEM_HEIGHT))
           .rounded(4)
           .flex()
           .items_center()
-          .when(asking, (el) => el.text_color(t.blocked))
+          .when(asking || (reply && view.failed), (el) => el.text_color(t.blocked))
           .child(asking ? item.confirm : item.label);
       }),
     );
@@ -76,6 +93,7 @@ const pick = (view, item, cx) => {
   }
   const { act } = item;
   if (act.do === "none") return;
+  if (act.do === "project") return callProject(view, act, cx);
   if (act.do === "rename") {
     view.renaming = act;
     view.input.set_value(act.current);
@@ -97,6 +115,29 @@ const pick = (view, item, cx) => {
   if (act.do === "show") showTerminal(act.chip);
   else if (act.do === "window") windowTerminal(act.chip);
   else run(act.command, act.args);
+};
+
+// A registry call over the popup's own connection. A refusal stays in the
+// popup as its text and the way on it names (`refusedItems`); success shows
+// what was done, then closes. The floor's own streams show the result.
+const callProject = (view, act, cx) => {
+  if (view.calling) return;
+  view.calling = true;
+  cx.spawn(async (cx) => {
+    try {
+      const result = await view.client.call(act.tag, act.payload);
+      view.failed = false;
+      view.after = [{ id: "refused", label: doneText(act.tag, result), act: { do: "none" } }];
+      cx.notify();
+      await cx.sleep(1500);
+      close();
+    } catch (error) {
+      view.failed = true;
+      view.after = refusedItems(act, reasonOf(error), error.tag);
+    }
+    view.calling = false;
+    cx.notify();
+  });
 };
 
 const close = () => closeOverlay(props().overlay);

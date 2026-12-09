@@ -14,7 +14,9 @@ import {
   PolicyError,
   PromptError,
   RecordsError,
+  NoTracker,
   Refused,
+  WorkUnderWay,
   RegistryError,
   RepositoryError,
   RewriteError,
@@ -254,7 +256,7 @@ export const ProjectAdd = Rpc.make("ProjectAdd", {
     tracker: S.OptionFromOptional(S.Literals(TRACKERS)),
   },
   success: ProjectRegistration,
-  error: S.Union([Refused, PolicyError]),
+  error: S.Union([Refused, NoTracker, PolicyError]),
 });
 
 export const ProjectRemove = Rpc.make("ProjectRemove", {
@@ -262,6 +264,7 @@ export const ProjectRemove = Rpc.make("ProjectRemove", {
   success: ProjectRemoval,
   error: S.Union([
     Refused,
+    WorkUnderWay,
     FleetError,
     PolicyError,
     PromptError,

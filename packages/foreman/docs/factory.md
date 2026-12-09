@@ -165,6 +165,20 @@ reading.
   (`space.select`), rename (`space.rename`) and close (`space.close`, whose
   confirm says it ends the space's terminals); and, for a project, a new space
   in its checkout (`space.new`, without taking focus).
+  The menu also edits the project registry through the UI contract (the popup
+  holds its own connection, as the accept card does). A tile in no project,
+  whose folder is a git checkout's root (`git rev-parse --show-toplevel`),
+  has "register as a project": `ProjectAdd` with that path and no tracker, so
+  `add` takes the checkout's GitHub remote. When it fails with `NoTracker`,
+  the popup shows the text and one item per tracker (tasks, github, linear)
+  that repeats the call with it; any other refusal is shown as text. The
+  popup picks follow-ups by the failing error's `_tag` (`causeError` in
+  `reason.js` keeps it). A project's menu has "stop handling this project"
+  (with a confirm): `ProjectRemove` with mode `refuse`. While work is under
+  way it fails with `WorkUnderWay`; the popup shows the text and offers
+  "drain" (mode `drain`: no new work, the registration drops when none is
+  left). A call that succeeds shows what it did and closes.
+  `menu.js` holds the rules (`spaceMenu`, `refusedItems`, `doneText`).
   (`herdr/factory/power.js` holds the rules, `power-panel.js` the drawing;
   `bun test` runs the rules). Sizes all go through `formatBytes` ("340M",
   "1.2G").

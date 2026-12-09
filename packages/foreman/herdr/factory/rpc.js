@@ -11,6 +11,9 @@
 // Streams survive a reconnect: `run` sends each open stream's request again
 // on every new socket, so a restarted `foreman serve` feeds the same views.
 import { WebSocket } from "websocket";
+import { causeError, causeReason, reasonOf } from "./reason.js";
+
+export { causeError, causeReason, reasonOf };
 
 // Where `foreman serve` listens unless a mod's `url` prop names another.
 export const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
@@ -114,7 +117,7 @@ export class UiClient {
         if (call !== undefined) {
           this.calls.delete(id);
           if (message.exit._tag === "Success") call.resolve(message.exit.value);
-          else call.reject(new Error(causeReason(message.exit.cause)));
+          else call.reject(causeError(message.exit.cause));
           return;
         }
         // An ended stream stays open on this client until `stop`, and the next
@@ -146,20 +149,3 @@ export class UiClient {
   }
 }
 
-// The words a failed Exit's cause gives: a tagged error's detail or message,
-// a defect, or an interruption.
-export const causeReason = (cause) => {
-  const reasons = (Array.isArray(cause) ? cause : [cause]).map((part) => {
-    if (part?._tag === "Fail") return reasonOf(part.error);
-    if (part?._tag === "Die") return reasonOf(part.defect);
-    if (part?._tag === "Interrupt") return "interrupted";
-    return reasonOf(part);
-  });
-  return reasons.join("; ") || "failed";
-};
-
-export const reasonOf = (error) => {
-  if (typeof error === "string") return error;
-  if (error === null || typeof error !== "object") return String(error);
-  return error.detail ?? error.message ?? error.reason ?? JSON.stringify(error);
-};

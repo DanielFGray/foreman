@@ -2,7 +2,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, Option, SubscriptionRef } from "effect";
 import { resolve } from "node:path";
 import { Dispatcher, underWay } from "./dispatcher/index.ts";
-import { Refused } from "./errors.ts";
+import { NoTracker, Refused, WorkUnderWay } from "./errors.ts";
 import { projectServices, services } from "./host.ts";
 import {
   markRemoving,
@@ -87,7 +87,8 @@ export const projectAdd = (input: {
       known?.tracker ??
       (isGithub(remote) ? "github" : undefined);
     if (tracker === undefined) {
-      return yield* new Refused({
+      return yield* new NoTracker({
+        project: name,
         detail: `${name} has no GitHub remote to take a tracker from: pass --tracker ${TRACKERS.join("|")}`,
       });
     }
@@ -125,7 +126,10 @@ export const projectRemove = (input: { readonly name: string; readonly mode: Rem
     }
     switch (input.mode) {
       case "refuse":
-        return yield* new Refused({
+        return yield* new WorkUnderWay({
+          project: input.name,
+          tasks: tasks.map((task) => task.id),
+          directories: workers.map((worker) => worker.directory),
           detail: `${input.name} has work under way (${[
             ...tasks.map((task) => task.id),
             ...workers.map((worker) => `a worker in ${worker.directory}`),
