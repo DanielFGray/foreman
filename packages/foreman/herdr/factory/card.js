@@ -10,10 +10,11 @@ const STEP_KINDS = new Set(["agent", "check", "gate", "land", "composite"]);
 // The findings a card names, most useful first.
 const CARD_FINDINGS = ["bottleneck", "hog", "slow-check"];
 
-// One row of counts, in route order: tasks not yet at a step ("queued"), then
-// each step with its tasks by state. `drawing` is null until it loads; the
-// steps are then the task's step names in the order first seen. Blocked and
-// landed tasks are not on the belt.
+// One row of counts, in route order: tasks waiting for other tasks to finish
+// ("blocked"), tasks not yet at a step ("queued"), then each step with its
+// tasks by state. `drawing` is null until it loads; the steps are then the
+// task's step names in the order first seen. Landed tasks are not on the belt.
+// Each step has `tip`, its tooltip, and `first`, the key of its first task.
 export const beltOf = (tokens, drawing) => {
   const open = tokens.filter((token) => token.lane !== "blocked" && token.lane !== "landed");
   const steps = [["queued", []]];
@@ -38,12 +39,36 @@ export const beltOf = (tokens, drawing) => {
     }
     steps[0][1] = open.filter((token) => !placed.has(token));
   }
+  steps.unshift(["blocked", tokens.filter((token) => token.lane === "blocked")]);
   return steps.map(([id, here]) => {
     const states = {};
     for (const token of here) states[token.state] = (states[token.state] ?? 0) + 1;
-    return { id, count: here.length, states, hot: (states.waiting ?? 0) >= BOTTLENECK_MIN_WAITING };
+    return {
+      id,
+      count: here.length,
+      states,
+      hot: (states.waiting ?? 0) >= BOTTLENECK_MIN_WAITING,
+      tip: tipOf(id, here, states),
+      first: here[0]?.key ?? null,
+    };
   });
 };
+
+// A blocked task's tooltip line names what it waits for, which is why it is
+// blocked; every other step's tooltip counts its tasks by state.
+const tipOf = (id, here, states) =>
+  id === "blocked"
+    ? here.map(waitText).join("\n")
+    : `${id}: ${Object.entries(states)
+        .map(([state, n]) => `${n} ${state}`)
+        .join(", ")}`;
+
+// "ts-a fix x: waits for ts-b (open)".
+const waitText = (token) =>
+  `${token.key} ${token.label}: waits for ${
+    token.waitsFor.map((blocker) => `${blocker.key} (${blocker.status})`).join(", ") ||
+    "another task"
+  }`;
 
 // The card's data. `drawing` is `desk.drawingOf` (undefined or null before it
 // loads, `{ failed }` when it failed); `findings` is `findingsOf`'s list.
@@ -82,7 +107,6 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
     attention: {
       needsYou,
       stuck,
-      blocked: blockedOf(box.tokens),
       finding: top === undefined ? null : findingText(top),
     },
     power:
@@ -95,20 +119,6 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
           },
   };
 };
-
-// The tasks that wait for other tasks to finish (their blockers in the
-// tracker), each with what it waits for: `{ key, text }`, `text` one line such as
-// "ts-a fix x: waits for ts-b (open)".
-export const blockedOf = (tokens) =>
-  tokens
-    .filter((token) => token.lane === "blocked")
-    .map((token) => ({
-      key: token.key,
-      text: `${token.key} ${token.label}: waits for ${
-        token.waitsFor.map((blocker) => `${blocker.key} (${blocker.status})`).join(", ") ||
-        "another task"
-      }`,
-    }));
 
 // The card's status light, as a machine on a factory floor shows one: `alert`
 // when something waits on the operator, `unbuilt` when the project has no

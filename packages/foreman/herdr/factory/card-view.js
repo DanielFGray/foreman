@@ -7,7 +7,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { card, iconButton, tag } from "./parts.js";
 
 export const CARD_WIDTH = 340;
-const STATE_ORDER = ["running", "waiting", "parked", "ended", "idle", "gone"];
+const STATE_ORDER = ["blocked", "running", "waiting", "parked", "ended", "idle", "gone"];
 
 // `on` has `say(cx)`, `edit(cx)` (opens the project's pipeline window,
 // where a project with no pipeline starts one) and `select(key, cx)` (selects a
@@ -30,7 +30,7 @@ export const cardView = (t, data, z, { on, parts, colour, dim }) => {
     .when(parts.measured !== undefined, (el) => el.on_size_change(parts.measured))
     .on_mouse_down("right", (event, cx) => parts.menu?.(event, cx))
     .child(header(t, data, z, on, parts))
-    .when(data.steps.length > 0, (el) => el.child(stepLine(t, data.steps, z, colour)))
+    .when(data.steps.length > 0, (el) => el.child(stepLine(t, data.steps, z, colour, on)))
     .child(status(t, data, z, on, parts));
 };
 
@@ -46,7 +46,7 @@ const status = (t, data, z, on, parts) =>
         .items_center()
         .gap(4 * z)
         .when(parts.hands !== null, (el) => el.child(parts.hands))
-        .children(attentionTags(t, data.attention, on))
+        .children(attentionTags(t, data.attention))
         .when(data.flow !== null, (el) => el.child(muted(t, flowText(data.flow))))
         .when(powerText(data.power, parts.badge !== null) !== null, (el) =>
           el.child(muted(t, powerText(data.power, parts.badge !== null))),
@@ -100,8 +100,9 @@ const header = (t, data, z, on, parts) =>
 
 // The busy steps as one line of text, "11 queued · 2 author": each count in
 // the colour of its tasks' most common state, a step with a backlog in bold.
-// Text, not a box per step: a card does not hold cards.
-const stepLine = (t, steps, z, colour) =>
+// Text, not a box per step: a card does not hold cards. A click on a step
+// selects its first task, so the side panel shows that task.
+const stepLine = (t, steps, z, colour, on) =>
   h_flex()
     .flex_wrap()
     .items_center()
@@ -112,11 +113,9 @@ const stepLine = (t, steps, z, colour) =>
         return h_flex()
           .id(`step-${step.id}`)
           .gap(3 * z)
-          .tooltip(
-            `${step.id}: ${Object.entries(step.states)
-              .map(([state, n]) => `${n} ${state}`)
-              .join(", ")}`,
-          )
+          .cursor_pointer()
+          .tooltip(step.tip)
+          .on_click((_event, cx) => on.select(step.first, cx))
           .child(
             div()
               .font_semibold()
@@ -162,17 +161,7 @@ const flowText = (flow) => {
 };
 
 // Only what needs a look; a card with nothing to say says nothing.
-const attentionTags = (t, a, on) => [
+const attentionTags = (t, a) => [
   ...(a.needsYou > 0 ? [tag(t, `${a.needsYou} need you`, t.blocked)] : []),
   ...(a.stuck > 0 ? [tag(t, `${a.stuck} stuck`, t.blocked)] : []),
-  ...(a.blocked.length > 0 ? [blockedTag(t, a.blocked, on)] : []),
 ];
-
-// The tasks waiting on other tasks: the tooltip names each and its blockers; a
-// click selects the first, so the side panel shows what it waits for.
-const blockedTag = (t, blocked, on) =>
-  tag(t, `${blocked.length} blocked`, t.idle)
-    .id("blocked-tag")
-    .cursor_pointer()
-    .tooltip(blocked.map((task) => task.text).join("\n"))
-    .on_click((_event, cx) => on.select(blocked[0].key, cx));
