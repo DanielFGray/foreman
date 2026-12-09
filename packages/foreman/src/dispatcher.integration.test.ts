@@ -3,7 +3,20 @@ import { BunServices } from "@effect/platform-bun";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Console, Effect, Layer, Option, Schedule, Schema as S, SubscriptionRef } from "effect";
+import {
+  Console,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Queue,
+  Schedule,
+  Schema as S,
+  Stream,
+  SubscriptionRef,
+} from "effect";
+import { ChildProcessSpawner } from "effect/process";
+import { TestClock } from "effect/testing";
 import { publishedOf } from "./published.ts";
 import { Published } from "./published-schema.ts";
 import { Command } from "effect/cli";
@@ -17,6 +30,7 @@ import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts
 import { FleetError, PathsError, RepositoryError } from "./errors.ts";
 import { directoryFor, Paths, resolve } from "./paths.ts";
 import { Settings } from "./config.ts";
+import { hcSignals, Signals } from "./signals.ts";
 import { attemptsOf, failuresOf, Records, walledBy, type Endings, type Item } from "./records.ts";
 import { applyRow, NO_WRITES, openAgentOf, type Row } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
@@ -85,6 +99,8 @@ const testSettings = () =>
   ({
     otlpEndpoint: "http://localhost:4318",
     pollInterval: 60,
+    debounce: 200,
+    minGap: 1000,
     staleAfter: 24,
     coachWindow: 60,
     stallGrace: 5,
@@ -193,6 +209,8 @@ class World {
   readonly rows: Row[] = [];
   /** Closed runs `closedSince` answers, oldest first. */
   readonly closedRuns: RunRecord[] = [];
+  /** How many times a tick read the roster. */
+  rosterReads = 0;
   /** How many tasks `tracker.add` has filed in this world. */
   private filed = 0;
   clean: "clean" | "held" = "clean";
@@ -312,7 +330,10 @@ class World {
             this.workers.set(target.task, { ...target, roles, state: "working" });
             return { kind: options.kind, model: options.model };
           }),
-    roster: Effect.sync(() => [...this.workers.values()]),
+    roster: Effect.sync(() => {
+      this.rosterReads += 1;
+      return [...this.workers.values()];
+    }),
     // The dispatcher never waits on a turn; only `foreman wait` does.
     awaitTurn: () => Effect.void,
     spaces: Effect.sync(() => [...this.spaces]),
@@ -803,6 +824,8 @@ const layerFor = (
   // The config paths the dispatcher reads. A test that names its own proves the
   // dispatcher takes them from the service rather than the process environment.
   paths: Layer.Layer<Paths, PathsError> = Paths.layer,
+  // The change signals `run` listens to. Silent, only its poll and wakes tick.
+  signals: Layer.Layer<Signals> = Signals.silent,
 ) =>
   Layer.provideMerge(
     Dispatcher.Default,
@@ -819,6 +842,7 @@ const layerFor = (
       Quota.Default,
       fakeMachine,
       Layer.merge(promptText, paths),
+      signals,
       BunServices.layer,
     ),
   );
@@ -2690,6 +2714,165 @@ describe("a policy change", () => {
     );
 
     expect(waited).toBeLessThan(1000);
+  });
+});
+
+describe("change signals", () => {
+  /** Real time for the tick's file reads, which TestClock cannot advance. */
+  const settled = Effect.promise(() => Bun.sleep(60));
+
+  /**
+   * Runs the dispatcher on a TestClock with the given signal stream, and hands
+   * `use` a function counting the ticks so far (one tick's roster reads, from the first).
+   */
+  const driven = (
+    signals: Stream.Stream<void>,
+    use: (ticks: () => number) => Effect.Effect<void, unknown>,
+  ) => {
+    const world = new World();
+    return Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const dispatcher = yield* Dispatcher;
+          yield* Effect.forkScoped(dispatcher.run());
+          yield* settled;
+          const perTick = world.rosterReads;
+          expect(perTick).toBeGreaterThan(0);
+          yield* use(() => world.rosterReads / perTick);
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.merge(
+            layerFor(world, undefined, undefined, Signals.fromStream(signals)),
+            TestClock.layer(),
+          ),
+        ),
+      ),
+    );
+  };
+  const queued = () => Queue.unbounded<void>().pipe(Effect.runSync);
+  const after = (millis: number) =>
+    TestClock.adjust(Duration.millis(millis)).pipe(Effect.andThen(settled));
+
+  test("a store change starts a tick when the debounce has passed, and not before", async () => {
+    const q = queued();
+    await driven(Stream.fromQueue(q), (ticks) =>
+      Effect.gen(function* () {
+        yield* after(2000);
+        expect(ticks()).toBe(1);
+        yield* Queue.offer(q, undefined);
+        yield* after(199);
+        expect(ticks()).toBe(1);
+        yield* after(1);
+        expect(ticks()).toBe(2);
+        yield* after(10_000);
+        expect(ticks()).toBe(2);
+      }),
+    );
+  });
+
+  test("two changes in a burst make one tick, the debounce counted from the newest", async () => {
+    const q = queued();
+    await driven(Stream.fromQueue(q), (ticks) =>
+      Effect.gen(function* () {
+        yield* after(2000);
+        yield* Queue.offer(q, undefined);
+        yield* after(100);
+        yield* Queue.offer(q, undefined);
+        yield* after(199);
+        expect(ticks()).toBe(1);
+        yield* after(1);
+        expect(ticks()).toBe(2);
+        yield* after(10_000);
+        expect(ticks()).toBe(2);
+      }),
+    );
+  });
+
+  test("a steady stream of changes still ticks within a second of the first", async () => {
+    const q = queued();
+    await driven(Stream.fromQueue(q), (ticks) =>
+      Effect.gen(function* () {
+        yield* after(2000);
+        for (let i = 0; i < 9; i++) {
+          yield* Queue.offer(q, undefined);
+          yield* after(100);
+        }
+        yield* Queue.offer(q, undefined);
+        yield* after(100);
+        expect(ticks()).toBe(2);
+      }),
+    );
+  });
+
+  test("ticks start at least the minimum gap apart", async () => {
+    const q = queued();
+    await driven(Stream.fromQueue(q), (ticks) =>
+      Effect.gen(function* () {
+        // The first tick began at time zero and the clock has not moved.
+        yield* Queue.offer(q, undefined);
+        yield* after(999);
+        expect(ticks()).toBe(1);
+        yield* after(1);
+        expect(ticks()).toBe(2);
+      }),
+    );
+  });
+
+  test("with no signal the safety poll still ticks", async () => {
+    await driven(Stream.never, (ticks) =>
+      Effect.gen(function* () {
+        yield* after(59_999);
+        expect(ticks()).toBe(1);
+        yield* after(1);
+        expect(ticks()).toBe(2);
+        yield* after(60_000);
+        expect(ticks()).toBe(3);
+      }),
+    );
+  });
+
+  test("an hc events line that changes a terminal wakes a tick; a heartbeat does not", async () => {
+    const lines = Queue.unbounded<string>().pipe(Effect.runSync);
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.never,
+          exitStatus: Effect.never,
+          isRunning: Effect.succeed(true),
+          kill: () => Effect.void,
+          stdin: undefined as never,
+          stdout: Stream.fromQueue(lines).pipe(
+            Stream.map((line) => new TextEncoder().encode(`${line}\n`)),
+          ),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => undefined as never,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        }),
+      ),
+    );
+    const heartbeat = JSON.stringify({ jsonrpc: "2.0", method: "heartbeat", params: { seq: 1 } });
+    const finished = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "event",
+      params: { type: "finished", terminal: "t1", data: {}, seq: 2 },
+    });
+    await driven(
+      hcSignals.pipe(Stream.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+      (ticks) =>
+        Effect.gen(function* () {
+          yield* after(2000);
+          yield* Queue.offer(lines, heartbeat);
+          yield* after(500);
+          expect(ticks()).toBe(1);
+          yield* Queue.offer(lines, finished);
+          yield* after(200);
+          expect(ticks()).toBe(2);
+        }),
+    );
   });
 });
 

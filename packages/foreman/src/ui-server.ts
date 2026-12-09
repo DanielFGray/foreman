@@ -76,7 +76,7 @@ import type { RowAction } from "./ui-contract.ts";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
-import { blockedTasks, factoryOf } from "./factory.ts";
+import { blockedTasks, factoryOf, sameFactory } from "./factory.ts";
 import { floorPlace, readFloorLayout } from "./floor-layout-file.ts";
 import { taskEvidence } from "./task-evidence.ts";
 import { heavyReading } from "./heavy-queue.ts";
@@ -217,6 +217,7 @@ export const uiHandlersLayer = UiContract.toLayer(
               heavyReading(reading.policy.heavy.slots),
             ]).pipe(Effect.map(([blocked, heavy]) => factoryOf(reading, blocked, heavy))),
           ),
+          Stream.changesWith(sameFactory),
         ),
       FloorLayout: () => floorLayoutChanges,
       FloorPlace: (payload) => infraAsDefects(floorPlace(payload)),

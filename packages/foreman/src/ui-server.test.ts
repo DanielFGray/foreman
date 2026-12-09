@@ -133,6 +133,8 @@ const testSettings = Layer.succeed(
   Settings.of({
     otlpEndpoint: "http://localhost:4318",
     pollInterval: 60,
+    debounce: 200,
+    minGap: 1000,
     staleAfter: 24,
     coachWindow: 60,
     stallGrace: 5,

@@ -325,8 +325,8 @@ PRs are not in that query. A PR is read by its head branch with
 ### Cost
 
 GraphQL counts points per query, about 1 for a query of this size, out of 5000
-an hour (`gh api rate_limit`). At the default `pollSeconds` of 20, one project
-costs about 180 points an hour. Writes (`gh issue edit`, `comment`, `pr create`,
+an hour (`gh api rate_limit`). At a `pollSeconds` of 20, one project
+costs about 180 points an hour; a tick that a change signal starts adds to that. Writes (`gh issue edit`, `comment`, `pr create`,
 `pr merge`) count against the REST limit, also 5000 an hour, and come only from
 foreman's own steps.
 

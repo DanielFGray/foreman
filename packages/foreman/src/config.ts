@@ -36,6 +36,8 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
 
     return Settings.of({
       pollInterval: raw.pollSeconds,
+      debounce: raw.debounceMillis,
+      minGap: raw.minGapMillis,
       // The signal path is appended to this, so a trailing slash would send
       // every span to a doubled path the collector does not serve.
       otlpEndpoint: raw.otlpEndpoint.replace(/\/+$/, ""),
@@ -59,7 +61,14 @@ export const settingsLayer: Layer.Layer<Settings, ConfigError, Paths> = Layer.ef
 );
 
 interface SettingsShape {
+  /** Seconds between ticks when no signal arrives: the safety net under the change signals. */
   readonly pollInterval: number;
+
+  /** Milliseconds a burst of change signals settles before a tick starts. */
+  readonly debounce: number;
+
+  /** Milliseconds between the starts of two ticks, at least. */
+  readonly minGap: number;
   readonly staleAfter: number;
 
   /** OTLP/HTTP collector base URL, without the signal path. */
@@ -93,7 +102,18 @@ interface SettingsShape {
 const Positive = Schema.Number.check(Schema.isGreaterThan(0));
 
 const ConfigFile = Schema.Struct({
-  pollSeconds: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(20))),
+  /** The safety poll: a tick this often even when no change signal arrived. */
+  pollSeconds: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(60))),
+
+  /** How long a burst of change signals settles before one tick, in milliseconds. */
+  debounceMillis: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
+    Schema.withDecodingDefault(Effect.succeed(200)),
+  ),
+
+  /** The least time between the starts of two ticks, in milliseconds. */
+  minGapMillis: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
+    Schema.withDecodingDefault(Effect.succeed(1000)),
+  ),
 
   /**
    * Where spans and metrics go — an OTLP/HTTP collector, without the signal

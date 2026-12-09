@@ -1,0 +1,148 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { BunServices } from "@effect/platform-bun";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PlatformError } from "effect";
+import { Clock, Duration, Effect, Fiber, Stream } from "effect";
+import { ChildProcessSpawner } from "effect/process";
+import { TestClock } from "effect/testing";
+import { hcSignals, storeSignalsAt } from "./signals.ts";
+
+describe("storeSignals", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "foreman-signals-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * Counts the signals while `act` runs, once at the start and again every
+   * 150 ms for up to `seconds`, because a watch takes a moment to install and
+   * a write before that is not seen.
+   */
+  const countedDuring = (act: () => void, seconds = 3) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        let count = 0;
+        const watching = yield* Effect.forkChild(
+          Stream.runForEach(storeSignalsAt(join(dir, "tasks.db")), () =>
+            Effect.sync(() => void (count += 1)),
+          ),
+        );
+        for (let waited = 0; waited < seconds * 1000 && count === 0; waited += 150) {
+          yield* Effect.promise(() => Bun.sleep(150));
+          act();
+        }
+        yield* Effect.promise(() => Bun.sleep(150));
+        yield* Fiber.interrupt(watching);
+        return count;
+      }).pipe(Effect.provide(BunServices.layer)),
+    );
+
+  test("a write to the database or its write-ahead log signals", async () => {
+    let n = 0;
+    expect(
+      await countedDuring(() => writeFileSync(join(dir, "tasks.db"), `${n++}`)),
+    ).toBeGreaterThan(0);
+    expect(
+      await countedDuring(() => writeFileSync(join(dir, "tasks.db-wal"), `${n++}`)),
+    ).toBeGreaterThan(0);
+  });
+
+  test("a write to another file in the directory does not", async () => {
+    expect(await countedDuring(() => writeFileSync(join(dir, "tasks.db-shm"), "a"), 1)).toBe(0);
+  });
+
+  test("a directory that is missing ends the stream without failing", async () => {
+    const signals = await Effect.runPromise(
+      Stream.runCollect(storeSignalsAt(join(dir, "absent", "tasks.db"))).pipe(
+        Effect.provide(BunServices.layer),
+      ),
+    );
+    expect(signals).toEqual([]);
+  });
+});
+
+describe("hcSignals", () => {
+  const handle = (stdout: Stream.Stream<Uint8Array>) =>
+    ChildProcessSpawner.makeHandle({
+      pid: ChildProcessSpawner.ProcessId(1),
+      exitCode: Effect.never,
+      exitStatus: Effect.never,
+      isRunning: Effect.succeed(true),
+      kill: () => Effect.void,
+      stdin: undefined as never,
+      stdout,
+      stderr: Stream.empty,
+      all: Stream.empty,
+      getInputFd: () => undefined as never,
+      getOutputFd: () => Stream.empty,
+      unref: Effect.succeed(Effect.void),
+    });
+  const snapshot = new TextEncoder().encode(`${JSON.stringify({ seq: 1, terminals: [] })}\n`);
+
+  test("starts hc again a second after it exits, and its snapshot wakes each time", async () => {
+    const starts: number[] = [];
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.gen(function* () {
+        starts.push(yield* Clock.currentTimeMillis);
+        return handle(Stream.make(snapshot));
+      }),
+    );
+    const woken = await Effect.runPromise(
+      Effect.gen(function* () {
+        let count = 0;
+        const watching = yield* Effect.forkChild(
+          hcSignals.pipe(
+            Stream.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Stream.runForEach(() => Effect.sync(() => void (count += 1))),
+          ),
+        );
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust(Duration.seconds(10));
+        yield* Fiber.interrupt(watching);
+        return count;
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    // A session that produced a line resets the wait.
+    expect(starts).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((second) => second * 1000));
+    expect(woken).toBe(starts.length);
+  });
+
+  test("a spawn that fails is logged and retried with a doubling wait, never failing the stream", async () => {
+    let attempts = 0;
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.sync(() => void (attempts += 1)).pipe(
+        Effect.andThen(
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+              description: "no hc",
+            }),
+          ),
+        ),
+      ),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const watching = yield* Effect.forkChild(
+          hcSignals.pipe(
+            Stream.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Stream.runDrain,
+          ),
+        );
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust(Duration.seconds(5));
+        expect(watching.pollUnsafe()).toBeUndefined();
+        yield* Fiber.interrupt(watching);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    // Attempts at 0 s, 1 s and 3 s; the next is due at 7 s.
+    expect(attempts).toBe(3);
+  });
+});

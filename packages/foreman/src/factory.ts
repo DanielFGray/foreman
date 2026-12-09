@@ -37,6 +37,15 @@ export interface BlockedTask {
  * one. A project shown only because one of its tasks blocks a shown task is
  * `outside`. A blocked task the reading also places stands where it is placed.
  */
+/**
+ * Whether two factory values say the same thing. `observedAt` moves with every
+ * tick, so counting it would make an unchanged fleet send a whole value (about
+ * 400 KB) each time the dispatcher looks; the stream sends a value only when
+ * this says it differs from the last one sent.
+ */
+export const sameFactory = (a: FactoryView, b: FactoryView): boolean =>
+  JSON.stringify({ ...a, observedAt: null }) === JSON.stringify({ ...b, observedAt: null });
+
 export const factoryOf = (
   reading: Published,
   blocked: ReadonlyArray<BlockedTask>,
