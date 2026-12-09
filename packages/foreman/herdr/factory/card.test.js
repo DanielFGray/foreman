@@ -22,7 +22,7 @@ const box = (tokens, extra = {}) => ({
 const stat = (node, perHour) => ({ project: "foreman", node, passed: 1, perHour, time: null });
 
 describe("beltOf", () => {
-  test("with a drawing: queued first, then agent, check and landing blocks in drawing order", () => {
+  test("with a drawing: blocked, queued, then agent, check and landing blocks in drawing order", () => {
     const belt = beltOf(
       [
         token("a", null, "waiting", "queue"),
@@ -33,25 +33,40 @@ describe("beltOf", () => {
       drawing,
     );
     expect(belt.map((step) => [step.id, step.count])).toEqual([
+      ["blocked", 0],
       ["queued", 1],
       ["author", 2],
       ["verify", 0],
       ["land", 1],
     ]);
-    expect(belt[1].states).toEqual({ running: 1, waiting: 1 });
+    expect(belt[2].states).toEqual({ running: 1, waiting: 1 });
+    expect(belt[2]).toMatchObject({ tip: "author: 1 running, 1 waiting", first: "b" });
   });
 
-  test("a token at a block the belt hides counts as queued; blocked and landed tokens are not on the belt", () => {
+  test("a token at a block the belt hides counts as queued; landed tokens are not on the belt", () => {
     const belt = beltOf(
-      [
-        token("a", "source"),
-        token("b", null, "blocked", "blocked"),
-        token("c", null, "landed", "landed"),
-      ],
+      [token("a", "source"), token("c", null, "landed", "landed")],
       drawing,
     );
     expect(belt.find((step) => step.id === "queued").count).toBe(1);
     expect(belt.reduce((sum, step) => sum + step.count, 0)).toBe(1);
+  });
+
+  test("blocked tasks lead the belt, and its tooltip names what each waits for", () => {
+    const belt = beltOf(
+      [
+        { ...token("b", null, "blocked", "blocked"), label: "fix x", waitsFor: [{ key: "a", status: "open" }] },
+        { ...token("c", null, "blocked", "blocked"), label: "fix y", waitsFor: [] },
+      ],
+      drawing,
+    );
+    expect(belt[0]).toMatchObject({
+      id: "blocked",
+      count: 2,
+      states: { blocked: 2 },
+      tip: "b fix x: waits for a (open)\nc fix y: waits for another task",
+      first: "b",
+    });
   });
 
   test("a step with a backlog of waiting tasks is hot", () => {
@@ -59,7 +74,7 @@ describe("beltOf", () => {
       [token("a", "author"), token("b", "author"), token("c", "verify")],
       drawing,
     );
-    expect(belt.map((step) => step.hot)).toEqual([false, true, false, false]);
+    expect(belt.map((step) => step.hot)).toEqual([false, false, true, false, false]);
   });
 
   test("without a drawing it groups by step name in first-seen order, queued first", () => {
@@ -73,6 +88,7 @@ describe("beltOf", () => {
       null,
     );
     expect(belt.map((step) => [step.id, step.count])).toEqual([
+      ["blocked", 0],
       ["queued", 1],
       ["review", 2],
       ["author", 1],
@@ -97,18 +113,10 @@ describe("cardOf", () => {
     expect(cardOf(box(tokens), production, POWER, [], noLanding).flow).toBeNull();
   });
 
-  test("attention counts needs-you and stuck tasks, and lists the blocked ones with their blockers", () => {
-    const tokens = [
-      token("a", "author", "waiting", "needs-you"),
-      { ...token("b", null, "blocked", "blocked"), label: "fix x", waitsFor: [{ key: "a", status: "open" }] },
-      { ...token("c", null, "blocked", "blocked"), label: "fix y", waitsFor: [] },
-    ];
+  test("attention counts needs-you and stuck tasks", () => {
+    const tokens = [token("a", "author", "waiting", "needs-you")];
     const card = cardOf(box(tokens, { stopped: ["x"], unreachable: "down" }), null, null, [], null);
     expect(card.attention).toMatchObject({ needsYou: 1, stuck: 2 });
-    expect(card.attention.blocked).toEqual([
-      { key: "b", text: "b fix x: waits for a (open)" },
-      { key: "c", text: "c fix y: waits for another task" },
-    ]);
   });
 
   test("the top finding is the line's bottleneck, then hog, then slow check; other lines' are ignored", () => {

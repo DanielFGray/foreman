@@ -19,11 +19,11 @@ received.
 - **box**: one project in the `Factory` view, with its tokens.
 - **summary card**: a fixed-width card for one project, the floor's only way to
   draw a project: the name, task count, RAM badge, a say icon and a pipeline
-  icon; a belt of task counts per step; the terminal chips, ending in the
+  icon; a belt of task counts per step, led by `blocked` (tasks waiting for
+  other tasks, its tooltip naming what each waits for) and `queued`, where a
+  click on a step selects its first task; the terminal chips, ending in the
   start button; landed per hour and the hours to clear the waiting tasks;
-  needs-you and stuck counts, and the blocked count (tasks waiting for
-  other tasks: its tooltip names each blocker, a click selects the first
-  task) with the project's top finding; RAM and CPU.
+  needs-you and stuck counts with the project's top finding; RAM and CPU.
 - **lane**: a token's stage: `blocked`, then the board columns (`queue`,
   `needs-you`, `authoring`, `review`, `fixing`, `landed`).
 - **token**: one task, drawn as a dot in the project's pipeline window. Its
