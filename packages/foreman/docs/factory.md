@@ -381,6 +381,12 @@ reading.
   button says why on the window's line. A failed call shows on the title
   bar's flash line. The step name on an in-progress node is the link to the
   pipeline window, so a click elsewhere on the node only picks it.
+- **Window sizes.** herdr-app has no resize for a floating window, and sizes
+  one to its content when its spec names no size. So the pipeline and Tasks
+  windows carry their own size (`herdr/factory/resize.js`): the grip in the
+  bottom-right corner changes it, no smaller than 420 by 260, and the last
+  size of each kind is kept in shared state (`factory.windowSizes`) for the
+  next window of that kind.
 - **The production tab.** The top bar switches between the floor and the
   production tab (`herdr/factory/production.js`, pure geometry in
   `chart.js`). Tasks are the items, blocks the machines, and models spend

@@ -8,6 +8,10 @@ import {
   tidyPlaces,
   windowMoves,
   windowSpec,
+  DEFAULT_SIZES,
+  MIN_SIZE,
+  rememberedSize,
+  sizeAfter,
 } from "./windows.js";
 
 const token = (key, terminal, lane = "authoring") => ({
@@ -202,5 +206,32 @@ describe("tasksSpec", () => {
   test("is a keyed window for the project's tasks part", () => {
     expect(tasksSpec("api")).toMatchObject({ key: "tasks-api", props: { part: "tasks", project: "api" } });
     expect(tasksSpec("api").key).not.toBe(tasksSpec("web").key);
+  });
+});
+
+describe("sizeAfter", () => {
+  test("grows and shrinks with the pointer", () => {
+    const start = { width: 900, height: 560 };
+    expect(sizeAfter(start, { x: 100, y: 100 }, { x: 250, y: 40 })).toEqual({ width: 1050, height: 500 });
+  });
+
+  test("never below the minimum", () => {
+    expect(sizeAfter({ width: 500, height: 300 }, { x: 0, y: 0 }, { x: -900, y: -900 })).toEqual(MIN_SIZE);
+  });
+});
+
+describe("rememberedSize", () => {
+  test("the remembered size of the part", () => {
+    expect(rememberedSize({ tasks: { width: 700, height: 400 } }, "tasks")).toEqual({ width: 700, height: 400 });
+  });
+
+  test("the default when nothing usable is remembered", () => {
+    for (const sizes of [null, undefined, "x", {}, { tasks: null }, { tasks: { width: "a", height: 3 } }])
+      expect(rememberedSize(sizes, "tasks")).toEqual(DEFAULT_SIZES.tasks);
+    expect(rememberedSize({ tasks: { width: 700, height: 400 } }, "pipeline")).toEqual(DEFAULT_SIZES.pipeline);
+  });
+
+  test("a remembered size below the minimum opens at the minimum", () => {
+    expect(rememberedSize({ tasks: { width: 10, height: 10 } }, "tasks")).toEqual(MIN_SIZE);
   });
 });
