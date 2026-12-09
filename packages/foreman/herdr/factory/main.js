@@ -56,6 +56,7 @@ import {
   triageOf,
 } from "./triage.js";
 import { fade } from "./style.js";
+import { doingNow, paceOf, paceText, stepOf } from "./progress.js";
 import { killCommand, meterOf, panelOf, powerBadges } from "./power.js";
 import { badgeView, meterView, powerPanel } from "./power-panel.js";
 import { lastLines } from "./screen.js";
@@ -165,6 +166,8 @@ export default class Factory extends View {
     this.production = null;
     this.productionFailed = null;
     this.productionAsk = 0;
+    // Every project's step history over a fixed range, apart from the tab's filters: the floor's time-left estimates read it.
+    this.pace = null;
     this.range = "24h";
     this.launcher = "all";
     this.project = null;
@@ -237,10 +240,16 @@ export default class Factory extends View {
         this.connection = state;
         cx.notify();
         // A call made while the socket is down fails at once, so each connect asks again.
-        if (state === "live") this.fetchProduction();
+        if (state === "live") {
+          this.fetchProduction();
+          this.fetchPace();
+        }
       }),
     );
-    cx.timer.every(PRODUCTION_REFRESH_MS, () => this.fetchProduction());
+    cx.timer.every(PRODUCTION_REFRESH_MS, () => {
+      this.fetchProduction();
+      this.fetchPace();
+    });
     // Only the selected token's agent is polled.
     cx.timer.every(PEEK_REFRESH_MS, () => {
       const token = this.selectedToken();
@@ -269,6 +278,36 @@ export default class Factory extends View {
       () => {
         this.reading.delete(slot);
       },
+    );
+  }
+
+  // Asks for the step history the time-left estimates read; a failure keeps the last answer.
+  fetchPace() {
+    this.client.call("Production", { range: "30d", launcher: "all", project: null }).then(
+      (view) => {
+        this.pace = view;
+        this.redraw();
+      },
+      () => {},
+    );
+  }
+
+  // How far along a running task's step is (`paceOf`), or null.
+  paceOfToken(token) {
+    if (token.state !== "running") return null;
+    return paceOf({
+      startedAt: token.startedAt,
+      step: stepOf(this.pace?.blocks, token),
+      now: Date.now(),
+    });
+  }
+
+  // What a task's agent is doing now, in plain words, or "".
+  doingOfToken(token) {
+    if (token.terminal === null) return "";
+    return doingNow(
+      panes().find((pane) => pane.terminal === token.terminal)?.title,
+      agents().find((agent) => agent.address === token.terminal)?.title,
     );
   }
 
@@ -1640,6 +1679,8 @@ export default class Factory extends View {
     const here = this.ridePosition(token, x, y, wire);
     const selected = this.selected === token.key;
     const dim = !this.isLit(token.key, token.terminal);
+    const pace = this.paceOfToken(token);
+    const doing = this.doingOfToken(token);
     return div()
       .id(`token-${token.key}`)
       .absolute()
@@ -1670,6 +1711,18 @@ export default class Factory extends View {
             .size(Math.max(8, size * 0.7)),
         ),
       )
+      .when(pace?.fraction != null, (el) =>
+        // The progress bar: the share of the step's median time spent, along the token's foot.
+        el.child(
+          div()
+            .absolute()
+            .left(0)
+            .bottom(0)
+            .h(Math.max(2, size * 0.2))
+            .w(size * pace.fraction)
+            .bg(t.foreground),
+        ),
+      )
       .when(this.badges()?.tasks.has(token.key), (el) =>
         el.child(
           badgeView(t, this.badges().tasks.get(token.key), `power-${token.key}`, 8)
@@ -1682,7 +1735,7 @@ export default class Factory extends View {
       .cursor_pointer()
       .hover((s) => s.border_color(t.accent))
       .tooltip(
-        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.glance?.key === token.key && this.glance.text !== "" ? `\n\n${this.glance.text}` : ""}`,
+        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${doing === "" ? "" : `\n${doing}`}${pace === null ? "" : `\n${paceText(pace)}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.glance?.key === token.key && this.glance.text !== "" ? `\n\n${this.glance.text}` : ""}`,
       )
       .on_hover((hovered) => {
         if (hovered && token.terminal !== null) this.readScreen(token, GLANCE_LINES, "glance");
@@ -1899,6 +1952,12 @@ export default class Factory extends View {
           .child(
             `${token.project} · ${LANE_NAMES[token.lane]} · ${token.state}${token.node === null ? "" : ` at ${token.node}`}`,
           ),
+      )
+      .when(this.doingOfToken(token) !== "", (el) =>
+        el.child(div().child(this.doingOfToken(token))),
+      )
+      .when(this.paceOfToken(token) !== null, (el) =>
+        el.child(div().text_color(t.muted).child(paceText(this.paceOfToken(token)))),
       )
       .children(
         token.waitsFor.map((blocker) =>

@@ -1,6 +1,6 @@
 // Small pieces the Foreman pane's views draw.
 import { div, image, PathBuilder, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { ageText } from "./menu.js";
 import { buttonFill, buttonHover, fade } from "./style.js";
 
@@ -170,11 +170,11 @@ export const handStrip = (t, chips, z, { onOpen, onMenu, onHover, preview, badge
         const badge = badges?.get(chip.terminal);
         const age = ageText(chip.since, now);
         const screen = preview(chip);
-        return h_flex()
+        return v_flex()
           .id(`hand-${chip.terminal}`)
-          .items_center()
-          .gap(3 * z)
+          .gap(1 * z)
           .px(5 * z)
+          .py(1 * z)
           .rounded(4)
           .border(1)
           .border_color(colour)
@@ -193,18 +193,26 @@ export const handStrip = (t, chips, z, { onOpen, onMenu, onHover, preview, badge
             onMenu(chip, cx);
           })
           .on_click((_event, cx) => onOpen(chip, cx))
-          .child(div().size(6 * z).rounded(3).bg(colour))
-          .when(chip.icon !== null, (el) =>
-            el.child(
-              chip.tint
-                ? svg(chip.icon).size(11 * z).text_color(t.foreground)
-                : image(chip.icon).w(11 * z).h(11 * z),
-            ),
+          .child(
+            h_flex()
+              .items_center()
+              .gap(3 * z)
+              .child(div().size(6 * z).rounded(3).bg(colour))
+              .when(chip.icon !== null, (el) =>
+                el.child(
+                  chip.tint
+                    ? svg(chip.icon).size(11 * z).text_color(t.foreground)
+                    : image(chip.icon).w(11 * z).h(11 * z),
+                ),
+              )
+              .child(div().max_w(120 * z).truncate().text_color(t.foreground).child(chip.name))
+              .when(age !== "", (el) => el.child(age))
+              .when(badge !== undefined, (el) =>
+                el.child(div().text_color(toneColour(t, badge.tone)).child(badge.text)),
+              ),
           )
-          .child(div().max_w(120 * z).truncate().text_color(t.foreground).child(chip.name))
-          .when(age !== "", (el) => el.child(age))
-          .when(badge !== undefined, (el) =>
-            el.child(div().text_color(toneColour(t, badge.tone)).child(badge.text)),
+          .when(chip.doing !== "" && chip.doing !== chip.name, (el) =>
+            el.child(div().max_w(160 * z).truncate().child(chip.doing)),
           );
       }),
     );

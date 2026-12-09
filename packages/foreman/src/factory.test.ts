@@ -132,6 +132,16 @@ describe("factoryOf", () => {
     expect(boxOf(factory, "app").tokens[0]?.actions).toEqual(["intervene", "kill"]);
   });
 
+  test("a placed token carries the start of its open run", () => {
+    const factory = factoryOf(
+      reading({
+        placements: [{ ...placement("ts-run", "app", { state: "running" }), startedAt: NOW }],
+      }),
+      [],
+    );
+    expect(boxOf(factory, "app").tokens[0]?.startedAt).toBe(NOW);
+  });
+
   test("a placed token names its agent's terminal; a blocked or landed one names none", () => {
     const factory = factoryOf(
       reading({
@@ -210,6 +220,7 @@ const placement = (
   pr: null,
   grant: null,
   terminal: null,
+  startedAt: null,
   runs: [],
 });
 

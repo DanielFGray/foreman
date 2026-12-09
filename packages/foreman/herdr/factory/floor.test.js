@@ -462,8 +462,22 @@ describe("handsOf", () => {
       tint: false,
       status: "working",
       title: "title t1",
+      doing: "title t1",
       folder: "/work/app/src",
     });
+  });
+
+  test("a chip says what its agent is doing, in plain words; a shell says nothing", () => {
+    const hands = handsOf(
+      boxes,
+      [space("s1", "/work/app")],
+      [
+        pane("t1", "tab-s1", { status: "working", title: "⠋ Fix the bug" }),
+        pane("t2", "tab-s1", { status: null, title: "zsh" }),
+      ],
+      [],
+    );
+    expect(hands.byProject.get("app").map((chip) => chip.doing)).toEqual(["Fix the bug", ""]);
   });
 
   test("a chip is named by its pane's name, else its agent's title, else its program; time comes from the agent", () => {

@@ -91,6 +91,11 @@ export const PublishedPlacement = S.Struct({
    */
   terminal: S.NullOr(S.String),
   /**
+   * ISO instant its open run started, or null when none is open or the run
+   * kept no start. The floor's elapsed time and time left count from it.
+   */
+  startedAt: S.NullOr(S.String),
+  /**
    * The task's runs, oldest first: the block each ran at, its role, its rung,
    * whether it is still open, and how it ended. A closed run that foreman did
    * not settle has no ending; a run stored without a block has no block.

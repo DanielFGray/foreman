@@ -103,6 +103,7 @@ export const publishedOf = (
                     ? placement.node.role
                     : undefined,
                 ) ?? null,
+              startedAt: openStart(task.runs),
               runs: task.runs.map((run) => ({
                 node: Option.getOrNull(run.node),
                 role: run.role,
@@ -238,3 +239,11 @@ export const writePublished = (path: string, published: Published) =>
     yield* fs.writeFileString(temporary, text);
     yield* fs.rename(temporary, path);
   });
+
+/** ISO start of the task's latest open run that kept a start, or null. */
+const openStart = (runs: Item["runs"]): string | null => {
+  const run = runs.findLast((candidate) => candidate.open && Option.isSome(candidate.startedAt));
+  return run === undefined
+    ? null
+    : Option.match(run.startedAt, { onNone: () => null, onSome: (at) => at.toISOString() });
+};
