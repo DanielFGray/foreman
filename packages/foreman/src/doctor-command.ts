@@ -1,6 +1,6 @@
 import { Command, Flag } from "effect/cli";
 import { BunServices } from "@effect/platform-bun";
-import { Console, Effect, Layer } from "effect";
+import { Console, Effect, FileSystem, Layer } from "effect";
 import { store } from "tasks";
 import { Settings, settingsLayer } from "./config.ts";
 import { Fleet } from "./fleet.ts";
@@ -9,7 +9,7 @@ import { Paths } from "./paths.ts";
 import { modeOf } from "./policy.ts";
 import { readPolicy } from "./policy-file.ts";
 import { readPipelines } from "./pipeline-file.ts";
-import { openCheckouts, projectSet } from "./projects.ts";
+import { projectSet } from "./projects.ts";
 import { Registry, readLadder, readReviewers } from "./registry.ts";
 import { Repository } from "./repository.ts";
 import {
@@ -39,6 +39,7 @@ const attempt = <A, E extends { readonly message: string }, R>(read: Effect.Effe
 /** Everything the checks need, read once. */
 const gather = Effect.gen(function* () {
   const paths = yield* Paths;
+  const fs = yield* FileSystem.FileSystem;
 
   const present = yield* Effect.promise(() => Bun.file(paths.configFile).exists());
   const settings = yield* Settings.pipe(Effect.provide(settingsLayer), Effect.result);
@@ -48,25 +49,31 @@ const gather = Effect.gen(function* () {
     ...(settings._tag === "Failure" ? { error: settings.failure.message } : {}),
   };
 
-  const spaces = yield* attempt(openCheckouts(yield* Fleet, yield* Repository));
+  const hc = yield* attempt((yield* Fleet).terminals.pipe(Effect.as(true as const)));
   const rungs = yield* attempt(readLadder);
   const reviewers = yield* attempt(readReviewers.pipe(Effect.map((list) => list.length)));
 
   const pipelines = yield* readPipelines(paths.pipelines);
-  const projects = isUnread(spaces)
-    ? spaces
-    : pipelines.error !== undefined
-      ? { unread: pipelines.error }
-      : // The one place doctor reads the project set: the open spaces' checkouts.
-        projectSet(spaces, []).projects.map(({ name }) => ({
-          name,
-          drawn: pipelines.value.pipelines[name] !== undefined,
-        }));
-
   const policy = yield* readPolicy(paths.policy);
+  const projects =
+    policy.error !== undefined
+      ? { unread: `the policy file: ${policy.error}` }
+      : pipelines.error !== undefined
+        ? { unread: `the pipelines file: ${pipelines.error}` }
+        : yield* Effect.forEach(projectSet(policy.policy), ({ name, directory }) =>
+            fs.exists(directory).pipe(
+              Effect.orElseSucceed(() => false),
+              Effect.map((present) => ({
+                name,
+                directory,
+                present,
+                drawn: pipelines.value.pipelines[name] !== undefined,
+              })),
+            ),
+          );
   const reading: DoctorReading = {
     config,
-    spaces,
+    hc,
     rungs,
     reviewers,
     projects,

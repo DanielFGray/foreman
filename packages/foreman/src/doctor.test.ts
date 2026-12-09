@@ -3,10 +3,10 @@ import { type DoctorReading, doctorChecks, doctorLines, doctorPasses } from "./d
 
 const healthy: DoctorReading = {
   config: { file: "/c/config.jsonc", present: true },
-  spaces: ["/b/app"],
+  hc: true,
   rungs: [{ enabled: true, author: true }],
   reviewers: 1,
-  projects: [{ name: "app", drawn: true }],
+  projects: [{ name: "app", directory: "/b/app", present: true, drawn: true }],
   policy: { mode: "running" },
 };
 
@@ -34,9 +34,15 @@ describe("doctor", () => {
     ]);
   });
 
-  test("unreachable hc fails hc and the projects", () => {
-    const reading = { ...healthy, spaces: { unread: "no socket" }, projects: { unread: "x" } };
-    expect(failing(reading)).toEqual(["hc", "project"]);
+  test("unreachable hc fails hc alone: the projects are the policy's", () => {
+    expect(failing({ ...healthy, hc: { unread: "no socket" } })).toEqual(["hc"]);
+  });
+
+  test("a registered checkout that is gone fails, naming the project", () => {
+    const gone = { name: "app", directory: "/b/app", present: false, drawn: true };
+    const bad = doctorChecks({ ...healthy, projects: [gone] }).find((c) => !c.ok);
+    expect(bad).toMatchObject({ name: "checkout app", project: "app" });
+    expect(bad?.fix).toContain("foreman project remove app");
   });
 
   test("an empty ladder names the commands that fill it", () => {
@@ -68,12 +74,13 @@ describe("doctor", () => {
     ]);
   });
 
-  test("no project fails", () => {
-    expect(failing({ ...healthy, projects: [] })).toEqual(["project"]);
+  test("no registered project fails with the add command", () => {
+    const checks = doctorChecks({ ...healthy, projects: [] });
+    expect(checks.find((c) => !c.ok)?.fix).toBe("foreman project add <checkout>");
   });
 
   test("an undrawn project fails with the start command", () => {
-    const checks = doctorChecks({ ...healthy, projects: [{ name: "app", drawn: false }] });
+    const checks = doctorChecks({ ...healthy, projects: [{ name: "app", directory: "/b/app", present: true, drawn: false }] });
     const bad = checks.find((c) => !c.ok);
     expect(bad?.name).toBe("pipeline app");
     expect(bad?.fix).toContain("StartFrom");
@@ -90,7 +97,7 @@ describe("doctor", () => {
   test("a paused fleet offers resume, and a check about one project names it", () => {
     const paused = doctorChecks({ ...healthy, policy: { mode: "paused" } }).find((c) => !c.ok);
     expect(paused?.act).toBe("resume");
-    const undrawn = doctorChecks({ ...healthy, projects: [{ name: "app", drawn: false }] }).find(
+    const undrawn = doctorChecks({ ...healthy, projects: [{ name: "app", directory: "/b/app", present: true, drawn: false }] }).find(
       (c) => !c.ok,
     );
     expect(undrawn).toMatchObject({ project: "app" });
