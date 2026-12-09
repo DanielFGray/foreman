@@ -192,6 +192,27 @@ The plugin host offers Commands that act on the client that drew the view:
 `FocusTerminal`, `PanTo` and `Attach`. The WireHost forwards each one to its
 client. A needs-you row uses `PanTo` to fly the camera to its project.
 
+## Settings
+
+A setting is declared once, as a value, after amux's options vocabulary: a
+dotted name, a kind (a number with bounds, a boolean, a string, or an enum
+with its values), a default and a description. That one declaration gives the
+value's type, the check a hand-edited file goes through, the row the settings
+panel draws and what ←/→ does to it. The name's prefix is its section, and a
+plugin's names start with its id.
+
+- **The options service** in the plugin host holds every declaration and
+  value. Plugins declare theirs as a revertible contribution, so unloading a
+  plugin removes its rows. The host writes only changed values, to
+  `$XDG_CONFIG_HOME/foreman/options.json`.
+- **The canvas's own settings** (terminal font face, reading size) must work
+  with no plugin host running. So the canvas keeps their values itself,
+  declares them to the host when it connects, and applies an edit that comes
+  back as a `SetOption` Command. While it is connected, they are rows like any
+  other.
+- **The settings panel** is a plugin, like weechat's fset: one filterable list
+  of every setting, core and plugin, edited in place.
+
 ## Mods
 
 Mods are trusted GDScript scenes and scripts in
