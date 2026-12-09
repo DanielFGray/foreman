@@ -41,13 +41,14 @@ export const meterView = (t, meter, pressure, onClick) =>
     .cursor_pointer()
     .hover((s) => s.bg(t.hover))
     .tooltip(
-      `RAM ${meter.text} used (${Math.round(meter.share * 100)}%)\n${
+      `${meter.cpu} of all cores since the last reading\nRAM ${meter.text} used (${Math.round(meter.share * 100)}%)\n${
         pressure === null
           ? "no pressure reading"
           : `pressure some ${pressure.some}%, full ${pressure.full}%: ${meter.state}`
-      }`,
+      }\n${meter.loads}`,
     )
     .on_click((_event, cx) => onClick(cx))
+    .child(div().min_w(48).text_color(t.muted).child(meter.cpu))
     .when(meter.state !== "ok", (el) =>
       el.child(svg(`${ICONS}/no-power.svg`).size(13).text_color(stateColour(t, meter.state))),
     )
@@ -69,7 +70,8 @@ export const meterView = (t, meter, pressure, onClick) =>
             stateColour(t, meter.state),
           ),
         ),
-    );
+    )
+    .when(meter.load !== null, (el) => el.child(div().ml(4).text_color(t.muted).child(meter.load)));
 
 /**
  * The power tab. `panel` is `panelOf`, `power` the reading, `state` is

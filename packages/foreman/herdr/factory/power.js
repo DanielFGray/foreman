@@ -104,12 +104,13 @@ const terminalTip = (terminal) => [
 
 const leftoverTip = (one) => `  leftover ${one.name}  ${formatBytes(one.pss)}`;
 
-// The top-bar meter: used against total, the grid state and the finest
-// history level as a sparkline. `available` is `availableMemory`; without it
-// the last history point stands in. Null when nothing says what is used.
+// The top-bar meter: the machine's CPU, RAM used against total, the grid
+// state, the finest history level as a sparkline, and the load. `available`
+// is `availableMemory`; without it the last history point stands in. Null
+// when nothing says what is used.
 export const meterOf = (power, available) => {
   if (power === null) return null;
-  const { total, psi } = power.machine;
+  const { total, psi, load, cpu } = power.machine;
   const spark = (power.history[0]?.points ?? []).map((point) => point.used);
   const used = available !== null ? total - available : (spark.at(-1) ?? null);
   if (used === null) return null;
@@ -120,6 +121,9 @@ export const meterOf = (power, available) => {
     text: `${formatBytes(used)}/${formatBytes(total)}`,
     state: gridState(psi),
     spark,
+    cpu: cpu === null || cpu === undefined ? "cpu ?" : `cpu ${Math.round(cpu)}%`,
+    load: load === null ? null : `load ${load.one.toFixed(2)}`,
+    loads: load === null ? "no load reading" : `load ${load.one} ${load.five} ${load.fifteen} (1, 5, 15 min)`,
   };
 };
 

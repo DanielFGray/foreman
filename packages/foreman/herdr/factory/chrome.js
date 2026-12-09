@@ -84,5 +84,10 @@ export const panelSync = (state, space, shown, stored, enabled, at) => {
 export const updateReady = ({ app, mode }) =>
   Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading)));
 
+// Where the shown space is: its machine ("This computer" when local) and the
+// branch its checkout has out, when it has one.
+export const whereText = (space) =>
+  [space?.machine ?? "This computer", space?.branch].filter(Boolean).join(" · ");
+
 export const clockText = (date) =>
   `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;

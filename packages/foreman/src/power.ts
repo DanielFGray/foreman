@@ -118,6 +118,29 @@ export const parseStatmRss = (text: string): Option.Option<number> => {
     : Option.some(Number(field) * PAGE_SIZE);
 };
 
+/** The machine's CPU time from the `cpu` line of `/proc/stat`, in clock ticks. */
+export interface MachineTicks {
+  readonly busy: number;
+  readonly total: number;
+}
+
+/**
+ * The `cpu` line of `/proc/stat`: `user nice system idle iowait irq softirq
+ * steal …`. Guest time is already counted in user time, so only the first
+ * eight columns add up; idle and iowait are the time not busy.
+ */
+export const parseMachineTicks = (text: string): Option.Option<MachineTicks> => {
+  const line = /^cpu\s+(.*)$/m.exec(text)?.[1];
+  const columns = line?.trim().split(/\s+/).slice(0, 8).map(Number) ?? [];
+  if (columns.length < 4 || !columns.every(Number.isFinite)) return Option.none();
+  const total = columns.reduce((sum, column) => sum + column, 0);
+  return Option.some({ busy: total - (columns[3] ?? 0) - (columns[4] ?? 0), total });
+};
+
+/** Percent of all cores busy between two readings; null when no time passed. */
+export const machineCpu = (before: MachineTicks, now: MachineTicks): number | null =>
+  now.total > before.total ? ((now.busy - before.busy) / (now.total - before.total)) * 100 : null;
+
 /** Boot time (epoch seconds) from `/proc/stat`. */
 export const parseBtime = (text: string): Option.Option<number> => {
   const seconds = /^btime\s+(\d+)/m.exec(text)?.[1];

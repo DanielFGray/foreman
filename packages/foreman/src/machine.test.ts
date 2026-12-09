@@ -159,6 +159,7 @@ describe("Machine.power", () => {
       total: 16000000 * 1024,
       psi: { some: 3, full: 1 },
       load: { one: 1, five: 2, fifteen: 3 },
+      cpu: null,
     });
     // 101 has no smaps_rollup, so its 25 resident pages stand in for PSS.
     expect(view.terminals.map((t) => [t.address, t.pss, t.processes, t.cpu])).toEqual([
@@ -186,6 +187,7 @@ describe("Machine.power", () => {
 
   test("the second reading measures CPU from the ticks used between them", async () => {
     const proc = world();
+    proc.files.set("/proc/stat", "cpu  100 0 100 700 100 0 0 0\nbtime 1000\n");
     const both = await Effect.runPromise(
       Effect.gen(function* () {
         const m = yield* machineOver(proc, quiet);
@@ -193,12 +195,15 @@ describe("Machine.power", () => {
         // Elapsed time is the real clock's, so wait a little for it to be non-zero.
         yield* Effect.sleep("20 millis");
         proc.process(100, "claude", 1, { pssKb: 600 }, "/data/worktrees/app/ts-1", 50);
+        proc.files.set("/proc/stat", "cpu  250 0 150 850 150 0 0 0\nbtime 1000\n");
         return [first, yield* m.power([agent], places)] as const;
       }),
     );
     expect(Option.getOrThrow(both[0]).terminals[0]?.cpu).toBeNull();
+    expect(Option.getOrThrow(both[0]).machine.cpu).toBeNull();
     const cpu = Option.getOrThrow(both[1]).terminals[0]?.cpu;
     expect(cpu).toBeGreaterThan(0);
+    expect(Option.getOrThrow(both[1]).machine.cpu).toBeCloseTo(50);
   });
 
   test("history grows by a reading, and a machine with no meminfo reads as none", async () => {

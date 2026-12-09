@@ -62,7 +62,9 @@ reading.
   project checkout or a foreman worktree, with their size, project, task and
   age; they count in their project's and task's totals. **Machine** gives the
   total RAM (with `availableMemory` beside it), the memory pressure averages
-  (`some` and `full` over 10 s, the brownout signal) and the load average.
+  (`some` and `full` over 10 s, the brownout signal), the load average, and
+  the share of all cores busy since the previous reading (`cpu`, from the
+  `cpu` line of `/proc/stat`; null on the first reading).
   **History** keeps used memory and pressure at 5 s, 1 min, 10 min and 1 h
   steps, 60 points each, in the Machine's own process memory: a measurement, so
   a restart starts empty. **Kills** are the kernel's OOM kills of the last
@@ -156,8 +158,9 @@ reading.
     grey below a tenth of the machine, warm to a quarter, hot above. Hovering a
     badge shows the terminal's CPU and top processes; a task's or line's
     badge adds its terminals and leftovers.
-  - *The meter* in the top bar replaces the free-memory text: used over total,
-    a sparkline of the 5 s history level, and the grid state from memory
+  - *The meter* in the top bar replaces the free-memory text: the machine's
+    CPU, used over total, a sparkline of the 5 s history level, the 1-minute
+    load (all three in the tooltip), and the grid state from memory
     pressure: `brownout` when `some` reaches 10%, `blackout` when `full`
     reaches 5% (both show the "no power" icon). Without a power reading the
     old free-memory text stays. A click opens the power tab.
@@ -347,8 +350,13 @@ reading.
   and files tasks at `open`; it never dispatches. Its terminal carries
   `fm.intake=<project>` and neither the fleet nor the task label, so the roster
   never reads it as a worker.
-- **The top bar** shows the dispatcher, pause or resume, the say button, running agents
-  against slots with − and +, free memory, the reading's time, and the meters.
+- **The top bar** has its controls first, each as wide as its longest label:
+  the needs-you, working and idle counts, pause or resume, the say button,
+  running agents against slots with − and +, tidy, and stop following. The
+  status follows in one strip that truncates: the dispatcher's state, the
+  machine meter, the reading's time, what the floor follows and a lost
+  connection. The account meters close the bar. A status that changes never
+  moves a control.
 - **Alert icons.** An alert marks the floor where it stands, by its `scope`: a
   `task` alert puts a red "!" on that task's token, a `line` alert (a stopped
   pipeline, an unreachable tracker, a held project) puts one on the line's
@@ -367,7 +375,8 @@ reading.
   press. The left group has the Files and Changes toggles (the layout's `panel`
   block; none when it has none; the shown panel is remembered per space in the
   mod's `localStorage`), the palette button and the settings button, with a dot
-  while an update waits. The right group has the wall clock and, only where
+  while an update waits. The right group has the shown space's machine and
+  branch (`whereText`), the wall clock and, only where
   `window().buttons` says the system draws none, minimize, maximize and close.
   `chrome.js` holds the pure parts.
 - **Needs you** counts foreman's alerts and every herdr agent in state

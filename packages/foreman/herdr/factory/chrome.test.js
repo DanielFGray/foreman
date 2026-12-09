@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   clockText,
+  whereText,
   panelCommands,
   panelSync,
   panelToggles,
@@ -118,6 +119,14 @@ describe("updateReady", () => {
   test("is false while an automatic download runs, and with nothing", () => {
     expect(updateReady(update({ available: "1.2", downloading: true }))).toBe(false);
     expect(updateReady(update({}))).toBe(false);
+  });
+});
+
+describe("whereText", () => {
+  test("the machine, else this computer, then the branch when there is one", () => {
+    expect(whereText({ machine: "build-box", branch: "main" })).toBe("build-box · main");
+    expect(whereText({ branch: "develop" })).toBe("This computer · develop");
+    expect(whereText(undefined)).toBe("This computer");
   });
 });
 

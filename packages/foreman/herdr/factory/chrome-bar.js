@@ -3,8 +3,9 @@
 // with `window_drag: true`; the empty gap between the two groups takes the
 // press and drags the window, and every button stops its press.
 //
-// Left group: panel toggles, palette, settings. Right group: clock, then the
-// window buttons where the system draws none. Add a group's items inside
+// Left group: panel toggles, palette, settings. Right group: the shown
+// space's machine and branch, the clock, then the window buttons where the
+// system draws none. Add a group's items inside
 // `left` or `right` below.
 import { div } from "gpui-kit";
 import { button } from "./parts.js";
@@ -12,6 +13,7 @@ import { h_flex } from "gpui-base";
 import { checking, keys, layout, run, shared, spaces, updates, window as windowState } from "herdr";
 import {
   clockText,
+  whereText,
   panelCommands,
   panelSync,
   panelToggles,
@@ -57,9 +59,16 @@ export const chromeBar = (t, view) => {
           el.child(div().absolute().top(2).right(2).size(5).rounded(3).bg(t.accent)),
         ),
     );
+  const shown = spaces().find((one) => one.active);
   const right = h_flex()
     .gap(4)
     .items_center()
+    .child(
+      div()
+        .px(6)
+        .text_color(t.muted)
+        .child(whereText(shown)),
+    )
     .child(div().px(6).text_color(t.muted).child(clockText(new Date())))
     .children(
       windowButtons(windowState()).map((one) =>

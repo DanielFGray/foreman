@@ -8,7 +8,9 @@ import {
   emptyHistory,
   leftoversOf,
   ownersOf,
+  machineCpu,
   parseBtime,
+  parseMachineTicks,
   parseLoadavg,
   parseMeminfo,
   parseOomLines,
@@ -70,6 +72,17 @@ describe("parsers", () => {
     expect(parseSmapsPss("")).toEqual(Option.none());
     expect(parseStatmRss("100 25 0 0 0 0 0\n")).toEqual(Option.some(25 * 4096));
     expect(parseStatmRss("100\n")).toEqual(Option.none());
+  });
+
+  test("the machine's CPU is the busy share of the ticks between two readings", () => {
+    const before = Option.getOrThrow(
+      parseMachineTicks("cpu  100 0 100 700 100 0 0 0 0 0\nbtime 1\n"),
+    );
+    const now = Option.getOrThrow(parseMachineTicks("cpu  250 0 150 850 150 0 0 0 0 0\nbtime 1\n"));
+    expect(before).toEqual({ busy: 200, total: 1000 });
+    expect(machineCpu(before, now)).toBeCloseTo(50);
+    expect(machineCpu(now, now)).toBeNull();
+    expect(parseMachineTicks("intr 1 2\n")).toEqual(Option.none());
   });
 
   test("btime is read from /proc/stat", () => {

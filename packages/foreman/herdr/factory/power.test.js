@@ -105,6 +105,14 @@ describe("meterOf", () => {
     expect(meter.share).toBeCloseTo(13 / 15);
   });
 
+  test("the machine's CPU and its load ride along", () => {
+    const meter = meterOf(POWER, 2 * GiB);
+    expect(meter).toMatchObject({ cpu: "cpu 42%", load: "load 9.80" });
+    expect(meter.loads).toBe("load 9.8 8.1 6.4 (1, 5, 15 min)");
+    const blank = meterOf({ ...POWER, machine: { ...POWER.machine, cpu: null, load: null } }, 2 * GiB);
+    expect(blank).toMatchObject({ cpu: "cpu ?", load: null, loads: "no load reading" });
+  });
+
   test("the sparkline is the finest level's used bytes, oldest first", () => {
     const meter = meterOf(POWER, 2 * GiB);
     expect(meter.spark).toHaveLength(60);

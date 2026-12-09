@@ -11,9 +11,11 @@ import {
   emptyHistory,
   historyView,
   leftoversOf,
+  machineCpu,
   ownersOf,
   parseBtime,
   parseLoadavg,
+  parseMachineTicks,
   parseMeminfo,
   parseOomLines,
   parsePressure,
@@ -26,6 +28,7 @@ import {
   type CpuMark,
   type HistoryLevel,
   type Kill,
+  type MachineTicks,
   type Places,
   type ProcRow,
   type Seen,
@@ -53,6 +56,7 @@ export class Machine extends Context.Service<Machine>()("Machine", {
     const before = yield* Ref.make<{
       readonly at: number;
       readonly marks: ReadonlyMap<number, CpuMark>;
+      readonly ticks: Option.Option<MachineTicks>;
     } | null>(null);
     const history = yield* Ref.make<ReadonlyArray<HistoryLevel>>(
       emptyHistory(HISTORY_STEPS, HISTORY_POINTS),
@@ -165,7 +169,7 @@ export class Machine extends Context.Service<Machine>()("Machine", {
         const [pressure, loadavg, stat, table] = yield* Effect.all([
           text("/proc/pressure/memory").pipe(Effect.map(Option.flatMap(parsePressure))),
           text("/proc/loadavg").pipe(Effect.map(Option.flatMap(parseLoadavg))),
-          text("/proc/stat").pipe(Effect.map(Option.flatMap(parseBtime))),
+          text("/proc/stat"),
           processTable,
         ]);
 
@@ -237,12 +241,17 @@ export class Machine extends Context.Service<Machine>()("Machine", {
           )).flatMap((found) => (Option.isSome(found) ? [found.value] : [])),
         );
 
+        const ticks = Option.flatMap(stat, parseMachineTicks);
         const previous = yield* Ref.get(before);
         const cpu =
           previous === null
             ? null
             : cpuPercents(previous.marks, table, now - previous.at, CLOCK_TICKS_PER_SECOND);
-        yield* Ref.set(before, { at: now, marks: marksOf(table.values()) });
+        const machineBusy =
+          previous !== null && Option.isSome(previous.ticks) && Option.isSome(ticks)
+            ? machineCpu(previous.ticks.value, ticks.value)
+            : null;
+        yield* Ref.set(before, { at: now, marks: marksOf(table.values()), ticks });
 
         const rolled = rollUp({
           terminals: placed,
@@ -251,7 +260,7 @@ export class Machine extends Context.Service<Machine>()("Machine", {
           pss,
           cpu,
           leftovers,
-          btime: Option.getOrNull(stat),
+          btime: Option.getOrNull(Option.flatMap(stat, parseBtime)),
           hz: CLOCK_TICKS_PER_SECOND,
         });
 
@@ -298,6 +307,7 @@ export class Machine extends Context.Service<Machine>()("Machine", {
             total: memory.value.total,
             psi: Option.getOrNull(pressure),
             load: Option.getOrNull(loadavg),
+            cpu: machineBusy,
           },
           ...rolled,
           history: historyView(yield* Ref.get(history)),

@@ -103,7 +103,7 @@ describe("dashboardOf", () => {
       cpu: null,
     });
     const power: NonNullable<Published["power"]> = {
-      machine: { total: 16 * 1024 ** 3, psi: null, load: null },
+      machine: { total: 16 * 1024 ** 3, psi: null, load: null, cpu: null },
       terminals: [],
       projects: [],
       tasks: [task("a"), task("b")],
