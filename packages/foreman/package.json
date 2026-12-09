@@ -19,6 +19,7 @@
     "./plugins": "./src/plugins.ts",
     "./published-schema": "./src/published-schema.ts",
     "./ui-contract": "./src/ui-contract.ts",
+    "./factory-view": "./src/factory-view.ts",
     "./ui-server": "./src/ui-server.ts",
     "./pipeline-graph": "./src/pipeline-graph.ts",
     "./pipeline-graph-view": "./src/pipeline-graph-view.ts",
