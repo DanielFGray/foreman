@@ -32,7 +32,7 @@ Run `foreman <command> --help` for the options.
 | `foreman list -p <project> [--json]`                                                                            | Prints every task of a project from its tracker, any status                                                                                                |
 | `foreman runs -p <project> [--since <iso>] [--work <work>] [--notes] [--json]`                                  | Prints closed runs oldest first, with notes indented; `--notes` keeps only runs that carry notes                                                           |
 | `foreman add "<title>" -p <project> [-l L]... [-d <text>\|-] [--ref TEXT] [--proposed] [--dispatch [--rung R]]` | Files a task and prints its id; `--ref` stores a caller reference as `ref:<text>`; `--proposed` holds it out of ready work; `--dispatch` starts its author |
-| `foreman intake <project> [words...]`                                                                           | Starts the project's intake agent, or sends it the words, and prints its terminal; it asks you, then files tasks         |
+| `foreman intake <project> [words...]`                                                                           | Starts the project's intake agent, or sends it the words, and prints its terminal; it asks you, then files tasks                                           |
 | `foreman schedule list [project] [--json]`                                                                      | Prints the schedules in the policy file                                                                                                                    |
 | `foreman schedule add <project> <name> --every-landed N --title <t> --template <file> [--label L]...`           | Adds or replaces a schedule that files a task from a template after N landings                                                                             |
 | `foreman schedule remove <project> <name>`                                                                      | Removes one schedule of a project                                                                                                                          |
@@ -69,7 +69,7 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
 
 - **Slice.** One task is work one agent can finish and one verify run can
   prove. Record each prerequisite as `tasks blocks <first> <second>`: `tasks
-ready` reads edges, never the text of a description.
+  ready` reads edges, never the text of a description.
 - **Size.** Label every task `size:1` (one file or rule), `size:2` (one
   package) or `size:3` (crosses packages); larger is allowed. Foreman writes
   it into the run rows, which is how the record learns which rung each size
