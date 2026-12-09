@@ -33,7 +33,8 @@ import {
   spaces,
   theme,
 } from "herdr";
-import { DEFAULT_URL, UiClient, reasonOf } from "./rpc.js";
+import { reasonOf } from "./reason.js";
+import { DEFAULT_URL, UiClient } from "./rpc.js";
 import {
   alertMarksOf,
   floorOrder,

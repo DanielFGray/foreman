@@ -7,7 +7,8 @@ import { v_flex, InputState, Input } from "gpui-base";
 import { checking, closeOverlay, props, run } from "herdr";
 import { doneText, refusedItems } from "./menu.js";
 import { row } from "./parts.js";
-import { UiClient, reasonOf } from "./rpc.js";
+import { reasonOf } from "./reason.js";
+import { UiClient } from "./rpc.js";
 import { sendAnswer } from "./question-send.js";
 import { showTerminal, windowTerminal } from "./show.js";
 

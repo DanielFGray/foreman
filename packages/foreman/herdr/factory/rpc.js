@@ -13,8 +13,6 @@
 import { WebSocket } from "websocket";
 import { causeError, causeReason, reasonOf } from "./reason.js";
 
-export { causeError, causeReason, reasonOf };
-
 // Where `foreman serve` listens unless a mod's `url` prop names another.
 export const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
 

@@ -5,7 +5,8 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { checking, closeOverlay, openOverlay, props } from "herdr";
-import { UiClient, reasonOf } from "./rpc.js";
+import { reasonOf } from "./reason.js";
+import { UiClient } from "./rpc.js";
 import { button } from "./parts.js";
 import { sectionsOf, verbsOf } from "./evidence.js";
 

@@ -22,7 +22,7 @@ import { Requests } from "./requests.js";
 import { card, chip } from "./parts.js";
 import { definitionRefusal } from "./definition.js";
 import { entrySummary } from "./editor-exits.js";
-import { reasonOf } from "./rpc.js";
+import { reasonOf } from "./reason.js";
 import { agentAt } from "./floor.js";
 import { Drag } from "./drag.js";
 import { droppedAt, moveOf } from "./block-drag.js";
