@@ -22,6 +22,8 @@ import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts"
  */
 export type PerRole<A> = { readonly [Role in AgentRole]: A };
 
+const NO_SEATS: PerRole<ReadonlySet<string>> = { author: new Set(), review: new Set() };
+
 /**
  * The seat an agent block runs a task on, given this reading's allowances.
  *
@@ -43,7 +45,9 @@ export type BlockSeat<A extends Seat = Seat> =
  * `walled` names the seats on a spent account. `drawn` names the accounts this
  * tick already dispatched an author on, so one tick spreads its authors.
  * `lastStarts` is each seat's latest start, so the rungs of a level, and the
- * reviewers, take turns.
+ * reviewers, take turns. `paced` names the seats on an account on pace to run
+ * out before its window resets: passed over while another seat can take the
+ * block, used when none can.
  */
 export const seatAt = (
   seats: Seats,
@@ -52,11 +56,12 @@ export const seatAt = (
   walled: PerRole<ReadonlySet<string>>,
   drawn: ReadonlySet<string> = new Set(),
   lastStarts: PerRole<LastStarts> = { author: new Map(), review: new Map() },
+  paced: PerRole<ReadonlySet<string>> = NO_SEATS,
 ): BlockSeat => {
   const spent = taskWalls(seats, task, walled);
   return block.role === "author"
-    ? rungAt(seats.ladder, block, task, spent.author, drawn, lastStarts.author)
-    : reviewerAt(seats, block, task, spent.review, lastStarts.review);
+    ? rungAt(seats.ladder, block, task, spent.author, drawn, lastStarts.author, paced.author)
+    : reviewerAt(seats, block, task, spent.review, lastStarts.review, paced.review);
 };
 
 /**
@@ -74,9 +79,10 @@ const rungAt = (
   walled: ReadonlySet<string>,
   drawn: ReadonlySet<string>,
   lastStarts: LastStarts,
+  paced: ReadonlySet<string>,
 ): BlockSeat<Rung> => {
   if (block.model === "ladder") {
-    const choice = authorFor(ladder, failuresOf(task), walled, drawn, lastStarts);
+    const choice = authorFor(ladder, failuresOf(task), walled, drawn, lastStarts, paced);
     return choice._tag === "Dispatch"
       ? { _tag: "Dispatch", seat: choice.rung }
       : choice._tag === "Waiting"
@@ -109,6 +115,7 @@ const reviewerAt = (
   task: Pick<Item, "runs">,
   walled: ReadonlySet<string>,
   lastStarts: LastStarts,
+  paced: ReadonlySet<string>,
 ): BlockSeat<Reviewer> => {
   const author = seats.ladder.find((rung) => rung.name === authoredBy(task));
   const choice = reviewerFor(
@@ -117,6 +124,7 @@ const reviewerAt = (
     walled,
     reviewFailedBy(task),
     lastStarts,
+    paced,
   );
   return choice._tag === "Dispatch" ? { _tag: "Dispatch", seat: choice.reviewer } : choice;
 };
@@ -135,8 +143,9 @@ export const drawSeat = (
   walled: PerRole<ReadonlySet<string>>,
   drawn: Set<string> | undefined,
   started?: PerRole<Map<string, Date>>,
+  paced?: PerRole<ReadonlySet<string>>,
 ): BlockSeat => {
-  const choice = seatAt(seats, block, task, walled, drawn, started);
+  const choice = seatAt(seats, block, task, walled, drawn, started, paced);
   if (choice._tag !== "Dispatch") return choice;
   const provider = providerOf(choice.seat);
   if (provider !== undefined) drawn?.add(provider);

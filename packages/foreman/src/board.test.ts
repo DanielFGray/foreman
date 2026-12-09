@@ -197,6 +197,7 @@ describe("the task board", () => {
           rungs: ["opus"],
           reviewers: ["opus-high"],
           unreadable: undefined,
+          overPace: false,
         },
       ],
     });

@@ -46,6 +46,11 @@ export type ReviewerChoice =
  * `walled` names the reviewers on a spent account, which are passed over only
  * until the account resets.
  *
+ * `paced` names the reviewers whose account is on pace to run out before its
+ * window resets. A reviewer off that set is taken first, ahead of the
+ * different-model preference; an over-pace reviewer still reads when no other
+ * can. A preference, never a wall.
+ *
  * `lastStarts` is each reviewer's latest review start. Empty, the order is the
  * list's, which keeps a one-shot reader deterministic.
  */
@@ -55,6 +60,7 @@ export const reviewerFor = (
   walled: ReadonlySet<string> = new Set(),
   failed: ReadonlyArray<string> = [],
   lastStarts: LastStarts = new Map(),
+  paced: ReadonlySet<string> = new Set(),
 ): ReviewerChoice => {
   const candidates = reviewers.filter((reviewer) => !failed.includes(reviewer.name));
   if (candidates.length === 0) return { _tag: "Exhausted" };
@@ -62,8 +68,9 @@ export const reviewerFor = (
     candidates.filter((reviewer) => !walled.has(reviewer.name)),
     leastRecentFirst(lastStarts),
   );
-  const reviewer =
-    affordable.find((candidate) => candidate.model !== author?.model) ?? affordable[0];
+  const onPace = affordable.filter((candidate) => !paced.has(candidate.name));
+  const pool = onPace.length > 0 ? onPace : affordable;
+  const reviewer = pool.find((candidate) => candidate.model !== author?.model) ?? pool[0];
   return reviewer === undefined ? { _tag: "Waiting" } : { _tag: "Dispatch", reviewer };
 };
 

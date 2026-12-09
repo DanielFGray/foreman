@@ -152,3 +152,26 @@ describe("providersOf with reviewers", () => {
     expect(providersOf(ladder, [sol])).toEqual(["claude", "openai"]);
   });
 });
+
+describe("reviewerFor over-pace preference", () => {
+  const pick = (paced: string[], walled: string[] = []) => {
+    const choice = reviewerFor(
+      reviewers,
+      undefined,
+      new Set(walled),
+      [],
+      new Map(),
+      new Set(paced),
+    );
+    return choice._tag === "Dispatch" ? choice.reviewer.name : choice._tag;
+  };
+
+  test("passes over an over-pace reviewer when an on-pace one exists", () => {
+    expect(pick(["opus"])).toBe("sol");
+  });
+
+  test("uses an over-pace reviewer when it is the only one that can read", () => {
+    expect(pick(["opus"], ["sol", "sonnet"])).toBe("opus");
+    expect(pick(["opus", "sol", "sonnet"])).toBe("opus");
+  });
+});

@@ -1,6 +1,6 @@
 import { DateTime, Effect, Fiber, Option, Ref, SubscriptionRef } from "effect";
 import { Registry } from "../registry.ts";
-import { Quota } from "../quota.ts";
+import { overPace, Quota } from "../quota.ts";
 import {
   dispatchable as dispatchableRungs,
   ladderProblem,
@@ -209,40 +209,45 @@ export const makeReading = Effect.gen(function* () {
    * itself.
    */
   const readProviders = (seats: Seats) =>
-    Effect.forEach(
-      providersOf(seats.ladder, seats.reviewers),
-      (provider) =>
-        quota.usage(provider).pipe(
-          Effect.map((usage): Provider => ({
-            provider,
-            plan: usage.plan,
-            allowances: usage.allowances,
-            rungs: rungsOn(seats.ladder, provider),
-            reviewers: seatsOn(seats.reviewers, provider),
-            unreadable: undefined,
-          })),
-          Effect.catch((error) =>
-            (error.permanent
-              ? // A permanent failure — an account with no usage source, a
-                // missing credential, an expired token — repeats on every poll,
-                // so it is carried to the dashboard and never logged. Only a
-                // transient one, which may clear by itself, is worth a line.
-                Effect.void
-              : Effect.logWarning(`quota unreadable for ${provider}: ${error.detail}`)
-            ).pipe(
-              Effect.as<Provider>({
-                provider,
-                plan: undefined,
-                allowances: [],
-                rungs: rungsOn(seats.ladder, provider),
-                reviewers: seatsOn(seats.reviewers, provider),
-                unreadable: error.detail,
-              }),
+    Effect.flatMap(DateTime.now, (stamp) => {
+      const now = DateTime.toDate(stamp);
+      return Effect.forEach(
+        providersOf(seats.ladder, seats.reviewers),
+        (provider) =>
+          quota.usage(provider).pipe(
+            Effect.map((usage): Provider => ({
+              overPace: overPace(usage, now),
+              provider,
+              plan: usage.plan,
+              allowances: usage.allowances,
+              rungs: rungsOn(seats.ladder, provider),
+              reviewers: seatsOn(seats.reviewers, provider),
+              unreadable: undefined,
+            })),
+            Effect.catch((error) =>
+              (error.permanent
+                ? // A permanent failure — an account with no usage source, a
+                  // missing credential, an expired token — repeats on every poll,
+                  // so it is carried to the dashboard and never logged. Only a
+                  // transient one, which may clear by itself, is worth a line.
+                  Effect.void
+                : Effect.logWarning(`quota unreadable for ${provider}: ${error.detail}`)
+              ).pipe(
+                Effect.as<Provider>({
+                  provider,
+                  plan: undefined,
+                  allowances: [],
+                  rungs: rungsOn(seats.ladder, provider),
+                  reviewers: seatsOn(seats.reviewers, provider),
+                  unreadable: error.detail,
+                  overPace: false,
+                }),
+              ),
             ),
           ),
-        ),
-      { concurrency: "unbounded" },
-    );
+        { concurrency: "unbounded" },
+      );
+    });
 
   /** What fill decides from: one reading, narrowed to what a dispatch turns on. */
   const readDispatch = (providers: ReadonlyArray<Provider>, seats: Seats) =>

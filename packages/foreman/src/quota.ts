@@ -93,6 +93,8 @@ export interface Allowance {
   readonly window: string;
   readonly usedPercent: number;
   readonly resetsAt: Date | undefined;
+  /** The window's length in minutes, where the provider states it; absent where it does not. */
+  readonly minutes?: number | undefined;
 }
 
 export interface Usage {
@@ -110,6 +112,52 @@ export interface Usage {
  */
 export const exhausted = (usage: Usage): boolean =>
   usage.allowances.some((allowance) => allowance.usedPercent >= 100);
+
+/** A window is judged on pace only once this fraction of it has elapsed: earlier, one burst reads as a trend. */
+export const PACE_MIN_ELAPSED = 0.1;
+
+/**
+ * Whether a window is on pace to run out before it resets.
+ *
+ * With `L` the window's length, `r` its reset and `e = 1 - (r - now) / L` the
+ * fraction elapsed (clamped to 0..1), the window is over pace when `e` has
+ * reached `PACE_MIN_ELAPSED` and the projected use at reset, `usedPercent / e`,
+ * exceeds 100%. A window with no known length or no reset time has no pace and
+ * is not over it: unknown room stays room.
+ */
+export const windowOverPace = (allowance: Allowance, now: Date): boolean => {
+  const { minutes, resetsAt } = allowance;
+  if (minutes === undefined || minutes <= 0 || resetsAt === undefined) return false;
+  const remaining = (resetsAt.getTime() - now.getTime()) / (minutes * 60_000);
+  const elapsed = Math.min(1, Math.max(0, 1 - remaining));
+  return elapsed >= PACE_MIN_ELAPSED && allowance.usedPercent / elapsed > 100;
+};
+
+/**
+ * Whether any window of this account is on pace to run out before it resets.
+ * An unreadable account has no windows, so it is never over pace.
+ */
+export const overPace = (usage: Usage, now: Date): boolean =>
+  usage.allowances.some((allowance) => windowOverPace(allowance, now));
+
+/**
+ * Every rung and every reviewer an over-pace account supplies, per role: the
+ * seats dispatch passes over while another seat can take the task, and uses
+ * when none can. A preference beside `walledSeats`, never a wall.
+ */
+export const pacedSeats = (
+  providers: ReadonlyArray<{
+    readonly overPace: boolean;
+    readonly rungs: ReadonlyArray<string>;
+    readonly reviewers: ReadonlyArray<string>;
+  }>,
+): PerRole<ReadonlySet<string>> => {
+  const hot = providers.filter((provider) => provider.overPace);
+  return {
+    author: new Set(hot.flatMap((provider) => provider.rungs)),
+    review: new Set(hot.flatMap((provider) => provider.reviewers)),
+  };
+};
 
 /**
  * Every rung and every reviewer a spent account stops paying for, per role.
@@ -405,6 +453,7 @@ const codexProbe = Effect.gen(function* () {
               : [
                   {
                     window: windowName(window, limit.windowDurationMins ?? undefined),
+                    minutes: limit.windowDurationMins ?? undefined,
                     usedPercent: limit.usedPercent,
                     resetsAt:
                       limit.resetsAt === undefined || limit.resetsAt === null
@@ -457,6 +506,7 @@ const claudeProbe = Effect.gen(function* () {
 
   const allowanceOf = (
     window: string,
+    minutes: number | undefined,
     limit: S.Schema.Type<typeof ClaudeWindow> | null | undefined,
   ): ReadonlyArray<Allowance> =>
     limit === undefined || limit === null || typeof limit.utilization !== "number"
@@ -464,6 +514,7 @@ const claudeProbe = Effect.gen(function* () {
       : [
           {
             window,
+            minutes,
             usedPercent: limit.utilization,
             resetsAt:
               limit.resets_at === undefined || limit.resets_at === null
@@ -497,9 +548,9 @@ const claudeProbe = Effect.gen(function* () {
         provider,
         plan: decoded.claudeAiOauth.subscriptionType ?? undefined,
         allowances: [
-          allowanceOf("five_hour", usage.five_hour),
-          allowanceOf("seven_day", usage.seven_day),
-          allowanceOf("extra_usage (credits)", usage.extra_usage),
+          allowanceOf("five_hour", 300, usage.five_hour),
+          allowanceOf("seven_day", 10080, usage.seven_day),
+          allowanceOf("extra_usage (credits)", undefined, usage.extra_usage),
         ].flat(),
       } satisfies Usage;
     }).pipe(Effect.mapError((cause) => asQuotaError(provider, cause)));

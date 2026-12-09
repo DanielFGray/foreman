@@ -5,7 +5,7 @@ import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts
 import { authoredBy, directBase, reviewedBy } from "../lap.ts";
 import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
 import { queueFrom } from "../queue.ts";
-import { walledSeats } from "../quota.ts";
+import { pacedSeats, walledSeats } from "../quota.ts";
 import { starvedBlocks } from "../starved.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
@@ -229,6 +229,7 @@ export const dispatchFrom = (
     pipelines,
     seats,
     walled,
+    paced: pacedSeats(providers),
     held,
   });
 
