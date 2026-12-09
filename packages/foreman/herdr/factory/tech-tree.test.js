@@ -52,6 +52,7 @@ describe("layoutOf", () => {
     expect(out.nodes.map((node) => node.item.id)).toEqual(["a", "b"]);
     const [frame] = out.frames;
     expect(frame.epic.id).toBe("e");
+    expect(frame.hue).toMatch(/^ansi\d+$/);
     for (const node of out.nodes) {
       expect(node.x).toBeGreaterThan(frame.x);
       expect(node.x + node.width).toBeLessThan(frame.x + frame.width);
@@ -60,6 +61,22 @@ describe("layoutOf", () => {
     }
     // Packed: the first drawn column is the picture's first column.
     expect(out.nodes[0].x).toBeLessThan(frame.x + 20);
+  });
+
+  // herdr's theme has no colour by an invented name, and a frame drawn with
+  // one failed the whole window ("expected a string, got nil").
+  test("every epic frame takes a colour the theme has, stable per epic", () => {
+    const epics = Array.from({ length: 12 }, (_, i) => `ep-${i}`);
+    const items = epics.flatMap((id, i) => [
+      item(id, 0, i * 2, { type: "epic" }),
+      item(`${id}-t`, 0, i * 2 + 1, { parent: id }),
+    ]);
+    const first = layoutOf(graph(items)).frames;
+    expect(first).toHaveLength(12);
+    for (const frame of first) expect(frame.hue).toMatch(/^ansi([1-9]|1[0-4])$/);
+    const again = layoutOf(graph(items.slice(2))).frames;
+    for (const frame of again)
+      expect(frame.hue).toBe(first.find((f) => f.epic.id === frame.epic.id).hue);
   });
 
   test("an epic with no task in the graph stays a node", () => {

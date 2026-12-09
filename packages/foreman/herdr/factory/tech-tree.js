@@ -6,6 +6,8 @@
 // server-placed `column` and `row`, `waitsFor` (the unfinished items each
 // waits for) and `grant`; its edges join two shown items.
 
+import { colorName } from "./chart.js";
+
 export const NODE = { width: 184, height: 46 };
 const COLUMN_GAP = 64;
 const ROW_GAP = 30;
@@ -15,7 +17,8 @@ const FRAME_HEAD = 18;
 const FRAME_PAD = 8;
 
 // Nodes, links and frames in pixels from the top-left corner, with the size
-// they fill.
+// they fill. A frame's `hue` is the theme colour that names its epic, the same
+// for the epic on every reload.
 //
 // An epic that has tasks in the graph is a frame around them, not a node: the
 // server places epics as items of their own, and dropping them would leave
@@ -57,14 +60,16 @@ export const layoutOf = (graph) => {
   });
   const frames = graph.items
     .filter((item) => framed.has(item.id))
-    .flatMap((epic, index) => {
+    .flatMap((epic) => {
       const inside = [...nodes.values()].filter((node) => node.item.parent === epic.id);
       if (inside.length === 0) return [];
       const left = Math.min(...inside.map((node) => node.x)) - FRAME_PAD;
       const top = Math.min(...inside.map((node) => node.y)) - FRAME_PAD - FRAME_HEAD;
       const right = Math.max(...inside.map((node) => node.x + node.width)) + FRAME_PAD;
       const bottom = Math.max(...inside.map((node) => node.y + node.height)) + FRAME_PAD;
-      return [{ epic, index, x: left, y: top, width: right - left, height: bottom - top }];
+      return [
+        { epic, hue: colorName(epic.id), x: left, y: top, width: right - left, height: bottom - top },
+      ];
     });
   const all = [...nodes.values(), ...frames];
   return {
