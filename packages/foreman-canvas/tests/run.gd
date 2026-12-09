@@ -234,6 +234,9 @@ func shape(c: Node) -> String:
 		for i in c.item_count:
 			labels.append(c.get_item_text(i) + ("*" if c.is_selected(i) else ""))
 		return "ItemList(%s)" % ",".join(labels)
+	# A card's insides depend on whether godotty is built, so a card is one leaf.
+	if c.has_method("set_record"):
+		return "Card"
 	var kids := []
 	for child in c.get_children():
 		kids.append(shape(child))
@@ -398,7 +401,7 @@ func plugin_vocabulary_tests() -> void:
 	view.set_terminals({ "term-1": { "address": "term-1", "cols": 80, "rows": 24, "cwd": "/w/demo" } })
 	view.apply(frames[1]["ops"])
 	var drawn := shape(view.root)
-	check("the first patch draws every tag", drawn == "PanelContainer[VBoxContainer[PanelContainer[VBoxContainer[Label(story),VBoxContainer[Label(draft: ),LineEdit(|an address),ItemList(term-1,term-2),Control[Node2D[]],Button(pan)]]]]]", drawn)
+	check("the first patch draws every tag", drawn == "PanelContainer[VBoxContainer[PanelContainer[VBoxContainer[Label(story),VBoxContainer[Label(draft: ),LineEdit(|an address),ItemList(term-1,term-2),Control[Card],Button(pan)]]]]]", drawn)
 
 	var edit := find_of(view.root, LineEdit) as LineEdit
 	var list := find_of(view.root, ItemList) as ItemList
