@@ -19,10 +19,13 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
 - **One feed.** `hc events --json` gives a snapshot of every live terminal and
   then an event per change (`src/hc_feed.gd`). `src/terminals.gd` folds those
   lines into the terminal map.
-- **Read-only observers.** A card that goes live runs
-  `hc attach --observe <address>` in a godotty Terminal. Observing never
-  types into the terminal or resizes it, so a herdr-app pane that shows the
-  same terminal is untouched.
+- **Watch, or type.** A card that goes live runs
+  `hc attach --observe <address>` in a godotty Terminal. Clicking a live
+  card's screen restarts it as a plain `hc attach`, and keys go to that card
+  only. hc sizes a terminal to its attached client, and a card is always the
+  terminal's own grid, so neither kind of attach resizes the terminal under a
+  herdr-app pane that shows it. Esc goes to the terminal; Shift+Esc, or a
+  click anywhere else, goes back to watching.
 - **Exact grids.** An observer drawn at another size wraps or crops the screen
   hc sends it. So each card is exactly the terminal's `cols × rows` in godotty
   cells (`src/layout.gd`), and `tests/probe.gd` checks those metrics against
@@ -43,17 +46,18 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
 | wheel, pinch, ctrl + two-finger | zoom about the pointer                  |
 | drag empty floor, middle drag  | pan                                     |
 | drag a title bar               | move the card (kept in `user://layout.json`) |
+| click a live card's screen     | type into it                            |
+| Shift+Esc, click elsewhere     | stop typing                             |
 | double-click a card            | fly to it                               |
 | double-click the floor, F, Esc | see everything                          |
 | C                              | CRT look                                |
 | R                              | forget moved cards                      |
 | + / - / 1                      | zoom in, out, 100%                      |
 
-## Not yet
-
-- Typing. Cards observe only. A plain `hc attach` resizes the terminal to the
-  client's size while it is attached. A card is always the terminal's own
-  grid, so attaching from the card would leave the size unchanged.
-
 A terminal that changes size sends a `size` event. Its card then rebuilds at
 the new grid.
+
+## Not yet
+
+- The mouse inside a typing card: selection, scrollback with the wheel, and
+  mouse reporting to programs. The wheel zooms the canvas instead.
