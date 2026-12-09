@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  answersNeedsYou,
   clockText,
   fleetChip,
   needsYouChip,
@@ -80,6 +81,43 @@ describe("showFloorCommands", () => {
     expect(showFloorCommands(layout(true))).toEqual([["layout.show", { id: "factory" }]]);
     expect(showFloorCommands(layout(false))).toEqual([]);
     expect(showFloorCommands({ id: "root", children: [] })).toEqual([]);
+  });
+
+  test("shows each hidden node above the floor too, outermost first", () => {
+    const nested = {
+      id: "root",
+      children: [
+        {
+          id: "factory-split",
+          hidden: true,
+          children: [
+            {
+              id: "factory-row",
+              children: [{ id: "factory", content: { mod: "factory" }, hidden: true }],
+            },
+          ],
+        },
+      ],
+    };
+    expect(showFloorCommands(nested)).toEqual([
+      ["layout.show", { id: "factory-split" }],
+      ["layout.show", { id: "factory" }],
+    ]);
+  });
+});
+
+describe("answersNeedsYou", () => {
+  const now = 1_000_000;
+
+  test("answers a fresh stamp once", () => {
+    expect(answersNeedsYou(now - 2000, 0, now)).toBe(true);
+    expect(answersNeedsYou(now - 2000, now - 2000, now)).toBe(false);
+  });
+
+  test("a floor the click first showed still answers it; a stamp kept from long ago is not answered", () => {
+    expect(answersNeedsYou(now - 9000, 0, now)).toBe(true);
+    expect(answersNeedsYou(now - 60_000, 0, now)).toBe(false);
+    expect(answersNeedsYou(undefined, 0, now)).toBe(false);
   });
 });
 

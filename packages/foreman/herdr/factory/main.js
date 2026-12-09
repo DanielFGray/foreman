@@ -89,7 +89,7 @@ import { readAsk, sendAnswer, stillShown } from "./question-send.js";
 import { questionCard } from "./question-view.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
-import { NEEDS_YOU_ASKED } from "./chrome.js";
+import { answersNeedsYou, NEEDS_YOU_ASKED } from "./chrome.js";
 import { usagePanel } from "./usage-bar.js";
 import { ageText, chipMenu, spaceMenu, spaceRows } from "./menu.js";
 import { initMenu, menuSize, menuView } from "./menu-view.js";
@@ -212,10 +212,8 @@ export default class Factory extends View {
     // The top bar's triage group ("need", "working" or "idle") the floor is
     // filtered to, and the entry `n` last stepped to.
     this.group = null;
-    // The window bar's last needs-you click this floor answered
-    // (`answerNeedsYou`). Shared values persist, so one from before a
-    // restart counts as answered.
-    this.needsYouAnswered = shared(NEEDS_YOU_ASKED) ?? 0;
+    // The window bar's last needs-you click this floor answered (`answerNeedsYou`).
+    this.needsYouAnswered = 0;
     this.stepped = null;
     this.hits = [];
     this.lit = null;
@@ -629,8 +627,8 @@ export default class Factory extends View {
   // the floor filtered to what needs you, as the floor's own button does. It
   // sets the filter rather than toggling it: the bar cannot see the floor.
   answerNeedsYou() {
-    const asked = shared(NEEDS_YOU_ASKED) ?? 0;
-    if (asked <= this.needsYouAnswered) return;
+    const asked = shared(NEEDS_YOU_ASKED);
+    if (!answersNeedsYou(asked, this.needsYouAnswered, Date.now())) return;
     this.needsYouAnswered = asked;
     this.tab = "floor";
     this.group = "need";

@@ -96,6 +96,15 @@ export const clockText = (date) =>
 // click, so the floor (another copy of this mod) filters to what needs you.
 // One write per click: every write re-renders every mod.
 export const NEEDS_YOU_ASKED = "factory.needs-you-asked";
+// How long a stamp stays a request. A floor copy starts the first time it
+// shows, so a floor the click itself showed must still honour the stamp; a
+// stamp kept across a restart is long past this and is not answered.
+export const NEEDS_YOU_FRESH_MS = 10_000;
+
+// Whether the floor answers the stamp `asked`: newer than the last it
+// answered, and fresh at `now`.
+export const answersNeedsYou = (asked, answered, now) =>
+  typeof asked === "number" && asked > answered && now - asked < NEEDS_YOU_FRESH_MS;
 
 // The fleet as the window bar names it: the dispatcher's state, or why there
 // is none to name. `connection` is the bar's socket state (`UiClient.run`),
@@ -170,17 +179,21 @@ export const slotsChip = (hud) => ({
 });
 
 // The commands that show the floor's block (the layout block of this mod with
-// no `part`) when the layout hides it; none when it is shown or absent.
-export const showFloorCommands = (root) => {
-  const floor = findFloor(root);
-  return floor?.hidden ? [["layout.show", { id: floor.id }]] : [];
-};
+// no `part`): one `layout.show` for each hidden node from the root down to
+// it, the block included. None when all are shown or there is no floor.
+// `layout()` leaves out what a layout option's `set` hides, so a floor hidden
+// that way is not seen here.
+export const showFloorCommands = (root) =>
+  (floorPath(root) ?? [])
+    .filter((node) => node.hidden)
+    .map((node) => ["layout.show", { id: node.id }]);
 
-const findFloor = (node) => {
-  if (node?.content?.mod === "factory" && node.content.props?.part === undefined) return node;
+// The nodes from `node` down to the floor's block, or null without one.
+const floorPath = (node) => {
+  if (node?.content?.mod === "factory" && node.content.props?.part === undefined) return [node];
   for (const child of node?.children ?? []) {
-    const found = findFloor(child);
-    if (found) return found;
+    const below = floorPath(child);
+    if (below) return [node, ...below];
   }
   return null;
 };

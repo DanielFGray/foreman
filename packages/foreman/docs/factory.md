@@ -416,19 +416,27 @@ reading.
     bar's own connection to the UI server, not the floor's `Factory` stream
     and not a shared value: every `setShared` re-renders every mod, too often
     for a value that changes with each reading. It shows a state chip
-    (`running`, `paused`, `idle`, `failed`, `no dispatcher`, or `offline`
-    while the UI server does not answer), the needs-you count, running agents
-    against slots, and the machine meter. Each has a tooltip in plain words
-    (`fleetChip`, `needsYouChip`, `slotsChip`). While the connection is down
-    only the state chip shows, so no old value reads as current.
+    (`running`, `paused`, `idle`, `failed`, `no dispatcher`; `connecting`,
+    `offline` while the UI server does not answer, and `waiting` before its
+    first value), the needs-you count, running agents against slots, and the
+    machine meter. Each has a tooltip in plain words (`fleetChip`,
+    `needsYouChip`, `slotsChip`). While the connection is down only the state
+    chip shows, so no old value reads as current. The bar connects where its
+    own `url` prop says, so a layout that gives the floor block a `url` gives
+    the bar block the same one.
   - _The needs-you count_ is the floor's: the `Hud`'s alert count plus every
     herdr agent in state `blocked` whose terminal is none of the `Hud`'s task
     terminals (`waitingAgents` in `floor.js`). A click stamps the shared value
     `factory.needs-you-asked` with the time (one write per click), and shows
-    the floor's block when the layout hides it (`showFloorCommands`). The
-    floor reads the stamp when it draws and filters to the needs-you group, on
-    the floor tab, as its own needs-you button does; it sets the filter rather
-    than toggling it. A layout with no floor block has nothing to show, so the
+    each hidden node from the layout's root down to the floor's block
+    (`showFloorCommands`). The floor reads the stamp when it draws and, while
+    the stamp is under 10 seconds old and newer than the last it answered
+    (`answersNeedsYou`), filters to the needs-you group on the floor tab, as
+    its own needs-you button does; it sets the filter rather than toggling
+    it. The age rule lets a floor that the click first showed answer it, and
+    keeps a stamp saved before a restart from answering again. `layout()`
+    leaves out what a layout option hides, so a floor hidden by an option
+    stays hidden. A layout with no floor block has nothing to show, so the
     click does nothing there.
 - **Needs you** counts foreman's alerts and every herdr agent in state
   `blocked` that is no token's agent (`needsYouOf` in `herdr/factory/floor.js`).
