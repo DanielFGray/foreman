@@ -12,6 +12,7 @@ import { resetsLabel, quotaJson, usedLabel } from "./format.ts";
 import { dispatchable, providerOf, providersOf, rungsOn } from "./ladder.ts";
 import { exhausted, freeAt, Quota } from "./quota.ts";
 import { VERSION } from "./telemetry.ts";
+import { doctorCommand } from "./doctor-command.ts";
 import { ladderCommand } from "./ladder-command.ts";
 import { modelsCommand } from "./models-command.ts";
 import { reviewersCommand } from "./reviewers-command.ts";
@@ -152,6 +153,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
   Command.withSubcommands([
     serveCommand,
     quotaCommand,
+    doctorCommand,
     Command.provide(ladderCommand, Registry.layerSql.pipe(Layer.provideMerge(Runs.layer))),
     Command.provide(modelsCommand, Registry.layer),
     Command.provide(reviewersCommand, Registry.layer),

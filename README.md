@@ -123,6 +123,10 @@ ln -s "$PWD/herdr/foreman" ~/.config/herdr-app/mods/foreman
 herdr-app do pane.split '{"direction":"right","mod":"foreman"}'
 ```
 
+Run `bun src/main.ts doctor` before the first `serve`. It lists what still stops
+the first dispatch (config, hc, a rung and a reviewer, a project with a drawn
+pipeline, a policy that is not idle) and prints the command that fixes each one.
+
 The fleet starts nothing by itself until a policy allows it: see
 [What the fleet may do by itself](packages/foreman/README.md#what-the-fleet-may-do-by-itself).
 

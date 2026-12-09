@@ -22,7 +22,8 @@ export const reviewersCommand = Command.make(
     Effect.gen(function* () {
       const reviewers = (yield* readReviewers).map(reviewerJson);
       if (json) return yield* Console.log(JSON.stringify(reviewers, null, 2));
-      if (reviewers.length === 0) return yield* Console.log("there are no reviewers");
+      if (reviewers.length === 0)
+        return yield* Console.log("there are no reviewers: foreman reviewers add <model>");
       for (const reviewer of reviewers) {
         yield* Console.log(`${reviewer.name}  ${reviewer.harness} ${reviewer.args.join(" ")}`);
       }

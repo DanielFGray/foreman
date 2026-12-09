@@ -1,0 +1,95 @@
+import { describe, expect, test } from "bun:test";
+import { type DoctorReading, doctorChecks, doctorLines, doctorPasses } from "./doctor.ts";
+
+const healthy: DoctorReading = {
+  config: { file: "/c/config.jsonc", present: true },
+  spaces: ["/b/app"],
+  rungs: [{ enabled: true, author: true }],
+  reviewers: 1,
+  projects: [{ name: "app", drawn: true }],
+  policy: { mode: "running" },
+};
+
+const failing = (reading: DoctorReading) =>
+  doctorChecks(reading)
+    .filter((check) => !check.ok)
+    .map((check) => check.name);
+
+describe("doctor", () => {
+  test("a healthy reading passes every check", () => {
+    const checks = doctorChecks(healthy);
+    expect(doctorPasses(checks)).toBe(true);
+    expect(doctorLines(checks).every((line) => line.startsWith("ok"))).toBe(true);
+  });
+
+  test("an absent config is ok and says defaults apply", () => {
+    const checks = doctorChecks({ ...healthy, config: { file: "/c/x", present: false } });
+    expect(checks[0]?.ok).toBe(true);
+    expect(checks[0]?.detail).toContain("defaults apply");
+  });
+
+  test("a config that fails to parse fails", () => {
+    expect(failing({ ...healthy, config: { file: "/c/x", present: true, error: "bad" } })).toEqual([
+      "config",
+    ]);
+  });
+
+  test("unreachable hc fails hc and the projects", () => {
+    const reading = { ...healthy, spaces: { unread: "no socket" }, projects: { unread: "x" } };
+    expect(failing(reading)).toEqual(["hc", "project"]);
+  });
+
+  test("an empty ladder names the commands that fill it", () => {
+    const checks = doctorChecks({ ...healthy, rungs: [] });
+    expect(checks.find((c) => c.name === "author rung")?.fix).toContain("foreman ladder add");
+  });
+
+  test("rungs that are disabled or not authors fail", () => {
+    expect(
+      failing({
+        ...healthy,
+        rungs: [
+          { enabled: false, author: true },
+          { enabled: true, author: false },
+        ],
+      }),
+    ).toEqual(["author rung"]);
+  });
+
+  test("no reviewers fails with the add command", () => {
+    const checks = doctorChecks({ ...healthy, reviewers: 0 });
+    expect(checks.find((c) => !c.ok)?.fix).toBe("foreman reviewers add <model>");
+  });
+
+  test("an unreadable registry fails both registry checks", () => {
+    expect(failing({ ...healthy, rungs: { unread: "x" }, reviewers: { unread: "x" } })).toEqual([
+      "author rung",
+      "reviewer",
+    ]);
+  });
+
+  test("no project fails", () => {
+    expect(failing({ ...healthy, projects: [] })).toEqual(["project"]);
+  });
+
+  test("an undrawn project fails with the start command", () => {
+    const checks = doctorChecks({ ...healthy, projects: [{ name: "app", drawn: false }] });
+    const bad = checks.find((c) => !c.ok);
+    expect(bad?.name).toBe("pipeline app");
+    expect(bad?.fix).toContain("StartFrom");
+    expect(bad?.fix).toContain("foreman pipeline save app");
+  });
+
+  test("paused and idle policies fail with their own fix", () => {
+    const fixOf = (mode: "paused" | "idle") =>
+      doctorChecks({ ...healthy, policy: { mode } }).find((c) => !c.ok)?.fix;
+    expect(fixOf("paused")).toBe("foreman policy resume");
+    expect(fixOf("idle")).toBe("foreman policy set author on");
+  });
+
+  test("a failing check prints its fix on the next line", () => {
+    const lines = doctorLines(doctorChecks({ ...healthy, reviewers: 0 }));
+    const at = lines.findIndex((line) => line.startsWith("FAIL"));
+    expect(lines[at + 1]).toContain("fix:");
+  });
+});
