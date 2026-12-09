@@ -59,6 +59,7 @@ import { fade } from "./style.js";
 import { doingNow, paceOf, paceText, stepOf } from "./progress.js";
 import { killCommand, meterOf, panelOf, powerBadges } from "./power.js";
 import { badgeView, meterView, powerPanel } from "./power-panel.js";
+import { GLANCE_TURNS, glanceText, shouldAskHistory } from "./glance.js";
 import { lastLines } from "./screen.js";
 import { INITIAL_PICKS, toggled } from "./chart.js";
 import { productionPage } from "./production.js";
@@ -148,6 +149,9 @@ export default class Factory extends View {
     // tooltip, `peek` for the selected token's detail. One read per slot runs at a time.
     this.glance = null;
     this.peek = null;
+    // Each terminal's last turns from its session history, { at, pending, view }:
+    // the hover's text, with the screen read above as the fallback.
+    this.histories = new Map();
     this.reading = new Set();
     this.flash = null;
     this.zoom = 1;
@@ -342,6 +346,29 @@ export default class Factory extends View {
         this.reading.delete(slot);
       },
     );
+  }
+
+  // Asks for a terminal's last turns (`AgentHistory`) at most every few
+  // seconds. A hover shows them when they arrive, else the screen read.
+  readHistory(terminal) {
+    const entry = this.histories.get(terminal);
+    if (!shouldAskHistory(entry, Date.now())) return;
+    this.histories.set(terminal, { at: Date.now(), pending: true, view: entry?.view ?? null });
+    this.client.call("AgentHistory", { terminal, turns: GLANCE_TURNS }).then(
+      (view) => {
+        this.histories.set(terminal, { at: Date.now(), pending: false, view });
+        this.redraw();
+      },
+      () => {
+        this.histories.set(terminal, { at: Date.now(), pending: false, view: null });
+      },
+    );
+  }
+
+  // The hover's text for a token or chip: its agent's last turns, else its screen lines.
+  glanceOf(key, terminal) {
+    const screen = this.glance?.key === key ? this.glance.text : "";
+    return glanceText(this.histories.get(terminal)?.view, screen);
   }
 
   // Asks for the step history the time-left estimates read; a failure keeps the last answer.
@@ -645,9 +672,11 @@ export default class Factory extends View {
       handStrip(t, list, this.zoom, {
         onOpen: (chip) => showTerminal(chip),
         onMenu: (chip) => this.openMenu(chip.name, chipMenu(chip, this.askOf(chip.terminal)?.ask)),
-        onHover: (chip) =>
-          this.readScreen({ key: chip.terminal, terminal: chip.terminal }, GLANCE_LINES, "glance"),
-        preview: (chip) => (this.glance?.key === chip.terminal ? this.glance.text : ""),
+        onHover: (chip) => {
+          this.readScreen({ key: chip.terminal, terminal: chip.terminal }, GLANCE_LINES, "glance");
+          this.readHistory(chip.terminal);
+        },
+        preview: (chip) => this.glanceOf(chip.terminal, chip.terminal),
         badges: this.badges()?.terminals ?? new Map(),
         now: Date.now(),
       });
@@ -1810,10 +1839,13 @@ export default class Factory extends View {
       .hover((s) => s.border_color(t.accent))
       .on_mouse_down("right", () => this.openMenu(token.key, tokenMenu(token, this.client.url)))
       .tooltip(
-        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${doing === "" ? "" : `\n${doing}`}${pace === null ? "" : `\n${paceText(pace)}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.askOf(token.terminal) === undefined ? "" : `\nasks: ${this.askOf(token.terminal).ask.question}`}${this.glance?.key === token.key && this.glance.text !== "" ? `\n\n${this.glance.text}` : ""}`,
+        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${doing === "" ? "" : `\n${doing}`}${pace === null ? "" : `\n${paceText(pace)}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.askOf(token.terminal) === undefined ? "" : `\nasks: ${this.askOf(token.terminal).ask.question}`}${this.glanceOf(token.key, token.terminal) !== "" ? `\n\n${this.glanceOf(token.key, token.terminal)}` : ""}`,
       )
       .on_hover((hovered) => {
-        if (hovered && token.terminal !== null) this.readScreen(token, GLANCE_LINES, "glance");
+        if (hovered && token.terminal !== null) {
+          this.readScreen(token, GLANCE_LINES, "glance");
+          this.readHistory(token.terminal);
+        }
       })
       .on_click((event, cx) => {
         // The first click of a double-click already selected the token.

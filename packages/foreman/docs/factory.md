@@ -119,8 +119,8 @@ reading.
   (`since` from `agents()`: "3m", "1h"; none for a shell) and its RAM badge. A
   space in no project on the floor is a tile in the idle row, beside the idle
   projects' tiles, with its terminals as the same chips. A chip's tooltip gives
-  the terminal's title, folder and, on hover, the last lines of its screen (the
-  read a token's tooltip uses); a click shows it where `factory_terminals`
+  the terminal's title, folder and, on hover, the agent's last turns or, failing
+  those, the last lines of its screen (what a token's tooltip shows); a click shows it where `factory_terminals`
   says (`routeOf`): `window` opens a window; `split` shows an agent in the
   agent block, and a shell, which that block cannot show, in a window; `tab`
   and `main` show it in the layout's terminal block.
@@ -244,9 +244,14 @@ reading.
   and herdr opens it again after a restart (`keep`). Its title bar shows the
   terminal's live title, has no `tab` button, and `×` closes only the window
   (`terminalWindowSpec`).
-- **Thumbnails show an agent's screen.** Hovering a token with an agent reads
-  its terminal once (`hc read`) and adds the last 8 non-blank lines to the
-  tooltip. The selected token's side-panel detail shows the last 16 lines in a
+- **A hover shows an agent's last turns, else its screen.** Hovering a token
+  or a terminal chip asks `AgentHistory` for the agent's last 4 turns (the
+  session history, `docs/web-ui.md`) and adds them to the tooltip, one line each,
+  labelled `asked`, `reported` or `note` and cut to fit (`glance.js`). Each
+  terminal's answer is kept 4 seconds before the call is made again. While the
+  call is pending, and when it answers null (no session found), the tooltip
+  shows the screen instead: the hover also reads the terminal once (`hc read`)
+  and takes the last 8 non-blank lines. The selected token's side-panel detail shows the last 16 lines in a
   monospace box and re-reads every 2 seconds while the token stays selected;
   no other token is polled, and a read waits for the last of its kind. `screen.js`
   strips ANSI escapes and cuts the lines.

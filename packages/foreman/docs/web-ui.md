@@ -64,7 +64,21 @@ The procedures are of two kinds:
     changes it.
   - `Queue { project }`: what `foreman queue --json` prints, sent again with
     each reading.
-- **Verbs**, which reply once. The set is what the Foreman pane runs
+- **Verbs**, which reply once. `AgentHistory { terminal, turns }` reads the last
+  `turns` (default 4) of the agent in an hc terminal and replies
+  `{ source, sessionId, turns: [{ kind: ask | report | note, text }] }`, or null
+  when no session can be told. Tool calls are left out; a report is a turn of
+  more than one line, a note a one-line turn. The terminal comes from
+  `hc get <terminal> --json` (through `readTerminal`); the `sessions` package
+  finds the session: its id from the launch line (`--resume`, `--session-id`,
+  `codex resume`), else the harness's newest session in the terminal's folder
+  that began at or after the terminal was created, since several agents can
+  share a checkout. It is null for a terminal that runs no known harness
+  (`status.app`, else the program in the launch line), a launch that names no
+  id with no session of its folder begun since, or a transcript it cannot read.
+  The read takes the end of the transcript only (256 KiB, growing to 16 MiB when
+  those hold too few turns) and is cached by file and last write. The set of
+  the other verbs is what the Foreman pane runs
   (`rg 'foreman\(' herdr/foreman`). The editor verbs have no client until the
   herdr-app editors land; they stay, tested, for them:
   - pipeline: show, edit, save, discard, instructions, prompt, trace,
