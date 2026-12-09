@@ -47,14 +47,15 @@ export const beltOf = (tokens, drawing) => {
 
 // The card's data. `drawing` is `desk.drawingOf` (undefined or null before it
 // loads, `{ failed }` when it failed); `findings` is `findingsOf`'s list.
+//
+// Every project gets the same card. Whatever is zero is left out rather than
+// shown as a zero: the steps with no task, a flow that landed nothing, an
+// empty attention list.
 export const cardOf = (box, production, power, findings, drawing = null) => {
-  const idle = isIdle(box);
   const loaded = drawing?.blocks !== undefined;
-  const undrawn = loaded && drawing.blocks.length === 0;
-  const pipeline = !idle && !undrawn && !box.outside;
   const land = loaded ? drawing.blocks.find((block) => block.kind === "land") : undefined;
   let flow = null;
-  if (pipeline && land !== undefined && production !== null) {
+  if (!isIdle(box) && land !== undefined && production !== null) {
     const stats = blockStatsOf(
       drawing,
       box.tokens,
@@ -62,7 +63,7 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
     );
     const perHour = stats.get(land.id).perHour;
     const waiting = box.tokens.filter((token) => token.state === "waiting").length;
-    flow = { perHour, clearsInHours: waiting === 0 ? 0 : clearsInHours(waiting, perHour) };
+    if (perHour > 0) flow = { perHour, clearsInHours: waiting === 0 ? 0 : clearsInHours(waiting, perHour) };
   }
   const mine = findings.filter((finding) => finding.project === box.project);
   const top = CARD_FINDINGS.map((kind) => mine.find((finding) => finding.kind === kind)).find(
@@ -70,19 +71,18 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
   );
   const ram = power?.projects.find((line) => line.project === box.project);
   const lane = (name) => box.tokens.filter((token) => token.lane === name).length;
+  const needsYou = lane("needs-you");
+  const stuck = box.stopped.length + (box.unreachable === null ? 0 : 1);
   return {
     project: box.project,
+    light: lightOf(box.tokens, needsYou + stuck),
     tasks: box.tokens.length,
-    idle,
-    undrawn,
-    // A project no open space shows: it holds a blocker of a shown task.
-    outside: box.outside,
     holds: box.holds.map((held) => `holds ${held.key} ${held.label}`),
-    belt: pipeline ? beltOf(box.tokens, drawing) : null,
+    steps: beltOf(box.tokens, drawing).filter((step) => step.count > 0),
     flow,
     attention: {
-      needsYou: lane("needs-you"),
-      stuck: box.stopped.length + (box.unreachable === null ? 0 : 1),
+      needsYou,
+      stuck,
       held: lane("blocked"),
       finding: top === undefined ? null : findingText(top),
     },
@@ -95,4 +95,15 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
             cpu: ram.cpu === null ? null : Math.round(ram.cpu),
           },
   };
+};
+
+// The card's status light, as a machine on a factory floor shows one: `alert`
+// when something waits on the operator, `working` while an agent runs,
+// `waiting` when tasks wait and none runs (out of slots, held, or between
+// steps), else `idle`.
+export const lightOf = (tokens, alerts) => {
+  if (alerts > 0) return "alert";
+  if (tokens.some((token) => token.state === "running")) return "working";
+  if (tokens.some((token) => token.state === "waiting")) return "waiting";
+  return "idle";
 };

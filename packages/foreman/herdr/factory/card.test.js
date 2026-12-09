@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { POWER } from "./power-fixture.js";
-import { beltOf, cardOf } from "./card.js";
+import { beltOf, cardOf, lightOf } from "./card.js";
 
 const block = (id, kind) => ({ id, kind, x: 0, y: 0, w: 100, h: 40 });
 const drawing = {
@@ -151,24 +151,32 @@ describe("cardOf", () => {
     expect(cardOf(box([], { project: "none" }), null, POWER, [], null).power).toBeNull();
   });
 
-  test("a project with no pipeline (no drawing blocks) has no belt or flow and offers drawing one", () => {
+  test("every project gets one card shape: only busy steps, no zero counts", () => {
     const empty = cardOf(box([]), production, POWER, [], { blocks: [] });
-    expect(empty).toMatchObject({ belt: null, flow: null, undrawn: true });
-    expect(cardOf(box([]), production, POWER, [], null).undrawn).toBe(false);
-    expect(cardOf(box([token("a", "author")]), production, POWER, [], drawing).undrawn).toBe(false);
+    expect(empty).toMatchObject({ steps: [], flow: null, tasks: 0 });
+    const busy = cardOf(box([token("a", "author")]), production, POWER, [], drawing);
+    expect(busy.steps.map((step) => [step.id, step.count])).toEqual([["author", 1]]);
   });
 
-  test("a failed drawing has no belt order, so the belt groups by step name", () => {
+  test("a failed drawing has no belt order, so the steps group by step name", () => {
     const card = cardOf(box([token("a", "author")]), null, null, [], { failed: "boom" });
-    expect(card.belt.map((step) => step.id)).toEqual(["author"]);
+    expect(card.steps.map((step) => step.id)).toEqual(["author"]);
   });
 
-  test("an outside project has no belt and names the tasks it holds", () => {
-    const outside = box([], { outside: true, holds: [{ key: "ts-1", label: "blocker" }] });
-    expect(cardOf(outside, null, null, [], null)).toMatchObject({
-      outside: true,
-      belt: null,
+  test("an outside project is the same card and names the tasks it holds", () => {
+    const outside = box([token("a", "author")], { outside: true, holds: [{ key: "ts-1", label: "blocker" }] });
+    expect(cardOf(outside, null, null, [], undefined)).toMatchObject({
+      steps: [{ id: "author", count: 1 }],
       holds: ["holds ts-1 blocker"],
     });
+  });
+});
+
+describe("lightOf", () => {
+  test("alerts win, then a running agent, then waiting tasks, else idle", () => {
+    expect(lightOf([token("a", "author", "running")], 1)).toBe("alert");
+    expect(lightOf([token("a", "author", "running"), token("b", null)], 0)).toBe("working");
+    expect(lightOf([token("b", null)], 0)).toBe("waiting");
+    expect(lightOf([], 0)).toBe("idle");
   });
 });

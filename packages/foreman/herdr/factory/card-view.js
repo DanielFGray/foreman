@@ -1,10 +1,10 @@
-// A project's summary card (`cardOf` in `card.js`): header, a belt of counts per
-// step, flow, attention and power. A card is CARD_WIDTH wide at zoom 1 so cards
-// wrap into a grid.
+// A project's summary card (`cardOf` in `card.js`): header, one line of counts
+// per busy step, then terminals, attention, flow and power. Every project's
+// card has this one shape. A card is CARD_WIDTH wide at zoom 1 so cards wrap
+// into a grid.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { button, card, iconButton, tag } from "./parts.js";
-import { fade } from "./style.js";
+import { card, iconButton, tag } from "./parts.js";
 
 export const CARD_WIDTH = 340;
 const STATE_ORDER = ["running", "waiting", "parked", "ended", "idle", "gone"];
@@ -25,12 +25,11 @@ export const cardView = (t, data, z, { on, parts, colour, dim }) => {
     .p(8 * z)
     .text_size(11 * z)
     .when(data.attention.stuck > 0, (el) => el.border_color(t.blocked))
-    .when(data.outside, (el) => el.opacity(0.55))
     .when(dim, (el) => el.opacity(0.3))
     .when(parts.measured !== undefined, (el) => el.on_size_change(parts.measured))
     .on_mouse_down("right", (event, cx) => parts.menu?.(event, cx))
     .child(header(t, data, z, on, parts))
-    .when(data.belt !== null, (el) => el.child(belt(t, data.belt, z, colour)))
+    .when(data.steps.length > 0, (el) => el.child(stepLine(t, data.steps, z, colour)))
     .child(status(t, data, z, on, parts));
 };
 
@@ -46,7 +45,7 @@ const status = (t, data, z, on, parts) =>
         .items_center()
         .gap(4 * z)
         .when(parts.hands !== null, (el) => el.child(parts.hands))
-        .children(attentionTags(t, data.attention, data.undrawn || data.outside))
+        .children(attentionTags(t, data.attention))
         .when(data.flow !== null, (el) => el.child(muted(t, flowText(data.flow))))
         .when(powerText(data.power, parts.badge !== null) !== null, (el) =>
           el.child(muted(t, powerText(data.power, parts.badge !== null))),
@@ -72,95 +71,96 @@ const header = (t, data, z, on, parts) =>
     .items_center()
     .gap(8 * z)
     .text_size(12 * z)
+    .child(light(t, data.light, z))
     .child(div().font_semibold().child(data.project))
     .when(parts.alert !== null, (el) => el.child(parts.alert))
-    .child(
-      div()
-        .text_color(t.muted)
-        .child(`${data.tasks} task${data.tasks === 1 ? "" : "s"}`),
+    .when(data.tasks > 0, (el) =>
+      el.child(
+        div()
+          .text_color(t.muted)
+          .child(`${data.tasks} task${data.tasks === 1 ? "" : "s"}`),
+      ),
     )
     .when(parts.badge !== null, (el) => el.child(parts.badge))
-    .when(!data.outside, (el) =>
-      el
-        .child(
-          iconButton(
-            t,
-            `say-${data.project}`,
-            "message-square",
-            "Add work: tell this project's intake agent what needs doing.",
-            (cx) => on.say(cx),
-          ),
-        )
-        .child(
-          iconButton(
-            t,
-            `edit-${data.project}`,
-            "square-pen",
-            "Open the pipeline: its tasks, and editing.",
-            (cx) => on.edit(cx),
-          ),
-        ),
+    .child(div().flex_1())
+    .child(
+      iconButton(
+        t,
+        `say-${data.project}`,
+        "message-square",
+        "Add work: tell this project's intake agent what needs doing.",
+        (cx) => on.say(cx),
+      ),
+    )
+    .child(
+      iconButton(t, `edit-${data.project}`, "square-pen", "Open the pipeline: its tasks, and editing.", (cx) =>
+        on.edit(cx),
+      ),
     );
 
-// A step is a bar tinted by its tasks' most common state, over its name and
-// count; a step with a backlog gets an edge.
-const belt = (t, steps, z, colour) =>
+// The busy steps as one line of text, "11 queued · 2 author": each count in
+// the colour of its tasks' most common state, a step with a backlog in bold.
+// Text, not a box per step: a card does not hold cards.
+const stepLine = (t, steps, z, colour) =>
   h_flex()
-    .gap(3 * z)
+    .flex_wrap()
+    .items_center()
+    .gap(6 * z)
     .children(
       steps.map((step) => {
         const lead = STATE_ORDER.find((state) => step.states[state] > 0);
-        const tint = lead === undefined ? t.dim : colour(t, lead);
-        return v_flex()
-          .id(`belt-${step.id}`)
-          .flex_1()
-          .min_w(0)
-          .gap(1 * z)
-          .p(3 * z)
-          .rounded(4)
-          .bg(step.count === 0 ? fade(t.dim, 0.4) : fade(tint, 0.25))
-          .border(1)
-          .border_color(step.hot ? t.idle : fade(t.border, 0))
+        return h_flex()
+          .id(`step-${step.id}`)
+          .gap(3 * z)
           .tooltip(
-            `${step.id}: ${
-              step.count === 0
-                ? "empty"
-                : Object.entries(step.states)
-                    .map(([state, n]) => `${n} ${state}`)
-                    .join(", ")
-            }`,
-          )
-          .child(
-            div()
-              .truncate()
-              .text_size(9 * z)
-              .text_color(t.muted)
-              .child(step.id),
+            `${step.id}: ${Object.entries(step.states)
+              .map(([state, n]) => `${n} ${state}`)
+              .join(", ")}`,
           )
           .child(
             div()
               .font_semibold()
-              .text_color(step.count === 0 ? t.muted : t.foreground)
+              .text_color(lead === undefined ? t.foreground : colour(t, lead))
               .child(String(step.count)),
+          )
+          .child(
+            div()
+              .text_color(step.hot ? t.idle : t.muted)
+              .when(step.hot, (el) => el.font_semibold())
+              .child(step.id),
           );
       }),
     );
 
-const flowText = (flow) => {
-  const clears =
-    flow.clearsInHours === null
-      ? "nothing lands"
-      : flow.clearsInHours === 0
-        ? "nothing waiting"
-        : `clears in ${Number(flow.clearsInHours.toFixed(1))} h`;
-  return `${Number(flow.perHour.toFixed(2))}/h landed · ${clears}`;
+const LIGHTS = {
+  alert: ["blocked", "Something here needs you."],
+  working: ["working", "An agent is working."],
+  waiting: ["idle", "Tasks are waiting: for a slot, an approval, or the next step."],
+  idle: ["dim", "Nothing to do."],
 };
 
-// "nothing needs you" is news only on a project that runs work: a project with
-// no pipeline has nothing that could need the operator.
-const attentionTags = (t, a, undrawn) => [
+const light = (t, state, z) => {
+  const [colour, tip] = LIGHTS[state];
+  return div()
+    .id(`light-${state}`)
+    .size(8 * z)
+    .rounded(8 * z)
+    .flex_none()
+    .bg(t[colour])
+    .tooltip(tip);
+};
+
+// A flow is only drawn when something landed (`cardOf`).
+const flowText = (flow) => {
+  const landed = `${Number(flow.perHour.toFixed(2))}/h landed`;
+  return flow.clearsInHours === 0 || flow.clearsInHours === null
+    ? landed
+    : `${landed} · clears in ${Number(flow.clearsInHours.toFixed(1))} h`;
+};
+
+// Only what needs a look; a card with nothing to say says nothing.
+const attentionTags = (t, a) => [
   ...(a.needsYou > 0 ? [tag(t, `${a.needsYou} need you`, t.blocked)] : []),
   ...(a.stuck > 0 ? [tag(t, `${a.stuck} stuck`, t.blocked)] : []),
   ...(a.held > 0 ? [tag(t, `${a.held} held`, t.idle)] : []),
-  ...(!undrawn && a.needsYou + a.stuck + a.held === 0 ? [tag(t, "nothing needs you")] : []),
 ];
