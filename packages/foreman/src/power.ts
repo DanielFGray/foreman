@@ -51,6 +51,24 @@ export const parseStat = (text: string): Option.Option<ProcRow> => {
     : Option.none();
 };
 
+/**
+ * A process's program name for people, from its `/proc/<pid>/cmdline` body
+ * (NUL-separated) and its kernel name `comm`. The kernel name is cut to 15
+ * characters and is the file name of whatever path launched it, so a program
+ * started from a versioned path (`…/claude/versions/2.1.337`) reads as its
+ * version. The first word of the command line, less version folders, names
+ * the program instead; `comm` stands when the command line is empty.
+ */
+export const programName = (cmdline: string, comm: string): string => {
+  const first = cmdline.split("\0")[0] ?? "";
+  const parts = first.split("/").filter((part) => part !== "");
+  const named = parts.toReversed().find((part) => !VERSIONISH.test(part));
+  return named ?? comm;
+};
+
+/** Path parts that name a version or a version folder, never a program. */
+const VERSIONISH = /^(v?\d+(\.\d+)+([-+.][\w.]+)?|versions?|current|latest|bin)$/;
+
 /** `MemTotal` and `MemAvailable` of `/proc/meminfo`, in bytes. */
 export const parseMeminfo = (
   text: string,

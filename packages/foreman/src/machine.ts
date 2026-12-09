@@ -19,6 +19,7 @@ import {
   parsePressure,
   parseSmapsPss,
   parseStat,
+  programName,
   parseStatmRss,
   pushSample,
   rollUp,
@@ -203,6 +204,30 @@ export class Machine extends Context.Service<Machine>()("Machine", {
         );
         const leftovers = leftoversOf(table, owners, cwds, places, mine);
 
+        // Names people read: every process the reading shows, from its command line.
+        const shown = [...owners.keys(), ...leftovers.map((found) => found.pid)];
+        const named = new Map(
+          (yield* Effect.forEach(
+            shown,
+            (pid) =>
+              text(`/proc/${pid}/cmdline`).pipe(
+                Effect.map(
+                  Option.flatMap((cmdline) => {
+                    const row = table.get(pid);
+                    return row === undefined
+                      ? Option.none()
+                      : Option.some([
+                          pid,
+                          { ...row, name: programName(cmdline, row.name) },
+                        ] as const);
+                  }),
+                ),
+              ),
+            { concurrency: READ_CONCURRENCY },
+          )).flatMap((found) => (Option.isSome(found) ? [found.value] : [])),
+        );
+        const shownTable = new Map([...table, ...named]);
+
         const counted = [...owners.keys(), ...leftovers.map((found) => found.pid)];
         const pss = new Map(
           (yield* Effect.forEach(
@@ -222,7 +247,7 @@ export class Machine extends Context.Service<Machine>()("Machine", {
         const rolled = rollUp({
           terminals: placed,
           owners,
-          table,
+          table: shownTable,
           pss,
           cpu,
           leftovers,

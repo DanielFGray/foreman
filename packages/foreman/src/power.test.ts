@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import {
   attributeOom,
+  programName,
   attributePath,
   cpuPercents,
   emptyHistory,
@@ -365,5 +366,23 @@ describe("attributeOom", () => {
       ["name only", null, null, null],
       ["name only", null, null, null],
     ]);
+  });
+});
+
+describe("programName", () => {
+  test("a program started from a versioned path is named by its folder, not its version", () => {
+    expect(programName("/opt/tools/claude/versions/2.1.337\0--resume\0abc\0", "2.1.337")).toBe(
+      "claude",
+    );
+  });
+
+  test("a bare command word names itself, and a path its file", () => {
+    expect(programName("claude\0bg-pty-host\0", "2.1.337")).toBe("claude");
+    expect(programName("/usr/bin/zsh\0", "zsh")).toBe("zsh");
+    expect(programName("/usr/bin/python3.12\0x.py\0", "python3.12")).toBe("python3.12");
+  });
+
+  test("an empty command line keeps the kernel name", () => {
+    expect(programName("", "kworker/0:1")).toBe("kworker/0:1");
   });
 });
