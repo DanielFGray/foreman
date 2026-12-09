@@ -353,9 +353,9 @@ reading.
 - **The top bar** has its controls first, each as wide as its longest label:
   the needs-you, working and idle counts, pause or resume, the say button,
   running agents against slots with − and +, tidy, and stop following. The
-  status follows in one strip that truncates: the dispatcher's state, the
-  machine meter, the reading's time, what the floor follows and a lost
-  connection. The account meters close the bar. A status that changes never
+  status follows in one strip that clips at the right edge: a lost
+  connection, the dispatcher's state, the machine meter, the reading's time,
+  what the floor follows and the account meters. A status that changes never
   moves a control.
 - **Alert icons.** An alert marks the floor where it stands, by its `scope`: a
   `task` alert puts a red "!" on that task's token, a `line` alert (a stopped

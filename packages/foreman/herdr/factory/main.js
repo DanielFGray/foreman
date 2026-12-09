@@ -1248,8 +1248,9 @@ export default class Factory extends View {
   }
 
   // The controls come first, each as wide as its longest label, and the status
-  // texts after them in one strip that truncates, so a count, a state or an
-  // error that changes or appears never moves a control.
+  // after them in one strip that clips at the right edge, so a count, a state
+  // or an error that changes or appears never moves a control. A lost
+  // connection leads the strip, the account meters close it.
   topBar(t) {
     const f = this.factory;
     const live = this.connection === "live";
@@ -1322,6 +1323,9 @@ export default class Factory extends View {
           .gap(14)
           .items_center()
           .overflow_hidden()
+          .when(!live, (el) =>
+            el.child(div().flex_none().text_color(t.blocked).child(this.connection)),
+          )
           .child(
             div()
               .flex_none()
@@ -1351,11 +1355,8 @@ export default class Factory extends View {
           .when(this.following !== null, (el) =>
             el.child(div().flex_none().text_color(t.accent).child(`following ${this.following}`)),
           )
-          .when(!live, (el) =>
-            el.child(div().min_w(0).truncate().text_color(t.blocked).child(this.connection)),
-          ),
-      )
-      .children(f.meters.map((meter) => this.meter(t, meter)));
+          .children(f.meters.map((meter) => this.meter(t, meter).flex_none())),
+      );
   }
 
   // A count in the top bar; a click filters the floor to its agents, and again clears.
