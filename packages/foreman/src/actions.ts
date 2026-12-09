@@ -86,6 +86,9 @@ export const performAdopt = (dispatcher: Dispatcher["Service"], row: ColumnRow) 
 export const performApprove = (dispatcher: Dispatcher["Service"], row: ColumnRow) =>
   row.ask ? dispatcher.approve(row.ask) : undefined;
 
+export const performReject = (dispatcher: Dispatcher["Service"], row: ColumnRow, notes: string) =>
+  row.ask?.sendBack ? dispatcher.reject(row.ask, notes) : undefined;
+
 export const performPreview = (dispatcher: Dispatcher["Service"], row: ColumnRow) =>
   row.worker && row.preview ? dispatcher.preview(row.worker, row.preview) : undefined;
 

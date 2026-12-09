@@ -7,10 +7,9 @@ import { choicesOf } from "./actions.js";
 // task waits on (land, publish, review), `adopt` puts an unreviewed branch in
 // front of a reviewer. A task offers at most one.
 const ACCEPT = ["approve", "adopt"];
-// The row action that hands a claimed task back to the queue. No action sends
-// back a task that waits at a gate, so the card offers it only where the task's
-// reading lists it.
-const SEND_BACK = ["release"];
+// The row action that sends a task waiting at a gate back to its author with
+// the operator's notes. A task offers it only where a review put it at the gate.
+const SEND_BACK = ["reject"];
 
 // The accept and send-back choices (`choicesOf`'s shape: label, action,
 // confirm) among the actions a task offers; each is null when it offers none.

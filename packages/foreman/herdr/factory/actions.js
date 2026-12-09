@@ -17,6 +17,11 @@ export const choicesOf = (names) =>
         confirm: false,
       }));
     }
+    // The note is the operator's: the surface that offers this choice asks for it
+    // and adds it as `notes` before it runs the action.
+    if (name === "reject") {
+      return [{ label: name, action: { _tag: "reject" }, confirm: false, needsNotes: true }];
+    }
     const tag = name.replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
     const action =
       tag === "complete"

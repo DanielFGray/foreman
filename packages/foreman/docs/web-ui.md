@@ -197,7 +197,7 @@ The status page shows the whole fleet, in the order the operator acts on it
 - **Row actions.** Each row shows a button for each action its `actions`
   lists. An action that takes only the key runs on a tap, except `release`
   and `close`, which show one button to send first, because a stray tap on a
-  phone would return a task to the queue or close it. `complete`, `kill` and
+  phone would return a task to the queue or close it. `complete`, `reject`, `kill` and
   `intervene` open a form for what they take first. Each sends
   `TaskAction`. Each button's hover text is the action's `ACTION_HELP`
   sentence, and the confirm button or form repeats it, since a touch screen

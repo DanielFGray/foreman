@@ -124,7 +124,7 @@ describe("the task board", () => {
   test("a task a gate holds for approval needs you", () => {
     const asked = task("ts-asked", "open");
     const published = board([asked], {
-      asks: [{ task: asked, step: "author", rung: "cheap" }],
+      asks: [{ task: asked, step: "author", rung: "cheap", sendBack: undefined }],
     });
     expect(columns(published)).toEqual({ "ts-asked": "needs-you" });
   });

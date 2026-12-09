@@ -120,3 +120,34 @@ export const authorClaim = (task: Runs, pipeline: Pipeline): Exit | undefined =>
   );
   return exit?.empty === "claim" ? exit : undefined;
 };
+
+/** The review block's exit that returns a task to its author, and the block that declares it. */
+export interface SendBack {
+  readonly node: string;
+  readonly exit: Exit;
+}
+
+/**
+ * The exit an operator names to send a task back, as the drawing declares it:
+ * the one exit of the review block that placed the task where it waits which
+ * charges the author (`fails: author`). The property, not the name, makes the
+ * return, so a renamed exit stays one. Nothing when the task's last exit came
+ * from no review block, or that block has no such exit or several.
+ */
+export const sendBackOf = (task: Runs, pipeline: Pipeline): SendBack | undefined => {
+  const last = lastExit(task);
+  const node = Option.getOrUndefined(last?.node ?? Option.none());
+  const block = pipeline.nodes.find((candidate) => candidate.id === node);
+  if (block?.kind !== "agent" || block.role !== "review") return undefined;
+  const returns = block.exits.filter((exit) => exit.fails === "author");
+  const [only] = returns;
+  // A task a return already sent back waits for its author: nothing to send back again.
+  if (
+    returns.length !== 1 ||
+    only === undefined ||
+    Option.contains(last?.ending ?? Option.none(), only.id)
+  ) {
+    return undefined;
+  }
+  return { node: block.id, exit: only };
+};

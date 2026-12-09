@@ -3,7 +3,7 @@
 // holds its own connection to the UI server and asks `TaskEvidence` once; the
 // buttons run the same `TaskAction` the floor's action chips run.
 import { div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { checking, closeOverlay, openOverlay, props } from "herdr";
 import { UiClient, reasonOf } from "./rpc.js";
 import { button } from "./parts.js";
@@ -26,6 +26,9 @@ export const initEvidence = (view, cx) => {
   view.failed = null;
   view.armed = false;
   view.flash = null;
+  view.noting = false;
+  // The mod engine makes inputs only in `init` or a handler, never while drawing.
+  view.notes = InputState.new({ placeholder: "why it goes back: the author reads this" });
   if (checking()) return;
   const { task, url } = props();
   view.client = new UiClient(url);
@@ -66,6 +69,13 @@ export const evidenceView = (t, view) => {
       `evidence-${choice.label}`,
       armed ? `${choice.label}?` : choice.label,
       (cx) => {
+        if (choice.needsNotes) {
+          view.noting = true;
+          view.flash = null;
+          cx.notify();
+          view.notes.focus();
+          return;
+        }
         if (choice.confirm && !armed) {
           view.armed = choice.label;
           cx.notify();
@@ -86,11 +96,35 @@ export const evidenceView = (t, view) => {
     .child(div().text_color(t.muted).truncate().child(`${task.key}  ${task.label}`))
     .child(body)
     .when(view.flash !== null, (el) => el.child(div().text_color(t.blocked).child(view.flash)))
+    .when(view.noting, (el) =>
+      el.child(
+        h_flex()
+          .gap(6)
+          .items_center()
+          .child(
+            Input.new(view.notes)
+              .flex_1()
+              .h(22)
+              .px(6)
+              .rounded(4)
+              .border(1)
+              .border_color(t.border)
+              .bg(t.canvas)
+              .text_size(12)
+              .text_color(t.foreground),
+          )
+          .child(
+            button(t, "evidence-confirm-send-back", "confirm", (cx) =>
+              sendBackWith(view, cx, task.key, sendBack),
+            ),
+          ),
+      ),
+    )
     .child(
       h_flex()
         .gap(6)
         .when(accept !== null, (el) => el.child(verb(accept, "primary")))
-        .when(sendBack !== null, (el) => el.child(verb(sendBack, "plain")))
+        .when(sendBack !== null && !view.noting, (el) => el.child(verb(sendBack, "plain")))
         .child(button(t, "evidence-close", "close", () => closeOverlay(props().overlay))),
     );
 };
@@ -111,6 +145,19 @@ const bodyOf = (t, view) => {
         ),
     ),
   ];
+};
+
+// Sends the task back with the note typed in the card; an empty note stays on
+// the card, because the author reads the note and a return without a reason says
+// nothing.
+const sendBackWith = (view, cx, key, choice) => {
+  const notes = view.notes.value().trim();
+  if (notes === "") {
+    view.flash = "say why it goes back";
+    cx.notify();
+    return;
+  }
+  run(view, cx, key, { ...choice, action: { ...choice.action, notes } });
 };
 
 // Runs a choice's `TaskAction` and closes the card; a refusal stays on it.

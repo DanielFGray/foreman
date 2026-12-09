@@ -170,9 +170,10 @@ const ACTIONS: Record<ColumnName, ReadonlyArray<Action>> = {
   review: ["focus", "preview", "kill", "intervene", "descend", "release"],
   landed: [],
   decisions: ["retry", "takeOver", "intervene", "release", "close", "unassign"],
-  // Approval is the only answer an ask takes. Release and kill stay on the
+  // An ask takes approval, or a return to the author where a review put it
+  // here. Release and kill stay on the
   // column the work is in, where they already apply.
-  asks: ["approve"],
+  asks: ["approve", "reject"],
   yours: ["intervene", "descend", "unassign"],
   // The fix is reopening a space for the project — an edit outside the
   // screen. Restoring resumes the pipeline as-is because everything is
@@ -271,6 +272,7 @@ export const actionsFor = (
       Match.when("onboard", () => row.project !== undefined && row.reason === "dirty"),
       Match.when("adopt", () => row.unreviewed !== undefined),
       Match.when("approve", () => row.ask !== undefined),
+      Match.when("reject", () => row.ask?.sendBack !== undefined),
       Match.when("preview", () => row.preview !== undefined),
       Match.exhaustive,
     ),

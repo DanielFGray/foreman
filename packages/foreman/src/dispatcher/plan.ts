@@ -1,5 +1,5 @@
 import { type PerRole, seatAt } from "../agent-rung.ts";
-import { authoredBy, routedRung } from "../lap.ts";
+import { authoredBy, routedRung, sendBackOf } from "../lap.ts";
 import { labelFor } from "../fleet.ts";
 import { place } from "../pipeline.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
@@ -130,7 +130,14 @@ export const planFrom = (
         }));
       const denied = gates.some(({ given }) => given._tag === "Denied");
       const asking = denied ? undefined : gates.find(({ given }) => given._tag === "Ask");
-      if (asking !== undefined) asks.push({ task, step: asking.step, rung: routedRung(task) });
+      if (asking !== undefined) {
+        asks.push({
+          task,
+          step: asking.step,
+          rung: routedRung(task),
+          sendBack: sendBackOf(task, pipeline),
+        });
+      }
       const merge = !denied && asking === undefined;
       // An open PR still takes its review post, and its conflicts and failed
       // checks still return the task, while the merge waits for the operator.
@@ -164,6 +171,7 @@ export const planFrom = (
             : node.kind === "agent" && node.role === "review"
               ? authoredBy(task)
               : undefined,
+        sendBack: sendBackOf(task, pipeline),
       });
       continue;
     }

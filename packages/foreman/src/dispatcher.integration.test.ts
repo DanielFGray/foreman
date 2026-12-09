@@ -2340,7 +2340,7 @@ describe("approving an ask", () => {
 
     await Effect.runPromise(
       Dispatcher.use((dispatcher) =>
-        dispatcher.approve({ task, step: "review", rung: "cheap" }),
+        dispatcher.approve({ task, step: "review", rung: "cheap", sendBack: undefined }),
       ).pipe(Effect.provide(layerFor(world))),
     );
 

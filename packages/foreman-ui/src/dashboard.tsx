@@ -304,14 +304,14 @@ const RowActions = ({
   );
 };
 
-/** The inputs `complete`, `kill` and `intervene` take, and their send button. */
+/** The inputs `complete`, `reject`, `kill` and `intervene` take, and their send button. */
 const ActionForm = ({
   action,
   rungs,
   busy,
   onSend,
 }: {
-  readonly action: "complete" | "kill" | "intervene";
+  readonly action: "complete" | "reject" | "kill" | "intervene";
   readonly rungs: ReadonlyArray<string>;
   readonly busy: boolean;
   readonly onSend: (action: RowAction) => void;
@@ -326,6 +326,8 @@ const ActionForm = ({
     switch (action) {
       case "complete":
         return onSend({ _tag: "complete", reason: reason.trim() });
+      case "reject":
+        return onSend({ _tag: "reject", notes: reason.trim() });
       case "kill":
         return onSend({ _tag: "kill", reason: optional(reason) });
       case "intervene":
@@ -366,8 +368,14 @@ const ActionForm = ({
         <input
           value={reason}
           onChange={(event) => setReason(event.target.value)}
-          placeholder={action === "complete" ? "reason for the task log" : "reason (optional)"}
-          required={action === "complete"}
+          placeholder={
+            action === "complete"
+              ? "reason for the task log"
+              : action === "reject"
+                ? "why it goes back: the author reads this"
+                : "reason (optional)"
+          }
+          required={action === "complete" || action === "reject"}
           aria-label="reason"
           data-testid="action-reason"
         />

@@ -138,6 +138,24 @@ export const CheckRun = S.Struct({
 });
 export type CheckRun = typeof CheckRun.Type;
 
+/**
+ * A verdict the operator wrote at a review block, in place of the reviewer's:
+ * a run written closed, with the exit the operator named and the notes the next
+ * agent reads. A closed run cannot change its exit, so the verdict is a run of
+ * its own beside the reviewer's.
+ */
+export const VerdictRun = S.Struct({
+  project: S.String,
+  task: S.String,
+  slice: S.String,
+  node: S.String,
+  /** The id of the exit named. */
+  ending: Ending,
+  commit: S.String,
+  notes: S.String,
+});
+export type VerdictRun = typeof VerdictRun.Type;
+
 /** The ending a run closes with, and the branch tip it leaves. */
 export const RunClose = S.Struct({
   ending: Ending,
@@ -371,6 +389,16 @@ export class Runs extends Context.Service<Runs>()("Runs", {
                 ${check.commit}, ${check.ending}, datetime('now'), datetime('now'))`.pipe(
         Effect.asVoid,
       );
+
+    /** Records an operator's verdict, closed: a review run with no rung, whose exit and notes are the operator's. */
+    const recordVerdict = (verdict: VerdictRun) =>
+      sql`INSERT INTO runs
+        (project, task, slice, kind, pool, model, node, work, "commit", ending, outcome, notes,
+         started_at, closed_at)
+        VALUES (${verdict.project}, ${verdict.task}, ${verdict.slice}, 'operator', 'operator',
+                'operator', ${verdict.node}, 'review', ${verdict.commit}, ${verdict.ending},
+                ${outcomeOf(verdict.ending)}, ${verdict.notes},
+                datetime('now'), datetime('now'))`.pipe(Effect.asVoid);
 
     /**
      * Closes an open run with `ending` and the outcome that goes with it. An
@@ -662,6 +690,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       openRun,
       recordHandRun,
       recordCheck,
+      recordVerdict,
       closeRun,
       deleteOpenRun,
       addRound,
