@@ -1044,6 +1044,10 @@ server's WebSocket; the Foreman pane (`herdr/foreman/`), described below, reads
 status page (`packages/foreman-ui`) for a browser away from herdr-app. The UI
 server, the contract and the status page are in `docs/web-ui.md`.
 
+The canvas is moving to a tiny core with its features as plugins:
+`packages/foreman/docs/design/plugins.md`. A new canvas feature is a plugin,
+not core GDScript.
+
 `foreman serve` writes every reading to `state.json` (`src/published.ts`).
 The herdr-app Foreman pane (`herdr/foreman/main.js`) shows the project of the shown space. It
 reads `state.json`, and reads the queue and a task's record through
