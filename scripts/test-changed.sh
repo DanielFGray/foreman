@@ -4,7 +4,8 @@
 set -euo pipefail
 
 # Derive workspace packages from package.json workspaces field
-# Returns a list of "path:name" pairs for each package
+# Returns a list of "path:name:dep,dep" entries for each package, where the
+# deps are the workspace packages it depends on
 PACKAGES_JSON=$(node -e "
   const fs = require('fs');
   const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
@@ -17,7 +18,9 @@ PACKAGES_JSON=$(node -e "
       const matches = output.trim().split('\n').filter(Boolean);
       for (const m of matches) {
         const p = JSON.parse(fs.readFileSync(m + '/package.json', 'utf8'));
-        entries.push(m + ':' + p.name);
+        const all = { ...p.dependencies, ...p.devDependencies };
+        const local = Object.keys(all).filter((d) => String(all[d]).startsWith('workspace:'));
+        entries.push(m + ':' + p.name + ':' + local.join(','));
       }
     } catch (e) {
       // find returns non-zero if no matches, ignore
@@ -29,10 +32,13 @@ PACKAGES_JSON=$(node -e "
 # Convert to arrays
 PACKAGE_PATHS=()
 PACKAGE_NAMES=()
+PACKAGE_DEPS=()
 read -r -a ENTRIES <<< "$PACKAGES_JSON"
 for entry in "${ENTRIES[@]}"; do
-  PACKAGE_PATHS+=("${entry%%:*}")
-  PACKAGE_NAMES+=("${entry##*:}")
+  IFS=: read -r path name deps <<< "$entry"
+  PACKAGE_PATHS+=("$path")
+  PACKAGE_NAMES+=("$name")
+  PACKAGE_DEPS+=("$deps")
 done
 
 if [[ ${#PACKAGE_PATHS[@]} -eq 0 ]]; then
@@ -120,6 +126,25 @@ if [[ "$ROOT_CHANGED" == "true" ]]; then
   echo "Root files changed, running all package tests" >&2
   exec bun run test
 fi
+
+# A package that depends on an affected one is affected too: a change to a
+# package's types or exports can break the packages built on it.
+GREW=true
+while [[ "$GREW" == "true" ]]; do
+  GREW=false
+  for i in "${!PACKAGE_NAMES[@]}"; do
+    name="${PACKAGE_NAMES[i]}"
+    [[ -n "${AFFECTED_PACKAGE_NAMES[$name]:-}" ]] && continue
+    IFS=, read -r -a deps <<< "${PACKAGE_DEPS[i]}"
+    for dep in "${deps[@]}"; do
+      if [[ -n "${AFFECTED_PACKAGE_NAMES[$dep]:-}" ]]; then
+        AFFECTED_PACKAGE_NAMES["$name"]=1
+        GREW=true
+        break
+      fi
+    done
+  done
+done
 
 # Collect affected package names
 AFFECTED=()
