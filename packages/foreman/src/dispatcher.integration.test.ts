@@ -1838,6 +1838,19 @@ describe("a fleet that is not running", () => {
     expect(policyText()).not.toBe(before);
   });
 
+  test("a running tick drops a scope whose task is closed or gone, and keeps an open one", async () => {
+    usePolicy({
+      slots: 5,
+      default: { author: "off", climb: "off", review: "off", land: "on" } as const,
+      scopes: { "ts-nowhere": { land: "on" }, "ts-queued": { author: "on" } },
+    });
+    const world = busy();
+
+    await tick(world);
+
+    expect(JSON.parse(policyText()).scopes).toEqual({ "ts-queued": { author: "on" } });
+  });
+
   test("a project whose tracker does not answer takes no step and orphans no worker", async () => {
     usePolicy(everything);
     const world = busy();
