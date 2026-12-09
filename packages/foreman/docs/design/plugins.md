@@ -316,6 +316,11 @@ sends it a prompt and keys, and the canvas draws its terminal as a card. A
 port of amux's in-process agent harness (an Effect AI agent loop with a chat
 panel) comes later, as its own task.
 
+The `open-terminal` plugin is the first step: a panel that starts a shell or a
+bare harness (the kinds `foreman ladder --json` names) in a project as a plain
+hc terminal, in the project's herdr-app tab, then attaches its card. It does not
+dispatch a task, so it needs no policy grant.
+
 ## What stays in the canvas core
 
 Camera, input routing, the patch applier, the slot containers, and the mod

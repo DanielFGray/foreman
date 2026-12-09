@@ -1,0 +1,152 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, test } from "bun:test";
+import {
+  SHELL,
+  exec,
+  labelsOf,
+  openTerminal,
+  programsOf,
+  readHarnesses,
+  runArgv,
+} from "./terminals.ts";
+
+const hcAvailable = Bun.which("hc") !== null;
+
+describe("programs", () => {
+  test("a shell, then each distinct harness kind, cursor by its program's name", () => {
+    expect(programsOf(["claude", "opencode", "claude", "cursor"])).toEqual([
+      SHELL,
+      { name: "claude", argv: ["claude"] },
+      { name: "opencode", argv: ["opencode"] },
+      { name: "cursor", argv: ["cursor-agent"] },
+    ]);
+  });
+
+  test("the harness kinds are the ladder's; a foreman that fails leaves the shell", async () => {
+    const ladder = JSON.stringify({ rungs: [{ harness: "codex" }, { harness: "codex" }] });
+    expect(await readHarnesses(async () => ladder)).toEqual([
+      SHELL,
+      { name: "codex", argv: ["codex"] },
+    ]);
+    expect(await readHarnesses(() => Promise.reject(new Error("no foreman")))).toEqual([SHELL]);
+  });
+});
+
+describe("placement", () => {
+  test("a project's terminal lends its space and tab; with none, a space and a tab are new", () => {
+    expect(labelsOf({ space: "spA", tab: "tbA" })).toEqual(["herdr.space=spA", "herdr.tab=tbA"]);
+    expect(labelsOf({ space: "spA", tab: undefined })).toEqual(["herdr.space=spA"]);
+    const fresh = labelsOf(undefined);
+    expect(fresh[0]).toMatch(/^herdr\.space=sp[0-9a-f]{32}$/);
+    expect(fresh[1]).toMatch(/^herdr\.tab=tb[0-9a-f]{32}$/);
+  });
+
+  test("a plain hc run, in the project's folder, with no foreman label and no parent", () => {
+    const argv = runArgv({ name: "claude", argv: ["claude"] }, "/work/p", ["herdr.space=spA"]);
+    expect(argv).toEqual([
+      "hc",
+      "run",
+      "--bg",
+      "--json",
+      "--no-parent",
+      "--cwd",
+      "/work/p",
+      "--label",
+      "herdr.space=spA",
+      "--",
+      "claude",
+    ]);
+    expect(argv.join(" ")).not.toContain("fm.");
+  });
+
+  test("terminals of another project or machine do not lend their tab", async () => {
+    const calls: Array<string> = [];
+    const run = async (argv: ReadonlyArray<string>) => {
+      calls.push(argv.join(" "));
+      if (argv[1] === "ls")
+        return JSON.stringify({
+          terminals: [
+            { address: "t1", cwd: "/work/other", where: "other / 1" },
+            { address: "m/t2", cwd: "/work/p", where: "p / 1" },
+            { address: "t3", cwd: "/work/p-extra" },
+            { address: "t4", cwd: "/work/p/sub" },
+          ],
+        });
+      if (argv[1] === "get")
+        return JSON.stringify({ labels: { "herdr.space": "spP", "herdr.tab": "tbP" } });
+      return JSON.stringify({ address: "t9" });
+    };
+    expect(await openTerminal({ project: "p", directory: "/work/p", program: SHELL }, run)).toBe(
+      "t9",
+    );
+    expect(calls).toEqual([
+      "hc ls --json",
+      "hc get t4 --json",
+      "hc run --bg --json --no-parent --cwd /work/p --label herdr.space=spP --label herdr.tab=tbP",
+    ]);
+  });
+});
+
+const started: Array<string> = [];
+const folders: Array<string> = [];
+const folder = () => {
+  const made = mkdtempSync(join(tmpdir(), "open-terminal-"));
+  folders.push(made);
+  return made;
+};
+afterAll(async () => {
+  for (const made of folders) rmSync(made, { recursive: true, force: true });
+  for (const address of started) {
+    await exec(["hc", "kill", address]).catch(() => {});
+    await exec(["hc", "rm", address]).catch(() => {});
+  }
+});
+
+const labelsOfTerminal = async (address: string): Promise<Record<string, string>> =>
+  JSON.parse(await exec(["hc", "get", address, "--json"])).labels;
+
+describe.skipIf(!hcAvailable)("against hc", () => {
+  test("a new terminal carries the space and tab of the project's terminal, and no fm label", async () => {
+    const directory = folder();
+    const project = `opentest-${process.pid}`;
+    const first = JSON.parse(
+      await exec([
+        "hc",
+        "run",
+        "--bg",
+        "--json",
+        "--no-parent",
+        "--cwd",
+        directory,
+        "--label",
+        "herdr.space=spOPENTEST",
+        "--label",
+        "herdr.tab=tbOPENTEST",
+        "--label",
+        `where=${project} / 1`,
+      ]),
+    ).address as string;
+    started.push(first);
+
+    const address = await openTerminal({ project, directory, program: SHELL });
+    started.push(address);
+    const labels = await labelsOfTerminal(address);
+    expect(labels["herdr.space"]).toBe("spOPENTEST");
+    expect(labels["herdr.tab"]).toBe("tbOPENTEST");
+    expect(Object.keys(labels).filter((key) => key.startsWith("fm."))).toEqual([]);
+  });
+
+  test("a project with no terminal gets a space and a tab of its own", async () => {
+    const address = await openTerminal({
+      project: `opentest-none-${process.pid}`,
+      directory: folder(),
+      program: SHELL,
+    });
+    started.push(address);
+    const labels = await labelsOfTerminal(address);
+    expect(labels["herdr.space"]).toMatch(/^sp[0-9a-f]{32}$/);
+    expect(labels["herdr.tab"]).toMatch(/^tb[0-9a-f]{32}$/);
+  });
+});

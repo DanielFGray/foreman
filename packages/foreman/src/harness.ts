@@ -51,11 +51,14 @@ export const harnessLaunch = (options: {
     case "cursor":
       // A task worktree is a folder cursor has never seen, and it asks before
       // working in one; foreman made this one, so the answer is known.
-      return { argv: ["cursor-agent", "--trust", ...launchArguments(options), prompt], env: {} };
+      return { argv: [harnessProgram(kind), "--trust", ...launchArguments(options), prompt], env: {} };
     default:
       return { argv: [kind, ...launchArguments(options), prompt], env: {} };
   }
 };
+
+/** The program a harness kind is started with: cursor's is `cursor-agent`, every other is its own name. */
+export const harnessProgram = (kind: string): string => (kind === "cursor" ? "cursor-agent" : kind);
 
 /**
  * The flags that start a harness on a rung's model and thinking level. Each
