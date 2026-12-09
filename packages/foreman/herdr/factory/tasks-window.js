@@ -7,6 +7,11 @@
 // It is another copy of this mod, so it opens its own connection: the
 // `PipelineGraph` call gives the tree, and the `Factory` stream gives the
 // tokens that name each task's step and tell when to ask for the tree again.
+//
+// A click picks a task (shift-click adds or removes one). Grant lists the picks
+// and what they wait for (`grant-set.js`) for a confirmation, then sends one
+// `PolicyGrant` per task with the graph's `grantSteps`; Revoke sends
+// `PolicyRevoke` for each picked task that holds a grant.
 import { div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, closeOverlay, openOverlay, props } from "herdr";
@@ -15,6 +20,7 @@ import { button, card } from "./parts.js";
 import { reasonOf } from "./reason.js";
 import { fade } from "./style.js";
 import { openPipeline } from "./pipeline-window.js";
+import { confirmLines, grantSetOf, offerOf, pickedAfter, picksIn } from "./grant-set.js";
 import { layoutOf, nodeStateOf, tokenIndex, tokensSignature } from "./tech-tree.js";
 import { tasksSpec } from "./windows.js";
 
@@ -33,6 +39,10 @@ export const initTasks = (view, cx) => {
   view.signature = null;
   view.loading = false;
   view.flash = null;
+  // The picked task ids, and the tasks a grant waits on the operator's
+  // confirmation for (null while none does).
+  view.picks = new Set();
+  view.confirming = null;
   view.connection = "connecting";
   if (checking()) return;
   view.client = new UiClient(url ?? DEFAULT_URL);
@@ -81,10 +91,32 @@ const loadGraph = (view, cx) => {
       view.graph = { failed: reasonOf(error) };
     }
     view.loading = false;
+    if (view.graph.items !== undefined) view.picks = picksIn(view.picks, view.graph);
     if (view.stale) loadGraph(view, cx);
     cx.notify();
   });
 };
+
+// Runs the calls in order, says what happened on the flash line and loads the
+// tree again, so a mark follows the grant it shows.
+const act = (view, cx, done, calls) => {
+  view.flash = null;
+  view.confirming = null;
+  cx.spawn(async (cx) => {
+    try {
+      for (const [tag, payload] of calls) await view.client.call(tag, payload);
+      view.flash = { text: done, failed: false };
+    } catch (error) {
+      view.flash = { text: `${done}: ${reasonOf(error)}`, failed: true };
+    }
+    loadGraph(view, cx);
+    cx.notify();
+  });
+  cx.notify();
+};
+
+const grantCalls = (graph, tasks) =>
+  tasks.map((task) => ["PolicyGrant", { scope: task.id, steps: graph.grantSteps }]);
 
 export const tasksView = (t, view) =>
   v_flex()
@@ -136,7 +168,79 @@ const body = (t, view) => {
       .child(
         `${view.project} has no open tasks. Add one with the speech bubble on its card, or file it with foreman add.`,
       );
-  return tree(t, view, layoutOf(graph));
+  return v_flex().gap(10).child(actions(t, view, graph)).child(tree(t, view, layoutOf(graph)));
+};
+
+// The row above the tree: what is picked, and the Grant and Revoke buttons; or,
+// while a grant waits for confirmation, the tasks it covers.
+const actions = (t, view, graph) => {
+  if (view.confirming !== null) return confirmation(t, view, graph);
+  const offer = offerOf(graph, view.picks);
+  return h_flex()
+    .items_center()
+    .gap(8)
+    .child(
+      button(
+        t,
+        "tasks-grant",
+        "Grant",
+        (cx) => {
+          if (offer.grant.why !== null) view.flash = { text: offer.grant.why, failed: false };
+          else view.confirming = grantSetOf(view.picks, graph);
+          cx.notify();
+        },
+        { kind: offer.grant.why === null ? "primary" : "plain" },
+      ).when(offer.grant.why !== null, (el) => el.opacity(0.5)),
+    )
+    .when(offer.revoke.length > 0, (el) =>
+      el.child(
+        button(t, "tasks-revoke", `Revoke ${offer.revoke.length}`, (cx) =>
+          act(
+            view,
+            cx,
+            `revoked ${offer.revoke.length}`,
+            offer.revoke.map((id) => ["PolicyRevoke", { scope: id }]),
+          ),
+        ).tooltip("Take back the grant of each picked task that has one."),
+      ),
+    )
+    .child(
+      div()
+        .text_color(t.muted)
+        .child(offer.grant.why ?? `${view.picks.size} picked. A grant covers what they wait for too.`),
+    );
+};
+
+const confirmation = (t, view, graph) => {
+  const [heading, ...lines] = confirmLines(view.confirming);
+  return v_flex()
+    .gap(4)
+    .p(8)
+    .rounded(8)
+    .border(1)
+    .border_color(t.accent)
+    .child(div().font_semibold().child(heading))
+    .children(lines.map((line) => div().truncate().child(line)))
+    .child(
+      h_flex()
+        .gap(8)
+        .child(
+          button(
+            t,
+            "tasks-confirm",
+            "Confirm",
+            (cx) =>
+              act(view, cx, `granted ${view.confirming.length}`, grantCalls(graph, view.confirming)),
+            { kind: "primary" },
+          ),
+        )
+        .child(
+          button(t, "tasks-cancel", "Cancel", (cx) => {
+            view.confirming = null;
+            cx.notify();
+          }),
+        ),
+    );
 };
 
 const FRAME_COLOURS = ["accent", "working", "idle", "done", "run"];
@@ -204,9 +308,11 @@ const nodeView = (t, view, node, token) => {
   const { item } = node;
   const state = nodeStateOf(item, token);
   const open = state.active && token !== undefined;
+  const picked = view.picks.has(item.id);
   return card(t, `task-${item.id}`, {
-    onClick: (_event, cx) => {
-      if (open) openPipeline(view.project, view.url, item.id);
+    selected: picked,
+    onClick: (event, cx) => {
+      view.picks = pickedAfter(view.picks, item.id, event.modifiers?.shift === true);
       cx.notify();
     },
   })
@@ -224,26 +330,55 @@ const nodeView = (t, view, node, token) => {
     .when(state.active, (el) =>
       el.border_color(t.working).bg(fade(t.working, 0.16)).shadow_lg(),
     )
+    .when(picked, (el) => el.border_color(t.accent))
     .tooltip(tooltipOf(item, state))
     .child(div().truncate().child(item.title))
     .child(
-      div()
-        .truncate()
+      h_flex()
+        .gap(6)
         .text_size(10)
-        .text_color(state.active ? t.working : t.muted)
-        .child(
-          state.active
-            ? `${item.id} · ${state.step ?? "in progress"}`
-            : `${item.id}${state.locked ? " · locked" : ""}`,
-        ),
+        .child(div().flex_none().text_color(t.muted).child(item.id))
+        .when(state.locked && !state.active, (el) =>
+          el.child(div().text_color(t.muted).child("locked")),
+        )
+        .when(state.active, (el) => el.child(stepLink(t, view, item, state, open)))
+        .child(div().flex_1())
+        .when(state.granted, (el) => el.child(grantMark(t, item.grant))),
     );
 };
+
+// The step an in-progress task stands at; a click on it opens the project's
+// pipeline window with the task selected, and does not pick the task.
+const stepLink = (t, view, item, state, open) =>
+  div()
+    .id(`step-${item.id}`)
+    .truncate()
+    .text_color(t.working)
+    .when(open, (el) =>
+      el
+        .cursor_pointer()
+        .on_click((_event, cx) => {
+          cx.stop_propagation();
+          openPipeline(view.project, view.url, item.id);
+        }),
+    )
+    .child(`${state.step ?? "in progress"}${open ? " ›" : ""}`);
+
+// A granted task's mark: what the grant lets the dispatcher take.
+const grantMark = (t, grant) =>
+  div()
+    .flex_none()
+    .text_color(t.done)
+    .tooltip(
+      `granted: ${grant.steps.join(", ")}${grant.left === null ? "" : `, ${grant.left} left`}`,
+    )
+    .child("✓ granted");
 
 const tooltipOf = (item, state) =>
   [
     `${item.id} ${item.title}`,
     state.locked ? `waits for ${item.waitsFor.join(", ")}` : null,
-    state.active ? "Click to open it in the pipeline." : null,
+    state.active ? "Click its step to open it in the pipeline." : null,
   ]
     .filter((line) => line !== null)
     .join("\n");

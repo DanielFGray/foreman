@@ -365,9 +365,22 @@ reading.
   waits for. An epic that has tasks in the graph is a coloured frame round
   them, not a node. A task that waits for others is locked and drawn dim. A
   task in progress glows and names its step, taken from the floor's token with
-  the task's key (`token.node`, else its lane); a click on it opens the
+  the task's key (`token.node`, else its lane); a click on that step opens the
   project's pipeline window with that task's block selected. With no open task
   the window says how to add one.
+  A click picks a task and shift-click adds or removes one
+  (`pickedAfter`, `grant-set.js`). **Grant** opens a confirmation, "This grants
+  N tasks:" and one `<id> <title>` line per task: the picks plus every unfinished
+  task a pick waits for, found by walking `waitsFor` over the graph's items
+  (`grantSetOf`; a prerequisite outside the graph is listed by id and marked).
+  A task that already holds a grant keeps it and is left out. Confirm sends
+  `PolicyGrant` ({scope: task, steps: the graph's `grantSteps`}) for each task,
+  then loads the graph again. A granted task shows a mark; **Revoke** sends
+  `PolicyRevoke` for each picked task that has one. With no `grantSteps` (every
+  gated step is on), nothing picked, or every pick already granted, the Grant
+  button says why on the window's line. A failed call shows on the title
+  bar's flash line. The step name on an in-progress node is the link to the
+  pipeline window, so a click elsewhere on the node only picks it.
 - **The production tab.** The top bar switches between the floor and the
   production tab (`herdr/factory/production.js`, pure geometry in
   `chart.js`). Tasks are the items, blocks the machines, and models spend
