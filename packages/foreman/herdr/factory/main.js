@@ -6,7 +6,7 @@
 // pipeline happens in the project's own window (`pipeline-window.js`).
 //
 // The top bar shows the dispatcher, pause and slots (which it can change) and
-// each account's usage windows. The side panel shows the selected token and
+// each agent service's plan usage (`usage-bar.js`). The side panel shows the selected token and
 // the alerts, each with the actions foreman offers for it.
 //
 // The mod talks to `foreman serve`'s UI server through the UI contract
@@ -89,6 +89,7 @@ import { readAsk, sendAnswer, stillShown } from "./question-send.js";
 import { questionCard } from "./question-view.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
+import { startUsage, usagePanel, usageSegments } from "./usage-bar.js";
 import { ageText, chipMenu, spaceMenu, spaceRows, tokenMenu } from "./menu.js";
 import { initMenu, menuSize, menuView } from "./menu-view.js";
 import { initSay, openSay, sayView } from "./say-view.js";
@@ -139,6 +140,8 @@ export default class Factory extends View {
     if (this.part === "say") return initSay(this, cx);
     if (this.part === "evidence") return initEvidence(this, cx);
     if (this.part === "pipeline") return initPipeline(this, cx);
+    if (this.part === "usage") return;
+    startUsage(cx);
     this.factory = null;
     // Where each alert is marked on the floor (`alertMarksOf`), kept with the last factory.
     this.marks = alertMarksOf([]);
@@ -852,6 +855,7 @@ export default class Factory extends View {
     if (this.part === "evidence") return evidenceView(t, this);
     if (this.part === "bar") return chromeBar(t, this);
     if (this.part === "pipeline") return pipelineView(t, this);
+    if (this.part === "usage") return usagePanel(t);
     if (this.tab === "production") return this.productionTab(t);
     this.hits = this.switcher === null || this.factory === null ? [] : this.rankedItems();
     this.lit =
@@ -1250,7 +1254,8 @@ export default class Factory extends View {
   // The controls come first, each as wide as its longest label, and the status
   // after them in one strip that clips at the right edge, so a count, a state
   // or an error that changes or appears never moves a control. A lost
-  // connection leads the strip, the account meters close it.
+  // connection leads the strip, the plan usage segments (`usage-bar.js`)
+  // close it.
   topBar(t) {
     const f = this.factory;
     const live = this.connection === "live";
@@ -1355,7 +1360,7 @@ export default class Factory extends View {
           .when(this.following !== null, (el) =>
             el.child(div().flex_none().text_color(t.accent).child(`following ${this.following}`)),
           )
-          .children(f.meters.map((meter) => this.meter(t, meter).flex_none())),
+          .child(usageSegments(t)),
       );
   }
 
@@ -1372,39 +1377,6 @@ export default class Factory extends View {
       (cx) => this.toggleGroup(group, cx),
       { kind: this.group === group ? "selected" : "plain" },
     );
-  }
-
-  meter(t, meter) {
-    const name = meter.plan === null ? meter.provider : `${meter.provider} [${meter.plan}]`;
-    const row = h_flex()
-      .id(`meter-${meter.provider}`)
-      .gap(3)
-      .items_center()
-      .child(div().text_color(t.muted).child(meter.provider));
-    if (meter.unreadable !== null)
-      return row
-        .tooltip(`${name}: ${meter.unreadable}`)
-        .child(div().text_color(t.blocked).child("?"));
-    return row
-      .tooltip(
-        `${name}\n${meter.windows.map((w) => `${w.window} ${Math.round(w.usedPercent)}%${w.resetsAt === null ? "" : `, resets ${clock(w.resetsAt)}`}`).join("\n")}`,
-      )
-      .children(
-        meter.windows.map((w) =>
-          div()
-            .w(28)
-            .h(6)
-            .rounded(2)
-            .bg(t.dim)
-            .child(
-              div()
-                .h_full()
-                .rounded(2)
-                .w((28 * Math.min(100, w.usedPercent)) / 100)
-                .bg(w.usedPercent >= 100 ? t.blocked : w.usedPercent >= 80 ? t.idle : t.working),
-            ),
-        ),
-      );
   }
 
   floor(t) {

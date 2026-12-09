@@ -32,7 +32,7 @@
     "test": "run-s format:check lint typecheck test:unit",
     "test:unit": "bun test",
     "typecheck": "bunx tsc --noEmit",
-    "lint": "oxlint --type-aware src && oxlint -c herdr/foreman/.oxlintrc.json herdr/foreman herdr/factory",
+    "lint": "oxlint --type-aware src && oxlint -c herdr/foreman/.oxlintrc.json --ignore-pattern 'herdr/factory/usage/**' herdr/foreman herdr/factory",
     "format": "oxfmt --write src",
     "format:check": "oxfmt --check src"
   },

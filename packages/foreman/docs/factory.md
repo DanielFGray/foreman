@@ -355,8 +355,21 @@ reading.
   running agents against slots with − and +, tidy, and stop following. The
   status follows in one strip that clips at the right edge: a lost
   connection, the dispatcher's state, the machine meter, the reading's time,
-  what the floor follows and the account meters. A status that changes never
+  what the floor follows and the plan usage. A status that changes never
   moves a control.
+- **Plan usage** (`usage-bar.js`) is herdr-app's `usage` mod copied into the
+  floor (Apache-2.0; `usage/` holds its unchanged probes, service and
+  formatting, and is left out of the lint). The floor copy reads each
+  signed-in agent service itself (Claude, Codex, OpenCode, Cursor; an
+  optional `usage.json` in the app folder picks them), every 30 seconds, and
+  publishes the snapshot through `shared("factory.usage")`. The top bar shows
+  a segment per service with numbers, closest to a limit first, and a refresh
+  button. A click on a segment opens its popup (`part: "usage"`): each window
+  with what is left, its reset, a tick where an even spend would stand and
+  the pace, then balances and sections, a refresh (the `factory.refresh`
+  command) and the service's dashboard. This reading is the floor's own;
+  foreman's quota gate reads the accounts separately (the factory stream's
+  `meters`), and the two can differ.
 - **Alert icons.** An alert marks the floor where it stands, by its `scope`: a
   `task` alert puts a red "!" on that task's token, a `line` alert (a stopped
   pipeline, an unreachable tracker, a held project) puts one on the line's

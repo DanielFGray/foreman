@@ -1,0 +1,4 @@
+providers.js, service.js, format.js, refresh.svg and chart.svg are copied
+unchanged from herdr-app's bundled `usage` mod, and ../usage-bar.js adapts its
+main.js. herdr-app is licensed under the Apache License, Version 2.0:
+http://www.apache.org/licenses/LICENSE-2.0
