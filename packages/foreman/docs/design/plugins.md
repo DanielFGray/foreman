@@ -43,10 +43,12 @@ Terms, each defined once:
       └──ws 2: plugin contract──▶ plugin host ┘ (a client of serve's contract)
 ```
 
-- `foreman serve` starts the plugin host when none runs, and connects to the
-  one that does. A serve restart does not stop the plugin host. serve
-  restarts after every foreman commit that lands, and plugin state must not
-  reset that often. The plugin host reconnects to serve when serve comes back.
+- The plugin host has its own systemd user unit, `foreman-plugins.service`.
+  `foreman.service` names it in `Wants=`, so starting foreman starts both.
+  serve restarts after every foreman commit that lands, and systemd stops
+  every process in the unit's group when it does, so a child of serve cannot
+  outlive the restart. Plugin state must not reset that often. The plugin
+  host reconnects to serve when serve comes back.
 - The canvas opens a second Effect RPC WebSocket straight to the plugin host,
   with the same JSON framing as `src/ui_client.gd`. serve does not forward
   plugin traffic.
@@ -120,8 +122,8 @@ configuration.
 
 A view is an `effect/ui` component: Schemas for its props, Model, messages and
 events, with pure `init`, `update` and `view`. Commands run its side effects.
-This is the same stack that roamancer's fleet view uses, with one component
-drawn by `Html` in the browser and by `@effect/ui-opentui` in a terminal.
+`@effect/ui-opentui` shows the pattern for a host that is not a browser: its
+own vocabulary, Host and Commands, under one component model with `Html`.
 
 - **The vocabulary** is foreman's own, small and closed: `stack`, `row`,
   `text`, `button`, `input`, `list`, `panel` and `terminal` (an hc terminal's
@@ -223,8 +225,8 @@ panel) comes later, as its own task.
 
 ## What stays in the canvas core
 
-Camera, input routing, the terminal cards and their level of detail, the
-patch applier, the slot containers, and the mod loader. The production line,
+Camera, input routing, the patch applier, the slot containers, and the mod
+loader. The terminal cards and their level of detail, the production line,
 CRT, the top bar, alerts, tooltips, the palette and minimap, the models board,
 doctor checks, the tasks window, the pipeline editor and the history glance
 are plugins. Features that the core has today move out one task at a time,
