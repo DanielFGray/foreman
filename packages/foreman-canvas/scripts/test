@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Runs the canvas's tests: the pure modules headless, then the cell-metric
+# probe under a virtual display when godotty is fetched and xvfb-run exists.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+if ! command -v godot >/dev/null; then
+  echo "foreman-canvas: godot is not installed; its tests did not run" >&2
+  exit 0
+fi
+godot --headless --path "$here" --import >/dev/null 2>&1 || true
+godot --headless --path "$here" --script res://tests/run.gd 2>&1 | grep -v '^Godot Engine\|^Initialize godot-rust\|^$'
+if [ -f "$here/addons/godotty/.version" ] && command -v xvfb-run >/dev/null; then
+  xvfb-run -a -s '-screen 0 1280x800x24' godot --rendering-driver opengl3 --path "$here" --script res://tests/probe.gd 2>&1 \
+    | grep -E '^(probe|FAIL)|ERROR'
+else
+  echo "foreman-canvas: cell-metric probe skipped (needs scripts/fetch-godotty and xvfb-run)"
+fi

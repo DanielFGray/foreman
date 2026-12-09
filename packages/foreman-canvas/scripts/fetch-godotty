@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Puts godotty (a Ghostty terminal for Godot, github.com/ingur/godotty) in
+# addons/godotty. Its manifest is changed so the Terminal node loads in the
+# running canvas too, not only in the Godot editor, as its README describes.
+set -euo pipefail
+version="${GODOTTY_VERSION:-v0.9.6}"
+here="$(cd "$(dirname "$0")/.." && pwd)"
+addon="${here:?}/addons/godotty"
+[ -f "$addon/.version" ] && [ "$(cat "$addon/.version")" = "$version" ] && exit 0
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp:?}"' EXIT
+gh release download "$version" -R ingur/godotty -p "godotty-$version.zip" -D "$tmp"
+rm -rf "${addon:?}"
+unzip -q "$tmp/godotty-$version.zip" -d "$tmp/x"
+mkdir -p "${here:?}/addons"
+mv "$tmp/x/addons/godotty" "$addon"
+sed -i 's/^linux\.editor\.x86_64/linux.x86_64/; s/^macos\.editor/macos/; s/^windows\.editor\.x86_64/windows.x86_64/' \
+  "$addon/godotty.gdextension"
+echo "$version" > "$addon/.version"

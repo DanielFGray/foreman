@@ -1,0 +1,21 @@
+// The canvas floor: a dot grid that stays put under the camera. Its spacing
+// halves each time the zoom doubles, and the finer grid fades in across each
+// doubling, so the dots stay 64 to 128 screen pixels apart at any zoom.
+shader_type canvas_item;
+
+uniform vec2 origin = vec2(0.0);   // world point at the screen's top-left
+uniform float zoom = 1.0;          // screen pixels per world unit
+
+float dots(vec2 world, float spacing, float radius_px) {
+	vec2 cell = mod(world, spacing) - spacing * 0.5;
+	float d = length(cell) * zoom;
+	return 1.0 - smoothstep(radius_px - 0.75, radius_px + 0.75, d);
+}
+
+void fragment() {
+	vec2 world = origin + FRAGCOORD.xy / zoom;
+	float level = log2(zoom);
+	float base = 64.0 * exp2(-floor(level));
+	float a = max(dots(world, base, 1.5), dots(world, base * 0.5, 1.5) * fract(level));
+	COLOR = vec4(vec3(0.07, 0.075, 0.09) + a * vec3(0.13, 0.14, 0.17), 1.0);
+}
