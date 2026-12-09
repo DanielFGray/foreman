@@ -66,15 +66,15 @@ holds, because nothing in the world records the operator's intention. The
 policy holds `paused`, `slots`, a default for each spending step
 (`author`, `climb`, `review`, `publish`, `land`)
 (`on` runs it, `ask` holds it for one approval per task, `off` does nothing),
-grants that widen the default for one task or epic, and `projects`: a
+and `scopes`: a mode for any step on one epic or task, and `projects`: a
 project's `checkout` and `removing` registration, its own `paused`, its own
 mode for any step, which replace the default for that project's tasks only,
-and its `schedules` (recurring patterns filed from a template on a cadence). A paused project takes no step, grants included; slots stay
+and its `schedules` (recurring patterns filed from a template on a cadence). A paused project takes no step; slots stay
 fleet-wide, and an agent block's `slots` caps that block's running tasks inside
 them. `foreman policy`, `foreman schedule` and the Foreman pane write it
 through `updatePolicy`. The dispatcher reads it every pass, and
-writes only which tasks each grant admitted and which grants expired, so a
-grant's count survives a restart. It is a file, not process state, because a
+writes only to drop a scope whose task or epic is closed or gone. It is a
+file, not process state, because a
 restart of the host is not an operator. The dispatcher also watches the file
 and publishes a change at once, outside the tick, because a tick can take
 seconds and the operator's click should show in the reading before it ends.
@@ -103,8 +103,8 @@ drawn pipeline, else of the empty one, for a pretend task, and writes nothing.
 operator's copy in `prompts/`, which the next dispatch reads.
 
 `modeOf` in `src/policy.ts` reads three states out of it. `paused` is the
-operator's stop; `idle` is every step off and no grant; `running` is anything
-else (a step on by default or for any unpaused project, or a grant), so an
+operator's stop; `idle` is every step off at every level; `running` is a step
+not off by default, for an unpaused project, or for an epic or task, so an
 `ask` step runs the fleet: it must read the world to find what to ask about.
 Only a running tick acts: a paused or idle tick reads the world and publishes
 the reading, and writes nothing to the task store, git, hc or the policy file — settle,
@@ -116,16 +116,20 @@ An ask is a reading, not a record. `dispatchFrom` plans each tick's dispatches,
 landings, parks and asks together, from where each task stands in its project's
 pipeline. A slot is spent when a step runs, not when it is asked about,
 so an ask holds no slot: review, climb and land asks are listed whatever the free
-count and never hold back a granted task behind them. Author asks are capped at
+count and never hold back a task the policy allows behind them. Author asks are capped at
 `slots`, so an `ask` author step does not list the whole queue. An approved step
 waits for a free slot like any dispatch. `foreman approve <id>`
-answers one with an ordinary one-task grant for the asked step, which the next
+answers one with the task's own `on` for the asked step, which the next
 tick takes; nothing else stores approvals. `foreman wait --asks` returns when a
 new ask appears, for a coordinator that answers asks while it talks to the operator.
 
-A grant permits a step. It never reorders the queue: the plan takes tasks with
+A step's mode is the most specific one set: the task's own, then its nearest
+epic's, then outer epics', then its project's, then the default. A mode permits
+or holds a step; it never reorders the queue: the plan takes tasks with
 the fewest work blocks left first, then in queue order, and passes over each task
-that a gate on its route does not permit. Which granted tasks may run
+that a gate on its route does not permit. A task stays under its epic until
+it is done, so a mode covers its work to the end and nothing records which
+tasks it started. Design: docs/design/policy-scopes.md. Which tasks may run
 at once is what `tasks ready` returns, so the plan's blockers decide it, and
 restating that here would be a second, weaker copy of the dependency graph.
 

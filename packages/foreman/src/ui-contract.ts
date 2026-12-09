@@ -24,7 +24,7 @@ import {
 } from "./errors.ts";
 import { PipelineChange, CompositeChange } from "./pipeline-edit.ts";
 import { GraphView } from "./pipeline-graph-view.ts";
-import { Policy, STEPS, TRACKERS } from "./policy.ts";
+import { Policy, STEP_MODES, STEPS, TRACKERS } from "./policy.ts";
 import { ProjectRegistration, ProjectRemoval, REMOVE_MODES } from "./project-view.ts";
 import { TaskState } from "tasks/item";
 import { TraceReportView } from "./pipeline-trace-view.ts";
@@ -209,20 +209,24 @@ export const ModelsWrite = Rpc.make("ModelsWrite", {
 });
 
 /** Policy verbs: one Rpc per exported Effect in `policy-command.ts`. */
-export const PolicyGrant = Rpc.make("PolicyGrant", {
+export const PolicySet = Rpc.make("PolicySet", {
   payload: {
-    scope: S.String,
-    steps: S.Array(S.Literals(STEPS)),
-    remaining: S.OptionFromOptional(S.Int),
+    step: S.Literals(STEPS),
+    mode: S.Literals(STEP_MODES),
+    project: S.OptionFromOptional(S.String),
+    scope: S.OptionFromOptional(S.String),
   },
   success: Policy,
-  error: S.Union([PolicyError]),
+  error: S.Union([PolicyError, TrackerError, RecordsError, Refused]),
 });
 
-export const PolicyRevoke = Rpc.make("PolicyRevoke", {
-  payload: { scope: S.String },
+export const PolicyClear = Rpc.make("PolicyClear", {
+  payload: {
+    scope: S.String,
+    step: S.OptionFromOptional(S.Literals(STEPS)),
+  },
   success: Policy,
-  error: S.Union([PolicyError]),
+  error: S.Union([PolicyError, Refused]),
 });
 
 export const PolicyPause = Rpc.make("PolicyPause", {
@@ -368,8 +372,8 @@ export const UiContract = RpcGroup.make(
   Models,
   ModelsCandidates,
   ModelsWrite,
-  PolicyGrant,
-  PolicyRevoke,
+  PolicySet,
+  PolicyClear,
   PolicyPause,
   PolicyResume,
   PolicySlots,

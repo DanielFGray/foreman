@@ -220,7 +220,7 @@ export const taskOnboard = (input: { readonly id: string }) =>
 export const taskAdopt = (input: { readonly id: string }) =>
   runAction("adopt", input.id, performAdopt);
 
-/** Allow the step a task is waiting on, once, for that task alone. */
+/** Set the task's own mode for the step it waits on to `on`. */
 export const taskApprove = (input: { readonly id: string }) =>
   runAction("approve", input.id, performApprove);
 

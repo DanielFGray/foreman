@@ -57,7 +57,7 @@ import type {
 export const SIMULATE_ASSUMES = {
   accounts: TRACE_ASSUMES.accounts,
   gates:
-    "Every step is on and every gate is granted, whatever the policy says. Only the policy's slots are read.",
+    "Every step is on and every gate permits it, whatever the policy says. Only the policy's slots are read.",
   landings:
     "Every landing merges and verifies. Landings and checks happen on the dispatcher's ticks, one poll interval apart, and take no time of their own.",
   checks:
@@ -415,7 +415,7 @@ const planOf = (sim: Sim) => {
     held,
     review: offered.review,
     policy: sim.policy,
-    scopes: new Map(),
+    scopeChains: new Map(),
     pipelines,
     placed: tasks.map((task) => ({ task, placement: placementOf(sim, task) })),
     changes: new Map(),

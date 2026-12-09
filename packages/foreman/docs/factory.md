@@ -369,18 +369,19 @@ reading.
   project's pipeline window with that task's block selected. With no open task
   the window says how to add one.
   A click picks a task and shift-click adds or removes one
-  (`pickedAfter`, `grant-set.js`). **Grant** opens a confirmation, "This grants
-  N tasks:" and one `<id> <title>` line per task: the picks plus every unfinished
-  task a pick waits for, found by walking `waitsFor` over the graph's items
-  (`grantSetOf`; a prerequisite outside the graph is listed by id and marked).
-  A task that already holds a grant keeps it and is left out. Confirm sends
-  `PolicyGrant` ({scope: task, steps: the graph's `grantSteps`}) for each task,
-  then loads the graph again. A granted task shows a mark; **Revoke** sends
-  `PolicyRevoke` for each picked task that has one. With no `grantSteps` (every
-  gated step is on), nothing picked, or every pick already granted, the Grant
-  button says why on the window's line. A failed call shows on the title
-  bar's flash line. The step name on an in-progress node is the link to the
-  pipeline window, so a click elsewhere on the node only picks it.
+  (`pickedAfter`, `send-set.js`). **Send through** opens a confirmation, "This
+  sets the modes of N tasks:" and one `<id> <title>` line per task: the picks
+  plus every unfinished task a pick waits for, found by walking `waitsFor` over
+  the graph's items (`sendSetOf`; a prerequisite outside the graph is listed by
+  id and marked). A task whose scopes already run every held step is left out.
+  Confirm sends `PolicySet` ({step, mode: "on", scope: task}) for each task per
+  held step, then loads the graph again. A task a scope decides a step for
+  shows a mark; **Clear** sends `PolicyClear` for each picked task whose own
+  scope holds a mode. With no `heldSteps` (every gated step is on), nothing
+  picked, or every pick already running, the Send through button says why on
+  the window's line. A failed call shows on the title bar's flash line. The
+  step name on an in-progress node is the link to the pipeline window, so a
+  click elsewhere on the node only picks it.
 - **Window sizes.** herdr-app has no resize for a floating window, and sizes
   one to its content when its spec names no size. So the pipeline and Tasks
   windows carry their own size (`herdr/factory/resize.js`): the grip in the

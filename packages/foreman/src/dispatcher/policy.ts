@@ -1,6 +1,6 @@
 import { Effect, FileSystem, Path, Queue, Stream, SubscriptionRef } from "effect";
 import { Paths } from "../paths.ts";
-import { admit, type Permit, type Policy } from "../policy.ts";
+import { type Policy } from "../policy.ts";
 import { readPolicy, updatePolicy } from "../policy-file.ts";
 import { DispatcherState } from "./state.ts";
 
@@ -8,8 +8,7 @@ import { DispatcherState } from "./state.ts";
  * The policy file and the commands that act on it.
  *
  * A write that fails is logged and dropped: the file is the operator's, and
- * the worst a lost write costs is one grant admitting a task it already
- * admitted, or expiring a pass late.
+ * the worst a lost write costs is one dropped scope kept one tick longer.
  *
  * The watcher publishes the policy's current contents outside the tick,
  * because a tick can take seconds and the operator's click should show in the
@@ -80,15 +79,5 @@ export const makePolicyModule = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("policy watcher stopped", cause)),
   );
 
-  /** Records that each grant among `permits` took on a task, once the step they allowed has run. */
-  const admitted = (permits: ReadonlyArray<Permit>, task: string) => {
-    const grants = permits.flatMap((given) =>
-      given._tag === "Granted" && given.admits ? [given.scope] : [],
-    );
-    return grants.length === 0
-      ? Effect.void
-      : writePolicy((policy) => grants.reduce((next, scope) => admit(next, scope, task), policy));
-  };
-
-  return { nudge, commanded, writePolicy, publishPolicy, watchPolicy, admitted };
+  return { nudge, commanded, writePolicy, publishPolicy, watchPolicy };
 });

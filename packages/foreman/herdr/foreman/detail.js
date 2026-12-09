@@ -96,7 +96,7 @@ export class Detail {
           this.launching = !this.launching; this.loadRungs(cx); cx.notify();
         })))
         .children(asked.map((step) => chip(t, `allow ${step}`, `detail-allow-${step}`,
-          (cx) => this.run(["policy", "grant", card.key, step, "--count", "1"], cx))))
+          (cx) => this.run(["policy", "set", step, "on", "--scope", card.key], cx))))
         .children(actions.map((action) => {
           const armed = this.armed === `${action} ${row.key}`;
           return chip(t, armed ? `${action}?` : action, `detail-${action}`, (cx) => this.action(action, row.key, cx));

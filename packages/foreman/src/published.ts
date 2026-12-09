@@ -16,7 +16,8 @@ import type { EpicProgress, Item } from "./records.ts";
 import type { Placement } from "./pipeline.ts";
 import { terminalOf } from "./fleet.ts";
 import { columnOf, recentlyLanded } from "./board.ts";
-import { coveringOf, gatedSteps } from "./pipeline-graph.ts";
+import { gatedSteps, modesOf } from "./pipeline-graph.ts";
+import type { GraphView } from "./pipeline-graph-view.ts";
 import { modeOf, stepModesFor, trackerOf } from "./policy.ts";
 import { commandName, type ViewName } from "./view-names.ts";
 import { actionsFor, pullRequestView, queueRows, rowsForView, type ColumnRow } from "./view.ts";
@@ -37,11 +38,11 @@ export const publishedOf = (
   state: FleetState,
   dispatcher: Option.Option<DispatcherStatus>,
 ): Published => {
-  const grantStepsOf = (project: string) => {
+  const gatedOf = (project: string): Pick<GraphView, "steps" | "heldSteps"> => {
     const found = state.pipelines.get(project);
     return found?._tag === "Runs"
-      ? gatedSteps(found.pipeline, state.policy, project).grantSteps
-      : [];
+      ? gatedSteps(found.pipeline, state.policy, project)
+      : { steps: [], heldSteps: [] };
   };
   const asksYou = new Set([...state.asks, ...state.decisions].map(({ task }) => task.id));
   return {
@@ -65,7 +66,7 @@ export const publishedOf = (
     ].map(({ name, directory }) => ({
       name,
       directory,
-      grantSteps: grantStepsOf(name),
+      heldSteps: gatedOf(name).heldSteps,
       tracker: trackerOf(state.policy, name),
       repo: state.repos.get(name) ?? null,
       unreachable:
@@ -105,7 +106,7 @@ export const publishedOf = (
               ...placementOf(placement),
               column: columnOf(task, placement, asksYou.has(task.id)),
               ...linksOf(state, task.id),
-              grant: coveringOf(state.policy, state.scopes, task, grantStepsOf(task.project)),
+              modes: modesOf(state.policy, state.scopeChains, task, gatedOf(task.project).steps),
               terminal:
                 terminalOf(
                   state.workers.find((worker) => worker.task === task.id),

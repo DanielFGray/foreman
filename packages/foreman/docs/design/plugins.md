@@ -106,7 +106,7 @@ plugins that inject them deactivate and wait. When serve comes back, they
 activate again. This is the paper's remote provider (§6.2): every remote
 interface is asynchronous and can be cancelled.
 
-An action that changes foreman (pause, grant, file a task, send keys to a
+An action that changes foreman (pause, set a policy mode, file a task, send keys to a
 terminal) leaves the boundary of what the host can undo (§6.1). Unloading the
 plugin that sent it does not revert it.
 

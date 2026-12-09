@@ -223,7 +223,7 @@ const reading = (input: {
   projects: (input.projects ?? ["app"]).map((name) => ({
     name,
     directory: `/work/${name}`,
-    grantSteps: [],
+    heldSteps: [],
     tracker: "tasks",
     repo: null,
     unreachable: input.unreachable?.[name] ?? null,
@@ -255,7 +255,7 @@ const placement = (
   column: at.column ?? "queue",
   url: null,
   pr: null,
-  grant: null,
+  modes: [],
   terminal: null,
   startedAt: null,
   runs: [],

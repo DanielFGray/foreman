@@ -3,7 +3,7 @@
 // the agent limit, the fleet defaults chip, and the alerts.
 //
 // The fleet defaults strip opens from its chip: each step's fleet-wide mode
-// (`foreman policy set <step> <next>`) and every grant with a revoke. A
+// (`foreman policy set <step> <next>`) and every scope with a clear. A
 // project's own mode for a step is on that step's gate in the Pipeline view.
 // Every button runs `foreman policy ...`, and the next reading shows the change.
 import { div } from "gpui-kit";
@@ -61,18 +61,19 @@ export class Header {
         .child(label)));
   }
 
-  // The fleet-wide mode of each step, and each grant with its revoke.
+  // The fleet-wide mode of each step, and each scope's modes with a clear.
   defaults(t, policy) {
     const pane = this.pane;
+    const scopes = Object.entries(policy.scopes ?? {});
     return v_flex().px(10).pb(6).gap(4)
       .child(h_flex().flex_wrap().gap(4).items_center()
         .child(div().text_color(t.muted).child("every project:"))
         .children(STEPS.map((step) => chip(t, `${step} ${policy.default[step]}`, `default-${step}`,
           (cx) => pane.act(["policy", "set", step, NEXT_MODE[policy.default[step]]], cx, notify)))))
-      .when(policy.grants.length === 0, (el) => el.child(div().text_color(t.dim).child("no grants")))
-      .children(policy.grants.map((g) => h_flex().gap(6).items_center().text_color(t.muted)
-        .child(div().flex_1().min_w(0).truncate().child(`${g.scope}: ${g.steps.join(", ")}${g.remaining === undefined ? "" : ` · ${g.admitted.length}/${g.remaining} tasks`}`))
-        .child(chip(t, "revoke", `revoke-${g.scope}`, (cx) => pane.act(["policy", "revoke", g.scope], cx, notify)))));
+      .when(scopes.length === 0, (el) => el.child(div().text_color(t.dim).child("no scope modes")))
+      .children(scopes.map(([scope, modes]) => h_flex().gap(6).items_center().text_color(t.muted)
+        .child(div().flex_1().min_w(0).truncate().child(`${scope}: ${STEPS.filter((step) => modes[step] !== undefined).map((step) => `${step}:${modes[step]}`).join(", ")}`))
+        .child(chip(t, "clear", `clear-${scope}`, (cx) => pane.act(["policy", "clear", "--scope", scope], cx, notify)))));
   }
 
   // What stops the fleet or this project, in words: an unreadable policy, a

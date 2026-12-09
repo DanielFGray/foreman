@@ -31,7 +31,7 @@ const placed = (key: string, column: PublishedPlacement["column"]): PublishedPla
   column,
   url: null,
   pr: null,
-  grant: null,
+  modes: [],
   terminal: null,
   startedAt: null,
   runs: [],

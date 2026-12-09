@@ -8,7 +8,7 @@
   --accent: #0b5fff;
   --danger: #b42318;
   --danger-bg: #fef3f2;
-  --granted: #1a7f37;
+  --ok: #1a7f37;
   /* Chart marks only; text never wears them. Checked for color-blind
      separation and contrast against --panel in each mode. */
   --viz-1: #2a78d6;
@@ -28,7 +28,7 @@
     --accent: #6ea8ff;
     --danger: #f97066;
     --danger-bg: #2a1215;
-    --granted: #4ac26b;
+    --ok: #4ac26b;
     --viz-1: #3987e5;
     --viz-grid: #2a2a2a;
   }
@@ -163,8 +163,8 @@ a:hover {
 }
 
 .chip.state-running {
-  color: var(--granted);
-  border-color: var(--granted);
+  color: var(--ok);
+  border-color: var(--ok);
 }
 
 .chip.state-failed,

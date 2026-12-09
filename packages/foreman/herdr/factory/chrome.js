@@ -150,7 +150,7 @@ export const fleetChip = (hud, connection) => {
       return {
         text: "idle",
         tone: "idle",
-        tip: "The fleet is idle: every step is off and no grant is open, so nothing starts.",
+        tip: "The fleet is idle: every step is off at every level, so nothing starts.",
       };
   }
 };

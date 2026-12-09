@@ -61,44 +61,45 @@ it:
 {
   "paused": false,
   "default": { "author": "off", "climb": "off", "review": "on", "land": "off" },
-  "grants": [{ "scope": "ep-1234", "steps": ["author", "review"], "remaining": 3, "admitted": [] }]
+  "scopes": { "ep-1234": { "author": "on", "review": "on" }, "ts-abcd": { "land": "off" } }
 }
 ```
 
 `default` holds for every task, and each step is one of three modes: `on` runs
 it, `ask` makes the dispatcher report the task and wait for one approval, and
-`off` does nothing. `foreman approve <id>` gives one approval: it writes a grant
-for that task and that step, once. `foreman reject <id> --notes <findings>`
+`off` does nothing. `foreman approve <id>` gives one approval: it sets that
+task's own mode for the step to `on`. `foreman reject <id> --notes <findings>`
 answers an ask that a review put there the other way: it sends the task back to
 its author, as a returned review does, with the notes as the findings. `foreman wait --asks` returns when a new ask
-appears. A grant widens `default` for one task, or for an epic
-and every task under it. `remaining` counts tasks: the grant takes on at most
-that many, and keeps covering each one until it is finished, so a task it
-authored still gets its review and landing. The dispatcher records those
-tasks in `admitted` and removes a grant that has nothing left to do. `slots`
+appears. A step's mode is the most specific one set: the task's own (`scopes`),
+then its nearest epic's, then outer epics', then its project's
+(`projects.<p>.steps`), then `default`. A scope can narrow as well as widen
+(`off` on an epic while the project is `on`). A task stays under its epic until
+it is done, so a scope covers its work to the end. The dispatcher drops a scope
+whose task or epic is closed or gone from the tracker. `slots`
 is how many agents may work at once.
 
 The policy also says whether a tick acts at all. The dispatcher is in one of
 three states:
 
-- **running**: a step is `on` or `ask`, or a grant exists. Each tick settles, tidies, reclaims,
+- **running**: a step is not `off` at some level. Each tick settles, tidies, reclaims,
   recovers and fills.
-- **paused**: `paused` is set. Grants are kept for later.
-- **idle**: every step is `off` and no grant exists.
+- **paused**: `paused` is set. Scope modes are kept for later.
+- **idle**: every step is `off` at every level.
 
 A paused or idle tick reads the world and publishes the reading, and writes
 nothing: no task-store change, no git change, no workspace opened, stopped or
 closed, no policy change. Settle, tidy, reclaim and recover wait too, so a
 workspace whose agent stopped stays open until the fleet runs again.
 
-Change it with `foreman policy` (`pause`, `resume`, `set <step> on|ask|off`,
-`slots <n>`, `grant <id> <steps...> [--count n]`, `revoke <id>`) or from the
-Foreman pane. Both write the file the same way, and the dispatcher reads it on every
+Change it with `foreman policy` (`pause`, `resume`, `set <step> on|ask|off
+[--project P | --scope ID]`, `clear --scope ID [--step S]`, `slots <n>`) or from
+the Foreman pane. Both write the file the same way, and the dispatcher reads it on every
 tick. With no file the fleet takes no step. A file that does not decode pauses
 the fleet, and the Foreman pane shows why.
 
 `foreman dispatch` and `foreman add --dispatch` ignore the step settings and
-grants, but not `slots`: each starts the author you asked for when a slot is free,
+scope modes, but not `slots`: each starts the author you asked for when a slot is free,
 and refuses when the busy agents already fill the limit, so `slots` bounds every
 agent foreman starts. They are the operator's: each refuses a caller
 in a fleet worker's terminal, and a worker files with `foreman add` alone.

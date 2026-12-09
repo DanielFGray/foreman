@@ -50,10 +50,10 @@ import {
   pipelineTrace,
 } from "./pipeline-command.ts";
 import {
-  policyGrant,
+  policyClear,
   policyPause,
   policyResume,
-  policyRevoke,
+  policySet,
   policySlots,
 } from "./policy-command.ts";
 import { projectAdd, projectList, projectRemove } from "./project-command.ts";
@@ -255,8 +255,23 @@ export const uiHandlersLayer = UiContract.toLayer(
       Models: () => infraAsDefects(ladderDocument()),
       ModelsCandidates: () => catalog.candidates,
       ModelsWrite: (payload) => infraAsDefects(modelsWrite(payload.write)),
-      PolicyGrant: (payload) => infraAsDefects(policyGrant(payload)),
-      PolicyRevoke: (payload) => infraAsDefects(policyRevoke(payload)),
+      PolicySet: (payload) =>
+        infraAsDefects(
+          policySet({
+            step: payload.step,
+            setting: payload.mode,
+            project: payload.project,
+            scope: payload.scope,
+          }),
+        ),
+      PolicyClear: (payload) =>
+        infraAsDefects(
+          policyClear({
+            scope: Option.some(payload.scope),
+            project: Option.none(),
+            step: payload.step,
+          }),
+        ),
       PolicyPause: (payload) => infraAsDefects(policyPause(payload)),
       PolicyResume: (payload) => infraAsDefects(policyResume(payload)),
       PolicySlots: (payload) => infraAsDefects(policySlots(payload)),

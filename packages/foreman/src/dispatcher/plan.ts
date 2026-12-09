@@ -4,7 +4,7 @@ import { labelFor } from "../fleet.ts";
 import { place } from "../pipeline.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
 import type { Item } from "../records.ts";
-import { admit, permit, type Permit } from "../policy.ts";
+import { chainFor, permit } from "../policy.ts";
 import type { Seats } from "../reviewers.ts";
 import { stepOf as pullRequestStep } from "../pull-request-landing.ts";
 import { factsOf } from "../pipeline-facts.ts";
@@ -44,11 +44,6 @@ export const planFrom = (
   const lands: Array<PlannedLanding> = [];
   const checks: Array<PlannedCheck> = [];
   const asks: Array<Ask> = [];
-  // Admissions planned in this pass count against a grant's `remaining` at
-  // once, so one pass cannot admit more tasks than the grant allows. Only a
-  // step that is taken admits: a task passed over for want of a slot leaves
-  // the grant whole for the next tick.
-  let policy = current.policy;
   // A busy hold is one task's own workspace, so it holds every task but that one.
   // A dispatch planned into a free checkout takes it at once, so one pass
   // cannot send two tasks there (rule 2 of docs/workspace-blocks.md).
@@ -69,9 +64,6 @@ export const planFrom = (
     !intoCheckout(current.pipelines, task) ||
     current.held.some(holder(task)) ||
     !current.changes.has(task.project);
-  const admitting = (given: Permit, task: string) => {
-    if (given._tag === "Granted" && given.admits) policy = admit(policy, given.scope, task);
-  };
 
   const candidates = [
     ...current.review,
@@ -110,13 +102,12 @@ export const planFrom = (
     if (node.kind === "land" && node.how === "pull-request") {
       const reading = current.pullRequests.get(task.id);
       if (reading === undefined || reading._tag === "Unreadable") continue;
-      if (policy.paused || policy.projects[task.project]?.paused) continue;
+      if (current.policy.paused || current.policy.projects[task.project]?.paused) continue;
       const step = pullRequestStep(reading);
       if (step === undefined) {
         lands.push({
           task,
           worker,
-          permits: [],
           block: node,
           pullRequest: { reading, merge: false },
         });
@@ -126,7 +117,7 @@ export const planFrom = (
         .filter((gate) => (gate.step === "publish") === (step === "publish"))
         .map((gate) => ({
           step: gate.step,
-          given: permit(policy, current.scopes, task, gate.step),
+          given: permit(current.policy, current.scopeChains, task, gate.step),
         }));
       const denied = gates.some(({ given }) => given._tag === "Denied");
       const asking = denied ? undefined : gates.find(({ given }) => given._tag === "Ask");
@@ -142,9 +133,7 @@ export const planFrom = (
       // An open PR still takes its review post, and its conflicts and failed
       // checks still return the task, while the merge waits for the operator.
       if (step === "publish" && !merge) continue;
-      const permits = merge ? gates.map(({ given }) => given) : [];
-      for (const given of permits) admitting(given, task.id);
-      lands.push({ task, worker, permits, block: node, pullRequest: { reading, merge } });
+      lands.push({ task, worker, block: node, pullRequest: { reading, merge } });
       continue;
     }
 
@@ -153,7 +142,7 @@ export const planFrom = (
     // asks about the next gate.
     const gates = placement.gates.map((gate) => ({
       step: gate.step,
-      given: permit(policy, current.scopes, task, gate.step),
+      given: permit(current.policy, current.scopeChains, task, gate.step),
     }));
     if (gates.some(({ given }) => given._tag === "Denied")) continue;
     const asking = gates.find(({ given }) => given._tag === "Ask");
@@ -176,19 +165,15 @@ export const planFrom = (
       continue;
     }
 
-    const permits = gates.map(({ given }) => given);
     if (node.kind === "land" || node.kind === "done") {
-      for (const given of permits) admitting(given, task.id);
-      lands.push({ task, worker, permits, block: node, pullRequest: undefined });
+      lands.push({ task, worker, block: node, pullRequest: undefined });
     } else if (node.kind === "command") {
-      for (const given of permits) admitting(given, task.id);
-      checks.push({ task, permits, block: node });
+      checks.push({ task, block: node });
     } else if (free > 0 && running.roomAt(task.project, node)) {
-      for (const given of permits) admitting(given, task.id);
       free -= 1;
       running.add(task.project, node);
       if (intoCheckout(current.pipelines, task)) taken.set(task.project, task.id);
-      dispatches.push({ role: node.role, task, permits, block: node });
+      dispatches.push({ role: node.role, task, block: node });
     }
   }
 

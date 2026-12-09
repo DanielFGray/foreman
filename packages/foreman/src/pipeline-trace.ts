@@ -60,7 +60,7 @@ export interface Trace {
 export const TRACE_ASSUMES = {
   accounts:
     "Every account is funded. A rung on an account this task's own runs stopped on a usage wall stays off for it, as it does in the dispatcher.",
-  gates: "Every gate is granted.",
+  gates: "Every gate permits its step.",
 } as const;
 
 /**

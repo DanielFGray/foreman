@@ -45,7 +45,7 @@ describe("the policy gate on dispatch", () => {
     review: [],
     outOfQuota: new Set<string>(),
     policy,
-    scopes: new Map<string, ReadonlySet<string>>(),
+    scopeChains: new Map<string, ReadonlyArray<string>>(),
     pipelines: PROJECT_PIPELINES,
     placed: [],
     changes: new Map(),
@@ -193,20 +193,19 @@ describe("the policy gate on dispatch", () => {
     expect(planFor({ author: "on", review: "off" }).checks).toEqual([]);
   });
 
-  test("an epic grant admits its tasks and no others, up to its count in one pass", () => {
-    const policy = allowing(
-      {},
-      { grants: [{ scope: "ep-1", steps: ["author"], remaining: 1, admitted: [] }] },
-    );
+  test("an epic scope runs its tasks and no others", () => {
+    const policy = allowing({}, { scopes: { "ep-1": { author: "on" } } } as Partial<Policy>);
     const dispatches = dispatchesFor(
       dispatchState(policy, {
         queue: [ready("ts-outside"), ready("ts-a"), ready("ts-b")],
-        scopes: new Map([["ep-1", new Set(["ts-a", "ts-b"])]]),
+        scopeChains: new Map([
+          ["ts-a", ["ts-a", "ep-1"]],
+          ["ts-b", ["ts-b", "ep-1"]],
+        ]),
       }),
     );
 
-    expect(planned(dispatches)).toEqual(["author:ts-a"]);
-    expect(dispatches[0]?.permits).toEqual([{ _tag: "Granted", scope: "ep-1", admits: true }]);
+    expect(planned(dispatches)).toEqual(["author:ts-a", "author:ts-b"]);
   });
 
   test("a review step set to ask is listed with the author's rung, and not dispatched", () => {
@@ -260,16 +259,13 @@ describe("the policy gate on dispatch", () => {
     ]);
   });
 
-  test("asks ahead in the queue hold no slot from a granted task behind them", () => {
+  test("asks ahead in the queue hold no slot from a task a scope allows behind them", () => {
     const { dispatches, asks } = plan(
       dispatchState(
-        allowing(
-          { review: "ask", climb: "ask", author: "off" },
-          {
-            slots: 1,
-            grants: [{ scope: "ts-g", steps: ["climb"], remaining: 1, admitted: [] }],
-          },
-        ),
+        allowing({ review: "ask", climb: "ask", author: "off" }, {
+          slots: 1,
+          scopes: { "ts-g": { climb: "on" } },
+        } as Partial<Policy>),
         {
           queue: [
             ready("ts-c1", { runs: [stoppedRun("cheap")] }),
@@ -277,7 +273,7 @@ describe("the policy gate on dispatch", () => {
             ready("ts-g", { runs: [stoppedRun("cheap")] }),
           ],
           review: [active(authoredOn(task("ts-r", []), "cheap", true), undefined)],
-          scopes: new Map([["ts-g", new Set(["ts-g"])]]),
+          scopeChains: new Map([["ts-g", ["ts-g"]]]),
         },
       ),
     );
@@ -288,9 +284,7 @@ describe("the policy gate on dispatch", () => {
 
   test("a route through two gates takes the step only when both permit it", () => {
     // The author gate and then a second gate on the review step before one
-    // author block: each
-    // gate is a step the policy rules on, and each grant records its own
-    // admission.
+    // author block: each gate is a step the policy rules on.
     const twoGates = new Map([
       [
         "foreman",
@@ -311,7 +305,7 @@ describe("the policy gate on dispatch", () => {
     const queued = {
       queue: [ready("ts-a")],
       pipelines: twoGates,
-      scopes: new Map([["ts-a", new Set(["ts-a"])]]),
+      scopeChains: new Map([["ts-a", ["ts-a"]]]),
     };
     const planned2 = (steps: Partial<Policy["default"]>, overrides: Partial<Policy> = {}) =>
       plan(dispatchState(allowing(steps, overrides), queued));
@@ -320,13 +314,10 @@ describe("the policy gate on dispatch", () => {
     expect(
       planned2({ author: "on", review: "ask" }).asks.map(({ task, step }) => `${step}:${task.id}`),
     ).toEqual(["review:ts-a"]);
-    const both = planned2(
-      { author: "on" },
-      { grants: [{ scope: "ts-a", steps: ["review"], remaining: 1, admitted: [] }] },
-    );
-    expect(both.dispatches.map(({ permits }) => permits)).toEqual([
-      [{ _tag: "Default" }, { _tag: "Granted", scope: "ts-a", admits: true }],
-    ]);
+    const both = planned2({ author: "on" }, {
+      scopes: { "ts-a": { review: "on" } },
+    } as Partial<Policy>);
+    expect(planned(both.dispatches)).toEqual(["author:ts-a"]);
   });
 });
 
@@ -356,7 +347,7 @@ describe("the quota gate", () => {
       slots: 3,
       default: { author: "on", climb: "on", review: "on", publish: "off", land: "on" } as const,
     },
-    scopes: new Map<string, ReadonlySet<string>>(),
+    scopeChains: new Map<string, ReadonlyArray<string>>(),
     pipelines: PROJECT_PIPELINES,
     placed: [],
     changes: new Map(),

@@ -5,7 +5,7 @@ import { Prompts } from "../prompt.ts";
 import { agentLog, type DiagnosticIntent, type Item, isOnboarding, Records } from "../records.ts";
 import { Paths } from "../paths.ts";
 import { updatePolicy } from "../policy-file.ts";
-import { grant } from "../policy.ts";
+import { setScopeStep } from "../policy.ts";
 import { openAgentOf } from "../run-step.ts";
 import { isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
@@ -371,17 +371,16 @@ export const makeCommands = Effect.gen(function* () {
       ),
 
     /**
-     * Answers an ask with one grant: the step it holds, on that one task,
-     * counted once. The grant is an ordinary one, so the next tick takes the
-     * step as it would for any granted task. It keeps covering the task until
-     * the task is finished, so a rejected review's rerun is not asked again.
+     * Answers an ask with the task's own mode: the step it holds, on that one
+     * task, set to `on`. The next tick takes the step as it would for any task
+     * whose own mode is `on`, and the task stays under the mode until the
+     * dispatcher drops the scope after the task closes.
      */
     approve: (ask: Ask) =>
       commanded(
-        updatePolicy(paths.policy, (policy) => grant(policy, ask.task.id, [ask.step], 1)).pipe(
-          Effect.provideContext(platform),
-          Effect.asVoid,
-        ),
+        updatePolicy(paths.policy, (policy) =>
+          setScopeStep(policy, ask.task.id, ask.step, "on"),
+        ).pipe(Effect.provideContext(platform), Effect.asVoid),
       ),
     /**
      * Sends a task waiting at a gate back to its author, with the operator's

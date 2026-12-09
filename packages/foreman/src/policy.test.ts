@@ -1,17 +1,19 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { Effect, Schema as S } from "effect";
+import { Effect, Option, Schema as S } from "effect";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   addSchedule,
-  admit,
+  chainFor,
   clearProject,
+  clearScope,
+  closedScopeIds,
   DEFAULT_POLICY,
-  expire,
-  grant,
+  dropClosedScopes,
   markRemoving,
+  modeForTask,
   modeOf,
   pauseProject,
   permit,
@@ -21,33 +23,36 @@ import {
   schedulesOf,
   setProjectStep,
   setProjectTracker,
+  setScopeStep,
   unregisterProjects,
   pullRequestOf,
   type Schedule,
 } from "./policy.ts";
+import type { Item } from "./records.ts";
 import { readPolicy, updatePolicy } from "./policy-file.ts";
 
-const withGrants = (...grants: Policy["grants"]): Policy => ({ ...DEFAULT_POLICY, grants });
+const withScopes = (scopes: Policy["scopes"]): Policy => ({ ...DEFAULT_POLICY, scopes });
 
 const task = (id: string, project = "alpha") => ({ id, project });
 
-const scopes = new Map<string, ReadonlySet<string>>([
-  ["ep-1", new Set(["ts-a", "ts-b"])],
-  ["ts-solo", new Set(["ts-solo"])],
-]);
+/** A stand-in for a tracker item, which the cleanup reads only `status` of. */
+const item = (status: string) => ({ status }) as unknown as Item;
+
+const chains = (entries: ReadonlyArray<readonly [string, ...string[]]>) =>
+  new Map(entries.map(([id, ...outer]) => [id, [id, ...outer]] as const));
 
 describe("modeOf", () => {
-  const solo = { scope: "ts-solo", steps: ["land" as const], admitted: [] };
+  const solo = { "ts-solo": { land: "on" as const } };
 
-  test("a fleet with no step on and no grant is idle", () => {
+  test("a fleet with no step on at any level is idle", () => {
     expect(modeOf(DEFAULT_POLICY)).toBe("idle");
   });
 
-  test("one default step or one grant makes it running", () => {
+  test("one default step or one scope mode makes it running", () => {
     expect(
       modeOf({ ...DEFAULT_POLICY, default: { ...DEFAULT_POLICY.default, review: "on" } }),
     ).toBe("running");
-    expect(modeOf(withGrants(solo))).toBe("running");
+    expect(modeOf(withScopes(solo))).toBe("running");
   });
 
   test("an ask step makes the fleet running, since it reports work", () => {
@@ -56,15 +61,19 @@ describe("modeOf", () => {
     );
   });
 
+  test("a scope mode to off alone is not a running step", () => {
+    expect(modeOf(withScopes({ "ts-solo": { land: "off" } }))).toBe("idle");
+  });
+
   test("an off step is not a running step", () => {
     expect(modeOf({ ...DEFAULT_POLICY, default: { ...DEFAULT_POLICY.default, land: "off" } })).toBe(
       "idle",
     );
   });
 
-  test("a pause wins over every step and grant", () => {
+  test("a pause wins over every step and scope", () => {
     const everything: Policy = {
-      ...withGrants(solo),
+      ...withScopes(solo),
       default: { author: "on", climb: "on", review: "on", publish: "off", land: "on" } as const,
     };
     expect(modeOf({ ...everything, paused: true })).toBe("paused");
@@ -73,8 +82,8 @@ describe("modeOf", () => {
 
 describe("permit", () => {
   test("the default policy allows nothing", () => {
-    expect(permit(DEFAULT_POLICY, scopes, task("ts-a"), "author")._tag).toBe("Denied");
-    expect(permit(DEFAULT_POLICY, scopes, task("ts-a"), "land")._tag).toBe("Denied");
+    expect(permit(DEFAULT_POLICY, chains([]), task("ts-a"), "author")._tag).toBe("Denied");
+    expect(permit(DEFAULT_POLICY, chains([]), task("ts-a"), "land")._tag).toBe("Denied");
   });
 
   test("a step on in the default is allowed for every task", () => {
@@ -82,30 +91,44 @@ describe("permit", () => {
       ...DEFAULT_POLICY,
       default: { ...DEFAULT_POLICY.default, review: "on" },
     };
-    expect(permit(policy, scopes, task("ts-anything"), "review")._tag).toBe("Default");
-    expect(permit(policy, scopes, task("ts-anything"), "land")._tag).toBe("Denied");
+    expect(permit(policy, chains([]), task("ts-anything"), "review")).toEqual({
+      _tag: "Run",
+      scope: undefined,
+    });
+    expect(permit(policy, chains([]), task("ts-anything"), "land")._tag).toBe("Denied");
   });
 
-  test("a step set to ask is Ask for every task no grant covers", () => {
+  test("a step set to ask is Ask for every task no scope names", () => {
     const policy: Policy = {
       ...DEFAULT_POLICY,
       default: { ...DEFAULT_POLICY.default, review: "ask" },
     };
-    expect(permit(policy, scopes, task("ts-anything"), "review")._tag).toBe("Ask");
-    expect(permit(policy, scopes, task("ts-anything"), "land")._tag).toBe("Denied");
+    expect(permit(policy, chains([]), task("ts-anything"), "review")).toEqual({
+      _tag: "Ask",
+      scope: undefined,
+    });
+    expect(permit(policy, chains([]), task("ts-anything"), "land")._tag).toBe("Denied");
   });
 
-  test("a grant covering an asked step takes effect before the ask", () => {
+  test("the task's own mode takes effect before the ask", () => {
     const policy: Policy = {
-      ...withGrants({ scope: "ts-solo", steps: ["review"], remaining: 1, admitted: [] }),
+      ...setScopeStep(DEFAULT_POLICY, "ts-solo", "review", "on"),
       default: { ...DEFAULT_POLICY.default, review: "ask" },
     };
-    expect(permit(policy, scopes, task("ts-solo"), "review")).toEqual({
-      _tag: "Granted",
+    expect(permit(policy, chains([["ts-solo"]]), task("ts-solo"), "review")).toEqual({
+      _tag: "Run",
       scope: "ts-solo",
-      admits: true,
     });
-    expect(permit(policy, scopes, task("ts-other"), "review")._tag).toBe("Ask");
+    expect(permit(policy, chains([["ts-other"]]), task("ts-other"), "review")._tag).toBe("Ask");
+  });
+
+  test("a scope can hold a step to off that the default runs", () => {
+    const policy: Policy = {
+      ...setScopeStep(DEFAULT_POLICY, "ts-solo", "land", "off"),
+      default: { ...DEFAULT_POLICY.default, land: "on" },
+    };
+    expect(permit(policy, chains([["ts-solo"]]), task("ts-solo"), "land")._tag).toBe("Denied");
+    expect(permit(policy, chains([["ts-other"]]), task("ts-other"), "land")._tag).toBe("Run");
   });
 
   test("pause denies an asked step too", () => {
@@ -114,102 +137,117 @@ describe("permit", () => {
       paused: true,
       default: { ...DEFAULT_POLICY.default, review: "ask" },
     };
-    expect(permit(policy, scopes, task("ts-a"), "review")._tag).toBe("Denied");
+    expect(permit(policy, chains([]), task("ts-a"), "review")._tag).toBe("Denied");
   });
 
-  test("pause denies every step, the default and grants alike", () => {
+  test("pause denies every step, the default and the scopes alike", () => {
     const policy: Policy = {
-      ...withGrants({ scope: "ep-1", steps: ["author"], admitted: [] }),
+      ...setScopeStep(DEFAULT_POLICY, "ts-solo", "author", "on"),
       paused: true,
       default: { author: "on", climb: "on", review: "on", publish: "off", land: "on" } as const,
     };
-    expect(permit(policy, scopes, task("ts-a"), "author")._tag).toBe("Denied");
-    expect(permit(policy, scopes, task("ts-x"), "review")._tag).toBe("Denied");
+    expect(permit(policy, chains([["ts-solo"]]), task("ts-solo"), "author")._tag).toBe("Denied");
+    expect(permit(policy, chains([]), task("ts-x"), "review")._tag).toBe("Denied");
   });
 
-  test("an epic grant reaches the tasks under it and no others", () => {
-    const policy = withGrants({ scope: "ep-1", steps: ["author"], admitted: [] });
-    expect(permit(policy, scopes, task("ts-b"), "author")).toEqual({
-      _tag: "Granted",
-      scope: "ep-1",
-      admits: true,
+  test("the nearest epic's mode wins over an outer epic's, and the task's own over both", () => {
+    const policy = setScopeStep(
+      setScopeStep(setScopeStep(DEFAULT_POLICY, "outer", "author", "on"), "inner", "author", "off"),
+      "ts-a",
+      "author",
+      "on",
+    );
+    const chain = chains([["ts-a", "inner", "outer"]]);
+    expect(permit(policy, chain, task("ts-a"), "author")).toEqual({
+      _tag: "Run",
+      scope: "ts-a",
     });
-    expect(permit(policy, scopes, task("ts-outside"), "author")._tag).toBe("Denied");
-    expect(permit(policy, scopes, task("ts-b"), "land")._tag).toBe("Denied");
-  });
-
-  test("a task grant reaches that task", () => {
-    const policy = withGrants({ scope: "ts-solo", steps: ["land"], remaining: 1, admitted: [] });
-    expect(permit(policy, scopes, task("ts-solo"), "land")._tag).toBe("Granted");
-  });
-
-  test("a spent count admits no new task, and keeps covering the ones it admitted", () => {
-    const policy = withGrants({
-      scope: "ep-1",
-      steps: ["author", "review", "land"],
-      remaining: 1,
-      admitted: ["ts-a"],
+    const underInner = chains([["ts-b", "inner", "outer"]]);
+    expect(permit(policy, underInner, task("ts-b"), "author")).toEqual({
+      _tag: "Denied",
     });
-    expect(permit(policy, scopes, task("ts-b"), "author")._tag).toBe("Denied");
-    // ts-a was authored under the grant, so its review and landing still are.
-    expect(permit(policy, scopes, task("ts-a"), "land")).toEqual({
-      _tag: "Granted",
+    const underOuter = chains([["ts-c", "outer"]]);
+    expect(permit(policy, underOuter, task("ts-c"), "author")).toEqual({
+      _tag: "Run",
+      scope: "outer",
+    });
+    expect(modeForTask(policy, chainFor(underInner, "ts-b"), task("ts-b"), "author")).toEqual({
+      mode: "off",
+      scope: "inner",
+    });
+  });
+
+  test("an epic with no tasks yet keeps its modes for the tasks filed under it later", () => {
+    const policy = setScopeStep(DEFAULT_POLICY, "ep-1", "review", "on");
+    // A task filed tomorrow walks the same chain: its own id, then the epic.
+    expect(permit(policy, chains([["ts-new", "ep-1"]]), task("ts-new"), "review")).toEqual({
+      _tag: "Run",
       scope: "ep-1",
-      admits: false,
+    });
+  });
+
+  test("a chain the reading built nothing for still reads the task's own scope", () => {
+    const policy = setScopeStep(DEFAULT_POLICY, "ts-solo", "land", "on");
+    expect(permit(policy, new Map(), task("ts-solo"), "land")).toEqual({
+      _tag: "Run",
+      scope: "ts-solo",
     });
   });
 });
 
-describe("admit and expire", () => {
-  test("admitting counts a task once", () => {
-    const policy = withGrants({ scope: "ep-1", steps: ["author"], remaining: 2, admitted: [] });
-    const twice = admit(admit(policy, "ep-1", "ts-a"), "ep-1", "ts-a");
-    expect(twice.grants[0]?.admitted).toEqual(["ts-a"]);
-  });
-
-  test("a spent grant expires once its admitted tasks are finished", () => {
-    const spent = withGrants({
-      scope: "ep-1",
-      steps: ["author"],
-      remaining: 1,
-      admitted: ["ts-a"],
+describe("the writes", () => {
+  test("setScopeStep sets one step on one scope, keeping the others", () => {
+    const policy = setScopeStep(
+      setScopeStep(DEFAULT_POLICY, "ts-a", "land", "on"),
+      "ts-a",
+      "review",
+      "off",
+    );
+    expect(policy.scopes["ts-a"]).toEqual({ land: "on", review: "off" });
+    expect(setScopeStep(policy, "ts-b", "author", "ask").scopes["ts-b"]).toEqual({
+      author: "ask",
     });
-    // ts-a still open: the grant still covers its later steps.
-    expect(expire(spent, scopes).grants).toHaveLength(1);
-    // ts-a finished: nothing left for the grant to do.
-    expect(expire(spent, new Map([["ep-1", new Set(["ts-b"])]])).grants).toHaveLength(0);
   });
 
-  test("a grant whose scope holds no unfinished task expires", () => {
-    const done = withGrants({ scope: "ts-gone", steps: ["land"], admitted: [] });
-    expect(expire(done, new Map([["ts-gone", new Set<string>()]])).grants).toHaveLength(0);
-  });
-
-  test("a grant the reading did not see is kept", () => {
-    // Added after the tick built its scopes, so the map says nothing about it.
-    const added = withGrants({ scope: "ts-new", steps: ["land"], remaining: 1, admitted: [] });
-    expect(expire(added, scopes).grants).toHaveLength(1);
-  });
-
-  test("an unbounded grant with work left stays", () => {
-    const open = withGrants({ scope: "ep-1", steps: ["author"], admitted: ["ts-a", "ts-b"] });
-    expect(expire(open, scopes).grants).toHaveLength(1);
+  test("clearScope drops one step, or the whole scope, and an emptied scope goes", () => {
+    const policy = setScopeStep(
+      setScopeStep(DEFAULT_POLICY, "ts-a", "land", "on"),
+      "ts-a",
+      "review",
+      "off",
+    );
+    expect(clearScope(policy, "ts-a", "land").scopes["ts-a"]).toEqual({ review: "off" });
+    expect(clearScope(clearScope(policy, "ts-a", "land"), "ts-a", "review").scopes).toEqual({});
+    expect(clearScope(policy, "ts-gone", undefined)).toBe(policy);
   });
 });
 
-describe("grant", () => {
-  test("a grant given no count keeps the count it had", () => {
-    const counted = grant(DEFAULT_POLICY, "ep-1", ["author"], 2);
-    expect(grant(counted, "ep-1", ["review"], undefined).grants[0]?.remaining).toBe(2);
+describe("the cleanup write", () => {
+  const scoped = withScopes({
+    "ts-open": { land: "on" },
+    "ts-done": { land: "on" },
+    "ts-gone": { land: "on" },
+  } as Policy["scopes"]);
+
+  const lookup = (id: string) =>
+    Effect.succeed(
+      id === "ts-open"
+        ? Option.some(item("in_progress"))
+        : id === "ts-done"
+          ? Option.some(item("done"))
+          : Option.none(),
+    );
+
+  test("closedScopeIds names the closed and the gone", async () => {
+    const closed = await Effect.runPromise(closedScopeIds(scoped, lookup));
+    expect(closed).toEqual(["ts-done", "ts-gone"]);
   });
 
-  test("a second grant on one scope widens its steps and keeps what it admitted", () => {
-    const first = grant(DEFAULT_POLICY, "ep-1", ["author"], 2);
-    const admitted = admit(first, "ep-1", "ts-a");
-    const widened = grant(admitted, "ep-1", ["land"], 2);
-    expect(widened.grants).toEqual([
-      { scope: "ep-1", steps: ["author", "land"], remaining: 2, admitted: ["ts-a"] },
-    ]);
+  test("dropClosedScopes drops them and keeps the open one", () => {
+    expect(dropClosedScopes(scoped, new Set(["ts-done", "ts-gone"])).scopes).toEqual({
+      "ts-open": { land: "on" },
+    });
+    expect(dropClosedScopes(DEFAULT_POLICY, new Set(["ts-done"]))).toEqual(DEFAULT_POLICY);
   });
 });
 
@@ -281,19 +319,19 @@ describe("per-project settings", () => {
       ...onFor("alpha", { author: "on" }),
       default: { ...DEFAULT_POLICY.default, review: "on" },
     };
-    expect(permit(policy, scopes, task("ts-x", "alpha"), "author")._tag).toBe("Default");
-    expect(permit(policy, scopes, task("ts-x", "beta"), "author")._tag).toBe("Denied");
+    expect(permit(policy, chains([]), task("ts-x", "alpha"), "author")._tag).toBe("Run");
+    expect(permit(policy, chains([]), task("ts-x", "beta"), "author")._tag).toBe("Denied");
     const quiet = {
       ...policy,
       projects: { alpha: { steps: { review: "off" as const } } },
     };
-    expect(permit(quiet, scopes, task("ts-x", "alpha"), "review")._tag).toBe("Denied");
-    expect(permit(quiet, scopes, task("ts-x", "beta"), "review")._tag).toBe("Default");
+    expect(permit(quiet, chains([]), task("ts-x", "alpha"), "review")._tag).toBe("Denied");
+    expect(permit(quiet, chains([]), task("ts-x", "beta"), "review")._tag).toBe("Run");
   });
 
   test("an override to ask holds the project's task for approval", () => {
     expect(
-      permit(onFor("alpha", { land: "ask" }), scopes, task("ts-x", "alpha"), "land")._tag,
+      permit(onFor("alpha", { land: "ask" }), chains([]), task("ts-x", "alpha"), "land")._tag,
     ).toBe("Ask");
   });
 
@@ -302,24 +340,29 @@ describe("per-project settings", () => {
       ...onFor("alpha", { author: "off" }),
       default: { ...DEFAULT_POLICY.default, author: "on" },
     };
-    expect(permit(policy, scopes, task("ts-x", "gamma"), "author")._tag).toBe("Default");
-    expect(permit(policy, scopes, task("ts-x", "alpha"), "climb")._tag).toBe("Denied");
+    expect(permit(policy, chains([]), task("ts-x", "gamma"), "author")._tag).toBe("Run");
+    expect(permit(policy, chains([]), task("ts-x", "alpha"), "climb")._tag).toBe("Denied");
   });
 
-  test("a paused project denies every step, even with a grant", () => {
+  test("a paused project denies every step, even one a scope sets on", () => {
     const policy: Policy = {
-      ...withGrants({ scope: "ts-solo", steps: ["land"], admitted: [] }),
+      ...setScopeStep(DEFAULT_POLICY, "ts-solo", "land", "on"),
       default: { ...DEFAULT_POLICY.default, author: "on" },
       projects: { alpha: { paused: true } },
     };
-    expect(permit(policy, scopes, task("ts-solo", "alpha"), "land")._tag).toBe("Denied");
-    expect(permit(policy, scopes, task("ts-x", "alpha"), "author")._tag).toBe("Denied");
-    expect(permit(policy, scopes, task("ts-solo", "beta"), "land")._tag).toBe("Granted");
+    expect(permit(policy, chains([["ts-solo"]]), task("ts-solo", "alpha"), "land")._tag).toBe(
+      "Denied",
+    );
+    expect(permit(policy, chains([]), task("ts-x", "alpha"), "author")._tag).toBe("Denied");
+    expect(permit(policy, chains([["ts-solo"]]), task("ts-solo", "beta"), "land")).toEqual({
+      _tag: "Run",
+      scope: "ts-solo",
+    });
   });
 
   test("the global pause wins over a project that is running", () => {
     const policy = { ...onFor("alpha", { author: "on" }), paused: true };
-    expect(permit(policy, scopes, task("ts-x", "alpha"), "author")._tag).toBe("Denied");
+    expect(permit(policy, chains([]), task("ts-x", "alpha"), "author")._tag).toBe("Denied");
     expect(modeOf(policy)).toBe("paused");
   });
 

@@ -41,10 +41,9 @@ export const readPolicy = (path: string) =>
 /**
  * Rewrites the policy through `change`, the one way anything writes it.
  *
- * Losing the race `rewrite` describes loses one write: an expiry the
- * dispatcher makes again next tick, an admission that lets a grant take on one
- * task more than its count, or an operator's change that the next reading
- * shows did not happen.
+ * Losing the race `rewrite` describes loses one write: a dropped scope the
+ * dispatcher drops again next tick, or an operator's change that the next
+ * reading shows did not happen.
  */
 export const updatePolicy = (path: string, change: (policy: PolicyType) => PolicyType) =>
   rewrite(

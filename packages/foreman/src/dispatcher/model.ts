@@ -3,7 +3,7 @@ import type { BlockSeat } from "../agent-rung.ts";
 import type { AgentRole, Worker } from "../fleet.ts";
 import type { SendBack } from "../lap.ts";
 import type { Project } from "../projects.ts";
-import { DEFAULT_POLICY, type Permit, type Policy, type Scopes, type Step } from "../policy.ts";
+import { DEFAULT_POLICY, type Policy, type ScopeChains, type Step } from "../policy.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
 import type { StarvedBlock } from "../starved.ts";
 import type { PullRequestReading } from "../pull-request-landing.ts";
@@ -111,8 +111,8 @@ export interface FleetState {
   readonly placed: ReadonlyArray<{ readonly task: Item; readonly placement: Placement }>;
   /** The epics being driven over the queued and claimed tasks, each with its direct children. */
   readonly epics: ReadonlyArray<EpicProgress>;
-  /** Each grant's scope, mapped to the unfinished tasks it reaches. */
-  readonly scopes: Scopes;
+  /** Each task's scopes, most specific first: its own id, then each epic out to the root. */
+  readonly scopeChains: ScopeChains;
   /** Steps the policy holds for one approval; see `Ask`. */
   readonly asks: ReadonlyArray<Ask>;
   /** The GitHub repo of each project whose checkout is on GitHub, whatever its tracker. */
@@ -365,18 +365,16 @@ export interface Interpretation extends FleetState {
  * in the order given: the review column, then the queue. In an author,
  * review, land pipeline that is landings, then reviews, then new work.
  *
- * Each dispatch carries the permits its gates gave it, so the caller can
- * record which grants admitted the task once the dispatch has happened. A task
- * the policy does not allow is passed over and keeps no slot.
+ * A task the policy does not allow is passed over and keeps no slot.
  *
  * A task whose gate is set to `ask` is listed in `asks` and takes no slot: a
  * slot is spent when a step runs, not when the operator is asked about it. So
  * review and climb asks are listed whatever the free count, and an ask ahead
- * in the queue never holds back a granted task behind it. Author asks are
- * capped at the policy's `slots`, so an `ask` author step does not list the
- * whole queue. Approving an ask grants the step, and the granted dispatch then
- * waits for a free slot like any other. A landing and a command run no agent, so
- * neither takes a slot.
+ * in the queue never holds back a task the policy allows behind it. Author
+ * asks are capped at the policy's `slots`, so an `ask` author step does not
+ * list the whole queue. Approving an ask sets the task's own mode for the
+ * step to `on`, and the allowed dispatch then waits for a free slot like any
+ * other. A landing and a command run no agent, so neither takes a slot.
  *
  * An agent block with `slots` runs at most that many of its tasks at once,
  * inside the fleet's own limit. The tasks running there are counted from
@@ -407,7 +405,7 @@ export const EMPTY_FLEET: FleetState = {
   pipelines: new Map(),
   placed: [],
   epics: [],
-  scopes: new Map(),
+  scopeChains: new Map(),
   asks: [],
   repos: new Map(),
   urls: new Map(),
@@ -425,7 +423,7 @@ export interface DispatchState {
   readonly held: ReadonlyArray<Held>;
   readonly review: ReadonlyArray<Pick<Active, "task" | "worker">>;
   readonly policy: Policy;
-  readonly scopes: Scopes;
+  readonly scopeChains: ScopeChains;
   /** Each project's pipeline. A task whose project's pipeline is stopped or absent takes no step. */
   readonly pipelines: ReadonlyMap<string, ProjectPipeline>;
   /** Where every queued and owned task stands, from which each block's running tasks are counted. */
@@ -466,25 +464,18 @@ export interface Ask {
 }
 
 /**
- * An agent the plan starts, at the agent block the task waits at, with the
- * permit each gate on its route gave. Two gates can hold grants on different
- * scopes, and each grant records its own admission.
+ * An agent the plan starts, at the agent block the task waits at.
  */
 export interface PlannedDispatch {
   readonly role: AgentNode["role"];
   readonly task: Item;
-  readonly permits: ReadonlyArray<Permit>;
   readonly block: AgentNode;
 }
 
-/**
- * An approved task the plan ends at its land or done block, with the permit
- * each gate on its route gave.
- */
+/** An approved task the plan ends at its land or done block. */
 export interface PlannedLanding {
   readonly task: Item;
   readonly worker: Worker | undefined;
-  readonly permits: ReadonlyArray<Permit>;
   readonly block: LandNode | DoneNode;
   /** For a pull-request land block: what its PR reads, and whether the land step permits the merge. */
   readonly pullRequest: PullRequestLanding | undefined;
@@ -496,10 +487,9 @@ export interface PullRequestLanding {
   readonly merge: boolean;
 }
 
-/** A command block the plan runs on the task's branch tip, with the permit each gate on its route gave. */
+/** A command block the plan runs on the task's branch tip. */
 export interface PlannedCheck {
   readonly task: Item;
-  readonly permits: ReadonlyArray<Permit>;
   readonly block: CommandNode;
 }
 

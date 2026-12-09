@@ -1,22 +1,43 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { Command } from "effect/cli";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { policyCommand } from "./policy-command.ts";
+import { Paths } from "./paths.ts";
+import { Records } from "./records.ts";
+import { scratchStore, seed } from "./scratch-store.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-policy-command-"));
 const path = join(folder, "policy.json");
 process.env["FOREMAN_POLICY"] = path;
-afterAll(() => rmSync(folder, { recursive: true, force: true }));
+const store = scratchStore();
+afterAll(() => {
+  rmSync(folder, { recursive: true, force: true });
+  store.cleanup();
+});
 beforeEach(() => rmSync(path, { force: true }));
+
+// `set --scope` looks the scope up in the tracker, so the store holds one task.
+await Effect.runPromise(
+  seed(`
+    INSERT INTO items (id, project, type, title, status, parent_id) VALUES
+      ('ts-known', 'p', 'task', 'Known', 'open', NULL);
+  `).pipe(Effect.provide(store.layer)),
+);
 
 const run = (...args: ReadonlyArray<string>) =>
   Effect.runPromise(
     Command.runWith(policyCommand, { version: "test" })(args).pipe(
-      Effect.provide(BunServices.layer),
+      Effect.provide(
+        Records.layer.pipe(
+          Layer.provideMerge(store.layer),
+          Layer.provideMerge(Paths.layer),
+          Layer.provideMerge(BunServices.layer),
+        ),
+      ),
     ),
   );
 const written = () => JSON.parse(readFileSync(path, "utf8"));
@@ -67,6 +88,41 @@ describe("foreman policy --project", () => {
       console.log = original;
     }
     expect(JSON.parse(lines.join("\n")).projects).toEqual({ amux: { steps: { review: "on" } } });
+  });
+});
+
+describe("foreman policy scopes", () => {
+  test("set --scope writes the task's own mode, beside the default", async () => {
+    await run("set", "land", "on", "--scope", "ts-known");
+    expect(written().scopes).toEqual({ "ts-known": { land: "on" } });
+    expect(written().default.land).toBe("off");
+  });
+
+  test("set --scope refuses a scope the tracker has no item for, and writes nothing", async () => {
+    const refused = await run("set", "land", "on", "--scope", "ts-unknown").then(
+      () => undefined,
+      (error: unknown) => String(error),
+    );
+    expect(refused).toContain("ts-unknown");
+    expect(existsSync(path)).toBe(false);
+  });
+
+  test("clear --scope drops one step, then every step, and an emptied scope goes", async () => {
+    await run("set", "land", "on", "--scope", "ts-known");
+    await run("set", "review", "off", "--scope", "ts-known");
+    await run("clear", "--scope", "ts-known", "--step", "land");
+    expect(written().scopes).toEqual({ "ts-known": { review: "off" } });
+    await run("clear", "--scope", "ts-known");
+    expect(written().scopes).toEqual({});
+  });
+
+  test("clear names what to clear when neither --project nor --scope is given", async () => {
+    const refused = await run("clear").then(
+      () => undefined,
+      (error: unknown) => String(error),
+    );
+    expect(refused).toContain("--project");
+    expect(existsSync(path)).toBe(false);
   });
 });
 

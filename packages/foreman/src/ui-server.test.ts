@@ -332,27 +332,26 @@ describe("UiContract handlers", () => {
     ).toEqual([{ key: "ts-b", waitsFor: ["ts-a"] }]);
   });
 
-  test("PolicyGrant and PolicyRevoke write the policy file the dispatcher reads", async () => {
+  test("PolicySet and PolicyClear write the policy file the dispatcher reads", async () => {
     const policyFile = join(folder, "policy.json");
-    const scopes = (text: string) =>
-      (JSON.parse(text) as { grants: ReadonlyArray<{ scope: string }> }).grants.map(
-        (one) => one.scope,
-      );
+    const scopeIds = (text: string) =>
+      Object.keys((JSON.parse(text) as { scopes: Record<string, unknown> }).scopes ?? {});
     await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
-        const granted = yield* client.PolicyGrant({
-          scope: "ep-g",
-          steps: ["author"],
-          remaining: Option.none(),
+        const set = yield* client.PolicySet({
+          step: "author",
+          mode: "on",
+          project: Option.none(),
+          scope: Option.some("ep-g"),
         });
-        expect(granted.grants.map((one) => one.scope)).toEqual(["ep-g"]);
-        expect(scopes(readFileSync(policyFile, "utf8"))).toEqual(["ep-g"]);
-        const revoked = yield* client.PolicyRevoke({ scope: "ep-g" });
-        expect(revoked.grants).toEqual([]);
+        expect(Object.keys(set.scopes)).toEqual(["ep-g"]);
+        expect(scopeIds(readFileSync(policyFile, "utf8"))).toEqual(["ep-g"]);
+        const cleared = yield* client.PolicyClear({ scope: "ep-g", step: Option.none() });
+        expect(cleared.scopes).toEqual({});
       }).pipe(Effect.scoped),
     );
-    expect(scopes(readFileSync(policyFile, "utf8"))).toEqual([]);
+    expect(scopeIds(readFileSync(policyFile, "utf8"))).toEqual([]);
   });
 
   test("FloorPlace saves card places beside the config and FloorLayout reads them", async () => {

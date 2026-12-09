@@ -20,7 +20,7 @@ The pipeline decides which block a task takes next.
 | What does this project's flow look like? | its entry in `pipelines.json` beside the policy file, else the empty pipeline |
 | Where is this task in it?                | derived every tick by `place` from the task's facts                           |
 | Which block did it last leave?           | a fact: the exit its last named run named, and the commit it was named on     |
-| May this step run for this task?         | the policy: the gate's step, its mode, grants                                 |
+| May this step run for this task?         | the policy: the gate's step, its mode where the task stands                   |
 
 The pipeline is operator intention. It lives in its own file, `pipelines.json`
 (`$FOREMAN_PIPELINES` overrides), in the policy file's directory. The dispatcher

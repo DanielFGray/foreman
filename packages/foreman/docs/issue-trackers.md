@@ -172,7 +172,7 @@ id. Each queued, claimed and reviewing row and placement also carries:
   `closed`), `checks` (`pending`, `passing`, `failing`), and `waiting` (what the
   merge waits for: `checks`; `you` while a land gate asks; `github` while a land
   gate denies the merge). `waiting` comes from the plan's own land-gate decision
-  (`FleetState.merging`), grants included, so a front end applies no policy rule
+  (`FleetState.merging`), scope modes included, so a front end applies no policy rule
   of its own.
 
 Each project in the reading carries `tracker` (`tasks`, `github` or `linear`),
@@ -281,15 +281,15 @@ requeue's new author run, or the canceled status), so no extra state is kept.
 
 `STEPS` in `src/policy.ts` is `author`, `climb`, `review`, `publish`, `land`.
 Opening a PR is its own policy step, `publish`, with `on`, `ask` and `off` like
-the other gated steps. A grant, an approval and a project's own mode work for
+the other gated steps. A scope mode, an approval and a project's own mode work for
 `publish` as for every other step.
 
 In every mode the task completes when the PR merges.
 
 | Step      | `on`                                                                  | `ask`                                                                                                              | `off`                                                                                                        |
 | --------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `publish` | foreman pushes and opens the PR                                       | the task waits in Needs you as an ask for `publish`; `foreman approve <id>` grants it                              | foreman opens no PR; the task waits at the land block                                                        |
-| `land`    | foreman merges when the review is posted and the required checks pass | the task waits in Needs you as an ask for `land`; `foreman approve <id>` grants it, then foreman merges as in `on` | foreman does not merge; the operator merges on GitHub, and foreman completes the task when it reads `MERGED` |
+| `publish` | foreman pushes and opens the PR                                       | the task waits in Needs you as an ask for `publish`; `foreman approve <id>` allows it                              | foreman opens no PR; the task waits at the land block                                                        |
+| `land`    | foreman merges when the review is posted and the required checks pass | the task waits in Needs you as an ask for `land`; `foreman approve <id>` allows it, then foreman merges as in `on` | foreman does not merge; the operator merges on GitHub, and foreman completes the task when it reads `MERGED` |
 
 A PR landing therefore has two gates: the `publish` gate before step 1 and the
 `land` gate before step 3. The review post (step 2) runs after publish with no
@@ -393,8 +393,9 @@ Every issue can be worked, and the operator can limit the fleet to a selection.
 The mechanism is the same for every tracker, so no filter label is added:
 
 - With the `author` step `on`, every ready task is eligible.
-- With it `off`, only granted tasks run. A grant covers one task or every task
-  under an epic (`foreman policy grant`, or a drag on the board). For GitHub an
+- With it `off`, only the tasks a scope allows run. A scope's mode covers one
+  task or every task under an epic (`foreman policy set <step> on --scope <id>`,
+  or a drag on the board). For GitHub an
   epic is an issue with sub-issues. For Linear, an epic is an issue with children
   (sections 1 and 7).
 
