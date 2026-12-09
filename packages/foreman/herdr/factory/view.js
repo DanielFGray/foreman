@@ -8,8 +8,10 @@
 // Where the floor's items land: masonry columns `column` wide, as many as fit
 // `width`, each item into the column that is shortest so far (the leftmost of
 // equals), so a short card never leaves a row's worth of gap under it. An item
-// wider than a column stands alone across the floor, below every column, and
-// the columns start again under it. `bands` says how to draw it: an item alone
+// marked `wide` (an expanded line) stands alone across the floor, below every
+// column, and the columns start again under it. The mark is the caller's, not
+// a measured width: an item drawn inside a column measures as wide as the
+// column, so its width cannot say it belongs outside one. `bands` says how to draw it: an item alone
 // (`{ wide: index }`) or columns of indexes (`{ columns: [[index]] }`).
 export const masonry = (sizes, width, gap, column) => {
   const count = Math.max(1, Math.floor((width + gap) / (column + gap)));
@@ -22,8 +24,8 @@ export const masonry = (sizes, width, gap, column) => {
     if (heights !== null) top += Math.max(...heights);
     heights = null;
   };
-  sizes.forEach(({ width: w, height: h }, at) => {
-    if (w > column + 0.5) {
+  sizes.forEach(({ width: w, height: h, wide }, at) => {
+    if (wide === true) {
       close();
       places.push({ x: 0, y: top, w, h });
       bands.push({ wide: at });

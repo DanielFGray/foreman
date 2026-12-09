@@ -993,7 +993,7 @@ export default class Factory extends View {
       known.map((project) => {
         const size = this.lineSizes.get(project);
         const k = this.zoom / size.zoom;
-        return { key: project, w: size.width * k, h: size.height * k };
+        return { key: project, w: size.width * k, h: size.height * k, wide: this.isWide(project) };
       }),
       this.places,
       this.zoom,
@@ -1084,7 +1084,7 @@ export default class Factory extends View {
     if (goal === null || known.length === 0 || view.width === 0) return;
     const unit = (project) => {
       const s = this.lineSizes.get(project);
-      return { width: s.width / s.zoom, height: s.height / s.zoom };
+      return { width: s.width / s.zoom, height: s.height / s.zoom, wide: this.isWide(project) };
     };
     const room = { width: view.width - 2 * FLOOR_PAD, height: view.height - 2 * FLOOR_PAD };
     const zoom =
@@ -1098,7 +1098,7 @@ export default class Factory extends View {
     const wrapped = arrange(
       known.map((project) => {
         const s = unit(project);
-        return { key: project, w: s.width * zoom, h: s.height * zoom };
+        return { key: project, w: s.width * zoom, h: s.height * zoom, wide: s.wide };
       }),
       this.places,
       zoom,
@@ -1394,12 +1394,10 @@ export default class Factory extends View {
       })),
       f.power ?? null,
     );
-    const open = new Set([...this.expanded, this.selectedToken()?.project, this.desk.focus]);
     const place = ({ box, waitsFor = [] }, free) => {
       const chips = hands.byProject.get(box.project) ?? [];
       const spaceIds = hands.spaceIds.get(box.project) ?? [];
-      const full = !box.outside && detailOf(box.project, open, this.zoom) === "full";
-      return box.outside || full
+      return box.outside || this.isWide(box.project)
         ? this.line(t, { box, waitsFor }, chips, spaceIds, !free && this.expanded.has(box.project))
         : this.summary(t, box, chips, spaceIds, findings);
     };
@@ -1455,6 +1453,16 @@ export default class Factory extends View {
       );
   }
 
+  // Whether a project shows as its full line (expanded, selected, focused, or
+  // zoomed in past the cards) rather than a card. A full line is wider than a
+  // column, so the floor packs it alone (`masonry`).
+  isWide(project) {
+    const box = this.factory?.boxes.find((one) => one.project === project);
+    if (box === undefined || box.outside) return false;
+    const open = new Set([...this.expanded, this.selectedToken()?.project, this.desk.focus]);
+    return detailOf(project, open, this.zoom) === "full";
+  }
+
   // The unplaced cards in masonry columns, drawn from the same sizes and width
   // `arranged` packs them with, so what the floor shows is where it computes.
   // A card not measured yet counts as a card of no height until it is.
@@ -1463,9 +1471,10 @@ export default class Factory extends View {
     const view = this.scroll.viewport_size();
     const sizes = items.map(({ box }) => {
       const size = this.lineSizes.get(box.project);
+      const wide = this.isWide(box.project);
       return size === undefined
-        ? { width: CARD_WIDTH * z, height: 0 }
-        : { width: (size.width * z) / size.zoom, height: (size.height * z) / size.zoom };
+        ? { width: CARD_WIDTH * z, height: 0, wide }
+        : { width: (size.width * z) / size.zoom, height: (size.height * z) / size.zoom, wide };
     });
     const { bands } = masonry(sizes, view.width - 2 * FLOOR_PAD, 16 * z, CARD_WIDTH * z);
     return v_flex()
