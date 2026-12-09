@@ -29,6 +29,7 @@ Run `foreman <command> --help` for the options.
 | `foreman queue [--project P] [--json]`                                                                          | Prints ready tasks in dispatch order, from the task store only                                                                                             |
 | `foreman show <id> [--json]`                                                                                    | Prints one task with its definition of done, caller reference and log                                                                                      |
 | `foreman log <id> <message\|->`                                                                                 | Appends to the task's log in its project's tracker; `-` reads stdin                                                                                        |
+| `foreman blocks <first> <second>`                                                                               | Records that the second task waits for the first; both must be in one tracker                                                                              |
 | `foreman list -p <project> [--json]`                                                                            | Prints every task of a project from its tracker, any status                                                                                                |
 | `foreman runs -p <project> [--since <iso>] [--work <work>] [--notes] [--json]`                                  | Prints closed runs oldest first, with notes indented; `--notes` keeps only runs that carry notes                                                           |
 | `foreman add "<title>" -p <project> [-l L]... [-d <text>\|-] [--ref TEXT] [--proposed] [--dispatch [--rung R]]` | Files a task and prints its id; `--ref` stores a caller reference as `ref:<text>`; `--proposed` holds it out of ready work; `--dispatch` starts its author |
@@ -68,8 +69,8 @@ Foreman runs every step that has one right answer. These need judgement, so they
 are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher's tick takes the task:
 
 - **Slice.** One task is work one agent can finish and one verify run can
-  prove. Record each prerequisite as `tasks blocks <first> <second>`: `tasks
-ready` reads edges, never the text of a description.
+  prove. Record each prerequisite as `foreman blocks <first> <second>`:
+  `foreman queue` reads edges, never the text of a description.
 - **Size.** Label every task `size:1` (one file or rule), `size:2` (one
   package) or `size:3` (crosses packages); larger is allowed. Foreman writes
   it into the run rows, which is how the record learns which rung each size
@@ -97,7 +98,7 @@ ready` reads edges, never the text of a description.
   ```
 
   It prints the id, then the `foreman wait` command. Use it only for a task
-  with no prerequisites: a `tasks blocks` edge needs the task to exist, and
+  with no prerequisites: a `foreman blocks` edge needs the task to exist, and
   the author is already running by then. A refused dispatch says why no author
   started, leaves the task filed and names its id; start it later with
   `foreman dispatch <id>`.

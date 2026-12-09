@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { Effect, Option } from "effect";
+import { Effect, Exit, Option } from "effect";
 import { Tasks, type Item } from "tasks";
 import { DEFAULT_POLICY, setProjectTracker, type Policy } from "./policy.ts";
 import { scratchStore } from "./scratch-store.ts";
@@ -23,6 +23,7 @@ const recording = (name: string, calls: Array<string>, items: ReadonlyArray<Item
     ready: (project) => note(`ready ${project}`).pipe(Effect.as(items)),
     logs: (task) => note(`logs ${task}`).pipe(Effect.as([])),
     add: (task) => note(`add ${task.project}`).pipe(Effect.as("new")),
+    blocks: (first, second) => note(`blocks ${first} ${second}`),
     claim: (task) => note(`claim ${task}`),
     reopen: (task) => note(`reopen ${task}`),
     complete: (task) => note(`complete ${task}`),
@@ -46,6 +47,7 @@ const failing = Tracker.of(
       "ready",
       "logs",
       "add",
+      "blocks",
       "claim",
       "reopen",
       "complete",
@@ -140,6 +142,17 @@ describe("routeByProject", () => {
     const { tracker } = world(onGithub, failing);
     const ready = await Effect.runPromise(tracker.ready(undefined));
     expect(ready.map((each) => each.id)).toEqual(["ts-1"]);
+  });
+
+  test("blocks goes to the tracker both ids share and refuses an edge across trackers", async () => {
+    const { tracker, calls } = world(setProjectTracker(DEFAULT_POLICY, "beta", "github"));
+    await Effect.runPromise(tracker.blocks("beta#7", "beta#8"));
+    await Effect.runPromise(tracker.blocks("ts-1", "ts-2"));
+    expect(calls).toEqual(["github blocks beta#7 beta#8", "tasks blocks ts-1 ts-2"]);
+    const exit = await Effect.runPromiseExit(tracker.blocks("ts-1", "beta#7"));
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(String(exit)).toContain("one tracker");
+    expect(calls).toHaveLength(2);
   });
 
   test("a call routed to a tracker that fails fails", async () => {

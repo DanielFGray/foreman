@@ -148,7 +148,8 @@ const fakeLinear = (
       return { result: { success: true, issue: { identifier: "ENG-500" } } };
     if (document.includes("issueLabelCreate"))
       return { result: { success: true, issueLabel: { id: "l-new" } } };
-    if (document.includes("commentCreate")) return { result: { success: true } };
+    if (document.includes("commentCreate") || document.includes("issueRelationCreate"))
+      return { result: { success: true } };
     if (document.includes("projects(first: 1, filter"))
       return {
         teams: {
@@ -354,6 +355,40 @@ describe("linearTracker", () => {
       .filter((call) => call.document.includes("issueUpdate"))
       .map((call) => call.variables["input"]);
     expect(updates).toEqual([{ stateId: "s-progress", assigneeId: "me" }, { stateId: "s-done" }]);
+  });
+
+  test("blocks creates one blocks relation from the first issue to the second, and skips an existing edge", async () => {
+    const linear = fakeLinear({
+      issues: [
+        node(1),
+        node(2),
+        node(3, {
+          inverseRelations: {
+            nodes: [
+              {
+                type: "blocks",
+                issue: {
+                  identifier: "ENG-1",
+                  state: { type: "unstarted" },
+                  project: { id: "p-1" },
+                },
+              },
+            ],
+          },
+        }),
+      ],
+    });
+    await run(
+      Effect.gen(function* () {
+        const tracker = yield* linear.tracker;
+        yield* tracker.blocks("foreman#ENG-1", "foreman#ENG-2");
+        yield* tracker.blocks("foreman#ENG-1", "foreman#ENG-3");
+      }),
+    );
+    const relations = linear.calls
+      .filter((call) => call.document.includes("issueRelationCreate"))
+      .map((call) => call.variables["input"]);
+    expect(relations).toEqual([{ issueId: "ENG-1", relatedIssueId: "ENG-2", type: "blocks" }]);
   });
 
   test("cancel moves to the canceled state once", async () => {

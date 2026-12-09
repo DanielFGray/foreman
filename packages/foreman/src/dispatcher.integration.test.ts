@@ -390,6 +390,7 @@ class World {
         ),
       ),
     dependencies: () => Effect.die("unused"),
+    blocks: () => Effect.die("unused"),
     ready: () => Effect.die("unused"),
     url: () => Effect.succeedNone,
     logs: (id) =>
