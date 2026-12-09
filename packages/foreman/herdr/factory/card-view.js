@@ -43,7 +43,7 @@ const status = (t, data, z, on, parts) =>
         .items_center()
         .gap(4 * z)
         .when(parts.hands !== null, (el) => el.child(parts.hands))
-        .children(attentionTags(t, data.attention))
+        .children(attentionTags(t, data.attention, data.undrawn))
         .when(data.flow !== null, (el) => el.child(muted(t, flowText(data.flow))))
         .when(powerText(data.power, parts.badge !== null) !== null, (el) =>
           el.child(muted(t, powerText(data.power, parts.badge !== null))),
@@ -137,9 +137,11 @@ const flowText = (flow) => {
   return `${Number(flow.perHour.toFixed(2))}/h landed · ${clears}`;
 };
 
-const attentionTags = (t, a) => [
+// "nothing needs you" is news only on a line that runs work: a project with
+// no pipeline has nothing that could need the operator.
+const attentionTags = (t, a, undrawn) => [
   ...(a.needsYou > 0 ? [tag(t, `${a.needsYou} need you`, t.blocked)] : []),
   ...(a.stuck > 0 ? [tag(t, `${a.stuck} stuck`, t.blocked)] : []),
   ...(a.held > 0 ? [tag(t, `${a.held} held`, t.idle)] : []),
-  ...(a.needsYou + a.stuck + a.held === 0 ? [tag(t, "nothing needs you")] : []),
+  ...(!undrawn && a.needsYou + a.stuck + a.held === 0 ? [tag(t, "nothing needs you")] : []),
 ];
