@@ -38,7 +38,10 @@ if [ -f "$here/recordings/fleet.jsonl" ]; then
 else
   echo "foreman-canvas: replay skipped (record one with tools/record.ts recordings/fleet.jsonl)"
 fi
-if [ -f "$here/addons/godotty/godotty.gdextension" ]; then
+# An installed addon is checked against the fork (or, with no fork named, for
+# being a fork build at all) so a stale one fails the run instead of being tested.
+if [ -n "${GODOTTY_SRC:-}" ] || [ -e "$here/addons/godotty" ]; then
+  "$here/scripts/build-godotty"
   display res://tests/probe.gd
   if command -v hc >/dev/null; then
     display res://tests/typing.gd

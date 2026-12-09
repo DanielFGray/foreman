@@ -26,9 +26,12 @@ builds it once with `GODOTTY_SRC=<the fork's checkout> scripts/build-godotty`
 (or the checkout as an argument). That script runs `cargo build --release` in
 the fork, which needs Rust and Zig 0.15.2 on PATH (no other Zig builds ghostty),
 unless the fork's release build is newer than its sources. It copies the
-library and addon files to `addons/godotty`, which is not checked in, and
-registers the extension with Godot. `scripts/canvas` runs it when the addon is
-missing, so set `GODOTTY_SRC` first.
+library and addon files to `addons/godotty`, which is not checked in, records
+the library's hash and the fork's commit in `addons/godotty/.built-from`, and
+registers the extension with Godot. It does nothing when that install is the
+fork's current build. `scripts/canvas` and `scripts/test` run it first, so with
+`GODOTTY_SRC` set they follow the fork; without it they refuse an addon that is
+not a fork build.
 
 ## How it works
 

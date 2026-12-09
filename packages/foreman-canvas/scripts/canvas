@@ -2,5 +2,5 @@
 # Opens the canvas: every live hc terminal, grouped by project.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-[ -f "$here/addons/godotty/godotty.gdextension" ] || "$here/scripts/build-godotty"
+"$here/scripts/build-godotty"
 exec godot --path "$here" "$@"
