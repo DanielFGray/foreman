@@ -39,6 +39,7 @@ import { TraceRequest } from "./trace-request.ts";
 import { ProductionQuery, ProductionView } from "./production-view.ts";
 import { Candidate, ModelBoard, ModelWrite } from "./models-board.ts";
 import { Published, PublishedRow } from "./published-schema.ts";
+import { PendingQuestion } from "./agent-question.ts";
 import { FactoryView } from "./factory-view.ts";
 import { FloorLayout, PlacedCard } from "./floor-layout.ts";
 import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
@@ -68,6 +69,15 @@ export const FloorPlace = Rpc.make("FloorPlace", {
   payload: { places: S.Array(PlacedCard) },
   success: FloorLayout,
   error: S.Union([RewriteError]),
+});
+
+/**
+ * The question the Claude Code agent in a terminal waits on, read from its
+ * session transcript; null when it asks nothing or runs no Claude Code.
+ */
+export const AgentQuestion = Rpc.make("AgentQuestion", {
+  payload: { terminal: S.String },
+  success: S.NullOr(PendingQuestion),
 });
 
 export const Pipeline = Rpc.make("Pipeline", {
@@ -276,6 +286,7 @@ export const UiContract = RpcGroup.make(
   Factory,
   FloorLayoutStream,
   FloorPlace,
+  AgentQuestion,
   Pipeline,
   Queue,
   PipelineShow,

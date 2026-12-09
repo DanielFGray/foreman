@@ -6,6 +6,7 @@ import { div } from "gpui-kit";
 import { v_flex, InputState, Input } from "gpui-base";
 import { closeOverlay, props, run } from "herdr";
 import { row } from "./parts.js";
+import { sendAnswer } from "./question-send.js";
 import { showTerminal, windowTerminal } from "./show.js";
 
 const ITEM_HEIGHT = 26;
@@ -74,11 +75,22 @@ const pick = (view, item, cx) => {
     return;
   }
   const { act } = item;
+  if (act.do === "none") return;
   if (act.do === "rename") {
     view.renaming = act;
     view.input.set_value(act.current);
     view.input.focus();
     cx.notify();
+    return;
+  }
+  // The popup stays until the keys are sent; a refused answer (the screen
+  // moved on) shows the terminal instead.
+  if (act.do === "answer") {
+    sendAnswer(act.terminal, act.pending, act.index)
+      .then((result) => {
+        if (!result.ok) showTerminal(act.chip);
+      })
+      .finally(close);
     return;
   }
   close();

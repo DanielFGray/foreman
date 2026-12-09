@@ -3,14 +3,18 @@
 // travel as overlay props, so they hold no functions. `confirm`, when present,
 // is the text the item shows after its first click; a second click runs it.
 import { formatAge } from "./power.js";
+import { answerable } from "./question.js";
 
 // How long a state has lasted ("3m", "1h"), empty when herdr gives no time.
 export const ageText = (since, now) => (since === null ? "" : formatAge(Math.max(0, now - since)));
 
 // The menu of a terminal chip (`handsOf` in `floor.js`).
-export const chipMenu = (chip) => {
+// A question the agent waits on (`pending`, `question.js`) comes first, with a
+// item per option when one click can answer it.
+export const chipMenu = (chip, pending) => {
   const target = { terminal: chip.terminal, title: chip.title, status: chip.status };
   return [
+    ...questionItems(chip.terminal, target, pending),
     { id: "show", label: "show", act: { do: "show", chip: target } },
     { id: "window", label: "move to a window", act: { do: "window", chip: target } },
     {
@@ -24,6 +28,22 @@ export const chipMenu = (chip) => {
       confirm: `end ${chip.name}? ends the terminal`,
       act: { do: "run", command: "terminal.kill", args: { terminal: chip.terminal } },
     },
+  ];
+};
+
+const questionItems = (terminal, chip, pending) => {
+  if (pending === undefined || pending === null) return [];
+  const one = pending.questions[0];
+  const text = one.question.length > 40 ? `${one.question.slice(0, 39)}…` : one.question;
+  return [
+    { id: "question", label: `? ${text}`, act: { do: "none" } },
+    ...(answerable(pending)
+      ? one.options.map((option, index) => ({
+          id: `answer:${index}`,
+          label: `answer: ${option.label}`,
+          act: { do: "answer", terminal, chip, pending, index },
+        }))
+      : []),
   ];
 };
 

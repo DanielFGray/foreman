@@ -82,6 +82,9 @@ import {
   windowSpec,
   WINDOWS_KEY,
 } from "./windows.js";
+import { staleAsks } from "./question.js";
+import { sendAnswer } from "./question-send.js";
+import { questionCard } from "./question-view.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
 import { chipMenu, spaceMenu, spaceRows } from "./menu.js";
@@ -102,6 +105,7 @@ const PRODUCTION_REFRESH_MS = 60_000;
 const GLANCE_LINES = 8;
 const PEEK_LINES = 16;
 const PEEK_REFRESH_MS = 2000;
+const ASK_REFRESH_MS = 3000;
 const TABS = ["floor", "production"];
 const SIDE_TABS = ["info", "power"];
 // The opacity of what a floor filter does not light.
@@ -198,6 +202,9 @@ export default class Factory extends View {
     // Each task's window this floor opened: its overlay id, the terminal it
     // shows and its spec, so a tidy can open it again.
     this.windows = new Map();
+    // The questions blocked agents wait on, by terminal (`pollAsks`).
+    this.asks = new Map();
+    this.asking = false;
     // The open start menu, { key, target }, and the agents it offers (read once).
     this.menu = null;
     this.agents = null;
@@ -250,10 +257,65 @@ export default class Factory extends View {
       this.fetchProduction();
       this.fetchPace();
     });
+    cx.timer.every(ASK_REFRESH_MS, () => this.pollAsks());
     // Only the selected token's agent is polled.
     cx.timer.every(PEEK_REFRESH_MS, () => {
       const token = this.selectedToken();
       if (token?.terminal != null) this.readScreen(token, PEEK_LINES, "peek");
+    });
+  }
+
+  // Asks foreman for the question of each blocked Claude Code agent (`staleAsks`
+  // picks them); `asks` holds the answers by terminal, `{ since, pending, sent? }`.
+  pollAsks() {
+    const { drop, ask } = staleAsks(this.asks, agents());
+    for (const terminal of drop) this.asks.delete(terminal);
+    if (ask.length === 0 || this.asking) return;
+    this.asking = true;
+    this.later(async () => {
+      for (const terminal of ask) {
+        const since = agents().find((agent) => agent.address === terminal)?.since ?? null;
+        try {
+          const pending = await this.client.call("AgentQuestion", { terminal });
+          this.asks.set(terminal, { since, pending });
+        } catch {
+          // foreman's UI server is down; the next round asks again.
+        }
+      }
+      this.asking = false;
+      this.redraw();
+    });
+  }
+
+  // The asked question of a terminal as the cards draw it, or undefined.
+  askOf(terminal) {
+    const entry = terminal == null ? undefined : this.asks.get(terminal);
+    return entry?.pending == null ? undefined : entry;
+  }
+
+  // The card of a terminal's question, or nothing when it asks none.
+  askCard(t, terminal, title) {
+    const entry = this.askOf(terminal);
+    if (entry === undefined) return [];
+    return [
+      questionCard(t, `ask-${terminal}-${title}`, entry, {
+        answer: (index, cx) => this.answerAsk(terminal, entry, index, cx),
+        open: () => showTerminal({ terminal, title, status: "blocked" }),
+      }),
+    ];
+  }
+
+  // Presses the keys of option `index`; a refusal shows in the side panel.
+  answerAsk(terminal, entry, index, cx) {
+    const label = entry.pending.questions[0].options[index].label;
+    cx.spawn(async (cx) => {
+      const result = await sendAnswer(terminal, entry.pending, index).catch((error) => ({
+        ok: false,
+        why: reasonOf(error),
+      }));
+      if (result.ok) this.asks.set(terminal, { ...entry, sent: label });
+      else this.flash = { text: `could not answer: ${result.why}`, failed: true };
+      cx.notify();
     });
   }
 
@@ -581,7 +643,7 @@ export default class Factory extends View {
     const strip = (list) =>
       handStrip(t, list, this.zoom, {
         onOpen: (chip) => showTerminal(chip),
-        onMenu: (chip) => this.openMenu(chip.name, chipMenu(chip)),
+        onMenu: (chip) => this.openMenu(chip.name, chipMenu(chip, this.askOf(chip.terminal)?.pending)),
         onHover: (chip) =>
           this.readScreen({ key: chip.terminal, terminal: chip.terminal }, GLANCE_LINES, "glance"),
         preview: (chip) => (this.glance?.key === chip.terminal ? this.glance.text : ""),
@@ -1735,7 +1797,7 @@ export default class Factory extends View {
       .cursor_pointer()
       .hover((s) => s.border_color(t.accent))
       .tooltip(
-        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${doing === "" ? "" : `\n${doing}`}${pace === null ? "" : `\n${paceText(pace)}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.glance?.key === token.key && this.glance.text !== "" ? `\n\n${this.glance.text}` : ""}`,
+        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${doing === "" ? "" : `\n${doing}`}${pace === null ? "" : `\n${paceText(pace)}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.askOf(token.terminal) === undefined ? "" : `\nasks: ${this.askOf(token.terminal).pending.questions[0].question}`}${this.glance?.key === token.key && this.glance.text !== "" ? `\n\n${this.glance.text}` : ""}`,
       )
       .on_hover((hovered) => {
         if (hovered && token.terminal !== null) this.readScreen(token, GLANCE_LINES, "glance");
@@ -1854,6 +1916,7 @@ export default class Factory extends View {
       .gap(10)
       .when(inspector !== null, (el) => el.child(inspector))
       .when(token !== undefined, (el) => el.child(this.detail(t, token)))
+      .children(token === undefined ? [] : this.askCard(t, token.terminal, token.label))
       .child(this.findings(t))
       .child(
         div()
@@ -1862,7 +1925,7 @@ export default class Factory extends View {
       )
       .children(
         needs.agents.map((agent) =>
-          row(t, `needs-${agent.terminal}`, () =>
+          v_flex().gap(4).child(row(t, `needs-${agent.terminal}`, () =>
             showTerminal({ terminal: agent.terminal, title: agent.title, status: "blocked" }),
           )
             .flex()
@@ -1874,7 +1937,8 @@ export default class Factory extends View {
             .border_color(t.blocked)
             .tooltip("Show this terminal")
             .child(div().child(`${agent.program}: ${agent.title}`))
-            .child(div().text_color(t.muted).text_size(11).child(agent.space)),
+            .child(div().text_color(t.muted).text_size(11).child(agent.space)))
+            .children(this.askCard(t, agent.terminal, agent.title)),
         ),
       )
       .children(
