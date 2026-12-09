@@ -80,7 +80,10 @@ describe("doctor", () => {
   });
 
   test("an undrawn project fails with the start command", () => {
-    const checks = doctorChecks({ ...healthy, projects: [{ name: "app", directory: "/b/app", present: true, drawn: false }] });
+    const checks = doctorChecks({
+      ...healthy,
+      projects: [{ name: "app", directory: "/b/app", present: true, drawn: false }],
+    });
     const bad = checks.find((c) => !c.ok);
     expect(bad?.name).toBe("pipeline app");
     expect(bad?.fix).toContain("StartFrom");
@@ -97,9 +100,10 @@ describe("doctor", () => {
   test("a paused fleet offers resume, and a check about one project names it", () => {
     const paused = doctorChecks({ ...healthy, policy: { mode: "paused" } }).find((c) => !c.ok);
     expect(paused?.act).toBe("resume");
-    const undrawn = doctorChecks({ ...healthy, projects: [{ name: "app", directory: "/b/app", present: true, drawn: false }] }).find(
-      (c) => !c.ok,
-    );
+    const undrawn = doctorChecks({
+      ...healthy,
+      projects: [{ name: "app", directory: "/b/app", present: true, drawn: false }],
+    }).find((c) => !c.ok);
     expect(undrawn).toMatchObject({ project: "app" });
   });
 
