@@ -10,6 +10,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { chip } from "./parts.js";
+import { clearingOf } from "./scopes.js";
 import { refusalOf } from "./status.js";
 
 // A graph card is wide enough for a few words a line. Its title wraps instead
@@ -70,7 +71,9 @@ export class Tasks {
     this.run(ids.flatMap((id) => steps.map((step) => ["policy", "set", step, "on", "--scope", id])), cx);
   }
 
-  clearScope(scope, cx) { this.run([["policy", "clear", "--scope", scope]], cx); }
+  clearScopes(scopes, cx) {
+    this.run(scopes.map((scope) => ["policy", "clear", "--scope", scope]), cx);
+  }
 
   // A click picks the card alone, or unpicks it when it was the one picked; a
   // shift-click adds it to the picked cards or takes it out.
@@ -108,7 +111,7 @@ export class Tasks {
     // The pick row keeps one height, picked or not, so a pick never moves the
     // cards under the pointer before the next click.
     const row = h_flex().h(22).flex_none().gap(6).items_center().overflow_hidden();
-    const scoped = one !== null && one.modes.some((m) => m.scope !== null);
+    const clearing = one === null ? null : clearingOf(one);
     return v_flex().px(GAP).py(4).gap(3).bg(t.chrome).border_b(1).border_color(t.border)
       .child(div().text_color(t.muted).truncate().child(stepsLine(steps, heldSteps)))
       .child(picked.length === 0
@@ -116,7 +119,7 @@ export class Tasks {
         : row
           .child(div().flex_none().child(one === null ? `${picked.length} picked` : one.id))
           .when(heldSteps.length > 0, (el) => el.child(chip(t, picked.length === 1 ? "send through" : `send ${picked.length} through`, "send-through", (cx) => this.sendThrough(picked.map((item) => item.id), cx)).flex_none()))
-          .when(scoped, (el) => el.child(chip(t, one.modes.some((m) => m.scope === one.id) ? "clear" : "clear the epic's modes", "clear-modes", (cx) => this.clearScope(one.id, cx)).flex_none()))
+          .when(clearing !== null, (el) => el.child(chip(t, clearing.label, "clear-modes", (cx) => this.clearScopes(clearing.scopes, cx)).flex_none()))
           .child(chip(t, "clear", "clear-picked", (cx) => { this.picked = new Set(); cx.notify(); }).flex_none())
           .when(one !== null, (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(one.title))));
   }

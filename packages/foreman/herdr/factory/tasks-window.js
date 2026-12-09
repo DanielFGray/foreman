@@ -40,7 +40,7 @@ export const initTasks = (view, cx) => {
   view.signature = null;
   view.loading = false;
   view.flash = null;
-  // The picked task ids, and the tasks a send-through waits on the operator.s
+  // The picked task ids, and the tasks a send-through waits on the operator's
   // confirmation for (null while none does).
   view.picks = new Set();
   view.confirming = null;
@@ -235,10 +235,8 @@ const confirmation = (t, view, graph) => {
             t,
             "tasks-confirm",
             "Confirm",
-            (cx) => {
-              const tasks = sendSetOf(view.picks, graph);
-              act(view, cx, `set ${tasks.length}`, sendCalls(graph.heldSteps, tasks));
-            },
+            (cx) =>
+              act(view, cx, `set ${view.confirming.length}`, sendCalls(graph.heldSteps, view.confirming)),
             { kind: "primary" },
           ),
         )
