@@ -8,10 +8,11 @@
 // `PipelineGraph` call gives the tree, and the `Factory` stream gives the
 // tokens that name each task's step and tell when to ask for the tree again.
 //
-// A click picks a task (shift-click adds or removes one). Grant lists the picks
-// and what they wait for (`grant-set.js`) for a confirmation, then sends one
-// `PolicyGrant` per task with the graph's `grantSteps`; Revoke sends
-// `PolicyRevoke` for each picked task that holds a grant.
+// A click picks a task (shift-click adds or removes one). Send through lists
+// the picks and what they wait for (`send-set.js`) for a confirmation, then
+// sends one `PolicySet` per task per held step, setting the task's own mode to
+// `on`; Clear sends `PolicyClear` for each picked task whose own scope holds a
+// mode.
 import { div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, closeOverlay, openOverlay, props } from "herdr";
@@ -20,7 +21,7 @@ import { button, card } from "./parts.js";
 import { reasonOf } from "./reason.js";
 import { fade } from "./style.js";
 import { openPipeline } from "./pipeline-window.js";
-import { confirmLines, grantSetOf, offerOf, pickedAfter, picksIn } from "./grant-set.js";
+import { confirmLines, offerOf, pickedAfter, picksIn, sendSetOf } from "./send-set.js";
 import { layoutOf, nodeStateOf, tokenIndex, tokensSignature } from "./tech-tree.js";
 import { tasksSpec } from "./windows.js";
 
@@ -39,7 +40,7 @@ export const initTasks = (view, cx) => {
   view.signature = null;
   view.loading = false;
   view.flash = null;
-  // The picked task ids, and the tasks a grant waits on the operator's
+  // The picked task ids, and the tasks a send-through waits on the operator.s
   // confirmation for (null while none does).
   view.picks = new Set();
   view.confirming = null;
@@ -98,7 +99,7 @@ const loadGraph = (view, cx) => {
 };
 
 // Runs the calls in order, says what happened on the flash line and loads the
-// tree again, so a mark follows the grant it shows.
+// tree again, so a mark follows the modes it shows.
 const act = (view, cx, done, calls) => {
   view.flash = null;
   view.confirming = null;
@@ -115,8 +116,10 @@ const act = (view, cx, done, calls) => {
   cx.notify();
 };
 
-const grantCalls = (graph, tasks) =>
-  tasks.map((task) => ["PolicyGrant", { scope: task.id, steps: graph.grantSteps }]);
+const sendCalls = (held, tasks) =>
+  tasks.flatMap((task) =>
+    held.map((step) => ["PolicySet", { step, mode: "on", scope: task.id }]),
+  );
 
 export const tasksView = (t, view) =>
   v_flex()
@@ -171,8 +174,8 @@ const body = (t, view) => {
   return v_flex().gap(10).child(actions(t, view, graph)).child(tree(t, view, layoutOf(graph)));
 };
 
-// The row above the tree: what is picked, and the Grant and Revoke buttons; or,
-// while a grant waits for confirmation, the tasks it covers.
+// The row above the tree: what is picked, and the Send through and Clear
+// buttons; or, while a send-through waits for confirmation, the tasks it covers.
 const actions = (t, view, graph) => {
   if (view.confirming !== null) return confirmation(t, view, graph);
   const offer = offerOf(graph, view.picks);
@@ -182,32 +185,35 @@ const actions = (t, view, graph) => {
     .child(
       button(
         t,
-        "tasks-grant",
-        "Grant",
+        "tasks-send",
+        "Send through",
         (cx) => {
-          if (offer.grant.why !== null) view.flash = { text: offer.grant.why, failed: false };
-          else view.confirming = grantSetOf(view.picks, graph);
+          if (offer.send.why !== null) view.flash = { text: offer.send.why, failed: false };
+          else view.confirming = sendSetOf(view.picks, graph);
           cx.notify();
         },
-        { kind: offer.grant.why === null ? "primary" : "plain" },
-      ).when(offer.grant.why !== null, (el) => el.opacity(0.5)),
+        { kind: offer.send.why === null ? "primary" : "plain" },
+      ).when(offer.send.why !== null, (el) => el.opacity(0.5)),
     )
     .when(offer.revoke.length > 0, (el) =>
       el.child(
-        button(t, "tasks-revoke", `Revoke ${offer.revoke.length}`, (cx) =>
+        button(t, "tasks-clear", `Clear ${offer.revoke.length}`, (cx) =>
           act(
             view,
             cx,
-            `revoked ${offer.revoke.length}`,
-            offer.revoke.map((id) => ["PolicyRevoke", { scope: id }]),
+            `cleared ${offer.revoke.length}`,
+            offer.revoke.map((id) => ["PolicyClear", { scope: id }]),
           ),
-        ).tooltip("Take back the grant of each picked task that has one."),
+        ).tooltip("Take back each picked task's own modes."),
       ),
     )
     .child(
       div()
         .text_color(t.muted)
-        .child(offer.grant.why ?? `${view.picks.size} picked. A grant covers what they wait for too.`),
+        .child(
+          offer.send.why ??
+            `${view.picks.size} picked. Send through sets the modes of what they wait for too.`,
+        ),
     );
 };
 
@@ -229,8 +235,10 @@ const confirmation = (t, view, graph) => {
             t,
             "tasks-confirm",
             "Confirm",
-            (cx) =>
-              act(view, cx, `granted ${view.confirming.length}`, grantCalls(graph, view.confirming)),
+            (cx) => {
+              const tasks = sendSetOf(view.picks, graph);
+              act(view, cx, `set ${tasks.length}`, sendCalls(graph.heldSteps, tasks));
+            },
             { kind: "primary" },
           ),
         )
@@ -341,7 +349,7 @@ const nodeView = (t, view, node, token) => {
         )
         .when(state.active, (el) => el.child(stepLink(t, view, item, state, open)))
         .child(div().flex_1())
-        .when(state.granted, (el) => el.child(grantMark(t, item.grant))),
+        .when(state.scoped, (el) => el.child(modeMark(t, item.modes))),
     );
 };
 
@@ -362,15 +370,18 @@ const stepLink = (t, view, item, state, open) =>
     )
     .child(`${state.step ?? "in progress"}${open ? " ›" : ""}`);
 
-// A granted task's mark: what the grant lets the dispatcher take.
-const grantMark = (t, grant) =>
-  div()
+// A card's scope modes in a few words: which steps an own or epic entry
+// decides, and the scopes behind them.
+const modeMark = (t, modes) => {
+  const scoped = modes.filter((one) => one.scope !== null);
+  const what = scoped.map((one) => `${one.step}:${one.mode}`).join(", ");
+  const scopes = [...new Set(scoped.map((one) => one.scope))];
+  return div()
     .flex_none()
     .text_color(t.done)
-    .tooltip(
-      `granted: ${grant.steps.join(", ")}${grant.left === null ? "" : `, ${grant.left} left`}`,
-    )
-    .child("✓ granted");
+    .tooltip(`${what} by ${scopes.join(", ")}`)
+    .child(scoped.length === 1 ? what : `${what} set`);
+};
 
 const tooltipOf = (item, state) =>
   [

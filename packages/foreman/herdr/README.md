@@ -10,11 +10,11 @@ Over every view: the view switch (Pipeline / Tasks / Models), the project,
 what the dispatcher is doing, the age of its last reading, pause or resume,
 the agent limit, and the `fleet defaults` chip. The chip opens a strip with
 each step's fleet-wide mode (author, climb, review, publish, land; each chip
-cycles on, ask, off with `foreman policy set <step> <mode>`) and each grant
-with a revoke button.
+cycles on, ask, off with `foreman policy set <step> <mode>`) and each scope's
+modes with a clear button.
 
 The dispatcher's state is as the file names it: `running`, `paused`, `idle`
-(no step on and no grant, so it only reads), `failed` (`foreman serve` is
+(no step on at any level, so it only reads), `failed` (`foreman serve` is
 starting it again), `stale` (no reading for two minutes), `no dispatcher` (the
 file was written by a one-shot `foreman status`) or `offline` (no file).
 
@@ -45,7 +45,8 @@ stop this project's pipeline.
 - **Tasks** has two modes, picked by a switch inside it, and the pane keeps
   the last one picked in its own `localStorage`.
   - **Board**: the dispatcher's six board columns. Drag a Queue card onto
-    Authoring to grant it the steps the pipeline gates on. In each column, an
+    Authoring to set the task's own mode to `on` for the steps the policy
+    holds. In each column, an
     epic's cards follow its head (its title and how many of its tasks are
     done); a click on the head folds the epic in every column, and the pane
     keeps the fold. Click a card to open its detail under the board:
@@ -57,7 +58,7 @@ stop this project's pipeline.
     `allow <step>` chip for each gate an ask holds it at.
   - **Graph**: the project's open and claimed tasks by what each waits for
     (`foreman pipeline graph <project> --json`). Pick cards, then `send
-    through` grants each one the pipeline's gated steps.
+    through` sets each one's own mode to `on` for the steps the policy holds.
 
 - **Models** (`foreman ladder --json`): a column per ladder level that holds
   an enabled rung, cheapest first; Available, every disabled rung and every
@@ -129,4 +130,5 @@ Both are optional:
 
 - `complete` and `intervene` need an answer the pane has no input for. Run
   them from the command line.
-- A count on a grant is set with `foreman policy grant` from the command line.
+- A mode on an outer epic, or a scope over several tasks at once, is set with
+  `foreman policy set <step> <mode> --scope <id>` from the command line.

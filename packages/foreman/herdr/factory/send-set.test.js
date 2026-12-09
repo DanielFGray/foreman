@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { confirmLines, grantSetOf, offerOf, pickedAfter, picksIn } from "./grant-set.js";
+import { confirmLines, offerOf, pickedAfter, picksIn, sendSetOf } from "./send-set.js";
 
 const item = (id, waitsFor = [], extra = {}) => ({
   id,
@@ -7,11 +7,16 @@ const item = (id, waitsFor = [], extra = {}) => ({
   type: "task",
   status: "open",
   waitsFor,
-  grant: null,
+  modes: [],
   ...extra,
 });
-const graph = (items, grantSteps = ["author"]) => ({ project: "p", items, edges: [], steps: [], grantSteps });
-const granted = { scope: "x", steps: ["author"], left: null };
+const graph = (items, heldSteps = ["author"]) => ({
+  project: "p",
+  items,
+  edges: [],
+  steps: [],
+  heldSteps,
+});
 const ids = (tasks) => tasks.map((task) => task.id);
 
 describe("pickedAfter", () => {
@@ -36,66 +41,84 @@ describe("picksIn", () => {
   });
 });
 
-describe("grantSetOf", () => {
+describe("sendSetOf", () => {
   test("an unlocked pick is the whole set", () => {
-    expect(ids(grantSetOf(new Set(["a"]), graph([item("a"), item("b")])))).toEqual(["a"]);
+    expect(ids(sendSetOf(new Set(["a"]), graph([item("a"), item("b")])))).toEqual(["a"]);
   });
 
   test("a locked pick brings every prerequisite, transitively, prerequisites first", () => {
     const g = graph([item("c", ["b"]), item("b", ["a"]), item("a"), item("z")]);
-    expect(ids(grantSetOf(new Set(["c"]), g))).toEqual(["a", "b", "c"]);
+    expect(ids(sendSetOf(new Set(["c"]), g))).toEqual(["a", "b", "c"]);
   });
 
   test("a task reached twice is listed once", () => {
     const g = graph([item("d", ["b", "c"]), item("b", ["a"]), item("c", ["a"]), item("a")]);
-    expect(ids(grantSetOf(new Set(["d", "b"]), g))).toEqual(["a", "b", "c", "d"]);
+    expect(ids(sendSetOf(new Set(["d", "b"]), g))).toEqual(["a", "b", "c", "d"]);
   });
 
   test("a prerequisite outside the graph is listed by id", () => {
-    const tasks = grantSetOf(new Set(["a"]), graph([item("a", ["far"])]));
+    const tasks = sendSetOf(new Set(["a"]), graph([item("a", ["far"])]));
     expect(tasks).toEqual([
       { id: "far", title: null, outside: true },
       { id: "a", title: "title a", outside: false },
     ]);
   });
 
-  test("a task that is already granted is left out", () => {
-    const g = graph([item("b", ["a"]), item("a", [], { grant: granted })]);
-    expect(ids(grantSetOf(new Set(["b"]), g))).toEqual(["b"]);
+  test("a task whose scopes already run every held step is left out", () => {
+    const g = graph([
+      item("b", ["a"]),
+      item("a", [], { modes: [{ step: "author", mode: "on", scope: "ep" }] }),
+    ]);
+    expect(ids(sendSetOf(new Set(["b"]), g))).toEqual(["b"]);
+  });
+
+  test("a task whose own mode is off is not left out, and neither is one whose scope narrows", () => {
+    const g = graph([
+      item("a", [], { modes: [{ step: "author", mode: "off", scope: "a" }] }),
+      item("e", [], { modes: [{ step: "author", mode: "off", scope: "ep" }] }),
+    ]);
+    expect(ids(sendSetOf(new Set(["a", "e"]), g))).toEqual(["a", "e"]);
   });
 
   test("a cycle ends", () => {
     const g = graph([item("a", ["b"]), item("b", ["a"])]);
-    expect(ids(grantSetOf(new Set(["a"]), g)).sort()).toEqual(["a", "b"]);
+    expect(ids(sendSetOf(new Set(["a"]), g)).sort()).toEqual(["a", "b"]);
   });
 });
 
 describe("confirmLines", () => {
   test("a heading with the count, then id and title", () => {
-    const tasks = grantSetOf(new Set(["b"]), graph([item("b", ["a"]), item("a")]));
-    expect(confirmLines(tasks)).toEqual(["This grants 2 tasks:", "a title a", "b title b"]);
+    const tasks = sendSetOf(new Set(["b"]), graph([item("b", ["a"]), item("a")]));
+    expect(confirmLines(tasks)).toEqual([
+      "This sets the modes of 2 tasks:",
+      "a title a",
+      "b title b",
+    ]);
   });
   test("one task is singular; an outside one says so", () => {
     expect(confirmLines([{ id: "far", title: null, outside: true }])).toEqual([
-      "This grants 1 task:",
+      "This sets the modes of 1 task:",
       "far (outside this view)",
     ]);
   });
 });
 
 describe("offerOf", () => {
-  test("grant is open for an ungranted pick", () => {
-    expect(offerOf(graph([item("a")]), new Set(["a"]))).toEqual({ grant: { why: null }, revoke: [] });
+  test("send is open for an unmarked pick", () => {
+    expect(offerOf(graph([item("a")]), new Set(["a"]))).toEqual({ send: { why: null }, revoke: [] });
   });
-  test("no gated step left to grant says why", () => {
-    expect(offerOf(graph([item("a")], []), new Set(["a"])).grant.why).toContain("already on");
+  test("no held step left says why", () => {
+    expect(offerOf(graph([item("a")], []), new Set(["a"])).send.why).toContain("already on");
   });
   test("no pick says how to pick", () => {
-    expect(offerOf(graph([item("a")]), new Set()).grant.why).toContain("Click");
+    expect(offerOf(graph([item("a")]), new Set()).send.why).toContain("Click");
   });
-  test("a granted pick offers revoke and nothing to grant", () => {
-    const g = graph([item("a", [], { grant: granted })]);
-    expect(offerOf(g, new Set(["a"]))).toMatchObject({ revoke: ["a"] });
-    expect(offerOf(g, new Set(["a"])).grant.why).toContain("already granted");
+  test("a pick whose own scope holds a mode offers clear, and send stays open", () => {
+    const g = graph([item("a", [], { modes: [{ step: "author", mode: "off", scope: "a" }] })]);
+    expect(offerOf(g, new Set(["a"]))).toMatchObject({ revoke: ["a"], send: { why: null } });
+  });
+  test("a mode another scope set is not clearable from this card", () => {
+    const g = graph([item("a", [], { modes: [{ step: "author", mode: "on", scope: "ep" }] })]);
+    expect(offerOf(g, new Set(["a"])).revoke).toEqual([]);
   });
 });

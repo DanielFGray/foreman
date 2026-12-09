@@ -22,7 +22,7 @@ const WAITING = {
 };
 
 // What the dispatcher is doing, as the file names it: running, paused, idle
-// (no step on and no grant) or failed (its host is starting it again). A file
+// (every step off at every level) or failed (its host is starting it again). A file
 // a one-shot `foreman status` wrote names no dispatcher, and a reading older
 // than STALE_MS is stale. `age` is in milliseconds, or null with no reading.
 export const dispatcherState = (published, now) => {

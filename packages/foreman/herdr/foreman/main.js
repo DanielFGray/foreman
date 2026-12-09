@@ -85,7 +85,7 @@ import {
 } from "./status.js";
 
 // The state.json version this pane reads; bumped with PUBLISHED_VERSION.
-const VERSION = 8;
+const VERSION = 9;
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 2.5;
 // Fit never shrinks the drawing past this, so its words stay legible; a
@@ -258,8 +258,8 @@ export default class Foreman extends View {
 
   // Reads the drawing again when the pipelines, drafts or policy file
   // changes, and the published file when the dispatcher publishes. Both live
-  // in folders herdr can watch. The task graph is read again on both: grants
-  // live in the policy file, and a publish follows each change to the tasks.
+  // in folders herdr can watch. The task graph is read again on both: scope
+  // modes live in the policy file, and a publish follows each change to the tasks.
   //
   // Each folder has one loop, and its flag says whether it runs, so the timer
   // restarts only the loop that failed. Every loop holds one host task while it
@@ -400,9 +400,10 @@ export default class Foreman extends View {
     return this.published?.projects.find((one) => one.name === project);
   }
 
-  // The steps a grant from a board gives a task of this project.
-  grantSteps() {
-    return this.projectInfo()?.grantSteps ?? [];
+  // The gated steps the policy holds for this project's tasks: the ones a
+  // drop onto a task widens by setting its own mode to `on`.
+  heldSteps() {
+    return this.projectInfo()?.heldSteps ?? [];
   }
 
   loadDrawing(cx) {
@@ -503,6 +504,28 @@ export default class Foreman extends View {
       this.busy = false;
       if (result.code !== 0) this.problem = refusalOf(result);
       after(result.code === 0, cx);
+    });
+  }
+
+  // Runs each command in turn, stopping at the first refusal: one action that
+  // writes several settings, such as a drop that sets a task's own mode for
+  // every held step.
+  actEach(commands, cx, after) {
+    this.busy = true;
+    this.problem = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let code = 0;
+      for (const args of commands) {
+        const result = await this.foreman(args);
+        if (result.code !== 0) {
+          this.problem = refusalOf(result);
+          code = result.code;
+          break;
+        }
+      }
+      this.busy = false;
+      after(code === 0, cx);
     });
   }
 
