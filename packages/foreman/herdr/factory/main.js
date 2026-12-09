@@ -68,6 +68,8 @@ import { findingsOf, findingText } from "./findings.js";
 import { projectDrawing } from "./drawing.js";
 import { cardOf, detailOf } from "./card.js";
 import { CARD_WIDTH, cardView } from "./card-view.js";
+import { cardClass } from "./card-entity.js";
+import { cardMoves, cardPropsOf } from "./card-props.js";
 import { alignedRect, centeredAt, fillZoom, fitZoom, masonry, minimapOf, revealRect } from "./view.js";
 import { Desk } from "./desk.js";
 import { Drag } from "./drag.js";
@@ -88,7 +90,7 @@ import { readAsk, sendAnswer, stillShown } from "./question-send.js";
 import { questionCard } from "./question-view.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
-import { chipMenu, spaceMenu, spaceRows, tokenMenu } from "./menu.js";
+import { ageText, chipMenu, spaceMenu, spaceRows, tokenMenu } from "./menu.js";
 import { initMenu, menuSize, menuView } from "./menu-view.js";
 import { initSay, openSay, sayView } from "./say-view.js";
 import { sayChoices } from "./say.js";
@@ -120,6 +122,8 @@ const DIM = 0.3;
 const STANDARDS = ["checkout", "worktree", "direct"];
 // The most rows the switcher shows at once.
 const SWITCHER_ROWS = 10;
+// How long after a floor render the retained cards are brought up to date.
+const SYNC_MS = 30;
 
 // Event and measured sizes are window pixels; the scroll handle and layout use script pixels.
 const windowZoom = () => Number(settings().zoom) || 1;
@@ -166,6 +170,14 @@ export default class Factory extends View {
     // its line, the view goal being settled (`applyGoal`), the key of the token
     // the view follows, and the rectangle the next frame scrolls to reveal.
     this.lineSizes = new Map();
+    // Each project's retained summary card (`card-entity.js`) and the stamp of
+    // the props it last got (`syncCards`); `themed` counts theme changes.
+    this.cards = new Map();
+    this.cardStamps = new Map();
+    this.cardClass = cardClass(this);
+    this.themed = 0;
+    this.themeKey = null;
+    this.syncing = false;
     // Where the operator placed each card (foreman's `FloorLayout`, project to
     // `{ x, y }` at zoom 1), and the card being dragged: its project, its place
     // when the press began and its size, at zoom 1.
@@ -212,6 +224,9 @@ export default class Factory extends View {
     // event handler's cx has expired, so every redraw from a stream uses it,
     // and so does work a stream value starts.
     this.redraw = () => cx.notify();
+    // The floor's own context, for a handler that runs under a card's: its
+    // `notify` would redraw only that card.
+    this.floorCx = cx;
     this.after = (ms, fn) => cx.timer.after(ms, fn);
     this.later = (fn) => cx.spawn(async (cx) => fn(cx));
     // Each task's window this floor opened: its overlay id, the terminal it
@@ -242,6 +257,7 @@ export default class Factory extends View {
           ...floor.lines.filter((line) => !line.box.outside).map((line) => line.box.project),
           ...floor.idle,
         ]);
+        this.syncCards(cx);
         this.redraw();
       },
       (reason) => {
@@ -711,7 +727,9 @@ export default class Factory extends View {
   }
 
   // The hand strip's props: what a click, a right-click and a hover do.
-  handsOf(t, chips) {
+  // `shown` is what the strip reads of the floor: the terminals a filter dims,
+  // their RAM badges, screen previews and ages. A card passes its props'.
+  handsOf(t, chips, shown = this.shownNow(chips)) {
     const strip = (list) =>
       handStrip(t, list, this.zoom, {
         onOpen: (chip) => showTerminal(chip),
@@ -720,20 +738,31 @@ export default class Factory extends View {
           this.readScreen({ key: chip.terminal, terminal: chip.terminal }, GLANCE_LINES, "glance");
           this.readHistory(chip.terminal);
         },
-        preview: (chip) => this.glanceOf(chip.terminal, chip.terminal),
-        badges: this.badges()?.terminals ?? new Map(),
-        now: Date.now(),
+        preview: (chip) => shown.preview(chip.terminal),
+        badges: shown.badges,
+        age: (chip) => shown.age(chip.terminal),
       });
-    if (this.lit === null) return strip(chips);
+    if (shown.dimmed.size === 0) return strip(chips);
     // A strip dims whole, so a filter splits it: lit chips, then the dimmed.
-    const bright = chips.filter((chip) => this.isLit(chip.terminal));
-    const dimmed = chips.filter((chip) => !this.isLit(chip.terminal));
+    const bright = chips.filter((chip) => !shown.dimmed.has(chip.terminal));
+    const dimmed = chips.filter((chip) => shown.dimmed.has(chip.terminal));
     return h_flex()
       .flex_wrap()
       .items_center()
       .gap(4 * this.zoom)
       .when(bright.length > 0, (el) => el.child(strip(bright)))
       .when(dimmed.length > 0, (el) => el.child(strip(dimmed).opacity(DIM)));
+  }
+
+  // What `handsOf` reads of the floor, as of now.
+  shownNow(chips) {
+    const now = Date.now();
+    return {
+      dimmed: new Set(chips.filter((chip) => !this.isLit(chip.terminal)).map((chip) => chip.terminal)),
+      badges: this.badges()?.terminals ?? new Map(),
+      preview: (terminal) => this.glanceOf(terminal, terminal),
+      age: (terminal) => ageText(chips.find((chip) => chip.terminal === terminal)?.since ?? null, now),
+    };
   }
 
   // Opens a right-click menu (`menu.js`) as a popup at the pointer; the popup is
@@ -767,11 +796,11 @@ export default class Factory extends View {
         chip(t, open ? "×" : "+", `start-${key}`, (cx) => {
           this.menu = open ? null : { key };
           if (!open && this.agents === null)
-            cx.spawn(async (cx) => {
+            cx.spawn(async () => {
               this.agents = (await knownAgents({})).filter((agent) => agent.installed);
-              cx.notify();
+              this.redraw();
             });
-          cx.notify();
+          this.redraw();
         }),
       )
       .when(open, (el) =>
@@ -781,7 +810,7 @@ export default class Factory extends View {
               const [command, payload] = startCommand(target, choice.run);
               run(command, payload);
               this.menu = null;
-              cx.notify();
+              this.redraw();
             }),
           ),
         ),
@@ -1176,7 +1205,7 @@ export default class Factory extends View {
     this.lineSizes.set(project, next);
     if (last !== undefined && last.zoom === next.zoom) this.pushFrom(project, cx);
     this.applyGoal();
-    cx.notify();
+    this.redraw();
   }
 
   productionTab(t) {
@@ -1384,30 +1413,16 @@ export default class Factory extends View {
     const f = this.factory;
     if (f === null) return div();
     const floor = floorOf(f);
-    const hands = handsOf(
-      f.boxes,
-      spaces(),
-      panes(),
-      f.boxes.flatMap((box) => box.tokens.map((token) => token.terminal)),
-      agents(),
-    );
+    const hands = this.handsNow(f);
     const tiles = hands.unplaced;
-    const findings = findingsOf(
-      this.production,
-      f.boxes.map((box) => ({
-        project: box.project,
-        drawing: this.desk.drawingOf(box.project),
-        tokens: box.tokens,
-      })),
-      f.power ?? null,
-    );
+    this.scheduleSync();
     const open = this.openProjects();
     const place = ({ box, waitsFor = [] }, free) => {
       const chips = hands.byProject.get(box.project) ?? [];
       const spaceIds = hands.spaceIds.get(box.project) ?? [];
       return box.outside || this.isWide(box.project, open)
         ? this.line(t, { box, waitsFor }, chips, spaceIds, !free && this.expanded.has(box.project))
-        : this.summary(t, box, chips, spaceIds, findings);
+        : (this.cards.get(box.project) ?? div());
     };
     const boxes = [
       ...floor.lines,
@@ -1538,49 +1553,141 @@ export default class Factory extends View {
       .when(chips.length > 0, (el) => el.child(this.handsOf(t, chips)));
   }
 
-  // A project's summary card (`card.js`), the line's default look.
-  summary(t, box, chips, spaceIds, findings) {
-    const data = cardOf(box, this.production, this.factory.power ?? null, findings, this.desk.drawingOf(box.project));
-    const lit = this.isLit(
-      ...box.tokens.flatMap((token) => [token.key, token.terminal]),
-      ...chips.map((chip) => chip.terminal),
+  // The terminals as the floor places them, read from herdr-app's live lists.
+  handsNow(f) {
+    return handsOf(
+      f.boxes,
+      spaces(),
+      panes(),
+      f.boxes.flatMap((box) => box.tokens.map((token) => token.terminal)),
+      agents(),
     );
-    return this.draggable(cardView(t, data, this.zoom, {
-      on: {
-        expand: (cx) => this.setExpanded(box.project, true, cx),
-        say: () => openSay(box.project, this.sayChoices()),
-        draw: (cx) => {
-          this.setExpanded(box.project, true, cx);
-          this.desk.select(box.project, null, cx);
+  }
+
+  // Runs `syncCards` once, after the render that asked: herdr-app's live data
+  // (agents, panes, theme) rebuilds only this view, and a retained card can be
+  // updated from a task, never from a render.
+  scheduleSync() {
+    if (this.syncing || this.after === undefined) return;
+    this.syncing = true;
+    this.after(SYNC_MS, (cx) => {
+      this.syncing = false;
+      this.syncCards(cx);
+    });
+  }
+
+  // Brings each project's retained card (`card-entity.js`) in line with the
+  // floor: creates the missing, pushes props to a card whose props changed,
+  // releases a card whose project left. Everything a card draws is in its
+  // props (`cardPropsOf`), so a card re-renders exactly when one of them changes.
+  // `cx` is a context legal for `cx.new`: init's, or a timer's.
+  syncCards(cx) {
+    const f = this.factory;
+    if (f === null) return;
+    const themeKey = JSON.stringify(theme());
+    if (themeKey !== this.themeKey) {
+      this.themeKey = themeKey;
+      this.themed += 1;
+    }
+    const hands = this.handsNow(f);
+    const findings = findingsOf(
+      this.production,
+      f.boxes.map((box) => ({
+        project: box.project,
+        drawing: this.desk.drawingOf(box.project),
+        tokens: box.tokens,
+      })),
+      f.power ?? null,
+    );
+    const badges = this.badges();
+    const now = Date.now();
+    const wanted = new Map(
+      f.boxes
+        .filter((box) => !box.outside)
+        .map((box) => [
+          box.project,
+          cardPropsOf({
+            box,
+            data: cardOf(box, this.production, f.power ?? null, findings, this.desk.drawingOf(box.project)),
+            chips: hands.byProject.get(box.project) ?? [],
+            spaceIds: hands.spaceIds.get(box.project) ?? [],
+            isLit: this.lit === null ? null : (...ids) => this.isLit(...ids),
+            mark: this.marks.lines.get(box.project) ?? null,
+            lineBadge: badges?.lines.get(box.project) ?? null,
+            badges: badges?.terminals ?? new Map(),
+            glance: (terminal) => this.glanceOf(terminal, terminal),
+            now,
+            menu: this.menu?.key === box.project ? { agents: this.agents } : null,
+            zoom: this.zoom,
+            themed: this.themed,
+          }),
+        ]),
+    );
+    const moves = cardMoves(this.cardStamps, wanted);
+    for (const project of moves.release) {
+      this.cards.get(project)?.release();
+      this.cards.delete(project);
+    }
+    for (const project of moves.create)
+      this.cards.set(project, cx.new(this.cardClass, wanted.get(project)));
+    for (const project of moves.update) this.cards.get(project).set_props(wanted.get(project));
+    this.cardStamps = moves.stamps;
+    // A card made now mounts at the next floor render.
+    if (moves.create.length > 0) this.redraw();
+  }
+
+  // A project's summary card (`card.js`), the line's default look, drawn from
+  // the props `syncCards` gave it.
+  drawCard(t, props) {
+    const project = props.project;
+    const rootCx = this.floorCx;
+    const draw = () => {
+      this.setExpanded(project, true, rootCx);
+      this.desk.select(project, null, rootCx);
+    };
+    return this.draggable(
+      cardView(t, props.data, props.zoom, {
+        on: {
+          expand: () => this.setExpanded(project, true, rootCx),
+          say: () => openSay(project, this.sayChoices()),
+          draw,
         },
-      },
-      parts: {
-        measured: (size, cx) => this.measured(box.project, size, cx),
-        menu: () => this.openSpaceMenu(box.project, box.project, box.directory, spaceIds),
-        alert: this.marks.lines.has(box.project)
-          ? this.alertIcon(t, `alert-line-${box.project}`, this.marks.lines.get(box.project), (cx) => {
-              this.setExpanded(box.project, true, cx);
-              this.desk.select(box.project, null, cx);
-            })
-              .size(14 * this.zoom)
-              .text_size(10 * this.zoom)
-          : null,
-        badge: this.badges()?.lines.has(box.project)
-          ? badgeView(t, this.badges().lines.get(box.project), `power-line-${box.project}`, 11 * this.zoom)
-          : null,
-        starter:
-          box.directory === null
-            ? null
-            : this.starter(t, box.project, {
-                project: box.project,
-                folder: box.directory,
-                space: spaceIds[0] ?? null,
-              }),
-        hands: chips.length > 0 ? this.handsOf(t, chips) : null,
-      },
-      colour: colorOf,
-      dim: !lit,
-    }), box.project);
+        parts: {
+          measured: (size, cx) => this.measured(project, size, cx),
+          menu: () => this.openSpaceMenu(project, project, props.directory, props.spaceIds),
+          alert:
+            props.mark === null
+              ? null
+              : this.alertIcon(t, `alert-line-${project}`, props.mark, draw)
+                  .size(14 * props.zoom)
+                  .text_size(10 * props.zoom),
+          badge:
+            props.lineBadge === null
+              ? null
+              : badgeView(t, props.lineBadge, `power-line-${project}`, 11 * props.zoom),
+          starter:
+            props.directory === null
+              ? null
+              : this.starter(t, project, {
+                  project,
+                  folder: props.directory,
+                  space: props.spaceIds[0] ?? null,
+                }),
+          hands:
+            props.chips.length > 0
+              ? this.handsOf(t, props.chips, {
+                  dimmed: new Set(props.dimmed),
+                  badges: new Map(Object.entries(props.badges)),
+                  preview: (terminal) => props.previews[terminal] ?? "",
+                  age: (terminal) => props.ages[terminal] ?? "",
+                })
+              : null,
+        },
+        colour: colorOf,
+        dim: props.dim,
+      }),
+      project,
+    );
   }
 
   // `el` starts a drag of `project`'s card on a press. A press that moves only
@@ -1675,7 +1782,7 @@ export default class Factory extends View {
     const rects = this.standing(this.scroll.viewport_size()).filter((rect) => this.places.has(rect.key));
     const moved = pushAside(rects, project);
     if (moved.length > 0) this.save(moved);
-    cx.notify();
+    this.redraw();
   }
 
   // Keeps the places at once and has foreman save them; foreman's layout
