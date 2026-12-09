@@ -21,6 +21,7 @@ import { pipelineCommand } from "./pipeline-command.ts";
 import { compositeCommand } from "./composite-command.ts";
 import { policyCommand } from "./policy-command.ts";
 import { heavyCommand } from "./heavy-command.ts";
+import { intakeCommand } from "./intake-command.ts";
 import { linearCommand } from "./linear-auth.ts";
 import {
   listCommand,
@@ -162,6 +163,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(runsCommand, storeServices),
     policyCommand,
     heavyCommand,
+    intakeCommand,
     scheduleCommand,
     linearCommand,
     Command.provide(pipelineCommand(services), Layer.merge(Registry.layer, Paths.layer)),

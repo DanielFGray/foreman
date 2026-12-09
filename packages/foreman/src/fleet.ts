@@ -118,6 +118,17 @@ export class Fleet extends Context.Service<
      */
     readonly preview: (worker: Worker, command: string) => Effect.Effect<string, FleetError>;
 
+    /**
+     * Puts the operator's words in front of the project's intake agent and
+     * returns its terminal: sent into the live one when the project has one,
+     * else a new Claude Code agent started in the checkout with the
+     * instructions and the words as its first message.
+     *
+     * The terminal carries an intake label and neither the fleet nor the task
+     * label, so the roster never reads it as a worker.
+     */
+    readonly intake: (options: IntakeOptions) => Effect.Effect<IntakeResult, FleetError>;
+
     /** Brings a task's workspace to the front so a human can take over. */
     readonly focus: (worker: Worker) => Effect.Effect<void, FleetError>;
 
@@ -184,6 +195,24 @@ export interface LiveTerminal {
   readonly repository: string | undefined;
   /** The pids the tree is walked from: the terminal's program, and the one in its foreground. */
   readonly roots: ReadonlyArray<number>;
+}
+
+export interface IntakeOptions {
+  readonly project: string;
+  /** The project's checkout, where a new agent starts. */
+  readonly checkout: string;
+  /** The model a new agent runs. */
+  readonly model: string;
+  /** What a new agent is told first: the rendered instructions. */
+  readonly instructions: string;
+  /** What the operator said; may be empty. */
+  readonly words: string;
+}
+
+export interface IntakeResult {
+  readonly address: string;
+  /** False when the words went into an agent that was already live. */
+  readonly started: boolean;
 }
 
 export interface OpenOptions {

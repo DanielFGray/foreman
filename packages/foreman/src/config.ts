@@ -44,6 +44,7 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
       stallGrace: raw.stallGraceMinutes,
       landedWindow: raw.landedWindowDays,
       attemptsPerLevel: raw.attemptsPerLevel,
+      intakeModel: raw.intake.model,
     });
   },
 );
@@ -83,6 +84,9 @@ interface SettingsShape {
    * immediately, so it spends none of this budget.
    */
   readonly attemptsPerLevel: number;
+
+  /** The model `foreman intake` starts its agent on (`intake.model`). */
+  readonly intakeModel: string;
 }
 
 /** A number above zero. */
@@ -150,6 +154,14 @@ const ConfigFile = Schema.Struct({
    * limit, so the dispatcher bounds the column by this window instead.
    */
   landedWindowDays: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(7))),
+
+  /**
+   * The intake agent `foreman intake` starts, which interviews the operator
+   * and files tasks. `model` is passed to Claude Code as `--model`.
+   */
+  intake: Schema.Struct({
+    model: Schema.NonEmptyString.pipe(Schema.withDecodingDefault(Effect.succeed("opus"))),
+  }).pipe(Schema.withDecodingDefault(Effect.succeed({ model: "opus" }))),
 });
 
 export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError", {

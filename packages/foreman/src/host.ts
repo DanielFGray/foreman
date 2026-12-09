@@ -64,6 +64,14 @@ export const services = Layer.provideMerge(
   ).pipe(Layer.provideMerge(Paths.layer)),
 ).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
 
+/** What `foreman intake` needs: the open spaces, the checkout, the instructions and the model. */
+export const intakeServices = Layer.mergeAll(
+  HcFleet,
+  Repository.Default,
+  Prompts.Default,
+  settingsLayer,
+).pipe(Layer.provideMerge(Paths.layer), Layer.provideMerge(BunServices.layer));
+
 /** What the store reads need: the task store, and the open spaces for the queue's projects. */
 export const storeServices = Layer.mergeAll(
   Records.layer,

@@ -88,6 +88,7 @@ const testSettings = () =>
     staleAfter: 24,
     coachWindow: 60,
     stallGrace: 5,
+    intakeModel: "opus",
     landedWindow: 7,
     attemptsPerLevel: 2,
   }) as const;
@@ -318,6 +319,7 @@ class World {
     focus: () => this.write("fleet.focus", () => undefined),
     preview: (target: Worker) => this.write("fleet.preview", () => `preview-${target.task}`),
     say: () => this.write("fleet.say", () => undefined),
+    intake: () => this.write("fleet.intake", () => ({ address: "intake", started: true })),
     screen: (target: Worker) =>
       this.write("fleet.screen", () => Option.fromNullishOr(this.screens.get(target.task))),
     stop: (target: Worker, role: AgentRole) =>

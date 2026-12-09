@@ -9,7 +9,7 @@ import { fade } from "./style.js";
 export const CARD_WIDTH = 340;
 const STATE_ORDER = ["running", "waiting", "parked", "ended", "idle", "gone"];
 
-// `on` has `expand(cx)` and `draw(cx)`; `parts` has the elements the floor
+// `on` has `expand(cx)`, `say(cx)` and `draw(cx)`; `parts` has the elements the floor
 // already builds for a line: `badge`, `hands`, `starter`, `alert` (each or
 // null); `colour(t, state)` is a token state's colour; `dim` fades the card.
 export const cardView = (t, data, z, { on, parts, colour, dim }) => {
@@ -58,6 +58,7 @@ const header = (t, data, z, on, parts) =>
         .child(`${data.tasks} task${data.tasks === 1 ? "" : "s"}`),
     )
     .when(parts.badge !== null, (el) => el.child(parts.badge))
+    .child(button(t, `say-${data.project}`, "say", (cx) => on.say(cx)))
     .child(button(t, `expand-${data.project}`, "expand", (cx) => on.expand(cx)))
     .when(parts.starter !== null, (el) => el.child(parts.starter))
     .when(parts.hands !== null, (el) => el.child(parts.hands));

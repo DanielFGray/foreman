@@ -89,6 +89,8 @@ import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
 import { chipMenu, spaceMenu, spaceRows, tokenMenu } from "./menu.js";
 import { initMenu, menuSize, menuView } from "./menu-view.js";
+import { initSay, openSay, sayView } from "./say-view.js";
+import { sayChoices } from "./say.js";
 import { initEvidence, evidenceView, openEvidence } from "./evidence-view.js";
 import { verbsOf } from "./evidence.js";
 import { listOf, showInMain, showTerminal } from "./show.js";
@@ -128,6 +130,7 @@ export default class Factory extends View {
     if (this.part === "bar") return initBar(this, cx);
     if (this.part === "window") return;
     if (this.part === "menu") return initMenu(this, cx);
+    if (this.part === "say") return initSay(this, cx);
     if (this.part === "evidence") return initEvidence(this, cx);
     this.factory = null;
     // Where each alert is marked on the floor (`alertMarksOf`), kept with the last factory.
@@ -730,6 +733,11 @@ export default class Factory extends View {
     );
   }
 
+  // The projects the say popup can speak to, and the one it starts on.
+  sayChoices() {
+    return sayChoices(this.factory.boxes, this.selectedToken()?.project ?? null, this.desk.focus);
+  }
+
   async close() {
     await this.client?.close();
   }
@@ -738,6 +746,7 @@ export default class Factory extends View {
     const t = theme();
     if (this.part === "window") return windowBar(t, props());
     if (this.part === "menu") return menuView(t, this);
+    if (this.part === "say") return sayView(t, this);
     if (this.part === "evidence") return evidenceView(t, this);
     if (this.part === "bar") return chromeBar(t, this);
     if (this.tab === "production") return this.productionTab(t);
@@ -1186,6 +1195,9 @@ export default class Factory extends View {
         ),
       )
       .child(
+        chip(t, "say", "say", () => openSay(null, this.sayChoices())),
+      )
+      .child(
         h_flex()
           .gap(4)
           .items_center()
@@ -1411,6 +1423,7 @@ export default class Factory extends View {
     return this.draggable(cardView(t, data, this.zoom, {
       on: {
         expand: (cx) => this.setExpanded(box.project, true, cx),
+        say: () => openSay(box.project, this.sayChoices()),
         draw: (cx) => {
           this.setExpanded(box.project, true, cx);
           this.desk.select(box.project, null, cx);

@@ -7,6 +7,8 @@ import {
   type AttachOptions,
   type CloseOptions,
   Fleet,
+  type IntakeOptions,
+  type IntakeResult,
   type OpenOptions,
   type SpawnOptions,
   type Pane,
@@ -429,6 +431,36 @@ export function hcFleetOver() {
             return started.address;
           }),
 
+        intake: (options: IntakeOptions) =>
+          Effect.gen(function* () {
+            const open = (yield* call(TerminalList, "intake", "terminal.list", {})).terminals;
+            const plan = intakePlan(open, options.project, options.checkout);
+            if (plan._tag === "send") {
+              yield* call(S.Unknown, "intake", "terminal.send", {
+                terminal: plan.address,
+                text: options.words,
+              });
+              return { address: plan.address, started: false } satisfies IntakeResult;
+            }
+            const launch = harnessLaunch({
+              kind: "claude",
+              model: options.model,
+              prompt: intakePrompt(options.instructions, options.words),
+              directory: options.checkout,
+            });
+            const started = yield* call(Started, "intake", "terminal.run", {
+              argv: launch.argv,
+              env: launch.env,
+              cwd: options.checkout,
+              name: `intake-${options.project}`,
+              // The agent belongs to the operator's conversation, not to the
+              // terminal foreman was started from.
+              no_parent: true,
+              labels: plan.labels,
+            });
+            return { address: started.address, started: true } satisfies IntakeResult;
+          }),
+
         focus: (worker: Worker) =>
           Effect.gen(function* () {
             // Showing a pane changes nothing, so a hand-started agent's terminal
@@ -562,6 +594,45 @@ export const placementOf = (
   );
   return { space: project?.labels["herdr.space"] ?? tabFor(task), tab: tabFor(task) };
 };
+
+/** The label that marks a project's intake agent. */
+export const INTAKE = "fm.intake";
+
+/**
+ * What an intake call does, read off the terminals already open: send the
+ * words into the project's live intake agent, or start one in its place.
+ *
+ * A new agent's labels name the project's intake and where herdr-app shows it
+ * (the project's space), and never the fleet or a task: those labels are what
+ * make a terminal a worker, and an intake agent is the operator's
+ * conversation, which foreman reads and acts on nowhere.
+ */
+export const intakePlan = (
+  open: ReadonlyArray<{
+    readonly address: string;
+    readonly cwd: string;
+    readonly state: string;
+    readonly labels: Readonly<Record<string, string>>;
+  }>,
+  project: string,
+  checkout: string,
+):
+  | { readonly _tag: "send"; readonly address: string }
+  | { readonly _tag: "start"; readonly labels: Readonly<Record<string, string>> } => {
+  const live = open.find(
+    (terminal) => terminal.state === "live" && terminal.labels[INTAKE] === project,
+  );
+  if (live !== undefined) return { _tag: "send", address: live.address };
+  const place = placementOf(open, `intake-${project}`, checkout);
+  return {
+    _tag: "start",
+    labels: { [INTAKE]: project, "herdr.space": place.space, "herdr.tab": place.tab },
+  };
+};
+
+/** The first message of a new intake agent: its instructions, then what the operator said. */
+export const intakePrompt = (instructions: string, words: string): string =>
+  words.trim() === "" ? instructions : `${instructions}\n\nThe operator says:\n\n${words.trim()}`;
 
 /** A worker with nothing running in it yet. */
 const idle = (task: string, directory: string, repository: string): Worker => ({

@@ -703,3 +703,13 @@ describe("an author on old work", () => {
     expect(await author({ catchUp: { _tag: "Current" } })).toBe(await author({}));
   });
 });
+
+describe("intake prompt", () => {
+  test("names the project, files open tasks and never dispatches", async () => {
+    const prompt = await run((prompts) => prompts.template("intake", { project: "widgets" }));
+    expect(prompt).toContain("intake coordinator for widgets");
+    expect(prompt).toContain("foreman add");
+    expect(prompt).toContain("-p widgets");
+    expect(prompt).toContain("Never pass `--dispatch`");
+  });
+});

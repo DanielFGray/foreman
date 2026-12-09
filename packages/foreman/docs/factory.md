@@ -288,7 +288,19 @@ reading.
   before it left. While one waits, only its answers move the drawing; a stream
   frame may have been read before or after the waiting edit. A refused edit
   drops the edits and saves made on top of it.
-- **The top bar** shows the dispatcher, pause or resume, running agents
+- **Say** (`say.js`, `say-view.js`). A "say" button on each project card and one
+  in the top bar open a small popup with a project picker and a text input; the
+  top bar's picker starts on the selected token's project, else the focused
+  line's. Submitting runs `foreman intake <project> <words>`
+  (`src/intake-command.ts`), which sends the words into the project's live
+  intake agent, or starts one in its checkout (`Fleet.intake`; the model is the
+  config's `intake.model`, the instructions are `prompts/intake.md`), and prints
+  its hc terminal. The floor then shows that terminal where `factory_terminals`
+  says (`showTerminal`). The agent interviews the operator in its own terminal
+  and files tasks at `open`; it never dispatches. Its terminal carries
+  `fm.intake=<project>` and neither the fleet nor the task label, so the roster
+  never reads it as a worker.
+- **The top bar** shows the dispatcher, pause or resume, the say button, running agents
   against slots with − and +, free memory, the reading's time, and the meters.
 - **Alert icons.** An alert marks the floor where it stands, by its `scope`: a
   `task` alert puts a red "!" on that task's token, a `line` alert (a stopped

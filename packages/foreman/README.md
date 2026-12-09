@@ -617,6 +617,8 @@ strictly.
   "pollSeconds": 20,
   "staleAfterHours": 24,
   "landedWindowDays": 7,
+  // The model `foreman intake` starts its Claude Code agent on.
+  "intake": { "model": "opus" },
 }
 ```
 
@@ -682,6 +684,17 @@ change on the next poll. The rest of the command line is one-shot commands:
 bun src/main.ts policy slots 1  # one agent at a time, to watch a change land
 bun src/main.ts status          # one reading, printed
 ```
+
+### Intake
+
+`foreman intake <project> [words...]` hands what you want done to the project's
+intake agent: Claude Code in the project's checkout (`intake.model` in the
+config, default `opus`; instructions in `prompts/intake.md`). It interviews you
+in its own terminal, then files tasks at `open` with `foreman add` and never
+dispatches. A live intake terminal of the project (label `fm.intake`) is sent
+the words instead of a new agent starting. Its terminal has no fleet or task
+label, so the dispatcher never reads it as a worker. The factory floor offers
+it as a "say" button on each project card and in the top bar.
 
 ### Heavy commands
 
