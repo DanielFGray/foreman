@@ -39,7 +39,8 @@ describe("factoryOf", () => {
       { key: "ts-run", lane: "authoring", state: "running", node: "author" },
       { key: "ts-old", lane: "landed", state: "landed", node: null },
     ]);
-    expect(factory.running).toBe(1);
+    // Placed as running with no terminal: claimed outside the fleet, so no slot.
+    expect(factory.running).toBe(0);
   });
 
   test("a box lists the agent blocks of its project that are out of quota", () => {
@@ -165,6 +166,7 @@ describe("factoryOf", () => {
       { key: "ts-run", terminal: "t7" },
       { key: "ts-old", terminal: null },
     ]);
+    expect(factory.running).toBe(1);
   });
 });
 

@@ -134,7 +134,11 @@ export const factoryOf = (
     dispatcher: reading.dispatcher,
     paused: reading.policy.paused,
     slots: reading.policy.slots,
-    running: reading.placements.filter((placement) => placement.state === "running").length,
+    // Agents in a terminal, as the slots count them. A task claimed by hand or
+    // by another session also places as running, but holds no slot.
+    running: reading.placements.filter(
+      (placement) => placement.state === "running" && placement.terminal !== null,
+    ).length,
     availableMemory: reading.availableMemory,
     power: reading.power,
     lanes: [...FACTORY_LANES],
