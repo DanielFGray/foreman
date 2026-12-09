@@ -217,10 +217,16 @@ const codeMovedFrom = (
 
 /**
  * The paths whose change moves serve onto new code: the whole checkout but
- * the herdr mods, which herdr-app loads and serve never runs. Without this, a
- * commit to a mod alone restarted serve and dropped every UI connection.
+ * the herdr mods, which herdr-app loads and serve never runs, and Markdown,
+ * which serve either never reads or reads at each use (the prompts, the
+ * skill). A restart drops every UI connection, so a commit to a mod or a doc
+ * alone must not cause one.
  */
-const SERVED = [":/", `:(exclude)${fileURLToPath(new URL("../herdr", import.meta.url))}`];
+const SERVED = [
+  ":/",
+  `:(exclude)${fileURLToPath(new URL("../herdr", import.meta.url))}`,
+  ":(exclude,glob)**/*.md",
+];
 
 /**
  * The commit of foreman's checkout when this process first built a host:
