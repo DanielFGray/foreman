@@ -29,7 +29,10 @@ export const HandTerminal = S.Struct({
   address: S.String,
   created_ms: S.Finite,
   labels: S.Record(S.String, S.String),
-  foreground: S.optional(S.NullOr(S.Struct({ argv: S.Array(S.String) }))),
+  cwd: S.optional(S.NullOr(S.String)),
+  foreground: S.optional(
+    S.NullOr(S.Struct({ argv: S.Array(S.String), cwd: S.optional(S.NullOr(S.String)) })),
+  ),
 });
 export type HandTerminal = typeof HandTerminal.Type;
 
@@ -189,7 +192,7 @@ export const handRunFor = (input: {
 });
 
 /** Runs `hc get <address> --json` and decodes the terminal it prints. */
-const readTerminal = (address: string) =>
+export const readTerminal = (address: string) =>
   Effect.gen(function* () {
     const { exitCode, stdout, stderr } = yield* Effect.scoped(
       Effect.gen(function* () {
