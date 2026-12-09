@@ -40,6 +40,7 @@ import { ProductionQuery, ProductionView } from "./production-view.ts";
 import { Candidate, ModelBoard, ModelWrite } from "./models-board.ts";
 import { Published, PublishedRow } from "./published-schema.ts";
 import { FactoryView } from "./factory-view.ts";
+import { TaskEvidenceView } from "./task-evidence-view.ts";
 import { FloorLayout, PlacedCard } from "./floor-layout.ts";
 import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
 
@@ -239,6 +240,13 @@ export const TaskAction = Rpc.make("TaskAction", {
   ]),
 });
 
+/** The proof a task shows before it lands (`task-evidence.ts`); the card's accept and send back are `TaskAction`s. */
+export const TaskEvidence = Rpc.make("TaskEvidence", {
+  payload: { id: S.String },
+  success: TaskEvidenceView,
+  error: S.Union([Refused, RecordsError, RepositoryError, TrackerError]),
+});
+
 /** Composite verbs: one Rpc per exported Effect in `composite-command.ts`. */
 export const CompositeShow = Rpc.make("CompositeShow", {
   payload: { name: S.String, flow: flowField },
@@ -297,6 +305,7 @@ export const UiContract = RpcGroup.make(
   PolicyResume,
   PolicySlots,
   TaskAction,
+  TaskEvidence,
   CompositeShow,
   CompositeEdit,
   CompositeSave,
