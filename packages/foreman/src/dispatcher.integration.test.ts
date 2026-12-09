@@ -4121,8 +4121,12 @@ describe("foreman pipeline trace", () => {
    * the start and after each event. A check or a landing is held until its
    * event says how it ends, so the task waits at that block as the trace's
    * does.
+   *
+   * One dispatcher plays the whole walk, as `foreman serve` runs one for
+   * every tick. Its layer migrates and seeds a fresh SQLite registry, which
+   * costs dozens of ticks, so the layer is built once per walk.
    */
-  const played = async (ladder: Ladder, pipeline: Pipeline, events: ReadonlyArray<TraceEvent>) => {
+  const played = (ladder: Ladder, pipeline: Pipeline, events: ReadonlyArray<TraceEvent>) => {
     const id = "ts-traced";
     const branch = `foreman/${id}`;
     const world = new World(item(id, "open", []));
@@ -4133,23 +4137,23 @@ describe("foreman pipeline trace", () => {
       empty: false,
       stale: undefined,
     });
-    const run = <A, E>(effect: Effect.Effect<A, E, Dispatcher>) =>
-      Effect.runPromise(effect.pipe(Effect.provide(layerWith(world, ladder))));
-    const settle = async () => {
-      for (let round = 0; round < 3; round++) await run(Dispatcher.use((d) => d.tick));
+    const settle = Effect.gen(function* () {
+      for (let round = 0; round < 3; round++) yield* Dispatcher.use((d) => d.tick);
       hold(world);
       world.screens.delete(id);
       const task = world.tasks.get(id)!;
       return place(pipeline, factsOf({ ...task, tip: world.branches.get(branch)!.tip }, pipeline));
-    };
+    });
 
-    hold(world);
-    const placements = [await settle()];
-    for (const event of events) {
-      await happen(world, id, event, pipeline, run);
-      placements.push(await settle());
-    }
-    return { placements, parked: world.tasks.get(id)!.parked };
+    return Effect.gen(function* () {
+      hold(world);
+      const placements = [yield* settle];
+      for (const event of events) {
+        yield* happen(world, id, event, pipeline);
+        placements.push(yield* settle);
+      }
+      return { placements, parked: world.tasks.get(id)!.parked };
+    }).pipe(Effect.provide(layerWith(world, ladder)), Effect.runPromise);
   };
 
   const hold = (world: World) => {
@@ -4169,33 +4173,28 @@ describe("foreman pipeline trace", () => {
    * next made-up commit before its exit, a wall shows on its screen, and its
    * pane goes idle. A check's or a landing's event sets its outcome.
    */
-  const happen = async (
-    world: World,
-    id: string,
-    event: TraceEvent,
-    pipeline: Pipeline,
-    run: (effect: Effect.Effect<unknown, unknown, Dispatcher>) => Promise<unknown>,
-  ) => {
-    OUTCOMES[event]?.(world);
-    const role = openAgentOf(pipeline, world.tasks.get(id)!)?.block.role;
-    if (role === undefined) return;
-    const branch = world.branches.get(`foreman/${id}`)!;
-    if (event.startsWith("exit:")) {
-      if (role === "author") {
-        world.branches.set(branch.branch, {
-          ...branch,
-          tip: `c${Number(branch.tip.slice(1)) + 1}`,
-        });
+  const happen = (world: World, id: string, event: TraceEvent, pipeline: Pipeline) =>
+    Effect.gen(function* () {
+      OUTCOMES[event]?.(world);
+      const role = openAgentOf(pipeline, world.tasks.get(id)!)?.block.role;
+      if (role === undefined) return;
+      const branch = world.branches.get(`foreman/${id}`)!;
+      if (event.startsWith("exit:")) {
+        if (role === "author") {
+          world.branches.set(branch.branch, {
+            ...branch,
+            tip: `c${Number(branch.tip.slice(1)) + 1}`,
+          });
+        }
+        yield* Dispatcher.use((d) => d.exit(id, event.slice("exit:".length), Option.none()));
       }
-      await run(Dispatcher.use((d) => d.exit(id, event.slice("exit:".length), Option.none())));
-    }
-    if (event === "wall") world.screens.set(id, "Free usage limit reached. Connect a provider");
-    world.workers.set(id, {
-      ...world.workers.get(id)!,
-      roles: new Map([[role, { state: "settled", since: undefined }]]),
-      state: "settled",
+      if (event === "wall") world.screens.set(id, "Free usage limit reached. Connect a provider");
+      world.workers.set(id, {
+        ...world.workers.get(id)!,
+        roles: new Map([[role, { state: "settled", since: undefined }]]),
+        state: "settled",
+      });
     });
-  };
 
   /** Runs the events through the dispatcher and through the trace, and compares where each puts the task. */
   const agree = async (ladder: Ladder, pipeline: Pipeline, events: ReadonlyArray<TraceEvent>) => {
