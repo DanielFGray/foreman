@@ -166,7 +166,8 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
 
 /**
  * The task as the step reads it, with each run id mapped to its place in the
- * task: the store numbers runs across every task, the fold within one.
+ * task: the store numbers runs across every task, the fold within one. A run's
+ * start is the store's clock, which the fold has no part in, so it is left out.
  */
 const view = (task: Item) => {
   const place = new Map(task.runs.map((run, index) => [run.id, index + 1]));
@@ -177,7 +178,7 @@ const view = (task: Item) => {
       ...charge,
       run: Option.flatMap(charge.run, (run) => Option.fromNullishOr(place.get(run))),
     })),
-    runs: task.runs.map(({ id, ...run }) => ({ ...run, id: place.get(id) })),
+    runs: task.runs.map(({ id, startedAt: _clock, ...run }) => ({ ...run, id: place.get(id) })),
   };
 };
 
