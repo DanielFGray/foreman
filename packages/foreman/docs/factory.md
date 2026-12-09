@@ -97,6 +97,19 @@ reading.
   standard pipelines (`StartFrom`) in its expanded line.
   `herdr/factory/floor.js` picks the lines and the idle projects; `bun test`
   runs it.
+  A summary card is a retained nested view (`card-entity.js`), because herdr-app
+  gives one render 50 ms and builds a nested view apart from its parent with a
+  budget of its own. The floor holds one card per project and mounts it; it never
+  builds one in `render`. `syncCards` (`main.js`) computes each card's props
+  (`cardPropsOf`, `card-props.js`: its data, terminals, filter dimming, badges,
+  previews, ages, zoom, theme stamp, open start menu), creates the card with
+  `cx.new`, pushes changed props with `set_props` (`cardMoves` decides which),
+  and releases the card of a project that left. It runs from the `Factory`
+  stream handler, and 30 ms after any floor render, because herdr-app's live
+  data (agents, panes, theme) and every floor state change rebuild only the
+  floor. A card draws only from its props. A handler that runs under a card
+  notifies the floor through `redraw`, since a card's own `cx.notify` redraws
+  only that card. Lines drawn in full are still built in the floor's render.
 - **A line's drawing** comes from a `Pipeline` stream the mod keeps open for
   each line's project, and stops when the project leaves the floor. A waiting
   token queues on the wire it arrived by, like items on a belt in front of a

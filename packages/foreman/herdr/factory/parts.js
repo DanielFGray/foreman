@@ -1,7 +1,6 @@
 // Small pieces the Foreman pane's views draw.
 import { div, image, PathBuilder, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { ageText } from "./menu.js";
 import { buttonFill, buttonHover, fade } from "./style.js";
 
 // Every wire as one stroked path over the whole drawing, with its label at its
@@ -158,8 +157,8 @@ export const portName = (wire) =>
 // hover rings it in the accent), the terminal's name, how long its state has
 // lasted, and its RAM badge. A click calls `onOpen`; a right-click calls
 // `onMenu` (it opens the chip's menu, `menu.js`). Hovering calls `onHover` and
-// shows `preview(chip)`, the terminal's last screen lines, under the tooltip.
-export const handStrip = (t, chips, z, { onOpen, onMenu, onHover, preview, badges, now }) =>
+// shows `preview(chip)`, the terminal's last screen lines, under the tooltip; `age(chip)` is how long its state has lasted.
+export const handStrip = (t, chips, z, { onOpen, onMenu, onHover, preview, badges, age }) =>
   h_flex()
     .flex_wrap()
     .items_center()
@@ -168,7 +167,7 @@ export const handStrip = (t, chips, z, { onOpen, onMenu, onHover, preview, badge
       chips.map((chip) => {
         const colour = statusColour(t, chip.status);
         const badge = badges?.get(chip.terminal);
-        const age = ageText(chip.since, now);
+        const since = age(chip);
         const screen = preview(chip);
         return v_flex()
           .id(`hand-${chip.terminal}`)
@@ -206,7 +205,7 @@ export const handStrip = (t, chips, z, { onOpen, onMenu, onHover, preview, badge
                 ),
               )
               .child(div().max_w(120 * z).truncate().text_color(t.foreground).child(chip.name))
-              .when(age !== "", (el) => el.child(age))
+              .when(since !== "", (el) => el.child(since))
               .when(badge !== undefined, (el) =>
                 el.child(div().text_color(toneColour(t, badge.tone)).child(badge.text)),
               ),
