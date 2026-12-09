@@ -232,3 +232,22 @@ export const statusColour = (t, status) => {
       return t.idle;
   }
 };
+
+// A token state's colour in the theme.
+export const stateColour = (t, state) => {
+  switch (state) {
+    case "running":
+      return t.working;
+    case "blocked":
+      return t.blocked;
+    case "landed":
+    case "ended":
+      return t.done;
+    case "parked":
+    case "gone":
+    case "idle":
+      return t.idle;
+    default:
+      return t.muted;
+  }
+};

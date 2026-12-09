@@ -12,6 +12,9 @@
 // on every new socket, so a restarted `foreman serve` feeds the same views.
 import { WebSocket } from "websocket";
 
+// Where `foreman serve` listens unless a mod's `url` prop names another.
+export const DEFAULT_URL = "ws://127.0.0.1:7341/rpc";
+
 export class UiClient {
   constructor(url) {
     this.url = url;

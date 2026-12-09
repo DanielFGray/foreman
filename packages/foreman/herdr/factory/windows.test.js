@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  pipelineSpec,
   placementOf,
   routeOf,
   terminalWindowSpec,
@@ -74,6 +75,26 @@ describe("placementOf", () => {
     expect(placementOf({ factory_terminals: "tab" })).toBe("tab");
     expect(placementOf({})).toBe("window");
     expect(placementOf({ factory_terminals: "sideways" })).toBe("window");
+  });
+});
+
+describe("pipelineSpec", () => {
+  test("is a keyed window for the project's editor part", () => {
+    expect(pipelineSpec("api")).toMatchObject({
+      mod: "factory",
+      kind: "window",
+      key: "pipeline-api",
+      props: { part: "pipeline", project: "api" },
+    });
+  });
+
+  test("keys each project apart, so two editors can stand side by side", () => {
+    expect(pipelineSpec("api").key).not.toBe(pipelineSpec("web").key);
+  });
+
+  test("carries a custom server url only when there is one", () => {
+    expect("url" in pipelineSpec("api").props).toBe(false);
+    expect(pipelineSpec("api", "ws://example.test/rpc").props.url).toBe("ws://example.test/rpc");
   });
 });
 

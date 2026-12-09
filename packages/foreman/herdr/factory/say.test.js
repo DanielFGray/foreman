@@ -9,18 +9,17 @@ const boxes = [
 
 describe("sayChoices", () => {
   test("offers the projects that have a checkout", () => {
-    expect(sayChoices(boxes, null, null).projects).toEqual(["api", "web"]);
+    expect(sayChoices(boxes, null).projects).toEqual(["api", "web"]);
   });
-  test("starts on the selected token's project, then the focus, then the first", () => {
-    expect(sayChoices(boxes, "web", "api").selected).toBe("web");
-    expect(sayChoices(boxes, null, "web").selected).toBe("web");
-    expect(sayChoices(boxes, null, null).selected).toBe("api");
+  test("starts on the selected token's project, then the first", () => {
+    expect(sayChoices(boxes, "web").selected).toBe("web");
+    expect(sayChoices(boxes, null).selected).toBe("api");
   });
   test("skips a selection that cannot take words", () => {
-    expect(sayChoices(boxes, "away", null).selected).toBe("api");
+    expect(sayChoices(boxes, "away").selected).toBe("api");
   });
   test("has no selection on an empty floor", () => {
-    expect(sayChoices([], null, null)).toEqual({ projects: [], selected: null });
+    expect(sayChoices([], null)).toEqual({ projects: [], selected: null });
   });
 });
 
