@@ -98,7 +98,7 @@ const provider = (
   rungs: ReadonlyArray<string> = [],
   unreadable: string | undefined = undefined,
   reviewers: ReadonlyArray<string> = [],
-): Provider => ({ ...usage, rungs, reviewers, unreadable });
+): Provider => ({ ...usage, rungs, reviewers, unreadable, overPace: false });
 
 // A real description is several paragraphs, and the pane wraps and scrolls
 // rather than truncating, so the assertion is that every line survives.

@@ -163,6 +163,12 @@ export type LastStarts = ReadonlyMap<string, Date>;
  * wallet, answered by the next reading, not by which model happened to be first
  * in the list.
  *
+ * `paced` names the rungs whose account is on pace to run out before its window
+ * resets (`overPace`). Among the peers of the lowest level a rung off that set
+ * is taken first; an over-pace rung is still taken when it is the only peer
+ * left, and a higher level is never reached to avoid one. Another preference,
+ * never a wall.
+ *
  * It can never turn a `Dispatch` into a `Waiting`: when every affordable rung
  * draws on an account already spent this tick, the first affordable rung in
  * turn order is taken anyway. An account that has room is never called spent,
@@ -174,6 +180,7 @@ export const authorFor = (
   walled: ReadonlySet<string> = new Set(),
   drawn: ReadonlySet<string> = new Set(),
   lastStarts: LastStarts = new Map(),
+  paced: ReadonlySet<string> = new Set(),
 ): Choice => {
   const floor = floorFor(ladder, failures);
   const candidates = ladder.filter(
@@ -183,8 +190,11 @@ export const authorFor = (
     candidates.filter((candidate) => !walled.has(candidate.name)),
     turnOrder(lastStarts),
   );
-  const rung =
-    affordable.find((candidate) => !drawn.has(providerOf(candidate) ?? "")) ?? affordable[0];
+  const peers = affordable.filter((candidate) => candidate.level === affordable[0]?.level);
+  const onPace = peers.filter((candidate) => !paced.has(candidate.name));
+  const preferred = onPace.length > 0 ? onPace : peers;
+  const undrawn = (candidate: Rung) => !drawn.has(providerOf(candidate) ?? "");
+  const rung = preferred.find(undrawn) ?? affordable.find(undrawn) ?? preferred[0];
   if (rung !== undefined) return { _tag: "Dispatch", rung };
   return candidates.length === 0
     ? { _tag: "Yours" }

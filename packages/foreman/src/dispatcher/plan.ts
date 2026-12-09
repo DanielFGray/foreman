@@ -216,6 +216,8 @@ export const candidatesFrom = (reading: {
   readonly pipelines: ReadonlyMap<string, ProjectPipeline>;
   readonly seats: Seats;
   readonly walled: PerRole<ReadonlySet<string>>;
+  /** The seats on an over-pace account: passed over while another seat can take the task. */
+  readonly paced?: PerRole<ReadonlySet<string>>;
   readonly held: ReadonlyArray<Held>;
 }) => {
   const { pipelines, held } = reading;
@@ -233,7 +235,20 @@ export const candidatesFrom = (reading: {
     const block = waitingAt(pipelines, task);
     if (block === undefined) return [];
     return [
-      { task, worker, role: block.role, rung: seatAt(reading.seats, block, task, reading.walled) },
+      {
+        task,
+        worker,
+        role: block.role,
+        rung: seatAt(
+          reading.seats,
+          block,
+          task,
+          reading.walled,
+          undefined,
+          undefined,
+          reading.paced,
+        ),
+      },
     ];
   });
   const outOfQuota = new Set(

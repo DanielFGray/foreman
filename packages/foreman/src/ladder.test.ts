@@ -317,3 +317,36 @@ describe("rungsOn", () => {
     ).toEqual([]);
   });
 });
+
+describe("authorFor over-pace preference", () => {
+  const peers = (): Ladder => [
+    rung("a", { model: "acct-a/m", provider: "acct-a" }),
+    rung("b", { model: "acct-b/m", provider: "acct-b" }),
+  ];
+  const pick = (ladder: Ladder, paced: string[]) => {
+    const choice = authorFor(ladder, [], new Set(), new Set(), new Map(), new Set(paced));
+    return choice._tag === "Dispatch" ? choice.rung.name : choice._tag;
+  };
+
+  test("passes over an over-pace peer when an on-pace peer exists", () => {
+    expect(pick(peers(), ["a"])).toBe("b");
+  });
+
+  test("still uses an over-pace peer when it is the only one", () => {
+    expect(pick(peers(), ["a", "b"])).toBe("a");
+    expect(pick(peers().slice(0, 1), ["a"])).toBe("a");
+  });
+
+  test("never steps up a level to avoid an over-pace peer", () => {
+    const ladder = [
+      rung("low", { level: 0, model: "acct-a/m" }),
+      rung("high", { level: 1, model: "acct-b/m" }),
+    ];
+    expect(pick(ladder, ["low"])).toBe("low");
+  });
+
+  test("a walled on-pace peer does not rescue an over-pace one into a wall", () => {
+    const choice = authorFor(peers(), [], new Set(["b"]), new Set(), new Map(), new Set(["a"]));
+    expect(choice._tag === "Dispatch" && choice.rung.name).toBe("a");
+  });
+});

@@ -221,6 +221,8 @@ export interface Provider extends Usage {
   /** The reviewers this account stops when spent (`seatsOn`). */
   readonly reviewers: ReadonlyArray<string>;
   readonly unreadable: string | undefined;
+  /** Whether a window of this account is on pace to run out before it resets (`overPace`), judged at the reading. */
+  readonly overPace: boolean;
 }
 
 /**

@@ -7,7 +7,7 @@ import { Prompts } from "../prompt.ts";
 import { type Item, ONBOARD, Records, agentLog } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { factsOf } from "../pipeline-facts.ts";
-import { walledSeats } from "../quota.ts";
+import { pacedSeats, walledSeats } from "../quota.ts";
 import { Repository } from "../repository.ts";
 import { type Seats } from "../reviewers.ts";
 import { Tracker } from "../tracker.ts";
@@ -128,8 +128,16 @@ export const makeDispatch = Effect.gen(function* () {
     drawn?: Set<string>,
     started?: PerRole<Map<string, Date>>,
   ) {
-    const walled = walledSeats((yield* SubscriptionRef.get(state)).providers);
-    const choice = drawSeat(seats, block, task, walled, drawn, started);
+    const { providers } = yield* SubscriptionRef.get(state);
+    const choice = drawSeat(
+      seats,
+      block,
+      task,
+      walledSeats(providers),
+      drawn,
+      started,
+      pacedSeats(providers),
+    );
     if (choice._tag !== "Dispatch") {
       yield* Effect.logInfo(
         `${block.role} of ${task.id} at ${block.id} deferred: ${noSeat(block.role, block.model, choice._tag)}`,

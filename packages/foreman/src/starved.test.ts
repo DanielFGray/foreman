@@ -36,6 +36,7 @@ const account = (provider: string, usedPercent: number, unreadable?: string): Pr
   rungs: LADDER.filter((r) => r.model?.startsWith(provider)).map((r) => r.name),
   reviewers: REVIEWERS.filter((r) => r.model.startsWith(provider)).map((r) => r.name),
   unreadable,
+  overPace: false,
 });
 
 const block = (id: string, role: "author" | "review", model: string): AgentNode => ({
