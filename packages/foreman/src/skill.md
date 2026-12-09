@@ -113,12 +113,12 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
   edit it yourself.
 - `foreman policy` sets what the dispatcher does without you: `pause`,
   `resume`, `set <author|climb|review|land> on|ask|off`, `slots <n>`, and
-  `grant <task-or-epic> <steps...> [--count n]` for one task or epic.
+  `set <step> on --scope <task-or-epic>` to set one task's or epic's own mode.
   `pause`, `resume` and `set` take `--project <name>` to apply to one project
   only, and `clear --project <name>` returns it to the default. The
   dispatcher reads the file on its next tick. A paused fleet, or one with no
-  step on and no grant, writes nothing at all. `foreman dispatch` and
-  `foreman add --dispatch` ignore the step settings and grants, but not
+  step on at any level, writes nothing at all. `foreman dispatch` and
+  `foreman add --dispatch` ignore the step settings and scope modes, but not
   `slots`: each starts the author you asked for when a slot is free, and
   refuses when the busy agents already fill the limit.
   They refuse a caller in a fleet worker's terminal: workers file, you dispatch.
@@ -129,7 +129,7 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
   `foreman runs -p <project> --since <iso> --work review --notes` and files
   proposed edits with `foreman add -p <project> --proposed`.
 - Sending a reviewer to a finished task, and landing an approved branch, both
-  wait for the policy. `foreman policy grant <id> land --count 1` lands one.
+  wait for the policy. `foreman policy set land on --scope <id>` lands one.
 - A step set to `ask` stops at its task and waits. `foreman wait --asks` tells
   you when one is waiting; `foreman approve <id>` lets that step run once.
 - Foreman gives each task its own worktree. Shared-checkout multi-agent

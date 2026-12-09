@@ -3,9 +3,10 @@ import { Settings } from "../config.ts";
 import { Fleet, type Worker } from "../fleet.ts";
 import { Github } from "../github.ts";
 import { Paths } from "../paths.ts";
+import { Records } from "../records.ts";
 import { Signals } from "../signals.ts";
 import { burstWait, gapWait } from "./pacing.ts";
-import { expire, modeOf, unregisterProjects } from "../policy.ts";
+import { closedScopeIds, dropClosedScopes, modeOf, unregisterProjects } from "../policy.ts";
 import { drainedOf } from "./drain.ts";
 import { makeCommands } from "./commands.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -30,6 +31,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
     const fleet = yield* Fleet;
     const github = yield* Github;
     const paths = yield* Paths;
+    const records = yield* Records;
     // The process state the world cannot record: the published reading, the
     // wake queue and the policy file's file system.
     const dispatcherState = yield* makeDispatcherState;
@@ -102,10 +104,15 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
         // Reading them again here would be work whose one consumer is the
         // discard.
         yield* fill(yield* readDispatch(providers, reading.seats), reading.seats);
-        // A grant with nothing left to cover is removed, so the file says only
-        // what still holds.
-        if (current.policy.grants.length > 0) {
-          yield* writePolicy((policy) => expire(policy, current.scopes));
+        // A scope whose task or epic is closed or gone can do nothing more, so
+        // it is dropped: the file says only what still holds. This is the
+        // dispatcher's only write to the policy file, and it keeps no count, so
+        // a lost or repeated write costs nothing.
+        if (Object.keys(current.policy.scopes).length > 0) {
+          const closed = yield* closedScopeIds(current.policy, records.lookup);
+          if (closed.length > 0) {
+            yield* writePolicy((policy) => dropClosedScopes(policy, new Set(closed)));
+          }
         }
         // A draining project with nothing left under way loses its registration.
         const drained = drainedOf(current);

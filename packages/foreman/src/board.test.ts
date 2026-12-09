@@ -143,31 +143,38 @@ describe("the task board", () => {
     });
   });
 
-  test("a grant gives the gated steps that are not on, and says which task it covers", () => {
+  test("the task's own scope decides the held steps' modes", () => {
     const policy = S.decodeSync(Policy)({
       default: { author: "off", climb: "ask", review: "on", land: "on" },
-      grants: [{ scope: "ts-granted", steps: ["author", "climb"] }],
+      scopes: { "ts-scoped": { author: "on" } },
     });
-    const published = board([task("ts-granted", "open"), task("ts-plain", "open")], {
-      policy,
-      scopes: new Map([["ts-granted", new Set(["ts-granted"])]]),
-    });
-    expect(published.projects.map(({ grantSteps }) => grantSteps)).toEqual([["author", "climb"]]);
-    expect(Object.fromEntries(published.placements.map(({ key, grant }) => [key, grant]))).toEqual({
-      "ts-granted": { scope: "ts-granted", steps: ["author", "climb"], left: null },
-      "ts-plain": null,
+    const published = board([task("ts-scoped", "open"), task("ts-plain", "open")], { policy });
+    expect(published.projects.map(({ heldSteps }) => heldSteps)).toEqual([["author", "climb"]]);
+    expect(Object.fromEntries(published.placements.map(({ key, modes }) => [key, modes]))).toEqual({
+      "ts-scoped": [
+        { step: "author", mode: "on", scope: "ts-scoped" },
+        { step: "climb", mode: "ask", scope: null },
+        { step: "review", mode: "on", scope: null },
+        { step: "land", mode: "on", scope: null },
+      ],
+      "ts-plain": [
+        { step: "author", mode: "off", scope: null },
+        { step: "climb", mode: "ask", scope: null },
+        { step: "review", mode: "on", scope: null },
+        { step: "land", mode: "on", scope: null },
+      ],
     });
   });
 
-  test("a grant gives nothing where every gated step is on, or the pipeline is stopped", () => {
+  test("holds nothing where every gated step is on, or the pipeline is stopped", () => {
     const on = S.decodeSync(Policy)({
       default: { author: "on", climb: "on", review: "on", land: "on" },
     });
-    expect(board([], { policy: on }).projects[0]?.grantSteps).toEqual([]);
+    expect(board([], { policy: on }).projects[0]?.heldSteps).toEqual([]);
     const stopped = board([], {
       pipelines: new Map([["fibrae", { _tag: "Stopped", problems: ["no source"] }]]),
     });
-    expect(stopped.projects[0]?.grantSteps).toEqual([]);
+    expect(stopped.projects[0]?.heldSteps).toEqual([]);
   });
 
   test("publishes each step's mode for the project, its own before the default", () => {

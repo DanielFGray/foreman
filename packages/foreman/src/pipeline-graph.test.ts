@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import { Item } from "tasks";
 import { type GraphWorld, graphReport, placeGraph } from "./pipeline-graph.ts";
-import { DEFAULT_POLICY, grant } from "./policy.ts";
+import { DEFAULT_POLICY, setScopeStep } from "./policy.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const item = (id: string, over: Partial<Item> = {}): Item =>
@@ -31,7 +31,7 @@ const world = (over: Partial<GraphWorld>): GraphWorld => {
     dependencies: [],
     statusOf: (id) => items.find((it) => it.id === id)?.status,
     policy: DEFAULT_POLICY,
-    scopes: new Map(),
+    scopeChains: new Map(),
     pipeline: EXAMPLE_PIPELINES.worktree,
     queue: [],
     ...over,
@@ -57,8 +57,7 @@ describe("graphReport", () => {
     expect(report.edges).toEqual([{ item: "b", dependsOn: "a" }]);
   });
 
-  test("names the grant that covers a task through its epic", () => {
-    const policy = grant(DEFAULT_POLICY, "ep", ["author"], 2);
+  test("a scope on the epic decides its tasks' modes, and the epic's own", () => {
     const report = graphReport(
       world({
         items: [
@@ -66,44 +65,51 @@ describe("graphReport", () => {
           item("t", { parent: Option.some("ep") }),
           item("u"),
         ],
-        policy,
-        scopes: new Map([["ep", new Set(["t"])]]),
-      }),
-    );
-    const covering = Object.fromEntries(report.items.map((it) => [it.id, it.grant?.scope ?? null]));
-    expect(covering).toEqual({ ep: "ep", t: "ep", u: null });
-    expect(report.items.find((it) => it.id === "t")!.grant!.left).toBe(2);
-  });
-
-  test("marks no task the dispatcher would not grant", () => {
-    // One grant has admitted its one task; the other covers a step a pane grant does not give.
-    const policy = {
-      ...DEFAULT_POLICY,
-      default: { author: "off", climb: "off", review: "on", publish: "off", land: "on" },
-      grants: [
-        { scope: "ep", steps: ["author"], remaining: 1, admitted: ["t"] },
-        { scope: "v", steps: ["review"], admitted: [] },
-      ],
-    } as const;
-    const report = graphReport(
-      world({
-        items: [
-          item("t", { parent: Option.some("ep") }),
-          item("u", { parent: Option.some("ep") }),
-          item("v"),
-        ],
-        policy,
-        scopes: new Map([
-          ["ep", new Set(["t", "u"])],
-          ["v", new Set(["v"])],
+        policy: setScopeStep(DEFAULT_POLICY, "ep", "author", "on"),
+        scopeChains: new Map([
+          ["t", ["t", "ep"]],
+          ["u", ["u"]],
         ]),
       }),
     );
-    const marks = Object.fromEntries(report.items.map((it) => [it.id, it.grant?.steps ?? null]));
-    expect(marks).toEqual({ t: ["author"], u: null, v: null });
+    const deciding = Object.fromEntries(
+      report.items.map((it) => [
+        it.id,
+        it.modes.find(({ step }) => step === "author")?.scope ?? null,
+      ]),
+    );
+    expect(deciding).toEqual({ ep: "ep", t: "ep", u: null });
   });
 
-  test("grants the gated steps that are not on", () => {
+  test("a scope decides only the steps it names, and an outer epic loses to a nearer one", () => {
+    const policy = setScopeStep(
+      setScopeStep(DEFAULT_POLICY, "outer", "author", "on"),
+      "inner",
+      "author",
+      "off",
+    );
+    const report = graphReport(
+      world({
+        items: [
+          item("inner", { type: "epic", status: "in_progress" }),
+          item("t", { parent: Option.some("inner") }),
+          item("v"),
+        ],
+        policy,
+        scopeChains: new Map([["t", ["t", "inner", "outer"]]]),
+      }),
+    );
+    const author = Object.fromEntries(
+      report.items.map((it) => [it.id, it.modes.find(({ step }) => step === "author") ?? null]),
+    );
+    expect(author).toEqual({
+      inner: { step: "author", mode: "off", scope: "inner" },
+      t: { step: "author", mode: "off", scope: "inner" },
+      v: { step: "author", mode: "off", scope: null },
+    });
+  });
+
+  test("holds the gated steps that are not on", () => {
     const policy = {
       ...DEFAULT_POLICY,
       default: { author: "off", climb: "ask", review: "on", publish: "off", land: "on" },
@@ -115,7 +121,7 @@ describe("graphReport", () => {
       "review:on",
       "land:on",
     ]);
-    expect(report.grantSteps).toEqual(["author", "climb"]);
+    expect(report.heldSteps).toEqual(["author", "climb"]);
   });
 
   test("stacks each column by priority, then by epic", () => {

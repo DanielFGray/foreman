@@ -707,7 +707,7 @@ const staleRow = (branch: StaleRow): ColumnRow => ({
  * tick, or the PR already merged or closed, or a failed check returns the task.
  * It is `you` while a land gate asks, and `github` while a land gate denies
  * the merge, so a person merges it on GitHub. Both come from the plan's own
- * gate decision (`FleetState.merging`), grants included.
+ * gate decision (`FleetState.merging`), scope modes included.
  */
 export interface PullRequestView {
   readonly number: number;

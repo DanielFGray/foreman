@@ -1335,7 +1335,7 @@ describe("Dispatcher tick", () => {
     expect(world.tasks.get(task.id)?.runs.some((run) => run.open)).toBe(false);
   });
 
-  test("a rejected landing returns the task, and a grant dispatches its author at the same rung", async () => {
+  test("a rejected landing returns the task, and a scope dispatches its author at the same rung", async () => {
     const quiet = { author: "off", climb: "off", review: "off", land: "on" } as const;
     usePolicy({ slots: 1, default: quiet });
     writeFileSync(
@@ -1365,7 +1365,7 @@ describe("Dispatcher tick", () => {
     usePolicy({
       slots: 1,
       default: quiet,
-      grants: [{ scope: task.id, steps: ["author"], remaining: 1, admitted: [] }],
+      scopes: { [task.id]: { author: "on" } },
     });
     await tick(world);
 
@@ -1758,8 +1758,8 @@ describe("a fleet that is not running", () => {
    * A world in which every pass of a running tick has something to write: a
    * settled author whose branch is empty, an approved task to land, a merged branch to
    * sweep, a stale claim to release, a done task's branch to recover, and a
-   * queued task to start. The grant names no task, so a running tick would
-   * also expire it.
+   * queued task to start. The scope names no task, so a running tick would
+   * also drop it.
    */
   const busy = () => {
     const settled = item("ts-settled", "in_progress", [], "test", [authorDone("cheap")]);
@@ -1788,7 +1788,7 @@ describe("a fleet that is not running", () => {
   const everything = {
     slots: 5,
     default: { author: "on", climb: "on", review: "on", land: "on" } as const,
-    grants: [{ scope: "ts-nowhere", steps: ["land"] }],
+    scopes: { "ts-nowhere": { land: "on" } },
   };
 
   const policyText = () => readFileSync(process.env["FOREMAN_POLICY"] ?? "", "utf8");
@@ -1805,7 +1805,7 @@ describe("a fleet that is not running", () => {
     expect(policyText()).toBe(before);
   });
 
-  test("an idle tick, with every step off and no grant, writes nothing", async () => {
+  test("an idle tick, with every step off at every level, writes nothing", async () => {
     usePolicy({ slots: 5 });
     const before = policyText();
     const world = busy();
@@ -2294,7 +2294,7 @@ describe("a step set to ask", () => {
     usePolicy({
       slots: 1,
       default: { ...off, review: "ask" },
-      grants: [{ scope: task.id, steps: ["review"], remaining: 1, admitted: [] }],
+      scopes: { [task.id]: { review: "on" } },
     });
 
     await asksAfter(world);
@@ -2303,7 +2303,7 @@ describe("a step set to ask", () => {
     expect(world.writes).not.toContain("repository.merge");
   });
 
-  test("a land ask writes nothing until its approval grant lands the task", async () => {
+  test("a land ask writes nothing until its approval lands the task", async () => {
     usePolicy({ slots: 1, default: { ...off, land: "ask" } });
     const task = item("ts-ask-land", "in_progress", [], "test", [
       authorDone("cheap"),
@@ -2321,7 +2321,7 @@ describe("a step set to ask", () => {
     usePolicy({
       slots: 1,
       default: { ...off, land: "ask" },
-      grants: [{ scope: task.id, steps: ["land"], remaining: 1, admitted: [] }],
+      scopes: { [task.id]: { land: "on" } },
     });
     await asksAfter(world);
 
@@ -2341,7 +2341,7 @@ describe("a step set to ask", () => {
 });
 
 describe("approving an ask", () => {
-  test("writes the grant the next tick takes, and only for the asked step", async () => {
+  test("writes the task's own mode the next tick takes, and only for the asked step", async () => {
     usePolicy({ slots: 1, default: { author: "off", climb: "off", review: "ask", land: "ask" } });
     const task = item("ts-approve-real", "in_progress", [], "test", [authorDone("cheap")]);
     const world = new World(task);
@@ -2361,9 +2361,9 @@ describe("approving an ask", () => {
       ).pipe(Effect.provide(layerFor(world))),
     );
 
-    expect(JSON.parse(readFileSync(process.env["FOREMAN_POLICY"] ?? "", "utf8")).grants).toEqual([
-      { scope: task.id, steps: ["review"], remaining: 1, admitted: [] },
-    ]);
+    expect(JSON.parse(readFileSync(process.env["FOREMAN_POLICY"] ?? "", "utf8")).scopes).toEqual({
+      [task.id]: { review: "on" },
+    });
     await tick(world);
     expect(world.spawned).toEqual([[task.id, "review"]]);
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
@@ -4523,15 +4523,12 @@ describe("a pull-request landing", () => {
     expect(verbs(world)).toContain("review");
     expect(verbs(world)).not.toContain("merge");
 
-    steps(
-      { publish: "on", land: "ask" },
-      { grants: [{ scope: "ts-pr", steps: ["land"], remaining: 1, admitted: [] }] },
-    );
+    steps({ publish: "on", land: "ask" }, { scopes: { "ts-pr": { land: "on" } } });
     await tick(world);
     expect(verbs(world)).toContain("merge");
   });
 
-  test("the reading says which pull requests the plan merges, a land grant included", async () => {
+  test("the reading says which pull requests the plan merges, a land scope included", async () => {
     const mergingAfter = (world: World) =>
       Effect.runPromise(
         Dispatcher.use((dispatcher) =>
@@ -4545,10 +4542,7 @@ describe("a pull-request landing", () => {
     const { world } = approvedOn([pull()]);
     expect(await mergingAfter(world)).toEqual([]);
 
-    steps(
-      { publish: "on", land: "off" },
-      { grants: [{ scope: "ts-pr", steps: ["land"], remaining: 1, admitted: [] }] },
-    );
+    steps({ publish: "on", land: "off" }, { scopes: { "ts-pr": { land: "on" } } });
     expect(await mergingAfter(world)).toEqual(["ts-pr"]);
   });
 

@@ -2,7 +2,7 @@ import { Effect, Option, Ref } from "effect";
 import { Github, pullRequestsOf, requiredChecksOf } from "../github.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
 import { Prompts } from "../prompt.ts";
-import { type Policy, pullRequestOf, scopesOf, trackerOf } from "../policy.ts";
+import { type Policy, pullRequestOf, scopeChainsOf, trackerOf } from "../policy.ts";
 import { Paths } from "../paths.ts";
 import { readPolicy } from "../policy-file.ts";
 import {
@@ -282,7 +282,11 @@ export const makeWorld = Effect.gen(function* () {
         const pipeline = runningPipeline(pipelines, project.name);
         return pipeline === undefined ? Effect.succeed([]) : targetHoldsOf(project, pipeline);
       }).pipe(Effect.map((rows) => rows.flat()));
-      const scopes = yield* scopesOf(policy.grants, records.lookup, records.children);
+      // Each task's scopes, most specific first: its own id, then each epic out
+      // to the root. The plan and the published modes read a task's step modes
+      // through them, so an epic's modes reach the tasks filed under it with no
+      // record of which tasks a step has started.
+      const scopeChains = yield* scopeChainsOf([...inFlight, ...queue], records.lookup);
 
       // Foreman's branches, in every project. One read, three questions: which
       // branches nothing in the pipeline accounts for, whether a task handed
@@ -381,7 +385,7 @@ export const makeWorld = Effect.gen(function* () {
         policy,
         policyError,
         pipelines,
-        scopes,
+        scopeChains,
         branches,
         changes,
         pullRequests,

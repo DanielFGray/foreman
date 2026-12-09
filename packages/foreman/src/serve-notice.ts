@@ -1,7 +1,7 @@
 /**
  * The line an operator command prints when no `foreman serve` runs.
  *
- * Only serve acts on the fleet: a tick settles grants, interventions and
+ * Only serve acts on the fleet: a tick settles landings, interventions and
  * releases. A one-shot command writes to the store and returns, so without
  * this line the operator sees a successful write and believes it took effect.
  */

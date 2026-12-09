@@ -3,12 +3,13 @@ import { Console, Effect, Option, Schema } from "effect";
 import {
   CLOSED_PULL_REQUESTS,
   clearProject,
-  grant,
+  clearScope,
   pauseProject,
   PULL_REQUEST_REVIEWS,
   setPullRequest,
   setProjectStep,
   setProjectTracker,
+  setScopeStep,
   Policy,
   STEP_MODES,
   STEPS,
@@ -18,9 +19,10 @@ import {
   type StepMode,
 } from "./policy.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
+import { Records } from "./records.ts";
 import { Linear } from "./linear.ts";
 import { checkPlace } from "./linear-tracker.ts";
-import { TrackerError } from "./errors.ts";
+import { Refused, TrackerError } from "./errors.ts";
 
 /**
  * `foreman policy`: read and change what the fleet may do by itself.
@@ -28,22 +30,43 @@ import { TrackerError } from "./errors.ts";
  * Every subcommand writes through `updatePolicy` and prints the policy that
  * results, so the Foreman pane and a person at the shell change the file the
  * same way and see the same answer. The dispatcher reads the file on its next
- * tick. The pane's verbs (set, grant, revoke, slots, pause, resume) are
- * exported Effects the CLI and the coming UI contract both call.
+ * tick. The pane's verbs (set, clear, slots, pause, resume) are exported
+ * Effects the CLI and the coming UI contract both call.
  */
 
-/** Set one step's mode for the fleet, or for one project when `project` is set. */
+/**
+ * Set one step's mode: for the whole fleet, for one project's tasks with
+ * `project`, or for one epic or task with `scope`. A scope the tracker has no
+ * item for is refused at write time, so a typo cannot leave a mode that
+ * silently reaches nothing.
+ */
 export const policySet = (input: {
   readonly step: Step;
   readonly setting: StepMode;
   readonly project: Option.Option<string>;
+  readonly scope: Option.Option<string>;
 }) =>
-  updatePolicy(policyPath(), (policy) =>
-    Option.match(input.project, {
-      onNone: () => ({ ...policy, default: { ...policy.default, [input.step]: input.setting } }),
-      onSome: (project) => setProjectStep(policy, project, input.step, input.setting),
-    }),
-  );
+  Effect.gen(function* () {
+    if (Option.isSome(input.scope)) {
+      const id = input.scope.value;
+      const records = yield* Records;
+      const found = yield* records.lookup(id);
+      if (Option.isNone(found))
+        return yield* new TrackerError({
+          command: "policy set",
+          detail: `no task or epic ${id} in any tracker`,
+        });
+      return yield* updatePolicy(policyPath(), (policy) =>
+        setScopeStep(policy, id, input.step, input.setting),
+      );
+    }
+    return yield* updatePolicy(policyPath(), (policy) =>
+      Option.match(input.project, {
+        onNone: () => ({ ...policy, default: { ...policy.default, [input.step]: input.setting } }),
+        onSome: (project) => setProjectStep(policy, project, input.step, input.setting),
+      }),
+    );
+  });
 
 /** Stop every step until resumed; with `project`, stop that project only. */
 export const policyPause = (input: { readonly project: Option.Option<string> }) =>
@@ -74,23 +97,29 @@ export const policyHeavySlots = (input: { readonly count: number }) =>
     heavy: { ...policy.heavy, slots: input.count },
   }));
 
-/** Allow steps for one task or epic beyond the default. */
-export const policyGrant = (input: {
-  readonly scope: string;
-  readonly steps: ReadonlyArray<Step>;
-  readonly remaining: Option.Option<number>;
+/**
+ * Drops what `clear` points at: a project's step and pause settings with
+ * `project`, or one scope's mode for `step` (or all of them) with `scope`.
+ */
+export const policyClear = (input: {
+  readonly project: Option.Option<string>;
+  readonly scope: Option.Option<string>;
+  readonly step: Option.Option<Step>;
 }) =>
-  updatePolicy(policyPath(), (policy) =>
-    // grant() in policy.ts takes `undefined` for "no limit"; converted here, at the file boundary.
-    grant(policy, input.scope, input.steps, Option.getOrUndefined(input.remaining)),
-  );
-
-/** Remove the grant on a task or epic. */
-export const policyRevoke = (input: { readonly scope: string }) =>
-  updatePolicy(policyPath(), (policy) => ({
-    ...policy,
-    grants: policy.grants.filter((g) => g.scope !== input.scope),
-  }));
+  Effect.gen(function* () {
+    const { project, scope, step } = input;
+    if (Option.isSome(scope)) {
+      return yield* updatePolicy(policyPath(), (policy) =>
+        clearScope(policy, scope.value, Option.getOrUndefined(step)),
+      );
+    }
+    if (Option.isSome(project)) {
+      return yield* updatePolicy(policyPath(), (policy) => clearProject(policy, project.value));
+    }
+    return yield* new Refused({
+      detail: "name what to clear: --project <project> or --scope <task or epic>",
+    });
+  });
 
 const show = Command.make("show", {}, () =>
   Effect.gen(function* () {
@@ -112,8 +141,8 @@ const pauseOrResume = (name: "pause" | "resume") => {
   ).pipe(
     Command.withDescription(
       name === "pause"
-        ? "Stop every step, grants included, until resumed; with --project, stop that project only"
-        : "Undo pause; the default and the grants apply again; with --project, resume that project only",
+        ? "Stop every step until resumed; with --project, stop that project only"
+        : "Undo pause; the default and the scope modes apply again; with --project, resume that project only",
     ),
   );
 };
@@ -121,23 +150,44 @@ const pauseOrResume = (name: "pause" | "resume") => {
 const step = Argument.Literals("step", STEPS);
 const setting = Argument.Literals("setting", STEP_MODES);
 
-const set = Command.make("set", { step, setting, project: projectFlag }, (args) =>
+const scopeFlag = Flag.String("scope").pipe(
+  Flag.withDescription("Set it for one epic or task only: the most specific mode wins"),
+  Flag.optional,
+);
+
+const set = Command.make("set", { step, setting, project: projectFlag, scope: scopeFlag }, (args) =>
   policySet({
     step: args.step,
     setting: args.setting,
     project: args.project,
+    scope: args.scope,
   }).pipe(Effect.flatMap(print)),
 ).pipe(
   Command.withDescription(
-    "Set one step for every task, or one project's tasks with --project: on runs it, ask waits for one approval per task, off does nothing",
+    "Set one step: for every task, one project's tasks with --project, or one epic or task with --scope. on runs it, ask waits for one approval per task, off does nothing",
   ),
 );
 
-const clear = Command.make("clear", { project: Flag.String("project") }, ({ project }) =>
-  write((policy) => clearProject(policy, project)),
+const clear = Command.make(
+  "clear",
+  {
+    project: Flag.String("project").pipe(Flag.optional),
+    scope: Flag.String("scope").pipe(
+      Flag.withDescription("Clear one epic or task's mode, for --step or for every step"),
+      Flag.optional,
+    ),
+    step: Flag.Literals("step", STEPS).pipe(
+      Flag.withDescription("Clear the scope's mode for this step only; every step when absent"),
+      Flag.optional,
+    ),
+  },
+  (args) =>
+    policyClear({ project: args.project, scope: args.scope, step: args.step }).pipe(
+      Effect.flatMap(print),
+    ),
 ).pipe(
   Command.withDescription(
-    "Drop a project's step and pause settings, so it follows the default again; its tracker and pull-request settings stay",
+    "Drop a project's step and pause settings with --project (its tracker and pull-request settings stay), or a scope's mode for --step, or all of them, with --scope",
   ),
 );
 
@@ -232,35 +282,6 @@ const heavySlots = Command.make("heavy-slots", { count }, ({ count }) =>
   ),
 );
 
-const scope = Argument.String("scope").pipe(
-  Argument.withDescription("A task id, or an epic id to cover every task under it"),
-);
-
-const remaining = Flag.Int("count").pipe(
-  Flag.withSchema(Schema.Int.check(Schema.isGreaterThan(0))),
-  Flag.withDescription("How many distinct tasks the grant may take on; no limit when absent"),
-  Flag.optional,
-);
-
-const grantCommand = Command.make(
-  "grant",
-  { scope, steps: step.pipe(Argument.atLeast(1)), remaining },
-  (args) =>
-    policyGrant({
-      scope: args.scope,
-      steps: args.steps,
-      remaining: args.remaining,
-    }).pipe(Effect.flatMap(print)),
-).pipe(
-  Command.withDescription(
-    "Allow steps for one task or epic beyond the default; `grant ts-1 land --count 1` lands one approved task",
-  ),
-);
-
-const revoke = Command.make("revoke", { scope }, ({ scope }) =>
-  policyRevoke({ scope }).pipe(Effect.flatMap(print)),
-).pipe(Command.withDescription("Remove the grant on a task or epic"));
-
 export const policyCommand = Command.make("policy", {}).pipe(
   Command.withDescription(`Read and change what the fleet may do by itself (${policyPath()})`),
   Command.withSubcommands([
@@ -273,8 +294,6 @@ export const policyCommand = Command.make("policy", {}).pipe(
     tracker,
     slots,
     heavySlots,
-    grantCommand,
-    revoke,
   ]),
 );
 

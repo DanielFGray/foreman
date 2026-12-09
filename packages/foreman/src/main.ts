@@ -166,7 +166,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(blocksCommand, storeServices),
     Command.provide(listCommand, storeServices),
     Command.provide(runsCommand, storeServices),
-    policyCommand,
+    Command.provide(policyCommand, storeServices),
     projectCommand,
     heavyCommand,
     intakeCommand,

@@ -8,15 +8,17 @@ import { STEP_MODES, STEPS } from "./policy.ts";
 
 const Step = S.Literals(STEPS);
 
-/** A grant that lets the dispatcher take some of the steps a pipeline gates on. */
-export const CoveringGrantView = S.Struct({
-  scope: S.String,
-  /** For a task, the steps of `grantSteps` it lets the dispatcher take; for an epic, the grant's steps. */
-  steps: S.Array(Step),
-  /** How many more tasks the grant admits, when it has a count. */
-  left: S.NullOr(S.Int),
+/**
+ * One gated step's effective mode for an item, and the scope that decided it:
+ * the item's own id or an epic's when a scope set it, null when the project's
+ * or the default did.
+ */
+export const GraphItemModes = S.Struct({
+  step: Step,
+  mode: S.Literals(STEP_MODES),
+  scope: S.NullOr(S.String),
 });
-export type CoveringGrantView = typeof CoveringGrantView.Type;
+export type GraphItemModes = typeof GraphItemModes.Type;
 
 /** A task or epic in the graph, placed in its column and row. */
 export const GraphItemView = S.Struct({
@@ -32,7 +34,8 @@ export const GraphItemView = S.Struct({
   row: S.Int,
   /** Every unfinished item it waits for, shown or not. */
   waitsFor: S.Array(S.String),
-  grant: S.NullOr(CoveringGrantView),
+  /** Each gated step's effective mode for the item, and the scope that decided it. */
+  modes: S.Array(GraphItemModes),
 });
 export type GraphItemView = typeof GraphItemView.Type;
 
@@ -46,8 +49,8 @@ export const GraphView = S.Struct({
   edges: S.Array(EdgeView),
   /** Each step a gate in the project's pipeline names, with its mode for the project. */
   steps: S.Array(S.Struct({ step: Step, mode: S.Literals(STEP_MODES) })),
-  /** The steps a grant from the pane gives: the gated steps that are not on. */
-  grantSteps: S.Array(Step),
+  /** The gated steps the policy holds at project level: the ones a task's own mode can widen. */
+  heldSteps: S.Array(Step),
 });
 export type GraphView = typeof GraphView.Type;
 

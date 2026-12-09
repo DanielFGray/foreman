@@ -39,7 +39,7 @@ export const dispatchFrom = (
     policy,
     policyError,
     pipelines,
-    scopes,
+    scopeChains,
     branches,
     changes,
     pullRequests,
@@ -243,7 +243,7 @@ export const dispatchFrom = (
       held,
       review,
       policy,
-      scopes,
+      scopeChains,
       pipelines,
       placed,
       changes,
@@ -296,6 +296,6 @@ export const dispatchFrom = (
     ].filter((decision) => !failedIds.has(decision.task.id)),
     policy,
     policyError,
-    scopes,
+    scopeChains,
   };
 };

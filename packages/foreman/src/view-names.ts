@@ -75,7 +75,7 @@ export const ACTION_HELP: Record<Action, string> = {
   unassign: "End an open review run that no reviewer is behind",
   onboard: "Send an agent to salvage the uncommitted work holding a project",
   adopt: "Put an unread branch in front of a reviewer",
-  approve: "Allow the step a task is waiting on, once, for that task alone",
+  approve: "Set the task's own mode for the step it waits on to on",
   reject:
     "Send a task waiting at a gate back to its author, with your notes as the findings the author reads next",
   preview: "Run the project's scripts/preview in a task's worktree, in the terminal preview-<task>",

@@ -26,7 +26,7 @@
  * read back from the world. It lives in a file the operator edits through
  * `foreman policy` or the Foreman pane, so it survives a restart and both front ends
  * write it through `updatePolicy` in `policy-file.ts`. The dispatcher writes it
- * too, to record which tasks a grant has admitted.
+ * too, to drop a scope whose task or epic is closed or gone.
  *
  * Commands the operator gives by hand (`foreman dispatch`, the Foreman pane's launch)
  * are not gated: the operator pressing the key is the permission.
@@ -46,11 +46,22 @@ export type Step = (typeof STEPS)[number];
  *
  * - `on`: the dispatcher takes the step as soon as a task reaches it.
  * - `ask`: the dispatcher takes no action and reports the task as waiting for
- *   one approval; `foreman approve` writes a one-task grant for the step.
+ *   one approval; `foreman approve` sets the task's own mode for the step to
+ *   `on`.
  * - `off`: nothing happens, and the step is not reported.
  */
 export const STEP_MODES = ["on", "ask", "off"] as const;
 export type StepMode = (typeof STEP_MODES)[number];
+
+/** The modes one scope (a task or epic) holds, by step; absent means unset there. */
+export const StepModes = S.Struct({
+  author: S.optional(S.Literals(STEP_MODES)),
+  climb: S.optional(S.Literals(STEP_MODES)),
+  review: S.optional(S.Literals(STEP_MODES)),
+  publish: S.optional(S.Literals(STEP_MODES)),
+  land: S.optional(S.Literals(STEP_MODES)),
+});
+export type StepModes = typeof StepModes.Type;
 
 /**
  * The tracker a project takes its tasks from. `tasks` is the local store;
@@ -58,23 +69,6 @@ export type StepMode = (typeof STEP_MODES)[number];
  */
 export const TRACKERS = ["tasks", "github", "linear"] as const;
 export type TrackerName = (typeof TRACKERS)[number];
-
-/**
- * A widening of the default for one task or epic.
- *
- * `remaining` counts tasks, not steps: a grant admits at most that many
- * distinct tasks, and keeps covering each one it admitted until that task is
- * finished, so a task it authored is not left without its review or its
- * landing when the count runs out. Absent means no limit. `admitted` is the
- * dispatcher's record of which tasks those are.
- */
-export const Grant = S.Struct({
-  scope: S.String,
-  steps: S.Array(S.Literals(STEPS)),
-  remaining: S.optional(S.Int.check(S.isGreaterThan(0))),
-  admitted: S.Array(S.String).pipe(S.withDecodingDefault(Effect.succeed([]))),
-});
-export type Grant = typeof Grant.Type;
 
 /** Which Linear team (by key) and Linear project (by name) hold a project's tasks. */
 export const LinearPlace = S.Struct({ team: S.String, project: S.String });
@@ -145,8 +139,8 @@ export type Schedule = typeof Schedule.Type;
 
 /**
  * One project's own settings. A step set here replaces the fleet default for
- * that project's tasks; a paused project takes no step, grants included;
- * `tracker` names where the project's tasks live.
+ * that project's tasks; a paused project takes no step; `tracker` names where
+ * the project's tasks live.
  *
  * `checkout` registers the project: only an entry with one takes work, and
  * removing the registration clears it (and `removing`) while every other
@@ -164,22 +158,14 @@ export const ProjectPolicy = S.Struct({
   linear: S.optional(LinearPlace),
   /** How a land block that lands by pull request treats the PR. Absent means `PULL_REQUEST_DEFAULTS`. */
   pullRequest: S.optional(PullRequestPolicy),
-  steps: S.optional(
-    S.Struct({
-      author: S.optional(S.Literals(STEP_MODES)),
-      climb: S.optional(S.Literals(STEP_MODES)),
-      review: S.optional(S.Literals(STEP_MODES)),
-      publish: S.optional(S.Literals(STEP_MODES)),
-      land: S.optional(S.Literals(STEP_MODES)),
-    }),
-  ),
+  steps: S.optional(StepModes),
   /** The recurring patterns this project keeps, filed from a template on a cadence. */
   schedules: S.optional(S.Array(Schedule)),
 });
 export type ProjectPolicy = typeof ProjectPolicy.Type;
 
 export const Policy = S.Struct({
-  /** Suspends every step, grants included, without forgetting them. */
+  /** Suspends every step without forgetting them. */
   paused: S.Boolean.pipe(S.withDecodingDefault(Effect.succeed(false))),
   /** How many agents may be working at once. */
   slots: S.Int.check(S.isGreaterThan(0)).pipe(S.withDecodingDefault(Effect.succeed(3))),
@@ -205,7 +191,13 @@ export const Policy = S.Struct({
       }),
     ),
   ),
-  grants: S.Array(Grant).pipe(S.withDecodingDefault(Effect.succeed([]))),
+  /**
+   * A mode for any step, on one epic or task, keyed by the item's id. The most
+   * specific one set wins: the task's own, then its nearest epic's, then outer
+   * epics', then its project's, then `default`. A scope can narrow as well as
+   * widen (`off` on an epic while the project is `on`).
+   */
+  scopes: S.Record(S.String, StepModes).pipe(S.withDecodingDefault(Effect.succeed({}))),
   /** Per-project overrides of `default` and `paused`, keyed by project name. */
   projects: S.Record(S.String, ProjectPolicy).pipe(S.withDecodingDefault(Effect.succeed({}))),
 });
@@ -217,10 +209,10 @@ export const DEFAULT_POLICY: Policy = S.decodeSync(Policy)({});
 /**
  * What a tick may do under a policy.
  *
- * - `running`: a step or a grant is on, so the tick settles, tidies, reclaims,
- *   recovers and fills.
- * - `paused`: the operator stopped the fleet; grants are kept for later.
- * - `idle`: no step is on and no grant exists, so no step could run.
+ * - `running`: a step or a scope mode is on, so the tick settles, tidies,
+ *   reclaims, recovers and fills.
+ * - `paused`: the operator stopped the fleet; scope modes are kept for later.
+ * - `idle`: every step is off at every level, so no step could run.
  *
  * Only `running` writes to the world. The other two read and publish.
  */
@@ -241,9 +233,9 @@ export const stepModesFor = (policy: Policy, project: string): Record<Step, Step
 });
 
 /**
- * Running when any project could take a step: a default step is on, a project
- * that is not paused overrides a step to something other than off, or a grant
- * exists. The global pause wins over all of it.
+ * Running when any project could take a step: a default step is on, an
+ * unpaused project overrides a step to something other than off, or a scope
+ * holds a mode for a task or epic. The global pause wins over all of it.
  */
 export const modeOf = (policy: Policy): Mode =>
   policy.paused
@@ -253,152 +245,155 @@ export const modeOf = (policy: Policy): Mode =>
           (entry) =>
             !entry.paused && STEPS.some((step) => (entry.steps?.[step] ?? "off") !== "off"),
         ) ||
-        policy.grants.length > 0
+        Object.values(policy.scopes).some((modes) =>
+          STEPS.some((step) => (modes[step] ?? "off") !== "off"),
+        )
       ? "running"
       : "idle";
 
 /** Why a step may or may not run for a task. */
 export type Permit =
   | { readonly _tag: "Denied" }
-  | { readonly _tag: "Default" }
-  /** The step waits for one approval: its default is `ask` and no grant covers the task. */
-  | { readonly _tag: "Ask" }
-  | {
-      readonly _tag: "Granted";
-      readonly scope: string;
-      readonly admits: boolean;
-    };
+  /** The step runs: a scope set it `on`, or the project or default did. */
+  | { readonly _tag: "Run"; readonly scope: string | undefined }
+  /** The step waits for one approval: its mode is `ask` where the task stands. */
+  | { readonly _tag: "Ask"; readonly scope: string | undefined };
 
 /**
- * Whether `step` may run for `task` without the operator.
- *
- * `scopes` maps each grant's scope to the unfinished tasks it reaches, which
- * is the one fact a grant cannot carry itself: an epic's descendants change as
- * work is filed. `admits` says the grant takes on a task it has not admitted
- * before, which the caller records with `admit` once the step has run.
+ * The scopes a task's modes read, most specific first: its own id, then each
+ * epic out to the root. Keyed by task id, built per reading, since an epic's
+ * descendants change as work is filed.
+ */
+export type ScopeChains = ReadonlyMap<string, ReadonlyArray<string>>;
+
+/**
+ * The mode of `step` where `task` stands, and the scope that decided it:
+ * the task's own, then its nearest epic's, then outer epics', then its
+ * project's, then the default. The scope is absent when the project or the
+ * default decided.
+ */
+export const modeForTask = (
+  policy: Policy,
+  chain: ReadonlyArray<string>,
+  task: { readonly project: string },
+  step: Step,
+): { readonly mode: StepMode; readonly scope: string | undefined } => {
+  for (const scope of chain) {
+    const mode = policy.scopes[scope]?.[step];
+    if (mode !== undefined) return { mode, scope };
+  }
+  return { mode: modeFor(policy, task.project, step), scope: undefined };
+};
+
+/** The task's scope chain, or its own id when the reading built none for it. */
+export const chainFor = (chains: ScopeChains, id: string): ReadonlyArray<string> =>
+  chains.get(id) ?? [id];
+
+/**
+ * Whether `step` may run for `task` without the operator. The task's scope
+ * chain (`chainFor`) orders the levels; a paused fleet or project denies
+ * every step.
  */
 export const permit = (
   policy: Policy,
-  scopes: Scopes,
+  chains: ScopeChains,
   task: { readonly id: string; readonly project: string },
   step: Step,
 ): Permit => {
   if (policy.paused || policy.projects[task.project]?.paused) return { _tag: "Denied" };
-  const mode = modeFor(policy, task.project, step);
-  if (mode === "on") return { _tag: "Default" };
-  for (const grant of policy.grants) {
-    if (!grant.steps.includes(step)) continue;
-    if (grant.admitted.includes(task.id))
-      return { _tag: "Granted", scope: grant.scope, admits: false };
-    if (!scopes.get(grant.scope)?.has(task.id)) continue;
-    if (grant.remaining !== undefined && grant.admitted.length >= grant.remaining) continue;
-    return { _tag: "Granted", scope: grant.scope, admits: true };
-  }
-  return mode === "ask" ? { _tag: "Ask" } : { _tag: "Denied" };
-};
-
-/** Each grant's scope, mapped to the unfinished tasks at or under it. */
-export type Scopes = ReadonlyMap<string, ReadonlySet<string>>;
-
-/** Records that the grant on `scope` took on `task`. */
-export const admit = (policy: Policy, scope: string, task: string): Policy => ({
-  ...policy,
-  grants: policy.grants.map((grant) =>
-    grant.scope === scope && !grant.admitted.includes(task)
-      ? { ...grant, admitted: [...grant.admitted, task] }
-      : grant,
-  ),
-});
-
-/**
- * Drops each grant that can do nothing more: none of its admitted tasks is
- * still unfinished, and it can admit no new one, because its count is spent or
- * its scope holds no unfinished task.
- *
- * A grant whose scope `scopes` does not name is kept: it was added after the
- * reading that built the map, so the map says nothing about it.
- */
-export const expire = (policy: Policy, scopes: Scopes): Policy => ({
-  ...policy,
-  grants: policy.grants.filter((grant) => {
-    const open = scopes.get(grant.scope);
-    if (open === undefined) return true;
-    if (grant.admitted.some((task) => open.has(task))) return true;
-    const spent = grant.remaining !== undefined && grant.admitted.length >= grant.remaining;
-    return !spent && open.size > 0;
-  }),
-});
-
-/**
- * Adds or widens the grant on `scope`. One grant per scope, so a second grant
- * on the same item adds its steps rather than starting a second count. A
- * grant given no count keeps the count it had.
- */
-export const grant = (
-  policy: Policy,
-  scope: string,
-  steps: ReadonlyArray<Step>,
-  remaining: number | undefined,
-): Policy => {
-  const existing = policy.grants.find((g) => g.scope === scope);
-  const merged: Grant = {
-    scope,
-    steps: STEPS.filter((step) => steps.includes(step) || existing?.steps.includes(step)),
-    ...(remaining === undefined
-      ? existing?.remaining === undefined
-        ? {}
-        : { remaining: existing.remaining }
-      : { remaining }),
-    admitted: existing?.admitted ?? [],
-  };
-  return {
-    ...policy,
-    grants: existing
-      ? policy.grants.map((g) => (g.scope === scope ? merged : g))
-      : [...policy.grants, merged],
-  };
+  const { mode, scope } = modeForTask(policy, chainFor(chains, task.id), task, step);
+  return mode === "on"
+    ? { _tag: "Run", scope }
+    : mode === "ask"
+      ? { _tag: "Ask", scope }
+      : { _tag: "Denied" };
 };
 
 /**
- * The unfinished tasks at or under `roots`, walking epics through `children`.
- * A task id names itself; an epic covers every descendant task.
+ * The chain of scopes a task's modes read: its own id, then each epic out to
+ * the root, walked through the tracker's lookups. A parent the tracker has no
+ * item for ends the walk; a parent seen already (a cycle) does too.
  */
-export const scopeOf = <E>(
-  roots: ReadonlyArray<Item>,
-  children: (id: string) => Effect.Effect<ReadonlyArray<Item>, E>,
-): Effect.Effect<ReadonlySet<string>, E> =>
+export const scopeChainOf = <E>(
+  item: Pick<Item, "id" | "parent">,
+  lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
+): Effect.Effect<ReadonlyArray<string>, E> =>
   Effect.gen(function* () {
-    const tasks = new Set<string>();
-    const stack = [...roots];
-    while (stack.length > 0) {
-      const item = stack.pop()!;
-      if (item.type === "epic") stack.push(...(yield* children(item.id)));
-      else if (!FINISHED.has(item.status)) tasks.add(item.id);
+    const chain = [item.id];
+    const seen = new Set([item.id]);
+    let parent = item.parent;
+    while (Option.isSome(parent) && !seen.has(parent.value)) {
+      seen.add(parent.value);
+      const found = yield* lookup(parent.value);
+      if (Option.isNone(found)) break;
+      chain.push(found.value.id);
+      parent = found.value.parent;
     }
-    return tasks;
+    return chain;
   });
 
-/**
- * Each grant's scope, mapped to the unfinished tasks it reaches. A scope the
- * tracker has no item for reaches none.
- */
-export const scopesOf = <E>(
-  grants: ReadonlyArray<Grant>,
+/** Each task's scope chain (`scopeChainOf`). */
+export const scopeChainsOf = <E>(
+  items: ReadonlyArray<Pick<Item, "id" | "parent">>,
   lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
-  children: (id: string) => Effect.Effect<ReadonlyArray<Item>, E>,
-): Effect.Effect<Scopes, E> =>
-  Effect.forEach(grants, (grant) =>
-    lookup(grant.scope).pipe(
-      Effect.flatMap((item) =>
-        Option.isSome(item)
-          ? scopeOf([item.value], children)
-          : Effect.succeed<ReadonlySet<string>>(new Set()),
-      ),
-      Effect.map((tasks) => [grant.scope, tasks] as const),
-    ),
-  ).pipe(Effect.map((entries): Scopes => new Map(entries)));
+): Effect.Effect<ScopeChains, E> =>
+  Effect.forEach(items, (item) =>
+    Effect.map(scopeChainOf(item, lookup), (chain) => [item.id, chain] as const),
+  ).pipe(Effect.map((entries): ScopeChains => new Map(entries)));
 
 const FINISHED: ReadonlySet<string> = new Set(["done", "canceled"]);
+
+/** The scope ids whose task or epic is closed (`done`/`canceled`) or gone from the tracker. */
+export const closedScopeIds = <E>(
+  policy: Policy,
+  lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
+): Effect.Effect<ReadonlyArray<string>, E> =>
+  Effect.forEach(Object.keys(policy.scopes), (scope) =>
+    Effect.map(lookup(scope), (item) =>
+      Option.isSome(item) && !FINISHED.has(item.value.status) ? [] : [scope],
+    ),
+  ).pipe(Effect.map((rows) => rows.flat()));
+
+/**
+ * The policy with each scope in `closed` dropped.
+ *
+ * This is the dispatcher's only write to the policy file. It keeps no count,
+ * so a lost or repeated write costs nothing, and it stops a finished task's
+ * approval from authorising it after a reopen, and finished scopes from
+ * keeping an idle fleet `running`.
+ */
+export const dropClosedScopes = (policy: Policy, closed: ReadonlySet<string>): Policy => ({
+  ...policy,
+  scopes: Object.fromEntries(Object.entries(policy.scopes).filter(([id]) => !closed.has(id))),
+});
+
+/** Sets one step's mode for one scope, a task or epic. */
+export const setScopeStep = (
+  policy: Policy,
+  scope: string,
+  step: Step,
+  mode: StepMode,
+): Policy => ({
+  ...policy,
+  scopes: { ...policy.scopes, [scope]: { ...policy.scopes[scope], [step]: mode } },
+});
+
+/**
+ * Drops one scope's mode for `step`, or all its modes when `step` is absent.
+ * An emptied scope goes with its entry. A scope the policy holds nothing for
+ * changes nothing.
+ */
+export const clearScope = (policy: Policy, scope: string, step: Step | undefined): Policy => {
+  const modes = policy.scopes[scope];
+  if (modes === undefined) return policy;
+  const next =
+    step === undefined ? {} : (({ [step]: _dropped, ...rest }: StepModes) => rest)(modes);
+  const { [scope]: _gone, ...others } = policy.scopes;
+  return {
+    ...policy,
+    scopes: Object.keys(next).length === 0 ? others : { ...others, [scope]: next },
+  };
+};
 
 /** Changes one project's entry; an entry left holding nothing is dropped. */
 const editProject = (

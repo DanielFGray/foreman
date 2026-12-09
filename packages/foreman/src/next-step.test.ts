@@ -295,7 +295,7 @@ const placedStep = (item: Item): string => {
     held: [],
     review,
     policy: ASKING,
-    scopes: new Map<string, ReadonlySet<string>>(),
+    scopeChains: new Map<string, ReadonlyArray<string>>(),
     pipelines: new Map([
       ["foreman", { _tag: "Runs", pipeline: EXAMPLE_PIPELINES.worktree, drawn: false }],
     ]),

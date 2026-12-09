@@ -29,7 +29,7 @@ import { writtenDrawingOf } from "./pipeline-layout.ts";
 import type { Flow } from "./pipeline-view.ts";
 import { applyChange, PipelineChange } from "./pipeline-edit.ts";
 import { choicesOf } from "./pipeline-belt.ts";
-import { scopesOf } from "./policy.ts";
+import { scopeChainsOf } from "./policy.ts";
 import { policyPath, readPolicy } from "./policy-file.ts";
 import { queueOf } from "./host.ts";
 import { graphReport } from "./pipeline-graph.ts";
@@ -538,7 +538,7 @@ const simulate = Command.make(
 
 /**
  * A project's tasks and epics in the statuses asked for, in columns by what
- * they wait for, with the grant that covers each.
+ * they wait for, with the mode each item's scopes set.
  */
 export const pipelineGraph = (input: {
   readonly project: string;
@@ -566,7 +566,7 @@ export const pipelineGraph = (input: {
       dependencies,
       statusOf: (id) => known.get(id),
       policy,
-      scopes: yield* scopesOf(policy.grants, records.lookup, records.children),
+      scopeChains: yield* scopeChainsOf(items, records.lookup),
       pipeline: yield* expandedLive(input.project),
     });
   });
@@ -587,18 +587,21 @@ const graph = Command.make("graph", { project, json, statuses }, ({ project, jso
     if (json) return yield* Console.log(JSON.stringify(report));
     for (const item of report.items) {
       const waits = item.waitsFor.length === 0 ? "" : `  waits for ${item.waitsFor.join(", ")}`;
-      const granted = item.grant === null ? "" : `  granted by ${item.grant.scope}`;
+      const scoped = item.modes
+        .filter(({ scope }) => scope !== null)
+        .map(({ step, mode, scope }) => `${step}:${mode} by ${scope}`)
+        .join(", ");
       yield* Console.log(
-        `${item.column} ${item.id} ${item.status} ${item.title}${waits}${granted}`,
+        `${item.column} ${item.id} ${item.status} ${item.title}${waits}${scoped === "" ? "" : `  ${scoped}`}`,
       );
     }
     yield* Console.log(
-      `a grant gives: ${report.grantSteps.join(" ") || "nothing; every gated step is on"}`,
+      `held steps: ${report.heldSteps.join(" ") || "nothing; every gated step is on"}`,
     );
   }),
 ).pipe(
   Command.withDescription(
-    "Print a project's tasks and epics, open and claimed unless --status says otherwise, in columns by what they wait for, with the grant that covers each and the steps a grant gives. Writes nothing",
+    "Print a project's tasks and epics, open and claimed unless --status says otherwise, in columns by what they wait for, with the modes their scopes set and the gated steps the policy holds. Writes nothing",
   ),
 );
 

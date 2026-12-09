@@ -1,22 +1,24 @@
 // A project's work as a graph, for a front end to draw: each task and epic in
-// a column right of the items it waits for, the grant that covers it, and the
+// a column right of the items it waits for, the modes its scopes set, and the
 // steps the project's pipeline gates on. The front end picks no steps itself:
-// sending a card through grants it `grantSteps`. The page places its folded
-// and filtered graph again with `placeGraph`, so the rule has one home.
+// sending a card through sets the task's own mode to `on` for `heldSteps`.
+// The page places its folded and filtered graph again with `placeGraph`, so
+// the rule has one home.
 import { Option } from "effect";
 import type { Item } from "tasks";
 import { columnsOf, type Dependency } from "tasks/graph";
 import type { Pipeline } from "./pipeline.ts";
 import {
-  type Grant,
+  chainFor,
   modeFor,
-  permit,
+  modeForTask,
   type Policy,
-  type Scopes,
+  type ScopeChains,
   type Step,
+  type StepMode,
   STEPS,
 } from "./policy.ts";
-import { type CoveringGrantView, FINISHED, type GraphView } from "./pipeline-graph-view.ts";
+import { FINISHED, type GraphItemModes, type GraphView } from "./pipeline-graph-view.ts";
 
 /** What `graphReport` reads. */
 export interface GraphWorld {
@@ -28,17 +30,18 @@ export interface GraphWorld {
   /** The status of each blocker the edges name, in any project. */
   readonly statusOf: (id: string) => string | undefined;
   readonly policy: Policy;
-  readonly scopes: Scopes;
+  /** Each task's scopes, most specific first (`scopeChainsOf`). */
+  readonly scopeChains: ScopeChains;
   readonly pipeline: Pipeline;
   /** The ids of the project's ready work in the dispatcher's queue order (`queueFrom`). */
   readonly queue: ReadonlyArray<string>;
 }
 
 /**
- * The project's graph, with the grant that covers each item (`coveringOf`).
+ * The project's graph, with the modes each item's scopes set (`modesOf`).
  */
 export const graphReport = (world: GraphWorld): GraphView => {
-  const { project, items, dependencies, statusOf, policy, scopes, pipeline, queue } = world;
+  const { project, items, dependencies, statusOf, policy, scopeChains, pipeline, queue } = world;
   const rankOf = new Map(queue.map((id, index) => [id, index]));
   const shown = new Set(items.map((item) => item.id));
   const unfinished = dependencies.filter(
@@ -55,7 +58,7 @@ export const graphReport = (world: GraphWorld): GraphView => {
     })),
     edges,
   );
-  const { steps, grantSteps } = gatedSteps(pipeline, policy, project);
+  const { steps, heldSteps } = gatedSteps(pipeline, policy, project);
   return {
     project,
     items: placed.map(({ item, parent, column, row }) => ({
@@ -68,11 +71,11 @@ export const graphReport = (world: GraphWorld): GraphView => {
       column,
       row,
       waitsFor: unfinished.filter((edge) => edge.item === item.id).map((edge) => edge.dependsOn),
-      grant: coveringOf(policy, scopes, item, grantSteps),
+      modes: modesOf(policy, scopeChains, item, steps),
     })),
     edges,
     steps,
-    grantSteps,
+    heldSteps,
   };
 };
 
@@ -117,14 +120,15 @@ export const placeGraph = <A extends Placeable>(
 
 /**
  * Each step a gate in the pipeline names, with its mode for the project, and
- * the steps a grant from a pane gives: the gated steps that are not on. When
- * every gated step is on, a grant gives nothing, so a pane takes no drop.
+ * the steps the policy holds there (`ask` or `off`): the ones a front end can
+ * widen for a task by setting the task's own mode to `on`. When every gated
+ * step is on, a drop gives nothing, so a pane takes none.
  */
 export const gatedSteps = (
   pipeline: Pipeline,
   policy: Policy,
   project: string,
-): Pick<GraphView, "steps" | "grantSteps"> => {
+): Pick<GraphView, "steps" | "heldSteps"> => {
   const gated = new Set(
     pipeline.nodes.flatMap((node) => (node.kind === "gate" ? [node.step] : [])),
   );
@@ -132,41 +136,29 @@ export const gatedSteps = (
     step,
     mode: modeFor(policy, project, step),
   }));
-  return { steps, grantSteps: steps.filter(({ mode }) => mode !== "on").map(({ step }) => step) };
+  return { steps, heldSteps: steps.filter(({ mode }) => mode !== "on").map(({ step }) => step) };
 };
 
 /**
- * The grant that lets the dispatcher take `grantSteps` for an item. For a
- * task it is what `permit` answers for each step, so a spent count or a grant
- * on other steps marks nothing. An epic is never dispatched itself, so its
- * grant is the one on its own id, which is the one a revoke on its card
- * removes.
+ * Each gated step's effective mode for an item, and the scope that decided it
+ * (`modeForTask`): the task's own, then its nearest epic's, then outer epics',
+ * then its project's, then the default. An epic is never dispatched itself,
+ * so its modes are the ones its own scope holds.
  */
-export const coveringOf = (
+export const modesOf = (
   policy: Policy,
-  scopes: Scopes,
+  scopeChains: ScopeChains,
   item: Item,
-  grantSteps: ReadonlyArray<Step>,
-): CoveringGrantView | null => {
-  const covering = (grant: Grant, steps: ReadonlyArray<Step>): CoveringGrantView => ({
-    scope: grant.scope,
-    steps,
-    left:
-      grant.remaining === undefined ? null : Math.max(0, grant.remaining - grant.admitted.length),
-  });
+  steps: ReadonlyArray<{ readonly step: Step; readonly mode: StepMode }>,
+): ReadonlyArray<GraphItemModes> => {
   if (item.type === "epic") {
-    const own = policy.grants.find((grant) => grant.scope === item.id);
-    return own === undefined ? null : covering(own, own.steps);
+    const own = policy.scopes[item.id] ?? {};
+    return steps
+      .filter(({ step }) => own[step] !== undefined)
+      .map(({ step }) => ({ step, mode: own[step]!, scope: item.id }));
   }
-  const granted = grantSteps.flatMap((step) => {
-    const answer = permit(policy, scopes, item, step);
-    return answer._tag === "Granted" ? [{ step, scope: answer.scope }] : [];
+  return steps.map(({ step }) => {
+    const { mode, scope } = modeForTask(policy, chainFor(scopeChains, item.id), item, step);
+    return { step, mode, scope: scope ?? null };
   });
-  const grant = policy.grants.find((one) => one.scope === granted[0]?.scope);
-  return grant === undefined
-    ? null
-    : covering(
-        grant,
-        granted.map(({ step }) => step),
-      );
 };

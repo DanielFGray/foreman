@@ -169,7 +169,7 @@ const state: FleetState = {
   policyError: undefined,
   pipelines: new Map(),
   placed: [],
-  scopes: new Map(),
+  scopeChains: new Map(),
   asks: [],
   observedAt: undefined,
   availableMemory: undefined,
@@ -628,7 +628,7 @@ describe("publishedOf", () => {
     expect(S.decodeUnknownSync(Published)(JSON.parse(JSON.stringify(published)))).toEqual(
       published,
     );
-    // No step is on and no grant exists under the default policy.
+    // No step is on at any level under the default policy.
     expect(published.dispatcher).toEqual({ state: "idle" });
     expect(published.policy).toEqual(DEFAULT_POLICY);
     // The queue is read with `foreman queue`, not published.
@@ -711,7 +711,7 @@ describe("publishedOf", () => {
         state: "waiting",
         gates: [{ id: "start", step: "author" }],
         column: "queue",
-        grant: null,
+        modes: [],
         terminal: null,
         startedAt: "2026-12-08T00:00:00.000Z",
         url: null,
@@ -732,7 +732,7 @@ describe("publishedOf", () => {
         state: "parked",
         gates: [],
         column: "needs-you",
-        grant: null,
+        modes: [],
         terminal: null,
         startedAt: null,
         url: null,

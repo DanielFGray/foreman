@@ -37,7 +37,6 @@ export const makeDispatch = Effect.gen(function* () {
   const prompts = yield* Prompts;
   const state = (yield* DispatcherState).fleet;
   const { seatsNow } = yield* makeReading;
-  const { admitted } = yield* makePolicyModule;
   const {
     projectFor,
     authorWorkspace,
@@ -88,7 +87,6 @@ export const makeDispatch = Effect.gen(function* () {
             ? dispatchReview(dispatch.task, dispatch.block, seats, started)
             : dispatchAuthor(dispatch.task, dispatch.block, seats, drawn, started)
           ).pipe(
-            Effect.tap(() => admitted(dispatch.permits, dispatch.task.id)),
             Effect.tap(() => clearFailure(dispatch.task.id)),
             Effect.catch((error) => recordFailure(dispatch.task.id, error)),
           ),

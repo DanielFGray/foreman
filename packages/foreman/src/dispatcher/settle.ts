@@ -40,7 +40,6 @@ export const makeSettle = Effect.gen(function* () {
   const repository = yield* Repository;
   const { handAuthor } = yield* makeDispatch;
   const { land, runCheck } = yield* makeLanding;
-  const { admitted } = yield* makePolicyModule;
   const { record, retryAttempt, parkStopped, reviewerStopped } = yield* makeRunActions;
   const { teardown } = yield* makeWorkspaces;
   const { stopAgents } = yield* makeAgents;
@@ -156,21 +155,16 @@ export const makeSettle = Effect.gen(function* () {
     // plan holds only the landings the policy permits.
     yield* Effect.forEach(
       current.lands,
-      ({ task, worker, permits, block, pullRequest }) =>
-        land(task, worker, block, pullRequest, current.policy).pipe(
-          Effect.tap(() => admitted(permits, task.id)),
-        ),
+      ({ task, worker, block, pullRequest }) =>
+        land(task, worker, block, pullRequest, current.policy),
       { discard: true },
     );
 
     // One at a time, after the landings: a command and a landing share the
     // project's proving ground.
-    yield* Effect.forEach(
-      current.checks,
-      ({ task, permits, block }) =>
-        runCheck(task, block).pipe(Effect.tap(() => admitted(permits, task.id))),
-      { discard: true },
-    );
+    yield* Effect.forEach(current.checks, ({ task, block }) => runCheck(task, block), {
+      discard: true,
+    });
 
     // An author that handed back an empty branch did not finish, whatever
     // it said by moving the task. Sending a reviewer costs a second agent
