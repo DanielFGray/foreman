@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Runs the canvas's tests: the pure modules headless; then, under a virtual
+# display, real input events over stub terminals, and the cell-metric probe
+# when godotty is fetched.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+if ! command -v godot >/dev/null; then
+  echo "foreman-canvas: godot is not installed; its tests did not run" >&2
+  exit 0
+fi
+quiet() { grep -v '^Godot Engine\|^Initialize godot-rust\|^$\|V-Sync\|set_use_vsync\|^OpenGL API'; }
+godot --headless --path "$here" --import >/dev/null 2>&1 || true
+godot --headless --path "$here" --script res://tests/run.gd 2>&1 | quiet
+if ! command -v xvfb-run >/dev/null; then
+  echo "foreman-canvas: input and probe tests skipped (needs xvfb-run)"
+  exit 0
+fi
+display() {
+  # Dragging a card writes user://layout.json; keep that out of the user's own.
+  data="$(mktemp -d)"
+  XDG_DATA_HOME="$data" xvfb-run -a -s '-screen 0 1600x1000x24' \
+    godot --rendering-driver opengl3 --path "$here" --script "$1" 2>&1 | quiet
+  rm -rf "${data:?}"
+}
+display res://tests/input.gd
+if [ -f "$here/addons/godotty/.version" ]; then
+  display res://tests/probe.gd
+else
+  echo "foreman-canvas: cell-metric probe skipped (run scripts/fetch-godotty)"
+fi

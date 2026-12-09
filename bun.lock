@@ -35,6 +35,9 @@
         "typescript": "^7.0.2",
       },
     },
+    "packages/foreman-canvas": {
+      "name": "foreman-canvas",
+    },
     "packages/foreman-ui": {
       "name": "foreman-ui",
       "dependencies": {
@@ -421,6 +424,8 @@
     "for-each": ["for-each@0.3.5", "", { "dependencies": { "is-callable": "^1.2.7" } }, "sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg=="],
 
     "foreman": ["foreman@workspace:packages/foreman"],
+
+    "foreman-canvas": ["foreman-canvas@workspace:packages/foreman-canvas"],
 
     "foreman-ui": ["foreman-ui@workspace:packages/foreman-ui"],
 

@@ -1,0 +1,7 @@
+{
+  "name": "foreman-canvas",
+  "private": true,
+  "scripts": {
+    "test": "scripts/test"
+  }
+}
