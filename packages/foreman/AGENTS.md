@@ -94,11 +94,11 @@ dispatcher never reads it. `foreman pipeline edit` changes it one `PipelineChang
 (`src/pipeline-edit.ts`) at a time, and `foreman pipeline save` checks it and
 writes it through the same `runPipeline` as `set`, refusing when the drawn
 pipeline changed since the draft began. `foreman pipeline trace` reads the
-draft, else the drawn pipeline, else the standard one, and writes nothing.
+draft, else the drawn pipeline, else the empty one, and writes nothing.
 `foreman pipeline simulate` reads the draft and the pipeline the project runs,
 and writes nothing.
 `foreman pipeline prompt` renders an agent block of the draft, else of the
-drawn pipeline, else of the standard one, for a pretend task, and writes nothing.
+drawn pipeline, else of the empty one, for a pretend task, and writes nothing.
 `foreman pipeline instructions` prints an instructions file, or writes the
 operator's copy in `prompts/`, which the next dispatch reads.
 
@@ -471,7 +471,7 @@ that failure is the project's or the machine's, never the task's.
 
 Settle (it lands, then runs checks), tidy, reclaim, recover, fire schedules,
 then fill — and **the work nearest the end is filled first**: the fewest
-work blocks left, then queue order. In the standard pipeline that is landings,
+work blocks left, then queue order. In an author, review, land pipeline that is landings,
 then reviews, then new work. A task
 awaiting review is nearly finished and is blocking whatever depends on it,
 whereas an unclaimed task has not started costing anything. Filling slots with
@@ -667,7 +667,7 @@ something false — committing invents work, and stopping is indistinguishable
 from a crash, so the task climbs a rung and buys the same discovery again at a
 dearer model until the ladder runs out at the operator. So the author ends its
 run by naming its block's claim: the one exit the drawing declares `empty:
-claim` (`already-done` in the standard pipelines), and `reviewable` sends that
+claim` (`already-done` in the example blueprints), and `reviewable` sends that
 one empty branch to a reviewer. The meaning is the declared property, not the
 name, so a renamed claim stays a claim. Validation allows one claim per author
 block, and its route reaches a review before any other author or a park; a
@@ -778,9 +778,9 @@ merges with `--match-head-commit`, and the task completes when foreman reads
 the PR merged. A tip that moved since the
 approval is refused, and the task goes to review again.
 
-The drawing decides where a returned review goes. In the standard pipeline it
+The drawing decides where a returned review goes. In the worktree example blueprint it
 keeps the claim and workspace and waits at the `climb` gate before the next
-author. See "The standard pipeline, drawn with exits" in `docs/agent-exits.md`.
+author. See "The worktree example, drawn with exits" in `docs/agent-exits.md`.
 Saved pipelines keep their drawn returns to the queue.
 
 **A local landing is proved somewhere disposable before it is applied.** A
@@ -1014,7 +1014,7 @@ To change how foreman works, edit one of these.
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | where tasks come from               | write a `Tracker` (`src/tracker.ts`); `TasksTracker` is the example                                                                                                                                           |
 | where agents run                    | write a `Fleet` (`src/fleet.ts`); `HcFleet` in `src/hc.ts` is the example                                                                                                                                     |
-| the steps a task goes through       | the project's drawing, built from blocks on the page or with `foreman pipeline edit`, or started from a standard pipeline while it has no blocks (an undrawn project runs `EMPTY_PIPELINE` and takes no task) |
+| the steps a task goes through       | the project's drawing, built from blocks on the page or with `foreman pipeline edit`, or copied from an example blueprint (`examples/blueprints/`) (an undrawn project runs `EMPTY_PIPELINE` and takes no task) |
 | what an agent is told               | the files in `~/.config/foreman/prompts/`                                                                                                                                                                     |
 | which models run, and in what order | the ladder, with `foreman ladder edit` (`src/registry.ts`)                                                                                                                                                    |
 | which models review                 | the reviewers, with `foreman reviewers add` and `remove` (`src/registry.ts`)                                                                                                                                  |
