@@ -55,6 +55,12 @@ The procedures are of two kinds:
 - **Streams**, which send a value at once and again at each change:
   - `Readings`: each new `Published` value.
   - `Factory`: the factory floor's view of each reading (`src/factory.ts`).
+  - `Hud`: what the factory mod's window bar shows of the fleet (`src/hud-view.ts`,
+    built by `hudOf` in `src/factory.ts`): the dispatcher's state, running
+    agents against slots, the count of the factory's alerts, the terminals of
+    the tasks' live agents, free RAM and the machine's RAM, pressure, load and
+    CPU. It is sent again only when a reading changes one of them, and it
+    reads no tracker, so a bar in every space costs little.
   - `Doctor`: the checks `foreman doctor` prints (`src/doctor.ts`), from the
     same gather (`doctorNow`), sent again when they change.
   - `FloorLayout`: where the operator placed each project's card on the floor
@@ -299,6 +305,8 @@ Each rule below is changed by this record. The record wins in each case.
 evil.example` from its own origin is refused.
 - `foreman pipeline graph <project> --json` with no `--status` prints what it
   printed before `statuses` existed.
+- The `Hud` stream sends the fleet's state at once, sends nothing for an
+  equal reading, and sends again when the dispatcher's state changes.
 - The `Factory` stream sends the factory of a fixed reading, and a task that
   waits for an unfinished task in another project stands in its project's
   `blocked` lane with that blocker in `waitsFor`.

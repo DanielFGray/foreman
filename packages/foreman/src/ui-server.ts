@@ -79,7 +79,7 @@ import type { RowAction } from "./ui-contract.ts";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
-import { blockedTasks, factoryOf, sameFactory } from "./factory.ts";
+import { blockedTasks, factoryOf, hudOf, sameFactory } from "./factory.ts";
 import { floorPlace, readFloorLayout } from "./floor-layout-file.ts";
 import { taskEvidence } from "./task-evidence.ts";
 import { heavyReading } from "./heavy-queue.ts";
@@ -221,6 +221,11 @@ export const uiHandlersLayer = UiContract.toLayer(
             ]).pipe(Effect.map(([blocked, heavy]) => factoryOf(reading, blocked, heavy))),
           ),
           Stream.changesWith(sameFactory),
+        ),
+      Hud: () =>
+        SubscriptionRef.changes(readings).pipe(
+          Stream.map(hudOf),
+          Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
         ),
       Doctor: () =>
         SubscriptionRef.changes(readings).pipe(

@@ -1,6 +1,6 @@
 // RAM as power: what the `power` reading (`src/power-view.ts`) says, as the
-// small values the floor draws (badges, the top-bar meter, the power panel)
-// and the rules that grade them. Pure, so `bun test` runs it.
+// small values the floor and the window bar draw (badges, the machine meter,
+// the power panel) and the rules that grade them. Pure, so `bun test` runs it.
 
 const KiB = 1024;
 const MiB = KiB ** 2;
@@ -106,26 +106,34 @@ const terminalTip = (terminal) => [
 
 const leftoverTip = (one) => `  leftover ${one.name}  ${formatBytes(one.pss)}`;
 
-// The top-bar meter: the machine's CPU, RAM used against total, the grid
-// state, the finest history level as a sparkline, and the load. `available`
-// is `availableMemory`; without it the last history point stands in. Null
-// when nothing says what is used.
-export const meterOf = (power, available) => {
-  if (power === null) return null;
-  const { total, psi, load, cpu } = power.machine;
-  const spark = (power.history[0]?.points ?? []).map((point) => point.used);
-  const used = available !== null ? total - available : (spark.at(-1) ?? null);
-  if (used === null) return null;
+// The machine meter in the window bar: the machine's CPU, RAM used against
+// total, the grid state from memory pressure, the 1-minute load, and a
+// tooltip that says each in words. `machine` and `available` are the `Hud`
+// stream's. Null when nothing says what is used.
+export const meterOf = (machine, available) => {
+  if (machine === null || available === null) return null;
+  const { total, psi, load, cpu } = machine;
+  const used = total - available;
+  const share = total > 0 ? used / total : 0;
+  const state = gridState(psi);
+  const text = `${formatBytes(used)}/${formatBytes(total)}`;
+  const cpuText = cpu === null || cpu === undefined ? "cpu ?" : `cpu ${Math.round(cpu)}%`;
   return {
     used,
     total,
-    share: total > 0 ? used / total : 0,
-    text: `${formatBytes(used)}/${formatBytes(total)}`,
-    state: gridState(psi),
-    spark,
-    cpu: cpu === null || cpu === undefined ? "cpu ?" : `cpu ${Math.round(cpu)}%`,
+    share,
+    text,
+    state,
+    cpu: cpuText,
     load: load === null ? null : `load ${load.one.toFixed(2)}`,
-    loads: load === null ? "no load reading" : `load ${load.one} ${load.five} ${load.fifteen} (1, 5, 15 min)`,
+    tip: [
+      `${cpuText} of all cores since the last reading`,
+      `RAM ${text} used (${Math.round(share * 100)}%)`,
+      psi === null
+        ? "no memory pressure reading"
+        : `memory pressure some ${psi.some}%, full ${psi.full}%: ${state}`,
+      load === null ? "no load reading" : `load ${load.one} ${load.five} ${load.fifteen} (1, 5, 15 min)`,
+    ].join("\n"),
   };
 };
 

@@ -4,9 +4,11 @@
 // with a dot per task at the block it stands at, and its editing happen in the
 // project's own window (`pipeline-window.js`).
 //
-// The top bar shows the dispatcher, pause and slots (which it can change) and
-// each agent service's plan usage (`usage-bar.js`). The side panel shows the selected token and
-// the alerts, each with the actions foreman offers for it.
+// The top bar holds the floor's controls: the needs-you, working and idle
+// filters, pause, say, slots and tidy. What is global to the fleet and the
+// machine (its state, the needs-you count, the machine meter, plan usage) is
+// in the window bar (`chrome-bar.js`). The side panel shows the selected
+// token and the alerts, each with the actions foreman offers for it.
 //
 // The mod talks to `foreman serve`'s UI server through the UI contract
 // (`rpc.js`), at ws://127.0.0.1:7341/rpc unless the `url` prop names another.
@@ -26,6 +28,7 @@ import {
   run,
   setShared,
   settings,
+  shared,
   knownAgents,
   spaces,
   theme,
@@ -51,8 +54,8 @@ import {
 } from "./triage.js";
 import { fade } from "./style.js";
 import { doingNow, paceOf, paceText, stepOf } from "./progress.js";
-import { killCommand, meterOf, panelOf, powerBadges } from "./power.js";
-import { badgeView, meterView, powerPanel } from "./power-panel.js";
+import { killCommand, panelOf, powerBadges } from "./power.js";
+import { badgeView, powerPanel } from "./power-panel.js";
 import { GLANCE_TURNS, glanceText, shouldAskHistory } from "./glance.js";
 import { lastLines } from "./screen.js";
 import { INITIAL_PICKS, toggled } from "./chart.js";
@@ -86,6 +89,7 @@ import { readAsk, sendAnswer, stillShown } from "./question-send.js";
 import { questionCard } from "./question-view.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
+import { answersNeedsYou, NEEDS_YOU_ASKED } from "./chrome.js";
 import { usagePanel } from "./usage-bar.js";
 import { ageText, chipMenu, spaceMenu, spaceRows } from "./menu.js";
 import { initMenu, menuSize, menuView } from "./menu-view.js";
@@ -208,6 +212,8 @@ export default class Factory extends View {
     // The top bar's triage group ("need", "working" or "idle") the floor is
     // filtered to, and the entry `n` last stepped to.
     this.group = null;
+    // The window bar's last needs-you click this floor answered (`answerNeedsYou`).
+    this.needsYouAnswered = 0;
     this.stepped = null;
     this.hits = [];
     this.lit = null;
@@ -617,6 +623,18 @@ export default class Factory extends View {
     );
   }
 
+  // A needs-you click in the window bar (`NEEDS_YOU_ASKED`, a time) shows
+  // the floor filtered to what needs you, as the floor's own button does. It
+  // sets the filter rather than toggling it: the bar cannot see the floor.
+  answerNeedsYou() {
+    const asked = shared(NEEDS_YOU_ASKED);
+    if (!answersNeedsYou(asked, this.needsYouAnswered, Date.now())) return;
+    this.needsYouAnswered = asked;
+    this.tab = "floor";
+    this.group = "need";
+    this.stepped = null;
+  }
+
   toggleGroup(group, cx) {
     this.group = this.group === group ? null : group;
     this.stepped = null;
@@ -854,6 +872,7 @@ export default class Factory extends View {
     if (this.part === "bar") return chromeBar(t, this);
     if (this.part === "pipeline") return pipelineView(t, this);
     if (this.part === "usage") return usagePanel(t);
+    this.answerNeedsYou();
     if (this.tab === "production") return this.productionTab(t);
     this.hits = this.switcher === null || this.factory === null ? [] : this.rankedItems();
     this.lit =
@@ -1277,10 +1296,10 @@ export default class Factory extends View {
   }
 
   // The controls come first, each as wide as its longest label, and the status
-  // after them in one strip that clips at the right edge, so a count, a state
-  // or an error that changes or appears never moves a control. A lost
-  // connection leads the strip, the plan usage segments (`usage-bar.js`)
-  // close it.
+  // after them in one strip that clips at the right edge, so a count or an
+  // error that changes or appears never moves a control. A lost connection
+  // leads the strip. The fleet's state and the machine meter are in the
+  // window bar (`chrome-bar.js`).
   topBar(t) {
     const f = this.factory;
     const live = this.connection === "live";
@@ -1299,9 +1318,7 @@ export default class Factory extends View {
           .text_color(t.muted)
           .child(live ? "waiting for the first reading" : this.connection),
       );
-    const state = f.dispatcher === null ? "no dispatcher" : f.dispatcher.state;
     const triage = this.triage();
-    const meter = meterOf(f.power ?? null, f.availableMemory);
     return bar
       .child(
         h_flex()
@@ -1370,29 +1387,6 @@ export default class Factory extends View {
                 .flex_none()
                 .text_color(this.flash?.failed ? t.blocked : t.done)
                 .child(this.flash?.text ?? ""),
-            ),
-          )
-          .child(
-            div()
-              .flex_none()
-              .font_semibold()
-              .text_color(state === "failed" ? t.blocked : state === "running" ? t.working : t.idle)
-              .child(state),
-          )
-          .when(meter !== null, (el) =>
-            el.child(
-              meterView(t, meter, f.power.machine.psi, (cx) => {
-                this.sideTab = this.sideTab === "power" ? "info" : "power";
-                cx.notify();
-              }).flex_none(),
-            ),
-          )
-          .when(meter === null && f.availableMemory !== null, (el) =>
-            el.child(
-              div()
-                .flex_none()
-                .text_color(t.muted)
-                .child(`${(f.availableMemory / 2 ** 30).toFixed(1)} GiB free`),
             ),
           )
           .when(f.observedAt !== null, (el) =>

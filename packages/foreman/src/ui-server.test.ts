@@ -30,6 +30,7 @@ import { Repository } from "./repository.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
 import { STANDARD_PIPELINES } from "./pipeline.ts";
 import { UiContract } from "./ui-contract.ts";
+import type { HudView } from "./hud-view.ts";
 import { GRAPH_STATUSES } from "./pipeline-graph-view.ts";
 import { blockedTasks } from "./factory.ts";
 import type { TaskState } from "tasks/item";
@@ -933,5 +934,35 @@ describe("Pipeline and Queue streams", () => {
       }).pipe(Effect.scoped),
     );
     expect(Array.isArray(second)).toBe(true);
+  });
+});
+
+describe("Hud stream", () => {
+  const runtime = suiteRuntime();
+
+  test("sends the fleet's state at once, and again only when a reading changes it", async () => {
+    const [first, second] = await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        const readings = yield* ReadingsRef;
+        const values = yield* Queue.make<HudView>();
+        yield* client.Hud().pipe(
+          Stream.runForEach((value) => Queue.offer(values, value)),
+          Effect.forkScoped,
+        );
+        const first = yield* Queue.take(values);
+        // An equal reading sends nothing, so the next value is the paused one.
+        yield* SubscriptionRef.set(readings, publishedOf(EMPTY_FLEET, Option.none()));
+        yield* Effect.sleep("300 millis");
+        yield* SubscriptionRef.set(
+          readings,
+          publishedOf(EMPTY_FLEET, Option.some({ state: "paused" as const })),
+        );
+        const second = yield* Queue.take(values).pipe(Effect.timeout("5 seconds"));
+        return [first, second] as const;
+      }).pipe(Effect.scoped),
+    );
+    expect(first).toMatchObject({ dispatcher: null, alerts: 0, taskTerminals: [] });
+    expect(second.dispatcher).toEqual({ state: "paused" });
   });
 });

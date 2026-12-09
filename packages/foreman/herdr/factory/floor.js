@@ -113,8 +113,15 @@ export const alertMarksOf = (alerts) => {
 // `blocked` that the floor does not already show as a token (`skip` is the
 // token terminals), the longest-waiting first.
 export const needsYouOf = (alerts, agents, skip) => {
+  const blocked = waitingAgents(agents, skip);
+  return { alerts, agents: blocked, count: alerts.length + blocked.length };
+};
+
+// The herdr agents in state `blocked` that are no task's agent (`skip` holds
+// the tasks' terminals), longest waiting first.
+export const waitingAgents = (agents, skip) => {
   const skipped = new Set(skip);
-  const blocked = agents
+  return agents
     .filter((agent) => agent.status === "blocked" && !skipped.has(agent.address))
     .map((agent) => ({
       terminal: agent.address,
@@ -124,7 +131,6 @@ export const needsYouOf = (alerts, agents, skip) => {
       since: agent.since,
     }))
     .sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity));
-  return { alerts, agents: blocked, count: alerts.length + blocked.length };
 };
 
 // The task whose agent a double-click on a block shows: the one task at the

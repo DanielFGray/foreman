@@ -3,33 +3,81 @@
 // with `window_drag: true`; the empty gap between the two groups takes the
 // press and drags the window, and every button stops its press.
 //
-// Left group: panel toggles, palette, settings. Right group: the plan usage
-// of every signed-in agent service (`usage-bar.js`), the shown space's
-// machine and branch, the clock, then the window buttons where the system
-// draws none. The bar is in every layout and every space, so what is global
-// to the machine (the accounts' quotas) lives here, not on the floor. Add a group's items inside
-// `left` or `right` below.
+// Left group: panel toggles, palette, settings. Right group: the fleet (its
+// state, what needs you, running agents against slots, the machine meter),
+// the plan usage of every signed-in agent service (`usage-bar.js`), the shown
+// space's machine and branch, the clock, then the window buttons where the
+// system draws none. The bar is in every layout and every space, so what is
+// global to the fleet and the machine lives here, not on the floor. The fleet
+// comes from foreman's `Hud` stream over the bar's own connection (`rpc.js`).
+// Add a group's items inside `left` or `right` below.
 import { div } from "gpui-kit";
 import { startUsage, usageSegments } from "./usage-bar.js";
 import { button } from "./parts.js";
 import { h_flex } from "gpui-base";
-import { checking, keys, layout, run, shared, spaces, updates, window as windowState } from "herdr";
+import {
+  agents,
+  checking,
+  keys,
+  layout,
+  props,
+  run,
+  setShared,
+  shared,
+  spaces,
+  updates,
+  window as windowState,
+} from "herdr";
 import {
   clockText,
+  fleetChip,
+  NEEDS_YOU_ASKED,
+  needsYouChip,
   whereText,
   panelCommands,
   panelSync,
   panelToggles,
   SAVE_HOLD_MS,
+  showFloorCommands,
+  slotsChip,
   updateReady,
   windowButtons,
 } from "./chrome.js";
+import { waitingAgents } from "./floor.js";
+import { meterOf } from "./power.js";
+import { meterView } from "./power-panel.js";
+import { DEFAULT_URL, UiClient } from "./rpc.js";
 
 export const initBar = (view, cx) => {
   view.panels = { space: undefined, pending: null };
-  if (!checking()) startUsage(cx);
+  // The last `Hud` value and the socket's state (`UiClient.run`).
+  view.hud = null;
+  view.connection = "connecting";
   // The clock shows minutes, so a redraw every 15 seconds is never a minute late.
   cx.timer.every(15_000, () => cx.notify());
+  if (checking()) return;
+  startUsage(cx);
+  // init's cx outlives the call, so a stream value redraws through it.
+  view.client = new UiClient(props()?.url ?? DEFAULT_URL);
+  view.client.stream(
+    "Hud",
+    null,
+    (hud) => {
+      view.hud = hud;
+      cx.notify();
+    },
+    (reason) => {
+      view.hud = null;
+      view.connection = `stream ended: ${reason}`;
+      cx.notify();
+    },
+  );
+  cx.spawn((cx) =>
+    view.client.run(cx, (state) => {
+      view.connection = state;
+      cx.notify();
+    }),
+  );
 };
 
 export const chromeBar = (t, view) => {
@@ -67,6 +115,7 @@ export const chromeBar = (t, view) => {
   const right = h_flex()
     .gap(4)
     .items_center()
+    .child(fleetGroup(t, view))
     .child(usageSegments(t))
     .child(
       div()
@@ -93,6 +142,56 @@ export const chromeBar = (t, view) => {
     .child(left)
     .child(div().flex_1().h_full())
     .child(right);
+};
+
+// The fleet: its state and, while foreman answers, what needs you, running
+// agents against slots and the machine meter. Without a live connection only
+// the state chip shows, so no old value reads as current.
+const fleetGroup = (t, view) => {
+  const fleet = fleetChip(view.hud, view.connection);
+  const hud = view.connection === "live" ? view.hud : null;
+  const group = h_flex()
+    .flex_none()
+    .gap(8)
+    .items_center()
+    .child(
+      h_flex()
+        .id("fleet-state")
+        .gap(4)
+        .items_center()
+        .px(4)
+        .tooltip(fleet.tip)
+        .child(div().size(6).rounded(3).bg(t[fleet.tone]))
+        .child(div().font_semibold().text_color(t[fleet.tone]).child(fleet.text)),
+    );
+  if (hud === null) return group;
+  const needs = needsYouChip(hud, waitingAgents(agents(), hud.taskTerminals).length);
+  const slots = slotsChip(hud);
+  const meter = meterOf(hud.machine, hud.availableMemory);
+  return group
+    .child(
+      barButton(
+        t,
+        "needs-you",
+        h_flex()
+          .gap(4)
+          .items_center()
+          .child(div().size(6).rounded(3).bg(needs.count > 0 ? t.blocked : t.muted))
+          .child(div().child(needs.text)),
+        false,
+        needs.tip,
+        askFloorForNeedsYou,
+      ),
+    )
+    .child(div().id("fleet-slots").px(4).text_color(t.muted).tooltip(slots.tip).child(slots.text))
+    .when(meter !== null, (el) => el.child(meterView(t, meter).flex_none()));
+};
+
+// Asks the floor to show what needs you, and shows the floor's block when the
+// layout hides it. The floor reads the stamp (`NEEDS_YOU_ASKED`) when it draws.
+const askFloorForNeedsYou = () => {
+  setShared(NEEDS_YOU_ASKED, Date.now());
+  for (const [name, args] of showFloorCommands(layout())) run(name, args);
 };
 
 const barButton = (t, id, label, on, tip, onClick) =>

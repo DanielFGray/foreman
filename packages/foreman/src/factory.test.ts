@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Schema as S } from "effect";
-import { factoryOf, sameFactory, type BlockedTask } from "./factory.ts";
+import { factoryOf, hudOf, sameFactory, type BlockedTask } from "./factory.ts";
 import { Policy } from "./policy.ts";
 import {
   PUBLISHED_VERSION,
@@ -164,6 +164,34 @@ describe("factoryOf", () => {
       { key: "ts-old", terminal: null },
     ]);
     expect(factory.running).toBe(1);
+  });
+});
+
+describe("hudOf", () => {
+  test("counts running agents and alerts as the factory does, and names only the shown tasks' terminals", () => {
+    const shown = reading({
+      projects: ["app"],
+      unreachable: { app: "gh timed out" },
+      rows: [row("ts-a", "attention", ["intervene"])],
+      placements: [
+        { ...placement("ts-run", "app", { state: "running" }), terminal: "t7" },
+        { ...placement("ts-ended", "app", { state: "ended" }), terminal: "t8" },
+        { ...placement("ts-away", "elsewhere", { state: "running" }), terminal: "t9" },
+        placement("ts-queued", "app"),
+      ],
+    });
+    const factory = factoryOf(shown, []);
+    const hud = hudOf(shown);
+    expect(hud).toMatchObject({
+      dispatcher: { state: "running" },
+      running: factory.running,
+      slots: factory.slots,
+      alerts: factory.alerts.length,
+    });
+    expect(hud.taskTerminals).toEqual(
+      factory.boxes.flatMap((box) => box.tokens.flatMap((token) => token.terminal ?? [])),
+    );
+    expect(hud.taskTerminals).toEqual(["t7", "t8"]);
   });
 });
 
