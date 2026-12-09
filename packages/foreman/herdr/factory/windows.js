@@ -109,8 +109,8 @@ export const pipelineSpec = (project, url, task) => ({
     ...(url === undefined ? {} : { url }),
     ...(task === undefined ? {} : { task }),
   },
-  width: 1000,
-  height: 640,
+  // No width or height: the window takes its content's size, which the
+  // content's grip changes (`resize.js`).
 });
 
 // A project's Tasks window (`tasks-window.js`), one per project like the
@@ -120,8 +120,7 @@ export const tasksSpec = (project, url) => ({
   kind: "window",
   key: `tasks-${project}`,
   props: { part: "tasks", project, ...(url === undefined ? {} : { url }) },
-  width: 900,
-  height: 560,
+  // Sized by its content, as the Pipeline window is.
 });
 
 // What the floor must do to its windows after a reading. `wanted` is the task
@@ -157,4 +156,33 @@ export const tidyPlaces = (count, area, size, gap = 12) => {
     x: gap + (i % columns) * (size.width + gap),
     y: gap + Math.floor(i / columns) * rowStep,
   }));
+};
+
+// The Pipeline and Tasks windows size themselves (`resize.js`): the size each
+// kind opens at, and the rule a drag of its grip follows.
+export const MIN_SIZE = { width: 420, height: 260 };
+export const DEFAULT_SIZES = {
+  pipeline: { width: 1000, height: 640 },
+  tasks: { width: 900, height: 560 },
+};
+
+// The size after the pointer moved from `from` to `to` during a drag that
+// began at `start`, no smaller than MIN_SIZE.
+export const sizeAfter = (start, from, to) => ({
+  width: Math.max(MIN_SIZE.width, Math.round(start.width + to.x - from.x)),
+  height: Math.max(MIN_SIZE.height, Math.round(start.height + to.y - from.y)),
+});
+
+// The size a `part` window opens at: the one remembered in `sizes` (the shared
+// value, which may be anything), else the part's default.
+export const rememberedSize = (sizes, part) => {
+  const size = sizes !== null && typeof sizes === "object" ? sizes[part] : undefined;
+  const valid =
+    size !== null &&
+    typeof size === "object" &&
+    Number.isFinite(size.width) &&
+    Number.isFinite(size.height);
+  return valid
+    ? { width: Math.max(MIN_SIZE.width, size.width), height: Math.max(MIN_SIZE.height, size.height) }
+    : DEFAULT_SIZES[part];
 };

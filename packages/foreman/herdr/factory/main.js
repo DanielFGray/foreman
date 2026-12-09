@@ -73,6 +73,7 @@ import { alignedRect, centeredAt, fillZoom, fitZoom, minimapOf, revealRect } fro
 import { Desk } from "./desk.js";
 import { initPipeline, openPipeline, pipelineView } from "./pipeline-window.js";
 import { initTasks, openTasks, tasksView } from "./tasks-window.js";
+import { resizable } from "./resize.js";
 import { Drag } from "./drag.js";
 import { arrange, CARD_GAP, compacted, normalised, pushAside, settled, snap } from "./places.js";
 import {
@@ -894,8 +895,8 @@ export default class Factory extends View {
     if (this.part === "say") return sayView(t, this);
     if (this.part === "evidence") return evidenceView(t, this);
     if (this.part === "bar") return chromeBar(t, this);
-    if (this.part === "pipeline") return pipelineView(t, this);
-    if (this.part === "tasks") return tasksView(t, this);
+    if (this.part === "pipeline") return resizable(t, this, "pipeline", pipelineView(t, this));
+    if (this.part === "tasks") return resizable(t, this, "tasks", tasksView(t, this));
     if (this.part === "usage") return usagePanel(t);
     this.answerNeedsYou();
     if (this.tab === "production") return this.productionTab(t);
