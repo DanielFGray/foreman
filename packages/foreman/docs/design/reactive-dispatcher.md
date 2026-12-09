@@ -26,7 +26,9 @@ Terms, each defined once:
 
 ## What a tick costs today (measured)
 
-Measured on the live machine on 2026-12-08: 33 open spaces, 21 projects, 38
+Measured on the live machine on 2026-12-08, when the project set came from
+herdr-app's open spaces (it now comes from the policy registry, so the `hc
+spaces` row and the per-space resolution below no longer occur): 33 open spaces, 21 projects, 38
 live terminals, 38 claimed tasks, 1336 ready tasks, 884 placements. Each time
 is the median of 8 runs of the same read in isolation, with `foreman serve`
 running beside it (load about 1). Task store reads ran on a `.backup` copy of
@@ -46,28 +48,28 @@ A tick reads the world in three steps. `observe` runs twice (once before the
 acting passes, once before `fill`). `interpret` runs once and adds the columns
 a person reads. A quota probe runs beside `observe`.
 
-| Input | How it is read | Calls per tick | Time per tick |
-| --- | --- | --- | --- |
-| hc roster | two `hc connect` processes running `terminal.list` (foreman's terminals, then live ones), 50 ms each. The tick makes no per-terminal `hc get`. | 2 per `observe` = 4 | 0.2 s |
-| hc terminals for power | one more `terminal.list` in `interpret` | 1 | 0.06 s |
-| hc spaces | `doc.get herdr-app` through `hc connect`, 1 ms | 1 per project resolution | under 0.01 s |
-| Project set | one `git rev-parse --git-common-dir` per space (33), concurrent | 1 resolution per `observe` = 2 | 0.06 s |
-| **GitHub repo of each project (`repoOf`)** | **a full project resolution (33 `git rev-parse`) plus a full roster (2 `hc connect`) for each project, before it looks at its cache; some projects then run `gh repo view` again (the sampler saw it about 4 times per tick)** | **21 (once per project, in `interpret`)** | **about 2.7 s, derived: 21 x (28 ms + 102 ms)** |
-| Checkout state | `git status --porcelain -z --untracked-files=all` and `git rev-parse HEAD` per project, 3 ms each | 21 projects x 2 `observe` | 0.18 s |
-| Checkout hold | `isFree`: `git symbolic-ref` and more, per project | 21 x 2 | 0.05 s |
-| Branches | `git for-each-ref` per project, 6 ms each | 21 x 2 | 0.24 s |
-| Landing targets, branch merged checks | `git rev-parse --verify`, `for-each-ref --merged`, `rev-list`, `merge-tree` for a few projects and branches | a few dozen | not timed alone |
-| Task store: claimed tasks | `records.claimedEverywhere`: `tracker.list({status, type})`, which reads every task row and filters by status after decoding (7985 tasks, 38 kept) | 2 | 1.3 s (0.65 s each) |
-| Task store: queue | `records.ready`, 1336 rows | 2 | 0.08 s |
-| Task store: epics | `records.epicsOver` | 2 | 0.2 s |
-| Task store: landed | `records.landed` for each project | 21 | 0.11 s |
-| Task store: per worker | `records.lookup` per roster worker | 38 x 2 | under 0.02 s |
-| Registry (ladder, reviewers) | two small SQL reads in the same store | 1 | under 0.01 s |
-| Policy, pipelines, plugins, prompts | local files | 2 | under 0.01 s |
-| Factory extras (UI server, after the tick) | `blockedTasks` (165 ms) and `heavyReading` (0.1 ms), per set of the readings ref | per reading | 0.17 s |
-| Quotas | one probe per provider (HTTP, and `codex app-server`); `foreman quota` took 0.89 s, run once | 1 per tick, forked beside `observe` | 0.9 s, hidden behind `observe` |
-| Power (`/proc`) | `machine.power`: one pass over `/proc`, PSS per counted process | 1 | 0.04 s |
-| Tick passes that act (settle, tidy, reclaim, recover, fire, fill) | git, hc and store writes, only when the policy is `running` | 1 | not timed (no safe way to run them) |
+| Input                                                             | How it is read                                                                                                                                                                                                                 | Calls per tick                            | Time per tick                                   |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ----------------------------------------------- |
+| hc roster                                                         | two `hc connect` processes running `terminal.list` (foreman's terminals, then live ones), 50 ms each. The tick makes no per-terminal `hc get`.                                                                                 | 2 per `observe` = 4                       | 0.2 s                                           |
+| hc terminals for power                                            | one more `terminal.list` in `interpret`                                                                                                                                                                                        | 1                                         | 0.06 s                                          |
+| hc spaces                                                         | `doc.get herdr-app` through `hc connect`, 1 ms                                                                                                                                                                                 | 1 per project resolution                  | under 0.01 s                                    |
+| Project set                                                       | one `git rev-parse --git-common-dir` per space (33), concurrent                                                                                                                                                                | 1 resolution per `observe` = 2            | 0.06 s                                          |
+| **GitHub repo of each project (`repoOf`)**                        | **a full project resolution (33 `git rev-parse`) plus a full roster (2 `hc connect`) for each project, before it looks at its cache; some projects then run `gh repo view` again (the sampler saw it about 4 times per tick)** | **21 (once per project, in `interpret`)** | **about 2.7 s, derived: 21 x (28 ms + 102 ms)** |
+| Checkout state                                                    | `git status --porcelain -z --untracked-files=all` and `git rev-parse HEAD` per project, 3 ms each                                                                                                                              | 21 projects x 2 `observe`                 | 0.18 s                                          |
+| Checkout hold                                                     | `isFree`: `git symbolic-ref` and more, per project                                                                                                                                                                             | 21 x 2                                    | 0.05 s                                          |
+| Branches                                                          | `git for-each-ref` per project, 6 ms each                                                                                                                                                                                      | 21 x 2                                    | 0.24 s                                          |
+| Landing targets, branch merged checks                             | `git rev-parse --verify`, `for-each-ref --merged`, `rev-list`, `merge-tree` for a few projects and branches                                                                                                                    | a few dozen                               | not timed alone                                 |
+| Task store: claimed tasks                                         | `records.claimedEverywhere`: `tracker.list({status, type})`, which reads every task row and filters by status after decoding (7985 tasks, 38 kept)                                                                             | 2                                         | 1.3 s (0.65 s each)                             |
+| Task store: queue                                                 | `records.ready`, 1336 rows                                                                                                                                                                                                     | 2                                         | 0.08 s                                          |
+| Task store: epics                                                 | `records.epicsOver`                                                                                                                                                                                                            | 2                                         | 0.2 s                                           |
+| Task store: landed                                                | `records.landed` for each project                                                                                                                                                                                              | 21                                        | 0.11 s                                          |
+| Task store: per worker                                            | `records.lookup` per roster worker                                                                                                                                                                                             | 38 x 2                                    | under 0.02 s                                    |
+| Registry (ladder, reviewers)                                      | two small SQL reads in the same store                                                                                                                                                                                          | 1                                         | under 0.01 s                                    |
+| Policy, pipelines, plugins, prompts                               | local files                                                                                                                                                                                                                    | 2                                         | under 0.01 s                                    |
+| Factory extras (UI server, after the tick)                        | `blockedTasks` (165 ms) and `heavyReading` (0.1 ms), per set of the readings ref                                                                                                                                               | per reading                               | 0.17 s                                          |
+| Quotas                                                            | one probe per provider (HTTP, and `codex app-server`); `foreman quota` took 0.89 s, run once                                                                                                                                   | 1 per tick, forked beside `observe`       | 0.9 s, hidden behind `observe`                  |
+| Power (`/proc`)                                                   | `machine.power`: one pass over `/proc`, PSS per counted process                                                                                                                                                                | 1                                         | 0.04 s                                          |
+| Tick passes that act (settle, tidy, reclaim, recover, fire, fill) | git, hc and store writes, only when the policy is `running`                                                                                                                                                                    | 1                                         | not timed (no safe way to run them)             |
 
 Sum of the timed rows: about 5.2 s, against a measured tick of about 5.8 s.
 The sum leaves out the acting passes and the repeated `gh repo view` calls,
@@ -94,7 +96,7 @@ What the numbers say:
    `parent` and labels in the SQL `WHERE` but filters `status` after decoding,
    "so an epic is listed under the status a reader is shown". For a task the
    stored status is the shown status, so `list({ status: "in_progress",
-   type: "task" })` decodes all 7985 task rows (4596 done, 937 canceled) to
+type: "task" })` decodes all 7985 task rows (4596 done, 937 canceled) to
    keep 38. Pushing `status` into the SQL for `type = 'task'` should cut it by
    most of 1.3 s per tick. Not changed or re-measured here; it is a hypothesis
    from the code, supported by the 562 ms the same query takes alone.
@@ -164,16 +166,16 @@ unable to be narrow.
 
 The inputs, and what each holds:
 
-| Input | Holds | Read by |
-| --- | --- | --- |
-| `policy` | policy, `policyError` | `readPolicy` |
-| `drawings` | pipelines, plugins, instruction files | `readPipelines`, `readPlugins`, `prompts.instructions` |
-| `store` | ladder and reviewers, ready queue, claimed tasks, epics, landed rows, last run starts, blocked tasks | `Registry`, `Records` |
-| `terminals` | roster (all terminals with labels, status, `status_ms`), open spaces | `fleet.roster`, `fleet.spaces` |
-| `git` | per project: head, changes, held reason, branches, landing targets, worktree contents | `Repository` |
-| `repos` | the GitHub repo of each checkout | `gh repo view`, read once per checkout and kept |
-| `quota` | each provider's allowance | `Quota` |
-| `power` | memory and per-terminal PSS | `Machine` |
+| Input       | Holds                                                                                                | Read by                                                |
+| ----------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `policy`    | policy, `policyError`                                                                                | `readPolicy`                                           |
+| `drawings`  | pipelines, plugins, instruction files                                                                | `readPipelines`, `readPlugins`, `prompts.instructions` |
+| `store`     | ladder and reviewers, ready queue, claimed tasks, epics, landed rows, last run starts, blocked tasks | `Registry`, `Records`                                  |
+| `terminals` | roster (all terminals with labels, status, `status_ms`)                                              | `fleet.roster`                                         |
+| `git`       | per project: head, changes, held reason, branches, landing targets, worktree contents                | `Repository`                                           |
+| `repos`     | the GitHub repo of each checkout                                                                     | `gh repo view`, read once per checkout and kept        |
+| `quota`     | each provider's allowance                                                                            | `Quota`                                                |
+| `power`     | memory and per-terminal PSS                                                                          | `Machine`                                              |
 
 `interpret` today also reads: `records.landed`, `records.show` per branch,
 `repository.holdsWork` per candidate, `repoOf`, `fleet.terminals` and
@@ -226,7 +228,7 @@ Rules:
    could start an agent on a dirty one. Landing already asks the same
    question again inside `merge`. Quota is the exception (decision 6).
 10. A reaction whose recomputed `FleetState` equals the published one publishes
-   nothing (see decision 10).
+    nothing (see decision 10).
 
 Policy changes keep the fast path that exists now: the watcher publishes the
 policy slice at once, then signals. With rule 5 the slice would instead go
@@ -257,7 +259,7 @@ Evidence:
   not measured. The minimum gap in decision 2 bounds the work either way.
 - A directory watch sees both kinds of commit. On a scratch copy in WAL mode,
   `inotifywait` showed `MODIFY tasks.db-wal` for each commit and `MODIFY
-  tasks.db` for a checkpoint.
+tasks.db` for a checkpoint.
 - The `tasks` CLI is used by every agent and by hand. A command (C) would
   need every writer to call it, and any writer that forgot it would be missed.
   AGENTS.md says a command in another process does not wake the dispatcher
@@ -289,9 +291,9 @@ Source: the ts-5573d3 report, plus a probe on 2026-12-08 on the live hc.
   `lost`, `restarted`, `keep`, `doc`. A slow subscriber gets a `missed` line
   and a fresh snapshot.
 - Filters: `--terminal`, `--children-of`, `--label K=V`, `--doc NAME`.
-  `--doc herdr-app` gives changes to the layout document, which is where the
-  open spaces come from (`fleet.spaces`). With only `--doc`, the snapshot has
-  no terminals.
+  `--doc NAME` gives changes to an hc document. Foreman reads none: the
+  project set is the registry in the policy file, not herdr-app's layout. With
+  only `--doc`, the snapshot has no terminals.
 - The fleet roster needs foreman's terminals and also live hand terminals
   (a task label and no fleet label). hc matches labels by equality only, so
   one `--label` filter cannot express "has `fm.task`". The stream must be
@@ -359,8 +361,8 @@ Recommendation: two lanes.
   of them at once is the burst seen in the profile.
 
 And first: stop re-resolving the project set. `repoOf` and `observe` both
-resolve it from scratch. Resolve it once per reaction from the `terminals`
-reading (spaces) and cache `git rev-parse --git-common-dir` per folder for the
+resolve it from scratch. Resolve it once per reaction from the policy file's
+registry and cache `git rev-parse --git-common-dir` per folder for the
 life of the process (a folder's checkout does not change). That alone removes
 about 500 spawns per tick.
 
@@ -592,20 +594,20 @@ operator wants fewer inputs split.
    5 min, power 15 s? Recommended: yes.
 10. Registry: no input of its own, part of `store`?
     Recommended: yes.
-14. Accept the rule changes listed in "Rules this changes" (quota and dirty
+11. Accept the rule changes listed in "Rules this changes" (quota and dirty
     paths no longer read every tick; kept readings as a cache; simulator timing)?
     Recommended: yes, and edit AGENTS.md when each slice lands.
-11. Published reading: send the whole value only when it changed; no deltas
+12. Published reading: send the whole value only when it changed; no deltas
     yet? Recommended: yes.
-12. Tests: keep `tick` as "react with every input", add `react(inputs)` and a
+13. Tests: keep `tick` as "react with every input", add `react(inputs)` and a
     `Signals` service driven by a queue and `TestClock`?
     Recommended: yes.
 14. Accept the rule changes listed in "Rules this changes" (quota and dirty
     paths no longer read every tick; kept readings as a cache; simulator timing)?
     Recommended: yes, and edit AGENTS.md when each slice lands.
-13. Order: slice 0, then slice 1 (the tracer bullet), then slice 2 with the
+15. Order: slice 0, then slice 1 (the tracer bullet), then slice 2 with the
     store input first?
     Recommended: yes.
-14. Accept the rule changes listed in "Rules this changes" (quota and dirty
+16. Accept the rule changes listed in "Rules this changes" (quota and dirty
     paths no longer read every tick; kept readings as a cache; simulator timing)?
     Recommended: yes, and edit AGENTS.md when each slice lands.

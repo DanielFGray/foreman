@@ -59,6 +59,10 @@ const store = scratchStore();
 // and gives its queued task a row.
 const checkout = join(folder, "actp");
 mkdirSync(checkout);
+writeFileSync(
+  process.env["FOREMAN_POLICY"] ?? "",
+  JSON.stringify({ projects: { actp: { checkout } } }),
+);
 for (const args of [
   ["init", "-q"],
   [
@@ -109,7 +113,6 @@ const fakeFleet = Layer.succeed(
     spawn: () => Effect.fail(new FleetError({ operation: "spawn", detail: "unused" })),
     roster: Effect.succeed([] as ReadonlyArray<Worker>),
     awaitTurn: () => Effect.void,
-    spaces: Effect.succeed([checkout]),
     say: () => Effect.void,
     screen: () => Effect.succeedNone,
     preview: () => Effect.succeed("preview"),

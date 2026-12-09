@@ -16,8 +16,8 @@ The pipeline decides which block a task takes next.
 
 ## Where things live
 
-| Question | Answered by |
-| --- | --- |
+| Question                                 | Answered by                                                                   |
+| ---------------------------------------- | ----------------------------------------------------------------------------- |
 | What does this project's flow look like? | its entry in `pipelines.json` beside the policy file, else the empty pipeline |
 | Where is this task in it?                | derived every tick by `place` from the task's facts                           |
 | Which block did it last leave?           | a fact: the exit its last named run named, and the commit it was named on     |
@@ -61,19 +61,19 @@ the claim and the workspace. See "The standard pipeline, drawn with exits" in
 
 ## Blocks
 
-| Kind | Props | Forward | Runs |
-| --- | --- | --- | --- |
-| source | `filter` | `next` | Ready tasks in queue order that match the filter. A task enters the first source that matches. |
-| router | `routes: [{when, to}]`, `else` | per route | Instant. The first route whose filter matches. A command block may also choose a route when the choice needs a process. |
-| gate | `step` | `next` | Holds the task before the next work block until the policy permits `step` for it. `ask` lists it for approval. |
-| branch | — | `next` | Instant. Makes `foreman/<id>` from the trunk tip when the first agent is dispatched. git records it as passed. |
-| worktree | — | `next` | Instant. Puts the task's branch in a directory of its own. Without one, agents work in the operator's checkout. See `docs/workspace-blocks.md`. |
-| agent | `role`, `model`, `slots?`, `stopped?` | `exits` | A work block. Dispatches an agent and waits for it to name an exit or stop. |
-| command | `of` (a plugin), `set` (its parameters), `exits: [{id, name, to, fails?, empty?}]` | `exits` by id | A work block. Runs a plugin's command (`docs/command-blocks.md`). The built-in `check` plugin runs the task's branch tip in the project's proving ground. Takes no fleet slot. |
-| land | `how?`: `merge` (default), `fast-forward` or `pull-request`; `onto?`: the branch it lands on, absent for the branch the checkout has out | (ends) | A work block. Lands the approved commit on `onto`, which completes the task. |
-| done | — | (ends) | A work block. Completes a task that has no branch: its commits are already on the operator's branch. |
-| park | — | (ends) | Parks the task for the operator (a row in `parks`). |
-| composite | `of`, `prefix`, `set`, `exits: [{id, to}]` | `exits` by id | An instance of a saved composite definition. Expansion replaces it with the definition's blocks before every reader runs, validates, places or traces (`docs/composite-blocks.md`). |
+| Kind      | Props                                                                                                                                    | Forward       | Runs                                                                                                                                                                                |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| source    | `filter`                                                                                                                                 | `next`        | Ready tasks in queue order that match the filter. A task enters the first source that matches.                                                                                      |
+| router    | `routes: [{when, to}]`, `else`                                                                                                           | per route     | Instant. The first route whose filter matches. A command block may also choose a route when the choice needs a process.                                                             |
+| gate      | `step`                                                                                                                                   | `next`        | Holds the task before the next work block until the policy permits `step` for it. `ask` lists it for approval.                                                                      |
+| branch    | —                                                                                                                                        | `next`        | Instant. Makes `foreman/<id>` from the trunk tip when the first agent is dispatched. git records it as passed.                                                                      |
+| worktree  | —                                                                                                                                        | `next`        | Instant. Puts the task's branch in a directory of its own. Without one, agents work in the operator's checkout. See `docs/workspace-blocks.md`.                                     |
+| agent     | `role`, `model`, `slots?`, `stopped?`                                                                                                    | `exits`       | A work block. Dispatches an agent and waits for it to name an exit or stop.                                                                                                         |
+| command   | `of` (a plugin), `set` (its parameters), `exits: [{id, name, to, fails?, empty?}]`                                                       | `exits` by id | A work block. Runs a plugin's command (`docs/command-blocks.md`). The built-in `check` plugin runs the task's branch tip in the project's proving ground. Takes no fleet slot.      |
+| land      | `how?`: `merge` (default), `fast-forward` or `pull-request`; `onto?`: the branch it lands on, absent for the branch the checkout has out | (ends)        | A work block. Lands the approved commit on `onto`, which completes the task.                                                                                                        |
+| done      | —                                                                                                                                        | (ends)        | A work block. Completes a task that has no branch: its commits are already on the operator's branch.                                                                                |
+| park      | —                                                                                                                                        | (ends)        | Parks the task for the operator (a row in `parks`).                                                                                                                                 |
+| composite | `of`, `prefix`, `set`, `exits: [{id, to}]`                                                                                               | `exits` by id | An instance of a saved composite definition. Expansion replaces it with the definition's blocks before every reader runs, validates, places or traces (`docs/composite-blocks.md`). |
 
 A **work block** runs something and takes time: agent, command, land, done.
 Sources, routers, gates, branches and worktrees decide at once. A composite is
@@ -81,14 +81,14 @@ not a work block: readers see only its expansion.
 
 ### How each work block ends a run
 
-| Block | Advances when | Returns when |
-| --- | --- | --- |
-| author agent | the author names `done` or its claim (`already-done`). The task stays `in_progress`, and placement follows the exit. | it stops with no exit, or hands back an empty branch (`stopped: retry`: an attempt, and `failed-by` once the rung is spent) |
-| review agent | the reviewer names `approved` and the branch tip is still the commit it named | the reviewer names `returned` (`fails: author`: `failed-by` the author's rung) |
-| land | the merge lands, and the task is done | a conflict (no evidence) or broken verification (`climb`) |
-| done | the approval holds for the checkout's HEAD, and the task is done | — |
-| command of `check` | `passed`: `command` exits 0 on the branch tip, or fails at the commit the branch was cut from as well | `failed`: `command` fails twice on the tip and passes where the branch was cut (`fails: author`, with the output in the task's log) |
-| other command | the exit its plugin names: a status, or the first line of stdout (`docs/command-blocks.md`, section 2) | the same rule, wired by the operator |
+| Block              | Advances when                                                                                                        | Returns when                                                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| author agent       | the author names `done` or its claim (`already-done`). The task stays `in_progress`, and placement follows the exit. | it stops with no exit, or hands back an empty branch (`stopped: retry`: an attempt, and `failed-by` once the rung is spent)         |
+| review agent       | the reviewer names `approved` and the branch tip is still the commit it named                                        | the reviewer names `returned` (`fails: author`: `failed-by` the author's rung)                                                      |
+| land               | the merge lands, and the task is done                                                                                | a conflict (no evidence) or broken verification (`climb`)                                                                           |
+| done               | the approval holds for the checkout's HEAD, and the task is done                                                     | —                                                                                                                                   |
+| command of `check` | `passed`: `command` exits 0 on the branch tip, or fails at the commit the branch was cut from as well                | `failed`: `command` fails twice on the tip and passes where the branch was cut (`fails: author`, with the output in the task's log) |
+| other command      | the exit its plugin names: a status, or the first line of stdout (`docs/command-blocks.md`, section 2)               | the same rule, wired by the operator                                                                                                |
 
 This table is the standard wiring. An operator may wire any exit to any block
 or to `queue`. An exit with `fails: author` charges the rung of the task's last

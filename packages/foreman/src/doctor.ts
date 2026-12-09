@@ -21,14 +21,24 @@ export const isUnread = <A>(value: A | Unread): value is Unread =>
 export interface DoctorReading {
   /** The config file: its path, whether it exists, and the parse error when it does and fails. */
   readonly config: { readonly file: string; readonly present: boolean; readonly error?: string };
-  /** The checkouts of the open spaces (the project set), or why hc could not be asked. */
-  readonly spaces: ReadonlyArray<string> | Unread;
+  /** Whether hc answers, or why it could not be asked. */
+  readonly hc: true | Unread;
   /** The ladder's rungs, or why the registry could not be read. */
   readonly rungs: ReadonlyArray<{ readonly enabled: boolean; readonly author: boolean }> | Unread;
   /** The reviewers' count, or why the registry could not be read. */
   readonly reviewers: number | Unread;
-  /** The projects, each with whether a pipeline is drawn for it; or why they are unknown. */
-  readonly projects: ReadonlyArray<{ readonly name: string; readonly drawn: boolean }> | Unread;
+  /**
+   * The registered projects, each with its checkout, whether that is on disk
+   * and whether a pipeline is drawn for it; or why they are unknown.
+   */
+  readonly projects:
+    | ReadonlyArray<{
+        readonly name: string;
+        readonly directory: string;
+        readonly present: boolean;
+        readonly drawn: boolean;
+      }>
+    | Unread;
   /** The policy's mode, with the decode error when its file does not parse. */
   readonly policy: { readonly mode: Mode; readonly error?: string };
 }
@@ -62,10 +72,10 @@ const fail = (name: string, detail: string, fix: string, rest: Partial<Check> = 
 /** Every precondition for the first dispatch, in the order to fix them. */
 export const doctorChecks = (reading: DoctorReading): ReadonlyArray<Check> => [
   configCheck(reading.config),
-  hcCheck(reading.spaces),
+  hcCheck(reading.hc),
   authorCheck(reading.rungs),
   reviewerCheck(reading.reviewers),
-  ...projectChecks(reading.spaces, reading.projects),
+  ...projectChecks(reading.projects),
   policyCheck(reading.policy),
 ];
 
@@ -86,9 +96,9 @@ const configCheck = (config: DoctorReading["config"]): Check =>
     ? fail("config", config.error, `edit ${config.file}, or delete it to use the defaults`)
     : pass("config", config.present ? config.file : `${config.file} is absent: defaults apply`);
 
-const hcCheck = (spaces: DoctorReading["spaces"]): Check =>
-  isUnread(spaces)
-    ? fail("hc", `hc cannot be reached: ${spaces.unread}`, "start herdr-app, then check `hc` runs")
+const hcCheck = (hc: DoctorReading["hc"]): Check =>
+  isUnread(hc)
+    ? fail("hc", `hc cannot be reached: ${hc.unread}`, "start herdr-app, then check `hc` runs")
     : pass("hc", "reachable");
 
 const authorCheck = (rungs: DoctorReading["rungs"]): Check => {
@@ -115,29 +125,25 @@ const reviewerCheck = (reviewers: DoctorReading["reviewers"]): Check => {
     : fail(name, "there are no reviewers", "foreman reviewers add <model>");
 };
 
-const projectChecks = (
-  spaces: DoctorReading["spaces"],
-  projects: DoctorReading["projects"],
-): ReadonlyArray<Check> => {
+const projectChecks = (projects: DoctorReading["projects"]): ReadonlyArray<Check> => {
   const name = "project";
-  if (isUnread(projects))
-    return [
-      fail(
-        name,
-        isUnread(spaces) ? "unknown until hc can be reached" : projects.unread,
-        isUnread(spaces) ? "fix the hc check first" : "repair the pipelines file",
-      ),
-    ];
+  if (isUnread(projects)) return [fail(name, projects.unread, "repair the file it names")];
   if (projects.length === 0)
-    return [
-      fail(
-        name,
-        "no herdr-app space is open in a git checkout",
-        "open a herdr-app space in the project's git checkout",
-      ),
-    ];
+    return [fail(name, "no project is registered", "foreman project add <checkout>")];
   return [
     pass(name, projects.map((project) => project.name).join(", ")),
+    ...projects.flatMap((project) =>
+      project.present
+        ? []
+        : [
+            fail(
+              `checkout ${project.name}`,
+              `${project.directory} is not on disk: the project is held`,
+              `foreman project remove ${project.name}, or foreman project add <checkout> --name ${project.name}`,
+              { project: project.name },
+            ),
+          ],
+    ),
     ...projects.map((project) =>
       project.drawn
         ? pass(`pipeline ${project.name}`, "drawn")

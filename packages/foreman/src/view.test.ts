@@ -120,14 +120,6 @@ const state: FleetState = {
   workers: [],
   queue: [ready("ts-q1", [], LONG_DESCRIPTION), { ...ready("ts-q2"), charges: [charged("pro")] }],
   yours: [{ ...ready("ts-y1"), parked: "needs a decision" }],
-  stranded: [
-    {
-      project: "pg-sourcerer",
-      tasks: [
-        authoredOn({ ...task("ts-a773d6", "in_progress", []), project: "pg-sourcerer" }, "flash"),
-      ],
-    },
-  ],
   working: [
     active(
       authoredOn({ ...task("ts-w1", "in_progress", []), charges: [charged("flash")] }, "flash"),
@@ -270,24 +262,10 @@ describe("views", () => {
     expect(rows.map((each) => each.column)).toEqual([
       "decisions",
       "yours",
-      "stranded",
       "stale",
       "unreviewed",
       "held",
     ]);
-  });
-
-  // Closing a project's last space drops its mid-pipeline tasks out of every
-  // managed reading; the stranded row is the signal, and the fix is outside
-  // the screen — reopening a space — so it takes no action key. It carries no
-  // project, so every pane shows it, and its detail names the project.
-  test("a stranded project names the mid-pipeline work and takes no action", () => {
-    expect(row("attention", "pg-sourcerer").label).toBe("stranded");
-    expect(row("attention", "pg-sourcerer").project).toBeUndefined();
-    expect(row("attention", "pg-sourcerer").detail).toBe(
-      "pg-sourcerer: ts-a773d6 mid-pipeline; reopen a pg-sourcerer space to resume",
-    );
-    expect(actionsFor("stranded", row("attention", "pg-sourcerer"))).toEqual([]);
   });
 
   // An overtaken branch under review is about to cost a review that could
@@ -388,7 +366,12 @@ describe("actionsFor", () => {
   });
 
   test("offers preview only for a task with a worktree in a project that keeps the script", () => {
-    const fibrae = { name: "fibrae", directory: "/build/fibrae", verify: undefined, open: true };
+    const fibrae = {
+      name: "fibrae",
+      directory: "/build/fibrae",
+      verify: undefined,
+      removing: false,
+    };
     const served = { ...state, projects: [{ ...fibrae, preview: "./scripts/preview" }] };
     const inWorktree = rowsForView("working", served).find((each) => each.key === "ts-w1");
     expect(actionsFor("working", inWorktree)).toContain("preview");
@@ -552,7 +535,6 @@ describe("orphaned workspaces", () => {
     expect(rowsForView("attention", orphaned).map((each) => each.column)).toEqual([
       "decisions",
       "yours",
-      "stranded",
       "stale",
       "unreviewed",
       "orphans",
@@ -636,7 +618,7 @@ describe("publishedOf", () => {
             directory: "/build/pty",
             verify: undefined,
             preview: undefined,
-            open: true,
+            removing: false,
           },
         ],
       },
@@ -964,7 +946,7 @@ describe("pull requests and projects in the published reading", () => {
       directory: `/src/${name}`,
       verify: undefined,
       preview: undefined,
-      open: true,
+      removing: false,
     });
     const published = publishedOf(
       {

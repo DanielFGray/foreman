@@ -17,7 +17,7 @@ import { HcFleet } from "./hc.ts";
 import { logging } from "./log.ts";
 import { Records } from "./records.ts";
 import { store } from "tasks";
-import { openCheckouts, projectSet } from "./projects.ts";
+import { projectSet } from "./projects.ts";
 import { Prompts } from "./prompt.ts";
 import { Paths } from "./paths.ts";
 import { publishedOf, publishedQueue } from "./published.ts";
@@ -66,22 +66,17 @@ export const services = Layer.provideMerge(
   ).pipe(Layer.provideMerge(Paths.layer)),
 ).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
 
-/** What `foreman intake` needs: the open spaces, the checkout, the instructions and the model. */
-export const intakeServices = Layer.mergeAll(
-  HcFleet,
-  Repository.Default,
-  Prompts.Default,
-  settingsLayer,
-).pipe(Layer.provideMerge(Paths.layer), Layer.provideMerge(BunServices.layer));
+/** What `foreman intake` needs: the policy's registry, the multiplexer, the instructions and the model. */
+export const intakeServices = Layer.mergeAll(HcFleet, Prompts.Default, settingsLayer).pipe(
+  Layer.provideMerge(Paths.layer),
+  Layer.provideMerge(BunServices.layer),
+);
 
-/** What the store reads need: the task store, and the open spaces for the queue's projects. */
-export const storeServices = Layer.mergeAll(
-  Records.layer,
-  settingsLayer,
-  HcFleet,
-  Repository.Default,
-  Registry.layerSql,
-).pipe(
+/** What `foreman project add` needs: git, to read a checkout and its remote. */
+export const projectServices = Repository.Default;
+
+/** What the store reads need: the task store, and the policy's registry for the queue's projects. */
+export const storeServices = Layer.mergeAll(Records.layer, settingsLayer, Registry.layerSql).pipe(
   Layer.provideMerge(Paths.layer),
   Layer.provideMerge(BunServices.layer),
   Layer.provide(store),
@@ -114,7 +109,7 @@ export const uiServices = Layer.mergeAll(
 
 /**
  * The queue in the order the fleet would dispatch it, for one project or for
- * every project an open space sits in, with the epics it falls under.
+ * every registered project that takes work, with the epics it falls under.
  *
  * `queueFrom` is the tick's own split, so this and a tick cannot disagree,
  * with one exception: a task whose dispatch failed twice is held out by the
@@ -123,13 +118,17 @@ export const uiServices = Layer.mergeAll(
 export const queueOf = (project: Option.Option<string>) =>
   Effect.gen(function* () {
     const records = yield* Records;
+    const paths = yield* Paths;
     const projects = yield* Option.match(project, {
       onSome: (name) => Effect.succeed([name]),
       onNone: () =>
-        Effect.gen(function* () {
-          const open = yield* openCheckouts(yield* Fleet, yield* Repository);
-          return projectSet(open, []).projects.map(({ name }) => name);
-        }),
+        readPolicy(paths.policy).pipe(
+          Effect.map(({ policy }) =>
+            projectSet(policy)
+              .filter((registered) => !registered.removing)
+              .map(({ name }) => name),
+          ),
+        ),
     });
     const ready = yield* records.ready(project);
     const epics = yield* records.epicsOver(ready);

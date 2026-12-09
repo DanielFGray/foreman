@@ -65,12 +65,12 @@ at.
 
 A run's state comes from its columns. There is no state column.
 
-| State | Columns |
-|---|---|
-| open | `closed_at` empty, `ending` empty |
-| named | `closed_at` empty, `ending` holds an exit |
+| State  | Columns                                                   |
+| ------ | --------------------------------------------------------- |
+| open   | `closed_at` empty, `ending` empty                         |
+| named  | `closed_at` empty, `ending` holds an exit                 |
 | closed | `closed_at` set, outcome `handed-off`, `dropped` or empty |
-| landed | `closed_at` set, outcome `committed` or `answered` |
+| landed | `closed_at` set, outcome `committed` or `answered`        |
 
 - A close writes a process ending (`stopped`, `vanished`, `walled`, `released`,
   `canceled`). An exit that the run already named stands. The close does not
@@ -98,29 +98,29 @@ record the verdict, charge, park, open, land, then claim or reopen. A charge rec
 newest run. So a charge follows the check run it is about, and comes before the
 run the row opens.
 
-| Event | Tracker move | Author run | Review run | Charges, park | Opens |
-|---|---|---|---|---|---|
-| `AuthorStarted` | claim | | | | author |
-| `AuthorReplaced` | claim | close `vanished` | | | author |
-| `ReviewStarted` | | close `done` at the run's commit | close `released` | | review |
-| `ExitNamed` | reopen if the exit's wire goes to `queue` | name the exit on the open agent run | the same | | |
-| `HandedOff` | | close `done` at the tip | close `stopped` | the exit's `fails` | |
-| `ReviewReturned` | | | close `released` | the exit's `fails` (a review block names only `author`) | |
-| `Requeued` | | close `released` | close `released` | | |
-| `Stalled`, block says `park` | reopen | close `stopped` | close `stopped` | park | |
-| `Stalled` reviewer, a reviewer is left | | | close `stopped` | | |
-| `Stalled` reviewer, none left | reopen | close `released` | close `stopped` | park | |
-| `Stopped`, block says `retry` | reopen | close `stopped` or `vanished` | close `released` | climb if the stop spends the rung | |
-| `Walled` author | reopen | close `walled` | close `released` | | |
-| `Walled` reviewer | | | close `walled` | | |
-| `Checked`, passed | | | | | check, written closed |
-| `Checked`, failed | reopen if `failed` goes to `queue` | close `released` if it reopens | close `released` if it reopens | the `failed` exit's `fails` | check, written closed |
-| `SentBack` | reopen if the exit's wire goes to `queue` | | | the exit's `fails` | verdict, written closed |
-| `Landed` | complete | close `released`, then land (`answered` for a `research` task) | close `released` | | |
-| `Conflicted` | reopen | close `released` | close `released` | | |
-| `Withdrawn` | reopen | close `released` | close `released` | | |
-| `Broke` | reopen | close `released` | close `released` | climb | |
-| `Climbed` | | | | climb | |
+| Event                                  | Tracker move                              | Author run                                                     | Review run                     | Charges, park                                           | Opens                   |
+| -------------------------------------- | ----------------------------------------- | -------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------- | ----------------------- |
+| `AuthorStarted`                        | claim                                     |                                                                |                                |                                                         | author                  |
+| `AuthorReplaced`                       | claim                                     | close `vanished`                                               |                                |                                                         | author                  |
+| `ReviewStarted`                        |                                           | close `done` at the run's commit                               | close `released`               |                                                         | review                  |
+| `ExitNamed`                            | reopen if the exit's wire goes to `queue` | name the exit on the open agent run                            | the same                       |                                                         |                         |
+| `HandedOff`                            |                                           | close `done` at the tip                                        | close `stopped`                | the exit's `fails`                                      |                         |
+| `ReviewReturned`                       |                                           |                                                                | close `released`               | the exit's `fails` (a review block names only `author`) |                         |
+| `Requeued`                             |                                           | close `released`                                               | close `released`               |                                                         |                         |
+| `Stalled`, block says `park`           | reopen                                    | close `stopped`                                                | close `stopped`                | park                                                    |                         |
+| `Stalled` reviewer, a reviewer is left |                                           |                                                                | close `stopped`                |                                                         |                         |
+| `Stalled` reviewer, none left          | reopen                                    | close `released`                                               | close `stopped`                | park                                                    |                         |
+| `Stopped`, block says `retry`          | reopen                                    | close `stopped` or `vanished`                                  | close `released`               | climb if the stop spends the rung                       |                         |
+| `Walled` author                        | reopen                                    | close `walled`                                                 | close `released`               |                                                         |                         |
+| `Walled` reviewer                      |                                           |                                                                | close `walled`                 |                                                         |                         |
+| `Checked`, passed                      |                                           |                                                                |                                |                                                         | check, written closed   |
+| `Checked`, failed                      | reopen if `failed` goes to `queue`        | close `released` if it reopens                                 | close `released` if it reopens | the `failed` exit's `fails`                             | check, written closed   |
+| `SentBack`                             | reopen if the exit's wire goes to `queue` |                                                                |                                | the exit's `fails`                                      | verdict, written closed |
+| `Landed`                               | complete                                  | close `released`, then land (`answered` for a `research` task) | close `released`               |                                                         |                         |
+| `Conflicted`                           | reopen                                    | close `released`                                               | close `released`               |                                                         |                         |
+| `Withdrawn`                            | reopen                                    | close `released`                                               | close `released`               |                                                         |                         |
+| `Broke`                                | reopen                                    | close `released`                                               | close `released`               | climb                                                   |                         |
+| `Climbed`                              |                                           |                                                                |                                | climb                                                   |                         |
 
 - **An exit stands.** A close writes its ending only on a run with no exit. An
   author run that named an exit keeps the commit it named.

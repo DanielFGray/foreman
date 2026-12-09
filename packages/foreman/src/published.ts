@@ -52,7 +52,17 @@ export const publishedOf = (
     observedAt: state.observedAt === undefined ? null : DateTime.formatIso(state.observedAt),
     availableMemory: state.availableMemory ?? null,
     power: state.power ?? null,
-    projects: state.projects.map(({ name, directory }) => ({
+    // A registered project whose checkout is missing is held and has no
+    // `Project`, but it keeps its line on the floor, where its held row says why.
+    projects: [
+      ...state.projects.map(({ name, directory }) => ({ name, directory })),
+      ...state.held.flatMap((held) => {
+        const directory = state.policy.projects[held.project]?.checkout;
+        return held.reason === "missing" && directory !== undefined
+          ? [{ name: held.project, directory }]
+          : [];
+      }),
+    ].map(({ name, directory }) => ({
       name,
       directory,
       grantSteps: grantStepsOf(name),

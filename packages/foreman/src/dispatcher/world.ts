@@ -29,7 +29,6 @@ import {
   placementIn,
   returnedFrom,
   runningPipeline,
-  strandedOf,
   workspaceOf,
 } from "./placement.ts";
 import { DispatcherState } from "./state.ts";
@@ -78,13 +77,13 @@ export const makeWorld = Effect.gen(function* () {
       // before knowing whether any of them is this dispatcher's — and it cannot
       // classify a workspace whose task has been deleted at all.
       const everyone = yield* fleet.roster;
-      const resolved = yield* resolveProjects(everyone);
 
       // The operator's policy, read every pass so an edit takes effect on the
-      // next one.
+      // next one. Its registry names the projects.
       const { policy, error: policyError } = yield* readPolicy(paths.policy).pipe(
         Effect.provideContext(platform),
       );
+      const resolved = yield* resolveProjects(policy);
 
       // Each project's tracker reads its tasks once for this reading. A
       // project whose tracker did not answer leaves the project set: none of
@@ -112,8 +111,10 @@ export const makeWorld = Effect.gen(function* () {
       const projects = resolved.projects.filter(
         (project) => !unreachable.some((held) => held.project === project.name),
       );
-      const { ambiguous } = resolved;
-      const open = new Set(projects.filter((project) => project.open).map((p) => p.name));
+      // A draining project stays in the set so its work finishes, and takes no new work.
+      const taking = new Set(
+        projects.filter((project) => !project.removing).map((project) => project.name),
+      );
       const roster = ours(everyone, new Set(projects.map((project) => project.directory)));
 
       // Every workspace's task, read once. The roster is joined to the store
@@ -230,35 +231,20 @@ export const makeWorld = Effect.gen(function* () {
       ).pipe(
         Effect.map((rows) => rows.reduce<ReadonlyArray<Held>>((all, row) => [...all, ...row], [])),
       );
-      // Tasks name a project, not a directory, so a name two checkouts share
-      // is held rather than guessed at; closing one of the spaces resolves it.
       const checkoutHolds: ReadonlyArray<Held> = [
+        ...resolved.missing,
         ...checkouts,
         ...unreachable,
         ...unanswered,
-        ...ambiguous.map((one): Held => ({
-          project: one.name,
-          reason: "ambiguous",
-          detail: `two checkouts are named ${one.name}: ${one.directories.join(", ")}`,
-        })),
       ];
 
-      // Every claimed task across every tracker, then split: managed projects
-      // keep flowing through settle and fill; the rest surface as stranded so
-      // closing a project's last space cannot silence mid-pipeline work. A
-      // per-project claim query never asks for a project that has left the
-      // managed set, which is exactly the silence this reading closes.
+      // Every claimed task across every tracker, narrowed to the projects of
+      // this reading. A project whose tracker failed or whose checkout is
+      // missing is held, so its claims are not read this reading.
       // Placement later splits working authors from tasks under review.
       const everywhere = yield* records.claimedEverywhere;
-      // Open-or-running is judged before the unreachable filter: a project whose
-      // tracker failed this reading is held, not stranded. An ambiguous name is
-      // open too, so it is managed here even though no one checkout is picked.
-      const managedNames = new Set(
-        [...resolved.projects, ...resolved.ambiguous].map((entry) => entry.name),
-      );
       const reachable = new Set(projects.map((project) => project.name));
       const inFlight = everywhere.filter((task) => reachable.has(task.project));
-      const stranded = strandedOf(everywhere, managedNames);
       // One query, gated by the task store: `ready` returns a task only once every task
       // blocking it is done, whichever project that blocker lives in. The
       // allowlist is applied afterwards, to the tasks store's answer rather than to the
@@ -380,7 +366,7 @@ export const makeWorld = Effect.gen(function* () {
 
       return {
         projects,
-        open,
+        taking,
         readings: readings.map(({ worker, task }) => ({
           worker,
           task: Option.map(task, withTip),
@@ -390,7 +376,6 @@ export const makeWorld = Effect.gen(function* () {
         seats,
         claimed,
         reviewing,
-        stranded,
         epics,
         queue: tippedQueue,
         policy,

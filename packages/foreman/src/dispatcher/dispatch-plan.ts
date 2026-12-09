@@ -27,14 +27,13 @@ export const dispatchFrom = (
   failed: ReadonlyArray<readonly [string, DispatchFailure]>,
 ) => {
   const {
-    open,
+    taking,
     readings,
     roster,
     seats,
     held: observedHeld,
     claimed,
     reviewing,
-    stranded,
     epics,
     queue,
     policy,
@@ -152,7 +151,7 @@ export const dispatchFrom = (
   const { queue: ordered, yours } = queueFrom({
     ready: queue,
     ladder: seats.ladder,
-    projects: [...open],
+    projects: [...taking],
     epics,
     failed: failedIds,
     now: new Date(),
@@ -266,7 +265,6 @@ export const dispatchFrom = (
     outOfQuota,
     queue: ordered,
     yours,
-    stranded,
     working: claimedActive,
     ...reviews,
     dispatches: plan.dispatches,

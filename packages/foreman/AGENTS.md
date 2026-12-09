@@ -51,7 +51,7 @@ a claim made by hand.
 | Is this one waiting on a person?  | every configured rung has failed it, or it has a park                                                                                                                                                                                  |
 | Is this task mine to review?      | it has an author run                                                                                                                                                                                                                   |
 | Is this worker mine?              | the `fm.fleet` label marks foreman's; a foreman terminal's `fm.repo` checkout scopes it; a hand terminal (`fm.task` only) is read and never acted on                                                                                   |
-| Which projects are in play?       | the git checkouts of the operator's open herdr-app spaces                                                                                                                                                                              |
+| Which projects are in play?       | `projects.<name>.checkout` in the policy file, minus a project marked `removing` for new work                                                                                                                                          |
 | Is this project free to work in?  | `git` in its checkout                                                                                                                                                                                                                  |
 
 Every tick reads all of it back, so a restart re-adopts its live workers
@@ -67,9 +67,9 @@ policy holds `paused`, `slots`, a default for each spending step
 (`author`, `climb`, `review`, `publish`, `land`)
 (`on` runs it, `ask` holds it for one approval per task, `off` does nothing),
 grants that widen the default for one task or epic, and `projects`: a
-project's own `paused`, its own mode for any step, which replace the
-default for that project's tasks only, and its `schedules` (recurring
-patterns filed from a template on a cadence). A paused project takes no step, grants included; slots stay
+project's `checkout` and `removing` registration, its own `paused`, its own
+mode for any step, which replace the default for that project's tasks only,
+and its `schedules` (recurring patterns filed from a template on a cadence). A paused project takes no step, grants included; slots stay
 fleet-wide, and an agent block's `slots` caps that block's running tasks inside
 them. `foreman policy`, `foreman schedule` and the Foreman pane write it
 through `updatePolicy`. The dispatcher reads it every pass, and
@@ -163,16 +163,22 @@ the queue's estimates read. Needing any other state
 means something the world should record is not being recorded, and the fix
 belongs in hc, herdr-app or the tracker.
 
-### Projects are the open spaces
+### Projects are registered
 
-The config lists no projects. A project is the git checkout an open herdr-app
-space sits in, named by the checkout's folder, which is also its tasks project
-(`src/projects.ts`). Only an open project takes new work; the managed set adds
-every checkout a foreman agent still runs in, so closing a space drains the work
-under way. When a project leaves both sets while authored tasks are still
-mid-pipeline, attention shows one stranded row for that project — surface,
-don't finish; reopening a space resumes the pipeline. Two checkouts with one
-name are held as `ambiguous`, because a task names a project, not a directory. A project's verify command is its own
+The config lists no projects. A project is registered in the policy file:
+`projects.<name>.checkout` is the absolute path of its git checkout, and the
+name is also its tasks project (`src/projects.ts`, `foreman project
+add|remove|list`). Every registered project takes new work whether or not a
+herdr-app space is open, except one marked `removing`, which drains: no new
+work, and the tick drops its registration once no task and no foreman worker
+is left in it (`src/dispatcher/drain.ts`). A registered project whose checkout
+is gone from disk is held, and the row names the path. A project that is not
+registered is not read: its tasks are not queued, and its workers stand
+outside the roster, so foreman neither settles nor stops them. `project
+remove` refuses while work is under way unless `--stop` ends its foreman
+agents or `--drain` marks it. Removal clears only `checkout` and `removing`;
+the tracker, pipeline, schedules and tasks stay. `add` never guesses a
+tracker: `--tracker`, else a GitHub remote, else it refuses. A project's verify command is its own
 `scripts/verify`, and its preview command is its own `scripts/preview`:
 `foreman preview <task>` runs it in a task's worktree, in the hc terminal
 `preview-<task>`, which carries no fleet label, so the roster never reads it as
@@ -259,9 +265,8 @@ avoiding. It returns to the queue at the same rung, with the conflicting paths
 on its log, and the ordinary attempt count still bounds a task that cannot
 get past it. While its approved branch stands and git or the pull request still
 shows why it will not land, the task is also a `landing returned` decision, in
-any project the reading knows, so a closed space cannot hide it while a foreman
-terminal still runs in that checkout. With none, the project is not in the
-reading and the task is not listed. The mark is
+any registered project, whether or not a space is open on it. A project that
+is not registered is not in the reading, and the task is not listed. The mark is
 derived, not stored: `requeueFresh` deletes the branch and worktree, which voids
 the approval and leaves plain queued work; `cancel` does that and cancels the
 task; `intervene` sends an author to the branch. The two deletes read the task again
@@ -305,7 +310,7 @@ cause clears.
 The held state carries the reason, not just the name. `isFree` returns a
 `Clean`/`Held` verdict (`Hold`) whose `detail` names which of the causes holds
 the project: a detached HEAD, a checkout foreman cannot read (the dispatcher's
-catch, not the probe's), or an `ambiguous` name. The landing gates return the same
+catch, not the probe's), or a registered checkout missing from disk. The landing gates return the same
 verdict, so the dispatch gate and the landing
 never disagree about why a checkout is busy. The held row shows it, and it is
 what the operator reads to tell a hold that clears itself from one that never
@@ -1116,12 +1121,10 @@ read to decide what the queue under it should do next. An epic row takes no
 action: it has no branch and no worker.
 
 Attention combines the exceptional states in urgency order: decisions
-(vanished workers, failed dispatches, lost exits and returned landings), yours, stranded
-projects (authored mid-pipeline work outside the managed set), stale reviews,
+(vanished workers, failed dispatches, lost exits and returned landings), yours, stale reviews,
 unreviewed branches, orphaned workers, held projects, and last the spent
 accounts. Each row keeps its source kind, so
-combining their display does not combine their actions. A stranded row takes
-no action: the fix is reopening a space for that project.
+combining their display does not combine their actions.
 
 Every reading carries `observedAt`, when the dispatcher last read the world. A
 running tick publishes its reading and _then_ works, so its age tells a reader what the
@@ -1170,11 +1173,11 @@ not to have been earned.
 ## Traps
 
 - **Do not run `foreman serve` to check that it starts.** It runs
-  a dispatcher that reads your policy file and open spaces, so it dispatches live
+  a dispatcher that reads your policy file and its registered projects, so it dispatches live
   agents against the real backlog within one tick wherever the policy allows,
   and the serve lock refuses it while the service runs. Typecheck instead; for a live run,
-  follow `e2e/README.md`. A smoke test's tasks enter the live queue whenever a
-  herdr-app space is open on its project.
+  follow `e2e/README.md`. A smoke test's tasks enter the live queue whenever its
+  project is registered.
 - **A reader of stdout alone sees a refusal as success.** hc reports a
   failure on stderr with a non-zero exit. `exec` in `src/hc.ts` collects the
   exit code and both streams; a new adapter over a command line must too.

@@ -22,6 +22,7 @@ import { Published } from "./published-schema.ts";
 import { Command } from "effect/cli";
 import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
+import { projectRemove } from "./project-command.ts";
 import { Dispatcher, type DecisionCause } from "./dispatcher/index.ts";
 import { performCancel, performIntervene, performRequeueFresh, rowFor } from "./actions.ts";
 import type { ColumnRow } from "./view.ts";
@@ -162,7 +163,7 @@ const reviewerOf = (world: World, id: string) =>
 
 const worker = (task: string, role: "author" | "review", state: WorkerState): Worker => ({
   task,
-  repository: "/checkout/project",
+  repository: "/build/test",
   directory: `/worktree/${task}`,
   worktree: `/worktree/${task}`,
   state,
@@ -188,8 +189,8 @@ class World {
   readonly completeFails = new Set<string>();
   /** Projects whose tracker does not answer, as GitHub does when it cannot be reached. */
   readonly unreachable = new Set<string>();
-  /** The checkouts of the operator's open spaces. Two sharing a name are ambiguous. */
-  readonly spaces: string[] = ["/build/test"];
+  /** Checkouts that are no longer on disk. */
+  readonly absent = new Set<string>();
   readonly removed: string[] = [];
   readonly notifications: string[] = [];
   readonly logs: Array<[string, string]> = [];
@@ -336,7 +337,6 @@ class World {
     }),
     // The dispatcher never waits on a turn; only `foreman wait` does.
     awaitTurn: () => Effect.void,
-    spaces: Effect.sync(() => [...this.spaces]),
     focus: () => this.write("fleet.focus", () => undefined),
     preview: (target: Worker) => this.write("fleet.preview", () => `preview-${target.task}`),
     say: () => this.write("fleet.say", () => undefined),
@@ -568,6 +568,8 @@ class World {
 
   readonly repository = {
     checkoutOf: (folder: string) => Effect.succeed<string | undefined>(folder),
+    present: (directory: string) => Effect.succeed(!this.absent.has(directory)),
+    remoteUrl: () => Effect.succeed<string | undefined>(undefined),
     scriptsOf: () => Effect.succeed({ verify: undefined, preview: undefined }),
     isFree: () =>
       Effect.succeed<Hold>(
@@ -791,9 +793,15 @@ const ALLOWED = {
  */
 const policies = mkdtempSync(join(tmpdir(), "foreman-policy-"));
 let written = 0;
-const usePolicy = (policy: object) => {
+const usePolicy = (policy: Record<string, unknown> & { projects?: Record<string, object> }) => {
   const path = join(policies, `${written++}.json`);
-  writeFileSync(path, JSON.stringify(policy));
+  // The fixture project is registered unless a test says otherwise.
+  const given = policy.projects ?? {};
+  const projects = {
+    ...given,
+    test: { checkout: "/build/test", ...given["test"] },
+  };
+  writeFileSync(path, JSON.stringify({ ...policy, projects }));
   process.env["FOREMAN_POLICY"] = path;
 };
 beforeEach(() => usePolicy(ALLOWED));
@@ -1411,10 +1419,10 @@ describe("a landing that returned its task", () => {
     );
 
   /**
-   * An approved branch whose landing conflicted, in a project whose space the
-   * operator closed: only the reviewer's terminal keeps the project in the reading.
+   * An approved branch whose landing conflicted, with the reviewer's terminal
+   * still standing in the project's checkout.
    */
-  const returnedInClosedSpace = async (pipeline: "worktree" | "checkout") => {
+  const returnedInProject = async (pipeline: "worktree" | "checkout") => {
     usePolicy({ slots: 1, default: quiet });
     writeFileSync(
       join(policies, "pipelines.json"),
@@ -1434,7 +1442,6 @@ describe("a landing that returned its task", () => {
       tip: "c1",
     });
     world.landing = { _tag: "Rejected", detail: "CONFLICT (content): src/a.ts" };
-    world.spaces.length = 0;
     world.workers.set(task.id, {
       ...worker(task.id, "review", "settled"),
       repository: "/build/test",
@@ -1457,24 +1464,14 @@ describe("a landing that returned its task", () => {
     },
   ];
 
-  test("is a decision in a closed space, and a grant does not dispatch it there", async () => {
-    const { world, task } = await returnedInClosedSpace("worktree");
+  test("is a decision while the branch stands and git still shows why it will not land", async () => {
+    const { world, task } = await returnedInProject("worktree");
     expect(task.status).toBe("open");
-    expect(await decisionsOf(world)).toEqual([conflicted]);
-
-    usePolicy({
-      slots: 1,
-      default: quiet,
-      grants: [{ scope: task.id, steps: ["author"], remaining: 1, admitted: [] }],
-    });
-    await tick(world);
-
-    expect(world.spawned).toEqual([]);
     expect(await decisionsOf(world)).toEqual([conflicted]);
   });
 
   test("requeue fresh deletes the branch and worktree, and the task is plain queued work", async () => {
-    const { world, task } = await returnedInClosedSpace("worktree");
+    const { world, task } = await returnedInProject("worktree");
     const before = world.writes.length;
 
     await answer(world, task.id, "requeueFresh", performRequeueFresh);
@@ -1486,7 +1483,7 @@ describe("a landing that returned its task", () => {
   });
 
   test("cancel deletes the branch and worktree, and cancels the task", async () => {
-    const { world, task } = await returnedInClosedSpace("checkout");
+    const { world, task } = await returnedInProject("checkout");
     // The operator's checkout has the branch out, on a clean tree.
     world.checkedOut = `foreman/${task.id}`;
     const before = world.writes.length;
@@ -1501,7 +1498,7 @@ describe("a landing that returned its task", () => {
   });
 
   test("requeue fresh is refused, with nothing taken down, when a tick claimed the task after the row was read", async () => {
-    const { world, task } = await returnedInClosedSpace("worktree");
+    const { world, task } = await returnedInProject("worktree");
     const before = world.writes.length;
 
     const answered = answer(world, task.id, "requeueFresh", performRequeueFresh, () => {
@@ -1514,7 +1511,7 @@ describe("a landing that returned its task", () => {
   });
 
   test("cancel is refused, with nothing taken down, while an agent works on the task", async () => {
-    const { world, task } = await returnedInClosedSpace("worktree");
+    const { world, task } = await returnedInProject("worktree");
     const before = world.writes.length;
 
     const answered = answer(world, task.id, "cancel", performCancel, () => {
@@ -1530,7 +1527,7 @@ describe("a landing that returned its task", () => {
   });
 
   test("requeue fresh is refused before teardown while the checkout has the branch out on a dirty tree", async () => {
-    const { world, task } = await returnedInClosedSpace("checkout");
+    const { world, task } = await returnedInProject("checkout");
     world.checkedOut = `foreman/${task.id}`;
     world.treeDirty = true;
     const before = world.writes.length;
@@ -1542,7 +1539,7 @@ describe("a landing that returned its task", () => {
   });
 
   test("a delete git refuses after teardown is logged to the task", async () => {
-    const { world, task } = await returnedInClosedSpace("worktree");
+    const { world, task } = await returnedInProject("worktree");
     world.dropRefusal = "the disk is read-only";
 
     await expect(answer(world, task.id, "cancel", performCancel)).rejects.toThrow(
@@ -1557,7 +1554,7 @@ describe("a landing that returned its task", () => {
   });
 
   test("intervene sends an author to the branch, which clears the decision", async () => {
-    const { world, task } = await returnedInClosedSpace("worktree");
+    const { world, task } = await returnedInProject("worktree");
 
     await answer(world, task.id, "intervene", (dispatcher, row) =>
       performIntervene(dispatcher, row, "continue", "cheap"),
@@ -1569,7 +1566,7 @@ describe("a landing that returned its task", () => {
   });
 
   test("a branch whose landing broke verification is ordinary queued work", async () => {
-    const { world } = await returnedInClosedSpace("worktree");
+    const { world } = await returnedInProject("worktree");
     const branch = world.branches.get("foreman/ts-conflict")!;
     world.branches.set(branch.branch, { ...branch, stale: undefined });
 
@@ -1849,8 +1846,7 @@ describe("a fleet that is not running", () => {
   test("a project whose tracker does not answer takes no step and orphans no worker", async () => {
     usePolicy(everything);
     const world = busy();
-    // The fixture's workers stand in a checkout named `project`, its spaces in `test`.
-    for (const project of ["test", "project"]) world.unreachable.add(project);
+    world.unreachable.add("test");
     world.workers.set("ts-gone", worker("ts-gone", "author", "working"));
 
     const state = await Effect.runPromise(
@@ -1865,7 +1861,6 @@ describe("a fleet that is not running", () => {
     expect(state.orphans).toEqual([]);
     expect(state.held.map((held) => [held.project, held.reason])).toEqual([
       ["test", "unreachable"],
-      ["project", "unreachable"],
     ]);
     expect(world.branches.has("foreman/ts-swept")).toBe(true);
 
@@ -1986,7 +1981,7 @@ describe("quota probing", () => {
     );
 
   /** Runs `ticks` ticks over one Dispatcher, so the startup probe counts once. */
-  const ticking = (quota: Layer.Layer<Quota>, policy: object, ticks: number) => {
+  const ticking = (quota: Layer.Layer<Quota>, policy: Record<string, unknown>, ticks: number) => {
     usePolicy(policy);
     return Effect.runPromise(
       Effect.gen(function* () {
@@ -4944,7 +4939,7 @@ describe("Dispatcher schedules", () => {
   });
 });
 
-describe("work outside the managed set", () => {
+describe("the registry decides the project set", () => {
   const readState = (world: World) =>
     Effect.runPromise(
       Effect.gen(function* () {
@@ -4954,9 +4949,9 @@ describe("work outside the managed set", () => {
       }).pipe(Effect.provide(layerFor(world))),
     );
 
-  // Authored tasks of a project with no open space: at the review handoff, under
-  // review, and approved awaiting its landing. Each is in_progress in the store.
-  const closedProject = () => {
+  // Authored tasks of a project: at the review handoff, under review, and
+  // approved awaiting its landing. Each is in_progress in the store.
+  const midPipeline = () => {
     const handoff = item("ts-pg-handoff", "in_progress", [], "pg", [authorDone("cheap")]);
     const review = item("ts-pg-review", "in_progress", [], "pg", [
       authorDone("cheap"),
@@ -4977,46 +4972,69 @@ describe("work outside the managed set", () => {
     return world;
   };
 
-  test("closing a project's last space surfaces its mid-pipeline work and dispatches nothing", async () => {
-    const world = closedProject();
+  const pipelinesFor = (...projects: Array<"pg" | "bare">) =>
+    writeFileSync(
+      join(policies, "pipelines.json"),
+      JSON.stringify({
+        pipelines: {
+          test: STANDARD_PIPELINES.worktree,
+          ...Object.fromEntries(projects.map((name) => [name, STANDARD_PIPELINES.checkout])),
+        },
+      }),
+    );
+
+  test("a project that is not registered takes no step, whatever its tasks say", async () => {
+    const world = midPipeline();
 
     const state = await readState(world);
 
-    expect(
-      state.stranded.map((row) => [row.project, row.tasks.map((task) => task.id).sort()]),
-    ).toEqual([["pg", ["ts-pg-approved", "ts-pg-handoff", "ts-pg-review"]]]);
+    expect(state.projects.map((project) => project.name)).toEqual(["test"]);
     expect(world.writes).toEqual([]);
     expect(world.closed).toEqual([]);
     expect(world.tasks.get("ts-pg-approved")?.status).toBe("in_progress");
   });
 
-  test("the stranded row reaches the published reading and takes no action", async () => {
-    const state = await readState(closedProject());
+  test("registering the project resumes its pipeline: the approved task lands", async () => {
+    const world = midPipeline();
+    pipelinesFor("pg");
+    usePolicy({ ...ALLOWED, projects: { pg: { checkout: "/build/pg" } } });
 
-    const published = S.decodeUnknownSync(Published)(
-      JSON.parse(JSON.stringify(publishedOf(state, Option.none()))),
-    );
+    await readState(world);
 
-    expect(
-      published.rows.filter((row) => row.view === "attention" && row.label === "stranded"),
-    ).toMatchObject([{ key: "pg", project: null, actions: [] }]);
+    expect(world.closed).toContain("ts-pg-approved");
+    expect(world.tasks.get("ts-pg-approved")?.status).toBe("done");
   });
 
-  test("reopening the space resumes the pipeline: the row clears and the approved task lands", async () => {
-    const world = closedProject();
-    world.spaces.push("/build/pg");
-    writeFileSync(
-      join(policies, "pipelines.json"),
-      JSON.stringify({
-        pipelines: { test: STANDARD_PIPELINES.worktree, pg: STANDARD_PIPELINES.checkout },
-      }),
-    );
+  test("with no project registered, foreman's workers still running are untouched and no tick writes", async () => {
+    const world = new World(item("ts-live", "in_progress", [], "test", [authorDone("cheap")]));
+    world.workers.set("ts-live", {
+      ...worker("ts-live", "author", "working"),
+      repository: "/build/test",
+    });
+    usePolicy({ ...ALLOWED, projects: { test: { checkout: undefined } } });
+    const before = JSON.stringify([...world.workers.keys()]);
 
     const state = await readState(world);
 
-    expect(state.stranded).toEqual([]);
-    expect(world.closed).toContain("ts-pg-approved");
-    expect(world.tasks.get("ts-pg-approved")?.status).toBe("done");
+    expect(state.projects).toEqual([]);
+    expect(state.held).toEqual([]);
+    expect(state.orphans).toEqual([]);
+    expect(state.working).toEqual([]);
+    expect(world.writes).toEqual([]);
+    expect(world.stopped).toEqual([]);
+    expect(JSON.stringify([...world.workers.keys()])).toBe(before);
+    expect(world.tasks.get("ts-live")?.status).toBe("in_progress");
+  });
+
+  test("a registered project whose checkout is gone is held with its path, and takes no step", async () => {
+    const world = new World(item("ts-open", "open", []));
+    world.absent.add("/build/test");
+
+    const state = await readState(world);
+
+    expect(state.held.map((held) => [held.project, held.reason])).toEqual([["test", "missing"]]);
+    expect(state.held[0]?.detail).toContain("/build/test");
+    expect(world.spawned).toEqual([]);
   });
 
   test("a project with no drawing takes no step: its claimed task keeps its claim and its open task waits", async () => {
@@ -5024,7 +5042,7 @@ describe("work outside the managed set", () => {
       item("ts-bare-claimed", "in_progress", [], "bare", [authorDone("cheap")]),
       item("ts-bare-open", "open", [], "bare"),
     );
-    world.spaces.push("/build/bare");
+    usePolicy({ ...ALLOWED, projects: { bare: { checkout: "/build/bare" } } });
 
     await tick(world);
 
@@ -5035,7 +5053,7 @@ describe("work outside the managed set", () => {
     expect([...world.closed, ...world.removed, ...world.merged]).toEqual([]);
   });
 
-  test("an open project whose tracker does not answer is held, not stranded", async () => {
+  test("a registered project whose tracker does not answer is held", async () => {
     const world = new World(item("ts-probe", "in_progress", [], "test", [authorDone("cheap")]));
     world.unreachable.add("test");
 
@@ -5044,17 +5062,75 @@ describe("work outside the managed set", () => {
     expect(state.held.map((held) => [held.project, held.reason])).toEqual([
       ["test", "unreachable"],
     ]);
-    expect(state.stranded).toEqual([]);
   });
 
-  test("an open project whose name two checkouts share is held, not stranded", async () => {
-    const world = new World(item("ts-shared", "in_progress", [], "test", [authorDone("cheap")]));
-    world.spaces.push("/other/test");
+  describe("foreman project remove", () => {
+    const remove = (world: World, mode: "refuse" | "stop" | "drain") =>
+      Effect.runPromise(
+        projectRemove({ name: "test", mode }).pipe(Effect.provide(layerFor(world))),
+      );
+    const claimed = () => {
+      const world = new World(
+        item("ts-live", "in_progress", [], "test", [authorRun("cheap", { open: true })]),
+      );
+      world.workers.set("ts-live", worker("ts-live", "author", "working"));
+      return world;
+    };
+    const registration = () =>
+      JSON.parse(readFileSync(process.env["FOREMAN_POLICY"] ?? "", "utf8")).projects.test;
 
-    const state = await readState(world);
+    test("refuses while work is under way and changes nothing", async () => {
+      await expect(remove(claimed(), "refuse")).rejects.toThrow("--stop");
+      expect(registration().checkout).toBe("/build/test");
+    });
 
-    expect(state.held.map((held) => [held.project, held.reason])).toEqual([["test", "ambiguous"]]);
-    expect(state.stranded).toEqual([]);
+    test("--drain marks the project and ends nothing", async () => {
+      const world = claimed();
+
+      expect(await remove(world, "drain")).toMatchObject({ outcome: "Draining", stopped: [] });
+
+      expect(registration()).toEqual({ checkout: "/build/test", removing: true });
+      expect(world.stopped).toEqual([]);
+    });
+
+    test("--stop ends foreman's agents, then drops the registration", async () => {
+      const world = claimed();
+
+      expect(await remove(world, "stop")).toMatchObject({
+        outcome: "Removed",
+        stopped: ["ts-live"],
+      });
+
+      expect(world.stopped.map(([task]) => task)).toContain("ts-live");
+      expect(
+        JSON.parse(readFileSync(process.env["FOREMAN_POLICY"] ?? "", "utf8")).projects,
+      ).toEqual({});
+    });
+
+    test("drops the registration at once when nothing is under way", async () => {
+      expect(await remove(new World(), "refuse")).toMatchObject({ outcome: "Removed" });
+    });
+
+    test("refuses a project that is not registered", async () => {
+      await expect(
+        Effect.runPromise(
+          projectRemove({ name: "nowhere", mode: "stop" }).pipe(
+            Effect.provide(layerFor(new World())),
+          ),
+        ),
+      ).rejects.toThrow("not a registered project");
+    });
+  });
+
+  test("a draining project with nothing left drops its registration", async () => {
+    const world = new World();
+    usePolicy({ ...ALLOWED, projects: { test: { checkout: "/build/test", removing: true } } });
+
+    await tick(world);
+
+    const policy = JSON.parse(readFileSync(process.env["FOREMAN_POLICY"] ?? "", "utf8"));
+    // Nothing else was set, so the entry goes with the registration.
+    expect(policy.projects?.test).toBeUndefined();
   });
 });
 

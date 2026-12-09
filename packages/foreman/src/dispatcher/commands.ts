@@ -268,7 +268,7 @@ export const makeCommands = Effect.gen(function* () {
      * task is neither claimed nor under review, so closing the workspace is
      * the whole answer. Releasing instead would reopen a done or canceled
      * task, and the branch survives either way — the sweep prunes a merged
-     * one and the stranded column shows the rest.
+     * one and the unreviewed column shows the rest.
      *
      * Named by the workspace rather than the task, because a workspace whose
      * task the store has deleted is closed the same way and has no task to

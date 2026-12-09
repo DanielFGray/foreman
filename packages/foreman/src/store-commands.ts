@@ -38,7 +38,7 @@ const plainOptions = <A extends Item>(item: A) => ({
 const json = Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Emit JSON"));
 
 const project = Flag.String("project").pipe(
-  Flag.withDescription("One project; without it, every project an open space sits in"),
+  Flag.withDescription("One project; without it, every registered project"),
   Flag.optional,
 );
 

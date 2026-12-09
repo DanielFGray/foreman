@@ -64,23 +64,19 @@ export type FactoryToken = typeof FactoryToken.Type;
 
 /**
  * One project. `column` and `row` place it on the floor: a box sits one
- * column right of every box it waits for. `outside` marks a project with no
- * open space that is shown only because it holds a task a shown one waits
- * for; `holds` lists those tasks.
+ * column right of every box it waits for. Only registered projects have a box.
  */
 export const FactoryBox = S.Struct({
   project: S.String,
   column: S.Int,
   row: S.Int,
-  outside: S.Boolean,
-  /** The project's checkout, or null for an outside project (no open space). */
-  directory: S.NullOr(S.String),
+  /** The project's registered checkout. */
+  directory: S.String,
   /** Why the project's pipeline cannot run, or empty when it runs. */
   stopped: S.Array(S.String),
   /** Why the project's tracker did not answer, or null. */
   unreachable: S.NullOr(S.String),
   tokens: S.Array(FactoryToken),
-  holds: S.Array(FactoryBlocker),
   /**
    * The agent blocks of the project's pipeline that cannot run now because
    * every seat they may use is on a spent account: the block id and those

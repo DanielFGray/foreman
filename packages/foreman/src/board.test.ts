@@ -46,7 +46,7 @@ const board = (tasks: ReadonlyArray<Item>, over: Partial<FleetState> = {}) => {
           directory: "/build/fibrae",
           verify: undefined,
           preview: undefined,
-          open: true,
+          removing: false,
         },
       ],
       pipelines,

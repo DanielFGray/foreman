@@ -261,7 +261,6 @@ describe("UI server beside supervise", () => {
             spawn: () => Effect.fail(new FleetError({ operation: "spawn", detail: "unused" })),
             roster: Effect.succeed([] as ReadonlyArray<Worker>),
             awaitTurn: () => Effect.void,
-            spaces: Effect.succeed([] as ReadonlyArray<string>),
             say: () => Effect.void,
             screen: () => Effect.succeedNone,
             preview: () => Effect.succeed("preview"),

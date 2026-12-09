@@ -2,7 +2,7 @@
 // which has the project's intake agent interview the operator and file tasks.
 // Pure rules here; the popup that asks is `say-view.js`.
 
-// The projects that can take words (those with a checkout, so an open space)
+// The projects that can take words (those whose checkout is there)
 // and the one the picker starts on: the selected token's project, else the first.
 export const sayChoices = (boxes, tokenProject) => {
   const projects = boxes.filter((box) => box.directory !== null).map((box) => box.project);

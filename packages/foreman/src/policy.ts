@@ -147,8 +147,16 @@ export type Schedule = typeof Schedule.Type;
  * One project's own settings. A step set here replaces the fleet default for
  * that project's tasks; a paused project takes no step, grants included;
  * `tracker` names where the project's tasks live.
+ *
+ * `checkout` registers the project: only an entry with one takes work, and
+ * removing the registration clears it (and `removing`) while every other
+ * setting stays, so adding the project back restores it.
  */
 export const ProjectPolicy = S.Struct({
+  /** The project's git checkout, an absolute path. Present means registered. */
+  checkout: S.optional(S.String.check(S.isStartingWith("/"))),
+  /** The project drains: it takes no new work, and its registration drops once nothing is left. */
+  removing: S.optional(S.Boolean),
   paused: S.optional(S.Boolean),
   /** Absent means `tasks`. */
   tracker: S.optional(S.Literals(TRACKERS)),
@@ -401,6 +409,8 @@ const editProject = (
   const next = edit(policy.projects[project] ?? {});
   const { [project]: _dropped, ...others } = policy.projects;
   const empty =
+    next.checkout === undefined &&
+    next.removing === undefined &&
     next.paused === undefined &&
     next.tracker === undefined &&
     next.pullRequest === undefined &&
@@ -426,18 +436,24 @@ export const setProjectStep = (
 
 /**
  * Drops a project's step and pause settings, so it follows the fleet default
- * again. The tracker and pull-request choices stay: they say where the tasks
+ * again. The registration, the tracker and pull-request choices stay: they say where the tasks
  * live and how they land, not settings with a fleet default.
  */
 export const clearProject = (policy: Policy, project: string): Policy =>
-  editProject(policy, project, ({ tracker, linear, pullRequest, schedules }) => ({
-    ...(tracker === undefined ? {} : { tracker }),
-    ...(linear === undefined ? {} : { linear }),
-    ...(pullRequest === undefined ? {} : { pullRequest }),
-    // A schedule is the operator's intention for the project, like its tracker:
-    // clearing the step overrides must not drop it.
-    ...((schedules ?? []).length === 0 ? {} : { schedules }),
-  }));
+  editProject(
+    policy,
+    project,
+    ({ checkout, removing, tracker, linear, pullRequest, schedules }) => ({
+      ...(checkout === undefined ? {} : { checkout }),
+      ...(removing === undefined ? {} : { removing }),
+      ...(tracker === undefined ? {} : { tracker }),
+      ...(linear === undefined ? {} : { linear }),
+      ...(pullRequest === undefined ? {} : { pullRequest }),
+      // A schedule is the operator's intention for the project, like its tracker:
+      // clearing the step overrides must not drop it.
+      ...((schedules ?? []).length === 0 ? {} : { schedules }),
+    }),
+  );
 
 /** The tracker `project` takes its tasks from. */
 export const trackerOf = (policy: Policy, project: string): TrackerName =>
@@ -505,3 +521,40 @@ export const removeSchedule = (policy: Policy, project: string, name: string): P
     ...entry,
     schedules: (entry.schedules ?? []).filter((one) => one.name !== name),
   }));
+
+/**
+ * Registers a project: its checkout takes work from now on. A project that was
+ * draining stops draining. The tracker, when given, replaces the stored one;
+ * `tasks` removes the key, being the default.
+ */
+export const registerProject = (
+  policy: Policy,
+  project: string,
+  checkout: string,
+  tracker: TrackerName | undefined,
+  linear?: LinearPlace,
+): Policy => {
+  const registered = editProject(policy, project, ({ removing: _was, ...entry }) => ({
+    ...entry,
+    checkout,
+  }));
+  return tracker === undefined
+    ? registered
+    : setProjectTracker(registered, project, tracker, linear);
+};
+
+/** Marks a project as draining: no new work, and the registration drops when nothing is left. */
+export const markRemoving = (policy: Policy, project: string): Policy =>
+  editProject(policy, project, (entry) => ({ ...entry, removing: true }));
+
+/**
+ * Drops registrations. Only `checkout` and `removing` are cleared; the
+ * tracker, pipeline, schedules and tasks stay, so registering again restores
+ * the project.
+ */
+export const unregisterProjects = (policy: Policy, projects: ReadonlyArray<string>): Policy =>
+  projects.reduce(
+    (current, project) =>
+      editProject(current, project, ({ checkout: _path, removing: _mark, ...entry }) => entry),
+    policy,
+  );

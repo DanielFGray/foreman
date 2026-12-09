@@ -22,7 +22,8 @@ import {
 } from "./errors.ts";
 import { PipelineChange, CompositeChange } from "./pipeline-edit.ts";
 import { GraphView } from "./pipeline-graph-view.ts";
-import { Policy, STEPS } from "./policy.ts";
+import { Policy, STEPS, TRACKERS } from "./policy.ts";
+import { ProjectRegistration, ProjectRemoval, REMOVE_MODES } from "./project-view.ts";
 import { TaskState } from "tasks/item";
 import { TraceReportView } from "./pipeline-trace-view.ts";
 import { SimulateReportView } from "./pipeline-simulate-view.ts";
@@ -230,6 +231,36 @@ export const PolicySlots = Rpc.make("PolicySlots", {
   error: S.Union([PolicyError]),
 });
 
+/** Project registry verbs: one Rpc per exported Effect in `project-command.ts`. */
+export const ProjectList = Rpc.make("ProjectList", {
+  success: S.Array(ProjectRegistration),
+  error: S.Union([PolicyError]),
+});
+
+export const ProjectAdd = Rpc.make("ProjectAdd", {
+  payload: {
+    path: S.String,
+    name: S.OptionFromOptional(S.String),
+    tracker: S.OptionFromOptional(S.Literals(TRACKERS)),
+  },
+  success: ProjectRegistration,
+  error: S.Union([Refused, PolicyError]),
+});
+
+export const ProjectRemove = Rpc.make("ProjectRemove", {
+  payload: { name: S.String, mode: S.Literals(REMOVE_MODES) },
+  success: ProjectRemoval,
+  error: S.Union([
+    Refused,
+    FleetError,
+    PolicyError,
+    PromptError,
+    RecordsError,
+    RepositoryError,
+    TrackerError,
+  ]),
+});
+
 /**
  * A row action and what it takes beyond the row's key: `complete` a reason for
  * the task log, `reject` the findings the author reads, `kill` an optional
@@ -328,6 +359,9 @@ export const UiContract = RpcGroup.make(
   PolicyPause,
   PolicyResume,
   PolicySlots,
+  ProjectList,
+  ProjectAdd,
+  ProjectRemove,
   TaskAction,
   TaskEvidence,
   CompositeShow,

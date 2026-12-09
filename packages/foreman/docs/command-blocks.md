@@ -110,7 +110,7 @@ Foreman runs the plugin's command with the task as JSON on standard input:
   "base": "<commit>",
   "description": "…",
   "parameters": { "command": "./scripts/lint.sh" },
-  "key": "<invocation key>"
+  "key": "<invocation key>",
 }
 ```
 
@@ -150,11 +150,11 @@ object was already durable and missing from the list).
       "compareBase": true,
       "exits": [
         { "id": "passed", "name": "passed" },
-        { "id": "failed", "name": "failed" }
+        { "id": "failed", "name": "failed" },
       ],
       "params": [{ "name": "command" }],
       "requirements": [],
-      "timeoutMinutes": 30
+      "timeoutMinutes": 30,
     },
     "notify-landed": {
       "command": ["~/.config/foreman/plugins/notify-landed.sh"],
@@ -165,12 +165,12 @@ object was already durable and missing from the list).
       "params": [],
       "requirements": [
         { "kind": "env", "name": "SLACK_BOT_TOKEN" },
-        { "kind": "bin", "name": "curl" }
+        { "kind": "bin", "name": "curl" },
       ],
       "compensate": ["~/.config/foreman/plugins/notify-landed-undo.sh"],
-      "timeoutMinutes": 2
-    }
-  }
+      "timeoutMinutes": 2,
+    },
+  },
 }
 ```
 
@@ -423,24 +423,24 @@ Each rule below is changed by this record. The record wins in each case. Where
 the losing text stands is the file named in the "Where it stands" column; each
 of those files must be edited in the build slice named in the last column.
 
-| Rule | Where it stands | Change | Built by |
-| --- | --- | --- | --- |
-| Check is its own block kind with `command` and exits `passed` / `failed` | `src/pipeline.ts` `CheckNode`; `docs/pipeline-engine.md` Blocks; `docs/agent-exits.md` Check block | Kind `check` is deleted, with no conversion. `command` with `of: "check"` replaces it. The global rule "No backwards compatibility with unshipped code" is the basis; the operator's files hold no check node. | ts-44824b |
-| A check gets no task context | epic `ep-3ca01a`; `runCheck` in `src/dispatcher/landing.ts` | Standard input carries the task JSON for every command plugin. | ts-ed85e7 |
-| A check's command is judged only by exit status | `CheckNode` doc comment; `repository.check` | Judged by the plugin entry: `exitFromStatus` (status) or stdout. `check` sets `exitFromStatus`. | ts-ed85e7 |
-| A check takes no slot | `docs/pipeline-engine.md` Blocks table; settle path in `src/dispatcher/settle.ts` | Unchanged for command blocks: no fleet slot. A plugin may cap its own runs with `slots`. | ts-ed85e7 |
+| Rule                                                                                                     | Where it stands                                                                                                          | Change                                                                                                                                                                                                                                                         | Built by  |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| Check is its own block kind with `command` and exits `passed` / `failed`                                 | `src/pipeline.ts` `CheckNode`; `docs/pipeline-engine.md` Blocks; `docs/agent-exits.md` Check block                       | Kind `check` is deleted, with no conversion. `command` with `of: "check"` replaces it. The global rule "No backwards compatibility with unshipped code" is the basis; the operator's files hold no check node.                                                 | ts-44824b |
+| A check gets no task context                                                                             | epic `ep-3ca01a`; `runCheck` in `src/dispatcher/landing.ts`                                                              | Standard input carries the task JSON for every command plugin.                                                                                                                                                                                                 | ts-ed85e7 |
+| A check's command is judged only by exit status                                                          | `CheckNode` doc comment; `repository.check`                                                                              | Judged by the plugin entry: `exitFromStatus` (status) or stdout. `check` sets `exitFromStatus`.                                                                                                                                                                | ts-ed85e7 |
+| A check takes no slot                                                                                    | `docs/pipeline-engine.md` Blocks table; settle path in `src/dispatcher/settle.ts`                                        | Unchanged for command blocks: no fleet slot. A plugin may cap its own runs with `slots`.                                                                                                                                                                       | ts-ed85e7 |
 | Every agent, check, land and done has a gate on each path into it; a check's gate names an existing step | `docs/pipeline-engine.md` lines on policy steps ("The policy has no step of its own for a check"; "So does every check") | No policy step and no gate for a command block. Drawing it is the permission, for inside and outside plugins alike (operator decision, 2026-11-07). The validation that "every path to a check passes an author first" stays for `command` with `of: "check"`. | ts-44824b |
-| Landings and checks are serialised by the dispatcher's one fiber over one proving ground per project | `AGENTS.md` Front ends | Landings and `ground: proving` commands share the proving-ground lock. Each command runs on its own fiber. The tick fiber does not wait out a non-proving command. | ts-ed85e7 |
-| Inside recovery is by tip reset | this record, section 4 (earlier draft) | Reset only in `worktree`. `checkout` and `direct` never reset; they retry only at a clean recorded tip, else decide. | ts-9aecc2 |
-| The plugin's definition is bound by hash | this record, section 6 (earlier draft) | A run stores a snapshot of the plugin entry. | ts-ed85e7 |
-| Login probe as a requirement kind | this record, section 3 (earlier draft) | Removed. Requirements are `env` and `bin`. | ts-604c78 |
-| The durable intention files are the policy, pipelines, drafts and instructions files | `AGENTS.md` "The world holds the work" | Those four, plus the plugins file. The same paragraph names the composites object in the pipelines and drafts files. | ts-5a8dd8 |
-| Durable state beyond those files and foreman's own records is a wall | `AGENTS.md` same section | No conflict: plugin definitions are operator intention in the plugins file; run snapshots and started keys are foreman's own records. | ts-5a8dd8 |
-| Absence that needs a person is a park | `AGENTS.md` park rule | An unmet plugin requirement is an attention row, not a park. It clears when the requirement appears. | ts-604c78 |
-| Router is the only way to choose a route from facts | `docs/pipeline-engine.md`; `docs/agent-exits.md` | Router stays for filters and counts. A command block may also choose a route when the choice needs a process. | ts-44824b |
-| The reviewer reads the diff with no list of the gate files it changes | `prompts/review.md` | The review prompt lists each gate file the diff changes (section 10). | ts-60a4e5 |
-| A land leads to `done`, and no block stands after it | `docs/pipeline-engine.md`; validation in `src/pipeline.ts` | A command block may follow a land, with the landed commit and the project's checkout in its input, for `ops signoff`. | ts-778a1e |
-| A project's checks are only the scripts the operator names | this record, section 3 | Command sources offer the project's own names in the palette (section 9, proposal). | ts-627559 |
+| Landings and checks are serialised by the dispatcher's one fiber over one proving ground per project     | `AGENTS.md` Front ends                                                                                                   | Landings and `ground: proving` commands share the proving-ground lock. Each command runs on its own fiber. The tick fiber does not wait out a non-proving command.                                                                                             | ts-ed85e7 |
+| Inside recovery is by tip reset                                                                          | this record, section 4 (earlier draft)                                                                                   | Reset only in `worktree`. `checkout` and `direct` never reset; they retry only at a clean recorded tip, else decide.                                                                                                                                           | ts-9aecc2 |
+| The plugin's definition is bound by hash                                                                 | this record, section 6 (earlier draft)                                                                                   | A run stores a snapshot of the plugin entry.                                                                                                                                                                                                                   | ts-ed85e7 |
+| Login probe as a requirement kind                                                                        | this record, section 3 (earlier draft)                                                                                   | Removed. Requirements are `env` and `bin`.                                                                                                                                                                                                                     | ts-604c78 |
+| The durable intention files are the policy, pipelines, drafts and instructions files                     | `AGENTS.md` "The world holds the work"                                                                                   | Those four, plus the plugins file. The same paragraph names the composites object in the pipelines and drafts files.                                                                                                                                           | ts-5a8dd8 |
+| Durable state beyond those files and foreman's own records is a wall                                     | `AGENTS.md` same section                                                                                                 | No conflict: plugin definitions are operator intention in the plugins file; run snapshots and started keys are foreman's own records.                                                                                                                          | ts-5a8dd8 |
+| Absence that needs a person is a park                                                                    | `AGENTS.md` park rule                                                                                                    | An unmet plugin requirement is an attention row, not a park. It clears when the requirement appears.                                                                                                                                                           | ts-604c78 |
+| Router is the only way to choose a route from facts                                                      | `docs/pipeline-engine.md`; `docs/agent-exits.md`                                                                         | Router stays for filters and counts. A command block may also choose a route when the choice needs a process.                                                                                                                                                  | ts-44824b |
+| The reviewer reads the diff with no list of the gate files it changes                                    | `prompts/review.md`                                                                                                      | The review prompt lists each gate file the diff changes (section 10).                                                                                                                                                                                          | ts-60a4e5 |
+| A land leads to `done`, and no block stands after it                                                     | `docs/pipeline-engine.md`; validation in `src/pipeline.ts`                                                               | A command block may follow a land, with the landed commit and the project's checkout in its input, for `ops signoff`.                                                                                                                                          | ts-778a1e |
+| A project's checks are only the scripts the operator names                                               | this record, section 3                                                                                                   | Command sources offer the project's own names in the palette (section 9, proposal).                                                                                                                                                                            | ts-627559 |
 
 The cutover rule the review cited ("the pipelines and drafts files carry no
 format version, and the one-time cutovers are deleted") is not in AGENTS.md or

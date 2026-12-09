@@ -17,8 +17,6 @@ const box = (tokens, extra = {}) => ({
   tokens,
   stopped: [],
   unreachable: null,
-  holds: [],
-  outside: false,
   ...extra,
 });
 const stat = (node, perHour) => ({ project: "foreman", node, passed: 1, perHour, time: null });
@@ -161,14 +159,6 @@ describe("cardOf", () => {
   test("a failed drawing has no belt order, so the steps group by step name", () => {
     const card = cardOf(box([token("a", "author")]), null, null, [], { failed: "boom" });
     expect(card.steps.map((step) => step.id)).toEqual(["author"]);
-  });
-
-  test("an outside project is the same card and names the tasks it holds", () => {
-    const outside = box([token("a", "author")], { outside: true, holds: [{ key: "ts-1", label: "blocker" }] });
-    expect(cardOf(outside, null, null, [], undefined)).toMatchObject({
-      steps: [{ id: "author", count: 1 }],
-      holds: ["ts-1 blocker"],
-    });
   });
 });
 

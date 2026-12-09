@@ -8,10 +8,13 @@ import type { Launch } from "./heavy.ts";
 const ours = "foreman/";
 
 /** Why a checkout is not free to work against. */
-export type HoldReason = "dirty" | "noBranch" | "busy" | "unreadable" | "ambiguous";
+export type HoldReason = "dirty" | "noBranch" | "busy" | "unreadable";
 
-/** Why a project is held: a checkout reason, a tracker that did not answer, or a ladder that cannot dispatch. */
-export type ProjectHoldReason = HoldReason | "unreachable" | "ladder";
+/**
+ * Why a project is held: a checkout reason, a registered checkout that is not
+ * on disk, a tracker that did not answer, or a ladder that cannot dispatch.
+ */
+export type ProjectHoldReason = HoldReason | "missing" | "unreachable" | "ladder";
 
 /**
  * Whether a checkout is free to work against, and if not, why.
@@ -1316,6 +1319,9 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           return present ? yield* check(directory, `./${SETUP_SCRIPT}`) : undefined;
         }),
 
+      /** Whether a registered checkout is on disk. A path that cannot be read counts as absent. */
+      present: (directory: string) => fs.exists(directory).pipe(Effect.orElseSucceed(() => false)),
+
       /**
        * The commands the project keeps, each when its script exists: `verify`
        * decides whether the project works, and `preview` serves a task's
@@ -1346,6 +1352,13 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           Effect.map((result) =>
             result.exitCode === 0 ? path.dirname(result.stdout.trim()) : undefined,
           ),
+          Effect.orElseSucceed(() => undefined),
+        ),
+
+      /** The URL of the `origin` remote, or undefined when the checkout has none. */
+      remoteUrl: (directory: string) =>
+        git(directory, "remote", "get-url", "origin").pipe(
+          Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : undefined)),
           Effect.orElseSucceed(() => undefined),
         ),
 

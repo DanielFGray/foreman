@@ -10,8 +10,8 @@ export class Settings extends Context.Service<Settings, SettingsShape>()("Settin
  * Command line beats config file, and both are folded in here rather than
  * anywhere later: one value of each setting exists for everything downstream.
  *
- * The projects are not configured: they are the operator's open spaces, read
- * every tick (`src/projects.ts`).
+ * The projects are not configured here: they are the registry in the policy
+ * file, read every tick (`src/projects.ts`).
  */
 const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> = Effect.gen(
   function* () {

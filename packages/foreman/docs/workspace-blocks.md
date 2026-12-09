@@ -24,11 +24,11 @@ blocks, and the policy does not hold a workspace setting.
 
 Agents work where the blocks before them put the task:
 
-| Blocks before the agent | The agent works in | On |
-|---|---|---|
-| branch, worktree | a separate worktree | the task's branch (`worktree`) |
-| branch | your checkout | the task's branch (`checkout`) |
-| none | your checkout | your current branch (`direct`) |
+| Blocks before the agent | The agent works in  | On                             |
+| ----------------------- | ------------------- | ------------------------------ |
+| branch, worktree        | a separate worktree | the task's branch (`worktree`) |
+| branch                  | your checkout       | the task's branch (`checkout`) |
+| none                    | your checkout       | your current branch (`direct`) |
 
 A project with no drawn pipeline runs the empty pipeline and takes no task. An
 empty drawing can start from the standard pipeline of one of these workspaces:
@@ -107,7 +107,7 @@ preview: your own dev server serves it.
   resets to the target's tip. A target your checkout has out is fast-forwarded
   there. Your uncommitted edits hold only the landings that write the same paths.
   A target out nowhere is moved with `git update-ref refs/heads/<onto> <proved>
-  <old tip>`, which fails when the tip moved. So your checkout is not touched, and
+<old tip>`, which fails when the tip moved. So your checkout is not touched, and
   its edits hold nothing. A target that another worktree has out is fast-forwarded
   in that worktree. A tip that moved during the proof holds the landing, and a
   later tick proves it again.

@@ -77,8 +77,6 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
     project: box.project,
     light: lightOf(box.tokens, needsYou + stuck, loaded && drawing.blocks.length === 0),
     tasks: box.tokens.length,
-    // The tasks here that block a task in another project, for a tooltip.
-    holds: box.holds.map((held) => `${held.key} ${held.label}`),
     steps: beltOf(box.tokens, drawing).filter((step) => step.count > 0),
     flow,
     attention: {
