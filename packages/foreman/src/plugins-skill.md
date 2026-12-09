@@ -75,7 +75,8 @@ const Hello = component({
 }).make({
   init: () => ({}),
   update: ($) => $.model,
-  view: (h) => h.stack(h.text("hello"), h.button().on("click", Msg.Clicked()).children("go")).gap(4),
+  view: (h) =>
+    h.stack(h.text("hello"), h.button().on("click", Msg.Clicked()).children("go")).gap(4),
 });
 ```
 
