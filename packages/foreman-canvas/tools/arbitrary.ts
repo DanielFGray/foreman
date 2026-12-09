@@ -3,27 +3,23 @@
  * Writes Factory values for the decode check (`scripts/check-decode`):
  *
  * - `positive.jsonl`: `count` values from Effect's Arbitrary for the Factory
- *   stream's success Schema, each encoded as the server sends it.
+ *   stream's success Schema, each encoded as the server sends it: the wire
+ *   Schema's encoding, then the UI server's own JSON serialization
+ *   (`foreman/ui-serialization`, which sends well-formed strings without NUL).
  * - `negative.jsonl`: positive values with one mutation each that the
  *   contract refuses, as `{ kind, path, value }`. Effect itself is the ground
  *   truth: a mutant is kept only when the wire Schema fails to decode it.
  * - `projection.jsonl`: per positive value, what the canvas reads of it.
  *
- * With `--well-formed`, every string is made well-formed Unicode with no NUL
- * (`toWellFormed`, then U+0000 as U+FFFD) after sampling. That is not the
- * check: it is a diagnostic that tells a limit of Godot's JSON parser apart
- * from a fault of the decoder. Each changed value must still decode in Effect.
- *
- * Usage: tools/arbitrary.ts <out-dir> [count=1000] [seed=1] [--well-formed]
+ * Usage: tools/arbitrary.ts <out-dir> [count=1000] [seed=1]
  */
 import { Arbitrary, Effect, Exit, Option, Schema as S } from "effect";
 import { RpcSchema } from "effect/rpc";
 import { Factory } from "foreman/ui-contract";
+import { uiSerialization } from "foreman/ui-serialization";
 import { wireSchema } from "./contract.ts";
 
-const args = process.argv.slice(2).filter((arg) => arg !== "--well-formed");
-const wellFormed = process.argv.includes("--well-formed");
-const [dir, countArg = "1000", seedArg = "1"] = args;
+const [dir, countArg = "1000", seedArg = "1"] = process.argv.slice(2);
 if (dir === undefined) {
   console.error("usage: tools/arbitrary.ts <out-dir> [count] [seed]");
   process.exit(2);
@@ -40,23 +36,11 @@ const refuses = (value: unknown) => Exit.isFailure(S.decodeUnknownExit(wire)(val
 const values = await Effect.runPromise(
   Arbitrary.sampleEffect(Arbitrary.schema(stream.value.success), { count, seed }),
 );
-/** `value` with every string well-formed and free of NUL. */
-const wellFormedOf = (value: unknown): unknown =>
-  typeof value === "string"
-    ? value.toWellFormed().replaceAll("\u0000", "\uFFFD")
-    : Array.isArray(value)
-      ? value.map(wellFormedOf)
-      : value !== null && typeof value === "object"
-        ? Object.fromEntries(Object.entries(value).map(([k, v]) => [wellFormedOf(k), wellFormedOf(v)]))
-        : value;
-
-const encoded = values.map((value) => {
-  const sent = encode(value) as Record<string, unknown>;
-  if (!wellFormed) return sent;
-  const changed = wellFormedOf(sent) as Record<string, unknown>;
-  if (refuses(changed)) throw new Error("a well-formed copy no longer decodes in Effect");
-  return changed;
-});
+const serializer = uiSerialization.makeUnsafe();
+/** Each value as the JSON the server sends for it. */
+const encoded = values.map(
+  (value) => JSON.parse(serializer.encode(encode(value)) as string) as Record<string, unknown>,
+);
 
 /** What the canvas reads of a Factory value. */
 export const projectionOf = (factory: any) =>

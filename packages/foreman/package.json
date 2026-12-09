@@ -26,7 +26,8 @@
     "./view-names": "./src/view-names.ts",
     "./policy": "./src/policy.ts",
     "./policy-file": "./src/policy-file.ts",
-    "./models-board": "./src/models-board.ts"
+    "./models-board": "./src/models-board.ts",
+    "./ui-serialization": "./src/ui-serialization.ts"
   },
   "scripts": {
     "test": "run-s format:check lint typecheck test:unit",

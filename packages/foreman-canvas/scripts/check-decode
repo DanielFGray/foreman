@@ -6,11 +6,6 @@
 # compares what Godot read of each value with what Effect generated. Exits
 # non-zero on any refused value, accepted mutant or projection mismatch.
 #
-# A second, diagnostic pass runs the same seed with every string made
-# well-formed Unicode without NUL (tools/arbitrary.ts --well-formed). It
-# does not change the exit status: it tells a limit of Godot's JSON parser
-# apart from a fault of the decoder.
-#
 # Usage: scripts/check-decode [count] [seed]
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -32,9 +27,6 @@ pass() {
 
 COUNT="${1:-1000}"
 SEED="${2:-1}"
-echo "== check: Arbitrary values as Effect samples them"
 status=0
 pass check || status=1
-echo "== diagnostic: the same values with well-formed strings (does not count)"
-pass well-formed --well-formed || true
 exit $status

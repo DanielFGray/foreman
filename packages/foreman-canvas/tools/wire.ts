@@ -19,7 +19,10 @@
  * Usage: bun tools/wire.ts  (exits 1 on any difference)
  */
 import { Arbitrary, Effect, Schema as S } from "effect";
+import { uiSerialization } from "foreman/ui-serialization";
 import { STREAMS, wireSchema } from "./contract.ts";
+
+const serializer = uiSerialization.makeUnsafe();
 
 const TIMEOUT = 20_000;
 const QUIET = 800;
@@ -74,16 +77,11 @@ const factory = (p1: number, p2: number) => ({
 });
 
 // A Pipeline value from the contract's own Arbitrary, small, with a drawing
-// of one block, so the canvas has something it can lay out. The first sample
-// whose JSON holds no lone UTF-16 surrogate: Godot's JSON parser refuses one
-// (a decoding finding, outside what this check compares), and the canvas then
-// drops the whole message.
+// of one block, so the canvas has something it can lay out.
 const encodePipeline = S.encodeSync(wireSchema(STREAMS.Pipeline));
-const LONE_SURROGATE = /\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f])|(?<!\\ud[89ab][0-9a-f]{2})\\ud[c-f][0-9a-f]{2}/i;
-const sample = Effect.runSync(
-  Arbitrary.sampleEffect(Arbitrary.schema(wireSchema(STREAMS.Pipeline)), { count: 50, size: 2, seed: 7 }),
-).find((value) => !LONE_SURROGATE.test(JSON.stringify(encodePipeline(value))));
-if (sample === undefined) throw new Error("no Pipeline sample without a lone surrogate");
+const [sample] = Effect.runSync(
+  Arbitrary.sampleEffect(Arbitrary.schema(wireSchema(STREAMS.Pipeline)), { count: 1, size: 2, seed: 7 }),
+);
 const drawing = {
   flow: "across",
   width: 124,
@@ -120,8 +118,9 @@ class Session {
     this.frames.push({ conn: this.conn, message: JSON.parse(text) });
     this.wake();
   }
+  // As the UI server writes its messages.
   send(message: unknown) {
-    this.socket.send(JSON.stringify(message));
+    this.socket.send(serializer.encode(message) as string);
   }
   drop() {
     this.socket.close();

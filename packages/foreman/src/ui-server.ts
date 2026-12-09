@@ -26,7 +26,8 @@ import {
   SubscriptionRef,
 } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { RpcSerialization, RpcServer } from "effect/rpc";
+import { RpcServer } from "effect/rpc";
+import { layerUiSerialization } from "./ui-serialization.ts";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
 import {
@@ -454,7 +455,7 @@ export const uiRoutesLayer = (gate: Gate) =>
     RpcServer.layerHttp({ group: UiContract, path: UI_RPC_PATH, protocol: "websocket" }),
     // Global middleware is itself a Layer (route middleware would use `.layer`).
     gateMiddleware(gate),
-  ).pipe(Layer.provide(RpcSerialization.layerJson));
+  ).pipe(Layer.provide(layerUiSerialization));
 
 /**
  * One Layer: listen on `127.0.0.1` at `FOREMAN_UI_PORT` (default 7341), serve
