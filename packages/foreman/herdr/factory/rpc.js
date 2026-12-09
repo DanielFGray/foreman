@@ -56,6 +56,7 @@ export class UiClient {
   }
 
   // Opens a stream; each value goes to `onValue`, and an end to `onEnd(reason)`.
+  // Each connection asks for every stream not stopped, ended ones included.
   stream(tag, payload, onValue, onEnd) {
     const id = String(this.next++);
     this.streams.set(id, { tag, payload, onValue, onEnd });
@@ -116,9 +117,12 @@ export class UiClient {
           else call.reject(new Error(causeReason(message.exit.cause)));
           return;
         }
+        // An ended stream stays open on this client until `stop`, and the next
+        // connection asks for it again: the end is the answer of the server
+        // that sent it, and a server that restarts (on foreman's new code) may
+        // answer what the old one refused.
         const stream = this.streams.get(id);
         if (stream === undefined) return;
-        this.streams.delete(id);
         stream.onEnd(message.exit._tag === "Success" ? "ended" : causeReason(message.exit.cause));
         return;
       }
