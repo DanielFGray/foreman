@@ -12,10 +12,26 @@
  * - Failure is a state: a plugin whose activation fails stays failed with its
  *   error until it is loaded again.
  *
- * Not here yet (own task): reload staged beside the running generation, cycle
- * reports, kv persistence, engine ranges.
+ * - A reload stages the new generation beside the running one. Its provisions
+ *   and views wait in the staged entry; it replaces the running generation
+ *   only once it activated, and a generation that fails to load leaves the
+ *   running one untouched, with the error in `status`.
+ *
+ * Not here yet (own task): stale-module classification, last-good copies,
+ * cycle reports, kv persistence, engine ranges.
  */
-import { Cause, Effect, Exit, Option, Queue, Scope, SubscriptionRef } from "effect";
+import {
+  Cause,
+  Effect,
+  Exit,
+  Option,
+  Queue,
+  Schema,
+  Scope,
+  Semaphore,
+  SubscriptionRef,
+} from "effect";
+import type { PluginPhase, PluginStatus } from "foreman/plugin-status";
 import type { Slot, ViewSpec } from "./views.ts";
 
 /** A service a plugin may provide and another may inject. `S` is its value. */
@@ -73,19 +89,24 @@ export interface RegisteredView {
   readonly spec: ViewSpec;
 }
 
-export type PluginPhase = "waiting" | "starting" | "active" | "failed";
-
-export interface PluginStatus {
-  readonly id: string;
-  readonly generation: number;
-  readonly phase: PluginPhase;
-  /** The activation error of a failed plugin. */
-  readonly error: string | undefined;
-}
+export type { PluginPhase, PluginStatus };
 
 export interface PluginHost {
-  /** Add a plugin, replacing no one: a second load of an id is a defect. */
+  /**
+   * Load a plugin. A new id waits for its services like any plugin. A loaded
+   * id is a reload: the new generation activates beside the running one and
+   * replaces it only once it did; on failure the running generation stays and
+   * `status` carries the error. The dependents of a service the old generation
+   * provided restart when the new one takes over.
+   */
   readonly load: (definition: PluginDefinition<any>) => Effect.Effect<void>;
+  /** Deactivate a plugin and forget it. */
+  readonly unload: (id: string) => Effect.Effect<void>;
+  /**
+   * Record that a plugin's code could not be turned into a definition (it did
+   * not import, or its export is not a plugin). A running generation stays.
+   */
+  readonly reportLoadFailure: (id: string, detail: string) => Effect.Effect<void>;
   /** The views of the plugins that are active, at once and at each change. */
   readonly views: SubscriptionRef.SubscriptionRef<ReadonlyArray<RegisteredView>>;
   readonly status: Effect.Effect<ReadonlyArray<PluginStatus>>;
@@ -96,6 +117,13 @@ interface Entry {
   readonly generation: number;
   phase: PluginPhase;
   scope: Scope.Closeable | undefined;
+  /**
+   * A staged generation runs beside the committed one: what it provides and
+   * shows waits here until it commits.
+   */
+  staged: boolean;
+  readonly heldServices: Map<string, unknown>;
+  readonly heldViews: Array<RegisteredView>;
   /** The service keys this run read: what it depends on while it is active. */
   bound: ReadonlySet<string>;
   error: string | undefined;
@@ -111,15 +139,24 @@ interface Slotted {
  * closes.
  */
 export const makePluginHost = Effect.gen(function* () {
+  /** The committed generation of each plugin. */
   const entries = new Map<string, Entry>();
+  /** A generation being staged beside the committed one, by plugin id. */
+  const staging = new Map<string, Entry>();
+  const loadErrors = new Map<string, string>();
   const services = new Map<string, Slotted>();
+  const generations = new Map<string, number>();
   const views = yield* SubscriptionRef.make<ReadonlyArray<RegisteredView>>([]);
   // One pending wake is enough: reconciling reads everything again.
   const wake = yield* Queue.sliding<void>(1);
   const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
+  // Loads, reloads and unloads run one at a time, so a plugin has one stage.
+  const loading = yield* Semaphore.make(1);
+
+  const running = () => [...entries.values(), ...staging.values()];
 
   const dependentsOf = (key: string) =>
-    [...entries.values()].filter(
+    running().filter(
       (entry) => (entry.phase === "starting" || entry.phase === "active") && entry.bound.has(key),
     );
 
@@ -136,9 +173,9 @@ export const makePluginHost = Effect.gen(function* () {
       entry.phase = "waiting";
       const scope = entry.scope;
       entry.scope = undefined;
-      return Effect.forEach(providedBy(entry.definition.id), (key) => release(key), {
-        discard: true,
-      }).pipe(
+      // A staged generation has published nothing: no service of it is held yet.
+      const provided = entry.staged ? [] : providedBy(entry.definition.id);
+      return Effect.forEach(provided, (key) => release(key), { discard: true }).pipe(
         Effect.andThen(scope === undefined ? Effect.void : Scope.close(scope, Exit.void)),
         Effect.andThen(signal),
       );
@@ -164,9 +201,20 @@ export const makePluginHost = Effect.gen(function* () {
             new Error(`plugin '${id}' provided '${service.key}', which it does not declare`),
           );
         const held = services.get(service.key);
-        if (held !== undefined)
+        // The committed generation of this plugin may hold the key a staged one provides.
+        if (held !== undefined && !(entry.staged && held.owner === id))
           return Effect.die(
             new Error(`plugin '${id}' provided '${service.key}', which '${held.owner}' holds`),
+          );
+        if (entry.staged)
+          return Effect.acquireRelease(
+            Effect.sync(() => void entry.heldServices.set(service.key, value)),
+            () =>
+              entry.staged
+                ? Effect.sync(() => void entry.heldServices.delete(service.key))
+                : services.get(service.key)?.owner === id
+                  ? release(service.key)
+                  : Effect.void,
           );
         return Effect.acquireRelease(
           Effect.sync(() => services.set(service.key, { owner: id, value })).pipe(
@@ -184,8 +232,16 @@ export const makePluginHost = Effect.gen(function* () {
           spec,
         };
         return Effect.acquireRelease(
-          SubscriptionRef.update(views, (all) => [...all, view]),
-          () => SubscriptionRef.update(views, (all) => all.filter((one) => one !== view)),
+          entry.staged
+            ? Effect.sync(() => void entry.heldViews.push(view))
+            : SubscriptionRef.update(views, (all) => [...all, view]),
+          () =>
+            entry.staged
+              ? Effect.sync(() => {
+                  const at = entry.heldViews.indexOf(view);
+                  if (at >= 0) entry.heldViews.splice(at, 1);
+                })
+              : SubscriptionRef.update(views, (all) => all.filter((one) => one !== view)),
         );
       },
     };
@@ -228,11 +284,7 @@ export const makePluginHost = Effect.gen(function* () {
   const reconcile = Effect.gen(function* () {
     for (;;) {
       const ready = [...entries.values()].filter(
-        (entry) =>
-          entry.phase === "waiting" &&
-          Object.values<PluginService<any>>(entry.definition.inject ?? {}).every((service) =>
-            services.has(service.key),
-          ),
+        (entry) => entry.phase === "waiting" && canActivate(entry.definition),
       );
       if (ready.length === 0) return;
       for (const entry of ready) yield* activate(entry);
@@ -241,43 +293,139 @@ export const makePluginHost = Effect.gen(function* () {
 
   yield* Effect.forkScoped(Effect.forever(Queue.take(wake).pipe(Effect.andThen(reconcile))));
 
-  yield* Effect.addFinalizer(() =>
-    Effect.forEach([...entries.values()], deactivate, { discard: true }),
-  );
+  yield* Effect.addFinalizer(() => Effect.forEach(running(), deactivate, { discard: true }));
 
-  const generations = new Map<string, number>();
+  const makeEntry = (definition: PluginDefinition<any>, staged: boolean): Entry => {
+    const generation = (generations.get(definition.id) ?? -1) + 1;
+    generations.set(definition.id, generation);
+    return {
+      definition,
+      generation,
+      phase: "waiting",
+      scope: undefined,
+      staged,
+      heldServices: new Map(),
+      heldViews: [],
+      bound: new Set(),
+      error: undefined,
+    };
+  };
+
+  function canActivate(definition: PluginDefinition<any>) {
+    return Object.values<PluginService<any>>(definition.inject ?? {}).every((service) =>
+      services.has(service.key),
+    );
+  }
+
+  /**
+   * Make a staged generation the committed one. Its views replace the old
+   * generation's in one update, so a client never sees neither or both. The
+   * entry is swapped before the old one stops, so reconcile never revives the
+   * old generation, and the staged provisions are published after it stops, so
+   * a service never has two holders.
+   */
+  const commit = (old: Entry, next: Entry) =>
+    Effect.gen(function* () {
+      const { id } = next.definition;
+      yield* SubscriptionRef.update(views, (all) => [
+        ...all.filter((view) => view.plugin !== id),
+        ...next.heldViews,
+      ]);
+      entries.set(id, next);
+      next.staged = false;
+      yield* deactivate(old);
+      for (const [key, value] of next.heldServices) services.set(key, { owner: id, value });
+      next.heldServices.clear();
+      next.heldViews.length = 0;
+      loadErrors.delete(id);
+      yield* signal;
+    });
+
+  /** Run a new generation beside the committed one; commit it only if it activated. */
+  const reload = (old: Entry, definition: PluginDefinition<any>) =>
+    Effect.gen(function* () {
+      const { id } = definition;
+      if (!canActivate(definition)) {
+        // Nothing to stage against: it must wait for its services like a fresh
+        // load, so it replaces the old generation now.
+        const next = makeEntry(definition, false);
+        entries.set(id, next);
+        loadErrors.delete(id);
+        yield* deactivate(old);
+        return yield* signal;
+      }
+      const next = makeEntry(definition, true);
+      staging.set(id, next);
+      yield* activate(next);
+      staging.delete(id);
+      if (next.phase === "active") return yield* commit(old, next);
+      const detail =
+        next.error ?? "a service it needs was withdrawn while it loaded, so it did not take";
+      loadErrors.set(id, detail);
+      yield* Effect.logError(
+        `plugin '${id}' did not replace generation ${old.generation}: ${detail}`,
+      );
+    });
 
   const host: PluginHost = {
     views,
     load: (definition) =>
-      Effect.suspend(() => {
-        if (entries.has(definition.id))
-          return Effect.die(new Error(`plugin '${definition.id}' is already loaded`));
-        const generation = (generations.get(definition.id) ?? -1) + 1;
-        generations.set(definition.id, generation);
-        entries.set(definition.id, {
-          definition,
-          generation,
-          phase: "waiting",
-          scope: undefined,
-          bound: new Set(),
-          error: undefined,
-        });
-        return signal;
-      }),
-    status: Effect.sync(() =>
-      [...entries.values()].map((entry) => ({
+      loading.withPermits(1)(
+        Effect.suspend(() => {
+          const old = entries.get(definition.id);
+          if (old === undefined) {
+            entries.set(definition.id, makeEntry(definition, false));
+            loadErrors.delete(definition.id);
+            return signal;
+          }
+          return reload(old, definition);
+        }),
+      ),
+    unload: (id) =>
+      loading.withPermits(1)(
+        Effect.suspend(() => {
+          const old = entries.get(id);
+          entries.delete(id);
+          loadErrors.delete(id);
+          return old === undefined ? Effect.void : deactivate(old);
+        }),
+      ),
+    reportLoadFailure: (id, detail) =>
+      Effect.sync(() => void loadErrors.set(id, detail)).pipe(
+        Effect.andThen(Effect.logError(`plugin '${id}' did not load: ${detail}`)),
+      ),
+    status: Effect.sync(() => {
+      const rows: Array<PluginStatus> = [...entries.values()].map((entry) => ({
         id: entry.definition.id,
         generation: entry.generation,
         phase: entry.phase,
-        error: entry.error,
-      })),
-    ),
+        error: entry.error ?? null,
+        loadError: loadErrors.get(entry.definition.id) ?? null,
+      }));
+      for (const [id, loadError] of loadErrors)
+        if (!entries.has(id))
+          rows.push({ id, generation: null, phase: "failed", error: null, loadError });
+      return rows;
+    }),
   };
   return host;
 });
+
+/** What a plugin module's default export must be; the module's own checks stop here. */
+export const PluginDefinitionSchema = Schema.declare(
+  (input: unknown): input is PluginDefinition<any> =>
+    typeof input === "object" &&
+    input !== null &&
+    "id" in input &&
+    typeof input.id === "string" &&
+    "activate" in input &&
+    typeof input.activate === "function",
+);
 
 const describe = (cause: Cause.Cause<unknown>): string => {
   const error = Option.getOrUndefined(Cause.findErrorOption(cause)) ?? Cause.squash(cause);
   return error instanceof Error ? error.message : String(error);
 };
+
+/** A plugin module: what `import()` of its entry file must give. */
+export const PluginModule = Schema.Struct({ default: PluginDefinitionSchema });

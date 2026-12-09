@@ -1,0 +1,117 @@
+---
+name: foreman-plugins
+description: Write a foreman plugin and its view, drop it in the development folder, and read why it did not load. Use when asked to add or change something on the foreman canvas.
+---
+
+# Writing a foreman plugin
+
+A plugin is a TypeScript module. The plugin host (`foreman-plugins`) loads it
+and shows its views on the canvas. You write the file, and the operator sees
+the view within a second or two. You do not restart anything.
+
+## The loop
+
+1. Write `$XDG_CONFIG_HOME/foreman/plugins/<name>/index.ts` (default
+   `~/.config/foreman/plugins/<name>/index.ts`), or a single
+   `<name>.ts` beside the folders. The plugin's `id` must equal `<name>`.
+2. The host sees the change, copies the plugin to a folder of its own, imports
+   it, and starts it beside the running copy. The new copy replaces the old
+   one only once it started.
+3. Run `foreman plugins status --json`. One row per plugin:
+   - `generation`: the running copy, counted from 0. Null if no copy ever loaded.
+   - `phase`: `active`, `waiting` (a service it needs has no provider),
+     `starting` or `failed`.
+   - `error`: why the running copy failed to start.
+   - `loadError`: why your newest edit did not take. The old copy keeps
+     running and its view stays up. It is null once an edit takes.
+4. Fix the file and save. Repeat until `loadError` is null and `phase` is `active`.
+
+Import everything from the host, never from a path on disk:
+
+```ts
+import { Schema } from "effect";
+import * as UiSchema from "effect/ui/UiSchema";
+import { component, definePlugin, viewOf } from "foreman-plugins/plugin";
+```
+
+A plugin folder can hold more files; import them by relative path. It cannot
+import outside its own folder. `effect`, `foreman` and `foreman-plugins` are
+the host's own copies; do not install your own.
+
+## A plugin
+
+```ts
+export default definePlugin({
+  id: "hello",
+  activate: (context) => context.view(viewOf("hello", "hud.left", Hello)),
+});
+```
+
+- `activate` runs in the plugin's scope. Anything you add to that scope
+  (a finalizer, a forked fiber, a view) is undone when the plugin stops or is
+  replaced. Do long-running work in a fiber forked into that scope.
+- `inject: { factory: Factory }` names services the plugin needs. It activates
+  when each has a provider, stops when one goes away, and gets the values as
+  the second argument of `activate`. `Factory` (import it from the host) is
+  foreman's live factory reading, a `Stream<FactoryView>`. The plugin
+  `foreman-client` provides it, and the operator's `plugins.json` must list that.
+- `provide: [Key]` declares services the plugin offers to others; make a key
+  with `pluginService<T>("<plugin>/<Name>")` and call `context.provide`.
+- A plugin that fails to start stays `failed` with its error until its files change.
+
+## A view
+
+A view is an `effect/ui` component, in the foreman vocabulary:
+
+```ts
+const Msg = UiSchema.TaggedEnum({ Clicked: {} });
+
+const Hello = component({
+  name: "Hello",
+  props: Schema.Struct({}),
+  model: Schema.Struct({}),
+  message: Msg,
+  events: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: ($) => $.model,
+  view: (h) =>
+    h.stack(h.text("hello"), h.button().on("click", Msg.Clicked()).children("go")).gap(4),
+});
+```
+
+- The tags that exist today: `stack` and `row` (containers, children are
+  elements), `text` and `button` (hold text). `button` emits `click`.
+  There is no input, list, panel or terminal element yet.
+- `viewOf(name, slot, component)` shows it. Slots: `hud.left`, `hud.right`,
+  `hud.top`, `hud.bottom`, `hud.overlay`. The canvas mounts the view once per
+  client; each client has its own Model. State clients share belongs in a
+  service.
+- A reload mounts the view again with a fresh Model.
+- The one canvas Command is `PanTo` (fly the camera to a project):
+  `$.run(PanTo.make({ project }))` from `update`.
+- Read `plugins/needs-you/index.ts` in the foreman-plugins package for a view
+  fed by a service.
+
+## Mods are not built yet
+
+A mod (a GDScript scene that draws a Mount natively) is in the design
+(`docs/design/plugins.md`), but the canvas has no mod loader and the vocabulary
+has no Mount element. Do not write one. Say so if asked.
+
+## Keeping a plugin
+
+A plugin worth keeping goes through the normal pipeline into
+`packages/foreman-plugins/plugins/<name>/index.ts`. The operator names the kept
+plugins to load in `$XDG_CONFIG_HOME/foreman/plugins.json`:
+`{ "plugins": ["foreman-client", "needs-you"] }`. A host with no such file
+loads none of them; the development folder loads regardless.
+
+## Limits
+
+- A plugin has full trust: it can call every foreman verb, including policy
+  changes. Write only what the operator asked for.
+- Services and views are reverted on reload, but what a plugin changed in
+  foreman (a task filed, a policy set) is not.
+- The host listens on `127.0.0.1:7342`. `foreman plugins status --port <n>`
+  asks a host on another port. Never start a second host on 7342.

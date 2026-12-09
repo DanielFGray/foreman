@@ -2,10 +2,12 @@
 // --no-env-file: the plugin host runs from any folder, and bun would load that
 // folder's .env into process.env, which every plugin then inherits.
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Path } from "effect";
 import { Command, Flag } from "effect/cli";
-import needsYou from "../plugins/needs-you/index.ts";
-import { DEFAULT_SERVE_URL, foremanClient } from "./foreman-client.ts";
+import { Paths } from "foreman/paths";
+import { loadConfigured, readPluginList } from "./configured.ts";
+import { watchDevFolder } from "./dev-folder.ts";
+import { DEFAULT_SERVE_URL } from "./foreman-client.ts";
 import { makePluginHost } from "./plugin-host.ts";
 import { DEFAULT_PLUGIN_PORT, pluginServer } from "./server.ts";
 
@@ -19,15 +21,18 @@ const serveUrl = Flag.String("serve-url").pipe(
   Flag.withDescription("The UI contract WebSocket of foreman serve"),
 );
 
-// The plugins are loaded statically for now: a configured list of plugins to
-// load is its own task.
+// A bare host loads nothing. It loads the plugins `plugins.json` names, and
+// every plugin in the development folder, both under foreman's config folder
+// (`$XDG_CONFIG_HOME/foreman`).
 const run = Command.make("foreman-plugins", { port, serveUrl }, ({ port, serveUrl }) =>
   Effect.gen(function* () {
+    const { configDirectory } = yield* Paths;
+    const path = yield* Path.Path;
     const host = yield* makePluginHost;
-    yield* host.load(foremanClient({ url: serveUrl }));
-    yield* host.load(needsYou);
+    yield* loadConfigured(host, yield* readPluginList(configDirectory), serveUrl);
+    yield* watchDevFolder(host, path.join(configDirectory, "plugins"));
     return yield* Layer.launch(pluginServer(host, port));
-  }).pipe(Effect.scoped),
+  }).pipe(Effect.scoped, Effect.provide(Paths.layer)),
 ).pipe(Command.withDescription("Run the plugin host: foreman's plugins, served to the canvas"));
 
 BunRuntime.runMain(run.pipe(Command.run({ version: "0.0.0" }), Effect.provide(BunServices.layer)), {

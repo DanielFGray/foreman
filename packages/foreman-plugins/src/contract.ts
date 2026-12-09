@@ -10,6 +10,7 @@
  */
 import { Schema as S } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
+import { Status } from "foreman/plugin-status";
 
 /**
  * One mounted view. The host mints it, and it changes when the view mounts
@@ -84,4 +85,5 @@ export const Event = Rpc.make("Event", {
   success: S.Boolean,
 });
 
-export const PluginContract = RpcGroup.make(Views, Event);
+/** `Status` is answered from the host's memory; `foreman plugins status` asks it (`foreman/plugin-status`). */
+export const PluginContract = RpcGroup.make(Views, Event, Status);

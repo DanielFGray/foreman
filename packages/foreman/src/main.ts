@@ -22,6 +22,7 @@ import { pipelineCommand } from "./pipeline-command.ts";
 import { compositeCommand } from "./composite-command.ts";
 import { policyCommand } from "./policy-command.ts";
 import { projectCommand } from "./project-command.ts";
+import { pluginsCommand } from "./plugins-command.ts";
 import { heavyCommand } from "./heavy-command.ts";
 import { intakeCommand } from "./intake-command.ts";
 import { linearCommand } from "./linear-auth.ts";
@@ -168,6 +169,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(runsCommand, storeServices),
     Command.provide(policyCommand, storeServices),
     projectCommand,
+    pluginsCommand,
     heavyCommand,
     intakeCommand,
     scheduleCommand,

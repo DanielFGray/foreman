@@ -1,7 +1,10 @@
 # Plugins: a tiny canvas core, and everything else a plugin
 
-Status: decided with the operator on 2026-12-09. No code yet. The work is
-filed under the canvas epic.
+Status: decided with the operator on 2026-12-09. The plugin host
+(`packages/foreman-plugins`) runs the tracer: the host core, the WireHost, the
+server, `needs-you`, and the live authoring loop below. Mods, settings and
+placement beyond the HUD are not built. The work is filed under the canvas
+epic.
 
 ## Goal
 
@@ -227,15 +230,73 @@ once:
 
 - The plugin host watches a development folder,
   `$XDG_CONFIG_HOME/foreman/plugins/`, and reloads a plugin when its files
-  change.
+  change. A plugin is `<name>/index.ts` or `<name>.ts`, and its `id` is
+  `<name>`. The host creates the folder when it is missing.
 - `foreman plugins status --json` lists each plugin's generation and state,
   and the error of a failed one, so the agent can read why its plugin did not
   load.
-- A skill tells agents how to write a plugin, a view and a mod.
+- `foreman plugins --skill` prints a skill that tells agents how to write a
+  plugin and a view (`src/plugins-skill.md`, shipped like `foreman --skill`).
+  It says plainly that mods are not built.
 - A plugin worth keeping lands through the normal foreman pipeline (review,
   verify) into `packages/foreman-plugins/plugins/<name>/`, with its TS and
   GDScript together. Configuration names the plugins to load; a bare plugin
   host loads none.
+
+### The reload
+
+The host core owns reload (`makePluginHost`). Loading an id that is already
+loaded is a reload:
+
+1. The new generation activates beside the running one. What it provides and
+   shows waits in the staged entry; nothing of it is visible.
+2. If it activates, it commits: its views replace the old generation's in one
+   update of the host's views, the old generation stops, and then its provided
+   services are published. The dependents of a service the old generation
+   provided restart, because that service had a holder that left.
+3. If it fails, its scope closes, which discards what it made. The running
+   generation stays active and `status` carries the error as `loadError`.
+   `error` stays the running generation's own, `null` while it is healthy.
+4. A new generation that injects a service nobody provides cannot be staged
+   against anything. It replaces the old one at once and waits like a fresh
+   load.
+
+Reloads, loads and unloads run one at a time. An edit that never produced a
+definition (the module does not import, or its default export is not a plugin,
+or its `id` is not its name) calls `reportLoadFailure`: the same `loadError`,
+and a row with no generation when nothing ever loaded.
+
+### The development folder's loader
+
+Bun caches a module by path, and for the files it imports as well, so a changed
+file would not be read again. Each generation is therefore copied into a fresh
+folder in a temporary directory, with a `node_modules` of links to the host's
+`effect`, `foreman` and `foreman-plugins`. A plugin imports
+`foreman-plugins/plugin`; resolution from the config folder would otherwise
+fail or fetch a second Effect, whose services the host would not recognise. A
+pass runs after a burst of file events (debounced), compares a hash of each
+plugin's files with the last pass, and loads, reloads or unloads the
+difference. A saved file that did not change loads nothing.
+
+### Where status comes from
+
+`foreman plugins status` asks the plugin host on its own RPC socket
+(`127.0.0.1:7342`, `Status` in the plugin contract). The host answers from
+memory, so the answer is what the canvas shows, and there is no file to go
+stale after a crash. The schema and the client live in `packages/foreman`
+(`src/plugin-status.ts`) because the command is a `foreman` command and
+`foreman-plugins` depends on `foreman`. A host that is not running is a
+refusal on stderr and a non-zero exit.
+
+### Which plugins load
+
+The host loads nothing by itself. It loads the names in
+`$XDG_CONFIG_HOME/foreman/plugins.json` (`{ "plugins": ["foreman-client",
+"needs-you"] }`) once at start, and every plugin in the development folder.
+A name is `foreman-client` (the plugin that owns the connection to serve) or a
+folder under `packages/foreman-plugins/plugins/`. A name that does not load is
+a status row with the reason. Changing `plugins.json` takes effect at the next
+host start.
 
 ## Agents as plugins
 

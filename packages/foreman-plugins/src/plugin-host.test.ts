@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Deferred, Effect } from "effect";
+import { Deferred, Effect, Fiber, SubscriptionRef } from "effect";
 import { definePlugin, makePluginHost, pluginService, type PluginHost } from "./plugin-host.ts";
 
 const Thing = pluginService<{ open: boolean }>("test/Thing");
@@ -130,5 +130,115 @@ describe("plugin host", () => {
     );
     expect(status[0]).toMatchObject({ phase: "failed" });
     expect(status[0]?.error).toContain("does not declare");
+  });
+
+  describe("reload", () => {
+    const spec = (name: string) => ({
+      name,
+      slot: "hud.right" as const,
+      mount: () => Effect.void,
+    });
+    /** A plugin whose generation `tag` shows one view and logs its life. */
+    const generation = (
+      log: Array<string>,
+      tag: string,
+      behaviour: { gate?: Deferred.Deferred<void>; fail?: string } = {},
+    ) =>
+      definePlugin({
+        id: "reloaded",
+        provide: [Other],
+        activate: (context) =>
+          Effect.gen(function* () {
+            log.push(`${tag}: starting`);
+            yield* Effect.addFinalizer(() => Effect.sync(() => log.push(`${tag}: down`)));
+            yield* context.view(spec(tag));
+            yield* context.provide(Other, tag);
+            if (behaviour.gate !== undefined) yield* Deferred.await(behaviour.gate);
+            if (behaviour.fail !== undefined) return yield* Effect.fail(behaviour.fail);
+            log.push(`${tag}: up`);
+          }),
+      });
+    const shown = (host: PluginHost) =>
+      host.views.pipe(
+        SubscriptionRef.get,
+        Effect.map((all) => all.map((view) => view.name)),
+      );
+    const row = (host: PluginHost) => host.status.pipe(Effect.map((all) => all[0]));
+
+    test("a new generation is staged beside the running one and replaces it once it activated", async () => {
+      const log: Array<string> = [];
+      await run((host) =>
+        Effect.gen(function* () {
+          const gate = yield* Deferred.make<void>();
+          yield* host.load(generation(log, "g0"));
+          yield* waitFor(() => row(host).pipe(Effect.map((r) => r?.phase === "active")));
+          const reloading = yield* Effect.forkChild(host.load(generation(log, "g1", { gate })));
+          yield* waitFor(() => Effect.sync(() => log.includes("g1: starting")));
+          // Staged: the old generation still runs, its view is the only one shown.
+          expect(yield* shown(host)).toEqual(["g0"]);
+          expect(log).not.toContain("g0: down");
+          yield* Deferred.succeed(gate, undefined);
+          yield* Fiber.join(reloading);
+          expect(yield* shown(host)).toEqual(["g1"]);
+          expect(log.indexOf("g1: up")).toBeLessThan(log.indexOf("g0: down"));
+          expect(yield* row(host)).toMatchObject({
+            generation: 1,
+            phase: "active",
+            error: null,
+            loadError: null,
+          });
+        }),
+      );
+    });
+
+    test("a generation that fails to load leaves the running one, and its error is in status", async () => {
+      const log: Array<string> = [];
+      await run((host) =>
+        Effect.gen(function* () {
+          yield* host.load(generation(log, "g0"));
+          yield* waitFor(() => row(host).pipe(Effect.map((r) => r?.phase === "active")));
+          yield* host.load(generation(log, "g1", { fail: "broken edit" }));
+          expect(yield* shown(host)).toEqual(["g0"]);
+          expect(log).not.toContain("g0: down");
+          // What the failed generation made is gone again.
+          expect(log).toContain("g1: down");
+          expect(yield* row(host)).toMatchObject({
+            generation: 0,
+            phase: "active",
+            loadError: "broken edit",
+          });
+          // The next good generation takes over and clears the error.
+          yield* host.load(generation(log, "g2"));
+          expect(yield* shown(host)).toEqual(["g2"]);
+          expect(yield* row(host)).toMatchObject({ generation: 2, loadError: null });
+        }),
+      );
+    });
+
+    test("a plugin whose code never loaded has a status row with no generation", async () => {
+      const status = await run((host) =>
+        Effect.gen(function* () {
+          yield* host.reportLoadFailure("typo", "SyntaxError");
+          return yield* host.status;
+        }),
+      );
+      expect(status).toEqual([
+        { id: "typo", generation: null, phase: "failed", error: null, loadError: "SyntaxError" },
+      ]);
+    });
+
+    test("unloading stops the plugin and removes its views and its row", async () => {
+      const log: Array<string> = [];
+      await run((host) =>
+        Effect.gen(function* () {
+          yield* host.load(generation(log, "g0"));
+          yield* waitFor(() => row(host).pipe(Effect.map((r) => r?.phase === "active")));
+          yield* host.unload("reloaded");
+          expect(yield* shown(host)).toEqual([]);
+          expect(yield* host.status).toEqual([]);
+          expect(log).toContain("g0: down");
+        }),
+      );
+    });
   });
 });
