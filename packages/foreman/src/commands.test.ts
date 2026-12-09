@@ -156,7 +156,7 @@ const busyWorker = (id: string): Worker => ({
 });
 
 const NO_BLOCK: Authored = { _tag: "NoAuthorBlock", project: "fibrae" };
-const NO_BLOCK_REASON = "fibrae's pipeline is stopped, or the task's route has no author block";
+const NO_BLOCK_REASON = "the task's route in fibrae's pipeline has no author block ahead of it";
 const WORKER_REFUSAL =
   "a fleet worker files tasks but never dispatches them: run foreman add without --dispatch, and the operator dispatches";
 
