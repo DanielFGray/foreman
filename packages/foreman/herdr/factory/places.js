@@ -59,6 +59,35 @@ export const pushAside = (rects, mover) => {
   return [...moved].map((key) => ({ key, x: now.get(key).x, y: now.get(key).y }));
 };
 
+// The cards floated up as far as they go: each, top to bottom, rises to the
+// grid line PUSH_GAP below the lowest card above it that shares any of its
+// width, or to the top. A push only moves cards down and right, and a card
+// that shrinks leaves its gap, so without this the placed layer fills with
+// empty rows. Columns and order are kept. Answers the cards that moved, as
+// `{ key, x, y }`.
+export const compacted = (rects) => {
+  const done = [];
+  const moved = [];
+  for (const rect of [...rects].sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const y = done
+      .filter((above) => above.x < rect.x + rect.w && rect.x < above.x + above.w)
+      .reduce((low, above) => Math.max(low, ceilToGrid(above.y + above.h + PUSH_GAP)), 0);
+    done.push({ ...rect, y });
+    if (y !== rect.y) moved.push({ key: rect.key, x: rect.x, y });
+  }
+  return moved;
+};
+
+// The moves a push made, then the moves floating every card up makes after
+// them (`compacted`), as one list of `{ key, x, y }`, one entry per card.
+export const settled = (rects, moves) => {
+  const at = new Map(rects.map((rect) => [rect.key, { ...rect }]));
+  for (const move of moves) Object.assign(at.get(move.key), { x: move.x, y: move.y });
+  const final = new Map(moves.map((move) => [move.key, move]));
+  for (const move of compacted([...at.values()])) final.set(move.key, move);
+  return [...final.values()];
+};
+
 // Whether two cards overlap or stand closer than PUSH_GAP.
 const touches = (a, b) =>
   a.x < b.x + b.w + PUSH_GAP &&

@@ -67,7 +67,7 @@ import { alignedRect, centeredAt, fillZoom, fitZoom, masonry, minimapOf, revealR
 import { Desk } from "./desk.js";
 import { initPipeline, openPipeline, pipelineView } from "./pipeline-window.js";
 import { Drag } from "./drag.js";
-import { arrange, normalised, pushAside, snap } from "./places.js";
+import { arrange, normalised, pushAside, settled, snap } from "./places.js";
 import {
   placementOf,
   routeOf,
@@ -1685,7 +1685,7 @@ export default class Factory extends View {
     );
     const mover = { key: project, ...place, w: size.w, h: size.h };
     const moved = pushAside([...rects, mover], project);
-    this.save([{ key: project, ...place }, ...moved]);
+    this.save(settled([...rects, mover], [{ key: project, ...place }, ...moved]));
   }
 
   // A placed card's size changed: it pushes the placed
@@ -1693,7 +1693,7 @@ export default class Factory extends View {
   pushFrom(project, cx) {
     if (!this.places.has(project) || this.cardDrag.dragging()) return;
     const rects = this.standing(this.scroll.viewport_size()).filter((rect) => this.places.has(rect.key));
-    const moved = pushAside(rects, project);
+    const moved = settled(rects, pushAside(rects, project));
     if (moved.length > 0) this.save(moved);
     this.redraw();
   }

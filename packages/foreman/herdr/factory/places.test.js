@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { arrange, GRID, pushAside, snap } from "./places.js";
-import { normalised } from "./places.js";
+import { compacted, normalised, settled } from "./places.js";
 
 const card = (key, x, y, w = 100, h = 100) => ({ key, x, y, w, h });
 
@@ -106,5 +106,26 @@ describe("normalised", () => {
     expect(normalised(at)).toBe(at);
     const none = new Map();
     expect(normalised(none)).toBe(none);
+  });
+});
+
+describe("compacted", () => {
+  test("a card floats up to the card above it that shares its width, or to the top", () => {
+    const moved = compacted([card("a", 0, 0, 100, 100), card("b", 0, 300), card("c", 200, 200)]);
+    expect(moved).toEqual([
+      { key: "c", x: 200, y: 0 },
+      { key: "b", x: 0, y: 100 + 20 },
+    ]);
+  });
+
+  test("a layout with no gaps does not move", () => {
+    expect(compacted([card("a", 0, 0), card("b", 0, 120)])).toEqual([]);
+  });
+});
+
+describe("settled", () => {
+  test("a pushed card's move is kept, and then everything floats up", () => {
+    const rects = [card("a", 0, 0), card("b", 0, 500)];
+    expect(settled(rects, [{ key: "b", x: 0, y: 600 }])).toEqual([{ key: "b", x: 0, y: 120 }]);
   });
 });
