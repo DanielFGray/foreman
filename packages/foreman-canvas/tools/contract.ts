@@ -5,7 +5,9 @@
  * canvas decodes against foreman's definition and holds no copy of it.
  *
  * The schema describes the JSON the server sends: each value is encoded with
- * `Schema.toCodecJson`, the codec `RpcSerialization.json` uses.
+ * `Schema.toCodecJson`, the codec Effect RPC's JSON serialization uses, and
+ * then written by `foreman/ui-serialization`, which changes only characters
+ * inside strings (a lone surrogate or NUL becomes U+FFFD), never a shape.
  *
  * Usage: tools/contract.ts           write the files
  *        tools/contract.ts --check   exit 1 when a file differs from the contract

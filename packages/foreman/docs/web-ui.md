@@ -43,7 +43,8 @@ pipelines through the CLI, as before.
   I-JSON (RFC 7493) with no U+0000: a lone UTF-16 surrogate or a NUL goes out
   as U+FFFD (`src/ui-serialization.ts`). A strict parser refuses a whole
   message over one lone surrogate, and a client whose strings end at NUL
-  reads another string than the one sent.
+  reads another string than the one sent. So a stream's text can differ from
+  the matching command's `--json` output in those characters only.
 - **Effect runs on both sides.** The page uses Effect 4's `Atom` with
   `@effect/atom-react` for state, `AtomRpc` for the contract's client, and
   `@effect/platform-browser` for the WebSocket. `@effect/atom-react` needs a
