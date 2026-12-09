@@ -1,0 +1,99 @@
+{
+ "dialect": "draft-2020-12",
+ "schema": {
+  "type": "object",
+  "properties": {
+   "cards": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "object",
+     "properties": {
+      "x": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      },
+      "y": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      }
+     },
+     "required": [
+      "x",
+      "y"
+     ],
+     "additionalProperties": true
+    }
+   },
+   "canvas": {
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "projects": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "object",
+         "properties": {
+          "x": {
+           "type": "integer",
+           "minimum": -9007199254740991,
+           "maximum": 9007199254740991
+          },
+          "y": {
+           "type": "integer",
+           "minimum": -9007199254740991,
+           "maximum": 9007199254740991
+          }
+         },
+         "required": [
+          "x",
+          "y"
+         ],
+         "additionalProperties": true
+        }
+       },
+       "terminals": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "object",
+         "properties": {
+          "x": {
+           "type": "integer",
+           "minimum": -9007199254740991,
+           "maximum": 9007199254740991
+          },
+          "y": {
+           "type": "integer",
+           "minimum": -9007199254740991,
+           "maximum": 9007199254740991
+          }
+         },
+         "required": [
+          "x",
+          "y"
+         ],
+         "additionalProperties": true
+        }
+       }
+      },
+      "required": [
+       "projects",
+       "terminals"
+      ],
+      "additionalProperties": true
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "cards"
+  ],
+  "additionalProperties": true
+ },
+ "definitions": {}
+}

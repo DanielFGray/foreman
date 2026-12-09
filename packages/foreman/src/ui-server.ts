@@ -81,7 +81,7 @@ import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
 import { blockedTasks, factoryOf, hudOf, sameFactory } from "./factory.ts";
-import { floorPlace, readFloorLayout } from "./floor-layout-file.ts";
+import { canvasPlace, floorPlace, readFloorLayout } from "./floor-layout-file.ts";
 import { taskEvidence } from "./task-evidence.ts";
 import { heavyReading } from "./heavy-queue.ts";
 import { type Published } from "./published-schema.ts";
@@ -236,6 +236,7 @@ export const uiHandlersLayer = UiContract.toLayer(
       AgentHistory: (payload) => agentHistory(payload),
       FloorLayout: () => floorLayoutChanges,
       FloorPlace: (payload) => infraAsDefects(floorPlace(payload)),
+      CanvasPlace: (payload) => infraAsDefects(canvasPlace(payload)),
       Pipeline: (payload) => pipelineChanges(payload.project, payload.flow),
       Queue: (payload) =>
         SubscriptionRef.changes(readings).pipe(

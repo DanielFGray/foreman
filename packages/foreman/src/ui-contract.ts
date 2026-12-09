@@ -47,7 +47,7 @@ import { Check } from "./doctor.ts";
 import { FactoryView } from "./factory-view.ts";
 import { HudView } from "./hud-view.ts";
 import { TaskEvidenceView } from "./task-evidence-view.ts";
-import { FloorLayout, PlacedCard } from "./floor-layout.ts";
+import { CanvasEdit, FloorLayout, PlacedCard } from "./floor-layout.ts";
 import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
 
 const flowField = Flow.pipe(S.withDecodingDefault(Effect.succeed("across" as const)));
@@ -100,6 +100,13 @@ export const FloorLayoutStream = Rpc.make("FloorLayout", {
 /** Saves the places of the cards one drop moved: the dragged card and those it pushed aside. */
 export const FloorPlace = Rpc.make("FloorPlace", {
   payload: { places: S.Array(PlacedCard) },
+  success: FloorLayout,
+  error: S.Union([RewriteError]),
+});
+
+/** Sets or forgets the places of the canvas's projects and terminals in one write. */
+export const CanvasPlace = Rpc.make("CanvasPlace", {
+  payload: CanvasEdit,
   success: FloorLayout,
   error: S.Union([RewriteError]),
 });
@@ -357,6 +364,7 @@ export const UiContract = RpcGroup.make(
   AgentHistory,
   FloorLayoutStream,
   FloorPlace,
+  CanvasPlace,
   Pipeline,
   Queue,
   PipelineShow,

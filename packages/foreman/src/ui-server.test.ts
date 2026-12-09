@@ -366,7 +366,27 @@ describe("UiContract handlers", () => {
     );
     expect(JSON.parse(readFileSync(join(folder, "floor-layout.json"), "utf8"))).toEqual({
       cards: { graphp: { x: 40, y: 20 } },
+      canvas: { projects: {}, terminals: {} },
     });
+  });
+
+  test("CanvasPlace sets and forgets the canvas's places and keeps the floor's cards", async () => {
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        const set = yield* client.CanvasPlace({
+          projects: { graphp: { x: 10, y: 20 } },
+          terminals: { "a@1": { x: 1, y: 2 }, "b@2": { x: 3, y: 4 } },
+        });
+        expect(set.canvas.terminals).toEqual({ "a@1": { x: 1, y: 2 }, "b@2": { x: 3, y: 4 } });
+        const forgot = yield* client.CanvasPlace({ projects: {}, terminals: { "a@1": null } });
+        expect(forgot.canvas).toEqual({
+          projects: { graphp: { x: 10, y: 20 } },
+          terminals: { "b@2": { x: 3, y: 4 } },
+        });
+        expect(forgot.cards).toEqual({ graphp: { x: 40, y: 20 } });
+      }).pipe(Effect.scoped),
+    );
   });
 
   test("PolicyPause, PolicyResume and PolicySlots write the policy file", async () => {
