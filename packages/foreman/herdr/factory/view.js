@@ -1,49 +1,33 @@
 // The floor's geometry, kept apart from drawing so `bun test` runs it. A mod
 // cannot read where an element is and can only scroll a scroll area to reveal
 // one of its children, so the floor mirrors its own packing (`masonry`) from
-// the lines' measured sizes and scrolls to a rectangle it computed.
+// the cards' measured sizes and scrolls to a rectangle it computed.
 //
 // A size is { width, height }; a rectangle is { x, y, w, h }, in pixels.
 
-// Where the floor's items land: masonry columns `column` wide, as many as fit
-// `width`, each item into the column that is shortest so far (the leftmost of
-// equals), so a short card never leaves a row's worth of gap under it. An item
-// marked `wide` (an expanded line) stands alone across the floor, below every
-// column, and the columns start again under it. The mark is the caller's, not
-// a measured width: an item drawn inside a column measures as wide as the
-// column, so its width cannot say it belongs outside one. `bands` says how to draw it: an item alone
-// (`{ wide: index }`) or columns of indexes (`{ columns: [[index]] }`).
+// Where the floor's cards land: masonry columns `column` wide, as many as fit
+// `width`, each card into the column that is shortest so far (the leftmost of
+// equals), so a short card never leaves a row's worth of gap under it.
+// `columns` lists each column's card indexes, for drawing them the same way.
 export const masonry = (sizes, width, gap, column) => {
   const count = Math.max(1, Math.floor((width + gap) / (column + gap)));
-  const places = [];
-  const bands = [];
-  let top = 0;
-  let heights = null;
+  const heights = Array(count).fill(0);
+  const columns = heights.map(() => []);
   let widest = 0;
-  const close = () => {
-    if (heights !== null) top += Math.max(...heights);
-    heights = null;
-  };
-  sizes.forEach(({ width: w, height: h, wide }, at) => {
-    if (wide === true) {
-      close();
-      places.push({ x: 0, y: top, w, h });
-      bands.push({ wide: at });
-      top += h + gap;
-    } else {
-      if (heights === null) {
-        heights = Array(count).fill(0);
-        bands.push({ columns: heights.map(() => []) });
-      }
-      const c = heights.indexOf(Math.min(...heights));
-      places.push({ x: c * (column + gap), y: top + heights[c], w, h });
-      bands.at(-1).columns[c].push(at);
-      heights[c] += h + gap;
-    }
-    widest = Math.max(widest, places[at].x + w);
+  const places = sizes.map(({ width: w, height: h }, at) => {
+    const c = heights.indexOf(Math.min(...heights));
+    const place = { x: c * (column + gap), y: heights[c], w, h };
+    columns[c].push(at);
+    heights[c] += h + gap;
+    widest = Math.max(widest, place.x + w);
+    return place;
   });
-  close();
-  return { places, bands, width: widest, height: Math.max(0, top - gap) };
+  return {
+    places,
+    columns,
+    width: widest,
+    height: sizes.length === 0 ? 0 : Math.max(...heights) - gap,
+  };
 };
 
 // The largest zoom in [min, max] at which `lines` (sizes at zoom 1), packed

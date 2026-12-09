@@ -1,30 +1,30 @@
 # The factory floor
 
 The **factory floor** is a herdr-app mod (`herdr/factory/`) that shows every
-project's work live: each project is a production line, its
-pipeline drawing with a token per task at the block the task stands at. The
-operator acts on it from there. It is a client of the UI contract (`docs/web-ui.md`): it
+project's work live: each project is a summary card. A project's pipeline,
+with a dot per task at the block the task stands at, opens in a window of its
+own. The operator acts on the floor from there. It is a client of the UI contract (`docs/web-ui.md`): it
 holds none of foreman's state, and it shows the last `Factory` value it
 received.
 
 ## Terms
 
 - **box**: one project in the `Factory` view, with its tokens.
-- **line**: one project on the floor. By default it is a summary card; its
-  detail is its name, its trouble, the projects it waits for, and its pipeline
-  drawing with its tokens.
-- **summary card**: a fixed-width card for one project: the name, task count,
-  RAM badge, terminal chips and an expand button; a belt of task counts per
-  step; landed per hour and the hours to clear the waiting tasks; needs-you,
-  stuck and held counts with the line's top finding; RAM and CPU.
+- **summary card**: a fixed-width card for one project, the floor's only way to
+  draw a project: the name, task count, RAM badge, a say icon and a pipeline
+  icon; a belt of task counts per step; the terminal chips, ending in the
+  start button; landed per hour and the hours to clear the waiting tasks;
+  needs-you, stuck and held counts with the project's top finding; RAM and
+  CPU.
 - **lane**: a token's stage: `blocked`, then the board columns (`queue`,
   `needs-you`, `authoring`, `review`, `fixing`, `landed`).
-- **token**: one task, drawn as a small square. Its colour is its state:
+- **token**: one task, drawn as a dot in the project's pipeline window. Its
+  colour is its state:
   blocked, waiting, running, ended, parked, gone, idle or landed.
 - **link**: tasks of one project that wait for tasks of another, with their
   count.
 - **outside project**: a project that no open herdr-app space shows but that
-  holds a blocker of a shown task. Its line lists the tasks it holds.
+  holds a blocker of a shown task. Its card lists the tasks it holds.
 - **idle project**: a project with no tokens and no trouble.
 
 ## What foreman decides
@@ -57,7 +57,7 @@ reading.
   so it is null on a Machine's first reading. A terminal rolls up to its task
   (the `fm.task` label, else the task worktree its folder is) and to its project
   (the checkout, task worktree or verify checkout that holds its folder), so the
-  view gives a total for each line, each token and each terminal chip.
+  view gives a total for each project, each token and each terminal chip.
   **Leftovers** are processes in no live terminal's tree whose folder is a
   project checkout or a foreman worktree, with their size, project, task and
   age; they count in their project's and task's totals. **Machine** gives the
@@ -76,28 +76,35 @@ reading.
 
 ## What the mod draws
 
-- **The floor.** The lines pack in foreman's order into masonry columns one
-  card wide, each card into the shortest column, so a short card leaves no
-  gap under it; a line wider than a card (an expanded drawing) stands alone
-  across the floor and the columns start again below it. A mod cannot read its own pane's width, so the layout engine places
-  the lines, and a link shows as "waits for" on the waiting line rather than
-  as a drawn line. Idle projects are cards too (no belt or flow, with a
-  "draw a pipeline" button); only a space in no project is a tile.
-- **Cards and detail.** Every line is a summary card (`card.js` holds the pure
-  data: `beltOf`, `cardOf`, `detailOf`; `card-view.js` draws it). The belt has
-  one cell per step in drawing order (queued, then agent, check, gate, composite
-  and land blocks), tinted by the cell's commonest task state; a cell with two
-  or more waiting tasks has an edge. Before the drawing loads the cells are the
-  tasks' step names. Flow reuses `blockStatsOf` and `clearsInHours`
-  (`findings.js`); the power reading has no per-project history, so the card
-  shows figures only. A line draws its full pipeline when it is expanded (the
-  expand button; kept in `localStorage` as `expanded`; the line spans the full
-  grid width), or when the floor zoom reaches `EXPAND_ZOOM`. Neither the
-  selected task nor an editor window widens a line. Drawing the pipeline is the render cost,
-  so only those lines call `projectDrawing`; the `Pipeline` streams stay open
-  for every project. A full line is read-only: no "+" on wires, no block selection and no draft controls. A project whose drawing has no blocks offers a "draw a pipeline" button that opens its editor window.
-  `herdr/factory/floor.js` picks the lines and the idle projects; `bun test`
-  runs it.
+- **The floor.** The cards pack in foreman's order into masonry columns one
+  card wide, each card into the shortest column, so a short card leaves no gap
+  under it. A mod cannot read its own pane's width, so the layout engine places
+  the cards. A project no open space shows (an outside project) is a card too,
+  faded, with no say or pipeline icon. Idle projects are cards with no belt or
+  flow and a "draw a pipeline" button; only a space in no project is a tile.
+  A card is draggable to a place of its own (`places.js`); a card that grows
+  pushes the placed cards it overlaps aside. The floor draws no pipeline, so a
+  link between projects ("waits for") and a block's out-of-quota state show
+  nowhere on it.
+- **Cards.** `card.js` holds the pure data (`beltOf`, `cardOf`); `card-view.js`
+  draws it. The belt has one cell per step in drawing order (queued, then
+  agent, check, gate, composite and land blocks), tinted by the cell's
+  commonest task state; a cell with two or more waiting tasks has an edge.
+  Before the drawing loads the cells are the tasks' step names. Flow reuses
+  `blockStatsOf` and `clearsInHours` (`findings.js`); the power reading has no
+  per-project history, so the card shows figures only.
+  - *The header's icons* carry a tooltip and an accessibility label each
+    (`iconButton` in `parts.js`; the Lucide icons are in `herdr/factory/icons`,
+    see its `NOTICE`). The speech bubble is "say" (see Say below). The pencil
+    opens the project's pipeline window (tasks and editing). A card with no
+    pipeline keeps the text button "draw a pipeline", which opens the same
+    window.
+  - *The start button* is a plus icon at the end of the terminal chip row (see
+    "Terminals start and end"). A card with no terminals shows the row with only
+    the plus.
+  - The `Pipeline` streams stay open for every project, because the belt and
+    the findings read the drawings.
+  `herdr/factory/floor.js` orders the cards (`floorOrder`); `bun test` runs it.
   A summary card is a retained nested view (`card-entity.js`), because herdr-app
   gives one render 50 ms and builds a nested view apart from its parent with a
   budget of its own. The floor holds one card per project and mounts it; it never
@@ -110,9 +117,10 @@ reading.
   data (agents, panes, theme) and every floor state change rebuild only the
   floor. A card draws only from its props. A handler that runs under a card
   notifies the floor through `redraw`, since a card's own `cx.notify` redraws
-  only that card. Lines drawn in full are still built in the floor's render.
-- **A line's drawing** comes from a `Pipeline` stream the mod keeps open for
-  each line's project, and stops when the project leaves the floor. A waiting
+  only that card.
+- **A project's drawing** comes from a `Pipeline` stream the mod keeps open for
+  each project on the floor, and stops when the project leaves it. The pipeline
+  window draws it, with the tokens as dots. A waiting
   token queues on the wire it arrived by, like items on a belt in front of a
   machine. Each token carries that wire as `via` (the `from` and `port` of a
   wire that enters its block). The line starts at the block and runs back
@@ -129,14 +137,14 @@ reading.
   A herdr space belongs to the project whose checkout holds the space's folder
   (`FactoryBox.directory`; the deepest, when one holds another). The terminals
   of that space that are not a task's agent (shells, agents started by hand)
-  show as a strip of small chips on the line's header: a status dot (working,
+  show as a strip of small chips on the project's card: a status dot (working,
   blocked, done, idle; a shell is idle), the terminal's name (its pane name,
   else its agent's title, else its program), how long its state has lasted
   (`since` from `agents()`: "3m", "1h"; none for a shell) and its RAM badge. A
   space in no project on the floor is a tile in the idle row, beside the idle
   projects' tiles, with its terminals as the same chips. A chip's tooltip gives
   the terminal's title, folder and, on hover, the agent's last turns or, failing
-  those, the last lines of its screen (what a token's tooltip shows); a click shows it where `factory_terminals`
+  those, the last lines of its screen; a click shows it where `factory_terminals`
   says (`routeOf`): `window` opens a window; `split` shows an agent in the
   agent block, and a shell, which that block cannot show, in a window; `tab`
   and `main` show it in the layout's terminal block.
@@ -146,17 +154,17 @@ reading.
   (`part: "menu"`), with the items as props. An item with a confirm text asks
   on its first click and runs on its second. A chip's menu: show (by the
   placement rule), move to a window, rename (`pane.rename`, through a text
-  input in the popup) and end (`terminal.kill`, with confirm). A line header's
-  and a tile's menu has, for each space of the line or tile: select
+  input in the popup) and end (`terminal.kill`, with confirm). A card's
+  and a tile's menu has, for each space of the card or tile: select
   (`space.select`), rename (`space.rename`) and close (`space.close`, whose
   confirm says it ends the space's terminals); and, for a project, a new space
   in its checkout (`space.new`, without taking focus).
   (`herdr/factory/power.js` holds the rules, `power-panel.js` the drawing;
   `bun test` runs the rules). Sizes all go through `formatBytes` ("340M",
   "1.2G").
-  - *Badges*: a figure on each line header, task token and hand-terminal chip,
+  - *Badges*: a figure on each card's header and hand-terminal chip,
     grey below a tenth of the machine, warm to a quarter, hot above. Hovering a
-    badge shows the terminal's CPU and top processes; a task's or line's
+    badge shows the terminal's CPU and top processes; a card's
     badge adds its terminals and leftovers.
   - *The meter* in the top bar replaces the free-memory text: the machine's
     CPU, used over total, a sparkline of the 5 s history level, the 1-minute
@@ -167,19 +175,21 @@ reading.
   - *The power tab* of the side panel (`info` and `power` switch at its top)
     has the history graph (used memory against the machine, and `some`
     pressure; a toggle picks the 5 s, 1 min, 10 min or 1 h level), the
-    leftovers, the consumers (lines, tasks, terminals with their top
+    leftovers, the consumers (projects, tasks, terminals with their top
     processes) and the kernel's recent OOM kills. A leftover is a process in no
     terminal's tree; the tab lists those of 256 MiB or more with the "no input"
     icon (`LEFTOVER_MIN_BYTES`: a smaller one is not worth a click). Its `end`
     button arms on a right-click, the next click runs
     `kill` through the mod's `exec`, only while the pid still carries the name
     it was read with. Foreman never ends a leftover itself.
-  - *Findings* gain `hog` (a task or line holding 30% of the machine, or the
+  - *Findings* gain `hog` (a task or project holding 30% of the machine, or the
     top consumer while the grid is under pressure) and `leftover`; a click on
     either opens the power tab. The icons are `herdr/factory/icons/*.svg`.
-- **Terminals start and end on the floor.** A `+` on each line header and each
-  tile with a folder opens a row of choices: `shell` and each installed agent
-  (`knownAgents`). A choice starts in the project's folder as a new tab of the
+- **Terminals start and end on the floor.** A plus icon ("Start a shell or
+  agent in this project") ends each card's terminal chip row, and sits in the
+  header of each tile with a folder. A click opens a row of choices: `shell` and
+  each installed agent (`knownAgents`), and the plus becomes a cross that closes
+  it. A choice starts in the project's folder as a new tab of the
   project's open space (`tab.new`), or as a new space named for the project when
   it has none (`space.new`); neither takes focus (`startCommand`, `handsOf`'s
   `spaceIds`). A chip's `end` is in its menu. The top bar's `tidy` opens every open window again
@@ -191,14 +201,16 @@ reading.
   GPUI has no transform that scales an element, so the drawing multiplies its
   own coordinates by the zoom.
 - **Navigation.** While the floor holds the keyboard (click it): Shift+1 fits
-  every line in the view, Shift+2 fills the view with the selected token's or
-  block's line, F follows the selected token (each reading keeps its line, or
-  the token when the line is larger than the view, in sight; a "following" chip
-  in the top bar stops it), Escape stops following. A manual scroll or zoom, or
-  a new selection, also stops it. A mod can read neither an element's place nor
-  set a scroll offset, so the floor measures each line's size, packs the lines itself (`masonry` in `view.js`, which also decides the columns the floor draws) and scrolls by revealing an
+  every card in the view, Shift+2 fills the view with the selected token's
+  card, F follows the selected token (each reading keeps its card in sight; a
+  "following" chip in the top bar stops it), Escape stops following. A manual
+  scroll or zoom, or a new selection, also stops it. A token is selected from
+  the switcher or by stepping with N; the floor itself draws no tokens. A mod
+  can read neither an element's place nor set a scroll offset, so the floor
+  measures each card's size, packs the cards itself (`masonry` in `view.js`,
+  which also decides the columns the floor draws) and scrolls by revealing an
   invisible anchor at the computed rectangle. A minimap in the floor's corner
-  shows every line and the view; a click on it scrolls there. It hides when the
+  shows every card and the view; a click on it scrolls there. It hides when the
   view shows the whole floor.
 - **The switcher.** While the floor holds the keyboard, `/` or Ctrl+K opens a
   card under the top bar with a text field over every task token, herdr agent
@@ -208,19 +220,14 @@ reading.
   time in state. Up and Down move, Enter shows the pick as a click on its chip or
   token would (`routeOf`; a space is selected), Escape closes. While the field
   has text, everything the matches do not light is dimmed and the floor scrolls
-  to the best match's line. `herdr/factory/triage.js` holds the pure parts.
-- **Tokens move.** A token slides to its new place when its task moves. When
-  the new place is on a wire, it rides that wire out of the block it left and
-  through the wire's corners, one straight slide per segment (a task that
-  passed gates in one reading rides only the last wire). A token pulses while its agent runs. A click selects
-  it; the side panel then shows the task, what it waits for, and its actions.
+  to the best match's card. `herdr/factory/triage.js` holds the pure parts.
 - **Editing is in a window per project** (`herdr/factory/pipeline-window.js`).
-  The floor's drawings are read-only. A click on a block, or the "edit" button
-  on a card or line, opens that project's editor: a floating window (`part:
-  "pipeline"`, key `pipeline-<project>`, so opening it again brings the open
-  one back in place and herdr remembers where it was dropped). It is another
-  copy of the mod with its own connection, `Pipeline` stream and editable desk
-  (`desk.js`; the floor's desk is the same class, read-only). In the window a
+  The pencil icon on a card, or "draw a pipeline", opens that project's pipeline
+  window: a floating window (`part: "pipeline"`, key `pipeline-<project>`, so
+  opening it again brings the open one back in place and herdr remembers where
+  it was dropped). It is another copy of the mod with its own connection,
+  `Pipeline` stream and `Desk` (`desk.js`; the floor's desk only holds the
+  readings the cards use). The window draws the pipeline with a dot per task. A
   click on a block selects it and an inspector column shows the block's
   settings, exits and instructions, and the tasks at it; the drawing shows a "+"
   on each wire and the editor's prompt (`herdr/factory/editor.js`). Shift-click
@@ -263,15 +270,15 @@ reading.
   the mod) sends without this check.
 - **A double-click shows the agent.** A token's `terminal` is the hc terminal
   of its task's live agent: the role its block runs, else the author's
-  (`terminalOf` in `src/fleet.ts`). A double-click on a token, or on a block
-  where exactly one task has an agent, shows that agent where the layout's
+  (`terminalOf` in `src/fleet.ts`). A double-click on a block in the pipeline
+  window where exactly one task has an agent, shows that agent where the layout's
   `factory_terminals` choice says (Settings > Look): in a floating window over
   the floor (the default), in the layout's agent block beside the floor
   (`split`), in its own space and tab (`tab`), or in the layout's terminal block
   below the floor (`main`). `split` and `tab` run herdr-app's `agent.focus`; an
   agent block shows the agent it chose. `main` runs `pane.focus` on
   the terminal's pane, which selects its space and tab. The side panel's
-  `agent` button does the same for the selected token (the editor window's
+  `agent` button does the same for the selected token (the pipeline window's
   inspector has one for each task at the selected block); with any choice but `window`, a `window` button beside it
   opens the window instead.
 - **A task's window follows the task.** The window is a title bar (this mod,
@@ -289,8 +296,8 @@ reading.
   and herdr opens it again after a restart (`keep`). Its title bar shows the
   terminal's live title, has no `tab` button, and `×` closes only the window
   (`terminalWindowSpec`).
-- **A hover shows an agent's last turns, else its screen.** Hovering a token
-  or a terminal chip asks `AgentHistory` for the agent's last 4 turns (the
+- **A hover shows an agent's last turns, else its screen.** Hovering a terminal
+  chip asks `AgentHistory` for the agent's last 4 turns (the
   session history, `docs/web-ui.md`) and adds them to the tooltip, one line each,
   labelled `asked`, `reported` or `note` and cut to fit (`glance.js`). Each
   terminal's answer is kept 4 seconds before the call is made again. While the
@@ -318,7 +325,7 @@ reading.
   what is true (a check with a p50 of 5 min or more, a bottleneck with at
   least two tasks waiting, a rung that failed a quarter of five or more ended
   runs) and returns data; `findingText` only phrases it. A click on a finding
-  about a block selects that block.
+  about a block opens that project's pipeline window.
 - **The production tab.** The top bar switches between the floor and the
   production tab (`herdr/factory/production.js`, pure geometry in
   `chart.js`). Tasks are the items, blocks the machines, and models spend
@@ -338,10 +345,11 @@ reading.
   before it left. While one waits, only its answers move the drawing; a stream
   frame may have been read before or after the waiting edit. A refused edit
   drops the edits and saves made on top of it.
-- **Say** (`say.js`, `say-view.js`). A "say" button on each project card and one
-  in the top bar open a small popup with a project picker and a text input; the
-  top bar's picker starts on the selected token's project, else the first
-  project. Submitting runs `foreman intake <project> <words>`
+- **Say** (`say.js`, `say-view.js`). The speech-bubble icon on a project card
+  ("Add work: tell this project's intake agent what needs doing.") opens a small
+  popup titled "Add work to <project>" with a text input and no picker; the
+  top bar's "say" button opens the popup with a project picker that starts on
+  the selected token's project, else the first project.  project. Submitting runs `foreman intake <project> <words>`
   (`src/intake-command.ts`), which sends the words into the project's live
   intake agent, or starts one in its checkout (`Fleet.intake`; the model is the
   config's `intake.model`, the instructions are `prompts/intake.md`), and prints
@@ -370,16 +378,11 @@ reading.
   command) and the service's dashboard. This reading is the floor's own;
   foreman's quota gate reads the accounts separately (the factory stream's
   `meters`), and the two can differ.
-- **Alert icons.** An alert marks the floor where it stands, by its `scope`: a
-  `task` alert puts a red "!" on that task's token, a `line` alert (a stopped
-  pipeline, an unreachable tracker, a held project) puts one on the line's
-  header, and a `floor` alert has no icon. The tooltip gives the reason. A click
-  selects the token or expands the line. The side panel still lists every alert
-  with its actions (`alertMarksOf` in `herdr/factory/floor.js`).
-- **Out-of-quota tag.** An agent block that cannot run now shows a red "quota"
-  tag on its corner. Every seat its model rule may use is on a spent account.
-  The tooltip names the accounts. A block with one seat that can pay has no tag
-  (`starvedBlocks` in `src/starved.ts`).
+- **Alert icons.** A `line`-scope alert (a stopped pipeline, an unreachable
+  tracker, a held project) puts a red "!" on the project's card header; a
+  `task` or `floor` alert has no icon. The tooltip gives the reason, and a
+  click opens the project's pipeline window. The side panel still lists every
+  alert with its actions (`alertMarksOf` in `herdr/factory/floor.js`).
 - **The window bar** (`part: "bar"`, `herdr/factory/chrome-bar.js`) replaces the
   layout's title strip, tab row's panel toggles, sidebar footer buttons and clock.
   A mod element cannot be a window drag region, so the bar is its own block of
@@ -396,7 +399,7 @@ reading.
   `blocked` that is no token's agent (`needsYouOf` in `herdr/factory/floor.js`).
   The top bar shows it with the working and idle counts (`triageOf` in
   `triage.js`; a task's agent counts once, and `done` counts as idle). A click
-  on a count dims everything but that group's tokens and chips, the same dimming
+  on a count dims everything but that group's cards and chips, the same dimming
   as the switcher; a second click clears it. With the floor focused, N selects
   and scrolls to the next agent of the group (need-you when none is chosen) and
   Enter shows it; Escape clears the group. The side panel lists each such agent as a row,
@@ -477,7 +480,7 @@ The mod reads only the `factory_terminals` choice; `main` there needs a terminal
 block that shows the active tab (`{ "tab": "active" }`).
 
 Floor only: the floor is the whole work area. Keep `window` (or `split`) as the
-choice; a chip or token opens a window.
+choice; a chip opens a window.
 
 ```json
 { "id": "work-body", "type": "column", "children": [

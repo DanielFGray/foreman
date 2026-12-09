@@ -5,15 +5,11 @@ import {
   beltsOf,
   beltSlots,
   blockStatsOf,
-  floorOf,
+  floorOrder,
   handsOf,
   needsYouOf,
   startCommand,
   agentAt,
-  starvedAt,
-  RIDE_SPEED,
-  ridePath,
-  placeOf,
 } from "./floor.js";
 
 const box = (project, column, row, tokens = [], extra = {}) => ({
@@ -32,28 +28,25 @@ const token = { key: "t", lane: "queue" };
 describe("alertMarksOf", () => {
   const alert = (scope, key, project) => ({ scope, key, project, text: "t", detail: null });
 
-  test("a task alert marks its token, and a line alert marks its project's line", () => {
+  test("a line alert marks its project's card", () => {
     const marks = alertMarksOf([
-      alert("task", "ts-a", "app"),
       alert("task", "ts-a", "app"),
       alert("line", null, "app"),
       alert("line", "web", "web"),
     ]);
-    expect(marks.tasks.get("ts-a")).toHaveLength(2);
     expect(marks.lines.get("app")).toHaveLength(1);
     expect(marks.lines.get("web")).toHaveLength(1);
   });
 
   test("a floor alert marks nothing, and a line alert with no project is dropped", () => {
     const marks = alertMarksOf([alert("floor", null, null), alert("line", null, null)]);
-    expect(marks.tasks.size).toBe(0);
     expect(marks.lines.size).toBe(0);
   });
 });
 
-describe("floorOf", () => {
-  test("orders the busy lines by column then row, and lists the idle projects by name", () => {
-    const floor = floorOf({
+describe("floorOrder", () => {
+  test("orders the busy projects by column then row, then the idle ones", () => {
+    const order = floorOrder({
       boxes: [
         box("late", 1, 0, [token]),
         box("quiet", 0, 2),
@@ -61,23 +54,15 @@ describe("floorOf", () => {
         box("first", 0, 0, [token]),
         box("broken", 0, 3, [], { stopped: ["no pipeline"] }),
       ],
-      links: [],
     });
-    expect(floor.lines.map((line) => line.box.project)).toEqual([
-      "first",
-      "second",
-      "broken",
-      "late",
-    ]);
-    expect(floor.idle).toEqual(["quiet"]);
+    expect(order.map((one) => one.project)).toEqual(["first", "second", "broken", "late", "quiet"]);
   });
 
-  test("names on each line the projects it waits for", () => {
-    const floor = floorOf({
-      boxes: [box("lib", 0, 0, [token]), box("app", 1, 0, [token])],
-      links: [{ from: "app", to: "lib", count: 3 }],
+  test("a project outside every open space is not idle", () => {
+    const order = floorOrder({
+      boxes: [box("quiet", 0, 0), box("away", 0, 1, [], { outside: true })],
     });
-    expect(floor.lines.map((line) => line.waitsFor)).toEqual([[], [{ project: "lib", count: 3 }]]);
+    expect(order.map((one) => one.project)).toEqual(["away", "quiet"]);
   });
 });
 
@@ -274,86 +259,6 @@ describe("beltsOf", () => {
     const { belts, rows } = beltsOf(drawing, tokens);
     expect(belts).toEqual([]);
     expect(rows.get("gate")).toEqual(tokens);
-  });
-});
-
-describe("starvedAt", () => {
-  const starved = [
-    { node: "c/author", accounts: ["openai"] },
-    { node: "review", accounts: ["claude"] },
-  ];
-
-  test("a block inside a composite tags the composite that covers it", () => {
-    expect(starvedAt(starved, { id: "c", covers: ["c/author"] })).toEqual(["openai"]);
-  });
-
-  test("a block tags itself, and a block no entry names is not tagged", () => {
-    expect(starvedAt(starved, { id: "review" })).toEqual(["claude"]);
-    expect(starvedAt(starved, { id: "author" })).toEqual([]);
-  });
-});
-
-describe("ridePath", () => {
-  const wire = [
-    [0, 0],
-    [100, 0],
-    [100, 50],
-    [160, 50],
-  ];
-
-  test("a token rides from the wire's start through its corners to the slot", () => {
-    const steps = ridePath(wire, [-20, 0], [140, 50]);
-    expect(steps.map(({ x, y }) => [x, y])).toEqual([
-      [0, 0],
-      [100, 0],
-      [100, 50],
-      [140, 50],
-    ]);
-  });
-
-  test("a slot on the first leg passes no corner", () => {
-    const steps = ridePath(wire, [-20, 0], [60, 0]);
-    expect(steps.map(({ x, y }) => [x, y])).toEqual([
-      [0, 0],
-      [60, 0],
-    ]);
-  });
-
-  test("a slot at a corner is reached once", () => {
-    const steps = ridePath(wire, [-20, 0], [100, 50]);
-    expect(steps.map(({ x, y }) => [x, y])).toEqual([
-      [0, 0],
-      [100, 0],
-      [100, 50],
-    ]);
-  });
-
-  test("every segment takes its length over one speed", () => {
-    const steps = ridePath(wire, [0, -30], [140, 50]);
-    expect(steps.map(({ ms }) => ms)).toEqual([
-      30 / RIDE_SPEED,
-      100 / RIDE_SPEED,
-      50 / RIDE_SPEED,
-      40 / RIDE_SPEED,
-    ]);
-  });
-
-  test("a token already at the wire's start has no first segment", () => {
-    const steps = ridePath(wire, [0, 0], [60, 0]);
-    expect(steps).toEqual([{ x: 60, y: 0, ms: 60 / RIDE_SPEED }]);
-  });
-});
-
-describe("placeOf", () => {
-  const token = (node, via = { from: "a", port: "p" }) => ({ node, via });
-
-  test("the same node and wire is the same place", () => {
-    expect(placeOf(token("gate"))).toBe(placeOf(token("gate")));
-  });
-
-  test("another node or another wire is another place", () => {
-    expect(placeOf(token("gate"))).not.toBe(placeOf(token("review")));
-    expect(placeOf(token("gate"))).not.toBe(placeOf(token("gate", { from: "a", port: "q" })));
   });
 });
 

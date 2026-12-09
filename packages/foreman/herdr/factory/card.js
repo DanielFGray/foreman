@@ -1,22 +1,14 @@
-// What a project's summary card says, and whether a line draws as a card or as
-// its full pipeline. Pure, so `bun test` runs it; `card-view.js` draws it.
+// What a project's summary card says. Pure, so `bun test` runs it;
+// `card-view.js` draws it.
 import { blockStatsOf, isIdle, tokensByBlock } from "./floor.js";
 import { BOTTLENECK_MIN_WAITING, clearsInHours, findingText } from "./findings.js";
 import { formatBytes } from "./power.js";
-
-// The zoom at which lines draw their full pipelines. A block's text is
-// readable from zoom 1 up, so a floor at its default shows cards; zoomed in
-// past this, the operator is looking at pipelines.
-export const EXPAND_ZOOM = 1.25;
 
 // Only these blocks are steps on a card's belt; the rest (sources, routers,
 // workspace blocks) hold a task for no time worth a count.
 const STEP_KINDS = new Set(["agent", "check", "gate", "land", "composite"]);
 // The findings a card names, most useful first.
 const CARD_FINDINGS = ["bottleneck", "hog", "slow-check"];
-
-export const detailOf = (project, expanded, zoom) =>
-  expanded.has(project) || zoom >= EXPAND_ZOOM ? "full" : "card";
 
 // One row of counts, in route order: tasks not yet at a step ("queued"), then
 // each step with its tasks by state. `drawing` is null until it loads; the
@@ -59,7 +51,7 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
   const idle = isIdle(box);
   const loaded = drawing?.blocks !== undefined;
   const undrawn = loaded && drawing.blocks.length === 0;
-  const pipeline = !idle && !undrawn;
+  const pipeline = !idle && !undrawn && !box.outside;
   const land = loaded ? drawing.blocks.find((block) => block.kind === "land") : undefined;
   let flow = null;
   if (pipeline && land !== undefined && production !== null) {
@@ -83,6 +75,9 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
     tasks: box.tokens.length,
     idle,
     undrawn,
+    // A project no open space shows: it holds a blocker of a shown task.
+    outside: box.outside,
+    holds: box.holds.map((held) => `holds ${held.key} ${held.label}`),
     belt: pipeline ? beltOf(box.tokens, drawing) : null,
     flow,
     attention: {

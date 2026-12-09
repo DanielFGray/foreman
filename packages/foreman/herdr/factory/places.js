@@ -54,7 +54,7 @@ const touches = (a, b) =>
   b.y < a.y + a.h + PUSH_GAP;
 
 // Where each card stands, in drawing pixels at `scale` (the zoom). `cards` is
-// `{ key, w, h, wide }` in drawing pixels, in floor order; `saved` maps a key to its
+// `{ key, w, h }` in drawing pixels, in floor order; `saved` maps a key to its
 // place at zoom 1. Placed cards stand at their saved places; the rest pack
 // into `column`-wide columns `width` wide, starting below the placed ones, as
 // `masonry` does. Answers `{ places, width, height, below }`: a place per card
@@ -71,7 +71,7 @@ export const arrange = (cards, saved, scale, width, gap, column) => {
   const below = standing.length === 0 ? 0 : bottom + gap;
   const rest = cards.filter((_, at) => placed[at] === undefined);
   const wrapped = masonry(
-    rest.map((card) => ({ width: card.w, height: card.h, wide: card.wide })),
+    rest.map((card) => ({ width: card.w, height: card.h })),
     width,
     gap,
     column,

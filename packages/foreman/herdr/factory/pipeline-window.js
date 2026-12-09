@@ -2,7 +2,7 @@
 // project, that holds everything the floor leaves out of its read-only
 // drawings: the "+" on wires, draft save and discard, composite definitions and
 // the block inspector. It is another copy of this mod, so it opens its own
-// connection, its own `Pipeline` stream and its own editable `Desk`.
+// connection, its own `Pipeline` stream and its own `Desk`.
 //
 // herdr drags a window by any press the mod does not stop, so the body stops
 // every press; only the title bar drags the window.
@@ -43,7 +43,7 @@ export const initPipeline = (view, cx) => {
     },
   };
   view.host = host;
-  view.desk = new Desk(host, { editable: true });
+  view.desk = new Desk(host);
   if (checking()) return;
   view.client = new UiClient(url ?? DEFAULT_URL);
   host.client = view.client;

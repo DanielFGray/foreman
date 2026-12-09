@@ -1,4 +1,5 @@
-// The "say" popup (`part: "say"`): a project picker and a text input. Submitting
+// The "say" popup (`part: "say"`): the project (a picker, or a title when a
+// card opened it) and a text input. Submitting
 // runs `foreman intake <project> <words>`, which starts the project's intake
 // agent or sends the words to the live one, then shows its terminal where the
 // layout's `factory_terminals` choice says. It is another copy of this mod, so
@@ -13,9 +14,9 @@ import { showTerminal } from "./show.js";
 const WIDTH = 340;
 const HEIGHT = 96;
 
-// Opens the popup over `choices` (`sayChoices`). `project` is the card's own
-// project; the top bar passes none, and the picker starts on the selection.
-export const openSay = (project, choices) =>
+// Opens the popup. A card passes its `project`; the top bar passes none and
+// the `choices` (`sayChoices`) its picker offers, starting on the selection.
+export const openSay = (project, choices = null) =>
   openOverlay({
     mod: "factory",
     kind: "popup",
@@ -42,12 +43,14 @@ export const sayView = (t, view) => {
     .text_color(t.foreground)
     .text_size(12)
     .child(
-      projects.length === 0
-        ? div().text_color(t.muted).child("no open project to say it to")
-        : picker(t, "to", projects, view.chosen, (choice, cx) => {
-            view.chosen = choice;
-            cx.notify();
-          }),
+      projects === null
+        ? div().font_semibold().child(`Add work to ${view.chosen}`)
+        : projects.length === 0
+          ? div().text_color(t.muted).child("no open project to say it to")
+          : picker(t, "to", projects, view.chosen, (choice, cx) => {
+              view.chosen = choice;
+              cx.notify();
+            }),
     )
     .child(Input.new(view.input).h(22).px(6).rounded(4).border(1).border_color(t.border))
     .when(view.sending || view.problem !== null, (el) =>

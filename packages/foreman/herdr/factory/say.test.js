@@ -25,14 +25,11 @@ describe("sayChoices", () => {
 
 describe("sayProps", () => {
   const published = { projects: ["api", "web"], selected: "web" };
-  test("a card's project wins over the published selection", () => {
-    expect(sayProps("api", published)).toEqual({ projects: ["api", "web"], project: "api" });
+  test("a card's project is named, with no picker", () => {
+    expect(sayProps("api", null)).toEqual({ projects: null, project: "api" });
   });
-  test("the bar's button starts on the selection", () => {
+  test("the bar's button offers the picker, starting on the selection", () => {
     expect(sayProps(null, published)).toEqual({ projects: ["api", "web"], project: "web" });
-  });
-  test("a card's project the list lacks is still offered", () => {
-    expect(sayProps("new", published).projects).toEqual(["new", "api", "web"]);
   });
   test("no choices and no project leaves nothing to say to", () => {
     expect(sayProps(null, { projects: [], selected: null })).toEqual({ projects: [], project: null });

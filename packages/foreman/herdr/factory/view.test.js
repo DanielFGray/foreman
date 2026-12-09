@@ -31,28 +31,6 @@ describe("masonry", () => {
     expect(height).toBe(200);
   });
 
-  test("a wide item stands alone, and the columns restart under it", () => {
-    const { places, bands, height } = masonry(
-      [size(100, 30), size(100, 80), { ...size(400, 20), wide: true }, size(100, 10)],
-      250,
-      10,
-      100,
-    );
-    expect(places.map((p) => [p.x, p.y])).toEqual([
-      [0, 0],
-      [110, 0],
-      [0, 90],
-      [0, 120],
-    ]);
-    expect(bands).toEqual([{ columns: [[0], [1]] }, { wide: 2 }, { columns: [[3], []] }]);
-    expect(height).toBe(130);
-  });
-
-  test("an item is wide by its mark, not its width, so a line drawn in a column can leave it", () => {
-    const { bands } = masonry([{ ...size(100, 30), wide: true }, size(300, 10)], 250, 10, 100);
-    expect(bands).toEqual([{ wide: 0 }, { columns: [[1], []] }]);
-  });
-
   test("a view narrower than one column still has one column", () => {
     const { places } = masonry([size(100, 10), size(100, 10)], 50, 10, 100);
     expect(places.map((p) => [p.x, p.y])).toEqual([
@@ -62,7 +40,7 @@ describe("masonry", () => {
   });
 
   test("no items make an empty floor", () => {
-    expect(masonry([], 100, 10, 50)).toEqual({ places: [], bands: [], width: 0, height: 0 });
+    expect(masonry([], 100, 10, 50)).toEqual({ places: [], columns: [[]], width: 0, height: 0 });
   });
 });
 
