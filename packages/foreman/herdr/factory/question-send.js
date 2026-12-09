@@ -1,16 +1,28 @@
-// Answers a question by pressing keys in the agent's terminal. Both the floor
-// and its menu popup (separate copies of the mod) call this.
+// Reads the question an agent waits on, and answers it by pressing keys in its
+// terminal. Both the floor and its menu popup (separate copies of the mod)
+// call these.
 import { hc } from "herdr";
-import { keysFor, onScreen } from "./question.js";
+import { askOf, keysFor, refusal } from "./question.js";
 
-// Picks option `index` of a single question. The keys go only while the
-// terminal's screen shows the question; otherwise nothing is pressed.
-// Resolves { ok, why }.
-export const sendAnswer = async (terminal, pending, index) => {
+// The question the agent in `terminal` waits on (`askOf`), or null.
+export const readAsk = async (terminal) => {
+  const got = await hc(["get", terminal, "--json"]);
+  if (got.code !== 0) return null;
+  try {
+    return askOf(JSON.parse(got.stdout).status);
+  } catch {
+    return null;
+  }
+};
+
+// Picks option `index` of `ask`. The keys go only while the terminal's screen
+// shows that question as one the keys can answer (`refusal`); otherwise
+// nothing is pressed. Resolves { ok, why }.
+export const sendAnswer = async (terminal, ask, index) => {
   const screen = await hc(["read", terminal]);
   if (screen.code !== 0) return { ok: false, why: "could not read the terminal" };
-  if (!onScreen(screen.stdout, pending))
-    return { ok: false, why: "the terminal does not show this question" };
+  const why = refusal(screen.stdout, ask);
+  if (why !== "") return { ok: false, why };
   const sent = await hc(["keys", terminal, ...keysFor(index)]);
   return sent.code === 0 ? { ok: true, why: "" } : { ok: false, why: sent.stderr.trim() };
 };

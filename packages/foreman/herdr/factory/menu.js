@@ -3,18 +3,16 @@
 // travel as overlay props, so they hold no functions. `confirm`, when present,
 // is the text the item shows after its first click; a second click runs it.
 import { formatAge } from "./power.js";
-import { answerable } from "./question.js";
 
 // How long a state has lasted ("3m", "1h"), empty when herdr gives no time.
 export const ageText = (since, now) => (since === null ? "" : formatAge(Math.max(0, now - since)));
 
 // The menu of a terminal chip (`handsOf` in `floor.js`).
-// A question the agent waits on (`pending`, `question.js`) comes first, with a
-// item per option when one click can answer it.
-export const chipMenu = (chip, pending) => {
+// A question the agent waits on (`ask`, `question.js`) comes first.
+export const chipMenu = (chip, ask) => {
   const target = { terminal: chip.terminal, title: chip.title, status: chip.status };
   return [
-    ...questionItems(chip.terminal, target, pending),
+    ...questionItems(chip.terminal, target, ask),
     { id: "show", label: "show", act: { do: "show", chip: target } },
     { id: "window", label: "move to a window", act: { do: "window", chip: target } },
     {
@@ -31,19 +29,19 @@ export const chipMenu = (chip, pending) => {
   ];
 };
 
-const questionItems = (terminal, chip, pending) => {
-  if (pending === undefined || pending === null) return [];
-  const one = pending.questions[0];
-  const text = one.question.length > 40 ? `${one.question.slice(0, 39)}…` : one.question;
+// The question, then one item per option. Whether a click can answer it is
+// read from the screen when the item runs (`sendAnswer`), and a refusal shows
+// the terminal instead.
+const questionItems = (terminal, chip, ask) => {
+  if (ask === undefined || ask === null) return [];
+  const text = ask.question.length > 40 ? `${ask.question.slice(0, 39)}…` : ask.question;
   return [
     { id: "question", label: `? ${text}`, act: { do: "none" } },
-    ...(answerable(pending)
-      ? one.options.map((option, index) => ({
-          id: `answer:${index}`,
-          label: `answer: ${option.label}`,
-          act: { do: "answer", terminal, chip, pending, index },
-        }))
-      : []),
+    ...ask.options.map((label, index) => ({
+      id: `answer:${index}`,
+      label: `answer: ${label}`,
+      act: { do: "answer", terminal, chip, ask, index },
+    })),
   ];
 };
 

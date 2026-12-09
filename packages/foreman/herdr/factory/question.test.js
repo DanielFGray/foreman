@@ -1,20 +1,50 @@
 import { describe, expect, test } from "bun:test";
-import { answerable, keysFor, onScreen, staleAsks } from "./question.js";
+import { askOf, keysFor, refusal, staleAsks } from "./question.js";
 
-const pending = (extra = {}) => ({
-  toolUseId: "a",
-  questions: [
-    {
-      question: "Which `colour` should it be?",
-      header: "Colour",
-      multiSelect: false,
-      options: [
-        { label: "Red", description: "" },
-        { label: "Blue", description: "" },
-      ],
-      ...extra,
-    },
-  ],
+// Screens as Claude Code draws an AskUserQuestion: one question, then one of two.
+const single = `  Ask · Colour
+  Which colour?
+  ❯ 1. Red
+       A warm, bold colour.
+    2. Green
+       A cool, natural colour.
+    3. Blue
+       A calm, deep colour.
+    4. Type something else
+  ↑/↓ to navigate · Enter to select · Esc to cancel`;
+
+const several = `  Ask  Size   Toppings   Submit
+  Pick a size?
+  ❯ 1. Small
+       A smaller portion.
+    2. Large
+       A bigger portion.
+    3. Type something else
+  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel`;
+
+const colour = { question: "Which colour?", options: ["Red", "Green", "Blue"] };
+
+describe("askOf", () => {
+  test("reads the question and its option labels from hc's status", () => {
+    expect(
+      askOf({
+        app: "claude-code",
+        kind: "question",
+        msg: "answer: Which colour? (Red · Green · Blue)",
+        state: "blocked",
+      }),
+    ).toEqual(colour);
+  });
+  test("a status that is no question is none", () => {
+    expect(askOf({ kind: "permission", msg: "allow: Bash" })).toBe(null);
+    expect(askOf(undefined)).toBe(null);
+  });
+  test("a question with no listed options keeps its text", () => {
+    expect(askOf({ kind: "question", msg: "answer: Go on?" })).toEqual({
+      question: "Go on?",
+      options: [],
+    });
+  });
 });
 
 describe("keysFor", () => {
@@ -24,24 +54,26 @@ describe("keysFor", () => {
   });
 });
 
-describe("answerable", () => {
-  test("only one single-select question", () => {
-    expect(answerable(pending())).toBe(true);
-    expect(answerable(pending({ multiSelect: true }))).toBe(false);
-    const two = pending();
-    two.questions.push(two.questions[0]);
-    expect(answerable(two)).toBe(false);
+describe("refusal", () => {
+  test("a lone single-select question on screen can be answered", () => {
+    expect(refusal(single, colour)).toBe("");
   });
-});
-
-describe("onScreen", () => {
-  const screen = "\x1b[1mWhich colour should it\x1b[0m\n be?\n 1. Red\n 2. Blue\n 3. Type something";
-  test("shows the question and every option", () => {
-    expect(onScreen(screen, pending())).toBe(true);
+  test("a screen that does not show the question refuses", () => {
+    expect(refusal("$ ls", colour)).toBe("the terminal does not show this question");
+    expect(refusal(single, { ...colour, options: ["Red", "Purple"] })).toBe(
+      "the terminal does not show this question",
+    );
   });
-  test("a screen without an option is another prompt", () => {
-    expect(onScreen("Which colour should it be?\n 1. Red", pending())).toBe(false);
-    expect(onScreen("$ ls", pending())).toBe(false);
+  test("one of several questions refuses: its keys are not known", () => {
+    expect(refusal(several, { question: "Pick a size?", options: ["Small", "Large"] })).toBe(
+      "it is one of several questions",
+    );
+  });
+  test("a multi-select question refuses", () => {
+    const boxes = "Pick toppings?\n ❯ 1. [ ] Cheese\n   2. [ ] Olives";
+    expect(refusal(boxes, { question: "Pick toppings?", options: ["Cheese", "Olives"] })).toBe(
+      "it takes several answers",
+    );
   });
 });
 
@@ -49,9 +81,9 @@ describe("staleAsks", () => {
   const agent = (address, status, since, app = "claude-code") => ({ address, status, since, app });
   test("asks for a new wait, again for an empty answer, drops ended waits", () => {
     const known = new Map([
-      ["t1", { since: 5, pending: pending() }],
-      ["t2", { since: 5, pending: null }],
-      ["t3", { since: 5, pending: pending() }],
+      ["t1", { since: 5, ask: colour }],
+      ["t2", { since: 5, ask: null }],
+      ["t3", { since: 5, ask: colour }],
     ]);
     const agents = [
       agent("t1", "blocked", 5),
@@ -63,7 +95,7 @@ describe("staleAsks", () => {
     expect(staleAsks(known, agents)).toEqual({ drop: ["t3"], ask: ["t2", "t4"] });
   });
   test("a changed since asks again", () => {
-    const known = new Map([["t1", { since: 5, pending: pending() }]]);
+    const known = new Map([["t1", { since: 5, ask: colour }]]);
     expect(staleAsks(known, [agent("t1", "blocked", 6)]).ask).toEqual(["t1"]);
   });
 });

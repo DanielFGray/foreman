@@ -205,6 +205,17 @@ reading.
   picks blocks for a composite. Each change goes to the line's draft through
   `PipelineEdit`, and a line with a draft shows save and discard. A composite
   opened from a line is edited the same way through the `Composite` verbs.
+- **A question card answers an agent.** Claude Code reports its state to its
+  terminal (OSC 7501, the Program Status Protocol), and `hc get` keeps the
+  report: a question reads `answer: <question> (<A> · <B>)`. For each blocked
+  Claude Code agent the floor reads that status (`question.js`) and shows a
+  card in "needs you", under the selected token, and at the top of the chip's
+  right-click menu. A click on an option presses down once per option above it,
+  then Enter, which submits a lone question. The keys go only while the
+  terminal's screen shows the question and every option, and shows it as a lone
+  single-select question (`refusal`); otherwise the card says why and the menu
+  shows the terminal. One of several questions, and multi-select, are answered
+  in the terminal.
 - **A double-click shows the agent.** A token's `terminal` is the hc terminal
   of its task's live agent: the role its block runs, else the author's
   (`terminalOf` in `src/fleet.ts`). A double-click on a token, or on a block

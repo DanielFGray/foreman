@@ -83,7 +83,7 @@ import {
   WINDOWS_KEY,
 } from "./windows.js";
 import { staleAsks } from "./question.js";
-import { sendAnswer } from "./question-send.js";
+import { readAsk, sendAnswer } from "./question-send.js";
 import { questionCard } from "./question-view.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
@@ -268,8 +268,8 @@ export default class Factory extends View {
     });
   }
 
-  // Asks foreman for the question of each blocked Claude Code agent (`staleAsks`
-  // picks them); `asks` holds the answers by terminal, `{ since, pending, sent? }`.
+  // Reads the question of each blocked Claude Code agent from hc (`staleAsks`
+  // picks them); `asks` holds them by terminal, `{ since, ask, sent? }`.
   pollAsks() {
     const { drop, ask } = staleAsks(this.asks, agents());
     for (const terminal of drop) this.asks.delete(terminal);
@@ -278,12 +278,7 @@ export default class Factory extends View {
     this.later(async () => {
       for (const terminal of ask) {
         const since = agents().find((agent) => agent.address === terminal)?.since ?? null;
-        try {
-          const pending = await this.client.call("AgentQuestion", { terminal });
-          this.asks.set(terminal, { since, pending });
-        } catch {
-          // foreman's UI server is down; the next round asks again.
-        }
+        this.asks.set(terminal, { since, ask: await readAsk(terminal).catch(() => null) });
       }
       this.asking = false;
       this.redraw();
@@ -293,7 +288,7 @@ export default class Factory extends View {
   // The asked question of a terminal as the cards draw it, or undefined.
   askOf(terminal) {
     const entry = terminal == null ? undefined : this.asks.get(terminal);
-    return entry?.pending == null ? undefined : entry;
+    return entry?.ask == null ? undefined : entry;
   }
 
   // The card of a terminal's question, or nothing when it asks none.
@@ -310,9 +305,9 @@ export default class Factory extends View {
 
   // Presses the keys of option `index`; a refusal shows in the side panel.
   answerAsk(terminal, entry, index, cx) {
-    const label = entry.pending.questions[0].options[index].label;
+    const label = entry.ask.options[index];
     cx.spawn(async (cx) => {
-      const result = await sendAnswer(terminal, entry.pending, index).catch((error) => ({
+      const result = await sendAnswer(terminal, entry.ask, index).catch((error) => ({
         ok: false,
         why: reasonOf(error),
       }));
@@ -646,7 +641,7 @@ export default class Factory extends View {
     const strip = (list) =>
       handStrip(t, list, this.zoom, {
         onOpen: (chip) => showTerminal(chip),
-        onMenu: (chip) => this.openMenu(chip.name, chipMenu(chip, this.askOf(chip.terminal)?.pending)),
+        onMenu: (chip) => this.openMenu(chip.name, chipMenu(chip, this.askOf(chip.terminal)?.ask)),
         onHover: (chip) =>
           this.readScreen({ key: chip.terminal, terminal: chip.terminal }, GLANCE_LINES, "glance"),
         preview: (chip) => (this.glance?.key === chip.terminal ? this.glance.text : ""),
@@ -1802,7 +1797,7 @@ export default class Factory extends View {
       .hover((s) => s.border_color(t.accent))
       .on_mouse_down("right", () => this.openMenu(token.key, tokenMenu(token, this.client.url)))
       .tooltip(
-        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${doing === "" ? "" : `\n${doing}`}${pace === null ? "" : `\n${paceText(pace)}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.askOf(token.terminal) === undefined ? "" : `\nasks: ${this.askOf(token.terminal).pending.questions[0].question}`}${this.glance?.key === token.key && this.glance.text !== "" ? `\n\n${this.glance.text}` : ""}`,
+        `${token.key}  ${token.label}\n${token.state}${token.node === null ? "" : ` at ${token.node}`}${doing === "" ? "" : `\n${doing}`}${pace === null ? "" : `\n${paceText(pace)}`}${token.terminal === null ? "" : "\ndouble-click: its agent's terminal"}${this.askOf(token.terminal) === undefined ? "" : `\nasks: ${this.askOf(token.terminal).ask.question}`}${this.glance?.key === token.key && this.glance.text !== "" ? `\n\n${this.glance.text}` : ""}`,
       )
       .on_hover((hovered) => {
         if (hovered && token.terminal !== null) this.readScreen(token, GLANCE_LINES, "glance");

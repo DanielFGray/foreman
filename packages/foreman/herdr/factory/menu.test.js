@@ -110,27 +110,10 @@ describe("spaceMenu", () => {
 });
 
 describe("chipMenu with a question", () => {
-  const one = (multiSelect) => ({
-    toolUseId: "a",
-    questions: [
-      {
-        question: "Which colour?",
-        header: "",
-        multiSelect,
-        options: [
-          { label: "Red", description: "" },
-          { label: "Blue", description: "" },
-        ],
-      },
-    ],
-  });
   test("leads with the question and one answer per option", () => {
-    const items = chipMenu(chip, one(false));
+    const items = chipMenu(chip, { question: "Which colour?", options: ["Red", "Blue"] });
     expect(items.slice(0, 3).map((item) => item.id)).toEqual(["question", "answer:0", "answer:1"]);
     expect(items[2].act).toMatchObject({ do: "answer", terminal: "t1", index: 1 });
-  });
-  test("a multi-select question offers no answers", () => {
-    expect(chipMenu(chip, one(true))[0].id).toBe("question");
-    expect(chipMenu(chip, one(true))[1].id).toBe("show");
+    expect(items[3].id).toBe("show");
   });
 });

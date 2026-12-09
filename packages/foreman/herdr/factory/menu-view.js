@@ -87,7 +87,7 @@ const pick = (view, item, cx) => {
   // The popup stays until the keys are sent; a refused answer (the screen
   // moved on) shows the terminal instead.
   if (act.do === "answer") {
-    sendAnswer(act.terminal, act.pending, act.index)
+    sendAnswer(act.terminal, act.ask, act.index)
       .then((result) => {
         if (!result.ok) showTerminal(act.chip);
       })
