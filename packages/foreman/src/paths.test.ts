@@ -19,6 +19,26 @@ afterEach(() => {
   }
 });
 
+describe("the test environment", () => {
+  // A test that forgets its own override must not reach the operator's files.
+  test("resolves no operator-owned path under the home folder", () => {
+    const home = process.env["HOME"] ?? "";
+    const paths = resolve();
+    for (const path of [
+      paths.policy,
+      paths.pipelines,
+      paths.drafts,
+      paths.commands,
+      paths.floorLayout,
+      paths.published,
+      paths.checkouts,
+    ]) {
+      expect(path.startsWith(home)).toBe(false);
+    }
+    expect(process.env["TASKS_DB"]?.startsWith(home)).toBe(false);
+  });
+});
+
 describe("checkouts", () => {
   // The pane watches the published file's folder, and a checkout's dependency
   // folders would fill that watch.
