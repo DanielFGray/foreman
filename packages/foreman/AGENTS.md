@@ -1051,6 +1051,8 @@ server, the contract and the status page are in `docs/web-ui.md`.
 The canvas is moving to a tiny core with its features as plugins:
 `packages/foreman/docs/design/plugins.md`. A new canvas feature is a plugin,
 not core GDScript.
+`foreman plugins --skill` prints `src/plugins-skill.md`, the plugin-authoring
+skill; `foreman plugins status` asks the plugin host's socket.
 
 `foreman serve` writes every reading to `state.json` (`src/published.ts`).
 The herdr-app Foreman pane (`herdr/foreman/main.js`) shows the project of the shown space. It
