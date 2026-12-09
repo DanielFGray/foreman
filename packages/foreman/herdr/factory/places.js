@@ -8,7 +8,7 @@
 // Rectangles here are `{ key, x, y, w, h }` at zoom 1 unless a function says
 // otherwise.
 
-import { flow } from "./view.js";
+import { masonry } from "./view.js";
 
 // The grid a placed card snaps to, and the least space a push leaves between
 // two cards, at zoom 1.
@@ -55,11 +55,11 @@ const touches = (a, b) =>
 
 // Where each card stands, in drawing pixels at `scale` (the zoom). `cards` is
 // `{ key, w, h }` in drawing pixels, in floor order; `saved` maps a key to its
-// place at zoom 1. Placed cards stand at their saved places; the rest wrap
-// into rows `width` wide, starting below the placed ones, as `flow` does.
-// Answers `{ places, width, height, below }`: a place per card in order, the
-// extent of everything, and the y where the wrapped rows start.
-export const arrange = (cards, saved, scale, width, gap) => {
+// place at zoom 1. Placed cards stand at their saved places; the rest pack
+// into `column`-wide columns `width` wide, starting below the placed ones, as
+// `masonry` does. Answers `{ places, width, height, below }`: a place per card
+// in order, the extent of everything, and the y where the packed cards start.
+export const arrange = (cards, saved, scale, width, gap, column) => {
   const placed = cards.map((card) => saved.get(card.key));
   const standing = cards.flatMap((card, at) =>
     placed[at] === undefined
@@ -70,10 +70,11 @@ export const arrange = (cards, saved, scale, width, gap) => {
   const right = standing.reduce((far, rect) => Math.max(far, rect.x + rect.w), 0);
   const below = standing.length === 0 ? 0 : bottom + gap;
   const rest = cards.filter((_, at) => placed[at] === undefined);
-  const wrapped = flow(
+  const wrapped = masonry(
     rest.map((card) => ({ width: card.w, height: card.h })),
     width,
     gap,
+    column,
   );
   let next = 0;
   const places = cards.map((card, at) => {

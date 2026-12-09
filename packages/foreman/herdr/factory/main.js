@@ -67,8 +67,8 @@ import { choicesOf } from "./actions.js";
 import { findingsOf, findingText } from "./findings.js";
 import { projectDrawing } from "./drawing.js";
 import { cardOf, detailOf } from "./card.js";
-import { cardView } from "./card-view.js";
-import { alignedRect, centeredAt, fillZoom, fitZoom, minimapOf, revealRect } from "./view.js";
+import { CARD_WIDTH, cardView } from "./card-view.js";
+import { alignedRect, centeredAt, fillZoom, fitZoom, masonry, minimapOf, revealRect } from "./view.js";
 import { Desk } from "./desk.js";
 import { Drag } from "./drag.js";
 import { arrange, pushAside, snap } from "./places.js";
@@ -992,12 +992,14 @@ export default class Factory extends View {
     const arranged = arrange(
       known.map((project) => {
         const size = this.lineSizes.get(project);
-        return { key: project, w: size.width, h: size.height };
+        const k = this.zoom / size.zoom;
+        return { key: project, w: size.width * k, h: size.height * k };
       }),
       this.places,
       this.zoom,
       view.width - 2 * FLOOR_PAD,
       16 * this.zoom,
+      CARD_WIDTH * this.zoom,
     );
     return { known, arranged };
   }
@@ -1087,7 +1089,7 @@ export default class Factory extends View {
     const room = { width: view.width - 2 * FLOOR_PAD, height: view.height - 2 * FLOOR_PAD };
     const zoom =
       goal.kind === "fit"
-        ? fitZoom(known.map(unit), room, 16, ZOOM_MIN, ZOOM_MAX)
+        ? fitZoom(known.map(unit), room, 16, CARD_WIDTH, ZOOM_MIN, ZOOM_MAX)
         : known.includes(goal.project)
           ? fillZoom(unit(goal.project), room, ZOOM_MIN, ZOOM_MAX)
           : this.zoom;
@@ -1102,6 +1104,7 @@ export default class Factory extends View {
       zoom,
       room.width,
       16 * zoom,
+      CARD_WIDTH * zoom,
     );
     const at = goal.kind === "fit" ? undefined : wrapped.places[known.indexOf(goal.project)];
     const whole = {
@@ -1420,6 +1423,7 @@ export default class Factory extends View {
       z,
       0,
       16 * z,
+      CARD_WIDTH * z,
     );
     return v_flex()
       .relative()
@@ -1439,13 +1443,7 @@ export default class Factory extends View {
         ),
       )
       .when(lifted !== undefined, (el) => this.draggedCard(el, t, boxes, place))
-      .child(
-        h_flex()
-          .flex_wrap()
-          .items_start()
-          .gap(16 * this.zoom)
-          .children(wrapped.map((one) => place(one, false))),
-      )
+      .child(this.packed(wrapped, (one) => place(one, false)))
       .when(tiles.length > 0, (el) =>
         el.child(
           h_flex()
@@ -1453,6 +1451,41 @@ export default class Factory extends View {
             .items_start()
             .gap(8 * this.zoom)
             .children(tiles.map((tile) => this.tile(t, tile))),
+        ),
+      );
+  }
+
+  // The unplaced cards in masonry columns, drawn from the same sizes and width
+  // `arranged` packs them with, so what the floor shows is where it computes.
+  // A card not measured yet counts as a card of no height until it is.
+  packed(items, draw) {
+    const z = this.zoom;
+    const view = this.scroll.viewport_size();
+    const sizes = items.map(({ box }) => {
+      const size = this.lineSizes.get(box.project);
+      return size === undefined
+        ? { width: CARD_WIDTH * z, height: 0 }
+        : { width: (size.width * z) / size.zoom, height: (size.height * z) / size.zoom };
+    });
+    const { bands } = masonry(sizes, view.width - 2 * FLOOR_PAD, 16 * z, CARD_WIDTH * z);
+    return v_flex()
+      .gap(16 * z)
+      .children(
+        bands.map((band) =>
+          band.wide !== undefined
+            ? draw(items[band.wide])
+            : h_flex()
+                .items_start()
+                .gap(16 * z)
+                .children(
+                  band.columns.map((column) =>
+                    v_flex()
+                      .flex_none()
+                      .w(CARD_WIDTH * z)
+                      .gap(16 * z)
+                      .children(column.map((at) => draw(items[at]))),
+                  ),
+                ),
         ),
       );
   }

@@ -74,8 +74,10 @@ reading.
 
 ## What the mod draws
 
-- **The floor.** The lines flow in foreman's order and wrap at the pane's
-  edge. A mod cannot read its own pane's width, so the layout engine places
+- **The floor.** The lines pack in foreman's order into masonry columns one
+  card wide, each card into the shortest column, so a short card leaves no
+  gap under it; a line wider than a card (an expanded drawing) stands alone
+  across the floor and the columns start again below it. A mod cannot read its own pane's width, so the layout engine places
   the lines, and a link shows as "waits for" on the waiting line rather than
   as a drawn line. Idle projects are cards too (no belt or flow, with a
   "draw a pipeline" button); only a space in no project is a tile.
@@ -179,8 +181,7 @@ reading.
   the token when the line is larger than the view, in sight; a "following" chip
   in the top bar stops it), Escape stops following. A manual scroll or zoom, or
   a new selection, also stops it. A mod can read neither an element's place nor
-  set a scroll offset, so the floor measures each line's size, wraps the lines
-  itself (`view.js`, mirroring the `flex_wrap` row) and scrolls by revealing an
+  set a scroll offset, so the floor measures each line's size, packs the lines itself (`masonry` in `view.js`, which also decides the columns the floor draws) and scrolls by revealing an
   invisible anchor at the computed rectangle. A minimap in the floor's corner
   shows every line and the view; a click on it scrolls there. It hides when the
   view shows the whole floor.

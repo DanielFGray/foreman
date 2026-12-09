@@ -4,7 +4,7 @@ import {
   centeredAt,
   fillZoom,
   fitZoom,
-  flow,
+  masonry,
   minimapOf,
   revealRect,
   viewFits,
@@ -12,55 +12,79 @@ import {
 
 const size = (width, height) => ({ width, height });
 
-describe("flow", () => {
-  test("places items left to right and wraps when the next one would pass the width", () => {
-    const { places, width, height } = flow([size(100, 50), size(100, 80), size(100, 20)], 250, 10);
-    expect(places).toEqual([
-      { x: 0, y: 0, w: 100, h: 50 },
-      { x: 110, y: 0, w: 100, h: 80 },
-      { x: 0, y: 90, w: 100, h: 20 },
-    ]);
-    expect(width).toBe(210);
-    expect(height).toBe(110);
-  });
-
-  test("an item wider than the width stands alone on its row", () => {
-    const { places } = flow([size(30, 10), size(500, 10), size(30, 10)], 100, 5);
+describe("masonry", () => {
+  test("puts each card in the shortest column, so a short card leaves no row gap", () => {
+    // Two columns of 100: a tall card, then short ones fill under the short side.
+    const { places, width, height } = masonry(
+      [size(100, 200), size(100, 50), size(100, 50), size(100, 50)],
+      250,
+      10,
+      100,
+    );
     expect(places.map((p) => [p.x, p.y])).toEqual([
       [0, 0],
-      [0, 15],
-      [0, 30],
+      [110, 0],
+      [110, 60],
+      [110, 120],
+    ]);
+    expect(width).toBe(210);
+    expect(height).toBe(200);
+  });
+
+  test("an item wider than a column stands alone, and the columns restart under it", () => {
+    const { places, bands, height } = masonry(
+      [size(100, 30), size(100, 80), size(400, 20), size(100, 10)],
+      250,
+      10,
+      100,
+    );
+    expect(places.map((p) => [p.x, p.y])).toEqual([
+      [0, 0],
+      [110, 0],
+      [0, 90],
+      [0, 120],
+    ]);
+    expect(bands).toEqual([{ columns: [[0], [1]] }, { wide: 2 }, { columns: [[3], []] }]);
+    expect(height).toBe(130);
+  });
+
+  test("a view narrower than one column still has one column", () => {
+    const { places } = masonry([size(100, 10), size(100, 10)], 50, 10, 100);
+    expect(places.map((p) => [p.x, p.y])).toEqual([
+      [0, 0],
+      [0, 20],
     ]);
   });
 
   test("no items make an empty floor", () => {
-    expect(flow([], 100, 10)).toEqual({ places: [], width: 0, height: 0 });
+    expect(masonry([], 100, 10, 50)).toEqual({ places: [], bands: [], width: 0, height: 0 });
   });
 });
 
 describe("fitZoom", () => {
   const view = size(400, 300);
   const fitsAt = (lines, z) => {
-    const at = flow(
+    const at = masonry(
       lines.map((l) => size(l.width * z, l.height * z)),
       view.width,
       10 * z,
+      300 * z,
     );
     return at.width <= view.width + 0.01 && at.height <= view.height + 0.01;
   };
 
   test("is the largest zoom at which the wrapped lines fit the view", () => {
     const lines = [size(300, 200), size(300, 200)];
-    const z = fitZoom(lines, view, 10, 0.4, 2);
+    const z = fitZoom(lines, view, 10, 300, 0.4, 2);
     expect(z).toBeGreaterThan(0.4);
     expect(fitsAt(lines, z)).toBe(true);
     expect(fitsAt(lines, z + 0.02)).toBe(false);
   });
 
   test("clamps to the zoom limits", () => {
-    expect(fitZoom([size(10, 10)], view, 10, 0.4, 2)).toBe(2);
-    expect(fitZoom([size(9000, 9000)], view, 10, 0.4, 2)).toBe(0.4);
-    expect(fitZoom([], view, 10, 0.4, 2)).toBe(2);
+    expect(fitZoom([size(10, 10)], view, 10, 10, 0.4, 2)).toBe(2);
+    expect(fitZoom([size(9000, 9000)], view, 10, 9000, 0.4, 2)).toBe(0.4);
+    expect(fitZoom([], view, 10, 10, 0.4, 2)).toBe(2);
   });
 });
 

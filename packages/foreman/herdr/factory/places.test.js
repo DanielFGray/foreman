@@ -63,15 +63,15 @@ describe("arrange", () => {
     { key: "c", w: 100, h: 50 },
   ];
 
-  test("with nothing saved, wraps as flow does", () => {
-    const { places, below } = arrange(cards, new Map(), 1, 220, 10);
+  test("with nothing saved, packs as masonry does", () => {
+    const { places, below } = arrange(cards, new Map(), 1, 220, 10, 100);
     expect(places.map((p) => [p.x, p.y])).toEqual([[0, 0], [110, 0], [0, 60]]);
     expect(below).toBe(0);
   });
 
   test("a saved card stands at its place, scaled; the rest wrap below it", () => {
     const saved = new Map([["b", { x: 40, y: 100 }]]);
-    const { places, height, below } = arrange(cards, saved, 2, 1000, 10);
+    const { places, height, below } = arrange(cards, saved, 2, 1000, 10, 100);
     expect(places[1]).toEqual({ x: 80, y: 200, w: 100, h: 50 });
     expect(below).toBe(260);
     expect(places[0]).toEqual({ x: 0, y: 260, w: 100, h: 50 });
@@ -81,7 +81,7 @@ describe("arrange", () => {
 
   test("with every card saved, nothing wraps", () => {
     const saved = new Map(cards.map((c, i) => [c.key, { x: i * 120, y: 0 }]));
-    const { places, width, height } = arrange(cards, saved, 1, 1000, 10);
+    const { places, width, height } = arrange(cards, saved, 1, 1000, 10, 100);
     expect(places.map((p) => p.x)).toEqual([0, 120, 240]);
     expect(width).toBe(340);
     expect(height).toBe(50);
