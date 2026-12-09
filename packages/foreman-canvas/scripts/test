@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the canvas's tests: the pure modules headless; then, under a virtual
 # display, real input events over stub terminals, and, when godotty is
-# fetched, the cell-metric probe and a typing test on a terminal of its own.
+# fetched, the cell-metric probe, and typing, resizing and closing on
+# terminals of their own.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 if ! command -v godot >/dev/null; then
@@ -38,9 +39,10 @@ if [ -f "$here/addons/godotty/.version" ]; then
   display res://tests/probe.gd
   if command -v hc >/dev/null; then
     display res://tests/typing.gd
+    display res://tests/panes.gd
   else
-    echo "foreman-canvas: typing test skipped (needs hc)"
+    echo "foreman-canvas: typing and panes tests skipped (needs hc)"
   fi
 else
-  echo "foreman-canvas: cell-metric probe and typing test skipped (run scripts/fetch-godotty)"
+  echo "foreman-canvas: cell-metric probe, typing and panes tests skipped (run scripts/fetch-godotty)"
 fi

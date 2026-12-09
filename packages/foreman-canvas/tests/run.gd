@@ -67,15 +67,19 @@ func fold_tests() -> void:
 	check("garbage ignored", Terminals.fold(t, "not json") == t)
 	check("heartbeat ignored", Terminals.fold(t, JSON.stringify({ "method": "heartbeat" })) == t)
 	check("status string", Terminals.status_of({ "status": "idle" }) == "idle")
+	var shell := { "argv": ["/usr/bin/zsh"], "foreground": { "name": "zsh" } }
+	check("an idle shell closes at once", not Terminals.needs_confirm(shell))
+	check("a running command asks", Terminals.needs_confirm({ "argv": ["/usr/bin/zsh"], "foreground": { "name": "htop" } }))
+	check("an agent asks", Terminals.needs_confirm({ "argv": ["claude"], "foreground": { "name": "claude" }, "status": "idle" }))
 
 
 func layout_tests() -> void:
 	check("term size", Layout.term_size(Vector2i(110, 29)) == Vector2(1000, 590))
 	var terms := {}
 	for i in 5:
-		terms["a%d" % i] = { "cols": 80, "rows": 24, "cwd": "/w/alpha" }
-	terms["b0"] = { "cols": 80, "rows": 24, "cwd": "/w/beta" }
-	var placed := Layout.arrange(terms)
+		terms["a%d" % i] = { "address": "a%d" % i, "created_ms": 5, "cols": 80, "rows": 24, "cwd": "/w/alpha" }
+	terms["b0"] = { "address": "b0", "created_ms": 5, "cols": 80, "rows": 24, "cwd": "/w/beta" }
+	var placed := Layout.arrange(terms, Layout.sizes_of(terms))
 	var cards: Dictionary = placed["cards"]
 	check("every card placed", cards.size() == 6)
 	check("two lots in name order", placed["lots"].map(func(l): return l["name"]) == ["alpha", "beta"])
@@ -88,7 +92,16 @@ func layout_tests() -> void:
 	check("no overlaps", not overlap)
 	check("fifth card wraps", cards["a4"].position.y > cards["a0"].position.y and cards["a4"].position.x == cards["a0"].position.x)
 	check("lot holds its cards", placed["lots"][0]["rect"].encloses(cards["a3"]))
-	var dragged := Layout.arrange(terms, { "b0": Vector2(-500, -500) })
+	var dragged := Layout.arrange(terms, Layout.sizes_of(terms), { "b0": Vector2(-500, -500) })
+	var held := Layout.arrange(terms, Layout.sizes_of(terms, { Terminals.key_of(terms["a0"]): Vector2i(40, 10) }))
+	check("a hold sizes only its own card", held["cards"]["a1"].size == Layout.card_size(Vector2i(80, 24)), held["cards"]["a1"])
+	var stale := Layout.sizes_of(terms, { "a0@1": Vector2i(40, 10) })
+	check("a hold on an earlier terminal at the address is ignored", stale["a0"] == Layout.card_size(Terminals.grid_of(terms["a0"])), stale["a0"])
+	check("a held grid sizes its card", held["cards"]["a0"].size == Layout.card_size(Vector2i(40, 10)), held["cards"]["a0"])
+	check("grid_for inverts term_size", Layout.grid_for(Layout.term_size(Vector2i(132, 41))) == Vector2i(132, 41))
+	check("grid_for rounds down", Layout.grid_for(Layout.term_size(Vector2i(132, 41)) + Vector2(8, 19)) == Vector2i(132, 41))
+	check("grid_for has a floor", Layout.grid_for(Vector2(5, 5)) == Layout.MIN_GRID)
+	check("grid_for has a ceiling", Layout.grid_for(Vector2(1e6, 1e6)) == Layout.MAX_GRID)
 	check("moved card keeps its spot", dragged["cards"]["b0"].position == Vector2(-500, -500))
 
 

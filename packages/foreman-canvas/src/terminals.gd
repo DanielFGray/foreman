@@ -105,6 +105,26 @@ static func status_of(record: Dictionary) -> String:
 	return ""
 
 
+## Names one terminal for the canvas's saved view state: its address and
+## when it was created, so a later terminal that reuses the address does not
+## inherit what the operator did to the earlier one.
+static func key_of(record: Dictionary) -> String:
+	return "%s@%d" % [record.get("address", ""), int(record.get("created_ms", 0))]
+
+
+## Whether closing the terminal would end work in progress, so the canvas asks
+## first: an agent (it reports a status), or a command running in the shell
+## (the foreground process is not the program the terminal started).
+static func needs_confirm(record: Dictionary) -> bool:
+	if status_of(record) != "":
+		return true
+	var fg = record.get("foreground")
+	var argv = record.get("argv")
+	if typeof(fg) != TYPE_DICTIONARY or typeof(argv) != TYPE_ARRAY or argv.is_empty():
+		return false
+	return String(fg.get("name", "")) != String(argv[0]).get_file()
+
+
 ## The terminal's grid in cells; hc reports it for every live terminal.
 static func grid_of(record: Dictionary) -> Vector2i:
 	return Vector2i(int(record.get("cols", 80)), int(record.get("rows", 24)))
