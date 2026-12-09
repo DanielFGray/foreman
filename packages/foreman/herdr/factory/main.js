@@ -763,20 +763,29 @@ export default class Factory extends View {
   // Opens a right-click menu (`menu.js`) as a popup at the pointer; the popup is
   // another copy of this mod (`menu-view.js`).
   openMenu(title, items) {
+    const calls = items.some((item) => item.act.do === "project");
     openOverlay({
       mod: "factory",
       kind: "popup",
-      props: { part: "menu", title, items },
-      ...menuSize(items.length),
+      props: { part: "menu", title, items, url: calls ? this.client.url : undefined },
+      ...menuSize(items.length, calls),
     });
   }
 
   // The menu of a card or a tile over the spaces `ids`; `project` is null
   // for a tile that is no project's.
+  // A tile in no project offers to register its folder when that folder is a
+  // git checkout's root (`git rev-parse` says so before the menu opens).
   openSpaceMenu(title, project, folder, ids) {
-    this.openMenu(
-      title,
-      spaceMenu({ project, folder, spaces: spaceRows(ids, spaces(), panes()) }),
+    const open = (checkout) =>
+      this.openMenu(
+        title,
+        spaceMenu({ project, folder, checkout, spaces: spaceRows(ids, spaces(), panes()) }),
+      );
+    if (project !== null || folder === null) return open(null);
+    exec("git", ["-C", folder, "rev-parse", "--show-toplevel"]).then(
+      (result) => open(result.code === 0 && result.stdout.trim() === folder ? folder : null),
+      () => open(null),
     );
   }
 

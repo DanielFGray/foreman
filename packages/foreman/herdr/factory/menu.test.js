@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ageText, chipMenu, spaceMenu, spaceRows } from "./menu.js";
+import { ageText, chipMenu, doneText, refusedItems, spaceMenu, spaceRows } from "./menu.js";
 
 const chip = { terminal: "t1", pane: "p1", name: "build", title: "zsh", status: null };
 
@@ -63,12 +63,13 @@ describe("spaceMenu", () => {
   const two = [...one, { id: "s2", name: "app-2", terminals: 0 }];
   const line = { project: "app", folder: "/w/app" };
 
-  test("a line with one space offers select, rename, new and close", () => {
+  test("a line with one space offers select, rename, new, close and unregister", () => {
     expect(spaceMenu({ ...line, spaces: one }).map((item) => item.id)).toEqual([
       "select:s1",
       "rename:s1",
       "new",
       "close:s1",
+      "unregister",
     ]);
   });
   test("new starts a space in the line's folder", () => {
@@ -104,8 +105,8 @@ describe("spaceMenu", () => {
     const item = spaceMenu({ ...line, spaces: one }).find((one) => one.id === "select:s1");
     expect(item.act).toEqual({ do: "run", command: "space.select", args: { id: "s1" } });
   });
-  test("a line with no space offers only new", () => {
-    expect(spaceMenu({ ...line, spaces: [] }).map((item) => item.id)).toEqual(["new"]);
+  test("a line with no space offers new and unregister", () => {
+    expect(spaceMenu({ ...line, spaces: [] }).map((item) => item.id)).toEqual(["new", "unregister"]);
   });
 });
 
@@ -115,5 +116,55 @@ describe("chipMenu with a question", () => {
     expect(items.slice(0, 3).map((item) => item.id)).toEqual(["question", "answer:0", "answer:1"]);
     expect(items[2].act).toMatchObject({ do: "answer", terminal: "t1", index: 1 });
     expect(items[3].id).toBe("show");
+  });
+});
+
+describe("project registry items", () => {
+  const rows = [{ id: "s1", name: "api", terminals: 1 }];
+  const ids = (items) => items.map((item) => item.id);
+
+  test("a tile in no project offers register only for a git checkout", () => {
+    const tile = { project: null, folder: "/w/api", spaces: rows };
+    expect(ids(spaceMenu({ ...tile, checkout: "/w/api" }))).toContain("register");
+    expect(ids(spaceMenu({ ...tile, checkout: null }))).not.toContain("register");
+    expect(ids(spaceMenu(tile))).not.toContain("register");
+  });
+  test("register calls ProjectAdd with the checkout and no tracker", () => {
+    const item = spaceMenu({ project: null, folder: "/w/api", checkout: "/w/api", spaces: rows }).find(
+      (one) => one.id === "register",
+    );
+    expect(item.act).toEqual({ do: "project", tag: "ProjectAdd", payload: { path: "/w/api" } });
+  });
+  test("a project's menu offers stop handling, never register", () => {
+    const items = spaceMenu({ project: "api", folder: "/w/api", checkout: "/w/api", spaces: rows });
+    expect(ids(items)).toContain("unregister");
+    expect(ids(items)).not.toContain("register");
+    expect(items.find((one) => one.id === "unregister").act.payload).toEqual({
+      name: "api",
+      mode: "refuse",
+    });
+  });
+  test("a refused add that wants a tracker offers each tracker", () => {
+    const act = { do: "project", tag: "ProjectAdd", payload: { path: "/w/api" } };
+    const items = refusedItems(act, "api has no GitHub remote: pass --tracker tasks|github|linear");
+    expect(ids(items)).toEqual(["refused", "tracker:tasks", "tracker:github", "tracker:linear"]);
+    expect(items[1].act.payload).toEqual({ path: "/w/api", tracker: "tasks" });
+  });
+  test("a refused add that is not about the tracker offers nothing", () => {
+    const act = { do: "project", tag: "ProjectAdd", payload: { path: "/w/api" } };
+    expect(ids(refusedItems(act, "/w/api is not a git checkout"))).toEqual(["refused"]);
+  });
+  test("a refused removal offers the drain once, and a drain refusal does not", () => {
+    const act = { do: "project", tag: "ProjectRemove", payload: { name: "api", mode: "refuse" } };
+    const items = refusedItems(act, "api has work under way: remove it with --stop, or --drain");
+    expect(ids(items)).toEqual(["refused", "drain"]);
+    expect(items[1].act.payload).toEqual({ name: "api", mode: "drain" });
+    const again = { ...act, payload: { name: "api", mode: "drain" } };
+    expect(ids(refusedItems(again, "--drain failed"))).toEqual(["refused"]);
+  });
+  test("doneText names what was done", () => {
+    expect(doneText("ProjectAdd", { name: "api", tracker: "github" })).toContain("registered api");
+    expect(doneText("ProjectRemove", { name: "api", outcome: "Draining" })).toContain("drains");
+    expect(doneText("ProjectRemove", { name: "api", outcome: "Removed" })).toContain("no longer");
   });
 });

@@ -62,9 +62,70 @@ export const spaceRows = (ids, spaces, panes) =>
     ];
   });
 
+// The trackers a project can keep its tasks in (`TRACKERS` in `src/policy.ts`).
+export const TRACKERS = ["tasks", "github", "linear"];
+
+// The registry calls (`ProjectAdd`, `ProjectRemove`) an item makes: `act.do ===
+// "project"`. The popup sends them over its own UI connection (`menu-view.js`).
+//
+// Registers the checkout at `path`. It names no tracker, so `ProjectAdd` takes
+// the checkout's GitHub remote or refuses.
+const registerItem = (path) => ({
+  id: "register",
+  label: "register as a project",
+  act: { do: "project", tag: "ProjectAdd", payload: { path } },
+});
+
+// Removes project `name`; `ProjectRemove` refuses while work is under way, and
+// `refusedItems` then offers the drain.
+const unregisterItem = (name) => ({
+  id: "unregister",
+  label: "stop handling this project",
+  act: { do: "project", tag: "ProjectRemove", payload: { name, mode: "refuse" } },
+});
+
+// What a refused project call leaves in the popup: the refusal's text, then the
+// way on that the text names. `ProjectAdd` without a tracker asks for one
+// ("--tracker"): one item per tracker. `ProjectRemove` with work under way
+// offers "--drain": the project takes no new work and drops when none is left.
+// The contract carries a refusal as text only, so the text is what is matched.
+export const refusedItems = (act, text) => {
+  const { tag, payload } = act;
+  const note = { id: "refused", label: text, act: { do: "none" } };
+  if (tag === "ProjectAdd" && payload.tracker === undefined && text.includes("--tracker"))
+    return [
+      note,
+      ...TRACKERS.map((tracker) => ({
+        id: `tracker:${tracker}`,
+        label: `register with ${tracker}`,
+        act: { do: "project", tag, payload: { ...payload, tracker } },
+      })),
+    ];
+  if (tag === "ProjectRemove" && payload.mode === "refuse" && text.includes("--drain"))
+    return [
+      note,
+      {
+        id: "drain",
+        label: "drain: take no new work, stop handling it when done",
+        act: { do: "project", tag, payload: { ...payload, mode: "drain" } },
+      },
+    ];
+  return [note];
+};
+
+// What a successful project call says, for the operator.
+export const doneText = (tag, result) =>
+  tag === "ProjectAdd"
+    ? `registered ${result.name} (${result.tracker})`
+    : result.outcome === "Draining"
+      ? `${result.name} drains: no new work, and it drops when none is left`
+      : `${result.name} is no longer handled`;
+
 // The menu of a line header or a tile. `project` is null for a tile that is no
-// project's; only a project can start a new space, in its `folder`.
-export const spaceMenu = ({ project, folder, spaces }) => {
+// project's; only a project can start a new space, in its `folder`, and only
+// a project can be unregistered. `checkout` is the tile's folder when it is a
+// git checkout (null otherwise): only a tile in no project registers it.
+export const spaceMenu = ({ project, folder, checkout = null, spaces }) => {
   const named = (verb, row) => (spaces.length > 1 ? `${verb} ${row.name}` : verb);
   const run = (command, args) => ({ do: "run", command, args });
   return [
@@ -93,5 +154,7 @@ export const spaceMenu = ({ project, folder, spaces }) => {
       confirm: `close ${row.name}? ends its ${row.terminals} terminal${row.terminals === 1 ? "" : "s"}`,
       act: run("space.close", { id: row.id }),
     })),
+    ...(project === null && checkout !== null ? [registerItem(checkout)] : []),
+    ...(project !== null ? [unregisterItem(project)] : []),
   ];
 };
