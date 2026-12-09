@@ -167,7 +167,7 @@ describe("cardOf", () => {
     const outside = box([token("a", "author")], { outside: true, holds: [{ key: "ts-1", label: "blocker" }] });
     expect(cardOf(outside, null, null, [], undefined)).toMatchObject({
       steps: [{ id: "author", count: 1 }],
-      holds: ["holds ts-1 blocker"],
+      holds: ["ts-1 blocker"],
     });
   });
 });
