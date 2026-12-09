@@ -439,9 +439,21 @@ func _on_wheel(event: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_WHEEL_RIGHT: step = Vector2(1, 0)
 	if event.shift_pressed:
 		step = Vector2(step.y, step.x)
-	_pan_by(step * PAN_STEP * notches)
+	_scroll_by(step * PAN_STEP * notches)
 
 
+## Moves the camera's goal, and the camera eases there as it does for a zoom,
+## so a run of notches reads as one glide instead of a jump per notch. During
+## a zoom the point held under the pointer moves instead, so the zoom keeps
+## its pointer and the scroll still lands.
+func _scroll_by(screen_delta: Vector2) -> void:
+	if anchor != null:
+		anchor[0] += screen_delta / goal_zoom
+	else:
+		goal_pos += screen_delta / zoom
+
+
+## Moves the camera at once: a drag or a two-finger pan follows the hand.
 func _pan_by(screen_delta: Vector2) -> void:
 	anchor = null
 	pos += screen_delta / zoom

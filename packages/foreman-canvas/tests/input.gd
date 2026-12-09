@@ -60,6 +60,17 @@ func _init() -> void:
 	await settle()
 	check("shift+wheel pans sideways", (canvas.pos - at).distance_to(Vector2(canvas.PAN_STEP, 0) / canvas.zoom) < 0.5, canvas.pos - at)
 
+	# Notches glide: partway after one frame, and quick notches add up.
+	at = canvas.pos
+	for i in 3:
+		send(wheel(pointer, MOUSE_BUTTON_WHEEL_DOWN))
+	await process_frame
+	await process_frame
+	var first: float = (canvas.pos - at).y * canvas.zoom
+	check("a scroll glides", first > 0.0 and first < 3.0 * canvas.PAN_STEP * 0.9, first)
+	await settle()
+	check("quick notches add up", absf((canvas.pos - at).y * canvas.zoom - 3.0 * canvas.PAN_STEP) < 0.5, (canvas.pos - at).y * canvas.zoom)
+
 	# Fit everything, then drag a title bar.
 	canvas.fit(canvas._all_bounds(), true)
 	await settle()
