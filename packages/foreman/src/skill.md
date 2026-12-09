@@ -69,7 +69,7 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
 
 - **Slice.** One task is work one agent can finish and one verify run can
   prove. Record each prerequisite as `tasks blocks <first> <second>`: `tasks
-  ready` reads edges, never the text of a description.
+ready` reads edges, never the text of a description.
 - **Size.** Label every task `size:1` (one file or rule), `size:2` (one
   package) or `size:3` (crosses packages); larger is allowed. Foreman writes
   it into the run rows, which is how the record learns which rung each size
