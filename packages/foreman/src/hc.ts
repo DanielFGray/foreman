@@ -781,7 +781,7 @@ export const stillRunning = (state: WorkerState): boolean =>
   state === "working" || state === "blocked";
 
 /** A worker's pane across its roles: the most demanding state wins. */
-const aggregate = (panes: ReadonlyArray<Pane>): Pane | undefined =>
+export const aggregate = (panes: ReadonlyArray<Pane>): Pane | undefined =>
   (["blocked", "working", "settled"] as const)
     .map((state) => panes.find((pane) => pane.state === state))
     .find((pane) => pane !== undefined);

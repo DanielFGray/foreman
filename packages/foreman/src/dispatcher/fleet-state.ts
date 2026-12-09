@@ -1,9 +1,10 @@
-import { DateTime } from "effect";
+import { DateTime, Option } from "effect";
 import type { Worker } from "../fleet.ts";
 import { authoredBy, reviewerNamed, reviewedBy } from "../lap.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
 import { isResearch, type Item } from "../records.ts";
-import type { Charge, Run } from "tasks";
+import { isExit, type Charge, type Run } from "tasks";
+import { aggregate } from "../hc.ts";
 import { claimsAlreadyDone } from "./placement.ts";
 import type { Active, Owned } from "./model.ts";
 
@@ -288,10 +289,13 @@ export const scopeRoster = (
 } => {
   const owned: Array<Owned> = [];
   const kept = new Set<string>();
-  for (const worker of roster) {
-    const task = tasks.get(worker.task);
+  const scoped = new Map<string, Worker>();
+  for (const listed of roster) {
+    const task = tasks.get(listed.task);
     if (!task) continue;
+    const worker = withoutSpentPanes(listed, task);
     kept.add(worker.task);
+    scoped.set(worker.task, worker);
     const pane = worker.roles.get(reviewedBy(task) ? "review" : "author");
     owned.push({
       task,
@@ -299,7 +303,40 @@ export const scopeRoster = (
       kind: reviewedBy(task) ?? authoredBy(task),
     });
   }
-  return { owned, workers: roster.filter((worker) => kept.has(worker.task)) };
+  return {
+    owned,
+    workers: roster.flatMap((worker) => (kept.has(worker.task) ? [scoped.get(worker.task)!] : [])),
+  };
+};
+
+/**
+ * The worker with every pane whose run is over read as `settled`.
+ *
+ * A run is over when it named its exit or closed: the agent's turn has
+ * nothing left that foreman waits on, and the run record is what foreman knows
+ * first-hand. The pane's status is the harness's report, and a harness can
+ * keep saying `working` after its run finished (an opencode pane did). Reading
+ * that report would keep the role busy for good: the slot stays taken, the
+ * run never closes, and the next agent never starts. A role with no run (a
+ * hand terminal, or a pane started before its run was recorded) keeps the
+ * pane's own state.
+ */
+const withoutSpentPanes = (worker: Worker, task: Item): Worker => {
+  const roles = new Map(
+    [...worker.roles].map(([role, pane]) => {
+      const run = task.runs.findLast((candidate) => candidate.role === role);
+      const spent =
+        worker.owner === "foreman" &&
+        run !== undefined &&
+        (!run.open || Option.exists(run.ending, isExit));
+      return [
+        role,
+        spent && pane.state === "working" ? { ...pane, state: "settled" as const } : pane,
+      ];
+    }),
+  );
+  const pane = aggregate([...roles.values()]);
+  return { ...worker, roles, state: pane?.state ?? "gone", since: pane?.since };
 };
 
 /**

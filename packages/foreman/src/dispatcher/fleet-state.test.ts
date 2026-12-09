@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DateTime } from "effect";
+import { isBusy } from "./placement.ts";
 import {
   decisionsOf,
   failedTasks,
@@ -363,5 +364,39 @@ describe("the landed column", () => {
     ];
 
     expect(landedColumn(landed, now, 7).map((item) => item.id)).toEqual(["ts-fresh"]);
+  });
+});
+
+describe("a pane whose run is over", () => {
+  // opencode kept reporting `working` after its run finished, which held the
+  // only slot and left the run open for good.
+  const stuck = (id: string): Worker => ({
+    ...worker("working", id),
+    roles: new Map([["author", { state: "working" as const, since: undefined }]]),
+  });
+
+  test("does not hold a slot once its run named an exit", () => {
+    const named = withRuns(task("ts-555555", []), [authorRun("opencode", { ending: "done" })]);
+
+    const { workers, owned } = scopeRoster([stuck(named.id)], new Map([[named.id, named]]));
+
+    expect(workers.filter(isBusy)).toEqual([]);
+    expect(owned.map((entry) => entry.worker.state)).toEqual(["settled"]);
+  });
+
+  test("does not hold a slot once its run closed", () => {
+    const closed = authoredOn(task("ts-666666", []), "opencode", true);
+
+    const { workers } = scopeRoster([stuck(closed.id)], new Map([[closed.id, closed]]));
+
+    expect(workers.filter(isBusy)).toEqual([]);
+  });
+
+  test("holds its slot while its run is open and unnamed", () => {
+    const running = authoredOn(task("ts-777777", []), "opencode");
+
+    const { workers } = scopeRoster([stuck(running.id)], new Map([[running.id, running]]));
+
+    expect(workers.filter(isBusy).map((entry) => entry.task)).toEqual([running.id]);
   });
 });
