@@ -141,7 +141,8 @@ func _draw() -> void:
 func _observer_script() -> String:
 	var dir := OS.get_user_data_dir().path_join("observe")
 	DirAccess.make_dir_recursive_absolute(dir)
-	var path := dir.path_join(address + ".sh")
+	# A remote terminal's address is `machine/t7`; the file name keeps it flat.
+	var path := dir.path_join(address.validate_filename() + ".sh")
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	file.store_string("#!/bin/sh\nexec hc attach --observe '%s'\n" % address)
 	file.close()
