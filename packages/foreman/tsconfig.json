@@ -32,5 +32,9 @@
         "diagnosticSeverity": { "unstableApiUsage": "off" }
       }
     ]
-  }
+  },
+  // herdr-app writes its own typings into the mod folders (git-ignored). They
+  // declare globals such as console for the mod runtime, which would leak into
+  // foreman's sources; `herdr-app check` checks the mods instead.
+  "exclude": ["node_modules", "herdr/**/*.d.ts"]
 }
