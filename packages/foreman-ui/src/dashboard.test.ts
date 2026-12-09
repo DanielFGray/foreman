@@ -33,6 +33,7 @@ const placed = (key: string, column: PublishedPlacement["column"]): PublishedPla
   pr: null,
   grant: null,
   terminal: null,
+  startedAt: null,
   runs: [],
 });
 
