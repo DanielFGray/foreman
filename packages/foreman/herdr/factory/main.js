@@ -144,6 +144,10 @@ export default class Factory extends View {
     this.armed = null;
     // The side panel's tab ("info" or "power") and the power graph's history level.
     this.sideTab = "info";
+    // The selection the side panel was hidden with, or null while it is shown:
+    // a later selection shows it again, so a click on a token or block always
+    // shows its detail.
+    this.sideHiddenWith = localStorage.getItem("side") === "hidden" ? this.selectionKey() : null;
     this.powerLevel = 0;
     this.badgeCache = null;
     // The last screen read of an agent, { key, text }: `glance` for a hover
@@ -2004,6 +2008,7 @@ export default class Factory extends View {
   // stopping at a column that is mostly empty. Past the floor's height it
   // scrolls.
   side(t) {
+    if (this.sideHiddenWith !== null && this.sideHiddenWith === this.selectionKey()) return this.sideButton(t);
     const inspector = this.inspector(t);
     const room = this.scroll.viewport_size().height - 2 * SIDE_MARGIN;
     const panel = v_flex()
@@ -2033,13 +2038,20 @@ export default class Factory extends View {
             .child(this.flash?.text ?? ""),
         ),
       )
-      .when(power !== null, (el) =>
-        el.child(
-          picker(t, "panel", SIDE_TABS, this.sideTab, (tab, cx) => {
-            this.sideTab = tab;
-            cx.notify();
-          }),
-        ),
+      .child(
+        h_flex()
+          .items_center()
+          .gap(6)
+          .when(power !== null, (el) =>
+            el.child(
+              picker(t, "panel", SIDE_TABS, this.sideTab, (tab, cx) => {
+                this.sideTab = tab;
+                cx.notify();
+              }),
+            ),
+          )
+          .child(div().flex_1())
+          .child(button(t, "side-hide", "hide", (cx) => this.showSide(false, cx))),
       )
       .when(power !== null && this.sideTab === "power", (el) =>
         el.child(
@@ -2055,6 +2067,41 @@ export default class Factory extends View {
       .when(this.sideTab === "info" || power === null, (el) =>
         el.child(this.sideInfo(t, inspector, needs, token)),
       );
+  }
+
+  // The hidden side panel: one button in its corner that shows it again, with
+  // the count of what needs the operator and the last action's result.
+  sideButton(t) {
+    const needs = this.factory === null ? 0 : this.needsYou().count;
+    const label = needs === 0 ? "panel" : `panel · needs you ${needs}`;
+    return h_flex()
+      .absolute()
+      .top(SIDE_MARGIN)
+      .right(SIDE_MARGIN)
+      .items_center()
+      .gap(6)
+      .when(this.flash !== null, (el) =>
+        el.child(
+          div()
+            .px(6)
+            .rounded(4)
+            .bg(t.surface)
+            .text_color(this.flash?.failed ? t.blocked : t.done)
+            .child(this.flash?.text ?? ""),
+        ),
+      )
+      .child(button(t, "side-show", label, (cx) => this.showSide(true, cx), { kind: needs === 0 ? "plain" : "danger" }));
+  }
+
+  showSide(shown, cx) {
+    this.sideHiddenWith = shown ? null : this.selectionKey();
+    localStorage.setItem("side", shown ? "open" : "hidden");
+    cx.notify();
+  }
+
+  // What is selected on the floor: a token and a pipeline block.
+  selectionKey() {
+    return `${this.selected ?? ""} ${this.desk?.selected ?? ""}`;
   }
 
   sideInfo(t, inspector, needs, token) {
