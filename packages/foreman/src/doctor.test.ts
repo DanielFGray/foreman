@@ -87,6 +87,20 @@ describe("doctor", () => {
     expect(fixOf("idle")).toBe("foreman policy set author on");
   });
 
+  test("a paused fleet offers resume, and a check about one project names it", () => {
+    const paused = doctorChecks({ ...healthy, policy: { mode: "paused" } }).find((c) => !c.ok);
+    expect(paused?.act).toBe("resume");
+    const undrawn = doctorChecks({ ...healthy, projects: [{ name: "app", drawn: false }] }).find(
+      (c) => !c.ok,
+    );
+    expect(undrawn).toMatchObject({ project: "app" });
+  });
+
+  test("an idle fleet offers nothing: resuming does not turn a step on", () => {
+    const idle = doctorChecks({ ...healthy, policy: { mode: "idle" } }).find((c) => !c.ok);
+    expect(idle?.act).toBeUndefined();
+  });
+
   test("a failing check prints its fix on the next line", () => {
     const lines = doctorLines(doctorChecks({ ...healthy, reviewers: 0 }));
     const at = lines.findIndex((line) => line.startsWith("FAIL"));

@@ -40,6 +40,7 @@ import { ProductionQuery, ProductionView } from "./production-view.ts";
 import { Candidate, ModelBoard, ModelWrite } from "./models-board.ts";
 import { Published, PublishedRow } from "./published-schema.ts";
 import { AgentHistoryView, DEFAULT_HISTORY_TURNS } from "./agent-history-view.ts";
+import { Check } from "./doctor.ts";
 import { FactoryView } from "./factory-view.ts";
 import { TaskEvidenceView } from "./task-evidence-view.ts";
 import { FloorLayout, PlacedCard } from "./floor-layout.ts";
@@ -56,6 +57,12 @@ export const Readings = Rpc.make("Readings", {
 /** The factory (`factory.ts`): pushed at once and again after each reading. */
 export const Factory = Rpc.make("Factory", {
   success: FactoryView,
+  stream: true,
+});
+
+/** `foreman doctor`'s checks (`doctor-command.ts`): pushed at once and again whenever they change. */
+export const Doctor = Rpc.make("Doctor", {
+  success: S.Array(Check),
   stream: true,
 });
 
@@ -297,6 +304,7 @@ export const CompositePrompt = Rpc.make("CompositePrompt", {
 export const UiContract = RpcGroup.make(
   Readings,
   Factory,
+  Doctor,
   AgentHistory,
   FloorLayoutStream,
   FloorPlace,
