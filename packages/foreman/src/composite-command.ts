@@ -1,7 +1,7 @@
 import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, Schema as S } from "effect";
 import { type Composites, type CompositeDefinition, type Drawing } from "./pipeline.ts";
-import type { Plugins } from "./plugins.ts";
+import type { CommandKinds } from "./command-kinds.ts";
 import { applyDefinitionChange, CompositeChange } from "./pipeline-edit.ts";
 import {
   type CompositeDraft,
@@ -10,7 +10,7 @@ import {
   sameDefinition,
   updateCompositeDrafts,
 } from "./pipeline-draft.ts";
-import { pipelinesNow, pluginsNow, problemsOfDrawing } from "./pipeline-check.ts";
+import { pipelinesNow, commandKindsNow, problemsOfDrawing } from "./pipeline-check.ts";
 import { pipelinesPath, updatePipelinesFile, type PipelinesFile } from "./pipeline-file.ts";
 import { Paths } from "./paths.ts";
 import { PipelineError } from "./errors.ts";
@@ -40,7 +40,7 @@ const shownDefinition = (
   name: string,
   definition: CompositeDefinition,
   composites: Composites,
-  plugins: Plugins,
+  kinds: CommandKinds,
   flow: Flow,
   draft: CompositeDraft | undefined,
   live: CompositeDefinition | null,
@@ -50,7 +50,7 @@ const shownDefinition = (
   pipeline: { nodes: definition.blocks },
   drawing: writtenDrawingOf({ nodes: definition.blocks }, composites, flow),
   choices: {
-    ...choicesOf(composites, plugins),
+    ...choicesOf(composites, kinds),
     outs: definition.exits.map((exit) => ({ id: exit.id, name: exit.name })),
   },
   entries: definition.entries,
@@ -73,12 +73,12 @@ export const compositeShow = (input: { readonly name: string; readonly flow: Flo
       ...(draft?.composites ?? {}),
       [input.name]: definition,
     };
-    const plugins = yield* pluginsNow;
+    const kinds = yield* commandKindsNow;
     return shownDefinition(
       input.name,
       definition,
       composites,
-      plugins,
+      kinds,
       input.flow,
       draft,
       live ?? null,
@@ -128,7 +128,7 @@ export const compositeEdit = (input: {
       draft.definition,
       input.change,
       composites,
-      yield* pluginsNow,
+      yield* commandKindsNow,
     );
     if (result._tag === "Refused") return yield* new PipelineError({ detail: result.reason });
     const next: CompositeDraft = {
@@ -147,7 +147,7 @@ export const compositeEdit = (input: {
         input.name,
         next.definition,
         available,
-        yield* pluginsNow,
+        yield* commandKindsNow,
         input.flow,
         next,
         file.composites[input.name] ?? null,

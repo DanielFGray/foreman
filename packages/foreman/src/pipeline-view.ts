@@ -8,7 +8,7 @@
 import { Schema as S } from "effect";
 import { CompositeDefinition, Composites, LANDINGS, Drawing, WirePort } from "./pipeline.ts";
 import { STEPS } from "./policy.ts";
-import { Plugins } from "./plugins.ts";
+import { CommandKinds } from "./command-kinds.ts";
 
 /** Which way work moves through a drawing: left to right, or top to bottom. */
 export const Flow = S.Literals(["across", "down"]);
@@ -83,7 +83,7 @@ export type DrawingView = typeof DrawingView.Type;
 export const ChoicesView = S.Struct({
   insertable: S.Array(S.Literals(["branch", "worktree", "gate", "agent", "command", "router"])),
   composites: S.Array(S.String),
-  plugins: S.Array(
+  commands: S.Array(
     S.Struct({
       name: S.String,
       exits: S.Array(S.Struct({ id: S.String, name: S.String })),
@@ -125,7 +125,7 @@ export const ShownPipeline = S.Struct({
     unsaved: S.Array(S.String),
   }),
   composites: Composites,
-  plugins: Plugins,
+  commands: CommandKinds,
   offers: SeatOffersView,
   ...ViewOf.fields,
   draft: S.NullOr(ViewOf),

@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { dirname, join } from "node:path";
-import { pluginsPath, resolve } from "./paths.ts";
+import { commandKindsPath, resolve } from "./paths.ts";
 
 const saved = {
   state: process.env["XDG_STATE_HOME"],
   data: process.env["XDG_DATA_HOME"],
-  plugins: process.env["FOREMAN_PLUGINS"],
+  commands: process.env["FOREMAN_COMMANDS"],
 };
 
 afterEach(() => {
   for (const [key, value] of [
     ["XDG_STATE_HOME", saved.state],
     ["XDG_DATA_HOME", saved.data],
-    ["FOREMAN_PLUGINS", saved.plugins],
+    ["FOREMAN_COMMANDS", saved.commands],
   ] as const) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
@@ -35,17 +35,17 @@ describe("checkouts", () => {
   });
 });
 
-describe("plugins", () => {
+describe("kinds", () => {
   test("sit beside the policy and pipelines files by default", () => {
-    delete process.env["FOREMAN_PLUGINS"];
+    delete process.env["FOREMAN_COMMANDS"];
     const paths = resolve();
-    expect(paths.plugins).toBe(join(paths.configDirectory, "plugins.json"));
-    expect(pluginsPath()).toBe(paths.plugins);
+    expect(paths.commands).toBe(join(paths.configDirectory, "commands.json"));
+    expect(commandKindsPath()).toBe(paths.commands);
   });
 
-  test("FOREMAN_PLUGINS names the file instead", () => {
-    process.env["FOREMAN_PLUGINS"] = "/scratch/operator-plugins.json";
-    expect(resolve().plugins).toBe("/scratch/operator-plugins.json");
-    expect(pluginsPath()).toBe("/scratch/operator-plugins.json");
+  test("FOREMAN_COMMANDS names the file instead", () => {
+    process.env["FOREMAN_COMMANDS"] = "/scratch/operator-commands.json";
+    expect(resolve().commands).toBe("/scratch/operator-commands.json");
+    expect(commandKindsPath()).toBe("/scratch/operator-commands.json");
   });
 });

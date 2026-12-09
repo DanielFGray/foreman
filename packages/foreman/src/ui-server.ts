@@ -314,12 +314,12 @@ const pipelineChanges = (project: string, flow: "across" | "down") =>
       const fs = yield* FileSystem.FileSystem;
       const paths = yield* Paths;
       const show = infraAsDefects(pipelineShow({ project, flow }));
-      // The folders of the pipelines, drafts and plugins files: create each
+      // The folders of the pipelines, drafts and commands files: create each
       // so the watch can attach, then merge their events into one pulse stream.
       // The files are shared by every project, and one write fires several
       // events, so a reading equal to the last one sent is not sent again.
       const dirs = [
-        ...new Set([dirname(paths.pipelines), dirname(paths.drafts), dirname(paths.plugins)]),
+        ...new Set([dirname(paths.pipelines), dirname(paths.drafts), dirname(paths.commands)]),
       ];
       for (const dir of dirs) {
         yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.ignore);

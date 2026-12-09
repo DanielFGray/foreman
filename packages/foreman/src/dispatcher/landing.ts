@@ -5,7 +5,7 @@ import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
 import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
 import { type CommandNode, type DoneNode, type LandNode, QUEUE } from "../pipeline.ts";
 import { Paths, verifyIn } from "../paths.ts";
-import { readPlugins } from "../plugins-file.ts";
+import { readCommandKinds } from "../command-kinds-file.ts";
 import { readPolicy } from "../policy-file.ts";
 import { recordHeavyRun } from "../heavy-records.ts";
 import { runtimeDir, withHeavySlot } from "../heavy-queue.ts";
@@ -388,20 +388,20 @@ export const makeLanding = Effect.gen(function* () {
    */
   const runCheck = Effect.fn("foreman.check")(function* (task: Item, block: CommandNode) {
     yield* Effect.gen(function* () {
-      const plugins = (yield* readPlugins(paths.plugins).pipe(Effect.provideContext(platform)))
-        .value.plugins;
-      const plugin = plugins[block.of];
-      if (plugin === undefined) {
+      const kinds = (yield* readCommandKinds(paths.commands).pipe(Effect.provideContext(platform)))
+        .value.commands;
+      const commandKind = kinds[block.of];
+      if (commandKind === undefined) {
         return yield* Effect.logWarning(
-          `checking ${task.id} at ${block.id}: the plugin ${block.of} is not in the plugins file`,
+          `checking ${task.id} at ${block.id}: the command ${block.of} is not in the commands file`,
         );
       }
       const command = typeof block.set["command"] === "string" ? block.set["command"] : undefined;
       if (block.of !== "check" || command === undefined) {
         // The command runner is its own build slice; until it lands, only the
-        // built-in check plugin runs here.
+        // built-in check command runs here.
         return yield* Effect.logWarning(
-          `checking ${task.id} at ${block.id}: the ${block.of} plugin has no command this build runs`,
+          `checking ${task.id} at ${block.id}: the ${block.of} command has no command this build runs`,
         );
       }
       const project = yield* projectFor(task.project);

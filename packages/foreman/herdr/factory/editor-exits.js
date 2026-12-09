@@ -11,7 +11,7 @@ export const QUEUE = "queue";
 // fixed. Only an author's exit may charge `self`: a reviewer and a command have
 // no rung. Only an author's branch can be empty of its own
 // work, so only an author's exit may be the claim that trunk already does the
-// task. A command's exits are its plugin's.
+// task. A command's exits are its command's.
 export const exitRows = (node) => {
   const author = node.kind === "agent" && node.role === "author";
   const charges = author ? ["none", "author", "self"] : ["none", "author"];

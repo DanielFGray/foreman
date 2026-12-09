@@ -14,7 +14,7 @@ import { Option } from "effect";
 import { expand, isSettable, mapTargets, PARAM_FIELDS, unpackInstance } from "./composite.ts";
 import type { BlockSetting } from "./pipeline-edit.ts";
 import type { ChoicesView } from "./pipeline-view.ts";
-import { type Plugin, type Plugins } from "./plugins.ts";
+import { type CommandKind, type CommandKinds } from "./command-kinds.ts";
 import {
   AgentNode,
   type CompositeDefinition,
@@ -188,18 +188,18 @@ export type Placeable = (typeof PLACEABLE)[number];
  * What an editor that cannot load foreman's modules offers for a block's
  * settings, read from the schemas. `composite` is not a bare choice: a
  * composite is inserted by naming its definition (`composites`). A `command`
- * is inserted by naming its plugin (`plugins`).
+ * is inserted by naming its command (`kinds`).
  */
-export const choicesOf = (composites: Composites, plugins: Plugins): ChoicesView => ({
+export const choicesOf = (composites: Composites, kinds: CommandKinds): ChoicesView => ({
   insertable: INSERTABLE.filter(
     (kind): kind is Exclude<Insertable, "composite"> => kind !== "composite",
   ),
   composites: Object.keys(composites).sort(),
-  plugins: Object.entries(plugins)
-    .map(([name, plugin]) => ({
+  commands: Object.entries(kinds)
+    .map(([name, commandKind]) => ({
       name,
-      exits: plugin.exits,
-      params: plugin.params.map((param) => param.name),
+      exits: commandKind.exits,
+      params: commandKind.params.map((param) => param.name),
     }))
     .sort((one, other) => one.name.localeCompare(other.name)),
   steps: STEPS,
@@ -222,12 +222,12 @@ export const insertOn = (
   kind: Insertable,
   of: string | undefined,
   composites: Composites,
-  plugins: Plugins,
+  kinds: CommandKinds,
 ): { readonly pipeline: Drawing; readonly id: string } | undefined => {
   const output = outputOf(pipeline, wire);
   if (output === undefined) return undefined;
   const id = freshBlockId(pipeline, kind === "composite" ? (of ?? kind) : kind);
-  const block = newBlock(pipeline, kind, id, output.to, of, composites, plugins);
+  const block = newBlock(pipeline, kind, id, output.to, of, composites, kinds);
   if (block === undefined) return undefined;
   const rewired = retargeted(pipeline, wire, id);
   return { pipeline: { ...rewired, nodes: [...rewired.nodes, block] }, id };
@@ -245,9 +245,9 @@ export const placeBlock = (
   id: string,
   of: string | undefined,
   composites: Composites,
-  plugins: Plugins,
+  kinds: CommandKinds,
 ): Drawing | undefined => {
-  const block = newBlock(pipeline, kind, id, undefined, of, composites, plugins);
+  const block = newBlock(pipeline, kind, id, undefined, of, composites, kinds);
   return block === undefined
     ? undefined
     : { ...pipeline, nodes: [...pipeline.nodes, mapTargets(block, () => undefined)] };
@@ -256,8 +256,8 @@ export const placeBlock = (
 /**
  * A new block of `kind`, its way on leading to `to`. A new router sends
  * everything to `else` until a route is added; a new agent authors from the
- * ladder; a new gate holds for `author`; a new command names its plugin and
- * wires the plugin's exits; a new source takes every ready task. A branch, a
+ * ladder; a new gate holds for `author`; a new command names its command and
+ * wires the command's exits; a new source takes every ready task. A branch, a
  * worktree and an end have nothing to set. A composite instance's first exit
  * leads to `to` and the others return to the queue. The operator sets each one
  * after.
@@ -269,7 +269,7 @@ const newBlock = (
   to: string | undefined,
   of: string | undefined,
   composites: Composites,
-  plugins: Plugins,
+  kinds: CommandKinds,
 ): DrawnNode | undefined => {
   switch (kind) {
     case "composite": {
@@ -285,9 +285,9 @@ const newBlock = (
       };
     }
     case "command": {
-      const plugin = of === undefined ? undefined : plugins[of];
-      if (of === undefined || plugin === undefined) return undefined;
-      return { kind, id, of, set: {}, exits: commandExits(of, plugin, to) };
+      const commandKind = of === undefined ? undefined : kinds[of];
+      if (of === undefined || commandKind === undefined) return undefined;
+      return { kind, id, of, set: {}, exits: commandExits(of, commandKind, to) };
     }
     case "gate":
       return { kind, id, step: "author", next: to };
@@ -314,12 +314,16 @@ const newBlock = (
 };
 
 /**
- * The exits a new command block for plugin `of` gets: the plugin's exits, the
+ * The exits a new command block for command `of` gets: the command's exits, the
  * first leading on and the others back to the queue. The built-in check's
  * `failed` charges the author's rung, as a check always has.
  */
-const commandExits = (of: string, plugin: Plugin, to: string | undefined): ReadonlyArray<Exit> =>
-  plugin.exits.map((exit, at) => ({
+const commandExits = (
+  of: string,
+  commandKind: CommandKind,
+  to: string | undefined,
+): ReadonlyArray<Exit> =>
+  commandKind.exits.map((exit, at) => ({
     id: exit.id,
     name: exit.name,
     to: at === 0 ? to : QUEUE,

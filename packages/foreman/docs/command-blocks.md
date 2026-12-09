@@ -2,7 +2,7 @@
 
 A **command block** runs a local command as a step in a project's pipeline. It
 replaces today's check block. The operator draws one block kind, `command`, and
-picks a **plugin**: a named kind defined in the plugins file. A plugin is how a
+picks a **command kind**: a named kind defined in the commands file. A kind is how a
 command becomes a reusable block with declared exits, parameters, requirements
 and a system boundary. Nothing is fetched from the network.
 
@@ -25,9 +25,9 @@ Recorded by the orchestrator from the operator's answers. Sections 1 to 8 rely
 on them.
 
 - **No policy step.** Drawing a command block in a pipeline is the permission,
-  for inside and outside plugins alike. A command block has no gate before it.
+  for inside and outside commands alike. A command block has no gate before it.
 - **No fleet slot.** A command block takes no slot of the fleet's `slots`, as
-  checks do today. A plugin may cap its own concurrent runs with `slots`.
+  checks do today. A command may cap its own concurrent runs with `slots`.
 - **Every command has a timeout.** `timeoutMinutes` defaults to 10.
 
 ## Operator decisions (2026-11-09 and 2026-11-10)
@@ -49,37 +49,37 @@ rely on them.
 - **Blocks come from the project's own tooling.** The operator's words: "ideally
   we integrate with known project tooling, if we find a package.json we can list
   .scripts, there's probably similar we can do for other platforms." The
-  operator was not sure of the split between that and the plugins file. Section
+  operator was not sure of the split between that and the commands file. Section
   9 is the orchestrator's proposal for it, still to be confirmed.
 
 ## Terms
 
-- **plugin**: a named command-block kind in the plugins file. It names a
+- **command kind**: a named command-block kind in the commands file. It names a
   command, exits, parameters, requirements, a boundary, and optional
   compensation.
-- **command block**: a pipeline node of kind `command`. It names a plugin
+- **command block**: a pipeline node of kind `command`. It names a command
   (`of`), wires each exit, and fills parameters (`set`), as a composite
   instance does.
 - **invocation key**: the triple `(task, block, tip)` foreman records before an
   outside command runs, and passes to that command. It is how a second run of
   the same work is recognised.
-- **boundary**: where the plugin's effects fall. `inside` means the task's own
+- **boundary**: where the command's effects fall. `inside` means the task's own
   branch and worktree, which foreman can restore. `outside` means an emission
   foreman cannot take back.
 - **workspace mode**: where the task works, per the pipeline: `worktree` (a
   directory foreman made for the task), `checkout` (the operator's checkout on
   the task's branch), or `direct` (the operator's checkout on the operator's own
   branch, no branch). `docs/workspace-blocks.md` defines them.
-- **requirement**: a coeffect the plugin declares (an environment variable, a
+- **requirement**: a coeffect the command declares (an environment variable, a
   binary on `PATH`, a login). A block whose requirements are unmet does not
   run.
-- **run snapshot**: the plugin entry as it was when a run started, stored in
+- **run snapshot**: the command entry as it was when a run started, stored in
   the run row in foreman's own records.
 
 ## 1. One block kind
 
 The pipeline node kind is `command`. A check is a command block of the built-in
-plugin `check`, with exits `passed` and `failed`.
+command `check`, with exits `passed` and `failed`.
 
 The **kind `check` is deleted**. Foreman does not read a `kind: "check"` node,
 does not convert one on load or on save, and has no alias for it. The
@@ -98,7 +98,7 @@ stay on the router; judgment that needs a command is a command block.
 
 ## 2. Input and output
 
-Foreman runs the plugin's command with the task as JSON on standard input:
+Foreman runs the command's command with the task as JSON on standard input:
 
 ```jsonc
 {
@@ -113,27 +113,27 @@ Foreman runs the plugin's command with the task as JSON on standard input:
 }
 ```
 
-`key` is present only for an `outside` plugin. The Schema lives in foreman
-(`CommandInput`); plugins do not define it.
+`key` is present only for an `outside` command kind. The Schema lives in foreman
+(`CommandInput`); commands do not define it.
 
-Every plugin's exit is one of two declared ways, chosen by its entry:
+Every command's exit is one of two declared ways, chosen by its entry:
 
 - **stdout** (the default): the first line of standard output is an exit id the
   block declares. Process status 0 means that exit stands. A non-zero status is a
   process failure, not an exit name. A line that is not a declared exit is a
   process failure too.
-- **`exitFromStatus`**: the plugin's exits are exactly `passed` and `failed`.
+- **`exitFromStatus`**: the command's exits are exactly `passed` and `failed`.
   Status 0 names `passed`; any other status names `failed`. Standard output is
   not read.
 
-Both are general options on the plugin entry. The `check` plugin is an ordinary
-entry that sets `exitFromStatus` and `compareBase`. No plugin has a protocol of
+Both are general options on the command entry. The `check` command is an ordinary
+entry that sets `exitFromStatus` and `compareBase`. No command has a protocol of
 its own, and no block has a second channel.
 
-## 3. The plugins file
+## 3. The commands file
 
-The plugins file sits beside the policy and pipelines files
-(`$FOREMAN_PLUGINS`, else `plugins.json` under the config directory). It is one
+The commands file sits beside the policy and pipelines files
+(`$FOREMAN_COMMANDS`, else `commands.json` under the config directory). It is one
 of the durable files that hold operator intention. AGENTS.md "The world holds
 the work" lists it with the policy, pipelines, drafts and instructions files,
 and names the composites object inside the pipelines and drafts files (that
@@ -141,7 +141,7 @@ object was already durable and missing from the list).
 
 ```jsonc
 {
-  "plugins": {
+  "commands": {
     "check": {
       "boundary": "inside",
       "ground": "proving",
@@ -156,7 +156,7 @@ object was already durable and missing from the list).
       "timeoutMinutes": 30,
     },
     "notify-landed": {
-      "command": ["~/.config/foreman/plugins/notify-landed.sh"],
+      "command": ["~/.config/foreman/commands/notify-landed.sh"],
       "boundary": "outside",
       "ground": "none",
       "idempotent": true,
@@ -166,7 +166,7 @@ object was already durable and missing from the list).
         { "kind": "env", "name": "SLACK_BOT_TOKEN" },
         { "kind": "bin", "name": "curl" },
       ],
-      "compensate": ["~/.config/foreman/plugins/notify-landed-undo.sh"],
+      "compensate": ["~/.config/foreman/commands/notify-landed-undo.sh"],
       "timeoutMinutes": 2,
     },
   },
@@ -175,7 +175,7 @@ object was already durable and missing from the list).
 
 - **`command`**: the argv foreman runs, as an array. No shell unless the
   operator's script starts one. When the entry omits `command`, the block's
-  `command` parameter is the argv, as a `check` block's is. A plugin with neither
+  `command` parameter is the argv, as a `check` block's is. A command with neither
   is refused.
 - **`boundary`**: `inside` or `outside`.
 - **`ground`**: where the process's working directory is. `worktree` is the
@@ -185,7 +185,7 @@ object was already durable and missing from the list).
 - **`exitFromStatus`**: see section 2.
 - **`compareBase`**: general. When true, after the exit is decided foreman
   compares the tip with the base as it does for checks today, and a run whose
-  tip moved while the command ran is not recorded. `check` sets it. Any plugin
+  tip moved while the command ran is not recorded. `check` sets it. Any command
   may.
 - **`idempotent`**: for `outside` only. When true, the invocation key makes a
   second run safe and foreman retries a started-with-no-end run with the same
@@ -193,32 +193,32 @@ object was already durable and missing from the list).
 - **`compensate`**: optional undo argv. It takes the same input Schema, plus the
   exit the forward run named.
 - **`requirements`**: `env` or `bin`. A login probe is not a kind: foreman has
-  none of its own, and a plugin that needs a login names an `env` or `bin`
+  none of its own, and a command that needs a login names an `env` or `bin`
   requirement that the operator's environment satisfies (for example `gh` on
   `PATH` with its token in `GH_TOKEN`). Secrets are environment values only. The
-  pipelines file and the plugins file never hold them.
+  pipelines file and the commands file never hold them.
 - **`timeoutMinutes`**: wall clock from start. Default 10. A timeout is a
   process failure for recovery.
-- **`slots`**: optional cap on how many of this plugin's runs run at once. It
+- **`slots`**: optional cap on how many of this command's runs run at once. It
   is not a fleet slot (section 7).
 
 A block also has `heavy` (optional boolean, false when absent). A `check`
 block with `heavy: true` runs its command through the machine-wide heavy queue
 (`docs/heavy.md`): it waits for a slot, and its time and peak memory are
 recorded. It takes no fleet slot either way. It is a property of the block,
-not of the plugin, because two check blocks of one plugin may differ in cost.
+not of the command kind, because two check blocks of one command may differ in cost.
 Only the built-in `check` runner reads it today.
 
-The palette offers each plugin as a block kind. `problemsOf` checks that a
-pipeline's `of` names a plugin, that every wired exit id is declared, that each
-required parameter is set, that a plugin with no `command` has a `command`
-parameter, and that an `outside` plugin with no `idempotent` field is refused
+The palette offers each command as a block kind. `problemsOf` checks that a
+pipeline's `of` names a command kind, that every wired exit id is declared, that each
+required parameter is set, that a command with no `command` has a `command`
+parameter, and that an `outside` command with no `idempotent` field is refused
 (the operator must say whether a retry is safe). It refuses a `kind: "check"`
 node with the replacement named.
 
 ## 4. The system boundary
 
-Each plugin declares where its effects fall. The boundary and the workspace mode
+Each command declares where its effects fall. The boundary and the workspace mode
 together decide recovery: whether foreman can restore the state before the run.
 
 ### Inside
@@ -241,7 +241,7 @@ workspace mode, because only a worktree belongs to foreman alone:
   ground, not in the task's tree, so there is nothing to reset. A started run
   with no end is run again.
 
-A plugin with `boundary: inside` and no commits, such as `check`, is therefore
+A command with `boundary: inside` and no commits, such as `check`, is therefore
 safe in every mode: it runs in the proving ground.
 
 ### Outside
@@ -249,7 +249,7 @@ safe in every mode: it runs in the proving ground.
 An emission foreman cannot take back. Acquisition before emission: foreman
 records the run as `started`, with the invocation key, in its own records
 **before** the command runs, and passes `key` on standard input. A started run
-with no end is the uncertain case. The plugin's `idempotent` flag says which
+with no end is the uncertain case. The command's `idempotent` flag says which
 side it is on:
 
 - `true`: a second run with the same key is safe (the command itself treats the
@@ -281,7 +281,7 @@ uncertain-case rule above first.
 
 ## 5. Requirements as coeffects
 
-A plugin declares what it needs. Before a command block runs, foreman checks
+A command declares what it needs. Before a command block runs, foreman checks
 each requirement. A miss holds the task at the block and publishes an attention
 row that names the block and what is missing. The row clears when the
 requirement appears; the next tick runs the block. No park is written: an
@@ -289,15 +289,15 @@ absent binary is a fact about the machine that can clear itself, like a spent
 quota.
 
 Secrets come from the environment the dispatcher already runs in. A requirement
-of kind `env` names the variable; its value never enters the plugins file, the
+of kind `env` names the variable; its value never enters the commands file, the
 pipelines file, or a run row.
 
 ## 6. Binding and the run snapshot
 
-A run stores a **snapshot** of the plugin entry it started with, in foreman's
+A run stores a **snapshot** of the command entry it started with, in foreman's
 own records, not a hash. Settle, recovery and compensation read the command,
 exits, boundary and compensate argv from that snapshot. So an edit to the
-plugins file, or removing the plugin, during a run changes nothing about that
+commands file, or removing the command kind, during a run changes nothing about that
 run, and no recovery path needs the operator's file to still hold the old
 definition.
 
@@ -319,13 +319,13 @@ ground per project. A slow command there stalls every project.
   The tick fiber only plans and waits for landings that still need the proving
   ground's exclusive use. A command never holds the tick fiber for the duration
   of its process.
-- **Proving ground.** A plugin with `ground: proving` takes the project's
+- **Proving ground.** A command with `ground: proving` takes the project's
   proving-ground lock, shared with land. Land and proving commands on one
   project stay serialised. Other projects and other grounds run in parallel.
 - **Fleet slots.** A command block takes no fleet slot (operator decision,
-  2026-11-07). A plugin's `slots` caps that plugin's concurrent runs, so an
+  2026-11-07). A command's `slots` caps that command's concurrent runs, so an
   unbounded pile of one command is still prevented.
-- **Timeout.** `timeoutMinutes` on the plugin (default 10). On timeout foreman
+- **Timeout.** `timeoutMinutes` on the command (default 10). On timeout foreman
   kills the process and treats it as a process failure for recovery.
 
 ## 8. Tests
@@ -340,18 +340,18 @@ The gate covers, as unit tests over the runner with a fake command:
   a decision, and the test asserts that the tree and HEAD are unchanged.
 - Inside, `ground: proving`: a crash runs again with no reset of the task's
   tree.
-- The run snapshot: editing or removing the plugin during a run, then a crash,
+- The run snapshot: editing or removing the command during a run, then a crash,
   recovers with the command and compensate argv from the snapshot.
-- For an `outside` plugin with `idempotent: true`: a started-with-no-end run is
+- For an `outside` command with `idempotent: true`: a started-with-no-end run is
   retried with the same invocation key, and the command receives that key both
   times.
-- For an `outside` plugin with `idempotent: false`: a started-with-no-end run
+- For an `outside` command with `idempotent: false`: a started-with-no-end run
   becomes a decision and is not retried.
 - Compensation runs in reverse order of finished outside runs when a task is
   canceled, and a failing compensate does not skip the rest.
 - An unmet requirement publishes the attention row and runs no command; when
   the requirement appears, the next tick runs it.
-- A plugin's `slots` caps its concurrent runs, and a command run takes no fleet
+- A command's `slots` caps its concurrent runs, and a command run takes no fleet
   slot.
 
 No test starts `foreman serve`.
@@ -359,7 +359,7 @@ No test starts `foreman serve`.
 ## 9. Commands the project already names (proposal)
 
 Not decided. The operator asked for blocks from the project's own tooling and
-was not sure how that combines with the plugins file. This is the
+was not sure how that combines with the commands file. This is the
 orchestrator's proposal.
 
 A **command source** reads one kind of project tooling. It has three jobs: say
@@ -377,13 +377,13 @@ Every other kind of tooling (make, just, cargo, pyproject, deno, composer) is a
 later source. Each is checked against the tool's own documentation before it is
 built.
 
-A discovered name is a ready-made block of the built-in `check` plugin, with its
+A discovered name is a ready-made block of the built-in `check` command kind, with its
 `command` parameter filled: `inside`, `ground: proving`, judged by exit status.
 The palette offers it. Foreman never draws one by itself, because a `dev` or
 `watch` script runs until its timeout.
 
-Shapes that carry trust or recovery stay in the plugins file: `outside`,
-`idempotent`, `compensate` and `requirements`. A plugin there may run a
+Shapes that carry trust or recovery stay in the commands file: `outside`,
+`idempotent`, `compensate` and `requirements`. A command there may run a
 discovered command. There is no checked-in manifest of block kinds, although the
 operator's "all of the above" included one. An outside block holds secrets and
 emits what foreman cannot take back, and a block can run before the review. A
@@ -397,7 +397,7 @@ for package.json (`bun run test`), so the tree's own definition runs (section
 
 ## 10. Which copy gates a patch
 
-A **gate** is verify at landing, and every command block of the `check` plugin.
+A **gate** is verify at landing, and every command block of the `check` command kind.
 A gate runs the command as it stands in the tree it tests: at landing, the
 merged tree, which holds the commit the reviewer approved. Every route to a
 land passes a review, and the review reads the whole diff, gate files included.
@@ -425,17 +425,17 @@ of those files must be edited in the build slice named in the last column.
 | Rule                                                                                                     | Where it stands                                                                                                          | Change                                                                                                                                                                                                                                                         | Built by  |
 | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
 | Check is its own block kind with `command` and exits `passed` / `failed`                                 | `src/pipeline.ts` `CheckNode`; `docs/pipeline-engine.md` Blocks; `docs/agent-exits.md` Check block                       | Kind `check` is deleted, with no conversion. `command` with `of: "check"` replaces it. The global rule "No backwards compatibility with unshipped code" is the basis; the operator's files hold no check node.                                                 | ts-44824b |
-| A check gets no task context                                                                             | epic `ep-3ca01a`; `runCheck` in `src/dispatcher/landing.ts`                                                              | Standard input carries the task JSON for every command plugin.                                                                                                                                                                                                 | ts-ed85e7 |
-| A check's command is judged only by exit status                                                          | `CheckNode` doc comment; `repository.check`                                                                              | Judged by the plugin entry: `exitFromStatus` (status) or stdout. `check` sets `exitFromStatus`.                                                                                                                                                                | ts-ed85e7 |
-| A check takes no slot                                                                                    | `docs/pipeline-engine.md` Blocks table; settle path in `src/dispatcher/settle.ts`                                        | Unchanged for command blocks: no fleet slot. A plugin may cap its own runs with `slots`.                                                                                                                                                                       | ts-ed85e7 |
-| Every agent, check, land and done has a gate on each path into it; a check's gate names an existing step | `docs/pipeline-engine.md` lines on policy steps ("The policy has no step of its own for a check"; "So does every check") | No policy step and no gate for a command block. Drawing it is the permission, for inside and outside plugins alike (operator decision, 2026-11-07). The validation that "every path to a check passes an author first" stays for `command` with `of: "check"`. | ts-44824b |
+| A check gets no task context                                                                             | epic `ep-3ca01a`; `runCheck` in `src/dispatcher/landing.ts`                                                              | Standard input carries the task JSON for every command kind.                                                                                                                                                                                                 | ts-ed85e7 |
+| A check's command is judged only by exit status                                                          | `CheckNode` doc comment; `repository.check`                                                                              | Judged by the command entry: `exitFromStatus` (status) or stdout. `check` sets `exitFromStatus`.                                                                                                                                                                | ts-ed85e7 |
+| A check takes no slot                                                                                    | `docs/pipeline-engine.md` Blocks table; settle path in `src/dispatcher/settle.ts`                                        | Unchanged for command blocks: no fleet slot. A command may cap its own runs with `slots`.                                                                                                                                                                       | ts-ed85e7 |
+| Every agent, check, land and done has a gate on each path into it; a check's gate names an existing step | `docs/pipeline-engine.md` lines on policy steps ("The policy has no step of its own for a check"; "So does every check") | No policy step and no gate for a command block. Drawing it is the permission, for inside and outside commands alike (operator decision, 2026-11-07). The validation that "every path to a check passes an author first" stays for `command` with `of: "check"`. | ts-44824b |
 | Landings and checks are serialised by the dispatcher's one fiber over one proving ground per project     | `AGENTS.md` Front ends                                                                                                   | Landings and `ground: proving` commands share the proving-ground lock. Each command runs on its own fiber. The tick fiber does not wait out a non-proving command.                                                                                             | ts-ed85e7 |
 | Inside recovery is by tip reset                                                                          | this record, section 4 (earlier draft)                                                                                   | Reset only in `worktree`. `checkout` and `direct` never reset; they retry only at a clean recorded tip, else decide.                                                                                                                                           | ts-9aecc2 |
-| The plugin's definition is bound by hash                                                                 | this record, section 6 (earlier draft)                                                                                   | A run stores a snapshot of the plugin entry.                                                                                                                                                                                                                   | ts-ed85e7 |
+| The command's definition is bound by hash                                                                 | this record, section 6 (earlier draft)                                                                                   | A run stores a snapshot of the command entry.                                                                                                                                                                                                                   | ts-ed85e7 |
 | Login probe as a requirement kind                                                                        | this record, section 3 (earlier draft)                                                                                   | Removed. Requirements are `env` and `bin`.                                                                                                                                                                                                                     | ts-604c78 |
-| The durable intention files are the policy, pipelines, drafts and instructions files                     | `AGENTS.md` "The world holds the work"                                                                                   | Those four, plus the plugins file. The same paragraph names the composites object in the pipelines and drafts files.                                                                                                                                           | ts-5a8dd8 |
-| Durable state beyond those files and foreman's own records is a wall                                     | `AGENTS.md` same section                                                                                                 | No conflict: plugin definitions are operator intention in the plugins file; run snapshots and started keys are foreman's own records.                                                                                                                          | ts-5a8dd8 |
-| Absence that needs a person is a park                                                                    | `AGENTS.md` park rule                                                                                                    | An unmet plugin requirement is an attention row, not a park. It clears when the requirement appears.                                                                                                                                                           | ts-604c78 |
+| The durable intention files are the policy, pipelines, drafts and instructions files                     | `AGENTS.md` "The world holds the work"                                                                                   | Those four, plus the commands file. The same paragraph names the composites object in the pipelines and drafts files.                                                                                                                                           | ts-5a8dd8 |
+| Durable state beyond those files and foreman's own records is a wall                                     | `AGENTS.md` same section                                                                                                 | No conflict: command definitions are operator intention in the commands file; run snapshots and started keys are foreman's own records.                                                                                                                          | ts-5a8dd8 |
+| Absence that needs a person is a park                                                                    | `AGENTS.md` park rule                                                                                                    | An unmet command requirement is an attention row, not a park. It clears when the requirement appears.                                                                                                                                                           | ts-604c78 |
 | Router is the only way to choose a route from facts                                                      | `docs/pipeline-engine.md`; `docs/agent-exits.md`                                                                         | Router stays for filters and counts. A command block may also choose a route when the choice needs a process.                                                                                                                                                  | ts-44824b |
 | The reviewer reads the diff with no list of the gate files it changes                                    | `prompts/review.md`                                                                                                      | The review prompt lists each gate file the diff changes (section 10).                                                                                                                                                                                          | ts-60a4e5 |
 | A land leads to `done`, and no block stands after it                                                     | `docs/pipeline-engine.md`; validation in `src/pipeline.ts`                                                               | A command block may follow a land, with the landed commit and the project's checkout in its input, for `ops signoff`.                                                                                                                                          | ts-778a1e |
@@ -451,13 +451,13 @@ makes no cutover, so it does not conflict with that rule either way.
 Filed under `ep-3ca01a` as drafts. Each waits on the one before it; the first
 waits on this design record.
 
-1. `ts-5a8dd8` — Plugins file Schema, load/save, `FOREMAN_PLUGINS`, and the
-   AGENTS.md durable files list (plugins file + composites object).
-2. `ts-44824b` — Pipeline `command` node, `check` plugin, deletion of
-   `kind: "check"`, palette and `problemsOf` (unknown plugin, exits, params,
+1. `ts-5a8dd8` — CommandKinds file Schema, load/save, `FOREMAN_COMMANDS`, and the
+   AGENTS.md durable files list (commands file + composites object).
+2. `ts-44824b` — Pipeline `command` node, `check` command kind, deletion of
+   `kind: "check"`, palette and `problemsOf` (unknown command kind, exits, params,
    missing `idempotent` on outside, withholding warning, `check` node refused).
 3. `ts-ed85e7` — Runner: input Schema, stdout and `exitFromStatus` exit
-   protocols, run row with snapshot, per-plugin `slots`, timeout, own fiber;
+   protocols, run row with snapshot, per-command `slots`, timeout, own fiber;
    proving-ground lock shared with land.
 4. `ts-9aecc2` — Inside recovery per workspace mode (reset in `worktree` only;
    decision in `checkout` and `direct`); built-in `check` moved onto the runner

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Schema as S } from "effect";
 import { expand } from "./composite.ts";
 import { Drawing, problemsOf, type SeatOffers } from "./pipeline.ts";
-import { PLUGINS } from "./pipeline-fixture.ts";
+import { COMMAND_KINDS } from "./pipeline-fixture.ts";
 
 const DIRECTORY = join(import.meta.dir, "..", "examples", "blueprints");
 const OFFERS: SeatOffers = {
@@ -24,6 +24,6 @@ describe("the example blueprints", () => {
     const drawing = S.decodeUnknownSync(Drawing)(JSON.parse(text));
     const expanded = expand(drawing, {});
     if (expanded._tag !== "Expanded") throw new Error(`${name}: ${expanded.problems.join("; ")}`);
-    expect(problemsOf(expanded.pipeline, OFFERS, PLUGINS)).toEqual([]);
+    expect(problemsOf(expanded.pipeline, OFFERS, COMMAND_KINDS)).toEqual([]);
   });
 });

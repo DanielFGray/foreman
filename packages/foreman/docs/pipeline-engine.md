@@ -68,7 +68,7 @@ the claim and the workspace. See "The worktree example, drawn with exits" in
 | branch    | —                                                                                                                                        | `next`        | Instant. Makes `foreman/<id>` from the trunk tip when the first agent is dispatched. git records it as passed.                                                                      |
 | worktree  | —                                                                                                                                        | `next`        | Instant. Puts the task's branch in a directory of its own. Without one, agents work in the operator's checkout. See `docs/workspace-blocks.md`.                                     |
 | agent     | `role`, `model`, `slots?`, `stopped?`                                                                                                    | `exits`       | A work block. Dispatches an agent and waits for it to name an exit or stop.                                                                                                         |
-| command   | `of` (a plugin), `set` (its parameters), `exits: [{id, name, to, fails?, empty?}]`                                                       | `exits` by id | A work block. Runs a plugin's command (`docs/command-blocks.md`). The built-in `check` plugin runs the task's branch tip in the project's proving ground. Takes no fleet slot.      |
+| command   | `of` (a command kind), `set` (its parameters), `exits: [{id, name, to, fails?, empty?}]`                                                       | `exits` by id | A work block. Runs a command's command (`docs/command-blocks.md`). The built-in `check` command runs the task's branch tip in the project's proving ground. Takes no fleet slot.      |
 | land      | `how?`: `merge` (default), `fast-forward` or `pull-request`; `onto?`: the branch it lands on, absent for the branch the checkout has out | (ends)        | A work block. Lands the approved commit on `onto`, which completes the task.                                                                                                        |
 | done      | —                                                                                                                                        | (ends)        | A work block. Completes a task that has no branch: its commits are already on the operator's branch.                                                                                |
 | park      | —                                                                                                                                        | (ends)        | Parks the task for the operator (a row in `parks`).                                                                                                                                 |
@@ -87,7 +87,7 @@ not a work block: readers see only its expansion.
 | land               | the merge lands, and the task is done                                                                                | a conflict (no evidence) or broken verification (`climb`)                                                                           |
 | done               | the approval holds for the checkout's HEAD, and the task is done                                                     | —                                                                                                                                   |
 | command of `check` | `passed`: `command` exits 0 on the branch tip, or fails at the commit the branch was cut from as well                | `failed`: `command` fails twice on the tip and passes where the branch was cut (`fails: author`, with the output in the task's log) |
-| other command      | the exit its plugin names: a status, or the first line of stdout (`docs/command-blocks.md`, section 2)               | the same rule, wired by the operator                                                                                                |
+| other command      | the exit its command names: a status, or the first line of stdout (`docs/command-blocks.md`, section 2)               | the same rule, wired by the operator                                                                                                |
 
 This table is the example blueprints' wiring. An operator may wire any exit to any block
 or to `queue`. An exit with `fails: author` charges the rung of the task's last
@@ -121,7 +121,7 @@ close the task and strand the newer one.
 
 ### A command of `check` passes one commit
 
-A command block of the `check` plugin runs its command where landing runs verify: in the project's proving
+A command block of the `check` command runs its command where landing runs verify: in the project's proving
 ground, checked out at the branch tip. It judges exactly that commit and writes
 to no tree that a person or an agent uses. A failure is retried once, as a
 flake. Then the command runs where the branch was cut from its trunk. A command
@@ -356,7 +356,7 @@ running a flow the operator did not draw is worse than stopping.
   loose end: a fully wired trap with no way out is a problem.
 - An agent block declares at least one exit. Exit names are unique on their
   block, match `[a-z-]+`, and are not process endings. A command block's exits
-  are its plugin's, id and name alike; a wired id the plugin does not declare
+  are its command's, id and name alike; a wired id the command does not declare
   is a problem. `fails: self` is refused on a command, because a command has no
   rung. A review block refuses `fails: self` too, because a reviewer is no
   rung.
@@ -381,14 +381,14 @@ running a flow the operator did not draw is worse than stopping.
   block but a command is reachable from a source or from the work block before
   it. A step that spends without a policy step is one the operator cannot stop.
   A command block has no gate and no policy step: drawing it is the permission.
-- Every path to a command block of the `check` plugin passes an author first. A
+- Every path to a command block of the `check` command passes an author first. A
   check before any author runs on a branch with no work. A check is not a
   review, so a land after a check still needs a review after its last author.
-- A command block names a plugin in the plugins file. Every exit it wires is one
-  the plugin declares, with the plugin's name, and every exit the plugin
+- A command block names a command in the commands file. Every exit it wires is one
+  the command declares, with the command's name, and every exit the command
   declares is held by the block (an unwired exit stays as a loose end). Every
-  parameter the plugin requires is set, and a plugin with no command of its own
-  has a `command` parameter set. An `outside` plugin that does not say whether a
+  parameter the command requires is set, and a command with no command of its own
+  has a `command` parameter set. An `outside` command that does not say whether a
   retry is safe (`idempotent`) is refused. An `outside` block before a land that
   can still undo its report draws a withholding warning, apart from the
   problems; the warning does not refuse the drawing (`docs/command-blocks.md`,

@@ -406,7 +406,7 @@ describe("drawing a draft", () => {
     ).id;
     expect(
       await refusal("edit", "amux", change({ _tag: "RemoveExit", id: check, name: "failed" })),
-    ).toMatch(/a command, and its exits are the plugin's/);
+    ).toMatch(/a command, and its exits are the command's/);
     expect(
       await refusal(
         "edit",

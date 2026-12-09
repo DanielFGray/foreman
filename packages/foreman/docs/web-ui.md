@@ -75,7 +75,7 @@ The procedures are of two kinds:
     (`FOREMAN_FLOOR_LAYOUT` overrides). The `FloorPlace { places }` call saves
     the places one drop changed in one write.
   - `Pipeline { project }`: what `foreman pipeline show --json` prints for the
-    project, sent again when a change to the pipelines, drafts or plugins file
+    project, sent again when a change to the pipelines, drafts or commands file
     changes it.
   - `Queue { project }`: what `foreman queue --json` prints, sent again with
     each reading.

@@ -18,7 +18,7 @@
  * exit's id across edits for the same reason.
  */
 import { Effect, Graph, Option, Schema as S } from "effect";
-import { type Plugins } from "./plugins.ts";
+import { type CommandKinds } from "./command-kinds.ts";
 import { EXIT_NAME, PROCESS_ENDINGS } from "tasks/endings";
 import type { TaskStatus } from "./records.ts";
 import { mayAuthor } from "./ladder.ts";
@@ -46,7 +46,7 @@ export const splitTarget = (target: string): readonly [string, string | undefine
  * `id` is the exit's identity: a run that names the exit stores it, and
  * placement looks it up. It is never reused within the pipeline. `name` is the
  * word an agent types and the pane shows, so a rename changes the name alone.
- * A command's exits are the plugin's, id and name alike, because the plugin
+ * A command's exits are the command's, id and name alike, because the command
  * names them.
  *
  * `fails` charges a rung when the exit is named: `author` the rung of the
@@ -127,13 +127,13 @@ export const ParamValue = S.Union([S.String, S.Int]);
 export type ParamValue = typeof ParamValue.Type;
 
 /**
- * Runs a plugin's command as a step on the task's route
+ * Runs a command's command as a step on the task's route
  * (`docs/command-blocks.md`, sections 1 and 3).
  *
- * `of` names the plugin in the plugins file, `set` fills its parameters, and
- * `exits` wires each exit the plugin declares. The plugin says where the
+ * `of` names the command in the commands file, `set` fills its parameters, and
+ * `exits` wires each exit the command declares. The command says where the
  * command runs, what it needs, and what its exits mean; the block says only
- * whether it waits for a heavy slot, because two blocks of one plugin can
+ * whether it waits for a heavy slot, because two blocks of one command can
  * differ in cost.
  */
 export const CommandNode = S.Struct({
@@ -708,16 +708,16 @@ export const offersOf = (seats: Seats): SeatOffers => ({
  */
 const withholdingWarnings = (
   pipeline: Pipeline,
-  plugins: Plugins,
+  kinds: CommandKinds,
   reaches: (from: string, to: string) => boolean,
 ): ReadonlyArray<string> =>
   pipeline.nodes.flatMap((node) =>
-    node.kind === "command" && plugins[node.of]?.boundary === "outside"
+    node.kind === "command" && kinds[node.of]?.boundary === "outside"
       ? pipeline.nodes
           .filter((later): later is LandNode => later.kind === "land" && reaches(node.id, later.id))
           .map(
             (later) =>
-              `${node.id}: the outside plugin ${node.of} runs before ${later.id}, which can still undo what it reports`,
+              `${node.id}: the outside command ${node.of} runs before ${later.id}, which can still undo what it reports`,
           )
       : [],
   );
@@ -727,9 +727,9 @@ const withholdingWarnings = (
  * only warns still runs, so a caller that refuses on `problemsOf` must read
  * these itself to surface them (`docs/command-blocks.md`, section 4).
  */
-export const warningsOf = (pipeline: Pipeline, plugins: Plugins): ReadonlyArray<string> => {
+export const warningsOf = (pipeline: Pipeline, kinds: CommandKinds): ReadonlyArray<string> => {
   const wired = graphOf(pipeline);
-  return withholdingWarnings(pipeline, plugins, (from, to) => wired.reaches(from, to));
+  return withholdingWarnings(pipeline, kinds, (from, to) => wired.reaches(from, to));
 };
 
 /**
@@ -743,9 +743,9 @@ export const warningsOf = (pipeline: Pipeline, plugins: Plugins): ReadonlyArray<
 export const problemsOf = (
   pipeline: Pipeline,
   offers: SeatOffers,
-  plugins: Plugins,
+  kinds: CommandKinds,
 ): ReadonlyArray<string> => {
-  const shape = shapeProblems(pipeline, offers, plugins);
+  const shape = shapeProblems(pipeline, offers, kinds);
   if (shape.length > 0) return shape;
 
   const wired = graphOf(pipeline);
@@ -1237,8 +1237,12 @@ const isExitRef = (text: string) => {
     (ref.block === undefined || exit.node === ref.block);
 };
 
-/** The checks that need no walk: names, wires, exits, filters, models and plugins. */
-const shapeProblems = (pipeline: Pipeline, offers: SeatOffers, plugins: Plugins): Array<string> => {
+/** The checks that need no walk: names, wires, exits, filters, models and kinds. */
+const shapeProblems = (
+  pipeline: Pipeline,
+  offers: SeatOffers,
+  kinds: CommandKinds,
+): Array<string> => {
   const problems: Array<string> = [];
   const ids = new Set<string>();
   for (const node of pipeline.nodes) {
@@ -1285,63 +1289,64 @@ const shapeProblems = (pipeline: Pipeline, offers: SeatOffers, plugins: Plugins)
     }
     if (node.kind === "agent" || node.kind === "command") problems.push(...exitProblems(node));
     if (node.kind === "agent") problems.push(...modelProblems(node, offers), ...varProblems(node));
-    if (node.kind === "command") problems.push(...commandProblems(node, plugins));
+    if (node.kind === "command") problems.push(...commandProblems(node, kinds));
   }
   return problems;
 };
 
 /**
- * Why a command block cannot run its plugin: the plugin is not in the file,
+ * Why a command block cannot run its command: the command is not in the file,
  * it does not declare everything the block wires, the block leaves a required
- * parameter unset, or an outside plugin does not say whether a retry is safe
+ * parameter unset, or an outside command does not say whether a retry is safe
  * (`docs/command-blocks.md`, section 3).
  */
-const commandProblems = (node: CommandNode, plugins: Plugins): ReadonlyArray<string> => {
-  const plugin = plugins[node.of];
-  if (plugin === undefined) return [`${node.id}: the plugin ${node.of} is not in the plugins file`];
+const commandProblems = (node: CommandNode, kinds: CommandKinds): ReadonlyArray<string> => {
+  const commandKind = kinds[node.of];
+  if (commandKind === undefined)
+    return [`${node.id}: the command ${node.of} is not in the commands file`];
   const problems: Array<string> = [];
-  const declared = new Map(plugin.exits.map((exit) => [exit.id, exit.name]));
+  const declared = new Map(commandKind.exits.map((exit) => [exit.id, exit.name]));
   for (const exit of node.exits) {
     const name = declared.get(exit.id);
     if (name === undefined) {
-      problems.push(`${node.id}: the exit ${exit.id} is not declared by the plugin ${node.of}`);
+      problems.push(`${node.id}: the exit ${exit.id} is not declared by the command ${node.of}`);
     } else if (name !== exit.name) {
       problems.push(
-        `${node.id}: the exit ${exit.id} is named ${exit.name}, and the plugin names it ${name}`,
+        `${node.id}: the exit ${exit.id} is named ${exit.name}, and the command names it ${name}`,
       );
     }
   }
   // The runner names an exit the block holds; a declared exit the block left
   // out gives it nowhere to go. An unwired exit stays on the block as a loose
   // end, so presence is what matters, not the wire.
-  for (const declaredExit of plugin.exits) {
+  for (const declaredExit of commandKind.exits) {
     if (!node.exits.some((exit) => exit.id === declaredExit.id)) {
       problems.push(
-        `${node.id}: the plugin ${node.of} declares the exit ${declaredExit.name}, and the block does not hold it`,
+        `${node.id}: the command ${node.of} declares the exit ${declaredExit.name}, and the block does not hold it`,
       );
     }
   }
-  for (const param of plugin.params) {
+  for (const param of commandKind.params) {
     if (node.set[param.name] === undefined) {
       if (node.of === "check" && param.name === "command") {
         problems.push(`${node.id}: a check runs a command, and it names none`);
       } else {
-        problems.push(`${node.id}: the plugin ${node.of} needs the parameter ${param.name}`);
+        problems.push(`${node.id}: the command ${node.of} needs the parameter ${param.name}`);
       }
     }
   }
   const command = node.set["command"];
-  if (plugin.command === undefined) {
-    if (!plugin.params.some((param) => param.name === "command") && command === undefined) {
-      problems.push(`${node.id}: the plugin ${node.of} runs a command, and it names none`);
+  if (commandKind.command === undefined) {
+    if (!commandKind.params.some((param) => param.name === "command") && command === undefined) {
+      problems.push(`${node.id}: the command ${node.of} runs a command, and it names none`);
     }
   }
   if (typeof command === "string" && command.trim() === "" && node.of === "check") {
     problems.push(`${node.id}: a check runs a command, and it names none`);
   }
-  if (plugin.boundary === "outside" && plugin.idempotent === undefined) {
+  if (commandKind.boundary === "outside" && commandKind.idempotent === undefined) {
     problems.push(
-      `${node.id}: the outside plugin ${node.of} does not say whether a retry is safe (idempotent)`,
+      `${node.id}: the outside command ${node.of} does not say whether a retry is safe (idempotent)`,
     );
   }
   return problems;
@@ -1815,7 +1820,7 @@ const describe = (node: PipelineNode): string => {
       return `${node.id}: ${node.role} on ${node.model}`;
     case "command": {
       const command = node.set["command"];
-      return `${node.id}: ${typeof command === "string" ? `runs ${command}` : `the ${node.of} plugin`}`;
+      return `${node.id}: ${typeof command === "string" ? `runs ${command}` : `the ${node.of} command`}`;
     }
     case "land":
       return `${node.id}: ${node.how ?? "merge"}${node.onto === undefined ? "" : ` onto ${node.onto}`}`;

@@ -4,10 +4,10 @@ import { Effect, Schema as S } from "effect";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHECK_PLUGIN, Plugin, PluginsFile, pluginsOf } from "./plugins.ts";
-import { readPlugins, updatePlugins } from "./plugins-file.ts";
+import { CHECK_COMMAND, CommandKind, CommandKindsFile, kindsOf } from "./command-kinds.ts";
+import { readCommandKinds, updateCommandKinds } from "./command-kinds-file.ts";
 
-const folder = mkdtempSync(join(tmpdir(), "foreman-plugins-test-"));
+const folder = mkdtempSync(join(tmpdir(), "foreman-kinds-test-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
 const run = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices>) =>
@@ -28,9 +28,9 @@ const notify = {
   timeoutMinutes: 2,
 } as const;
 
-describe("a plugin entry", () => {
+describe("a command entry", () => {
   test("defaults its flags, empty lists and timeout", () => {
-    const entry = S.decodeSync(Plugin)({
+    const entry = S.decodeSync(CommandKind)({
       boundary: "inside",
       ground: "worktree",
       exits: [{ id: "ok", name: "ok" }],
@@ -48,7 +48,7 @@ describe("a plugin entry", () => {
   });
 
   test("keeps an omitted command, so the block's command parameter is the argv", () => {
-    const entry = S.decodeSync(Plugin)({
+    const entry = S.decodeSync(CommandKind)({
       boundary: "inside",
       ground: "proving",
       exits: [{ id: "passed", name: "passed" }],
@@ -58,14 +58,14 @@ describe("a plugin entry", () => {
 
   test("refuses a boundary or ground it does not name", () => {
     expect(() =>
-      S.decodeUnknownSync(Plugin)({
+      S.decodeUnknownSync(CommandKind)({
         boundary: "sideways",
         ground: "worktree",
         exits: [],
       }),
     ).toThrow();
     expect(() =>
-      S.decodeUnknownSync(Plugin)({
+      S.decodeUnknownSync(CommandKind)({
         boundary: "inside",
         ground: "elsewhere",
         exits: [],
@@ -74,76 +74,76 @@ describe("a plugin entry", () => {
   });
 });
 
-describe("the plugins file", () => {
+describe("the commands file", () => {
   test("a missing file holds only the built-in check", async () => {
-    const read = await run(readPlugins(join(folder, "missing.json")));
+    const read = await run(readCommandKinds(join(folder, "missing.json")));
     expect(read).toEqual({
-      value: { plugins: { check: CHECK_PLUGIN } },
+      value: { commands: { check: CHECK_COMMAND } },
       error: undefined,
       text: undefined,
     });
-    expect(pluginsOf(read.value).check).toEqual(CHECK_PLUGIN);
+    expect(kindsOf(read.value).check).toEqual(CHECK_COMMAND);
   });
 
   test("an entry round-trips through the schema and the file", async () => {
     const path = join(folder, "round-trip.json");
-    writeFileSync(path, JSON.stringify({ plugins: { "notify-landed": notify } }, null, 2));
-    const first = await run(readPlugins(path));
+    writeFileSync(path, JSON.stringify({ commands: { "notify-landed": notify } }, null, 2));
+    const first = await run(readCommandKinds(path));
     expect(first.error).toBeUndefined();
-    expect(first.value.plugins["notify-landed"]!).toEqual({
+    expect(first.value.commands["notify-landed"]!).toEqual({
       ...notify,
       exitFromStatus: false,
       compareBase: false,
     });
 
     await run(
-      updatePlugins(path, (file) => ({
+      updateCommandKinds(path, (file) => ({
         ...file,
-        plugins: {
-          ...file.plugins,
-          "notify-landed": { ...file.plugins["notify-landed"]!, timeoutMinutes: 3 },
+        commands: {
+          ...file.commands,
+          "notify-landed": { ...file.commands["notify-landed"]!, timeoutMinutes: 3 },
         },
       })),
     );
-    const again = await run(readPlugins(path));
-    expect(again.value.plugins["notify-landed"]?.timeoutMinutes).toBe(3);
+    const again = await run(readCommandKinds(path));
+    expect(again.value.commands["notify-landed"]?.timeoutMinutes).toBe(3);
     expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
   test("an update writes the file as stored, adding no built-in check", async () => {
     const path = join(folder, "stored.json");
-    writeFileSync(path, JSON.stringify({ plugins: { n: notify } }));
+    writeFileSync(path, JSON.stringify({ commands: { n: notify } }));
     await run(
-      updatePlugins(path, (file) => ({
+      updateCommandKinds(path, (file) => ({
         ...file,
-        plugins: { ...file.plugins, n: { ...file.plugins["n"]!, timeoutMinutes: 4 } },
+        commands: { ...file.commands, n: { ...file.commands["n"]!, timeoutMinutes: 4 } },
       })),
     );
     const written = JSON.parse(readFileSync(path, "utf8"));
-    expect(Object.keys(written.plugins)).toEqual(["n"]);
-    expect(written.plugins.check).toBeUndefined();
-    expect(written.plugins.n.timeoutMinutes).toBe(4);
+    expect(Object.keys(written.commands)).toEqual(["n"]);
+    expect(written.commands.check).toBeUndefined();
+    expect(written.commands.n.timeoutMinutes).toBe(4);
 
-    const read = await run(readPlugins(path));
-    expect(read.value.plugins.check).toEqual(CHECK_PLUGIN);
-    expect(read.value.plugins["n"]?.timeoutMinutes).toBe(4);
+    const read = await run(readCommandKinds(path));
+    expect(read.value.commands.check).toEqual(CHECK_COMMAND);
+    expect(read.value.commands["n"]?.timeoutMinutes).toBe(4);
   });
 
   test("a file that does not decode says why, and an update refuses it", async () => {
     const path = join(folder, "broken.json");
-    writeFileSync(path, JSON.stringify({ plugins: { bad: { boundary: "sideways" } } }));
-    const read = await run(readPlugins(path));
-    expect(read.value).toEqual({ plugins: { check: CHECK_PLUGIN } });
+    writeFileSync(path, JSON.stringify({ commands: { bad: { boundary: "sideways" } } }));
+    const read = await run(readCommandKinds(path));
+    expect(read.value).toEqual({ commands: { check: CHECK_COMMAND } });
     expect(read.error).toContain("does not decode");
 
-    const refused = await run(Effect.flip(updatePlugins(path, (file) => file)));
+    const refused = await run(Effect.flip(updateCommandKinds(path, (file) => file)));
     expect(refused._tag).toBe("RewriteError");
     expect(readFileSync(path, "utf8")).toContain("sideways");
   });
 
   test("an operator's check entry replaces the built-in one", () => {
-    const file = S.decodeSync(PluginsFile)({
-      plugins: {
+    const file = S.decodeSync(CommandKindsFile)({
+      commands: {
         check: {
           boundary: "inside",
           ground: "proving",
@@ -151,6 +151,6 @@ describe("the plugins file", () => {
         },
       },
     });
-    expect(pluginsOf(file).check!.exits).toEqual([{ id: "green", name: "green" }]);
+    expect(kindsOf(file).check!.exits).toEqual([{ id: "green", name: "green" }]);
   });
 });

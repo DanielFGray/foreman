@@ -787,7 +787,7 @@ export const summaryOf = (node: DrawnNode): string => {
       const command = node.set["command"];
       return typeof command === "string" && command !== ""
         ? `runs ${command}`
-        : `the ${node.of} plugin`;
+        : `the ${node.of} command`;
     }
     case "check":
       return node.command === "" ? "names no command" : `runs ${node.command}`;
