@@ -4,9 +4,9 @@
 // itself, apart from foreman's quota reading, so the popup shows everything
 // the service reports: windows with pace, balances and sections.
 //
-// Only the floor copy reads the services (`startUsage`) and publishes the
-// snapshot through shared(USAGE). A segment's click opens the popup, another
-// copy of this mod with `part: "usage"`, which renders what the floor
+// Only the window bar's copy (`chrome-bar.js`) reads the services
+// (`startUsage`) and publishes the snapshot through shared(USAGE). A segment's click opens the popup, another
+// copy of this mod with `part: "usage"`, which renders what the bar
 // publishes and asks it to read again with the `factory.refresh` command.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -71,6 +71,7 @@ export const usageSegments = (t) => {
         .justify_center()
         .rounded(4)
         .hover((s) => s.bg(t.hover))
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_click(() => requestRefresh(null))
         .child(svg(`${ICONS}/refresh.svg`).size(11).text_color(t.muted).when(data.busy, (e) => e.spin(1000))),
     );
@@ -136,6 +137,8 @@ function segment(t, reading) {
     .items_center()
     .rounded(4)
     .hover((s) => s.bg(t.hover))
+    // The window bar drags the window on a press it does not stop.
+    .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
     .on_click(() => openOverlay({ mod: "factory", kind: "popup", props: { part: "usage", panel: reading.id }, width: PANEL_WIDTH }))
     .child(div().text_color(t.foreground).child(reading.name))
     .when(worst, (el) => el.child(meter(t, worst.used)))

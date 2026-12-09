@@ -84,7 +84,7 @@ import { readAsk, sendAnswer, stillShown } from "./question-send.js";
 import { questionCard } from "./question-view.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
-import { startUsage, usagePanel, usageSegments } from "./usage-bar.js";
+import { usagePanel } from "./usage-bar.js";
 import { ageText, chipMenu, spaceMenu, spaceRows } from "./menu.js";
 import { initMenu, menuSize, menuView } from "./menu-view.js";
 import { initSay, openSay, sayView } from "./say-view.js";
@@ -135,7 +135,6 @@ export default class Factory extends View {
     if (this.part === "evidence") return initEvidence(this, cx);
     if (this.part === "pipeline") return initPipeline(this, cx);
     if (this.part === "usage") return;
-    startUsage(cx);
     this.factory = null;
     // Where each alert is marked on the floor (`alertMarksOf`), kept with the last factory.
     this.marks = alertMarksOf([]);
@@ -1345,8 +1344,7 @@ export default class Factory extends View {
           )
           .when(this.following !== null, (el) =>
             el.child(div().flex_none().text_color(t.accent).child(`following ${this.following}`)),
-          )
-          .child(usageSegments(t)),
+          ),
       );
   }
 

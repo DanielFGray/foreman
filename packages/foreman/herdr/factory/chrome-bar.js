@@ -3,11 +3,14 @@
 // with `window_drag: true`; the empty gap between the two groups takes the
 // press and drags the window, and every button stops its press.
 //
-// Left group: panel toggles, palette, settings. Right group: the shown
-// space's machine and branch, the clock, then the window buttons where the
-// system draws none. Add a group's items inside
+// Left group: panel toggles, palette, settings. Right group: the plan usage
+// of every signed-in agent service (`usage-bar.js`), the shown space's
+// machine and branch, the clock, then the window buttons where the system
+// draws none. The bar is in every layout and every space, so what is global
+// to the machine (the accounts' quotas) lives here, not on the floor. Add a group's items inside
 // `left` or `right` below.
 import { div } from "gpui-kit";
+import { startUsage, usageSegments } from "./usage-bar.js";
 import { button } from "./parts.js";
 import { h_flex } from "gpui-base";
 import { checking, keys, layout, run, shared, spaces, updates, window as windowState } from "herdr";
@@ -24,6 +27,7 @@ import {
 
 export const initBar = (view, cx) => {
   view.panels = { space: undefined, pending: null };
+  if (!checking()) startUsage(cx);
   // The clock shows minutes, so a redraw every 15 seconds is never a minute late.
   cx.timer.every(15_000, () => cx.notify());
 };
@@ -63,6 +67,7 @@ export const chromeBar = (t, view) => {
   const right = h_flex()
     .gap(4)
     .items_center()
+    .child(usageSegments(t))
     .child(
       div()
         .px(6)
