@@ -1,0 +1,250 @@
+# Plugins: a tiny canvas core, and everything else a plugin
+
+Status: decided with the operator on 2026-12-09. No code yet. The work is
+filed under the canvas epic.
+
+## Goal
+
+The canvas (`packages/foreman-canvas`) replaces herdr-app with a small core.
+Every other feature is a plugin. A user, or an agent in one of the canvas's
+own terminals, writes a plugin, and it appears on the canvas while they work.
+
+The design takes its plugin ideas from amux (a terminal multiplexer that
+foreman's author built before hc), and its rendering from `effect/ui`.
+
+Before this design, a command-block kind was also called a plugin
+(`docs/command-blocks.md`). It is renamed to a **command**, defined in
+`commands.json`, so that "plugin" has one meaning.
+
+Terms, each defined once:
+
+- **Plugin**: a trusted TypeScript module that the plugin host loads. It
+  declares the services it needs (`inject`) and the services it may publish
+  (`provide`).
+- **Plugin host**: the Bun process that runs plugins. It is a client of
+  `foreman serve` and a server for canvas clients.
+- **Mod**: a trusted GDScript scene or script that the canvas loads. A mod
+  draws one Mount natively (see below). Mods are the Godot half of a plugin.
+- **View**: an `effect/ui` component that a plugin shows on the canvas.
+- **Vocabulary**: the closed set of element tags and props that a view may
+  use. The canvas draws every tag in it.
+- **WireHost**: the `effect/ui` `Host` that the plugin host gives to each view.
+  It sends node operations to a canvas client in place of drawing them.
+- **Mount**: `effect/ui`'s name for work that an element starts with its
+  node. Here a Mount names native drawing that a mod may supply.
+- **Slot**: a place on the canvas where a view's root goes.
+- **Generation**: one loaded instance of a plugin. A reload makes a new one.
+
+## Processes and wires
+
+```
+ canvas (Godot) ──ws 1: UI contract──▶ foreman serve (dispatcher, UI server)
+      │                                     ▲
+      └──ws 2: plugin contract──▶ plugin host ┘ (a client of serve's contract)
+```
+
+- `foreman serve` starts the plugin host when none runs, and connects to the
+  one that does. A serve restart does not stop the plugin host. serve
+  restarts after every foreman commit that lands, and plugin state must not
+  reset that often. The plugin host reconnects to serve when serve comes back.
+- The canvas opens a second Effect RPC WebSocket straight to the plugin host,
+  with the same JSON framing as `src/ui_client.gd`. serve does not forward
+  plugin traffic.
+- A plugin that hangs or crashes cannot stall the dispatcher, because they do
+  not share a process.
+
+## The plugin host core
+
+The plugin host core is a port of amux's plugin host. It applies the Cordis
+model (Shi, Zhang and Cui, *A Programming Paradigm for Spatiotemporal
+Composability*, arXiv 2608.25512):
+
+- **Revertible effects.** Every contribution a plugin makes returns its own
+  undo. In Effect terms, a contribution is a finalizer in the plugin's scope.
+  Unloading a plugin closes its scope, which reverts its contributions in
+  reverse order (paper §3.1).
+- **Reactive coeffects.** A plugin activates when every service it injects
+  has a provider. It deactivates when one goes away (§3.2). A provider stays
+  readable while its dependents tear down (§4.2, L-Unload).
+- **Failure is a state.** A plugin whose activation fails stays failed with
+  its error. It retries only when its code or configuration changes (§4.4).
+- **Stage beside, then commit.** A reload runs the new generation beside the
+  old one, and it becomes visible only when it activated. A failed reload
+  never shows. This is amux's design, and it is safer for a UI than the
+  paper's swap-then-roll-back (§5.2.2, Alg. 10).
+
+Port from amux's `packages/amux/src/plugin/` on its `develop` branch:
+`host.ts` (lifecycle, the operation queue, dependents-first teardown,
+prepare/publish/discard), the service slots in `services.ts`, `stale.ts` and
+`last-good.ts` (module reload and the last good copy), `compat.ts` (engine
+range, renamed to `engines.foreman`) and `kv.ts`. Rewrite
+`contributions.ts` without solid-js: the committed generation map is an
+Effect `SubscriptionRef`. Leave the amux workspace tags, `ui-announcement.ts`
+and the OpenTUI parts behind.
+
+Fix three gaps that amux has:
+
+1. **Withdraw deactivates.** Today a provider that withdraws a service while
+   it stays loaded leaves its dependents running
+   (`services.dependentsOf` has no production caller). A withdrawal must
+   deactivate every plugin whose committed view named that provider.
+2. **Cycles are reported.** A dependency cycle leaves plugins waiting forever
+   in silence. The host reports a cycle at load from the declarations alone
+   (§6.5).
+3. **kv persists.** `ctx.kv` writes to a file, so panel state outlives a
+   plugin-host restart.
+
+## Foreman as services
+
+Each part of serve's contract that plugins use is a service key in the plugin
+host: for example the `Factory` and `Pipeline` streams, and the project,
+policy and task calls. One provider owns the RPC connection behind those
+keys. When the connection drops, the provider withdraws its keys, and the
+plugins that inject them deactivate and wait. When serve comes back, they
+activate again. This is the paper's remote provider (§6.2): every remote
+interface is asynchronous and can be cancelled.
+
+An action that changes foreman (pause, grant, file a task, send keys to a
+terminal) leaves the boundary of what the host can undo (§6.1). Unloading the
+plugin that sent it does not revert it.
+
+## Authority
+
+Plugins have full trust for now: the plugin host may call every verb in
+serve's contract. This includes plugins an agent wrote and loaded live, so an
+agent-written plugin can change foreman policy. Per-plugin grants come later:
+policy and project verbs will need a grant that the operator writes in
+configuration.
+
+## Plugin UI: `effect/ui` over a WireHost
+
+A view is an `effect/ui` component: Schemas for its props, Model, messages and
+events, with pure `init`, `update` and `view`. Commands run its side effects.
+This is the same stack that roamancer's fleet view uses, with one component
+drawn by `Html` in the browser and by `@effect/ui-opentui` in a terminal.
+
+- **The vocabulary** is foreman's own, small and closed: `stack`, `row`,
+  `text`, `button`, `input`, `list`, `panel` and `terminal` (an hc terminal's
+  card). It is declared with `View.Vocabulary` and `Component.withElements`,
+  as `@effect/ui-opentui` declares OpenTUI's. Its layout rules are simple
+  enough for Godot Containers. The tree holds no Godot types, so a web client
+  can draw the same vocabulary later.
+- **The WireHost** implements `effect/ui`'s `Host<Node>`. The Host API is
+  synchronous and asks for `parentOf` and `nextOf`. So the WireHost keeps a
+  copy of the node tree, with an id for each node. It queues one operation per
+  call (create, set text, set prop, insert before, remove) and sends the queue
+  as one patch on `commit`. The `effect/ui` renderer computes the diff; the
+  canvas only applies patches to Godot nodes.
+- **Props are data.** The vocabulary gives each prop a Schema, and the
+  WireHost encodes props with it. A prop that cannot be encoded is a defect
+  at the call site.
+- **Events.** Handlers stay in the plugin host (`setEvents`), because a
+  handler is an opaque value. The canvas sends `(node id, event name,
+  payload)`. The WireHost finds the handler and calls `dispatch`. An event for
+  a node or generation that is gone is dropped.
+- **One root per client.** The plugin host mounts each view once per canvas
+  connection, with that connection's WireHost. Each client has its own view
+  Model. State that clients share lives in a plugin service. A client that
+  reconnects gets a fresh mount, which starts with a full patch.
+- **Reload.** The plugin host core owns reload. A new generation of a plugin
+  mounts its views again, so a view's Model starts fresh unless the plugin
+  kept it in `kv` or a service. `effect/ui`'s own `hot` hook can later keep
+  component Models across a reload. That hook runs only in development
+  builds.
+- **Tests.** `effect/ui/testing` (Story, Scene and TestHost) tests a view with
+  no canvas. The WireHost's patch output is a pure function of host calls,
+  with a test for each bug found.
+
+The patch, event and Command Schemas are part of the plugin contract.
+`tools/contract.ts` writes them to `contract/*.schema.json` beside the UI
+contract, and the canvas decodes against them.
+
+## Native drawing: a Mount and its fallback
+
+An element may carry a Mount, for example `foreman.Belt`, together with plain
+children as its fallback. The WireHost's `runsMounts` function sends the
+Mount's `name` and its `args` (encoded with the Mount's `argsSchema`) to the
+client. A canvas with a mod for that name draws it natively and hides the
+fallback. A canvas without one, or a future web client, draws the fallback.
+A native drawing reports back through the Mount's `send`, so a 3D object can
+emit events.
+
+A mod can replace only an element whose author put a Mount on it. On the TS
+side, an `effect/ui` Feature already lets a Layer swap a component. Mount
+names are namespaced by plugin (`plugin.Name`), so they do not collide.
+
+## Placement
+
+The canvas epic's rule decides the slot kind: anything about one project or
+terminal is drawn in the world at that place; anything about the whole fleet,
+or that needs the operator wherever the camera is, is fixed on screen.
+
+- **HUD slots** are fixed on screen: left, right, top, bottom and overlay. They
+  come first.
+- **World slots** are pinned to a project or a terminal card and move with
+  the camera. They come second, with input and zoom level of detail for text.
+
+## Canvas Commands
+
+The plugin host offers Commands that act on the client that drew the view:
+`FocusTerminal`, `PanTo` and `Attach`. The WireHost forwards each one to its
+client. A needs-you row uses `PanTo` to fly the camera to its project.
+
+## Mods
+
+Mods are trusted GDScript scenes and scripts in
+`$XDG_CONFIG_HOME/foreman/canvas-mods/`. Each mod claims one or more Mount
+names. The canvas loads mods at start and loads a mod again when its file
+changes.
+
+## Live authoring
+
+An agent in a canvas terminal writes a plugin, and the operator sees it at
+once:
+
+- The plugin host watches a development folder,
+  `$XDG_CONFIG_HOME/foreman/plugins/`, and reloads a plugin when its files
+  change.
+- `foreman plugins status --json` lists each plugin's generation and state,
+  and the error of a failed one, so the agent can read why its plugin did not
+  load.
+- A skill tells agents how to write a plugin, a view and a mod.
+- A plugin worth keeping lands through the normal foreman pipeline (review,
+  verify) into `packages/foreman-plugins/plugins/<name>/`, with its TS and
+  GDScript together. Configuration names the plugins to load; a bare plugin
+  host loads none.
+
+## Agents as plugins
+
+The first agent plugin drives agents in hc terminals: it starts an agent,
+sends it a prompt and keys, and the canvas draws its terminal as a card. A
+port of amux's in-process agent harness (an Effect AI agent loop with a chat
+panel) comes later, as its own task.
+
+## What stays in the canvas core
+
+Camera, input routing, the terminal cards and their level of detail, the
+patch applier, the slot containers, and the mod loader. The production line,
+CRT, the top bar, alerts, tooltips, the palette and minimap, the models board,
+doctor checks, the tasks window, the pipeline editor and the history glance
+are plugins. Features that the core has today move out one task at a time,
+the production line first: a plugin reads `Pipeline`, and a mod draws the
+line.
+
+## Where this differs from amux's design
+
+amux's `ARCHITECTURE.md` planned three things this design does not use:
+
+- A hand-made plain-data widget tree with its own diff. `effect/ui` with a
+  WireHost replaces it.
+- A component-kind broker, where clients report the kinds they draw and the
+  daemon expands the rest. A Mount with a fallback replaces it.
+- Downloading a plugin's UI code into each client. Only patches cross the
+  wire.
+
+## Open points
+
+- Per-plugin grants for policy and project verbs.
+- Whether `effect/ui`'s `hot` hook should keep view Models across a reload.
+- `effect/ui` is marked `@stability unstable`. A breaking release changes the
+  WireHost and the vocabulary.
