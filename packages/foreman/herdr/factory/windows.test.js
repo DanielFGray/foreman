@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   pipelineSpec,
+  tasksSpec,
   placementOf,
   routeOf,
   terminalWindowSpec,
@@ -189,3 +190,17 @@ describe("routeOf", () => {
   });
 });
 
+
+describe("pipelineSpec task", () => {
+  test("carries the task to select only when there is one", () => {
+    expect("task" in pipelineSpec("api").props).toBe(false);
+    expect(pipelineSpec("api", undefined, "ts-1").props.task).toBe("ts-1");
+  });
+});
+
+describe("tasksSpec", () => {
+  test("is a keyed window for the project's tasks part", () => {
+    expect(tasksSpec("api")).toMatchObject({ key: "tasks-api", props: { part: "tasks", project: "api" } });
+    expect(tasksSpec("api").key).not.toBe(tasksSpec("web").key);
+  });
+});

@@ -10,7 +10,8 @@ export const CARD_WIDTH = 340;
 const STATE_ORDER = ["blocked", "running", "waiting", "parked", "ended", "idle", "gone"];
 
 // `on` has `say(cx)`, `edit(cx)` (opens the project's pipeline window,
-// where a project with no pipeline starts one) and `select(key, cx)` (selects a
+// where a project with no pipeline starts one), `tasks(cx)` (opens its Tasks
+// window) and `select(key, cx)` (selects a
 // task on the floor); `parts` has the
 // elements the floor builds: `badge`, `hands` (the terminal chips, ending in
 // the start button), `alert` (each or null); `colour(t, state)` is a token
@@ -90,6 +91,15 @@ const header = (t, data, z, on, parts) =>
         "message-square",
         "Add work: tell this project's intake agent what needs doing.",
         (cx) => on.say(cx),
+      ),
+    )
+    .child(
+      iconButton(
+        t,
+        `tasks-${data.project}`,
+        "list-tree",
+        "Open the tasks: what waits for what, and what is in progress.",
+        (cx) => on.tasks(cx),
       ),
     )
     .child(
