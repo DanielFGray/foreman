@@ -235,6 +235,44 @@ export const githubTracker = (
         return Option.some(itemOf(project, read.repo, issue));
       }).pipe(Effect.mapError(fail(`show ${task}`)));
 
+    /**
+     * Makes `second` wait for `first` with GitHub's `addBlockedBy`, which takes
+     * the two issues' node ids, so each is read by number first. An edge the
+     * project's snapshot already shows is not written again.
+     */
+    const blocks = (first: string, second: string) =>
+      Effect.gen(function* () {
+        const blocker = yield* issueOf(first);
+        const blocked = yield* issueOf(second);
+        const read = yield* snapshot(blocked.project);
+        const blockerRepo = yield* repoOf(blocker.project);
+        const existing = read.issues
+          .get(blocked.number)
+          ?.blockedBy.nodes.some(
+            (node) =>
+              node.number === blocker.number && node.repository.nameWithOwner === blockerRepo,
+          );
+        if (existing === true) return;
+        const nodeId = (repo: string, number: number) =>
+          Effect.gen(function* () {
+            const [owner = "", name = ""] = repo.split("/");
+            const data = yield* github.graphql(nodeIdQuery, { owner, name, number });
+            const found = yield* decode(NodeIdData, `show ${repo}#${number}`)(data);
+            const id = found.repository?.issue?.id;
+            return id === undefined
+              ? yield* new TrackerError({
+                  command: `show ${repo}#${number}`,
+                  detail: "no such issue",
+                })
+              : id;
+          });
+        const blockerId = yield* nodeId(blockerRepo, blocker.number);
+        const blockedId = yield* nodeId(read.repo, blocked.number);
+        yield* github
+          .graphql(addBlockedByMutation, { issue: blockedId, blocker: blockerId })
+          .pipe(Effect.ensuring(forget(blocked.project)));
+      }).pipe(Effect.mapError(fail(`blocks ${first} ${second}`)));
+
     const claim = (task: string) =>
       writing("claim")(task, (repo, number) =>
         Effect.gen(function* () {
@@ -316,6 +354,7 @@ export const githubTracker = (
     return Tracker.of({
       refresh: (project) => refresh(project).pipe(Effect.mapError(fail(`read ${project}`))),
       lookup,
+      blocks,
       list: (filter) =>
         filter.project === undefined && filter.parent === undefined
           ? Effect.fail(
@@ -618,6 +657,21 @@ const singleQuery = `
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { issue(number: $number) { ${ISSUE_FIELDS} } }
 }`;
+
+const nodeIdQuery = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { issue(number: $number) { id } }
+}`;
+
+/** `AddBlockedByInput`: `issueId` is the issue that waits, `blockingIssueId` the one it waits for. */
+const addBlockedByMutation = `
+mutation($issue: ID!, $blocker: ID!) {
+  addBlockedBy(input: { issueId: $issue, blockingIssueId: $blocker }) { clientMutationId }
+}`;
+
+const NodeIdData = S.Struct({
+  repository: S.NullOr(S.Struct({ issue: S.NullOr(S.Struct({ id: S.String })) })),
+});
 
 const Repo = S.Struct({ nameWithOwner: S.String });
 

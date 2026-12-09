@@ -24,6 +24,7 @@ import { heavyCommand } from "./heavy-command.ts";
 import { intakeCommand } from "./intake-command.ts";
 import { linearCommand } from "./linear-auth.ts";
 import {
+  blocksCommand,
   listCommand,
   logCommand,
   queueCommand,
@@ -159,6 +160,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(queueCommand, storeServices),
     Command.provide(showCommand, storeServices),
     Command.provide(logCommand, storeServices),
+    Command.provide(blocksCommand, storeServices),
     Command.provide(listCommand, storeServices),
     Command.provide(runsCommand, storeServices),
     policyCommand,

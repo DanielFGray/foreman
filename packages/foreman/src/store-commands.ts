@@ -206,6 +206,27 @@ export const logCommand = Command.make("log", { id, message }, (args) =>
   }),
 ).pipe(Command.withDescription("Append to a task's log in its project's tracker"));
 
+const first = Argument.String("first").pipe(Argument.withDescription("The task that comes first"));
+const second = Argument.String("second").pipe(
+  Argument.withDescription("The task that waits for the first"),
+);
+
+/**
+ * Records that `second` waits for `first` in the tracker both tasks live in,
+ * which `ProjectTracker` picks from the ids. Agents record prerequisites
+ * through this rather than the tracker's own tool.
+ */
+export const blocksCommand = Command.make("blocks", { first, second }, (args) =>
+  Effect.gen(function* () {
+    yield* (yield* Tracker).blocks(args.first, args.second);
+    yield* Console.log(`${args.second} waits for ${args.first}`);
+  }),
+).pipe(
+  Command.withDescription(
+    "Record that the second task waits for the first; both tasks must be in one tracker",
+  ),
+);
+
 const inProject = Flag.String("project").pipe(
   Flag.withAlias("p"),
   Flag.withDescription("The project, which picks its tracker"),

@@ -94,6 +94,13 @@ export class Tracker extends Context.Service<
      * transaction on the connection it reads from, so its write is its read.
      */
     readonly claim: (task: string) => Effect.Effect<void, TrackerError>;
+    /**
+     * Records that `second` waits for `first`: `dependencies` then lists the
+     * edge, and `second` is not ready while `first` is open. Recording an
+     * edge that exists changes nothing. Both ends are in one tracker; the
+     * router refuses an edge across two.
+     */
+    readonly blocks: (first: string, second: string) => Effect.Effect<void, TrackerError>;
     /** Puts the task back among the ready work. */
     readonly reopen: (task: string) => Effect.Effect<void, TrackerError>;
     readonly complete: (task: string) => Effect.Effect<void, TrackerError>;
@@ -167,6 +174,8 @@ export const TasksTracker: Effect.Effect<Tracker["Service"], never, Tasks> = Eff
       ready: (project) => tasks.ready(project).pipe(as("ready")),
       logs: (task) => tasks.logs(task).pipe(as(`show ${task}`)),
       add: (task) => tasks.add(task).pipe(as(`add ${task.title}`)),
+      blocks: (first, second) =>
+        tasks.block(first, second).pipe(Effect.asVoid, as(`blocks ${first} ${second}`)),
       claim: move("start", "in_progress"),
       reopen: move("open", "open"),
       complete: move("done", "done"),
@@ -287,6 +296,14 @@ export const routeByProject = (
       return [...own, ...others.flat()];
     });
 
+  /** The tracker an id belongs to, by name, so two ids can be compared. */
+  const nameOfId = (id: string) => {
+    const project = projectOfId(id);
+    return project === undefined
+      ? Effect.succeed<TrackerName>("tasks")
+      : choices.pipe(Effect.map((policy) => trackerOf(policy, project)));
+  };
+
   return Tracker.of({
     refresh: (project) =>
       forProject(project).pipe(Effect.flatMap((tracker) => tracker.refresh(project))),
@@ -309,6 +326,17 @@ export const routeByProject = (
         : everywhere(adapters.tasks.ready(undefined), (tracker, each) => tracker.ready(each)),
     logs: byId((tracker, task) => tracker.logs(task)),
     add: (task) => forProject(task.project).pipe(Effect.flatMap((tracker) => tracker.add(task))),
+    blocks: (first, second) =>
+      Effect.gen(function* () {
+        const [from, to] = [yield* nameOfId(first), yield* nameOfId(second)];
+        if (from !== to) {
+          return yield* new TrackerError({
+            command: `blocks ${first} ${second}`,
+            detail: `${first} is in ${from} and ${second} is in ${to}; a dependency needs both tasks in one tracker`,
+          });
+        }
+        yield* adapters[from].blocks(first, second);
+      }),
     claim: byId((tracker, task) => tracker.claim(task)),
     reopen: byId((tracker, task) => tracker.reopen(task)),
     complete: byId((tracker, task) => tracker.complete(task)),

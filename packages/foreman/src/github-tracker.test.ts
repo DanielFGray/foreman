@@ -118,6 +118,54 @@ const paginatedScheduleGithub = () => {
 const graphqlCalls = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter((args) => args[1] === "graphql").length;
 
+describe("githubTracker blocks", () => {
+  const answerIds = (args: ReadonlyArray<string>) => {
+    const number = args.find((arg) => arg.startsWith("number="))?.slice(7);
+    return ok(JSON.stringify({ data: { repository: { issue: { id: `node-${number}` } } } }));
+  };
+
+  test("addBlockedBy names the waiting issue and its blocker by node id", async () => {
+    const gh = fakeGh((args) =>
+      args.some((arg) => arg.includes("addBlockedBy"))
+        ? ok(JSON.stringify({ data: { addBlockedBy: { clientMutationId: null } } }))
+        : args.some((arg) => arg.includes("issue(number: $number) { id }"))
+          ? answerIds(args)
+          : snapshot([node(1), node(2)]),
+    );
+    const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
+    await Effect.runPromise(Effect.flatMap(tracker, (t) => t.blocks("beta#1", "beta#2")));
+    const mutation = gh.calls.find((args) => args.some((arg) => arg.includes("addBlockedBy")))!;
+    expect(mutation).toContain("issue=node-2");
+    expect(mutation).toContain("blocker=node-1");
+  });
+
+  test("an edge the snapshot already shows is not written again", async () => {
+    const gh = fakeGh(() =>
+      snapshot([
+        node(1),
+        node(3, {
+          blockedBy: {
+            nodes: [{ number: 2, state: "OPEN", repository: { nameWithOwner: "o/r" } }],
+          },
+        }),
+      ]),
+    );
+    const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
+    await Effect.runPromise(Effect.flatMap(tracker, (t) => t.blocks("beta#2", "beta#3")));
+    expect(gh.calls.some((args) => args.some((arg) => arg.includes("addBlockedBy")))).toBe(false);
+  });
+
+  test("a task that is not a GitHub issue is refused before any write", async () => {
+    const gh = fakeGh(() => snapshot([node(1)]));
+    const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
+    const exit = await Effect.runPromiseExit(
+      Effect.flatMap(tracker, (t) => t.blocks("ts-1", "beta#1")),
+    );
+    expect(exit._tag).toBe("Failure");
+    expect(gh.calls).toEqual([]);
+  });
+});
+
 describe("githubTracker reads", () => {
   test("labeled reads include closed issues", async () => {
     const { calls, tracker } = closedScheduleGithub();

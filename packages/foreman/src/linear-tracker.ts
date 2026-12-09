@@ -244,6 +244,31 @@ export const linearTracker = (
         return Option.some(itemOf(project, read, issue));
       }).pipe(Effect.mapError(fail(`show ${task}`)));
 
+    /**
+     * Makes `second` wait for `first` with an `issueRelationCreate` of type
+     * `blocks`, which reads "`issueId` blocks `relatedIssueId`". An edge the
+     * project's snapshot already shows is not written again.
+     */
+    const blocks = (first: string, second: string) =>
+      Effect.gen(function* () {
+        const blocker = yield* issueOf(first);
+        const blocked = yield* issueOf(second);
+        const read = yield* snapshot(blocked.project);
+        const existing = read.issues.get(blocked.identifier);
+        if (
+          existing !== undefined &&
+          blockersOf(existing).some((each) => each.identifier === blocker.identifier)
+        )
+          return;
+        yield* mutate(`blocks ${first} ${second}`, relationCreateMutation, {
+          input: {
+            issueId: blocker.identifier,
+            relatedIssueId: blocked.identifier,
+            type: "blocks",
+          },
+        }).pipe(Effect.ensuring(forget(blocked.project)));
+      }).pipe(Effect.mapError(fail(`blocks ${first} ${second}`)));
+
     const claim = (task: string) =>
       writing("claim")(task, (read, identifier) =>
         Effect.gen(function* () {
@@ -289,6 +314,7 @@ export const linearTracker = (
     return Tracker.of({
       refresh: (project) => refresh(project).pipe(Effect.mapError(fail(`read ${project}`))),
       lookup,
+      blocks,
       // A closed issue the open list leaves out joins the snapshot at its first
       // `lookup`, so an issue still unknown here has no page to name.
       url: (task) =>
@@ -654,6 +680,11 @@ mutation($input: IssueCreateInput!) {
 const labelCreateMutation = `
 mutation($input: IssueLabelCreateInput!) {
   result: issueLabelCreate(input: $input) { success issueLabel { id } }
+}`;
+
+const relationCreateMutation = `
+mutation($input: IssueRelationCreateInput!) {
+  result: issueRelationCreate(input: $input) { success }
 }`;
 
 const commentMutation = `
