@@ -410,7 +410,10 @@ reading.
   says.
 - **The side panel** shows the selected token and the alerts, each with its
   actions. An action that ends or discards work (`cancel`, `close`, `kill`,
-  `complete`, `release`, `requeue-fresh`) asks for a second click.
+  `complete`, `release`, `requeue-fresh`) asks for a second click. Its `hide`
+  button hides it until the selection changes; while it is hidden, the top
+  bar has a panel icon that shows it again, and the status strip shows the
+  last action's result. Nothing floats over the cards.
 
 ## Connection
 

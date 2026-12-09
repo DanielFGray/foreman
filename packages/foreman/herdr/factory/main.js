@@ -1288,6 +1288,13 @@ export default class Factory extends View {
           ),
       )
       .child(chip(t, "tidy", "tidy", () => this.tidy()))
+      .when(this.sideHidden(), (el) =>
+        el.child(
+          iconButton(t, "side-show", "panel-right", "Show the panel: what needs you, and power", (cx) =>
+            this.showSide(true, cx),
+          ),
+        ),
+      )
       .when(this.following !== null, (el) =>
         el.child(chip(t, "stop following", "follow-stop", (cx) => (this.stopNavigating(), cx.notify()))),
       )
@@ -1300,6 +1307,15 @@ export default class Factory extends View {
           .overflow_hidden()
           .when(!live, (el) =>
             el.child(div().flex_none().text_color(t.blocked).child(this.connection)),
+          )
+          // The panel shows the last action's result; with it hidden, the strip does.
+          .when(this.sideHidden() && this.flash !== null, (el) =>
+            el.child(
+              div()
+                .flex_none()
+                .text_color(this.flash?.failed ? t.blocked : t.done)
+                .child(this.flash?.text ?? ""),
+            ),
           )
           .child(
             div()
@@ -1735,7 +1751,7 @@ export default class Factory extends View {
   // stopping at a column that is mostly empty. Past the floor's height it
   // scrolls.
   side(t) {
-    if (this.sideHiddenWith !== null && this.sideHiddenWith === this.selectionKey()) return this.sideButton(t);
+    if (this.sideHidden()) return div();
     const room = this.scroll.viewport_size().height - 2 * SIDE_MARGIN;
     const panel = v_flex()
       .id("side")
@@ -1795,28 +1811,10 @@ export default class Factory extends View {
       );
   }
 
-  // The hidden side panel: one button in its corner that shows it again, with
-  // the count of what needs the operator and the last action's result.
-  sideButton(t) {
-    const needs = this.factory === null ? 0 : this.needsYou().count;
-    const label = needs === 0 ? "panel" : `panel · needs you ${needs}`;
-    return h_flex()
-      .absolute()
-      .top(SIDE_MARGIN)
-      .right(SIDE_MARGIN)
-      .items_center()
-      .gap(6)
-      .when(this.flash !== null, (el) =>
-        el.child(
-          div()
-            .px(6)
-            .rounded(4)
-            .bg(t.surface)
-            .text_color(this.flash?.failed ? t.blocked : t.done)
-            .child(this.flash?.text ?? ""),
-        ),
-      )
-      .child(button(t, "side-show", label, (cx) => this.showSide(true, cx), { kind: needs === 0 ? "plain" : "danger" }));
+  // The panel is hidden until the selection changes: selecting something
+  // shows it again, with that thing in it.
+  sideHidden() {
+    return this.sideHiddenWith !== null && this.sideHiddenWith === this.selectionKey();
   }
 
   showSide(shown, cx) {
