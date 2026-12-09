@@ -94,8 +94,10 @@ describe("gridState", () => {
 });
 
 describe("meterOf", () => {
+  const MACHINE = POWER.machine;
+
   test("used is the total less what is available; the state follows the pressure", () => {
-    const meter = meterOf(POWER, 2 * GiB);
+    const meter = meterOf(MACHINE, 2 * GiB);
     expect(meter).toMatchObject({
       used: 13 * GiB,
       total: 15 * GiB,
@@ -105,23 +107,23 @@ describe("meterOf", () => {
     expect(meter.share).toBeCloseTo(13 / 15);
   });
 
-  test("the machine's CPU and its load ride along", () => {
-    const meter = meterOf(POWER, 2 * GiB);
+  test("the machine's CPU and its load ride along, and the tooltip says each in words", () => {
+    const meter = meterOf(MACHINE, 2 * GiB);
     expect(meter).toMatchObject({ cpu: "cpu 42%", load: "load 9.80" });
-    expect(meter.loads).toBe("load 9.8 8.1 6.4 (1, 5, 15 min)");
-    const blank = meterOf({ ...POWER, machine: { ...POWER.machine, cpu: null, load: null } }, 2 * GiB);
-    expect(blank).toMatchObject({ cpu: "cpu ?", load: null, loads: "no load reading" });
+    expect(meter.tip.split("\n")).toEqual([
+      "cpu 42% of all cores since the last reading",
+      "RAM 13 GB/15 GB used (87%)",
+      `memory pressure some ${MACHINE.psi.some}%, full ${MACHINE.psi.full}%: blackout`,
+      "load 9.8 8.1 6.4 (1, 5, 15 min)",
+    ]);
+    const blank = meterOf({ ...MACHINE, cpu: null, load: null, psi: null }, 2 * GiB);
+    expect(blank).toMatchObject({ cpu: "cpu ?", load: null, state: "ok" });
+    expect(blank.tip).toContain("no load reading");
+    expect(blank.tip).toContain("no memory pressure reading");
   });
 
-  test("the sparkline is the finest level's used bytes, oldest first", () => {
-    const meter = meterOf(POWER, 2 * GiB);
-    expect(meter.spark).toHaveLength(60);
-    expect(meter.spark.at(-1)).toBe(POWER.history[0].points.at(-1).used);
-  });
-
-  test("with no available figure the last history point stands in; with neither there is no meter", () => {
-    expect(meterOf(POWER, null).used).toBe(POWER.history[0].points.at(-1).used);
-    expect(meterOf({ ...POWER, history: [] }, null)).toBeNull();
+  test("with no machine or no available figure there is no meter", () => {
+    expect(meterOf(MACHINE, null)).toBeNull();
     expect(meterOf(null, 1)).toBeNull();
   });
 });

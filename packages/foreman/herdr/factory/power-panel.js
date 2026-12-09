@@ -1,5 +1,5 @@
-// What the power grid looks like on the floor: the RAM badge, the top-bar
-// meter and the side panel's power tab. The numbers and rules come from
+// What the power grid looks like: the floor's RAM badges and side-panel power
+// tab, and the window bar's machine meter. The numbers and rules come from
 // `power.js`; the state (`level`, `armed`) and the handlers belong to the
 // floor's view (`main.js`).
 import { div, svg } from "gpui-kit";
@@ -11,8 +11,6 @@ import { levelName } from "./power.js";
 
 // The mod's folder under the app root, where `svg` resolves paths.
 const ICONS = "mods/factory/icons";
-const SPARK_W = 44;
-const SPARK_H = 12;
 const GRAPH_W = 290;
 const GRAPH_H = 64;
 
@@ -28,26 +26,15 @@ export const badgeView = (t, entry, id, size) =>
     .tooltip(entry.tip)
     .child(entry.text);
 
-// The machine's RAM in the top bar: the "no power" icon while the grid is
-// under pressure, used against total, and the used memory over the last
-// minutes. A click opens the power tab.
-export const meterView = (t, meter, pressure, onClick) =>
+// The machine meter in the window bar (`meterOf`): CPU, the "no power" icon
+// while the grid is under pressure, RAM used against total, and the load.
+export const meterView = (t, meter) =>
   h_flex()
     .id("power-meter")
     .gap(4)
     .items_center()
     .px(4)
-    .rounded(4)
-    .cursor_pointer()
-    .hover((s) => s.bg(t.hover))
-    .tooltip(
-      `${meter.cpu} of all cores since the last reading\nRAM ${meter.text} used (${Math.round(meter.share * 100)}%)\n${
-        pressure === null
-          ? "no pressure reading"
-          : `pressure some ${pressure.some}%, full ${pressure.full}%: ${meter.state}`
-      }\n${meter.loads}`,
-    )
-    .on_click((_event, cx) => onClick(cx))
+    .tooltip(meter.tip)
     .child(div().min_w(48).text_color(t.muted).child(meter.cpu))
     .when(meter.state !== "ok", (el) =>
       el.child(svg(`${ICONS}/no-power.svg`).size(13).text_color(stateColour(t, meter.state))),
@@ -56,20 +43,6 @@ export const meterView = (t, meter, pressure, onClick) =>
       div()
         .text_color(meter.state === "ok" ? t.muted : stateColour(t, meter.state))
         .child(meter.text),
-    )
-    .child(
-      div()
-        .relative()
-        .flex_none()
-        .w(SPARK_W)
-        .h(SPARK_H)
-        .child(
-          strokeOf(
-            seriesPoints(meter.spark, SPARK_W, SPARK_H, meter.total),
-            1,
-            stateColour(t, meter.state),
-          ),
-        ),
     )
     .when(meter.load !== null, (el) => el.child(div().ml(4).text_color(t.muted).child(meter.load)));
 

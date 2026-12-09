@@ -172,12 +172,13 @@ reading.
     grey below a tenth of the machine, warm to a quarter, hot above. Hovering a
     badge shows the terminal's CPU and top processes; a card's
     badge adds its terminals and leftovers.
-  - _The meter_ in the top bar replaces the free-memory text: the machine's
-    CPU, used over total, a sparkline of the 5 s history level, the 1-minute
-    load (all three in the tooltip), and the grid state from memory
-    pressure: `brownout` when `some` reaches 10%, `blackout` when `full`
-    reaches 5% (both show the "no power" icon). Without a power reading the
-    old free-memory text stays. A click opens the power tab.
+  - _The meter_ is in the window bar (see "The window bar"): the machine's
+    CPU, RAM used over total, the 1-minute load, and the grid state from
+    memory pressure: `brownout` when `some` reaches 10%, `blackout` when
+    `full` reaches 5% (both show the "no power" icon). The tooltip says each
+    in words (`meterOf` in `power.js`). It reads the `Hud` stream, which
+    carries no history, so the meter has no sparkline; the power tab has the
+    graph. Without a power reading or a free-memory figure there is no meter.
   - _The power tab_ of the side panel (`info` and `power` switch at its top)
     has the history graph (used memory against the machine, and `some`
     pressure; a toggle picks the 5 s, 1 min, 10 min or 1 h level), the
@@ -369,13 +370,14 @@ reading.
   and files tasks at `open`; it never dispatches. Its terminal carries
   `fm.intake=<project>` and neither the fleet nor the task label, so the roster
   never reads it as a worker.
-- **The top bar** has its controls first, each as wide as its longest label:
-  the needs-you, working and idle counts, pause or resume, the say button,
-  running agents against slots with − and +, tidy, and stop following. The
-  status follows in one strip that clips at the right edge: a lost
-  connection, the dispatcher's state, the machine meter, the reading's time,
-  what the floor follows. A status that changes never
-  moves a control.
+- **The top bar** holds the floor's own controls, each as wide as its longest
+  label: the floor and production tabs, the needs-you, working and idle
+  counts, pause or resume, the say button, running agents against slots with
+  − and +, tidy, and stop following. The status follows in one strip that
+  clips at the right edge: a lost connection, the last action's result while
+  the side panel is hidden, the reading's time, what the floor follows. A
+  status that changes never moves a control. The fleet's state and the
+  machine meter are in the window bar, which every space shows.
 - **Plan usage** (`usage-bar.js`) is herdr-app's `usage` mod copied into
   this mod (Apache-2.0; `usage/` holds its unchanged probes, service and
   formatting, and is left out of the lint). It lives in the window bar
@@ -405,14 +407,34 @@ reading.
   press. The left group has the Files and Changes toggles (the layout's `panel`
   block; none when it has none; the shown panel is remembered per space in the
   mod's `localStorage`), the palette button and the settings button, with a dot
-  while an update waits. The right group has the shown space's machine and
-  branch (`whereText`), the wall clock and, only where
-  `window().buttons` says the system draws none, minimize, maximize and close.
-  `chrome.js` holds the pure parts.
+  while an update waits. The right group has the fleet, the plan usage
+  segments (see "Plan usage"), the shown space's machine and branch
+  (`whereText`), the wall clock and, only where `window().buttons` says the
+  system draws none, minimize, maximize and close. `chrome.js` holds the pure
+  parts.
+  - _The fleet_ comes from foreman's `Hud` stream (`docs/web-ui.md`), over the
+    bar's own connection to the UI server, not the floor's `Factory` stream
+    and not a shared value: every `setShared` re-renders every mod, too often
+    for a value that changes with each reading. It shows a state chip
+    (`running`, `paused`, `idle`, `failed`, `no dispatcher`, or `offline`
+    while the UI server does not answer), the needs-you count, running agents
+    against slots, and the machine meter. Each has a tooltip in plain words
+    (`fleetChip`, `needsYouChip`, `slotsChip`). While the connection is down
+    only the state chip shows, so no old value reads as current.
+  - _The needs-you count_ is the floor's: the `Hud`'s alert count plus every
+    herdr agent in state `blocked` whose terminal is none of the `Hud`'s task
+    terminals (`waitingAgents` in `floor.js`). A click stamps the shared value
+    `factory.needs-you-asked` with the time (one write per click), and shows
+    the floor's block when the layout hides it (`showFloorCommands`). The
+    floor reads the stamp when it draws and filters to the needs-you group, on
+    the floor tab, as its own needs-you button does; it sets the filter rather
+    than toggling it. A layout with no floor block has nothing to show, so the
+    click does nothing there.
 - **Needs you** counts foreman's alerts and every herdr agent in state
   `blocked` that is no token's agent (`needsYouOf` in `herdr/factory/floor.js`).
   The top bar shows it with the working and idle counts (`triageOf` in
-  `triage.js`; a task's agent counts once, and `done` counts as idle). A click
+  `triage.js`; a task's agent counts once, and `done` counts as idle), and the
+  window bar shows the same count in every space. A click
   on a count dims everything but that group's cards and chips, the same dimming
   as the switcher; a second click clears it. With the floor focused, N selects
   and scrolls to the next agent of the group (need-you when none is chosen) and

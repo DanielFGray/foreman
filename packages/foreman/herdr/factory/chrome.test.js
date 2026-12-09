@@ -1,13 +1,87 @@
 import { describe, expect, test } from "bun:test";
 import {
   clockText,
+  fleetChip,
+  needsYouChip,
   whereText,
   panelCommands,
   panelSync,
   panelToggles,
+  showFloorCommands,
+  slotsChip,
   updateReady,
   windowButtons,
 } from "./chrome.js";
+
+const HUD = {
+  dispatcher: { state: "running" },
+  running: 2,
+  slots: 4,
+  alerts: 1,
+  taskTerminals: ["t7"],
+  availableMemory: null,
+  machine: null,
+};
+
+describe("fleetChip", () => {
+  test("names the dispatcher's state", () => {
+    expect(fleetChip(HUD, "live")).toMatchObject({ text: "running", tone: "working" });
+    expect(fleetChip({ ...HUD, dispatcher: { state: "paused" } }, "live").text).toBe("paused");
+    expect(fleetChip({ ...HUD, dispatcher: { state: "idle" } }, "live").text).toBe("idle");
+  });
+
+  test("a failed dispatcher shows its reason in the tooltip", () => {
+    const chip = fleetChip({ ...HUD, dispatcher: { state: "failed", detail: "disk full" } }, "live");
+    expect(chip).toMatchObject({ text: "failed", tone: "blocked" });
+    expect(chip.tip).toContain("disk full");
+  });
+
+  test("no dispatcher, a lost server and no reading yet each say so, whatever the last value was", () => {
+    expect(fleetChip({ ...HUD, dispatcher: null }, "live").text).toBe("no dispatcher");
+    const lost = fleetChip(HUD, "lost: connection refused");
+    expect(lost).toMatchObject({ text: "offline", tone: "blocked" });
+    expect(lost.tip).toContain("connection refused");
+    expect(fleetChip(HUD, "connecting").text).toBe("connecting");
+    expect(fleetChip(null, "live").text).toBe("waiting");
+  });
+});
+
+describe("needsYouChip", () => {
+  test("adds foreman's alerts to the agents that wait, and says each in the tooltip", () => {
+    const chip = needsYouChip(HUD, 2);
+    expect(chip).toMatchObject({ count: 3, text: "3 need you" });
+    expect(chip.tip).toBe("1 from foreman, 2 agents wait for an answer. Click to show them on the floor.");
+  });
+
+  test("with nothing waiting the tooltip says so", () => {
+    expect(needsYouChip({ ...HUD, alerts: 0 }, 0)).toMatchObject({
+      count: 0,
+      tip: "Nothing waits on you.",
+    });
+  });
+});
+
+describe("slotsChip", () => {
+  test("gives running agents against slots", () => {
+    expect(slotsChip(HUD).text).toBe("2 running / 4 slots");
+  });
+});
+
+describe("showFloorCommands", () => {
+  const layout = (hidden) => ({
+    id: "root",
+    children: [
+      { id: "bar", content: { mod: "factory", props: { part: "bar" } }, hidden: true },
+      { id: "factory", content: { mod: "factory" }, hidden },
+    ],
+  });
+
+  test("shows the floor's block while the layout hides it, and only then", () => {
+    expect(showFloorCommands(layout(true))).toEqual([["layout.show", { id: "factory" }]]);
+    expect(showFloorCommands(layout(false))).toEqual([]);
+    expect(showFloorCommands({ id: "root", children: [] })).toEqual([]);
+  });
+});
 
 describe("windowButtons", () => {
   test("shows none where the system draws the window buttons", () => {
