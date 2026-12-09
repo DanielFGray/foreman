@@ -57,6 +57,8 @@ export const FactoryToken = S.Struct({
   url: S.NullOr(S.String),
   /** The hc terminal of the task's live agent, or null while it has none. */
   terminal: S.NullOr(S.String),
+  /** ISO instant the task's open run started, or null: where its elapsed time counts from. */
+  startedAt: S.NullOr(S.String),
 });
 export type FactoryToken = typeof FactoryToken.Type;
 

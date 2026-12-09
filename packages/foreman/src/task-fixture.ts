@@ -37,6 +37,7 @@ export const authorRun = (rung: string | undefined, over: RunOver = {}): Run => 
     rounds: Option.fromNullishOr(rounds),
     open: true,
     landed: false,
+    startedAt: Option.none(),
     ...rest,
   };
 };

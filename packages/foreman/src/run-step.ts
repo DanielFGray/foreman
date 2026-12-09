@@ -379,6 +379,7 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
       rounds: Option.none(),
       open: false,
       landed: false,
+      startedAt: Option.none(),
     },
   ];
 };
@@ -415,6 +416,7 @@ const opened = (task: Stepping, runs: ReadonlyArray<Run>, open: NewRunInput | un
           rounds: Option.fromNullishOr(open.rounds),
           open: true,
           landed: false,
+          startedAt: Option.none(),
         },
       ];
 

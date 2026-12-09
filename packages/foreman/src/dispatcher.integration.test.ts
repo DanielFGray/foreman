@@ -675,6 +675,7 @@ class World {
           rounds: Option.none(),
           open: true,
           landed: false,
+          startedAt: Option.none(),
         },
       ],
     }));

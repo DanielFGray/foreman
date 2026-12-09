@@ -7,6 +7,8 @@
 // line as "waits for <project> (n)". A project with no tokens and no trouble
 // is idle: it gets no line, only its name in the idle list.
 
+import { doingNow } from "./progress.js";
+
 export const LANE_NAMES = {
   blocked: "blocked",
   queue: "queue",
@@ -67,6 +69,8 @@ export const handsOf = (boxes, spaces, panes, skip, agents = []) => {
         tint: pane.program.tint,
         status: pane.status,
         title: pane.title,
+        // What its agent is doing now; empty for a plain shell.
+        doing: pane.status === null ? "" : doingNow(pane.title, agentAt.get(pane.terminal)?.title),
         folder: pane.cwd ?? space.folder,
       }));
     // A space's folder is where it was opened and can name another project

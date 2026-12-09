@@ -60,6 +60,7 @@ export const factoryOf = (
         actions: actionsOf.get(task.key) ?? [],
         url: null,
         terminal: null,
+        startedAt: null,
       })),
     ...reading.placements.map((placement): FactoryToken => ({
       key: placement.key,
@@ -74,6 +75,7 @@ export const factoryOf = (
       actions: actionsOf.get(placement.key) ?? [],
       url: placement.url,
       terminal: placement.terminal,
+      startedAt: placement.startedAt,
     })),
     ...reading.landed.map((task): FactoryToken => ({
       ...task,
@@ -85,6 +87,7 @@ export const factoryOf = (
       actions: actionsOf.get(task.key) ?? [],
       url: null,
       terminal: null,
+      startedAt: null,
     })),
   ];
   const links = linksOf(tokens);

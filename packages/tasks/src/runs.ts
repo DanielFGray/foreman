@@ -64,6 +64,8 @@ export const Run = S.Struct({
   open: S.Boolean,
   /** The author run foreman landed when the task completed. */
   landed: S.Boolean,
+  /** Absent for a run recorded before starts were kept. */
+  startedAt: S.Option(S.Date),
 });
 export type Run = typeof Run.Type;
 
@@ -208,6 +210,7 @@ const RunRow = S.Struct({
   ending: S.OptionFromNullOr(Ending),
   rounds: S.OptionFromNullOr(S.Int),
   outcome: S.OptionFromNullOr(Outcome),
+  started_at: S.OptionFromNullOr(S.String),
   closed_at: S.OptionFromNullOr(S.String),
 });
 
@@ -226,6 +229,7 @@ const runOf = (row: typeof RunRow.Type): Run => ({
     row.outcome,
     (outcome) => outcome === "committed" || outcome === "answered",
   ),
+  startedAt: Option.flatMap(row.started_at, parseStored),
 });
 
 /**
@@ -493,7 +497,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         const grouped = new Map<string, Array<Run>>();
         if (ids.length === 0) return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
         const rows =
-          yield* sql`SELECT id, task, work, rung, node, "commit", base, ending, rounds, outcome, closed_at
+          yield* sql`SELECT id, task, work, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at
           FROM runs WHERE ${sql.in("task", ids)} ORDER BY id`.pipe(Effect.flatMap(rowsOf(RunRow)));
         for (const row of rows) pushTo(grouped, row.task, runOf(row));
         return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;

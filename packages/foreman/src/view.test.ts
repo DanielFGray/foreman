@@ -659,6 +659,7 @@ describe("publishedOf", () => {
                   rounds: Option.none(),
                   open: false,
                   landed: false,
+                  startedAt: Option.none(),
                 },
                 {
                   id: 2,
@@ -672,6 +673,7 @@ describe("publishedOf", () => {
                   rounds: Option.none(),
                   open: true,
                   landed: false,
+                  startedAt: Option.some(new Date("2026-12-08T00:00:00.000Z")),
                 },
               ],
             },
@@ -705,6 +707,7 @@ describe("publishedOf", () => {
         column: "queue",
         grant: null,
         terminal: null,
+        startedAt: "2026-12-08T00:00:00.000Z",
         url: null,
         pr: null,
         runs: [
@@ -725,6 +728,7 @@ describe("publishedOf", () => {
         column: "needs-you",
         grant: null,
         terminal: null,
+        startedAt: null,
         url: null,
         pr: null,
         runs: [],
