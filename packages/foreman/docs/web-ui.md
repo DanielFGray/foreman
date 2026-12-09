@@ -25,7 +25,7 @@ pipelines through the CLI, as before.
   procedure has Schemas for its payload, its success and its failure, so the
   contract is both the list of routes and the definition of every message.
 - **verb**: one thing the operator can do, such as `PipelineEdit`,
-  `PolicyGrant` or `Approve`. Each verb is one plain Effect function in foreman.
+  `PolicySet` or `Approve`. Each verb is one plain Effect function in foreman.
   The CLI command and the contract's handler both call it.
 - **readings**: the dispatcher's published state, the `Published` value that
   `state.json` holds (`src/published.ts`).
@@ -99,7 +99,7 @@ The procedures are of two kinds:
   - pipeline: show, edit, save, discard, instructions, prompt, trace,
     simulate, graph;
   - composite: show, edit, save, discard, prompt;
-  - policy: set, grant, revoke, slots, pause and resume;
+  - policy: set, clear, slots, pause and resume;
   - ladder: list, add, move, level, enable, disable, thinking;
   - reviewers: add, remove, thinking;
   - tasks: show and dispatch, and `TaskAction`, one verb for every row action

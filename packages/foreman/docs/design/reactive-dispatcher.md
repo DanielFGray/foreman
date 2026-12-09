@@ -445,7 +445,7 @@ own signal: it is the same file.
 ## Decision 10: the published reading's size
 
 Evidence: `state.json` is about 410 KB. By key: `placements` 300 KB (884 rows,
-about 330 bytes each, from `column`, `gates`, `grant`, `key`, `label`, `node`,
+about 330 bytes each, from `column`, `gates`, `modes`, `key`, `label`, `node`,
 `parent`, `pr`, `project`, `runs`, `stands`, `startedAt`, `state`, `terminal`,
 `url`, `via`), `rows` 70 KB, `power` 19 KB, `epics` 15 KB, `landed` 12 KB.
 The `Factory` stream recomputes its value on every set of the readings ref and
