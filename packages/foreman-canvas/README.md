@@ -62,7 +62,8 @@ the pinned godotty release in `addons/godotty`, which is not checked in.
 
 | Input                          | Does                                    |
 | ------------------------------ | --------------------------------------- |
-| wheel, pinch, ctrl + two-finger | zoom about the pointer                  |
+| wheel, shift+wheel, two-finger | pan (shift: sideways)                   |
+| ctrl+wheel, pinch, ctrl + two-finger | zoom about the pointer             |
 | drag empty floor, middle drag  | pan                                     |
 | drag a title bar               | move the card (kept in `user://layout.json`) |
 | click a live card's screen     | type into it                            |
@@ -79,4 +80,4 @@ the new grid.
 ## Not yet
 
 - The mouse inside a typing card: selection, scrollback with the wheel, and
-  mouse reporting to programs. The wheel zooms the canvas instead.
+  mouse reporting to programs. The wheel pans the canvas instead.

@@ -1,8 +1,8 @@
 ## The infinite canvas: every live hc terminal as a card, grouped into one lot
 ## per project, on a floor the camera pans and zooms across.
 ##
-## Wheel or pinch zooms about the pointer; dragging empty floor (or with the
-## middle button anywhere) pans; dragging a title bar moves a card, and the
+## The wheel pans (Shift+wheel sideways); Ctrl+wheel or a pinch zooms about
+## the pointer; dragging empty floor (or with the middle button anywhere) pans; dragging a title bar moves a card, and the
 ## spot is kept in user://layout.json. Double-click a card to fly to it, empty
 ## floor (or F) to see everything. C toggles the CRT look. Click a live card's
 ## screen to type into it; Shift+Esc, or a click anywhere else, stops typing.
@@ -27,6 +27,8 @@ const MOVED_FILE := "user://layout.json"
 const MIN_ZOOM := 0.02
 const MAX_ZOOM := 4.0
 const EASE := 14.0
+const ZOOM_STEP := 1.15       # Ctrl+wheel, per notch
+const PAN_STEP := 90.0        # wheel, screen pixels per notch
 const NAME_PX := 15.0         # floating lot names, in screen pixels
 
 @onready var camera: Camera2D = $Camera
@@ -356,12 +358,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _on_button(event: InputEventMouseButton) -> void:
 	match event.button_index:
-		MOUSE_BUTTON_WHEEL_UP:
+		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT:
 			if event.pressed:
-				_zoom_at(1.15, event.position)
-		MOUSE_BUTTON_WHEEL_DOWN:
-			if event.pressed:
-				_zoom_at(1.0 / 1.15, event.position)
+				_on_wheel(event)
 		MOUSE_BUTTON_MIDDLE:
 			_panning = event.pressed
 		MOUSE_BUTTON_LEFT:
@@ -421,6 +420,40 @@ func _on_key(event: InputEventKey) -> void:
 			_zoom_at(1.0 / goal_zoom, get_viewport_rect().size * 0.5)
 
 
+## Ctrl+wheel zooms about the pointer; the wheel alone pans, sideways with
+## Shift or on a tilt wheel. `factor` is how far a smooth-scrolling device
+## moved this step; a notched wheel reports 0 or 1.
+func _on_wheel(event: InputEventMouseButton) -> void:
+	var notches := event.factor if event.factor > 0.0 else 1.0
+	var up := event.button_index == MOUSE_BUTTON_WHEEL_UP
+	var down := event.button_index == MOUSE_BUTTON_WHEEL_DOWN
+	if event.ctrl_pressed:
+		if up or down:
+			_zoom_at(pow(ZOOM_STEP, notches if up else -notches), event.position)
+		return
+	var step := Vector2.ZERO
+	match event.button_index:
+		MOUSE_BUTTON_WHEEL_UP: step = Vector2(0, -1)
+		MOUSE_BUTTON_WHEEL_DOWN: step = Vector2(0, 1)
+		MOUSE_BUTTON_WHEEL_LEFT: step = Vector2(-1, 0)
+		MOUSE_BUTTON_WHEEL_RIGHT: step = Vector2(1, 0)
+	if event.shift_pressed:
+		step = Vector2(step.y, step.x)
+	_scroll_by(step * PAN_STEP * notches)
+
+
+## Moves the camera's goal, and the camera eases there as it does for a zoom,
+## so a run of notches reads as one glide instead of a jump per notch. During
+## a zoom the point held under the pointer moves instead, so the zoom keeps
+## its pointer and the scroll still lands.
+func _scroll_by(screen_delta: Vector2) -> void:
+	if anchor != null:
+		anchor[0] += screen_delta / goal_zoom
+	else:
+		goal_pos += screen_delta / zoom
+
+
+## Moves the camera at once: a drag or a two-finger pan follows the hand.
 func _pan_by(screen_delta: Vector2) -> void:
 	anchor = null
 	pos += screen_delta / zoom
@@ -484,4 +517,4 @@ func _update_hud() -> void:
 		line = feed_note + "\n" + line
 	elif cards.is_empty():
 		line = "waiting for hc…\n" + line
-	hud.text = line + "\nwheel zoom · drag floor pan · drag title move · click screen type · double-click fly · F fit · C crt · R reset layout"
+	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · click screen type · double-click fly · F fit · C crt · R reset layout"
