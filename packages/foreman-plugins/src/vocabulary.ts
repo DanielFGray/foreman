@@ -252,12 +252,27 @@ export class TextElement<
   }
 }
 
+/** `button`: a clickable label, which `disabled` greys out and stops clicks on. */
+export class ButtonElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends TextElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: ButtonElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  disabled(disabled: boolean): this {
+    return this.prop("disabled", disabled);
+  }
+}
+
 export type Tags<Msg> = {
   readonly stack: View.Shorthand<LayoutElement<Msg, never, {}, unknown, "stack">>;
   readonly row: View.Shorthand<LayoutElement<Msg, never, {}, unknown, "row">>;
   readonly panel: View.Shorthand<PanelElement<Msg, never, {}, unknown, "panel">>;
   readonly text: View.Shorthand<TextElement<Msg, never, {}, unknown, "text">>;
-  readonly button: View.Shorthand<TextElement<Msg, never, ButtonEvents, unknown, "button">>;
+  readonly button: View.Shorthand<ButtonElement<Msg, never, ButtonEvents, unknown, "button">>;
   readonly input: View.Shorthand<InputElement<Msg, never, InputEvents, unknown, "input">>;
   readonly textarea: View.Shorthand<
     TextAreaElement<Msg, never, TextAreaEvents, unknown, "textarea">
@@ -278,7 +293,7 @@ export const tags: Readonly<Record<string, View.ElementBuilder<any, any, any, an
   row: View.shorthand(new LayoutElement("row")),
   panel: View.shorthand(new PanelElement("panel")),
   text: View.shorthand(new TextElement("text")),
-  button: View.shorthand(new TextElement("button")),
+  button: View.shorthand(new ButtonElement("button")),
   input: View.shorthand(new InputElement("input")),
   textarea: View.shorthand(new TextAreaElement("textarea")),
   select: View.shorthand(new SelectElement("select")),

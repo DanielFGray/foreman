@@ -139,3 +139,24 @@ const seeding = (rungs: ReadonlyArray<Rung>, reviewers: ReadonlyArray<Reviewer>)
       })),
     );
   });
+
+/**
+ * Seeds the store in `file` with one enabled, unmetered author rung, so a
+ * dispatch has someone to start: a store with no rungs parks every task.
+ */
+export const seedLadder = (file: string) =>
+  seeding(
+    [
+      {
+        name: "scratch",
+        harness: "opencode",
+        level: 0,
+        model: "opencode/scratch-model",
+        provider: undefined,
+        enabled: true,
+        author: true,
+        unmetered: true,
+      },
+    ],
+    [],
+  ).pipe(Effect.provide(Registry.layerSql.pipe(Layer.provideMerge(connectionAt(file)))));

@@ -108,6 +108,14 @@ const Hello = component({
   flies to a terminal's card and gives it the keyboard; `Attach({ address })`
   flies to a terminal's card, or waits for a terminal the canvas does not show
   yet and flies there when it appears (no keyboard).
+- `viewFor(name, slot, (canvas) => component)` makes the component for the client
+  that shows it. `canvas.focus` is a `Stream<Option<string>>` of the project the
+  client's camera rests on (the latest value first), for a view that follows the
+  camera. `button` takes `.disabled(boolean)`.
+- `Tracker` (import it from the host; the plugin `foreman-tracker` provides it) is
+  foreman's task board: tasks, `supports(project)` (the fields and moves the project's
+  tracker can make), create, edit, status moves and dispatch. A dispatch refuses
+  with the policy's reason. Read `plugins/task-list/index.ts` for a view over it.
 - Read `plugins/needs-you/index.ts` in the foreman-plugins package for a view
   fed by a service.
 

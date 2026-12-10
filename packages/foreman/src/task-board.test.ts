@@ -1,12 +1,13 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { world } from "./scratch-demo-world.ts";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Effect, Layer, Option } from "effect";
 import { idleFleet } from "./idle-fleet.ts";
 import { noQuota } from "./offline-host.ts";
 import { setProjectStep } from "./policy.ts";
-import { scratchWorld } from "./scratch-world.ts";
+import { seedLadder } from "./scratch-store.ts";
 import { movesFrom, TaskBoard } from "./task-board.ts";
 
-const world = scratchWorld("demo");
+beforeAll(() => Effect.runPromise(seedLadder(world.tasksDb)));
 afterAll(world.cleanup);
 
 /** Runs `use` on a board built over the scratch world and an idle fleet. */
@@ -31,8 +32,14 @@ describe("movesFrom", () => {
 describe("the task board over a tasks project", () => {
   test("lists the registered projects, and says every field and move is supported", async () => {
     const seen = await onBoard((board) =>
-      Effect.all({ projects: board.projects, supports: board.supports("demo") }),
+      Effect.all({
+        projects: board.projects,
+        supports: board.supports("demo"),
+        tasks: board.tasks("demo"),
+      }),
     );
+    // Guards the other tests: a store that is not the scratch one holds tasks already.
+    expect(seen.tasks).toEqual([]);
     expect(seen.projects).toEqual(["demo"]);
     expect(seen.supports).toEqual({
       fields: ["title", "description", "definitionOfDone", "priority", "labels"],

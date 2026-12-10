@@ -69,6 +69,8 @@ export const scratchWorld = (project = "demo") => {
 
   return {
     project,
+    /** The task store's file. */
+    tasksDb: join(directory, "tasks.db"),
     checkout,
     /** Rewrites the policy file from the default, with the project registered, as `change` leaves it. */
     writePolicy,
