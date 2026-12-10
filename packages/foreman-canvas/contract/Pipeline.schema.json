@@ -1822,6 +1822,25 @@
         "type": "null"
        }
       ]
+     },
+     "facings": {
+      "anyOf": [
+       {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string",
+         "enum": [
+          "right",
+          "down",
+          "left",
+          "up"
+         ]
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
@@ -1967,6 +1986,28 @@
           }
          ]
         },
+        "facing": {
+         "type": "string",
+         "enum": [
+          "right",
+          "down",
+          "left",
+          "up"
+         ]
+        },
+        "turned": {
+         "anyOf": [
+          {
+           "type": "boolean",
+           "enum": [
+            true
+           ]
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
         "x": {
          "type": "number"
         },
@@ -1985,6 +2026,7 @@
         "kind",
         "icon",
         "summary",
+        "facing",
         "x",
         "y",
         "w",
@@ -2818,6 +2860,25 @@
             "type": "null"
            }
           ]
+         },
+         "facings": {
+          "anyOf": [
+           {
+            "type": "object",
+            "additionalProperties": {
+             "type": "string",
+             "enum": [
+              "right",
+              "down",
+              "left",
+              "up"
+             ]
+            }
+           },
+           {
+            "type": "null"
+           }
+          ]
          }
         },
         "required": [
@@ -2963,6 +3024,28 @@
               }
              ]
             },
+            "facing": {
+             "type": "string",
+             "enum": [
+              "right",
+              "down",
+              "left",
+              "up"
+             ]
+            },
+            "turned": {
+             "anyOf": [
+              {
+               "type": "boolean",
+               "enum": [
+                true
+               ]
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
             "x": {
              "type": "number"
             },
@@ -2981,6 +3064,7 @@
             "kind",
             "icon",
             "summary",
+            "facing",
             "x",
             "y",
             "w",

@@ -27,6 +27,8 @@ import {
   type ParamValue,
   type Pipeline,
   positionsOf,
+  facingsOf,
+  type Facing,
   type Position,
   PULL_REQUEST_STEPS,
   pullRequestLands,
@@ -724,16 +726,34 @@ export const move = (pipeline: Drawing, id: string, at: Position): Drawing => ({
 });
 
 /**
- * `pipeline` without the positions of the blocks `gone` names. A drawing that
- * stores no position carries no empty map, so a drawing that never had one
- * reads back the same after an edit takes its last positioned block.
+ * `pipeline` without the positions and facings of the blocks `gone` names. A
+ * drawing that stores none carries no empty map, so a drawing that never had
+ * one reads back the same after an edit takes its last positioned block.
  */
 const withoutPositions = (pipeline: Drawing, gone: ReadonlySet<string>): Drawing => {
-  const positions = positionsOf(pipeline);
-  const kept = Object.entries(positions).filter(([id]) => !gone.has(id));
-  if (kept.length === Object.keys(positions).length) return pipeline;
-  const { positions: _positions, ...rest } = pipeline;
-  return kept.length === 0 ? rest : { ...rest, positions: Object.fromEntries(kept) };
+  const { positions, facings, ...rest } = pipeline;
+  const keep = <A>(stored: Readonly<Record<string, A>> | undefined) => {
+    const kept = Object.entries(stored ?? {}).filter(([id]) => !gone.has(id));
+    return kept.length === 0 ? undefined : Object.fromEntries(kept);
+  };
+  const keptPositions = keep(positions);
+  const keptFacings = keep(facings);
+  return {
+    ...rest,
+    ...(keptPositions === undefined ? {} : { positions: keptPositions }),
+    ...(keptFacings === undefined ? {} : { facings: keptFacings }),
+  };
+};
+
+/**
+ * Turns the block `id` to face `facing`, or back to facing its wires when
+ * `facing` is absent. Wiring stays as it is.
+ */
+export const turn = (pipeline: Drawing, id: string, facing: Facing | undefined): Drawing => {
+  const { [id]: _was, ...others } = facingsOf(pipeline);
+  const facings = facing === undefined ? others : { ...others, [id]: facing };
+  const { facings: _facings, ...rest } = pipeline;
+  return Object.keys(facings).length === 0 ? rest : { ...rest, facings };
 };
 
 /**
