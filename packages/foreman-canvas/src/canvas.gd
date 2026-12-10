@@ -58,6 +58,7 @@ const FONT_NOTE_S := 3.0      # how long the HUD announces a font size change
 @onready var ui: Node = $Ui
 @onready var belt: Node2D = $World/Belt
 @onready var plugins: Node = $Plugins
+@onready var attention: Node2D = $World/Attention
 
 var cards := {}            # address -> card node
 var places := {}           # address -> Rect2, from Layout.arrange
@@ -114,6 +115,8 @@ func _ready() -> void:
 	plugins.focus_terminal.connect(focus_terminal)
 	plugins.attach.connect(attach_terminal)
 	plugins.connect_to($PluginClient)
+	attention.setup(self)
+	attention.settled_changed.connect(_on_settled_changed)
 
 
 func _process(delta: float) -> void:
@@ -128,8 +131,9 @@ func _process(delta: float) -> void:
 
 # --- terminals -------------------------------------------------------------
 
-func _on_terminals(terminals: Dictionary) -> void:
+func _on_terminals(all: Dictionary) -> void:
 	feed_note = ""
+	var terminals: Dictionary = attention.observe(all)
 	for address in cards.keys():
 		if not terminals.has(address):
 			if address == typing_card:
@@ -153,7 +157,7 @@ func _on_terminals(terminals: Dictionary) -> void:
 		else:
 			cards[address].set_record(terminals[address])
 	_relayout(terminals, fresh)
-	plugins.set_terminals(terminals)
+	plugins.set_terminals(all)
 	if _awaited != "" and cards.has(_awaited):
 		fly_to_card(_awaited)
 		_awaited = ""
@@ -163,10 +167,17 @@ func _on_terminals(terminals: Dictionary) -> void:
 		fit(_all_bounds(), true)
 
 
+## The settled set changed: the settled cards leave or rejoin the floor.
+func _on_settled_changed() -> void:
+	_on_terminals(feed.terminals)
+	_save_view()
+
+
 # --- the factory -----------------------------------------------------------
 
 func _on_factory(value: Dictionary) -> void:
 	factory = value
+	attention.observe_factory(value)
 	var next := FactoryWorld.project_of(value, _wanted)
 	if next != project:
 		if _pipeline_stream != "":
@@ -177,12 +188,12 @@ func _on_factory(value: Dictionary) -> void:
 		if next != "":
 			_pipeline_stream = ui.stream("Pipeline", { "project": next, "flow": "across" }, _on_pipeline,
 				func(why): factory_note = "Pipeline: " + why)
-	_relayout(feed.terminals)
+	_relayout(attention.shown())
 
 
 func _on_pipeline(shown: Dictionary) -> void:
 	drawing = shown["drawing"]
-	_relayout(feed.terminals)
+	_relayout(attention.shown())
 
 
 ## The belt's contents for the latest readings, or {} until both streams have
@@ -230,6 +241,7 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 			create_tween().tween_property(card, "position", to, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	lots.queue_redraw()
 	names.queue_redraw()
+	attention.mark_lots(lot_rects, feed.terminals)
 
 
 ## Gives the floor shader and the HUD their colours from the theme.
@@ -440,7 +452,7 @@ func set_font_size(font: int) -> void:
 	_save_settings()
 	for address in cards:
 		cards[address].font_size = font_size
-	_relayout(feed.terminals)
+	_relayout(attention.shown())
 
 
 ## The most cols x rows a terminal may have: what fits the window at the
@@ -512,6 +524,7 @@ func type_into(address: String) -> void:
 	typing_card = address
 	if address != "":
 		cards[address].typing = true
+		attention.mark_seen(address)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -639,10 +652,17 @@ func _on_key(event: InputEventKey) -> void:
 			crt = not crt
 			for address in cards:
 				cards[address].crt = crt
+		KEY_J:
+			attention.jump()
+		KEY_S:
+			if event.shift_pressed:
+				attention.unsettle_all()
+			else:
+				attention.toggle_settle(_card_at(screen_to_world(get_viewport().get_mouse_position())))
 		KEY_R:
 			moved = {}
 			_save_view()
-			_relayout(feed.terminals)
+			_relayout(attention.shown())
 		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
 			_zoom_at(1.25, get_viewport_rect().size * 0.5)
 		KEY_MINUS, KEY_KP_SUBTRACT:
@@ -714,7 +734,7 @@ func _finish_resize() -> void:
 	held[Terminals.key_of(card.record)] = grid
 	card.held = grid
 	_save_view()
-	_relayout(feed.terminals)
+	_relayout(attention.shown())
 
 
 ## Another client sized the terminal after the card did; the card follows
@@ -759,6 +779,7 @@ func _load_view() -> void:
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(VIEW_FILE))
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
+	attention.settled = parsed.get("settled", {})
 	for address in parsed.get("moved", {}):
 		var p = parsed["moved"][address]
 		if typeof(p) == TYPE_ARRAY and p.size() == 2:
@@ -785,7 +806,7 @@ func _save_settings() -> void:
 
 
 func _save_view() -> void:
-	var out := { "moved": {}, "held": {} }
+	var out := { "moved": {}, "held": {}, "settled": attention.settled }
 	for address in moved:
 		out["moved"][address] = [moved[address].x, moved[address].y]
 	var current := {}
@@ -817,6 +838,8 @@ func _update_hud() -> void:
 	if not factory.is_empty():
 		line = "%s: %d tasks · %d of %d slots running · %d agent cards\n" % [
 			project, line_tokens(), int(factory["running"]), int(factory["slots"]), belt_line.get("cards", {}).size()] + line
+	if attention.summary() != "":
+		line = attention.summary() + "\n" + line
 	if plugins.note != "":
 		line = plugins.note + "\n" + line
 	if factory_note != "":
@@ -827,4 +850,4 @@ func _update_hud() -> void:
 		line = "waiting for hc…\n" + line
 	if Time.get_ticks_msec() < _font_note_until:
 		line = "font size %d  ·  ctrl+= larger  ·  ctrl+- smaller  ·  ctrl+0 back to %d\n" % [font_size, Layout.FONT_SIZE] + line
-	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag corner resize · × close · click screen type · double-click fly · F fit · C crt · R reset layout · ctrl+= / ctrl+- / ctrl+0 font size"
+	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag corner resize · × close · click screen type · double-click fly · F fit · C crt · J next needing you · S settle card · R reset layout · ctrl+= / ctrl+- / ctrl+0 font size"
