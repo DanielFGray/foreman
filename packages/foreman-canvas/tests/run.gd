@@ -1166,17 +1166,12 @@ func keymap_tests() -> void:
 		moved_published_by_name[a["name"]] = a
 	check("a rebinding shows in the published table", moved_published_by_name["fit"]["keys"] == ["ctrl+b f"] and moved_published_by_name["prefix"]["keys"] == ["ctrl+b"], str(moved_published_by_name["fit"]))
 	# A keys.json the operator wrote, read from disk, shows in the table.
-	var keys_path := "user://test-keys.json"
-	var keys_file := FileAccess.open(keys_path, FileAccess.WRITE)
-	keys_file.store_string('{ "fit": "ctrl+g", "crt": ["x", "y"] }')
-	keys_file.close()
-	var read := Keymap.read_file(keys_path)
+	var read := Keymap.read_file("res://tests/fixtures/keys.json")
 	check("a keys.json reads without errors", read["errors"].is_empty(), str(read["errors"]))
 	var from_file := {}
 	for a in Keymap.published(Keymap.build(read["overrides"])):
 		from_file[a["name"]] = a
 	check("a keys.json rebinding shows in the published table", from_file["fit"]["keys"] == ["ctrl+g"] and from_file["crt"]["keys"] == ["x", "y"], str(from_file["fit"]))
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(keys_path))
 	check("the mouse gestures are published too, as actions that run nothing", from_file["mouse:wheel"]["applies"] == "mouse" and from_file["mouse:wheel"]["description"] == "pan", str(from_file.get("mouse:wheel")))
 	check("keys read as the cap shows them", Keymap.display(map, "ctrl+equal") == "ctrl+=" and Keymap.display(moved, "<prefix> f") == "ctrl+b f")
 	check("the file reads as overrides", Keymap.read_file("res://tests/fixtures/no-such-keys.json") == { "overrides": {}, "errors": [] })
