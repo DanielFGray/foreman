@@ -3,7 +3,7 @@
  * slot where the canvas puts it. The plugin host mounts it once per canvas
  * connection, on that connection's WireHost, so each client has its own Model.
  */
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Option, Schema, Stream } from "effect";
 import * as Scope from "effect/Scope";
 import * as Command from "effect/ui/Command";
 import type * as Component from "effect/ui/Component";
@@ -18,6 +18,12 @@ export type Slot = typeof SlotSchema.Type;
 /** What a mounted view may do to the client that draws it. */
 export interface CanvasSink {
   readonly command: (command: CanvasCommand) => Effect.Effect<void>;
+  /**
+   * The project the client's camera has settled on: the current one first,
+   * then each change. None while it rests on no project, or the client has not
+   * said. It is per client, like the view.
+   */
+  readonly focus: Stream.Stream<Option.Option<string>>;
 }
 
 /**
@@ -55,16 +61,28 @@ export interface ViewSpec {
   readonly mount: (wire: WireHost, canvas: CanvasSink) => Effect.Effect<void, never, Scope.Scope>;
 }
 
+/** A canvas that never says where its camera rests. */
+export const NO_FOCUS: Stream.Stream<Option.Option<string>> = Stream.make(Option.none());
+
+type ViewComponent = Component.Members<string, {}, any, any, any, ViewCommands, Elements, any>;
+
 /** A view that shows `component`, with no props, in `slot`. */
-export const viewOf = (
+export const viewOf = (name: string, slot: Slot, component: ViewComponent): ViewSpec =>
+  viewFor(name, slot, () => component);
+
+/**
+ * A view whose component is made for the client that shows it, from that
+ * client's `CanvasSink`: for a view that follows the client's focus.
+ */
+export const viewFor = (
   name: string,
   slot: Slot,
-  component: Component.Members<string, {}, any, any, any, ViewCommands, Elements, any>,
+  make: (canvas: CanvasSink) => ViewComponent,
 ): ViewSpec => ({
   name,
   slot,
   mount: (wire, canvas) =>
-    Renderer.mount(component, {}, wire.root).pipe(
+    Renderer.mount(make(canvas), {}, wire.root).pipe(
       Effect.asVoid,
       Effect.provide(
         Layer.mergeAll(

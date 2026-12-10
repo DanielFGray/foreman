@@ -11,5 +11,6 @@ export * from "./fleet-state.ts";
 export * from "./placement.ts";
 export * from "./drain.ts";
 export * from "./plan.ts";
+export * from "./hold.ts";
 export * from "./dispatch-plan.ts";
 export * from "./service.ts";

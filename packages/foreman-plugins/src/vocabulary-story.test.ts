@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Effect, Exit, Schema, Scope } from "effect";
 import { Frame, type Op } from "./contract.ts";
 import { Story } from "./vocabulary-story.ts";
-import { viewOf } from "./views.ts";
+import { NO_FOCUS, viewOf } from "./views.ts";
 import { makeWireHost } from "./wire-host.ts";
 
 /** The canvas's fixture: this view's frames, as the plugin host sends them. */
@@ -23,6 +23,7 @@ const session = async () => {
     viewOf("story", "hud.right", Story)
       .mount(wire, {
         command: (command) => Effect.sync(() => void frames.push({ _tag: "Command", command })),
+        focus: NO_FOCUS,
       })
       .pipe(Effect.provideService(Scope.Scope, scope)),
   );
@@ -37,12 +38,16 @@ const session = async () => {
   const input = nodeOf("input");
   const list = nodeOf("list");
   const button = nodeOf("button");
+  const textarea = nodeOf("textarea");
+  const select = nodeOf("select");
 
   const taken = [
     wire.event(input, "change", { value: "term-2" }),
     wire.event(input, "submit", { value: "term-2" }),
     wire.event(list, "select", { index: 1 }),
     wire.event(button, "click", {}),
+    wire.event(textarea, "change", { value: "two\nlines" }),
+    wire.event(select, "select", { index: 1 }),
   ];
   await Effect.runPromise(settle);
   await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -54,14 +59,23 @@ const session = async () => {
 describe("the vocabulary's Story", () => {
   test("each tag crosses the wire and each Command reaches the client", async () => {
     const { frames, taken } = await session();
-    expect(taken).toEqual([true, true, true, true]);
+    expect(taken).toEqual([true, true, true, true, true, true]);
 
     const created = frames.flatMap((frame) =>
       frame._tag === "Patch"
         ? frame.ops.flatMap((op: Op) => (op._tag === "Create" ? [op.tag] : []))
         : [],
     );
-    expect(created).toEqual(["panel", "text", "input", "list", "terminal", "button"]);
+    expect(created).toEqual([
+      "panel",
+      "text",
+      "input",
+      "list",
+      "terminal",
+      "button",
+      "textarea",
+      "select",
+    ]);
 
     expect(frames.flatMap((frame) => (frame._tag === "Command" ? [frame.command] : []))).toEqual([
       { _tag: "FocusTerminal", address: "term-2" },
@@ -79,6 +93,10 @@ describe("the vocabulary's Story", () => {
       expect.objectContaining({ name: "items", value: ["term-1", "term-2"] }),
     );
     expect(props).toContainEqual(expect.objectContaining({ name: "address", value: "term-1" }));
+    expect(props).toContainEqual(expect.objectContaining({ name: "value", value: "two\nlines" }));
+    expect(props).toContainEqual(
+      expect.objectContaining({ name: "options", value: ["term-1", "term-2"] }),
+    );
     expect(props).toContainEqual(expect.objectContaining({ name: "title", value: "story" }));
     // The echo of the typed text is the input's value, moved by one Prop.
     expect(props).toContainEqual(expect.objectContaining({ name: "value", value: "term-2" }));
@@ -101,7 +119,7 @@ describe("the vocabulary's Story", () => {
     const scope = Scope.makeUnsafe();
     await Effect.runPromise(
       viewOf("story", "hud.right", Story)
-        .mount(again, { command: () => Effect.void })
+        .mount(again, { command: () => Effect.void, focus: NO_FOCUS })
         .pipe(Effect.provideService(Scope.Scope, scope)),
     );
     await Effect.runPromise(settle);
@@ -124,5 +142,10 @@ describe("the vocabulary's Story", () => {
     expect(() => wire.host.setProp(list, "items", ["a", 1])).toThrow();
     expect(() => wire.host.setProp(list, "selected", 1.5)).toThrow();
     expect(() => wire.host.setProp(list, "selected", null)).not.toThrow();
+    const select = wire.host.createElement("select", {});
+    expect(() => wire.host.setProp(select, "options", ["a", 1])).toThrow();
+    expect(() => wire.host.setProp(select, "selected", 0)).not.toThrow();
+    const area = wire.host.createElement("textarea", {});
+    expect(() => wire.host.setProp(area, "value", 3)).toThrow();
   });
 });

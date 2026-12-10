@@ -61,8 +61,8 @@ Terms, each defined once:
 ## The plugin host core
 
 The plugin host core is a port of amux's plugin host. It applies the Cordis
-model (Shi, Zhang and Cui, *A Programming Paradigm for Spatiotemporal
-Composability*, arXiv 2608.25512):
+model (Shi, Zhang and Cui, _A Programming Paradigm for Spatiotemporal
+Composability_, arXiv 2608.25512):
 
 - **Revertible effects.** Every contribution a plugin makes returns its own
   undo. In Effect terms, a contribution is a finalizer in the plugin's scope.
@@ -109,6 +109,18 @@ plugins that inject them deactivate and wait. When serve comes back, they
 activate again. This is the paper's remote provider (§6.2): every remote
 interface is asynchronous and can be cancelled.
 
+The `foreman-tracker` plugin provides `Tracker`, the task board (`src/task-board.ts`).
+The plugin host builds foreman's own services in its process, as a one-shot `foreman`
+command does, and the board reads and writes through them, so every write goes through
+`ProjectTracker`, which routes by project to the project's tracker. `supports(project)`
+says which fields and status moves that project's tracker can make; it is read off the
+adapter's own methods, so no second list can drift. A dispatch through the board is the
+verb `foreman dispatch` runs: the operator's override, which does not obey the step
+modes. `hold(task)` names the mode it would override (read with the dispatcher's own
+`holdOf`), and the task-list panel shows it, then asks to confirm before an `ask` or
+`off` step dispatches. The
+board builds a one-shot Dispatcher per call, as the UI server's row actions do.
+
 An action that changes foreman (pause, set a policy mode, file a task, send keys to a
 terminal) leaves the boundary of what the host can undo (§6.1). Unloading the
 plugin that sent it does not revert it.
@@ -129,7 +141,7 @@ events, with pure `init`, `update` and `view`. Commands run its side effects.
 own vocabulary, Host and Commands, under one component model with `Html`.
 
 - **The vocabulary** is foreman's own, small and closed: `stack`, `row`,
-  `text`, `button`, `input`, `list`, `panel` and `terminal` (an hc terminal's
+  `text`, `button`, `input`, `textarea`, `select`, `list`, `panel` and `terminal` (an hc terminal's
   card). It is declared with `View.Vocabulary` and `Component.withElements`,
   as `@effect/ui-opentui` declares OpenTUI's. Its layout rules are simple
   enough for Godot Containers. The tree holds no Godot types, so a web client
@@ -145,7 +157,7 @@ own vocabulary, Host and Commands, under one component model with `Html`.
   at the call site.
 - **Events.** Handlers stay in the plugin host (`setEvents`), because a
   handler is an opaque value. The canvas sends `(node id, event name,
-  payload)`. The WireHost finds the handler and calls `dispatch`. An event for
+payload)`. The WireHost finds the handler and calls `dispatch`. An event for
   a node or generation that is gone is dropped.
 - **One root per client.** The plugin host mounts each view once per canvas
   connection, with that connection's WireHost. Each client has its own view
@@ -200,6 +212,16 @@ client. A needs-you row uses `PanTo` to fly the camera to its project.
 - `Attach(address)` flies to the terminal's card. For a terminal the floor
   does not show yet, the canvas waits (one address, the latest) and flies
   there when `hc events` reports it. It never takes the keyboard.
+
+### The canvas's focus
+
+The canvas tells the host which project the camera rests on: the `Focus` call
+carries `{ project }`, a project name or null, and the canvas sends it when the
+camera has been still over a project's box, and again when it reconnects. The
+host keeps the latest value per client, and a view reads it as `canvas.focus`, a
+`Stream<Option<string>>` that starts at the current value, so a view mounted late
+still sees it. A view made with `viewFor(name, slot, (canvas) => component)`
+follows its own client's focus; `viewOf` is the same with no canvas.
 
 The `terminal` element holds a second card for its address inside the view's
 slot, built from the canvas's card class and fed the same terminal records as
@@ -325,7 +347,7 @@ The `agent-attention` plugin follows `hc events` itself. It raises a desktop
 notification and a sound when a terminal becomes blocked or finishes a turn the
 operator has not seen (hc's `turn` above the terminal's `herdr.seen` label), and
 lists the terminals that wait, oldest first, with a row that issues
-`FocusTerminal`. The canvas keeps the marks on cards and lots, hiding a settled
+`FocusTerminal`. The canvas keeps the marks on cards and projects, hiding a settled
 card and the J key, because the vocabulary has no element that draws on a card or
 binds a key. Both sides read "needs the operator" from the same two hc fields; a
 change to that rule changes `attention.ts` and `attention.gd`.

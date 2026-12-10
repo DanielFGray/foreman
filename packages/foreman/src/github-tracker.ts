@@ -3,7 +3,7 @@ import { type Dependency, Item, type ListFilterInput, type Status } from "tasks"
 import { Github, GithubError } from "./github.ts";
 import type { Policy } from "./policy.ts";
 import { projectSet } from "./projects.ts";
-import { Tracker } from "./tracker.ts";
+import { type Adapter, defineAdapter, type TaskEdit } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { allTrackerPages } from "./tracker-pages.ts";
 
@@ -27,7 +27,7 @@ import { allTrackerPages } from "./tracker-pages.ts";
  */
 export const githubTracker = (
   repoOf: (project: string) => Effect.Effect<string, TrackerError>,
-): Effect.Effect<Tracker["Service"], never, Github> =>
+): Effect.Effect<Adapter, never, Github> =>
   Effect.gen(function* () {
     const github = yield* Github;
     const snapshots = yield* Ref.make(new Map<string, Read>());
@@ -350,9 +350,114 @@ export const githubTracker = (
         }),
       );
 
-    return Tracker.of({
+    /**
+     * Rewrites the title and the body, which holds the description and the
+     * definition of done as `splitBody` reads them back.
+     */
+    const edit = (task: string, change: TaskEdit) =>
+      Effect.gen(function* () {
+        const found = yield* lookup(task);
+        if (Option.isNone(found)) {
+          return yield* new TrackerError({ command: `edit ${task}`, detail: "no such issue" });
+        }
+        if (change.title !== undefined && change.title.trim() === "") {
+          return yield* new TrackerError({
+            command: `edit ${task}`,
+            detail: "title cannot be empty",
+          });
+        }
+        const description = change.description ?? found.value.description;
+        const definitionOfDone =
+          change.definitionOfDone ?? Option.getOrUndefined(found.value.definitionOfDone);
+        const body =
+          definitionOfDone === undefined || definitionOfDone.trim() === ""
+            ? description
+            : `${description}\n\n## Definition of done\n${definitionOfDone}`;
+        const bodyChanged =
+          change.description !== undefined || change.definitionOfDone !== undefined;
+        yield* writing("edit")(task, (repo, number) =>
+          github
+            .run(
+              [
+                "issue",
+                "edit",
+                `${number}`,
+                "-R",
+                repo,
+                ...(change.title === undefined ? [] : ["--title", change.title]),
+                ...(bodyChanged ? ["--body-file", "-"] : []),
+              ],
+              { input: body },
+            )
+            .pipe(Effect.asVoid),
+        );
+      });
+
+    const setPriority = (task: string, priority: number) =>
+      writing("priority")(task, (repo, number) =>
+        Effect.gen(function* () {
+          if (![1, 2, 3].includes(priority)) {
+            return yield* new TrackerError({
+              command: `priority ${task}`,
+              detail: `invalid priority ${priority}: must be 1 (high), 2 (medium), or 3 (low)`,
+            });
+          }
+          const label = `${PRIORITY_PREFIX}${priority}`;
+          const stale = (yield* current(repo, number)).labels
+            .map((each) => each.name)
+            .filter((name) => name.startsWith(PRIORITY_PREFIX) && name !== label);
+          yield* ensureLabel(repo, label);
+          yield* github.run([
+            "issue",
+            "edit",
+            `${number}`,
+            "-R",
+            repo,
+            "--add-label",
+            label,
+            ...(stale.length === 0 ? [] : ["--remove-label", stale.join(",")]),
+          ]);
+        }),
+      );
+
+    /** Holds an open issue as `proposed` or `draft`: closed and claimed work does not move there. */
+    const hold = (status: "proposed" | "draft") => (task: string) =>
+      writing(status)(task, (repo, number) =>
+        Effect.gen(function* () {
+          const before = yield* current(repo, number);
+          if (
+            before.state === "closed" ||
+            before.labels.some((each) => each.name === IN_PROGRESS)
+          ) {
+            return yield* new TrackerError({
+              command: `${status} ${task}`,
+              detail: `only open work can be ${status}; ${task} is closed or in progress`,
+            });
+          }
+          const label = `${STATUS_PREFIX}${status}`;
+          const stale = statusLabels(before.labels).filter((name) => name !== label);
+          if (stale.length === 0 && statusLabels(before.labels).includes(label)) return;
+          yield* ensureLabel(repo, label);
+          yield* github.run([
+            "issue",
+            "edit",
+            `${number}`,
+            "-R",
+            repo,
+            "--add-label",
+            label,
+            ...(stale.length === 0 ? [] : ["--remove-label", stale.join(",")]),
+          ]);
+        }),
+      );
+
+    return defineAdapter({
       refresh: (project) => refresh(project).pipe(Effect.mapError(fail(`read ${project}`))),
       lookup,
+      edit,
+      setPriority,
+      propose: hold("proposed"),
+      draft: hold("draft"),
       blocks,
       list: (filter) =>
         filter.project === undefined && filter.parent === undefined

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Effect, Exit, Scope, Stream } from "effect";
 import type { FactoryView } from "foreman/factory-view";
 import type { Op } from "../../src/contract.ts";
-import { viewOf } from "../../src/views.ts";
+import { NO_FOCUS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import { OpenTerminalPanel } from "./index.ts";
 import { programsOf, type openTerminal } from "./terminals.ts";
@@ -28,7 +28,10 @@ const mounted = async (open: typeof openTerminal, kinds: ReadonlyArray<string>) 
       "hud.left",
       OpenTerminalPanel({ factory: Stream.make(reading), programs: programsOf(kinds), open }),
     )
-      .mount(wire, { command: (command) => Effect.sync(() => void commands.push(command)) })
+      .mount(wire, {
+        command: (command) => Effect.sync(() => void commands.push(command)),
+        focus: NO_FOCUS,
+      })
       .pipe(Effect.provideService(Scope.Scope, scope)),
   );
   await Effect.runPromise(settle);

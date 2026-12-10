@@ -7,7 +7,8 @@
  * - typing in the input echoes into the text;
  * - Enter in the input issues `FocusTerminal` for the address typed;
  * - choosing a row of the list issues `Attach` for that row's address;
- * - the button issues `PanTo`.
+ * - the button issues `PanTo`;
+ * - typing in the textarea and choosing in the select move the Model.
  */
 import { Schema } from "effect";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -21,6 +22,8 @@ const Message = UiSchema.TaggedEnum({
   Submitted: { value: Schema.String },
   Selected: { index: Schema.Int },
   Panned: {},
+  Noted: { value: Schema.String },
+  Chose: { index: Schema.Int },
 });
 
 export const Story = component({
@@ -29,11 +32,13 @@ export const Story = component({
   model: Schema.Struct({
     draft: Schema.String,
     picked: Schema.NullOr(Schema.Int),
+    notes: Schema.String,
+    chosen: Schema.NullOr(Schema.Int),
   }),
   message: Message,
   events: Schema.Never,
 }).make({
-  init: () => ({ draft: "", picked: null }),
+  init: () => ({ draft: "", picked: null, notes: "", chosen: null }),
   update: ($, message) =>
     Message.match(message, {
       Typed: ({ value }) => $.evolve({ draft: value }),
@@ -41,6 +46,8 @@ export const Story = component({
       Selected: ({ index }) =>
         $.evolve({ picked: index }).run(Attach.make({ address: addresses[index] ?? "" })),
       Panned: () => $.run(PanTo.make({ project: "demo" })),
+      Noted: ({ value }) => $.evolve({ notes: value }),
+      Chose: ({ index }) => $.evolve({ chosen: index }),
     }),
   view: (h, model) =>
     h
@@ -59,6 +66,16 @@ export const Story = component({
           .on("select", (event) => Message.Selected({ index: event.index })),
         h.terminal().address(addresses[0]),
         h.button().on("click", Message.Panned()).children("pan"),
+        h
+          .textarea()
+          .value(model.notes)
+          .placeholder("notes")
+          .on("change", (event) => Message.Noted({ value: event.value })),
+        h
+          .select()
+          .options(addresses.map((address) => address))
+          .selected(model.chosen)
+          .on("select", (event) => Message.Chose({ index: event.index })),
       )
       .title("story")
       .gap(2),

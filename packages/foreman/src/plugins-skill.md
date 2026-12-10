@@ -88,11 +88,15 @@ const Hello = component({
     `.disabled(b)`. Events: `change` and `submit`, each with `{ value }`. Keep
     the Model's text and `.value(...)` in step: the canvas leaves what the
     operator typed alone while the prop equals it.
+  - `textarea`: several lines of text; the props of `input`. Event: `change`
+    with `{ value }`; Enter adds a line.
+  - `select`: a drop-down. Props: `.options(strings)`, `.selected(index | null)`,
+    `.disabled(b)`. Event: `select` with `{ index }`.
   - `list`: rows of labels. Props: `.items(strings)`, `.selected(index | null)`.
     Event: `select` with `{ index }`.
   - `terminal`: the card of an hc terminal. Prop: `.address(s)`. It shows the
     terminal the canvas has under that address.
-    The input, list and terminal elements have no children. A prop or an event
+    The input, textarea, select, list and terminal elements have no children. A prop or an event
     the tag does not declare is refused, so a typo shows at once.
 - `viewOf(name, slot, component)` shows it. Slots: `hud.left`, `hud.right`,
   `hud.top`, `hud.bottom`, `hud.overlay`. The canvas mounts the view once per
@@ -104,6 +108,15 @@ const Hello = component({
   flies to a terminal's card and gives it the keyboard; `Attach({ address })`
   flies to a terminal's card, or waits for a terminal the canvas does not show
   yet and flies there when it appears (no keyboard).
+- `viewFor(name, slot, (canvas) => component)` makes the component for the client
+  that shows it. `canvas.focus` is a `Stream<Option<string>>` of the project the
+  client's camera rests on (the latest value first), for a view that follows the
+  camera. `button` takes `.disabled(boolean)`.
+- `Tracker` (import it from the host; the plugin `foreman-tracker` provides it) is
+  foreman's task board: tasks, `supports(project)` (the fields and moves the project's
+  tracker can make), create, edit, status moves and dispatch. A dispatch is
+  the operator's override and ignores step modes; `hold(task)` says what it would
+  override, so ask the operator to confirm first. Read `plugins/task-list/index.ts` for a view over it.
 - Read `plugins/needs-you/index.ts` in the foreman-plugins package for a view
   fed by a service.
 

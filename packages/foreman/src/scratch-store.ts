@@ -139,3 +139,32 @@ const seeding = (rungs: ReadonlyArray<Rung>, reviewers: ReadonlyArray<Reviewer>)
       })),
     );
   });
+
+/**
+ * Seeds the store in `file` with one enabled, unmetered author rung, so a
+ * dispatch has someone to start: a store with no rungs parks every task. A
+ * store that already has a ladder is left as it is, so several test files
+ * sharing one store may each ask.
+ */
+export const seedLadder = (file: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ n: number }>`SELECT count(*) AS n FROM ladder`;
+    if (rows[0]?.n === 0) yield* scratchRung;
+  }).pipe(Effect.provide(Registry.layerSql.pipe(Layer.provideMerge(connectionAt(file)))));
+
+const scratchRung = seeding(
+  [
+    {
+      name: "scratch",
+      harness: "opencode",
+      level: 0,
+      model: "opencode/scratch-model",
+      provider: undefined,
+      enabled: true,
+      author: true,
+      unmetered: true,
+    },
+  ],
+  [],
+);

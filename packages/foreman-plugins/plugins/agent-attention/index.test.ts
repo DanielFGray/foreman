@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Effect, Exit, Scope, Stream } from "effect";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { Op } from "../../src/contract.ts";
-import { viewOf } from "../../src/views.ts";
+import { NO_FOCUS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import type { Item } from "./attention.ts";
 import { AttentionList, watch, type Announcer } from "./index.ts";
@@ -29,7 +29,10 @@ describe("the list of agents waiting", () => {
     const scope = Scope.makeUnsafe();
     await Effect.runPromise(
       viewOf("agent-attention", "hud.right", AttentionList(Stream.make(items)))
-        .mount(wire, { command: (command) => Effect.sync(() => void commands.push(command)) })
+        .mount(wire, {
+          command: (command) => Effect.sync(() => void commands.push(command)),
+          focus: NO_FOCUS,
+        })
         .pipe(Effect.provideService(Scope.Scope, scope)),
     );
     await Effect.runPromise(settle);

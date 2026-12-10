@@ -26,7 +26,7 @@
  * Usage: bun tools/plugin-wire.ts  (exits 1 on any difference)
  */
 import { Schema as S } from "effect";
-import { Event } from "foreman-plugins/contract";
+import { Event, Focus } from "foreman-plugins/contract";
 import { fake, QUIET, server, url, type Frame, type Session } from "./wire-kit.ts";
 
 const here = new URL("..", import.meta.url).pathname;
@@ -129,7 +129,10 @@ try {
     fake.reset();
     const herdr = await runRpcJs(recorded);
     fake.reset();
-    const canvas = await runCanvas(recorded);
+    const everything = await runCanvas(recorded);
+    // Where the camera rests is the canvas's own business, not part of the
+    // floor's session: its Focus calls are checked against the contract below.
+    const canvas = everything.filter((f) => f.message.tag !== "Focus");
 
     const left = show(herdr);
     const right = show(canvas);
@@ -150,6 +153,11 @@ try {
     const expected = Bun.deepEquals(sent, expectedEvents(recorded));
     if (!accepted || !expected) failed = true;
     console.log(`${accepted && expected ? "same" : "DIFFERENT"}  the ${sent.length} Event payload(s) are the contract's, for the nodes the Patch made listen`);
+
+    const focuses = everything.filter((f) => f.message.tag === "Focus").map((f) => f.message.payload);
+    const focusOk = focuses.every((payload) => S.is(S.toCodecJson(Focus.payloadSchema))(payload));
+    if (!focusOk) failed = true;
+    console.log(`${focusOk ? "same" : "DIFFERENT"}  the ${focuses.length} Focus payload(s) are the contract's`);
   }
 } catch (error) {
   failed = true;

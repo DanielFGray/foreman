@@ -1025,6 +1025,12 @@ call the run, charge or status writes itself, so the tracer reads the same
 rules. The moves no `RunEvent` covers are listed under "Not in the table" in
 `docs/task-and-run-machines.md`.
 
+`TaskBoard` (`src/task-board.ts`) is the tracker for front ends: it reads and
+writes a project's tasks through `ProjectTracker`, says which fields and status
+moves each project's tracker supports (from the adapter's own methods), and
+dispatches through `dispatchQueued`, as `foreman dispatch` does. The plugin
+host provides it to plugins as the Tracker service.
+
 `Repository` (`src/repository.ts`) answers what foreman needs to know about a
 project's git checkout. Nothing above that file runs `git`.
 

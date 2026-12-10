@@ -52,12 +52,19 @@ func _operate(n, name: String) -> void:
 		"click":
 			(n.control as Button).pressed.emit()
 		"change":
-			(n.control as LineEdit).text = TYPED
-			(n.control as LineEdit).text_changed.emit(TYPED)
+			if n.control is TextEdit:
+				(n.control as TextEdit).text = TYPED
+				(n.control as TextEdit).text_changed.emit()
+			else:
+				(n.control as LineEdit).text = TYPED
+				(n.control as LineEdit).text_changed.emit(TYPED)
 		"submit":
 			(n.control as LineEdit).text_submitted.emit(TYPED)
 		"select":
-			(n.control as ItemList).item_selected.emit(CHOSEN)
+			if n.control is OptionButton:
+				(n.control as OptionButton).item_selected.emit(CHOSEN)
+			else:
+				(n.control as ItemList).item_selected.emit(CHOSEN)
 
 
 func _stub_feed() -> GDScript:

@@ -133,6 +133,8 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_ease_camera(delta)
 	_snap_camera(delta)
+	if _still >= SNAP_AFTER:
+		plugins.set_focus(_project_under(pos))
 	_lod_wait -= delta
 	if _lod_wait <= 0.0:
 		_lod_wait = 0.1
@@ -327,6 +329,14 @@ func pan_to_project(name: String) -> bool:
 			fit(box["rect"].grow(Layout.PROJECT_MARGIN))
 			return true
 	return false
+
+
+## The project whose box holds `point`, "" when it is on none.
+func _project_under(point: Vector2) -> String:
+	for box in project_boxes:
+		if box["rect"].has_point(point):
+			return box["name"]
+	return ""
 
 
 ## Flies the camera to a terminal's card. False when the floor has no such card.
