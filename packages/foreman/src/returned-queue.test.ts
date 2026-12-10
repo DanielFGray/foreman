@@ -129,7 +129,7 @@ describe("a task returned by a conflicted landing", () => {
       const event = eventOf(id);
       const stored = await run((records) => records.show(id));
       const { row } = stepOf(stored, event, rules);
-      await run((records) => records.write(id, row));
+      await run((records) => records.write({ id, project: "foreman" }, row));
     }
 
     const ready = await run((records) => records.ready(Option.some("foreman")));
@@ -159,7 +159,7 @@ describe("the same, after the operator raised the floor", () => {
       const event = eventOf(id);
       const stored = await run((records) => records.show(id));
       const { row } = stepOf(stored, event, rules);
-      await run((records) => records.write(id, row));
+      await run((records) => records.write({ id, project: "foreman" }, row));
     }
 
     const ready = await run((records) => records.ready(Option.some("foreman")));

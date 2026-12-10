@@ -68,6 +68,9 @@ The procedures are of two kinds:
     the tasks' live agents, free RAM and the machine's RAM, pressure, load and
     CPU. It is sent again only when a reading changes one of them, and it
     reads no tracker, so a bar in every space costs little.
+  - `Events`: what happened in the fleet, one event at a time: the newest 50
+    at once, then every later one, from the log each pipeline step writes
+    (`src/fleet-events.ts`, `docs/design/events.md`).
   - `Doctor`: the checks `foreman doctor` prints (`src/doctor.ts`), from the
     same gather (`doctorNow`), sent again when they change.
   - `FloorLayout`: where the operator placed each project's card on the floor
@@ -335,6 +338,9 @@ evil.example` from its own origin is refused.
   printed before `statuses` existed.
 - The `Hud` stream sends the fleet's state at once, sends nothing for an
   equal reading, and sends again when the dispatcher's state changes.
+- The `Events` stream replays the newest 50 events at once, then sends every
+  later one once, however many a reading wrote, over the contract and the
+  WebSocket; a later client's replay matches what the first was sent.
 - The `Factory` stream sends the factory of a fixed reading, and a task that
   waits for an unfinished task in another project stands in its project's
   `blocked` lane with that blocker in `waitsFor`.

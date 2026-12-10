@@ -103,7 +103,7 @@ export const makeDispatch = Effect.gen(function* () {
    */
   const park = ({ task, why }: Park) =>
     Effect.gen(function* () {
-      yield* records.park(task.id, why);
+      yield* records.park(task, why);
       yield* tracker.log(task.id, `foreman: ${task.id} is yours now: ${why}`);
       yield* fleet.notify("Needs a decision", `${task.id} ${task.title}: ${why}`);
     }).pipe(Effect.catch((error) => Effect.logWarning(`parking ${task.id} failed: ${error}`)));
@@ -237,7 +237,7 @@ export const makeDispatch = Effect.gen(function* () {
         // The agent never started, so the claim would strand the task until
         // the stale sweep noticed, and its run never happened. Hand both back
         // immediately instead.
-        Effect.tapError(() => records.abandon(task.id, "author")),
+        Effect.tapError(() => records.abandon(task, "author")),
       ),
     );
     yield* tracker.log(task.id, agentLog("author", rung, agent));
@@ -299,7 +299,7 @@ export const makeDispatch = Effect.gen(function* () {
       seats.ladder,
       fleet
         .spawn(worker, spawnAs(rung, prompt, "review"))
-        .pipe(Effect.tapError(() => records.abandon(task.id, "review"))),
+        .pipe(Effect.tapError(() => records.abandon(task, "review"))),
     );
     yield* tracker.log(task.id, agentLog("review", rung, agent));
     yield* Effect.logInfo(`review of ${task.id} (${task.project}) to ${rung.name}`);
@@ -367,7 +367,7 @@ export const makeDispatch = Effect.gen(function* () {
       seats.ladder,
       fleet
         .spawn(worker, spawnAs(rung, prompt, "author"))
-        .pipe(Effect.tapError(() => records.abandon(task.id, "author"))),
+        .pipe(Effect.tapError(() => records.abandon(task, "author"))),
     );
     yield* tracker.log(task.id, agentLog("author", rung, agent));
     yield* Effect.logInfo(`onboarding ${project.name} as ${task.id} with ${rung.name}`);

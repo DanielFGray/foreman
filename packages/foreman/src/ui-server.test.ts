@@ -30,6 +30,10 @@ import { Repository } from "./repository.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
 import { UiContract } from "./ui-contract.ts";
 import type { HudView } from "./hud-view.ts";
+import { EVENT_REPLAY, type FleetEvent } from "./fleet-events.ts";
+import { newRunFor } from "./run-record.ts";
+import { type RunEvent, stepOf, type StepRules } from "./run-step.ts";
+import { Tracker } from "./tracker.ts";
 import { GRAPH_STATUSES } from "./pipeline-graph-view.ts";
 import { blockedTasks } from "./factory.ts";
 import type { TaskState } from "tasks/item";
@@ -553,6 +557,85 @@ describe("UiContract over a WebSocket", () => {
     }
   });
 
+  test("Events sends a handoff, its review and a late landing to the page's client, live as on replay", async () => {
+    await runtime.runPromise(
+      seed(
+        `INSERT INTO items (id, project, type, title, status) VALUES
+          ('ts-ws', 'evp', 'task', 'Handed off', 'open'),
+          ('ts-busy', 'evp', 'task', 'Busy', 'open')`,
+      ),
+    );
+    await runtime.runPromise(
+      stepped("ts-ws", [
+        startOf("ts-ws", "author"),
+        { _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() },
+        { _tag: "HandedOff", tip: "c1" },
+      ]),
+    );
+    const port = freePort();
+    const server = runtime.runFork(Layer.launch(uiServerOn(port, { page: false })));
+    const clientLayer = RpcClient.layerProtocolSocket().pipe(
+      Layer.provide(BunSocket.layerWebSocket(`ws://127.0.0.1:${port}/rpc`)),
+      Layer.provide(RpcSerialization.layerJson),
+    );
+    /** `count` events from a new connection, after `then` runs. */
+    const received = (
+      count: number,
+      then: Effect.Effect<void, unknown, Records | ReadingsRef> = Effect.void,
+    ) =>
+      runtime.runPromise(
+        Effect.gen(function* () {
+          const client = yield* RpcClient.make(UiContract);
+          const values = yield* Queue.make<FleetEvent>();
+          yield* client.Events().pipe(
+            Stream.runForEach((value) => Queue.offer(values, value)),
+            Effect.forkScoped,
+          );
+          // The replay is the newest events the store holds, at most `EVENT_REPLAY`.
+          const held = (yield* (yield* Records).newestEvents(EVENT_REPLAY)).length;
+          const replay = yield* Effect.replicateEffect(Queue.take(values), held);
+          yield* then;
+          return [...replay, ...(yield* Effect.replicateEffect(Queue.take(values), count))];
+        }).pipe(Effect.scoped, Effect.provide(clientLayer), Effect.timeout("15 seconds")),
+      );
+    try {
+      await new Promise((ready) => setTimeout(ready, 300));
+      const live = await received(
+        2 + 102 + 1,
+        Effect.gen(function* () {
+          yield* stepped("ts-ws", [
+            startOf("ts-ws", "review", "c1"),
+            { _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() },
+            { _tag: "HandedOff", tip: "c1" },
+          ]);
+          // More events than the replay holds land between the approval and the landing.
+          yield* dispatchAndStop("ts-busy", 51);
+          yield* stepped("ts-ws", [{ _tag: "Landed" }]);
+          yield* nextReading(3);
+        }),
+      );
+      const ours = live.filter((event) => event.subject.task === "ts-ws");
+      expect(ours.map((event) => event.kind)).toEqual([
+        "dispatched",
+        "decided",
+        "dispatched",
+        "decided",
+        "landed",
+      ]);
+      const ids = live.map((event) => event.id);
+      expect(ids).toEqual([...ids].sort((a, b) => a - b));
+      expect(new Set(ids).size).toBe(ids.length);
+      // The landing is written when it lands, after the busy task's events,
+      // not where the author run closed.
+      expect(live.at(-1)).toMatchObject({ kind: "landed", subject: { task: "ts-ws" } });
+
+      const replayed = await received(0);
+      expect(replayed).toEqual(live.slice(-EVENT_REPLAY));
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(server));
+    }
+  }, 30_000);
+
   test("stopping the server with a connected page completes and closes the socket", async () => {
     const port = freePort();
     const server = runtime.runFork(Layer.launch(uiServerOn(port)));
@@ -953,6 +1036,165 @@ describe("Pipeline and Queue streams", () => {
       }).pipe(Effect.scoped),
     );
     expect(Array.isArray(second)).toBe(true);
+  });
+});
+
+/** The ladder the event tests step against: one rung, never spent by stops. */
+const eventRules: StepRules = {
+  ladder: [
+    {
+      name: "cheap",
+      harness: "pi",
+      level: 1,
+      model: "m1",
+      provider: undefined,
+      enabled: true,
+      author: true,
+      unmetered: false,
+    },
+  ],
+  reviewers: [],
+  attemptsPerLevel: 1000,
+  pipeline: undefined,
+};
+
+/** An agent of task `id` in project `evp` starting at the block of its role. */
+const startOf = (id: string, role: "author" | "review", commit?: string): RunEvent => ({
+  _tag: role === "author" ? "AuthorStarted" : "ReviewStarted",
+  run: newRunFor({
+    task: { id, title: id, project: "evp", labels: [] },
+    branch: `foreman/${id}`,
+    harness: "pi",
+    model: "m1",
+    rung: "cheap",
+    provider: undefined,
+    role,
+    node: role,
+    commit,
+  }),
+});
+
+/** Writes the rows `events` make on task `id`, one after another, as the dispatcher does. */
+const stepped = (id: string, events: ReadonlyArray<RunEvent>) =>
+  Effect.gen(function* () {
+    const records = yield* Records;
+    for (const event of events) {
+      const task = yield* records.show(id);
+      yield* records.write(task, stepOf(task, event, eventRules).row);
+    }
+  });
+
+/** `pairs` dispatches of task `id` and their stops: two events each. */
+const dispatchAndStop = (id: string, pairs: number) =>
+  stepped(
+    id,
+    Array.from({ length: pairs }, () => [
+      startOf(id, "author"),
+      { _tag: "Stopped", ending: "stopped" } as const,
+    ]).flat(),
+  );
+
+/**
+ * Publishes a reading that differs from the last, so every stream reads again.
+ * `terminals` places each named task's live agent in that terminal.
+ */
+const nextReading = (n: number, terminals: Readonly<Record<string, string>> = {}) =>
+  Effect.gen(function* () {
+    const readings = yield* ReadingsRef;
+    const base = publishedOf(
+      EMPTY_FLEET,
+      n % 2 === 0 ? Option.none() : Option.some({ state: "paused" as const }),
+    );
+    yield* SubscriptionRef.set(readings, {
+      ...base,
+      placements: Object.entries(terminals).map(([key, terminal]) => ({
+        key,
+        label: key,
+        project: "evp",
+        parent: null,
+        node: "author",
+        stands: "author",
+        via: null,
+        state: "running" as const,
+        gates: [],
+        column: "authoring" as const,
+        url: null,
+        pr: null,
+        modes: [],
+        terminal,
+        startedAt: null,
+        runs: [],
+      })),
+    });
+  });
+
+describe("Events stream", () => {
+  const runtime = suiteRuntime();
+  test("a client gets the newest events at once, then every later one, once, in write order", async () => {
+    const outcome = await runtime.runPromise(
+      Effect.gen(function* () {
+        yield* seed(
+          `INSERT INTO items (id, project, type, title, status) VALUES ('ts-ev', 'evp', 'task', 'Evented', 'open')`,
+        );
+        const client = yield* RpcTest.makeClient(UiContract);
+        const records = yield* Records;
+        const tracker = yield* Tracker;
+        const next = (values: Queue.Queue<FleetEvent>) =>
+          Queue.take(values).pipe(Effect.timeout("5 seconds"));
+        const subscribe = Effect.gen(function* () {
+          const values = yield* Queue.make<FleetEvent>();
+          yield* client.Events().pipe(
+            Stream.runForEach((value) => Queue.offer(values, value)),
+            Effect.forkScoped,
+          );
+          return values;
+        });
+
+        // More history than the replay holds.
+        yield* dispatchAndStop("ts-ev", 30);
+        const first = yield* subscribe;
+        const replay = yield* Effect.replicateEffect(next(first), EVENT_REPLAY);
+
+        // Between two readings: more events than the replay holds, and a park
+        // the operator answers before the next reading.
+        yield* dispatchAndStop("ts-ev", 30);
+        const parked = yield* records.show("ts-ev");
+        yield* tracker.claim("ts-ev");
+        yield* records.park(parked, "every rung has failed");
+        yield* records.unpark("ts-ev");
+        yield* nextReading(1, { "ts-ev": "term-7" });
+        const live = yield* Effect.replicateEffect(next(first), 61);
+        // A reading with nothing new sends nothing.
+        yield* nextReading(2);
+        const extra = yield* Queue.take(first).pipe(Effect.timeout("300 millis"), Effect.option);
+
+        const second = yield* subscribe;
+        const later = yield* Effect.replicateEffect(next(second), EVENT_REPLAY);
+        return {
+          replay,
+          live,
+          extra,
+          later,
+          stored: yield* records.newestEvents(1000),
+        };
+      }).pipe(Effect.scoped),
+    );
+    const plain = (events: ReadonlyArray<FleetEvent>) =>
+      events.map(({ id, at, kind, text }) => ({ id, at, kind, text }));
+    const logged = outcome.stored
+      .filter((event) => event.task === "ts-ev")
+      .map(({ id, at, kind, text }) => ({ id, at: at.toISOString(), kind, text }));
+    expect(logged).toHaveLength(121);
+    expect(plain(outcome.replay)).toEqual(logged.slice(60 - EVENT_REPLAY, 60));
+    expect(plain(outcome.live)).toEqual(logged.slice(60));
+    expect(outcome.live.at(-1)).toMatchObject({
+      kind: "parked",
+      subject: { task: "ts-ev", project: "evp", terminal: "term-7" },
+      text: "ts-ev needs you: every rung has failed",
+    });
+    expect(Option.isNone(outcome.extra)).toBe(true);
+    // A client that connects later sees the same events, with the same ids and times.
+    expect(plain(outcome.later)).toEqual(logged.slice(-EVENT_REPLAY));
   });
 });
 

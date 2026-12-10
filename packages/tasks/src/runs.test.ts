@@ -798,3 +798,24 @@ describe("closedSince", () => {
     ]);
   });
 });
+
+describe("fleet events", () => {
+  test("a task in no local tracker has its events, and reads see them in write order", async () => {
+    const read = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        for (const text of ["one", "two", "three"])
+          yield* runs.recordEvent({ kind: "parked", task: "github#42", project: "gh", text });
+        return {
+          newest: yield* runs.newestEvents(2),
+          after: yield* runs.eventsAfter(1),
+        };
+      }),
+    );
+    expect(read.newest.map((event) => [event.task, event.project, event.text])).toEqual([
+      ["github#42", "gh", "two"],
+      ["github#42", "gh", "three"],
+    ]);
+    expect(read.after.map((event) => event.text)).toEqual(["two", "three"]);
+  });
+});

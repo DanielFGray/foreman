@@ -58,7 +58,11 @@ const record = (id: string, event: RunEvent) =>
   run((records) =>
     records
       .show(id)
-      .pipe(Effect.flatMap((task) => records.write(id, stepOf(task, event, RULES).row))),
+      .pipe(
+        Effect.flatMap((task) =>
+          records.write({ id, project: "foreman" }, stepOf(task, event, RULES).row),
+        ),
+      ),
   );
 
 /** Runs `f` against foreman's records and the tracker, over one store connection. */
@@ -435,7 +439,10 @@ describe("Records against a scratch store", () => {
   test("names the operation a store failure came from", async () => {
     const error = await run((records) =>
       Effect.flip(
-        records.write("ts-does-not-exist", stepOf(item(), { _tag: "Landed" }, RULES).row),
+        records.write(
+          { id: "ts-does-not-exist", project: "foreman" },
+          stepOf(item(), { _tag: "Landed" }, RULES).row,
+        ),
       ),
     );
 
@@ -463,11 +470,14 @@ describe("Records against a scratch store", () => {
 
     const refused = await run((records) =>
       Effect.flip(
-        records.write(id, {
-          ...NO_WRITES,
-          exit: { ending: "returned", commit: "c1", notes: Option.none() },
-          move: "reopen",
-        }),
+        records.write(
+          { id, project: "foreman" },
+          {
+            ...NO_WRITES,
+            exit: { ending: "returned", commit: "c1", notes: Option.none() },
+            move: "reopen",
+          },
+        ),
       ),
     );
     const after = await run((records) => records.show(id));
@@ -475,6 +485,25 @@ describe("Records against a scratch store", () => {
     expect(refused.detail).toContain("no open run");
     expect(after.status).toBe("in_progress");
     expect(after.runs).toEqual([]);
+  });
+
+  test("an author that never started is returned in the feed, after its dispatch", async () => {
+    const id = await run((_, tracker) =>
+      tracker.add({ project: "foreman", title: "did not start", description: "", labels: [] }),
+    );
+    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+    await run((records) => records.abandon({ id, project: "foreman" }, "author"));
+
+    const task = await run((records) => records.show(id));
+    const feed = (await run((records) => records.newestEvents(1000))).filter(
+      (event) => event.task === id,
+    );
+    expect(task.status).toBe("open");
+    expect(task.runs).toEqual([]);
+    expect(feed.map((event) => [event.kind, event.text])).toEqual([
+      ["dispatched", `${id} dispatched to cheap at author`],
+      ["returned", `${id} returned: its author did not start`],
+    ]);
   });
 });
 
