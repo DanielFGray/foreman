@@ -45,6 +45,11 @@ const MIN_BOX_W := 600.0
 const TIDY_SIZE := Vector2(380, 120)
 const PROJECT_GAP := 320.0
 
+## Where a project's name is drawn inside its box, and where a world slot's
+## view stands in its place: the header band, at the left of the box.
+const PROJECT_HEADER_X := 60.0
+const PROJECT_HEADER_Y := 30.0
+
 const Terminals := preload("res://src/terminals.gd")
 
 

@@ -4,8 +4,9 @@
 # built, the cell-metric probe, and text sharpness, theme background, typing,
 # the mouse in a typing card, agent attention (alerts, seen, settle, the J cycle), sub-agents, pins and peeks,
 # resizing and closing on
-# terminals of their own, and the placement of a dropped card (it lands on the
-# grid and pushes the others aside).
+# terminals of their own, the placement of a dropped card (it lands on the
+# grid and pushes the others aside), and a world slot's view (it stands at its
+# project's place on the floor).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 if ! command -v godot >/dev/null; then
@@ -40,6 +41,7 @@ display res://tests/navigate.gd
 display res://tests/dots.gd
 display res://tests/reading.gd
 display res://tests/placement.gd
+display res://tests/world.gd
 # The replay needs a recording of this machine's fleet (tools/record.ts),
 # which stays out of the repository.
 if [ -f "$here/recordings/fleet.jsonl" ]; then

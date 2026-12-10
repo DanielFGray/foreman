@@ -15,6 +15,7 @@ extends Node
 const PluginView := preload("res://src/plugin_view.gd")
 const Keymap := preload("res://src/keymap.gd")
 const Terminals := preload("res://src/terminals.gd")
+const Layout := preload("res://src/layout.gd")
 
 ## The camera is sent at most this often, in seconds, while it moves.
 const CAMERA_EVERY := 0.1
@@ -230,15 +231,22 @@ func _world_of(project: String) -> Node:
 	return holder
 
 
-## A world view stands at its project's place: the top of its box, in the
-## world. A project the floor has no box for stands at the origin, and the
-## canvas moves it when the box appears.
+## The projects a world view stands at: the canvas does not draw those
+## projects' names over the view, because the view carries the name.
+func world_projects() -> Array:
+	return _worlds.keys()
+
+
+## A world view stands in its project's header band: the strip above the
+## project's cards, where its name goes. A project the floor has no box for
+## stands at the origin, and the canvas moves it when the box appears.
 func _place_world(project: String) -> void:
 	if not _worlds.has(project):
 		return
 	var holder: Node2D = _worlds[project]
 	if _world_boxes.has(project):
-		holder.position = (_world_boxes[project] as Rect2).position
+		var box: Rect2 = _world_boxes[project]
+		holder.position = box.position + Vector2(Layout.PROJECT_HEADER_X, Layout.PROJECT_HEADER_Y)
 
 
 func _close(id: String) -> void:

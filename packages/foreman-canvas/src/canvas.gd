@@ -338,13 +338,17 @@ func _apply_theme() -> void:
 
 ## Each project's box, with its name in the header above the cards, and a Tidy
 ## button when the operator has placed something in it.
+##
+## A project with a world view has no name of its own drawn: the view stands
+## in the header band and carries the name.
 func _draw_projects() -> void:
 	var font := Fonts.ui()
+	var named: Array = plugins.world_projects()
 	for box in project_boxes:
 		var r: Rect2 = box["rect"].grow(Layout.PROJECT_MARGIN)
 		project_layer.draw_rect(r, Colours.role("project_fill"))
 		project_layer.draw_rect(r, Colours.role("project_edge"), false, 4.0)
-		if not _names_float():
+		if not _names_float() and not named.has(box["name"]):
 			project_layer.draw_string(font, r.position + Vector2(60, 150), box["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 120 - Layout.TIDY_SIZE.x, 110, Colours.role("label"))
 		if _is_placed(box["name"]):
 			var button := Layout.tidy_rect(box["rect"])

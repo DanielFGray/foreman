@@ -710,10 +710,10 @@ func plugin_vocabulary_tests() -> void:
 	var holder: Node2D = world.get_child(0)
 	check("the world's holder is named for its project", holder.name == "World_demo", holder.name)
 	world_plugins.set_floor([{ "name": "demo", "rect": Rect2(100, 200, 400, 300) }], {}, {}, {})
-	check("a world view stands at its project's place", holder.position == Vector2(100, 200), holder.position)
+	check("a world view stands in its project's header band", holder.position == Vector2(160, 230), holder.position)
 	# The box moves, so the view moves with it.
 	world_plugins.set_floor([{ "name": "demo", "rect": Rect2(500, 600, 400, 300) }], {}, {}, {})
-	check("a world view follows its project's box", holder.position == Vector2(500, 600), holder.position)
+	check("a world view follows its project's box", holder.position == Vector2(560, 630), holder.position)
 	# Two views of one project share the holder.
 	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#2", "slot": "world.project:demo" })
 	check("two views of one project share the holder", holder.get_child_count() == 2, holder.get_child_count())
