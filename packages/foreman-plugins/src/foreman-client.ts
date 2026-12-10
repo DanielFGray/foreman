@@ -57,10 +57,7 @@ export const foremanClient = (options: ForemanClientOptions = {}) =>
         context
           .provide(Factory, connection.factory)
           .pipe(Effect.andThen(context.provide(Production, connection.production))),
-      ).pipe(
-        Effect.forkScoped,
-        Effect.asVoid,
-      ),
+      ).pipe(Effect.forkScoped, Effect.asVoid),
   });
 
 /**
@@ -123,7 +120,9 @@ const connectOnce = (
             client
               .Production(query)
               .pipe(
-                Effect.mapError((error) => (error instanceof Error ? error.message : String(error))),
+                Effect.mapError((error) =>
+                  error instanceof Error ? error.message : String(error),
+                ),
               ),
         }).pipe(Effect.andThen(Effect.never)),
       ),
