@@ -347,6 +347,7 @@ const withoutSpentPanes = (worker: Worker, task: Item): Worker => {
  */
 export interface Climbing {
   readonly id: string;
+  readonly project: string;
   readonly title: string;
   readonly labels: ReadonlyArray<string>;
   readonly runs: ReadonlyArray<Run>;

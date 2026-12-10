@@ -85,8 +85,8 @@ import { canvasPlace, floorPlace, readFloorLayout } from "./floor-layout-file.ts
 import { taskEvidence } from "./task-evidence.ts";
 import { changeSummaries, taskChanges, taskDiff } from "./task-changes.ts";
 import { heavyReading } from "./heavy-queue.ts";
-import { EVENT_REPLAY, fleetEventsOf } from "./fleet-events.ts";
-import { Runs } from "tasks";
+import { EVENT_REPLAY, type FleetEvent } from "./fleet-events.ts";
+import { type LoggedEvent, Records } from "./records.ts";
 import { type Published } from "./published-schema.ts";
 import { UiContract } from "./ui-contract.ts";
 
@@ -214,7 +214,7 @@ export const uiHandlersLayer = UiContract.toLayer(
   Effect.gen(function* () {
     const readings = yield* ReadingsRef;
     const catalog = yield* ModelCatalog;
-    const runs = yield* Runs;
+    const records = yield* Records;
     return UiContract.of({
       Readings: () => SubscriptionRef.changes(readings),
       Factory: () =>
@@ -239,26 +239,22 @@ export const uiHandlersLayer = UiContract.toLayer(
         ),
       Events: () =>
         Stream.suspend(() => {
-          // What this client has been sent, so each event goes out once.
-          const sent = new Set<string>();
+          // The id of the last event this client was sent: the replay sets
+          // it, and each reading sends every event written after it.
+          let last: number | undefined;
           return SubscriptionRef.changes(readings).pipe(
-            Stream.mapEffect((reading) => {
-              const terminals = new Map(
-                reading.placements.flatMap((placement) =>
-                  placement.terminal === null ? [] : [[placement.key, placement.terminal] as const],
-                ),
-              );
-              return infraAsDefects(
-                Effect.all([runs.eventRuns(EVENT_REPLAY), runs.recentParks(EVENT_REPLAY)]),
+            Stream.mapEffect((reading) =>
+              (last === undefined
+                ? records.newestEvents(EVENT_REPLAY)
+                : records.eventsAfter(last)
               ).pipe(
-                Effect.map(([records, parks]) =>
-                  fleetEventsOf(records, parks, (task) => terminals.get(task) ?? null),
-                ),
-              );
-            }),
-            Stream.map((events) => events.filter((event) => !sent.has(event.id))),
+                Effect.map((logged) => {
+                  last = logged.at(-1)?.id ?? last ?? 0;
+                  return logged.map((event) => sentEvent(event, reading));
+                }),
+              ),
+            ),
             Stream.flattenIterable,
-            Stream.tap((event) => Effect.sync(() => sent.add(event.id))),
           );
         }),
       Doctor: () =>
@@ -337,6 +333,24 @@ export const uiHandlersLayer = UiContract.toLayer(
     });
   }),
 );
+
+/**
+ * A logged event as the `Events` stream sends it: its subject's terminal is
+ * the one the task's live agent holds in this reading, so a client flies to
+ * where the task is now.
+ */
+const sentEvent = (event: LoggedEvent, reading: Published): FleetEvent => ({
+  id: event.id,
+  at: event.at.toISOString(),
+  kind: event.kind,
+  subject: {
+    task: event.task,
+    project: event.project,
+    terminal:
+      reading.placements.find((placement) => placement.key === event.task)?.terminal ?? null,
+  },
+  text: event.text,
+});
 
 /**
  * The FloorLayout stream: the layout at once, then again when its folder

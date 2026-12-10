@@ -39,7 +39,7 @@ export const makeRunActions = Effect.gen(function* () {
         attemptsPerLevel: settings.attemptsPerLevel,
         pipeline,
       });
-      yield* records.write(task.id, done.row);
+      yield* records.write(task, done.row);
       if (done.climb !== undefined) yield* announceClimb(task, done.climb);
       return done;
     });

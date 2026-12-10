@@ -76,11 +76,13 @@ export const Hud = Rpc.make("Hud", {
 });
 
 /**
- * What happened in the fleet (`docs/design/events.md`): the newest events at
- * once, oldest first, then each new one as it is recorded.
+ * What happened in the fleet (`docs/design/events.md`): the newest
+ * `EVENT_REPLAY` events at once, oldest first, then every later one, in the
+ * order it was written.
  */
 export const Events = Rpc.make("Events", {
   success: FleetEvent,
+  error: S.Union([RecordsError, TrackerError]),
   stream: true,
 });
 

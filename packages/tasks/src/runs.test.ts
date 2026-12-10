@@ -799,32 +799,23 @@ describe("closedSince", () => {
   });
 });
 
-describe("event reads", () => {
-  test("eventRuns keeps every open run and only the newest closed ones", async () => {
-    const ids = await inRuns(
+describe("fleet events", () => {
+  test("a task in no local tracker has its events, and reads see them in write order", async () => {
+    const read = await inRuns(
       Effect.gen(function* () {
         const runs = yield* Runs;
-        for (const task of ["ts-1", "ts-2", "ts-3"]) {
-          const id = yield* runs.openRun(run({ task }));
-          yield* runs.closeRun(id, { ending: "done" });
-        }
-        yield* runs.openRun(run({ task: "ts-4" }));
-        return (yield* runs.eventRuns(2)).map((record) => record.task);
+        for (const text of ["one", "two", "three"])
+          yield* runs.recordEvent({ kind: "parked", task: "github#42", project: "gh", text });
+        return {
+          newest: yield* runs.newestEvents(2),
+          after: yield* runs.eventsAfter(1),
+        };
       }),
     );
-    expect(ids).toEqual(["ts-2", "ts-3", "ts-4"]);
-  });
-
-  test("recentParks names the project of each parked task, newest first", async () => {
-    const parks = await inRuns(
-      Effect.gen(function* () {
-        const runs = yield* Runs;
-        const tasks = yield* Tasks;
-        const id = yield* tasks.add({ project: "proj", title: "t" });
-        yield* runs.park(id, "why");
-        return yield* runs.recentParks(5);
-      }),
-    );
-    expect(parks.map((park) => [park.project, park.reason])).toEqual([["proj", "why"]]);
+    expect(read.newest.map((event) => [event.task, event.project, event.text])).toEqual([
+      ["github#42", "gh", "two"],
+      ["github#42", "gh", "three"],
+    ]);
+    expect(read.after.map((event) => event.text)).toEqual(["two", "three"]);
   });
 });

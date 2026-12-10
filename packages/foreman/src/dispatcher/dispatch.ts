@@ -103,7 +103,7 @@ export const makeDispatch = Effect.gen(function* () {
    */
   const park = ({ task, why }: Park) =>
     Effect.gen(function* () {
-      yield* records.park(task.id, why);
+      yield* records.park(task, why);
       yield* tracker.log(task.id, `foreman: ${task.id} is yours now: ${why}`);
       yield* fleet.notify("Needs a decision", `${task.id} ${task.title}: ${why}`);
     }).pipe(Effect.catch((error) => Effect.logWarning(`parking ${task.id} failed: ${error}`)));

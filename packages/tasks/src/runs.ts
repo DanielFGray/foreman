@@ -340,20 +340,28 @@ const ChargeRow = S.Struct({
 });
 const ParkRow = S.Struct({ task: S.String, reason: S.String });
 
-/** A park with the project of its task and the time it was written. */
-export const ParkRecord = S.Struct({
+/** A fleet event as written: the feed's `kind`, the task it is about, and one line. */
+export const NewFleetEvent = S.Struct({
+  kind: S.String,
   task: S.String,
   project: S.String,
-  reason: S.String,
-  at: S.Date,
+  text: S.String,
 });
-export type ParkRecord = typeof ParkRecord.Type;
+export type NewFleetEvent = typeof NewFleetEvent.Type;
 
-const ParkRecordRow = S.Struct({
+/** A fleet event as stored, with the id that orders it and when it was written. */
+export interface FleetEventRecord extends NewFleetEvent {
+  readonly id: number;
+  readonly at: Date;
+}
+
+const FleetEventRow = S.Struct({
+  id: S.Int,
+  at: S.String,
+  kind: S.String,
   task: S.String,
   project: S.String,
-  reason: S.String,
-  at: S.String,
+  text: S.String,
 });
 
 /** Decodes the rows a query answered; a row the schema refuses is a defect. */
@@ -678,36 +686,27 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         return new Map(rows.map((row) => [row.task, row.reason])) as ReadonlyMap<string, string>;
       });
 
-    /**
-     * The runs an event feed reads: every open run, and the `limit` runs that
-     * closed last. Each run holds at most two events (its start and its close),
-     * so these hold the `limit` newest events of the runs.
-     */
-    const eventRuns = (limit: number) =>
-      sql`SELECT ${RECORD_COLUMNS} FROM runs
-        WHERE work <> 'check' AND (closed_at IS NULL OR id IN (
-          SELECT id FROM runs WHERE closed_at IS NOT NULL AND work <> 'check'
-          ORDER BY closed_at DESC, id DESC LIMIT ${limit}))
-        ORDER BY id`.pipe(
-        Effect.flatMap(rowsOf(RecordRow)),
-        Effect.map((rows): ReadonlyArray<RunRecord> => rows.map(recordOf)),
-      );
+    /** Appends a fleet event; the store stamps its id and time. */
+    const recordEvent = (event: NewFleetEvent) =>
+      sql`INSERT INTO fleet_events (kind, task, project, text)
+        VALUES (${event.kind}, ${event.task}, ${event.project}, ${event.text})`.pipe(Effect.asVoid);
 
-    /** The `limit` parks written last, newest first, each with its task's project. */
-    const recentParks = (limit: number) =>
-      sql`SELECT parks.task AS task, items.project AS project, parks.reason AS reason, parks.at AS at
-        FROM parks JOIN items ON items.id = parks.task
-        ORDER BY parks.at DESC LIMIT ${limit}`.pipe(
-        Effect.flatMap(rowsOf(ParkRecordRow)),
-        Effect.map((rows): ReadonlyArray<ParkRecord> =>
-          rows.flatMap((row) =>
-            Option.match(parseStored(row.at), {
-              onNone: () => [],
-              onSome: (at) => [{ ...row, at }],
-            }),
-          ),
-        ),
-      );
+    /** Decodes event rows; a time the store did not write is a defect. */
+    const eventsOf = Effect.flatMap(rowsOf(FleetEventRow));
+    const stamped = (
+      rows: ReadonlyArray<typeof FleetEventRow.Type>,
+    ): ReadonlyArray<FleetEventRecord> =>
+      rows.map((row) => ({ ...row, at: Option.getOrThrow(parseStored(row.at)) }));
+
+    /** The newest `limit` fleet events, oldest first. */
+    const newestEvents = (limit: number) =>
+      sql`SELECT * FROM (SELECT id, at, kind, task, project, text FROM fleet_events
+          ORDER BY id DESC LIMIT ${limit}) ORDER BY id`.pipe(eventsOf, Effect.map(stamped));
+
+    /** Every fleet event written after the one with id `id`, oldest first. */
+    const eventsAfter = (id: number) =>
+      sql`SELECT id, at, kind, task, project, text FROM fleet_events
+          WHERE id > ${id} ORDER BY id`.pipe(eventsOf, Effect.map(stamped));
 
     /**
      * Writes a hand run and its defects as one transaction, so a run never
@@ -747,8 +746,9 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       runsOf,
       recordsOf,
       closedSince,
-      eventRuns,
-      recentParks,
+      recordEvent,
+      newestEvents,
+      eventsAfter,
       lastStarts,
       closeOpenRuns,
       deleteOpenRunOf,

@@ -12,6 +12,7 @@ import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts"
 import type { AgentNode, CommandNode, Exit, Pipeline } from "./pipeline.ts";
 import { exitAt, QUEUE } from "./pipeline.ts";
 import { attemptsOf, failuresOf, isResearch, type Item, type TaskStatus } from "./records.ts";
+import { type FeedLine, oneLine } from "./fleet-events.ts";
 
 /** What happened to a task: what the dispatcher observed, or what the tracer pretends. */
 export type RunEvent =
@@ -126,6 +127,8 @@ export interface Row {
   readonly open: NewRunInput | undefined;
   /** What landing made of the lap's author run. */
   readonly land: "committed" | "answered" | undefined;
+  /** What the event's feed says happened (`feedOf`). */
+  readonly feed: ReadonlyArray<FeedLine>;
 }
 
 /** A row, and what the dispatcher's log lines say about it. */
@@ -150,6 +153,13 @@ export type Stepping = Pick<Item, "id" | "labels" | "runs" | "charges">;
 
 /** The row `event` writes on `task`, and what it means for the logs. */
 export const stepOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep => {
+  const stepped = writesOf(task, event, rules);
+  const feed = feedOf(task.id, event, stepped.row, openAgentOf(rules.pipeline, task));
+  return { ...stepped, row: { ...stepped.row, feed } };
+};
+
+/** The writes `event` makes on `task`, all but the feed's. */
+const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep => {
   switch (event._tag) {
     case "AuthorStarted":
       return step({ move: "claim", open: event.run });
@@ -292,6 +302,7 @@ export const NO_WRITES: Row = {
   park: undefined,
   open: undefined,
   land: undefined,
+  feed: [],
 };
 
 const step = (row: Partial<Row>): RunStep => ({
@@ -575,4 +586,80 @@ const closed = (run: Run, close: NonNullable<Row["close"]>): Run => {
         ? Option.orElse(Option.fromNullishOr(close.commit), () => run.commit)
         : run.commit,
   };
+};
+
+/**
+ * What the feed says `event` did to the task (`docs/design/events.md`).
+ * `dispatched` is an agent starting; `decided` an exit named by an agent, a
+ * check or the operator; `returned` the task sent back for more work; `landed`
+ * its work in the target; `wall` an agent stopped on its account's usage wall;
+ * `parked` the task handed to the operator, which replaces `returned` when one
+ * row does both. An agent's exit that sends the task back returns it in the
+ * step after it (`ReviewReturned`, `Requeued`); a check's and the operator's
+ * have no such step, so their own row returns it.
+ */
+const feedOf = (
+  task: string,
+  event: RunEvent,
+  row: Row,
+  open: { readonly run: Run; readonly block: AgentNode } | undefined,
+): ReadonlyArray<FeedLine> => {
+  const who = open === undefined ? "the agent" : Option.getOrElse(open.run.rung, () => "the agent");
+  const at = open === undefined ? "" : ` at ${open.block.id}`;
+  const line = (kind: FeedLine["kind"], text: string): FeedLine => ({ kind, text: oneLine(text) });
+  const back = (why: string): ReadonlyArray<FeedLine> =>
+    row.park !== undefined
+      ? [line("parked", `${task} needs you: ${row.park}`)]
+      : [line("returned", `${task} returned: ${why}`)];
+  switch (event._tag) {
+    case "AuthorStarted":
+    case "AuthorReplaced":
+    case "ReviewStarted":
+      return [
+        line(
+          "dispatched",
+          `${task} dispatched to ${event.run.rung ?? event.run.model} at ${event.run.node}`,
+        ),
+      ];
+    case "ExitNamed": {
+      const exit = open?.block.exits.find((candidate) => candidate.id === event.exit);
+      return [line("decided", `${task}: ${who}${at} named ${exit?.name ?? event.exit}`)];
+    }
+    case "Checked":
+      return [
+        line("decided", `${task}: check ${event.check.node} ${event.check.ending}`),
+        ...(event.check.ending === "failed" ? back(`check ${event.check.node} failed`) : []),
+      ];
+    case "SentBack":
+      return [
+        line(
+          "decided",
+          `${task}: the operator named ${event.verdict.ending} at ${event.verdict.node}`,
+        ),
+        ...back("the operator sent it back"),
+      ];
+    case "Walled":
+      return [line("wall", `${task}: ${who}${at} stopped on a usage wall`)];
+    case "Landed":
+      return [line("landed", `${task} landed`)];
+    case "ReviewReturned":
+      return back(`${who} sent it back`);
+    case "Requeued":
+      return back(`${who}${at} handed it back`);
+    case "Stopped":
+      return back(`${who}${at} ${event.ending}`);
+    case "Stalled":
+      return row.park !== undefined || row.move === "reopen"
+        ? back(`${event.who} stopped without naming an exit`)
+        : [];
+    case "Conflicted":
+      return back("the branch would not merge");
+    case "Withdrawn":
+      return back("its pull request closed without a merge");
+    case "Broke":
+      return back("the merge broke verification");
+    case "HandedOff":
+    case "Climbed":
+      return [];
+  }
 };

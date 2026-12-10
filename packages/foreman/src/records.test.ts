@@ -58,7 +58,11 @@ const record = (id: string, event: RunEvent) =>
   run((records) =>
     records
       .show(id)
-      .pipe(Effect.flatMap((task) => records.write(id, stepOf(task, event, RULES).row))),
+      .pipe(
+        Effect.flatMap((task) =>
+          records.write({ id, project: "foreman" }, stepOf(task, event, RULES).row),
+        ),
+      ),
   );
 
 /** Runs `f` against foreman's records and the tracker, over one store connection. */
@@ -435,7 +439,10 @@ describe("Records against a scratch store", () => {
   test("names the operation a store failure came from", async () => {
     const error = await run((records) =>
       Effect.flip(
-        records.write("ts-does-not-exist", stepOf(item(), { _tag: "Landed" }, RULES).row),
+        records.write(
+          { id: "ts-does-not-exist", project: "foreman" },
+          stepOf(item(), { _tag: "Landed" }, RULES).row,
+        ),
       ),
     );
 
@@ -463,11 +470,14 @@ describe("Records against a scratch store", () => {
 
     const refused = await run((records) =>
       Effect.flip(
-        records.write(id, {
-          ...NO_WRITES,
-          exit: { ending: "returned", commit: "c1", notes: Option.none() },
-          move: "reopen",
-        }),
+        records.write(
+          { id, project: "foreman" },
+          {
+            ...NO_WRITES,
+            exit: { ending: "returned", commit: "c1", notes: Option.none() },
+            move: "reopen",
+          },
+        ),
       ),
     );
     const after = await run((records) => records.show(id));

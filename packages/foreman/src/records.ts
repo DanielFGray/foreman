@@ -9,12 +9,14 @@ import {
   type Item as TaskItem,
   type LogEntry,
   type Role,
+  type FleetEventRecord,
   type Run,
 } from "tasks";
 import type { AgentIdentity, AgentRole } from "./fleet.ts";
 import { providerOf, type Seat } from "./ladder.ts";
 import { seatOf, type Seats } from "./reviewers.ts";
 import type { Row } from "./run-step.ts";
+import { EventKind, oneLine } from "./fleet-events.ts";
 import { ProjectTracker, Tracker } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { RecordsError } from "./errors.ts";
@@ -36,6 +38,14 @@ export interface Item extends TaskItem {
   /** Why the task is parked for the operator; empty when the task is free. */
   readonly parked: string | undefined;
   readonly tip: string | undefined;
+}
+
+/** The task a records write is about, and its project, which its events name. */
+export type Subject = Pick<Item, "id" | "project">;
+
+/** A fleet event as the log holds it; the UI server adds the subject's terminal. */
+export interface LoggedEvent extends Omit<FleetEventRecord, "kind"> {
+  readonly kind: EventKind;
 }
 
 /** The endings a release closes a task's open runs with, per role. */
@@ -204,7 +214,7 @@ export class Records extends Context.Service<Records>()("Records", {
        * after a check run and before a new run, because a charge records the
        * newest run on the task when it is written.
        */
-      write: (task: string, row: Row) =>
+      write: ({ id: task, project }: Subject, row: Row) =>
         together(
           `write ${task}`,
           Effect.gen(function* () {
@@ -223,6 +233,7 @@ export class Records extends Context.Service<Records>()("Records", {
             if (row.land !== undefined) yield* runs.landAuthorRun(task, row.land === "answered");
             if (row.move === "complete") yield* tracker.complete(task);
             if (row.move === "claim") yield* tracker.claim(task);
+            for (const line of row.feed) yield* runs.recordEvent({ ...line, task, project });
             if (row.move === "reopen") yield* tracker.reopen(task);
           }),
         ),
@@ -241,6 +252,15 @@ export class Records extends Context.Service<Records>()("Records", {
 
       /** The runs that closed at or after `since`: see `Runs.closedSince`. */
       closedSince: (since: Date) => runs.closedSince(since).pipe(as("read closed runs")),
+
+      /**
+       * The fleet's events (`docs/design/events.md`), oldest first: the newest
+       * `limit` of them, or every one after the event with id `after`.
+       */
+      newestEvents: (limit: number) =>
+        runs.newestEvents(limit).pipe(Effect.flatMap(feedEvents), as("read fleet events")),
+      eventsAfter: (after: number) =>
+        runs.eventsAfter(after).pipe(Effect.flatMap(feedEvents), as("read fleet events")),
 
       /** A run a person or agent ran outside the dispatcher, closed and with its defects: see `Runs.recordHandRun`. */
       recordHandRun: (run: HandRunInput) => runs.recordHandRun(run).pipe(as("record run")),
@@ -343,10 +363,20 @@ export class Records extends Context.Service<Records>()("Records", {
        * column, in one transaction: whatever the ladder would say, a person
        * decides what comes next.
        */
-      park: (task: string, reason: string, endings: Endings = {}) =>
+      park: ({ id: task, project }: Subject, reason: string, endings: Endings = {}) =>
         together(
           `park ${task}`,
-          runs.park(task, reason).pipe(Effect.andThen(releasing(task, endings))),
+          runs.park(task, reason).pipe(
+            Effect.andThen(
+              runs.recordEvent({
+                kind: "parked",
+                task,
+                project,
+                text: oneLine(`${task} needs you: ${reason}`),
+              }),
+            ),
+            Effect.andThen(releasing(task, endings)),
+          ),
         ),
 
       /**
@@ -463,6 +493,15 @@ export const failuresOf = (item: {
 }): ReadonlyArray<string> => [
   ...new Set(item.charges.filter((one) => !one.forgiven).map((one) => one.rung)),
 ];
+
+/** Event rows with their kinds read; a kind the feed does not know is a defect. */
+const feedEvents = (rows: ReadonlyArray<FleetEventRecord>) =>
+  Effect.forEach(rows, (row) =>
+    S.decodeUnknownEffect(EventKind)(row.kind).pipe(
+      Effect.map((kind): LoggedEvent => ({ ...row, kind })),
+      Effect.orDie,
+    ),
+  );
 
 /**
  * Whether the task is parked for the operator, whatever the ladder would say.

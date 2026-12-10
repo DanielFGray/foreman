@@ -32,7 +32,15 @@ import { FleetError, PathsError, RepositoryError } from "./errors.ts";
 import { directoryFor, Paths, resolve } from "./paths.ts";
 import { Settings } from "./config.ts";
 import { hcSignals, Signals } from "./signals.ts";
-import { attemptsOf, failuresOf, Records, walledBy, type Endings, type Item } from "./records.ts";
+import {
+  attemptsOf,
+  failuresOf,
+  Records,
+  walledBy,
+  type Endings,
+  type Item,
+  type Subject,
+} from "./records.ts";
 import { applyRow, NO_WRITES, openAgentOf, type Row } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
@@ -463,7 +471,7 @@ class World {
     ),
     // The rows the dispatcher writes are applied as the tracer applies them;
     // `run-step.test.ts` proves that agrees with the store.
-    write: (id: string, row: Row) =>
+    write: ({ id }: Subject, row: Row) =>
       row.move === "complete" && this.completeFails.delete(id)
         ? this.write("records.write", () => {
             const records = { ...row, move: undefined };
@@ -492,7 +500,7 @@ class World {
           runs: task.runs.filter((run) => !(run.open && run.role === role)),
         }));
       }),
-    park: (id: string, reason: string, endings: Endings = {}) =>
+    park: ({ id }: Subject, reason: string, endings: Endings = {}) =>
       this.write("records.park", () => {
         this.closeRuns(id, {
           author: endings.author ?? "released",
@@ -555,6 +563,9 @@ class World {
     history: () => Effect.succeed([]),
     // Hand runs come from `foreman runs record`, never from the dispatcher.
     recordHandRun: () => Effect.die("the dispatcher does not record hand runs"),
+    // The dispatcher writes events through `write` and `park` and never reads them.
+    newestEvents: () => Effect.succeed([]),
+    eventsAfter: () => Effect.succeed([]),
     closedSince: (since: Date) =>
       Effect.sync(() =>
         this.closedRuns.filter((run) =>
@@ -3190,7 +3201,7 @@ describe("a route's workspace blocks", () => {
       expect(world.spawned.map(([id]) => id)).not.toContain(second.id);
 
       await Effect.runPromise(
-        world.records.write(first.id, {
+        world.records.write(first, {
           ...NO_WRITES,
           move: "complete",
           close: { author: "released", review: "released" },
@@ -3371,7 +3382,7 @@ describe("a route's workspace blocks", () => {
     ]);
 
     await Effect.runPromise(
-      world.records.write(direct.id, {
+      world.records.write(direct, {
         ...NO_WRITES,
         move: "complete",
         close: { author: "released", review: "released" },
