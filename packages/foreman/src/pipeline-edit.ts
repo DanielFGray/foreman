@@ -13,6 +13,7 @@ import {
   LandNode,
   LANDINGS,
   ParamValue,
+  Facing,
   Position,
   WireRef,
 } from "./pipeline.ts";
@@ -31,6 +32,7 @@ import {
   placeBlock,
   makeComposite,
   move,
+  turn,
   rejoin,
   remove,
   removeEntry,
@@ -91,6 +93,8 @@ export const PipelineChange = S.Union([
   }),
   /** Puts the block `id` where the operator dragged it. Routing stays as it is. */
   S.TaggedStruct("Move", { id: S.String, x: S.Finite, y: S.Finite }),
+  /** Turns the block `id` so its exits leave from `facing`; with no `facing`, back to facing its wires. */
+  S.TaggedStruct("Turn", { id: S.String, facing: S.optional(Facing) }),
   S.TaggedStruct("Remove", { id: S.String }),
   S.TaggedStruct("AddRoute", { router: S.String, when: S.String }),
   S.TaggedStruct("RemoveRoute", { router: S.String, index: S.Int }),
@@ -221,6 +225,10 @@ export const applyChange = (
         ? changed(move(pipeline, change.id, change))
         : { _tag: "Refused", reason: `the pipeline has no block ${change.id}` };
     }
+    case "Turn":
+      return pipeline.nodes.some((node) => node.id === change.id)
+        ? changed(turn(pipeline, change.id, change.facing))
+        : { _tag: "Refused", reason: `the pipeline has no block ${change.id}` };
     case "Remove":
       return pipeline.nodes.some((node) => node.id === change.id)
         ? changed(remove(pipeline, change.id))
@@ -307,7 +315,11 @@ export const applyDefinitionChange = (
 ): ApplyDefinitionResult => {
   // A definition draws its blocks by the belt layout and stores no positions;
   // a position is part of one project's drawing, not of the shared definition.
-  if (change._tag === "Move" || (change._tag === "Place" && change.at !== undefined)) {
+  if (
+    change._tag === "Move" ||
+    change._tag === "Turn" ||
+    (change._tag === "Place" && change.at !== undefined)
+  ) {
     return { _tag: "Refused", reason: "a composite definition has no drawing positions" };
   }
   // Removing a block an entry names would leave the entry at nothing, which no

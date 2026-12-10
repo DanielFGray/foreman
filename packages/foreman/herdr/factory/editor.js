@@ -29,6 +29,11 @@ import {
   returnChange,
 } from "./editor-exits.js";
 
+// The side a turn moves a block's exits to: a quarter turn clockwise. A
+// block nobody turned faces the blocks its wires lead to, so the first turn
+// starts from the side it is drawn facing.
+const CLOCKWISE = { right: "down", down: "left", left: "up", up: "right" };
+
 // The ends of a route, in the order `SwapEnd` turns one into the next.
 const ENDS = ["land", "done", "park"];
 
@@ -248,7 +253,12 @@ export class Editor {
                   chip(t, commandKind.name, `insert-command-${commandKind.name}`, (cx) => {
                     this.inserting = null;
                     this.pane.change(
-                      { _tag: "InsertOn", wire: { from, port }, kind: "command", of: commandKind.name },
+                      {
+                        _tag: "InsertOn",
+                        wire: { from, port },
+                        kind: "command",
+                        of: commandKind.name,
+                      },
                       cx,
                     );
                   }),
@@ -427,10 +437,24 @@ export class Editor {
     const next = ENDS[(ENDS.indexOf(node.kind) + 1) % ENDS.length];
     // An end goes only when no wire enters it, as foreman's `remove` allows.
     const end = ENDS.includes(node.kind);
-    const entered = this.pane.view().drawing.wires.some((wire) => wire.to === node.id);
+    const { drawing } = this.pane.view();
+    const entered = drawing.wires.some((wire) => wire.to === node.id);
+    const drawn = drawing.blocks.find((block) => block.id === node.id);
     const actions = h_flex()
       .flex_wrap()
       .gap(6)
+      .when(drawn !== undefined, (el) =>
+        el.child(
+          chip(t, `turn ${CLOCKWISE[drawn.facing]}`, "turn", (cx) =>
+            change({ _tag: "Turn", id: node.id, facing: CLOCKWISE[drawn.facing] }, cx),
+          ),
+        ),
+      )
+      .when(drawn?.turned === true, (el) =>
+        el.child(
+          chip(t, "face its wires", "unturn", (cx) => change({ _tag: "Turn", id: node.id }, cx)),
+        ),
+      )
       .when(end, (el) =>
         el.child(
           chip(t, `turn into a ${next}`, "swap-end", (cx) =>
@@ -498,7 +522,9 @@ export class Editor {
           .child(this.field(t, "newRoute"))
           .child(actions);
       case "command": {
-        const commandKind = (this.pane.shown.choices.commands ?? []).find((one) => one.name === node.of);
+        const commandKind = (this.pane.shown.choices.commands ?? []).find(
+          (one) => one.name === node.of,
+        );
         const canSetCommand = (commandKind?.params ?? []).includes("command");
         return box
           .child(div().text_color(t.muted).child(`of ${node.of}`))
