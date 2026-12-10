@@ -152,3 +152,44 @@ static func role_rank(record: Dictionary) -> int:
 ## The terminal's grid in cells; hc reports it for every live terminal.
 static func grid_of(record: Dictionary) -> Vector2i:
 	return Vector2i(int(record.get("cols", 80)), int(record.get("rows", 24)))
+
+
+## The label herdr-app keeps an agent's pin in (`terminal.pin`): any non-empty
+## value is a pin, and an empty one removes it. The canvas writes the same label,
+## so both screens agree on what is pinned.
+const PIN_LABEL := "herdr.pinned"
+
+
+static func is_pinned(record: Dictionary) -> bool:
+	var labels = record.get("labels")
+	return typeof(labels) == TYPE_DICTIONARY and String(labels.get(PIN_LABEL, "")) != ""
+
+
+## The address of the terminal that started this one (`hc run` records it as
+## `parent`), or "" for none. A remote terminal's parent can be a bare id, which
+## names a terminal on the child's own machine.
+static func parent_of(record: Dictionary) -> String:
+	var parent = record.get("parent")
+	if typeof(parent) != TYPE_STRING or parent == "":
+		return ""
+	var address := String(record.get("address", ""))
+	if "/" in address and not "/" in parent:
+		return address.get_base_dir() + "/" + parent
+	return parent
+
+
+## Whether `a` comes before `b` in a project's row: pinned first; then the
+## terminals that are no task's agent; then each task's agents together, tasks
+## by id, the author before the reviewer (`role_rank`); then by title.
+static func before(a: Dictionary, b: Dictionary) -> bool:
+	var pinned_a := is_pinned(a)
+	if pinned_a != is_pinned(b):
+		return pinned_a
+	var ta := task_of(a)
+	var tb := task_of(b)
+	if ta != tb:
+		# "" sorts before any id, so the loose terminals lead.
+		return ta < tb
+	if role_rank(a) != role_rank(b):
+		return role_rank(a) < role_rank(b)
+	return title_of(a) < title_of(b)

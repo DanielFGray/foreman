@@ -159,15 +159,21 @@ static func _before(a: Dictionary, b: Dictionary) -> bool:
 	return String(a["id"]) < String(b["id"])
 
 
+## Whether the terminal stays on the floor whatever the operator settled: it
+## needs the operator, or it is pinned.
+static func holds_place(record: Dictionary) -> bool:
+	return needs_operator(record) or Terminals.is_pinned(record)
+
+
 ## The terminals to draw: all of them except those the operator settled that do
-## not need the operator. `settled` maps `Terminals.key_of` to true.
+## not hold their place (`holds_place`). `settled` maps `Terminals.key_of` to true.
 static func shown(terminals: Dictionary, settled: Dictionary) -> Dictionary:
 	if settled.is_empty():
 		return terminals
 	var out := {}
 	for address in terminals:
 		var record: Dictionary = terminals[address]
-		if not (settled.has(Terminals.key_of(record)) and not needs_operator(record)):
+		if not (settled.has(Terminals.key_of(record)) and not holds_place(record)):
 			out[address] = record
 	return out
 
@@ -177,7 +183,7 @@ static func shown(terminals: Dictionary, settled: Dictionary) -> Dictionary:
 static func unsettled(settled: Dictionary, terminals: Dictionary) -> Dictionary:
 	var live := {}
 	for address in terminals:
-		live[Terminals.key_of(terminals[address])] = needs_operator(terminals[address])
+		live[Terminals.key_of(terminals[address])] = holds_place(terminals[address])
 	var out := {}
 	for key in settled:
 		if live.has(key) and not live[key]:

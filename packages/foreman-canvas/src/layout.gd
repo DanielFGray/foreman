@@ -175,35 +175,27 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 	return { "cards": cards, "projects": projects, "project_of": project_of }
 
 
-## The order a project's cards flow in: terminals that are no task's agent
-## first, by title; then each task's agents together, tasks by id, the author
-## before the reviewer (`Terminals.role_rank`), then by title.
+## The order a project's cards flow in (`Terminals.before`).
 static func flow_order(members: Array, terminals: Dictionary) -> Array:
 	var out := members.duplicate()
-	out.sort_custom(func(a, b):
-		var ra: Dictionary = terminals[a]
-		var rb: Dictionary = terminals[b]
-		var ta := Terminals.task_of(ra)
-		var tb := Terminals.task_of(rb)
-		if ta != tb:
-			# "" sorts before any id, so the loose terminals lead.
-			return ta < tb
-		if Terminals.role_rank(ra) != Terminals.role_rank(rb):
-			return Terminals.role_rank(ra) < Terminals.role_rank(rb)
-		return Terminals.title_of(ra) < Terminals.title_of(rb))
+	out.sort_custom(func(a, b): return Terminals.before(terminals[a], terminals[b]))
 	return out
 
 
 ## The task groups on the floor, from `arrange`'s result: each task with two
 ## or more agents standing in one project's flow, as { task, project, anchor },
 ## where `anchor` is the rect of the group's first row of cards (the task id is
-## drawn over it). A card the operator placed (a spot) or the belt holds is not
-## in the flow, so it is not in a group.
+## drawn over it). A card the operator placed (a spot), the belt holds, or that
+## stands in a sub-agent column (`root_of`) is not in the flow, so it is not in
+## a group.
 static func task_groups(terminals: Dictionary, arranged: Dictionary, spots := {}, belt := {}) -> Array:
 	var offsets: Dictionary = spots.get("terminals", {})
 	var on_belt: Dictionary = belt.get("cards", {})
+	var column_of: Dictionary = arranged.get("root_of", {})
 	var by_key := {}
 	for address in flow_order(arranged["cards"].keys(), terminals):
+		if column_of.has(address):
+			continue
 		var record: Dictionary = terminals[address]
 		var task := Terminals.task_of(record)
 		if task == "" or on_belt.has(address) or offsets.has(Terminals.key_of(record)):

@@ -216,10 +216,27 @@ func type(event: InputEvent) -> void:
 ## Whether a world point is on the screen of a typing card: where the mouse
 ## belongs to the terminal.
 func over_screen(world_point: Vector2) -> bool:
-	if not typing or not is_live():
+	return typing and on_screen(world_point)
+
+
+## The terminal cell (column, row) of a live card's screen at `world_point`, or
+## (-1, -1) when the point is off the cells or the card is not live. The same
+## mapping `mouse` makes: the texture is drawn `scale` world units per texel.
+func cell_at(world_point: Vector2) -> Vector2i:
+	if not is_live():
+		return Vector2i(-1, -1)
+	var texel := (world_point - position - _sprite.position) / _sprite.scale - Vector2(Layout.TERM_PAD, Layout.TERM_PAD)
+	var cell := (texel / Layout.cell_px(_font)).floor()
+	if cell.x < 0 or cell.y < 0 or cell.x >= _grid.x or cell.y >= _grid.y:
+		return Vector2i(-1, -1)
+	return Vector2i(cell)
+
+
+## Whether a world point is on the screen of a live card, typing or not.
+func on_screen(world_point: Vector2) -> bool:
+	if not is_live():
 		return false
-	var body := Rect2(position + Vector2(0, Layout.TITLE_H), frame_size() - Vector2(0, Layout.TITLE_H))
-	return body.has_point(world_point)
+	return Rect2(position + Vector2(0, Layout.TITLE_H), frame_size() - Vector2(0, Layout.TITLE_H)).has_point(world_point)
 
 
 ## Sends a mouse event that happened at `world_point` to the terminal, moved
@@ -387,6 +404,10 @@ func _draw() -> void:
 	draw_rect(Rect2(0, 0, 8, Layout.TITLE_H), accent)
 	draw_string(font, Vector2(22, 30), Terminals.title_of(record), HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.6, 22, Colours.role("text"))
 	var right := "%s  %s  %s" % [Terminals.program_of(record), status, address]
+	if Terminals.is_pinned(record):
+		right = "pinned  " + right
+	if Terminals.parent_of(record) != "":
+		right = "of %s  %s" % [Terminals.parent_of(record), right]
 	draw_string(font, Vector2(s.x * 0.6, 30), right.strip_edges(), HORIZONTAL_ALIGNMENT_RIGHT, s.x * 0.4 - 16, 18, Colours.role("muted"))
 	if is_armed() or closing:
 		draw_rect(Rect2(0, 0, s.x, Layout.TITLE_H), close_colour.darkened(0.45))

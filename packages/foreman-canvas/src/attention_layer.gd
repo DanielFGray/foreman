@@ -156,7 +156,7 @@ func _fly_to(item: Dictionary) -> bool:
 
 
 ## The card the operator points at goes away, or comes back when it was settled.
-## Settling does nothing for a terminal that needs the operator.
+## Settling does nothing for a terminal that needs the operator or is pinned.
 func toggle_settle(address: String) -> void:
 	var record: Dictionary = _canvas.feed.terminals.get(address, {})
 	if record.is_empty():
@@ -164,11 +164,27 @@ func toggle_settle(address: String) -> void:
 	var key := Terminals.key_of(record)
 	if settled.has(key):
 		settled.erase(key)
-	elif not Attention.needs_operator(record):
+	elif not Attention.holds_place(record):
 		settled[key] = true
 	else:
 		return
 	settled_changed.emit()
+
+
+## P: pins the card the operator points at, or unpins it, through the label
+## herdr-app's own pin uses. hc reports the label back and the floor follows.
+func toggle_pin(address: String) -> void:
+	var record: Dictionary = _canvas.feed.terminals.get(address, {})
+	if record.is_empty():
+		return
+	labeller.call(address, Terminals.PIN_LABEL, "" if Terminals.is_pinned(record) else "1")
+
+
+## Brings one settled card back (a peek at it).
+func unsettle(address: String) -> void:
+	var record: Dictionary = _canvas.feed.terminals.get(address, {})
+	if not record.is_empty() and settled.erase(Terminals.key_of(record)):
+		settled_changed.emit()
 
 
 func unsettle_all() -> void:
