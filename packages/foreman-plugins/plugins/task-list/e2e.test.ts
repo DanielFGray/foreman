@@ -1,7 +1,9 @@
 import { world } from "foreman/scratch-demo-world";
+import { connectionAt } from "tasks";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { BunSocket } from "@effect/platform-bun";
 import { Effect, Layer, Stream } from "effect";
+import { SqlClient } from "effect/sql";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { idleFleet } from "foreman/idle-fleet";
 import { noQuota } from "foreman/offline-host";
@@ -16,7 +18,6 @@ import taskList from "./index.ts";
 const PORT = 17443;
 
 beforeAll(() => Effect.runPromise(seedLadder(world.tasksDb)));
-afterAll(world.cleanup);
 
 const canvasClient = RpcClient.layerProtocolSocket().pipe(
   Layer.provide(BunSocket.layerWebSocket(`ws://127.0.0.1:${PORT}/rpc`)),
@@ -27,7 +28,7 @@ describe("the task-list plugin in a real plugin host", () => {
   test("follows the canvas's focus, and creates a task through the Tracker service", async () => {
     const program = Effect.gen(function* () {
       const host = yield* makePluginHost;
-      yield* host.load(foremanTrackerOn(idleFleet, noQuota));
+      yield* host.load(foremanTrackerOn(idleFleet, noQuota, connectionAt(world.tasksDb)));
       yield* host.load(taskList);
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
       yield* Effect.sleep("300 millis");
@@ -84,4 +85,14 @@ describe("the task-list plugin in a real plugin host", () => {
     }).pipe(Effect.scoped);
     await Effect.runPromise(program);
   }, 30_000);
+
+  // The test files of one process share the scratch store, so this one leaves it as it found it.
+  afterAll(() =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM items WHERE project = 'demo'`;
+      }).pipe(Effect.provide(connectionAt(world.tasksDb))),
+    ),
+  );
 });

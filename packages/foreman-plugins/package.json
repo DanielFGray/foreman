@@ -1,9 +1,13 @@
 {
   "name": "foreman-plugins",
   "private": true,
-  "type": "module",
   "bin": {
     "foreman-plugins": "./src/main.ts"
+  },
+  "type": "module",
+  "exports": {
+    "./plugin": "./src/plugin-api.ts",
+    "./contract": "./src/contract.ts"
   },
   "scripts": {
     "start": "./src/main.ts",
@@ -17,7 +21,8 @@
   "dependencies": {
     "@effect/platform-bun": "4.2.0",
     "effect": "4.2.0",
-    "foreman": "workspace:*"
+    "foreman": "workspace:*",
+    "tasks": "workspace:*"
   },
   "devDependencies": {
     "@effect/tsgo": "0.63.0",
@@ -27,9 +32,5 @@
     "oxlint": "1.90.0",
     "oxlint-tsgolint": "7.0.2005",
     "typescript": "7.0.2"
-  },
-  "exports": {
-    "./plugin": "./src/plugin-api.ts",
-    "./contract": "./src/contract.ts"
   }
 }

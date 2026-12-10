@@ -1,6 +1,7 @@
 import { world } from "./scratch-demo-world.ts";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { Effect, Layer, Option } from "effect";
+import { connectionAt } from "tasks";
 import { idleFleet } from "./idle-fleet.ts";
 import { noQuota } from "./offline-host.ts";
 import { setProjectStep } from "./policy.ts";
@@ -8,13 +9,12 @@ import { seedLadder } from "./scratch-store.ts";
 import { movesFrom, TaskBoard } from "./task-board.ts";
 
 beforeAll(() => Effect.runPromise(seedLadder(world.tasksDb)));
-afterAll(world.cleanup);
 
 /** Runs `use` on a board built over the scratch world and an idle fleet. */
 const onBoard = <A, E>(use: (board: TaskBoard["Service"]) => Effect.Effect<A, E>) =>
   Effect.runPromise(
     Effect.scoped(
-      Layer.build(TaskBoard.layerOn(idleFleet, noQuota)).pipe(
+      Layer.build(TaskBoard.layerOn(idleFleet, noQuota, connectionAt(world.tasksDb))).pipe(
         Effect.flatMap((context) => TaskBoard.use(use).pipe(Effect.provideContext(context))),
       ),
     ),

@@ -11,6 +11,7 @@
  * modes, pauses and slots answer it exactly as they answer the command line.
  */
 import { Context, Effect, FileSystem, Layer, Option, Schema as S } from "effect";
+import { SqlClient } from "effect/sql";
 import {
   ItemType,
   Status,
@@ -163,10 +164,11 @@ export class TaskBoard extends Context.Service<TaskBoard>()("TaskBoard", {
   }),
 }) {
   /** Over the services of a host that runs on `fleet`; a test passes a fleet of its own. */
-  static readonly layerOn = <E, R, QE, QR>(
+  static readonly layerOn = <E, R, QE, QR, SE, SR>(
     fleet: Layer.Layer<Fleet, E, R>,
     quota: Layer.Layer<Quota, QE, QR>,
-  ) => Layer.effect(this, this.make).pipe(Layer.provide(uiServicesOn(fleet, quota)));
+    sql: Layer.Layer<SqlClient.SqlClient, SE, SR>,
+  ) => Layer.effect(this, this.make).pipe(Layer.provide(uiServicesOn(fleet, quota, sql)));
 }
 
 /** What `Dispatcher.Default` needs, less what the board itself has in hand. */

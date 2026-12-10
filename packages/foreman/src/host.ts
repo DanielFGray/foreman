@@ -9,6 +9,7 @@
 import { ModelCatalog } from "./model-candidates.ts";
 import { BunServices } from "@effect/platform-bun";
 import { Context, Effect, Layer, Option } from "effect";
+import { SqlClient } from "effect/sql";
 import { fileURLToPath } from "node:url";
 import { settingsLayer, Settings } from "./config.ts";
 import { Dispatcher, EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
@@ -91,9 +92,10 @@ export const storeServices = Layer.mergeAll(Records.layer, settingsLayer, Regist
  * provideMerged so SqlClient and Registry stay visible to verb Effects that
  * yield them (the page tests build the same shape).
  */
-export const uiServicesOn = <E, R, QE, QR>(
+export const uiServicesOn = <E, R, QE, QR, SE, SR>(
   fleet: Layer.Layer<Fleet, E, R>,
   quota: Layer.Layer<Quota, QE, QR>,
+  sql: Layer.Layer<SqlClient.SqlClient, SE, SR>,
 ) =>
   Layer.mergeAll(
     Records.layer,
@@ -108,11 +110,11 @@ export const uiServicesOn = <E, R, QE, QR>(
   ).pipe(
     Layer.provideMerge(Paths.layer),
     Layer.provideMerge(BunServices.layer),
-    Layer.provideMerge(store),
+    Layer.provideMerge(sql),
   );
 
 /** The services of `uiServicesOn` over hc and the providers' own quota endpoints. */
-export const uiServices = uiServicesOn(HcFleet, Quota.Default);
+export const uiServices = uiServicesOn(HcFleet, Quota.Default, store);
 
 /**
  * The queue in the order the fleet would dispatch it, for one project or for

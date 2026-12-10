@@ -1,5 +1,6 @@
 import { world } from "foreman/scratch-demo-world";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { connectionAt } from "tasks";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { Context, Effect, Exit, Layer, Option, Scope, Stream } from "effect";
 import { idleFleet } from "foreman/idle-fleet";
 import { noQuota } from "foreman/offline-host";
@@ -12,7 +13,6 @@ import { makeWireHost } from "../../src/wire-host.ts";
 import { TaskListPanel } from "./index.ts";
 
 beforeAll(() => Effect.runPromise(seedLadder(world.tasksDb)));
-afterAll(world.cleanup);
 
 /**
  * The panel over a real board on the scratch world and an idle fleet, drawn to
@@ -23,12 +23,11 @@ const mounted = async () => {
   const wire = makeWireHost((ops) => patches.push(...ops));
   const scope = Scope.makeUnsafe();
   const board = await Effect.runPromise(
-    Layer.buildWithScope(TaskBoard.layerOn(idleFleet, noQuota), scope).pipe(
-      Effect.map((context) => Context.get(context, TaskBoard)),
-    ),
+    Layer.buildWithScope(
+      TaskBoard.layerOn(idleFleet, noQuota, connectionAt(world.tasksDb)),
+      scope,
+    ).pipe(Effect.map((context) => Context.get(context, TaskBoard))),
   );
-  // A store that is not the scratch one holds tasks already; write nothing to it.
-  expect(await Effect.runPromise(board.tasks("demo"))).toEqual([]);
   await Effect.runPromise(
     viewFor("task-list", "hud.left", () =>
       TaskListPanel({ board, focus: Stream.make(Option.some("demo")) }),
