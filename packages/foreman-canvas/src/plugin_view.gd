@@ -8,10 +8,13 @@
 ## `button` element it sits under, which shows its text children joined in
 ## order. Node 0 is the view's container, made when the view opens.
 ##
-## A `shapes` element draws rectangles, scaled from the element's own units
+## A `shapes` element draws rectangles, lines and text, scaled from the element's own units
 ## (its `width` and `height`) to its size on screen, and reports a mouse press
 ## in those units. A `key` element draws nothing: it binds a key chord, and
 ## `press_key` fires it.
+##
+## A `badge` element draws nothing here: it names a figure for a terminal's
+## card, which the canvas draws (`badges`, `badges_changed`).
 ##
 ## A `terminal` element holds a card (`card.gd`, the class the floor's cards
 ## are) for the hc terminal at its `address`; the canvas hands this view the
@@ -24,6 +27,10 @@ extends RefCounted
 const Colours := preload("res://src/theme.gd")
 const CardScript := preload("res://src/card.gd")
 const Layout := preload("res://src/layout.gd")
+const Fonts := preload("res://src/fonts.gd")
+
+## Emitted when the set of card figures this view names changed.
+signal badges_changed
 
 ## Emitted when the operator triggers an event a node listens for. The plugin
 ## host receives it as an `Event` call.
@@ -44,6 +51,7 @@ const TAGS := {
 	"terminal": { "make": "_make_terminal", "props": ["address"] },
 	"shapes": { "make": "_make_shapes", "props": ["width", "height", "shapes"] },
 	"key": { "make": "_make_key", "props": ["chord"] },
+	"badge": { "make": "_make_key", "props": ["address", "text", "role", "tip"] },
 }
 
 ## The named keys a chord may use, and the key code of each.
@@ -65,6 +73,9 @@ var _terminals := {}
 ## Set while the plugin's own prop changes a control, so the control's signal
 ## is not taken for the operator.
 var _applying := false
+## Whether a `badge` was ever made, and the figures last told to the canvas.
+var _badged := false
+var _badges_told := {}
 ## Theme roles the `shapes` colours may name, as a set; filled on first use.
 var _roles := {}
 
@@ -90,6 +101,8 @@ class PNode:
 	var units := Vector2(100, 100)
 	## A `key` element's chord, as the plugin wrote it.
 	var chord := ""
+	## A `badge` element's figure: address, text, colour role and hover text.
+	var badge := {}
 	## An input that takes the keyboard when it is in the tree.
 	var autofocus := false
 
@@ -117,6 +130,30 @@ func _init(view_id: String, slot_name: String) -> void:
 
 ## Applies one Patch's operations, in order.
 func apply(ops: Array) -> void:
+	_apply_ops(ops)
+	if _badged:
+		var now := badges()
+		if now != _badges_told:
+			_badges_told = now
+			badges_changed.emit()
+
+
+## The figures this view puts on cards: address -> { text, role, tip }, from the
+## `badge` elements that are in its tree.
+func badges() -> Dictionary:
+	var found := {}
+	_collect_badges(_nodes[0], found)
+	return found
+
+
+func _collect_badges(n: PNode, found: Dictionary) -> void:
+	if n.tag == "badge" and n.badge.get("address", "") != "":
+		found[n.badge["address"]] = { "text": n.badge.get("text", ""), "role": n.badge.get("role", ""), "tip": n.badge.get("tip", "") }
+	for child in n.children:
+		_collect_badges(child, found)
+
+
+func _apply_ops(ops: Array) -> void:
 	for op in ops:
 		match op["_tag"]:
 			"Create": _create(int(op["id"]), op["tag"])
@@ -208,6 +245,7 @@ func _create(id: int, tag: String) -> void:
 	var n := PNode.new()
 	n.id = id
 	n.tag = tag
+	_badged = _badged or tag == "badge"
 	n.control = call(TAGS[tag]["make"], n, TAGS[tag]) if TAGS.has(tag) else _make_placeholder(tag)
 	if n.body == null:
 		n.body = n.control
@@ -276,8 +314,13 @@ func _prop(id: int, name: String, value) -> void:
 				if value != null and int(value) >= 0 and int(value) < list.item_count:
 					list.select(int(value))
 		"address":
-			n.card.address = value if value != null else ""
-			_sync_card(n)
+			if n.tag == "badge":
+				n.badge["address"] = value if value != null else ""
+			else:
+				n.card.address = value if value != null else ""
+				_sync_card(n)
+		"text", "role", "tip":
+			n.badge[name] = value if value != null else ""
 		"width", "height":
 			n.units[0 if name == "width" else 1] = maxf(float(value) if value != null else 100.0, 1.0)
 			n.control.custom_minimum_size = n.units
@@ -493,15 +536,39 @@ func _make_key(_n: PNode, _spec: Dictionary) -> Control:
 func _draw_shapes(n: PNode, area: Control) -> void:
 	var scale := area.size / n.units
 	for shape in n.shapes:
-		if shape.get("_tag") != "Rect":
-			continue
-		var rect := Rect2(float(shape["x"]) * scale.x, float(shape["y"]) * scale.y, float(shape["w"]) * scale.x, float(shape["h"]) * scale.y)
-		var fill = _role_colour(shape.get("fill"))
-		if fill != null:
-			area.draw_rect(rect, fill)
-		var stroke = _role_colour(shape.get("stroke"))
-		if stroke != null:
-			area.draw_rect(rect, stroke, false, 1.0)
+		match shape.get("_tag"):
+			"Rect":
+				var rect := Rect2(float(shape["x"]) * scale.x, float(shape["y"]) * scale.y, float(shape["w"]) * scale.x, float(shape["h"]) * scale.y)
+				var fill = _role_colour(shape.get("fill"))
+				if fill != null:
+					area.draw_rect(rect, fill)
+				var stroke = _role_colour(shape.get("stroke"))
+				if stroke != null:
+					area.draw_rect(rect, stroke, false, 1.0)
+			"Polyline":
+				var colour = _role_colour(shape.get("stroke"))
+				var points := PackedVector2Array()
+				for point in shape.get("points", []):
+					points.append(Vector2(float(point[0]) * scale.x, float(point[1]) * scale.y))
+				if colour != null and points.size() >= 2:
+					area.draw_polyline(points, colour, float(shape.get("width", 1.0)))
+			"Text":
+				var colour = _role_colour(shape.get("fill"))
+				if colour != null:
+					_draw_text(area, shape, scale, colour)
+
+
+## One line of a `Text` shape: `x` and `y` are the top of its box.
+func _draw_text(area: Control, shape: Dictionary, scale: Vector2, colour: Color) -> void:
+	var font := Fonts.ui()
+	var px := maxi(1, roundi(float(shape.get("size", 12.0)) * scale.y))
+	var text := str(shape.get("text", ""))
+	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	var x := float(shape["x"]) * scale.x
+	match shape.get("align", "left"):
+		"center": x -= width * 0.5
+		"right": x -= width
+	area.draw_string(font, Vector2(x, float(shape["y"]) * scale.y + font.get_ascent(px)), text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, colour)
 
 
 ## The colour of a theme role, or null for a missing or unknown one: a plugin

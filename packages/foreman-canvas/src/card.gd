@@ -34,6 +34,13 @@ const SWAP_S := 0.3           # how long a new Terminal draws before it replaces
 
 var address := ""
 var record := {}
+## A figure a plugin put on this card: { text, role, tip }, or empty. The card
+## draws it above its frame, and its tip (lines) while the pointer is over it.
+var badge := {}:
+	set(value):
+		if value != badge:
+			badge = value
+			queue_redraw()
 ## The world font size: the terminal's cells are that font's cells, in world
 ## units (Layout), whatever font the screen renders them at.
 var font_size := Layout.FONT_SIZE:
@@ -438,6 +445,8 @@ func _draw() -> void:
 		var p := Layout.card_size(preview, font_size)
 		draw_rect(Rect2(Vector2.ZERO, p), typing_colour, false, 4.0)
 		draw_string(font, p - Vector2(320, 24), "%d × %d" % [preview.x, preview.y], HORIZONTAL_ALIGNMENT_RIGHT, 300, 28, typing_colour)
+	if not badge.is_empty() and Colours.has(badge.get("role", "")):
+		_draw_badge(font, s)
 	if not is_live():
 		var body := Rect2(0, Layout.TITLE_H, s.x, s.y - Layout.TITLE_H)
 		var label := Terminals.program_of(record)
@@ -445,6 +454,25 @@ func _draw() -> void:
 			label = address
 		var px := clampi(int(body.size.y / 5.0), 24, 260)
 		draw_string(font, Vector2(0, body.get_center().y + px * 0.35), label, HORIZONTAL_ALIGNMENT_CENTER, s.x, px, accent.darkened(0.15))
+
+
+## The plugin's figure above the card's right end, and its tip over it while hovered.
+func _draw_badge(font: Font, s: Vector2) -> void:
+	var colour := Colours.role(badge["role"])
+	var text := str(badge.get("text", ""))
+	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
+	draw_string(font, Vector2(s.x - width, -12), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, colour)
+	var lines := str(badge.get("tip", "")).split("\n", false)
+	if not _hover or lines.is_empty():
+		return
+	var box := Vector2(0, lines.size() * 24.0 + 12.0)
+	for line in lines:
+		box.x = maxf(box.x, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 16.0)
+	var top := Vector2(s.x - box.x, -box.y - 40.0)
+	draw_rect(Rect2(top, box), Colours.role("panel"))
+	draw_rect(Rect2(top, box), Colours.role("border"), false, 2.0)
+	for i in lines.size():
+		draw_string(font, top + Vector2(8, 24.0 * (i + 1)), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Colours.role("text"))
 
 
 ## `shell` names a program and takes no arguments, so each attach runs a

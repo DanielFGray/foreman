@@ -102,9 +102,16 @@ const Hello = component({
     terminal the canvas has under that address.
   - `shapes`: a drawing. Props: `.size(width, height)` (its own units, which
     are also its size on screen) and `.shapes([...])`, each shape
-    `{ _tag: "Rect", x, y, w, h, fill?, stroke? }` where `fill` and `stroke` are
-    colour roles of the canvas theme (`plate`, `muted`, `text_bright`, ...).
-    Event: `press` with `{ x, y }`, the mouse position in the drawing's units.
+    `{ _tag: "Rect", x, y, w, h, fill?, stroke? }`,
+    `{ _tag: "Polyline", points: [[x, y], ...], stroke, width? }` or
+    `{ _tag: "Text", x, y, text, fill, size?, align? }` (`x`, `y` are the top of
+    the text's box; `align` is `left`, `center` or `right`). `fill` and `stroke`
+    are colour roles of the canvas theme (`plate`, `muted`, `text_bright`,
+    `red`, ...). Event: `press` with `{ x, y }`, the mouse position in the
+    drawing's units.
+  - `badge`: a figure on a terminal's card, drawn as nothing in the view.
+    Props: `.address(s)`, `.text(s)`, `.role(colourRole)` and `.tip(lines)` (shown
+    while the pointer is over the card). Read `plugins/power/index.ts`.
   - `key`: a key binding, drawn as nothing. Prop: `.chord("ctrl+k")` (lower
     case; modifiers in the order `ctrl`, `alt`, `shift`, `meta`, then a letter,
     a digit, `f1`..`f12`, `escape`, `enter`, `tab`, `space`, `slash`, `up`,
@@ -112,7 +119,7 @@ const Hello = component({
     does not fire while a terminal card has the keyboard.
   - `input` and `textarea` also take `.autofocus(true)`: the canvas gives the
     element the keyboard when it appears.
-    The input, textarea, select, list, terminal, shapes and key elements have no children. A prop or an event
+    The input, textarea, select, list, terminal, shapes, key and badge elements have no children. A prop or an event
     the tag does not declare is refused, so a typo shows at once.
 - `viewOf(name, slot, component)` shows it. Slots: `hud.left`, `hud.right`,
   `hud.top`, `hud.bottom`, `hud.overlay`. The canvas mounts the view once per

@@ -683,6 +683,33 @@ func plugin_keys_and_shapes_tests() -> void:
 	area.gui_input.emit(click)
 	check("a press is reported in the drawing's units, not the screen's", presses == [[1, "press", { "x": 50.0, "y": 25.0 }]], presses)
 	view.close()
+
+	# Lines and text draw from the same props, and a card's figure is a badge element.
+	drawn.apply([{ "_tag": "Prop", "id": 1, "name": "shapes", "value": [
+		{ "_tag": "Polyline", "points": [[0, 0], [10, 5], [20, 2]], "stroke": "green", "width": 2 },
+		{ "_tag": "Polyline", "points": [[0, 0]], "stroke": "green" },
+		{ "_tag": "Text", "x": 5, "y": 5, "text": "max 4", "fill": "text", "size": 10, "align": "right" },
+		{ "_tag": "Text", "x": 5, "y": 5, "text": "x", "fill": "no_such_role" },
+	] }])
+	check("a drawing of lines and text keeps its shapes", drawn._nodes[1].shapes.size() == 4)
+	var figured := PluginView.new("b", "hud.top")
+	var told := []
+	figured.badges_changed.connect(func(): told.append(figured.badges().duplicate(true)))
+	figured.apply([
+		{ "_tag": "Create", "id": 1, "tag": "badge" },
+		{ "_tag": "Prop", "id": 1, "name": "address", "value": "t1" },
+		{ "_tag": "Prop", "id": 1, "name": "text", "value": "1.2 GB" },
+		{ "_tag": "Prop", "id": 1, "name": "role", "value": "red" },
+		{ "_tag": "Prop", "id": 1, "name": "tip", "value": "a\nb" },
+	])
+	check("a badge nobody inserted names no figure", figured.badges().is_empty() and told.is_empty())
+	figured.apply([{ "_tag": "Insert", "parent": 0, "id": 1, "before": null }])
+	check("a badge in the tree names its card's figure", figured.badges() == { "t1": { "text": "1.2 GB", "role": "red", "tip": "a\nb" } }, figured.badges())
+	check("a view of badges alone is hidden", not figured.root.visible)
+	figured.apply([{ "_tag": "Prop", "id": 1, "name": "text", "value": "1.3 GB" }])
+	figured.apply([{ "_tag": "Remove", "id": 1 }])
+	check("a figure is told when it changes and when it goes", told.size() == 3 and told[1]["t1"]["text"] == "1.3 GB" and told[2].is_empty(), told)
+	figured.close()
 	drawn.close()
 
 

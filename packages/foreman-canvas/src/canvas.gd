@@ -115,6 +115,7 @@ var _drag_offset := Vector2.ZERO
 var _fitted := false
 var _lod_wait := 0.0
 var _still := 0.0          # how long the camera has stood still, in seconds
+var _badges := {}  # address -> a plugin's figure for that card
 var _font_note_until := 0  # msec ticks until which the HUD announces the font size
 
 
@@ -136,6 +137,7 @@ func _ready() -> void:
 	plugins.focus_terminal.connect(focus_terminal)
 	plugins.attach.connect(attach_terminal)
 	plugins.pan_to_point.connect(pan_to_point)
+	plugins.badges_changed.connect(_on_badges)
 	plugins.connect_to($PluginClient)
 	attention.setup(self)
 	attention.settled_changed.connect(_on_settled_changed)
@@ -180,6 +182,7 @@ func _on_terminals(all: Dictionary) -> void:
 			cards[address] = card
 			fresh[address] = true
 			card.set_record(terminals[address])
+			card.badge = _badges.get(address, {})
 			card.held = held.get(Terminals.key_of(terminals[address]), Vector2i.ZERO)
 		else:
 			cards[address].set_record(terminals[address])
@@ -193,6 +196,13 @@ func _on_terminals(all: Dictionary) -> void:
 	elif not _fitted and not cards.is_empty():
 		_fitted = true
 		fit(_all_bounds(), true)
+
+
+## The figures plugins put on cards changed.
+func _on_badges(badges: Dictionary) -> void:
+	_badges = badges
+	for address in cards:
+		cards[address].badge = badges.get(address, {})
 
 
 ## The settled set changed: the settled cards leave or rejoin the floor.
