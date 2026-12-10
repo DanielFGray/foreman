@@ -52,9 +52,9 @@ use the same `key` stay distinct.
 ## Sources and failure
 
 A source is `{ name, items }`, where `items` is a stream of its whole current
-list. Each element replaces the source's previous list. A source fails with an `AttentionFailure`, which holds one line of
-text (`message`; any `Error` fits). The failure ends the stream and becomes
-one failed reading (`readingsOf`).
+list. Each element replaces the source's previous list. A source fails with an
+`AttentionFailure`, which holds one line of text (`message`; any `Error` fits).
+The failure ends the stream and becomes one failed reading (`readingsOf`).
 
 `merge` takes the latest reading of each source:
 
