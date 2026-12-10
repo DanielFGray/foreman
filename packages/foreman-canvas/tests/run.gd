@@ -588,6 +588,19 @@ func plugin_tests() -> void:
 	check("a node that stopped listening sends nothing", events.size() == 1, events)
 	clicking.close()
 
+	# A flow wraps, so it and its view take the width their containers give.
+	var flowing := PluginView.new("v", "hud.bottom")
+	check("a view without a flow keeps its own width", flowing.root.size_flags_horizontal == Control.SIZE_FILL)
+	flowing.apply([
+		{ "_tag": "Create", "id": 1, "tag": "flow" },
+		{ "_tag": "Prop", "id": 1, "name": "gap", "value": 12 },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	])
+	var flow := find_of(flowing.root, HFlowContainer) as HFlowContainer
+	check("a flow is a wrapping row, its gap both ways", flow != null and flow.get_theme_constant("h_separation") == 12 and flow.get_theme_constant("v_separation") == 12)
+	check("a flow and its view take the width they are given", flow != null and flow.size_flags_horizontal == Control.SIZE_EXPAND_FILL and flowing.root.size_flags_horizontal == Control.SIZE_EXPAND_FILL)
+	flowing.close()
+
 	# Insert order, reparenting, text joins, unknown tags and stale nodes.
 	var tree := PluginView.new("v", "hud.left")
 	tree.apply([

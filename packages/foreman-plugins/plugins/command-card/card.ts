@@ -40,14 +40,3 @@ export const helpLines = (actions: ReadonlyArray<CanvasAction>): ReadonlyArray<s
       ? `(unbound)  ${action.description}`
       : `${action.keys.join(" / ")}  ${action.description}`,
   );
-
-/** `items` in runs of at most `size`: the card lays buttons and help in short rows and columns so it fits the window. */
-export const chunks = <T>(items: ReadonlyArray<T>, size: number): ReadonlyArray<ReadonlyArray<T>> =>
-  Array.from({ length: Math.ceil(items.length / size) }, (_, i) =>
-    items.slice(i * size, (i + 1) * size),
-  );
-
-/** Buttons in one row of the card. */
-export const BUTTONS_PER_ROW = 4;
-/** Lines in one column of the `?` list. */
-export const LINES_PER_COLUMN = 12;

@@ -13,14 +13,10 @@ import { CanvasAction, Selectable } from "../../src/contract.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { RunAction, viewFor, type CanvasSink } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
-import {
-  BUTTONS_PER_ROW,
-  LINES_PER_COLUMN,
-  buttonLabel,
-  buttonsFor,
-  chunks,
-  helpLines,
-} from "./card.ts";
+import { buttonLabel, buttonsFor, helpLines } from "./card.ts";
+
+/** Space between the card's buttons; the keys under `?` stand four times as far apart. */
+const GAP = 4;
 
 const Message = UiSchema.TaggedEnum({
   Actions: { actions: Schema.Array(CanvasAction) },
@@ -80,13 +76,11 @@ export const CommandCard = (sources: Pick<CanvasSink, "actions" | "selection">) 
           .on("click", Message.Toggled())
           .children(model.open ? "hide keys" : "?"),
       ];
-      // Short rows and columns: a row of every button is wider than the window.
-      const rows = chunks(buttons, BUTTONS_PER_ROW).map((run) => h.row(...run));
-      if (!model.open) return h.stack(...rows);
-      const columns = chunks(helpLines(model.actions), LINES_PER_COLUMN).map((lines) =>
-        h.stack(...lines.map((line) => h.text(line))),
+      // The canvas wraps the keys, and the buttons, to the width it has.
+      return h.stack(
+        model.open && h.flow(...helpLines(model.actions).map((line) => h.text(line))).gap(GAP * 4),
+        h.flow(...buttons).gap(GAP),
       );
-      return h.stack(h.row(...columns), ...rows);
     },
   });
 

@@ -4,7 +4,7 @@
  * canvas draws every tag in it. Declared the way `@effect/ui-opentui` declares
  * OpenTUI's: builders, a `Vocabulary` value, and a `component` constructor.
  *
- * `stack`, `row` and `panel` are containers that hold only elements; `text`
+ * `stack`, `row`, `flow` and `panel` are containers that hold only elements; `text`
  * and `button` hold text; `input`, `textarea`, `select`, `list`, `terminal`,
  * `shapes`, `key` and `badge` hold nothing. `shapes` draws rectangles, lines
  * and text, and answers presses; `badge` puts a figure on a terminal's card; `key` draws nothing and binds a key chord. Props
@@ -16,7 +16,7 @@ import * as Context from "effect/Context";
 import * as Component from "effect/ui/Component";
 import * as View from "effect/ui/View";
 
-export const layoutTags = ["stack", "row", "panel"] as const;
+export const layoutTags = ["stack", "row", "flow", "panel"] as const;
 export const textParents = ["text", "button"] as const;
 export const leafTags = [
   "input",
@@ -91,6 +91,12 @@ export type Shape = typeof Shape.Type;
 export const props = {
   stack: { gap: S.Finite },
   row: { gap: S.Finite },
+  /**
+   * Left to right, wrapping to a new line where the width runs out. A view
+   * that holds one takes the width its slot gives it, so the canvas, which
+   * knows the window, decides where the lines break.
+   */
+  flow: { gap: S.Finite },
   /** A titled, framed container. */
   panel: { title: S.String, gap: S.Finite },
   /** Text, in the colour role `role` when the plugin names one. */
@@ -184,7 +190,7 @@ export type NoTextInput<Msg, R = never> =
   | undefined
   | ReadonlyArray<NoTextContent<Msg, R> | false | null | undefined>;
 
-/** `stack` (top to bottom) and `row` (left to right): containers of elements. */
+/** `stack` (top to bottom), `row` (left to right) and `flow` (left to right, wrapping): containers of elements. */
 export class LayoutElement<
   out Msg,
   out R = never,
@@ -438,6 +444,7 @@ export class ButtonElement<
 export type Tags<Msg> = {
   readonly stack: View.Shorthand<LayoutElement<Msg, never, {}, unknown, "stack">>;
   readonly row: View.Shorthand<LayoutElement<Msg, never, {}, unknown, "row">>;
+  readonly flow: View.Shorthand<LayoutElement<Msg, never, {}, unknown, "flow">>;
   readonly panel: View.Shorthand<PanelElement<Msg, never, {}, unknown, "panel">>;
   readonly text: View.Shorthand<TextElement<Msg, never, {}, unknown, "text">>;
   readonly button: View.Shorthand<ButtonElement<Msg, never, ButtonEvents, unknown, "button">>;
@@ -469,6 +476,7 @@ export interface Elements extends View.Elements {
 export const tags: Readonly<Record<string, View.ElementBuilder<any, any, any, any>>> = {
   stack: View.shorthand(new LayoutElement("stack")),
   row: View.shorthand(new LayoutElement("row")),
+  flow: View.shorthand(new LayoutElement("flow")),
   panel: View.shorthand(new PanelElement("panel")),
   text: View.shorthand(new TextElement("text")),
   button: View.shorthand(new ButtonElement("button")),
