@@ -5,6 +5,7 @@
  */
 import { Schema } from "effect";
 import type { FactoryView } from "foreman/factory-view";
+import type { CanvasAction } from "../../src/contract.ts";
 import type { FloorView, RegisteredCommand } from "../../src/plugin-api.ts";
 
 /** What choosing an entry does. */
@@ -15,6 +16,8 @@ export const Action = Schema.Union([
   Schema.TaggedStruct("Pan", { project: Schema.String }),
   /** Run a plugin's command, named `plugin/id`. */
   Schema.TaggedStruct("Run", { key: Schema.String }),
+  /** Run the canvas's keymap action `name`, as its key would. */
+  Schema.TaggedStruct("Act", { name: Schema.String }),
 ]);
 export type Action = typeof Action.Type;
 
@@ -38,6 +41,22 @@ export const commandEntries = (
     label: command.title,
     action: { _tag: "Run", key: commandKey(command) },
   }));
+
+/**
+ * One row per keymap action the canvas answers, labelled with its keys. The
+ * prefix alone does nothing, so it has no row.
+ */
+export const actionEntries = (actions: ReadonlyArray<CanvasAction>): ReadonlyArray<Entry> =>
+  actions
+    .filter((action) => action.name !== "prefix")
+    .map((action): Entry => ({
+      kind: "command",
+      label:
+        action.keys.length === 0
+          ? action.description
+          : `${action.description} (${action.keys.join(" / ")})`,
+      action: { _tag: "Act", name: action.name },
+    }));
 
 /** A project's box, then each terminal card, as the canvas draws them. */
 export const floorEntries = (floor: FloorView): ReadonlyArray<Entry> => [

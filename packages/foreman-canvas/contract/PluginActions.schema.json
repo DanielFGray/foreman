@@ -1,0 +1,53 @@
+{
+ "dialect": "draft-2020-12",
+ "schema": {
+  "type": "object",
+  "properties": {
+   "actions": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "description": {
+       "type": "string"
+      },
+      "keys": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "applies": {
+       "type": "string",
+       "enum": [
+        "always",
+        "card",
+        "task",
+        "typing"
+       ]
+      },
+      "typing": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "name",
+      "description",
+      "keys",
+      "applies",
+      "typing"
+     ],
+     "additionalProperties": true
+    }
+   }
+  },
+  "required": [
+   "actions"
+  ],
+  "additionalProperties": true
+ },
+ "definitions": {}
+}

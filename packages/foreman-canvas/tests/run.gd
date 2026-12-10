@@ -1155,7 +1155,16 @@ func keymap_tests() -> void:
 	check("the defaults write nothing", Keymap.diff(map).is_empty())
 	check("only a changed action is written", Keymap.diff(rebound) == { "plugin:palette/palette:ctrl+k": ["<prefix> k"] } and Keymap.diff(moved) == { "prefix": ["ctrl+b"], "fit": ["<prefix> f"] }, Keymap.diff(moved))
 	check("a written file reads back to the same keymap", Keymap.build(JSON.parse_string(JSON.stringify(Keymap.diff(moved))))["actions"] == moved["actions"])
-	check("the help shows keys and what they do", Keymap.help(map).contains("f/home/esc see everything") and Keymap.help(moved).contains("ctrl+b f see everything"), Keymap.help(moved))
+	var listed := Keymap.published(map)
+	var published_by_name := {}
+	for a in listed:
+		published_by_name[a["name"]] = a
+	check("the published table has every action of TABLE with its keys", Keymap.TABLE.all(func(t): return published_by_name.has(t["name"]) and published_by_name[t["name"]]["keys"] == Keymap.build({})["actions"].filter(func(a): return a["name"] == t["name"])[0]["keys"].map(func(k): return Keymap.display(map, k))), str(published_by_name.keys()))
+	check("a published action says what it does and when it applies", published_by_name["fit"]["description"] == "see everything" and published_by_name["fit"]["keys"] == ["f", "home", "esc"] and published_by_name["pin"]["applies"] == "card" and published_by_name["fit"]["applies"] == "always", str(published_by_name["fit"]))
+	var moved_published_by_name := {}
+	for a in Keymap.published(moved):
+		moved_published_by_name[a["name"]] = a
+	check("a rebinding shows in the published table", moved_published_by_name["fit"]["keys"] == ["ctrl+b f"] and moved_published_by_name["prefix"]["keys"] == ["ctrl+b"], str(moved_published_by_name["fit"]))
 	check("keys read as the cap shows them", Keymap.display(map, "ctrl+equal") == "ctrl+=" and Keymap.display(moved, "<prefix> f") == "ctrl+b f")
 	check("the file reads as overrides", Keymap.read_file("res://tests/fixtures/no-such-keys.json") == { "overrides": {}, "errors": [] })
 

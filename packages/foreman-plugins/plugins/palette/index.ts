@@ -18,7 +18,7 @@ import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
-import { CanvasCommand } from "../../src/contract.ts";
+import { CanvasAction, CanvasCommand } from "../../src/contract.ts";
 import { Factory } from "../../src/foreman-client.ts";
 import { definePlugin, type RegisteredCommand } from "../../src/plugin-host.ts";
 import {
@@ -26,6 +26,7 @@ import {
   FocusTerminal,
   PanTo,
   PanToPoint,
+  RunAction,
   Select,
   viewFor,
   type FloorView,
@@ -34,6 +35,7 @@ import { component } from "../../src/vocabulary.ts";
 import {
   type Action,
   Entry,
+  actionEntries,
   commandEntries,
   commandKey,
   floorEntries,
@@ -50,6 +52,7 @@ const Message = UiSchema.TaggedEnum({
   /** A command ran; it may ask the canvas for something. */
   Ran: { then: Schema.NullOr(CanvasCommand) },
   Commands: { entries: Schema.Array(Entry) },
+  Actions: { entries: Schema.Array(Entry) },
   Floor: { entries: Schema.Array(Entry) },
   Tasks: { entries: Schema.Array(Entry) },
 });
@@ -57,6 +60,7 @@ const Message = UiSchema.TaggedEnum({
 /** The palette's view over `sources`; `run` runs a plugin's command by its key. */
 export const Palette = (sources: {
   readonly commands: Stream.Stream<ReadonlyArray<RegisteredCommand>>;
+  readonly actions: Stream.Stream<ReadonlyArray<CanvasAction>>;
   readonly floor: Stream.Stream<FloorView>;
   readonly factory: Stream.Stream<FactoryView>;
   readonly run: (key: string) => Effect.Effect<Option.Option<CanvasCommand>>;
@@ -79,16 +83,22 @@ export const Palette = (sources: {
       open: Schema.Boolean,
       query: Schema.String,
       commands: Schema.Array(Entry),
+      actions: Schema.Array(Entry),
       floor: Schema.Array(Entry),
       tasks: Schema.Array(Entry),
     }),
     message: Message,
     events: Schema.Never,
   }).make({
-    init: () => ({ open: false, query: "", commands: [], floor: [], tasks: [] }),
+    init: () => ({ open: false, query: "", commands: [], actions: [], floor: [], tasks: [] }),
     update: ($, message) => {
-      const shown = () =>
-        search([...$.model.commands, ...$.model.floor, ...$.model.tasks], $.model.query);
+      const all = () => [
+        ...$.model.commands,
+        ...$.model.actions,
+        ...$.model.floor,
+        ...$.model.tasks,
+      ];
+      const shown = () => search(all(), $.model.query);
       const choose = (action: Action) => {
         const closed = $.evolve({ open: false, query: "" });
         return Match.value(action).pipe(
@@ -96,6 +106,7 @@ export const Palette = (sources: {
             Focus: ({ address }) => closed.run(FocusTerminal.make({ address })),
             Pan: ({ project }) => closed.run(PanTo.make({ project })),
             Run: ({ key }) => closed.run(Run.make({ key })),
+            Act: ({ name }) => closed.run(RunAction.make({ name })),
           }),
         );
       };
@@ -121,9 +132,11 @@ export const Palette = (sources: {
                   Attach: ({ address }) => $.run(Attach.make({ address })),
                   PanToPoint: ({ x, y }) => $.run(PanToPoint.make({ x, y })),
                   Select: ({ selection }) => $.run(Select.make({ selection })),
+                  RunAction: ({ name }) => $.run(RunAction.make({ name })),
                 }),
               ),
         Commands: ({ entries }) => $.evolve({ commands: entries }),
+        Actions: ({ entries }) => $.evolve({ actions: entries }),
         Floor: ({ entries }) => $.evolve({ floor: entries }),
         Tasks: ({ entries }) => $.evolve({ tasks: entries }),
       });
@@ -132,6 +145,10 @@ export const Palette = (sources: {
       Subscription.make(
         "commands",
         feed(sources.commands, (all) => Message.Commands({ entries: commandEntries(all) })),
+      ),
+      Subscription.make(
+        "actions",
+        feed(sources.actions, (all) => Message.Actions({ entries: actionEntries(all) })),
       ),
       Subscription.make(
         "floor",
@@ -145,7 +162,10 @@ export const Palette = (sources: {
     view: (h, model) => {
       const toggle = h.key().chord("ctrl+k").on("press", Message.Toggled());
       if (!model.open) return toggle;
-      const rows = search([...model.commands, ...model.floor, ...model.tasks], model.query);
+      const rows = search(
+        [...model.commands, ...model.actions, ...model.floor, ...model.tasks],
+        model.query,
+      );
       return h
         .panel(
           toggle,
@@ -177,6 +197,7 @@ export default definePlugin({
       viewFor("palette", "hud.overlay", (canvas) =>
         Palette({
           commands: context.commands,
+          actions: canvas.actions,
           floor: canvas.floor,
           factory,
           run: (key) =>

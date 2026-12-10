@@ -83,6 +83,7 @@ const mounted = async (selection: Stream.Stream<Option.Option<Selectable>>) => {
         selection,
         floor: Stream.empty,
         camera: Stream.empty,
+        actions: Stream.empty,
       })
       .pipe(Effect.provideService(Scope.Scope, scope)),
   );

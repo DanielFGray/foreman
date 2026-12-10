@@ -10,6 +10,7 @@ import type * as Component from "effect/ui/Component";
 import * as Renderer from "effect/ui/Renderer";
 import { Selectable as SelectableSchema } from "./contract.ts";
 import type {
+  CanvasAction,
   CanvasCommand,
   Floor as FloorCall,
   Rect,
@@ -53,6 +54,8 @@ export interface CanvasSink {
   readonly floor: Stream.Stream<FloorView>;
   /** Where the client's camera looks: the current view first, then each change. None until the client says. */
   readonly camera: Stream.Stream<Option.Option<CameraView>>;
+  /** The client's keymap: the current table first, then each change. Empty until the client says. */
+  readonly actions: Stream.Stream<ReadonlyArray<CanvasAction>>;
 }
 
 /**
@@ -97,8 +100,16 @@ export class Select extends Command.Service<Select>()("foreman/Select", {
   args: { selection: Schema.NullOr(SelectableSchema) },
 }) {}
 
+/**
+ * The RunAction Command: run a keymap action of the client, by its name, as
+ * its key would. A command card's button and a palette row issue it.
+ */
+export class RunAction extends Command.Service<RunAction>()("foreman/RunAction", {
+  args: { name: Schema.String },
+}) {}
+
 /** The Commands a view may issue. */
-export type ViewCommands = PanTo | FocusTerminal | Attach | PanToPoint | Select;
+export type ViewCommands = PanTo | FocusTerminal | Attach | PanToPoint | Select | RunAction;
 
 export interface ViewSpec {
   readonly name: string;
@@ -113,6 +124,7 @@ export const NO_CANVAS = {
   selection: Stream.make(Option.none<Selectable>()),
   floor: Stream.succeed<FloorView>({ projects: [], cards: [] }),
   camera: Stream.make(Option.none<CameraView>()),
+  actions: Stream.succeed<ReadonlyArray<CanvasAction>>([]),
 } satisfies Omit<CanvasSink, "command">;
 
 type ViewComponent = Component.Members<string, {}, any, any, any, ViewCommands, Elements, any>;
@@ -145,6 +157,7 @@ export const viewFor = (
           Attach.toLayer(({ address }) => canvas.command({ _tag: "Attach", address })),
           PanToPoint.toLayer(({ x, y }) => canvas.command({ _tag: "PanToPoint", x, y })),
           Select.toLayer(({ selection }) => canvas.command({ _tag: "Select", selection })),
+          RunAction.toLayer(({ name }) => canvas.command({ _tag: "RunAction", name })),
         ),
       ),
     ),

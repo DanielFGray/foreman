@@ -346,6 +346,18 @@ of every active plugin's commands, and a command's `run` answers an optional
 canvas Command to issue to the client that ran it (the terminal it opened, to
 fly to). The command palette lists them.
 
+### The canvas's actions
+
+The client publishes its keymap to the host with the `Actions` call: each
+action's name, description, keys as the operator reads them (so a `keys.json`
+rebinding shows), when it applies (`always`, `card`, `task`, `typing`) and
+whether it works while a card types. The host keeps the latest table per
+connection, and a view reads it as `canvas.actions`. A `RunAction` Command
+runs an action by name, as its key would. The command card
+(`plugins/command-card`, slot `hud.bottom`) draws a button per action that
+applies to the selection, and its `?` lists every binding; the palette lists
+the same table. No key is described anywhere else.
+
 The `terminal` element holds a second card for its address inside the view's
 slot, built from the canvas's card class and fed the same terminal records as
 the floor. The input's `value` is not a controlled prop: the canvas keeps what

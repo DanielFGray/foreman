@@ -1,9 +1,9 @@
 ## The canvas's keymap. Pure.
 ##
 ## One action table (`TABLE`: name, default keys, description) holds every key
-## the canvas answers. The matching below, the HUD's help text, the file the
-## operator edits and a settings panel to come all read it, so no key is
-## described twice. Plugin `key` elements add actions of their own beside it
+## the canvas answers. The matching below, the command card and the palette
+## (both read `published`), the file the operator edits and a settings panel to
+## come all read it, so no key is described twice. Plugin `key` elements add actions of their own beside it
 ## (`build`'s `extra`), so the operator rebinds those the same way.
 ##
 ## A binding is a chord (`f`, `ctrl+=` written `ctrl+equal`, `shift+escape`) or
@@ -159,14 +159,18 @@ static func read_file(path: String) -> Dictionary:
 	return { "overrides": json.data, "errors": [] }
 
 
-## One line per action for the HUD: its keys and what it does.
-static func help(map: Dictionary) -> String:
-	var items := []
+## The action table as the plugin host sees it: each action's name, what it
+## does, its keys as the operator reads them (`display`), when it applies and
+## whether it is a typing action. Every action is listed, the prefix included.
+static func published(map: Dictionary) -> Array:
+	var out := []
 	for a in map["actions"]:
-		if a["name"].begins_with(PLUGIN) or a["keys"].is_empty():
-			continue
-		items.append("%s %s" % ["/".join(PackedStringArray(a["keys"].map(func(k): return display(map, k)))), a["description"]])
-	return " · ".join(PackedStringArray(items))
+		out.append({
+			"name": a["name"], "description": a["description"],
+			"keys": a["keys"].map(func(k): return display(map, k)),
+			"applies": a["applies"], "typing": a["typing"],
+		})
+	return out
 
 
 ## A binding as the operator reads it: the prefix token is the prefix's key,

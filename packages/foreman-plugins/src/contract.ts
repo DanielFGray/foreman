@@ -108,6 +108,11 @@ export const CanvasCommand = S.Union([
    * learns the selection from the client alone.
    */
   S.TaggedStruct("Select", { selection: S.NullOr(Selectable) }),
+  /**
+   * Run the canvas's keymap action `name`, as its key would: a command card's
+   * button or a palette row asks for it. A name the keymap does not have runs nothing.
+   */
+  S.TaggedStruct("RunAction", { name: S.String }),
 ]);
 export type CanvasCommand = typeof CanvasCommand.Type;
 
@@ -162,6 +167,32 @@ export const Selection = Rpc.make("Selection", {
 });
 
 /**
+ * One action of the client's keymap: what it does, its keys as the operator
+ * reads them, and when it applies (`always`, or to the selected `card` or
+ * `task`, or `typing` while a card has the keyboard). `typing` is whether it
+ * works only while a card types.
+ */
+export const CanvasAction = S.Struct({
+  name: S.String,
+  description: S.String,
+  keys: S.Array(S.String),
+  applies: S.Literals(["always", "card", "task", "typing"]),
+  typing: S.Boolean,
+});
+export type CanvasAction = typeof CanvasAction.Type;
+
+/**
+ * The client's whole keymap as the plugin host lists it: each action once,
+ * the prefix included. The client sends it when its keymap is built, and again
+ * when it reconnects; the host keeps the latest per connection
+ * (`CanvasSink.actions`).
+ */
+export const Actions = Rpc.make("Actions", {
+  payload: { actions: S.Array(CanvasAction) },
+  success: S.Void,
+});
+
+/**
  * One project's box on the client's floor: its name, and its rectangle in
  * world units (the box that wraps its cards).
  */
@@ -197,4 +228,4 @@ export const Camera = Rpc.make("Camera", {
 });
 
 /** `Status` is answered from the host's memory; `foreman plugins status` asks it (`foreman/plugin-status`). */
-export const PluginContract = RpcGroup.make(Views, Event, Focus, Selection, Floor, Camera, Status);
+export const PluginContract = RpcGroup.make(Views, Event, Focus, Selection, Floor, Camera, Actions, Status);

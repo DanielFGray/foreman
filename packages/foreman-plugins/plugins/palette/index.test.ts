@@ -41,6 +41,7 @@ const mounted = async () => {
         commands: Stream.make([
           { plugin: "demo", id: "hi", title: "say hi", run: Effect.succeedNone },
         ]),
+        actions: Stream.empty,
         floor: Stream.make(floor),
         factory: Stream.make(factory),
         run: (key) =>

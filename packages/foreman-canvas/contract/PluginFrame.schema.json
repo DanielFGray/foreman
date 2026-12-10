@@ -451,6 +451,25 @@
          "selection"
         ],
         "additionalProperties": true
+       },
+       {
+        "type": "object",
+        "properties": {
+         "_tag": {
+          "type": "string",
+          "enum": [
+           "RunAction"
+          ]
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "_tag",
+         "name"
+        ],
+        "additionalProperties": true
        }
       ]
      }

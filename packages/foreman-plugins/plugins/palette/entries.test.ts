@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Entry, LIMIT, search } from "./entries.ts";
+import { actionEntries, type Entry, LIMIT, search } from "./entries.ts";
 
 const entry = (label: string): Entry => ({
   kind: "command",
@@ -34,5 +34,18 @@ describe("palette search", () => {
   test("at most LIMIT rows come back", () => {
     const many = Array.from({ length: LIMIT * 2 }, (_, i) => entry(`row ${i}`));
     expect(search(many, "row")).toHaveLength(LIMIT);
+  });
+});
+
+describe("palette action rows", () => {
+  const rows = actionEntries([
+    { name: "prefix", description: "prefix", keys: ["ctrl+a"], applies: "always", typing: true },
+    { name: "fit", description: "see everything", keys: ["f", "home"], applies: "always", typing: false },
+    { name: "tidy", description: "tidy", keys: [], applies: "always", typing: false },
+  ]);
+
+  test("each action but the prefix is a row that runs it by name, labelled with its keys", () => {
+    expect(rows.map((r) => r.label)).toEqual(["see everything (f / home)", "tidy"]);
+    expect(rows[0]?.action).toEqual({ _tag: "Act", name: "fit" });
   });
 });

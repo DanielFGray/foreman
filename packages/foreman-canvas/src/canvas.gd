@@ -166,6 +166,7 @@ func _ready() -> void:
 	plugins.pan_to_point.connect(pan_to_point)
 	plugins.badges_changed.connect(_on_badges)
 	plugins.select.connect(apply_selection)
+	plugins.run_action.connect(run_command)
 	# A world slot's view stands in the world, under the camera, so it moves
 	# with the place it belongs to.
 	plugins.world = $World/PluginWorld
@@ -902,6 +903,7 @@ func _rebuild_keymap() -> void:
 	keymap = Keymap.build(_key_overrides, plugins.key_actions())
 	keys_errors = _key_file_errors + keymap["errors"]
 	prefix_pending = false
+	plugins.set_actions(Keymap.published(keymap))
 
 
 ## Sends `event` through the keymap; whether the keymap took it. A card that
@@ -935,6 +937,22 @@ func route_plugin_key(event: InputEventKey) -> bool:
 	return got["kind"] == "action" and got["action"].begins_with(Keymap.PLUGIN) and plugins.fire_action(got["action"])
 
 
+## Runs the keymap action `action`, as a command card button or a palette row
+## asks. A name the keymap does not have runs nothing.
+func run_command(action: String) -> void:
+	if keymap["actions"].any(func(a): return a["name"] == action):
+		_run_action(action)
+
+
+## The card that pin and settle act on: the selected card, or the card under
+## the pointer when none is selected. A command card's button is under the
+## pointer when pressed, so the selection is what the button means.
+func _card_target() -> String:
+	if cards.has(selected):
+		return selected
+	return _card_at(screen_to_world(get_viewport().get_mouse_position()))
+
+
 func _run_action(action: String) -> void:
 	if action.begins_with("select_") or action.begins_with("leave_"):
 		if action.begins_with("leave_"):
@@ -958,9 +976,9 @@ func _run_action(action: String) -> void:
 		"next_attention":
 			attention.jump()
 		"pin":
-			attention.toggle_pin(_card_at(screen_to_world(get_viewport().get_mouse_position())))
+			attention.toggle_pin(_card_target())
 		"settle":
-			attention.toggle_settle(_card_at(screen_to_world(get_viewport().get_mouse_position())))
+			attention.toggle_settle(_card_target())
 		"unsettle_all":
 			attention.unsettle_all()
 		"zoom_in":
@@ -1410,6 +1428,14 @@ func line_tokens() -> int:
 	return 0 if box == null else box["tokens"].size()
 
 
+## The first key the operator has bound to `action`, as the cap shows it.
+func _first_key(action: String) -> String:
+	for a in keymap["actions"]:
+		if a["name"] == action and not a["keys"].is_empty():
+			return Keymap.display(keymap, a["keys"][0])
+	return "unbound"
+
+
 func _update_hud() -> void:
 	var live := 0
 	for address in cards:
@@ -1441,5 +1467,5 @@ func _update_hud() -> void:
 	for error in keys_errors:
 		line = "%s\n" % error + line
 	if Time.get_ticks_msec() < _font_note_until:
-		line = "font size %d  ·  ctrl+= larger  ·  ctrl+- smaller  ·  ctrl+0 back to %d\n" % [font_size, Layout.FONT_SIZE] + line
-	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag project header move project · drag corner resize · × close · click screen type · double-click fly · " + Keymap.help(keymap)
+		line = "font size %d  ·  %s larger  ·  %s smaller  ·  %s back to %d\n" % [font_size, _first_key("font_larger"), _first_key("font_smaller"), _first_key("font_reset"), Layout.FONT_SIZE] + line
+	hud.text = line
