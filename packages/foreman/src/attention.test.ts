@@ -57,6 +57,14 @@ describe("merge order", () => {
     ]);
   });
 
+  test("gates order oldest first", () => {
+    const { items: merged } = merge([
+      items("a", item("new-gate", "gate", 300)),
+      items("b", item("old-gate", "gate", 100)),
+    ]);
+    expect(merged.map((i) => i.key)).toEqual(["old-gate", "new-gate"]);
+  });
+
   test("equal items order by key, so the same readings always merge the same way", () => {
     const { items: merged } = merge([items("s", item("b", "gate", 5), item("a", "gate", 5))]);
     expect(merged.map((i) => i.key)).toEqual(["a", "b"]);

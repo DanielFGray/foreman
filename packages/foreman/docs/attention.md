@@ -38,6 +38,10 @@ still carries the task's id.
 `merge` returns each item with the `source` that gave it, so two sources that
 use the same `key` stay distinct.
 
+A `proposals` item is one row per project for all of its proposed tasks. Its
+`reason` holds the count, such as `3 proposals`; the item has no count field,
+because no rule orders or acts on the number.
+
 ## The order
 
 `merge` sorts by these rules, in turn:
@@ -71,5 +75,9 @@ depends on which source answered first.
 - The terminal source. `packages/foreman-plugins/plugins/agent-attention` already
   reads hc terminals into `blocked` and `done` rows. It keeps its own shape until
   it is adapted to this item.
+- The `attention` view (`rowsForView` in `src/view.ts`), shown as Needs you in
+  the web UI (`docs/web-ui.md`). It orders the dispatcher's own exceptional
+  rows by its own rule. Those rows become the gate source; the view keeps its
+  shape until then.
 - Wiring a source to a running stream. The merge is a function of latest
   readings; the caller that runs the streams decides how often to merge.
