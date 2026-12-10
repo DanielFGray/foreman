@@ -46,6 +46,8 @@ script = ExtResource("5")
 [node name="Attention" type="Node2D" parent="World"]
 script = ExtResource("7")
 
+[node name="PluginWorld" type="Node2D" parent="World"]
+
 [node name="Names" type="Node2D" parent="."]
 
 [node name="Hud" type="CanvasLayer" parent="."]

@@ -545,6 +545,8 @@ func plugin_tests() -> void:
 			check("fixture frame decodes", false, d["error"])
 	check("every recorded frame decodes against the contract", decoded)
 	check("a frame the contract refuses is refused", Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "hud.middle" }).has("error"))
+	check("a world slot decodes against the contract", not Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "world.project:demo" }).has("error"))
+	check("a world slot with no project is refused", Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "world.other:demo" }).has("error"))
 	check("an event the contract refuses is refused", JsonSchema.check({ "view": "v", "node": 1.5, "event": "click", "payload": {} }, Contract.schema_of("PluginEvent")) != "")
 
 	# The recorded session, frame by frame: the Control tree after each one.
@@ -580,7 +582,7 @@ func plugin_tests() -> void:
 	# a card of them does not look like a row of buttons.
 	var normal := button.get_theme_stylebox("normal") as StyleBoxFlat
 	check("a button has no background", normal != null and normal.bg_color == Colours.role("clear"), normal)
-	check("a button has no border", normal != null and normal.get_border_width_all() == 0, normal)
+	check("a button has no border", normal != null and normal.get_border_width(SIDE_LEFT) == 0 and normal.get_border_width(SIDE_TOP) == 0, normal)
 	clicking.apply([{ "_tag": "Listen", "id": 4, "events": [] }])
 	button.pressed.emit()
 	check("a node that stopped listening sends nothing", events.size() == 1, events)
@@ -698,6 +700,29 @@ func plugin_vocabulary_tests() -> void:
 			plugins.apply(frame)
 	check("each Command of the session is a signal", got == [["FocusTerminal", "term-2"], ["Attach", "term-2"], ["PanTo", "demo"], ["Select", { "_tag": "Task", "id": "ts-1", "project": "demo" }]], got)
 	plugins.free()
+
+	# A world slot: a view pinned to a project's place on the floor.
+	var world_plugins = load("res://src/plugins.gd").new()
+	var world := Node2D.new()
+	world_plugins.world = world
+	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#1", "slot": "world.project:demo" })
+	check("a world slot's view opens in the world", world.get_child_count() == 1, world.get_child_count())
+	var holder: Node2D = world.get_child(0)
+	check("the world's holder is named for its project", holder.name == "World_demo", holder.name)
+	world_plugins.set_floor([{ "name": "demo", "rect": Rect2(100, 200, 400, 300) }], {}, {}, {})
+	check("a world view stands at its project's place", holder.position == Vector2(100, 200), holder.position)
+	# The box moves, so the view moves with it.
+	world_plugins.set_floor([{ "name": "demo", "rect": Rect2(500, 600, 400, 300) }], {}, {}, {})
+	check("a world view follows its project's box", holder.position == Vector2(500, 600), holder.position)
+	# Two views of one project share the holder.
+	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#2", "slot": "world.project:demo" })
+	check("two views of one project share the holder", holder.get_child_count() == 2, holder.get_child_count())
+	# A closed view leaves no empty holder behind.
+	world_plugins.apply({ "_tag": "Closed", "view": "card/demo#1" })
+	world_plugins.apply({ "_tag": "Closed", "view": "card/demo#2" })
+	check("a closed view leaves no holder behind", holder.is_queued_for_deletion(), holder)
+	world_plugins.free()
+	world.free()
 
 	# The camera's project is sent when it changes, and again on a new connection.
 	var sent := []

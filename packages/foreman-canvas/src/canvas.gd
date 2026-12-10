@@ -165,6 +165,9 @@ func _ready() -> void:
 	plugins.pan_to_point.connect(pan_to_point)
 	plugins.badges_changed.connect(_on_badges)
 	plugins.select.connect(apply_selection)
+	# A world slot's view stands in the world, under the camera, so it moves
+	# with the place it belongs to.
+	plugins.world = $World/PluginWorld
 	_make_tip()
 	plugins.connect_to($PluginClient)
 	plugins.route_input = route_plugin_key

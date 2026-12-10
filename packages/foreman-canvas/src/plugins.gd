@@ -22,6 +22,11 @@ const CAMERA_EVERY := 0.1
 ## The slots a view may name, as the contract lists them.
 const SLOTS := ["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]
 
+## The prefix of a world slot that names a project: `world.project:<name>`.
+## A view in such a slot stands at that project's place on the floor and moves
+## with the camera. A HUD slot stays fixed on screen.
+const WORLD_PROJECT := "world.project:"
+
 ## A plugin asked the camera to fly to a project's place.
 signal pan_to(project: String)
 
@@ -60,6 +65,13 @@ var _slots := {}
 ## The container each slot's views go in: the slot itself for the slots that
 ## hold one row, and the list inside the scroll for the ones that scroll.
 var _lists := {}
+## The world a world slot's views stand in: a node in world space, under the
+## camera. The canvas sets it; without it a world slot has nowhere to go.
+var world: Node2D
+## The container each world's views go in, by project name.
+var _worlds := {}
+## The world's project boxes, name -> the world rectangle it stands in.
+var _world_boxes := {}
 var _keys_seen := []
 var _terminals := {}
 var _focus := ""
@@ -183,7 +195,50 @@ func _open(id: String, slot: String) -> void:
 	view.patched.connect(_keys_maybe_changed)
 	view.route = func(event): return route_input.is_valid() and route_input.call(event)
 	views[id] = view
-	_lists[slot].add_child(view.root)
+	var project := _project_of_slot(slot)
+	if project == "":
+		_lists[slot].add_child(view.root)
+	else:
+		var holder := _world_of(project)
+		if holder == null:
+			views.erase(id)
+			view.close()
+			return
+		holder.add_child(view.root)
+
+
+## The project a world slot is pinned to, or "" for a HUD slot.
+func _project_of_slot(slot: String) -> String:
+	if not slot.begins_with(WORLD_PROJECT):
+		return ""
+	return slot.trim_prefix(WORLD_PROJECT)
+
+
+## The container a project's world views go in, made on the first one.
+func _world_of(project: String) -> Node:
+	if _worlds.has(project):
+		return _worlds[project]
+	var holder := Node2D.new()
+	holder.name = "World_" + project
+	if world == null:
+		# Without a world the view has nowhere to stand. It is dropped, and the
+		# host mounts it again on the next connection.
+		return null
+	world.add_child(holder)
+	_worlds[project] = holder
+	_place_world(project)
+	return holder
+
+
+## A world view stands at its project's place: the top of its box, in the
+## world. A project the floor has no box for stands at the origin, and the
+## canvas moves it when the box appears.
+func _place_world(project: String) -> void:
+	if not _worlds.has(project):
+		return
+	var holder: Node2D = _worlds[project]
+	if _world_boxes.has(project):
+		holder.position = (_world_boxes[project] as Rect2).position
 
 
 func _close(id: String) -> void:
@@ -193,6 +248,12 @@ func _close(id: String) -> void:
 	views.erase(id)
 	if view.root.get_parent() != null:
 		view.root.get_parent().remove_child(view.root)
+	# A world container with nothing in it goes, so a closed view leaves no
+	# empty box on the floor.
+	var project := _project_of_slot(view.slot)
+	if project != "" and _worlds.has(project) and _worlds[project].get_child_count() == 0:
+		_worlds[project].queue_free()
+		_worlds.erase(project)
 	var had_badges: bool = not view.badges().is_empty()
 	view.close()
 	if had_badges:
@@ -226,6 +287,12 @@ func set_floor(boxes: Array, places: Dictionary, project_of: Dictionary, termina
 	for box in boxes:
 		projects.append({ "name": box["name"], "rect": _rect_json(box["rect"]) })
 	_floor = { "projects": projects, "cards": cards }
+	# The world's views stand at their project's place, so the boxes move them.
+	_world_boxes = {}
+	for box in boxes:
+		_world_boxes[box["name"]] = box["rect"]
+	for project in _worlds:
+		_place_world(project)
 	if _floor.hash() != _floor_sent.hash():
 		_send_floor()
 
