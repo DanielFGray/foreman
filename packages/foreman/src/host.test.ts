@@ -133,7 +133,10 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"terminals":[],"value":null}}'
 
       // A commit to a herdr mod alone is not code serve runs: it keeps serving.
       await mkdir(join(root, "packages", "foreman-herdr", "factory"), { recursive: true });
-      await writeFile(join(root, "packages", "foreman-herdr", "factory", "mod-only.js"), "// mod\n");
+      await writeFile(
+        join(root, "packages", "foreman-herdr", "factory", "mod-only.js"),
+        "// mod\n",
+      );
       expect((await git("add", "packages/foreman-herdr/factory/mod-only.js")).exitCode).toBe(0);
       expect((await git("commit", "-qm", "mod only")).exitCode).toBe(0);
       await pause(3_000);
