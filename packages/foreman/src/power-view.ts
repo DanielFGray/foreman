@@ -55,13 +55,14 @@ export const PowerTask = S.Struct({
 });
 export type PowerTask = typeof PowerTask.Type;
 
+/** Whether ending a leftover is safe: see `PowerLeftover.kind`. */
+export const LeftoverKind = S.Literals(["heavy", "orphan", "running"]);
+export type LeftoverKind = typeof LeftoverKind.Type;
+
 /**
  * A process in no live terminal's tree whose folder is a project checkout or
  * a foreman worktree: the work left running after its terminal ended.
  */
-export const LeftoverKind = S.Literals(["heavy", "orphan", "running"]);
-export type LeftoverKind = typeof LeftoverKind.Type;
-
 export const PowerLeftover = S.Struct({
   pid: S.Int,
   name: S.String,

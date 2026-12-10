@@ -69,8 +69,8 @@ reading.
   and kind: `orphan` (its folder was removed, so ending it is safe), `heavy` (a
   heavy run that holds a slot, or a child of one: it ends by itself) or
   `running` (anything else, such as a service or the plugin host: only its
-  owner can say it is done); they count in their project's and task's totals. **Machine** gives the
-  total RAM (with `availableMemory` beside it), the memory pressure averages
+  owner can say it is done); they count in their project's and task's totals.
+  **Machine** gives the total RAM (with `availableMemory` beside it), the memory pressure averages
   (`some` and `full` over 10 s, the brownout signal), the load average, and
   the share of all cores busy since the previous reading (`cpu`, from the
   `cpu` line of `/proc/stat`; null on the first reading).
