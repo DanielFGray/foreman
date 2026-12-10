@@ -40,7 +40,8 @@ func check(name: String, ok: bool, detail = "") -> void:
 
 
 func _init() -> void:
-	var args := OS.get_cmdline_user_args()
+	# Positional arguments only: flags such as --url= are the canvas's own.
+	var args := Array(OS.get_cmdline_user_args()).filter(func(a): return not a.begins_with("--"))
 	if args.is_empty():
 		printerr("usage: tour.gd -- <recording.jsonl> [<screenshot dir>]")
 		quit(2)

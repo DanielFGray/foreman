@@ -24,14 +24,15 @@ if ! command -v xvfb-run >/dev/null; then
 fi
 display() {
   # Resizing a card writes user://layout.json; keep that out of the user's own.
+  # No test reaches a foreman serve or plugin host that happens to run here:
+  # empty urls leave both clients unconnected.
   data="$(mktemp -d)"
   XDG_DATA_HOME="$data" xvfb-run -a -s '-screen 0 1600x1000x24' \
-    godot --rendering-driver opengl3 --path "$here" --script "$1" -- "${@:2}" 2>&1 | quiet
+    godot --rendering-driver opengl3 --path "$here" --script "$1" -- --url= --plugins-url= "${@:2}" 2>&1 | quiet
   rm -rf "${data:?}"
 }
 display res://tests/input.gd
-# No --url: the canvas must not reach for a foreman serve that happens to run here.
-display res://tests/reading.gd --url=
+display res://tests/reading.gd
 # The replay needs a recording of this machine's fleet (tools/record.ts),
 # which stays out of the repository.
 if [ -f "$here/recordings/fleet.jsonl" ]; then
@@ -47,9 +48,9 @@ if [ -n "${GODOTTY_SRC:-}" ] || [ -e "$here/addons/godotty" ]; then
   if command -v hc >/dev/null; then
     display res://tests/typing.gd
     display res://tests/mouse.gd
-    display res://tests/sharp.gd --url=
+    display res://tests/sharp.gd
     display res://tests/panes.gd
-    display res://tests/attention.gd --url= --plugins-url=
+    display res://tests/attention.gd
   else
     echo "foreman-canvas: typing and panes tests skipped (needs hc)"
   fi
