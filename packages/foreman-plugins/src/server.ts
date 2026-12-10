@@ -8,7 +8,7 @@
  * fresh, under new view ids.
  */
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
-import { Effect, Exit, Layer, Queue, Scope, Stream, SubscriptionRef } from "effect";
+import { Effect, Exit, Layer, Option, Queue, Scope, Stream, SubscriptionRef } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { RpcServer } from "effect/rpc";
 import { layerUiSerialization } from "foreman/ui-serialization";
@@ -27,57 +27,76 @@ export const pluginHandlers = (host: PluginHost) =>
       // WireHost here. An entry lives exactly as long as its view is open.
       const open = new Map<string, WireHost>();
       let minted = 0;
-
-      const views = Stream.callback<Frame>((queue) =>
-        Effect.gen(function* () {
-          const mounted = new Map<RegisteredView, Scope.Closeable>();
-          const send = (frame: Frame) => Queue.offerUnsafe(queue, frame);
-
-          const show = (view: RegisteredView) =>
-            Effect.gen(function* () {
-              const scope = Scope.makeUnsafe();
-              mounted.set(view, scope);
-              // A new id for every mount: an event for a view that closed answers nothing.
-              const id = `${view.plugin}/${view.name}#${minted++}`;
-              const wire = makeWireHost((ops) => send({ _tag: "Patch", view: id, ops }));
-              open.set(id, wire);
-              send({ _tag: "Opened", view: id, slot: view.slot });
-              // Finalizers run last-in first: the view unmounts, then it closes.
-              yield* Scope.addFinalizer(
-                scope,
-                Effect.sync(() => {
-                  open.delete(id);
-                  send({ _tag: "Closed", view: id });
-                }),
-              );
-              yield* view.spec
-                .mount(wire, {
-                  command: (command) => Effect.sync(() => send({ _tag: "Command", command })),
-                })
-                .pipe(Effect.provideService(Scope.Scope, scope));
-            });
-
-          const follow = (all: ReadonlyArray<RegisteredView>) =>
-            Effect.gen(function* () {
-              for (const [view, scope] of mounted) {
-                if (all.includes(view)) continue;
-                mounted.delete(view);
-                yield* Scope.close(scope, Exit.void);
-              }
-              for (const view of all) if (!mounted.has(view)) yield* show(view);
-            });
-
-          yield* Effect.addFinalizer(() =>
-            Effect.forEach([...mounted.values()], (scope) => Scope.close(scope, Exit.void), {
-              discard: true,
-            }),
+      // The project each connection's camera rests on, by the RPC server's client id.
+      // Focus is a call apart from Views, so either may reach a connection first.
+      const focuses = new Map<number, SubscriptionRef.SubscriptionRef<Option.Option<string>>>();
+      const focusOf = (client: number) =>
+        Effect.suspend(() => {
+          const known = focuses.get(client);
+          if (known !== undefined) return Effect.succeed(known);
+          return SubscriptionRef.make(Option.none<string>()).pipe(
+            Effect.tap((made) => Effect.sync(() => void focuses.set(client, made))),
           );
-          yield* SubscriptionRef.changes(host.views).pipe(Stream.runForEach(follow));
-        }),
-      );
+        });
+
+      const views = (client: number) =>
+        Stream.callback<Frame>((queue) =>
+          Effect.gen(function* () {
+            const focus = yield* focusOf(client);
+            const mounted = new Map<RegisteredView, Scope.Closeable>();
+            const send = (frame: Frame) => Queue.offerUnsafe(queue, frame);
+
+            const show = (view: RegisteredView) =>
+              Effect.gen(function* () {
+                const scope = Scope.makeUnsafe();
+                mounted.set(view, scope);
+                // A new id for every mount: an event for a view that closed answers nothing.
+                const id = `${view.plugin}/${view.name}#${minted++}`;
+                const wire = makeWireHost((ops) => send({ _tag: "Patch", view: id, ops }));
+                open.set(id, wire);
+                send({ _tag: "Opened", view: id, slot: view.slot });
+                // Finalizers run last-in first: the view unmounts, then it closes.
+                yield* Scope.addFinalizer(
+                  scope,
+                  Effect.sync(() => {
+                    open.delete(id);
+                    send({ _tag: "Closed", view: id });
+                  }),
+                );
+                yield* view.spec
+                  .mount(wire, {
+                    command: (command) => Effect.sync(() => send({ _tag: "Command", command })),
+                    focus: SubscriptionRef.changes(focus),
+                  })
+                  .pipe(Effect.provideService(Scope.Scope, scope));
+              });
+
+            const follow = (all: ReadonlyArray<RegisteredView>) =>
+              Effect.gen(function* () {
+                for (const [view, scope] of mounted) {
+                  if (all.includes(view)) continue;
+                  mounted.delete(view);
+                  yield* Scope.close(scope, Exit.void);
+                }
+                for (const view of all) if (!mounted.has(view)) yield* show(view);
+              });
+
+            yield* Effect.addFinalizer(() => Effect.sync(() => void focuses.delete(client)));
+            yield* Effect.addFinalizer(() =>
+              Effect.forEach([...mounted.values()], (scope) => Scope.close(scope, Exit.void), {
+                discard: true,
+              }),
+            );
+            yield* SubscriptionRef.changes(host.views).pipe(Stream.runForEach(follow));
+          }),
+        );
 
       return PluginContract.toLayer({
-        Views: () => views,
+        Views: (_payload, { client }) => views(client.id),
+        Focus: ({ project }, { client }) =>
+          focusOf(client.id).pipe(
+            Effect.flatMap((focus) => SubscriptionRef.set(focus, Option.fromNullishOr(project))),
+          ),
         Status: () => host.status,
         Event: ({ view, node, event, payload }) =>
           Effect.sync(() => open.get(view)?.event(node, event, payload) ?? false),

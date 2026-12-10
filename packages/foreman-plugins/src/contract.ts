@@ -93,5 +93,16 @@ export const Event = Rpc.make("Event", {
   success: S.Boolean,
 });
 
+/**
+ * The project the client's camera has settled on, or null when it rests on no
+ * project. The client sends it when the camera settles, and again when it
+ * reconnects; the host keeps the latest per connection for the views that
+ * connection shows (`CanvasSink.focus`).
+ */
+export const Focus = Rpc.make("Focus", {
+  payload: { project: S.NullOr(S.String) },
+  success: S.Void,
+});
+
 /** `Status` is answered from the host's memory; `foreman plugins status` asks it (`foreman/plugin-status`). */
-export const PluginContract = RpcGroup.make(Views, Event, Status);
+export const PluginContract = RpcGroup.make(Views, Event, Focus, Status);

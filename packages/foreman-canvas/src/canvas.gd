@@ -119,6 +119,8 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_ease_camera(delta)
 	_snap_camera(delta)
+	if _still >= SNAP_AFTER:
+		plugins.set_focus(_project_under(pos))
 	_lod_wait -= delta
 	if _lod_wait <= 0.0:
 		_lod_wait = 0.1
@@ -294,6 +296,14 @@ func pan_to_project(name: String) -> bool:
 			fit(lot["rect"].grow(60))
 			return true
 	return false
+
+
+## The project whose lot holds `point`, "" when it is on none.
+func _project_under(point: Vector2) -> String:
+	for lot in lot_rects:
+		if lot["rect"].has_point(point):
+			return lot["name"]
+	return ""
 
 
 ## Flies the camera to a terminal's card. False when the floor has no such card.

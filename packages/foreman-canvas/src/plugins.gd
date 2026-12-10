@@ -36,6 +36,9 @@ var views := {}
 var client: Node
 var _slots := {}
 var _terminals := {}
+var _focus := ""
+## Whether the host has the current focus: a lost connection forgets it.
+var _focus_sent := false
 
 
 func _ready() -> void:
@@ -106,6 +109,22 @@ func _close(id: String) -> void:
 	view.close()
 
 
+## The project the camera has settled on, "" when it rests on none. The host
+## keeps the latest per connection, so it is sent when it changes and again
+## when the connection is live again.
+func set_focus(project: String) -> void:
+	if project == _focus:
+		return
+	_focus = project
+	_send_focus()
+
+
+func _send_focus() -> void:
+	if client == null:
+		return
+	_focus_sent = client.send_call("Focus", { "project": _focus if _focus != "" else null })
+
+
 func _send_event(view: String, node: int, name: String, payload: Dictionary) -> void:
 	if client != null:
 		client.send_call("Event", { "view": view, "node": node, "event": name, "payload": payload })
@@ -113,7 +132,10 @@ func _send_event(view: String, node: int, name: String, payload: Dictionary) -> 
 
 func _on_state(text: String) -> void:
 	note = "" if text == "live" else "plugins: " + text
+	if text == "live" and _focus != "" and not _focus_sent:
+		_send_focus()
 	if text != "live":
+		_focus_sent = false
 		for id in views.keys():
 			_close(id)
 

@@ -15,13 +15,13 @@
 import { Option, Schema as S } from "effect";
 import { RpcSchema } from "effect/rpc";
 import { Factory, Pipeline } from "foreman/ui-contract";
-import { Event, Views } from "foreman-plugins/contract";
+import { Event, Focus, Views } from "foreman-plugins/contract";
 
 /** The streams the canvas reads, by the schema file each decodes against. */
 export const STREAMS = { Factory, Pipeline, PluginFrame: Views } as const;
 
 /** The calls the canvas makes, by schema file: the schema is of the call's payload. */
-export const CALLS = { PluginEvent: Event } as const;
+export const CALLS = { PluginEvent: Event, PluginFocus: Focus } as const;
 
 /** The JSON a stream's values are sent as, for one Rpc of the contract. */
 export const wireSchema = (rpc: (typeof STREAMS)[keyof typeof STREAMS]) => {

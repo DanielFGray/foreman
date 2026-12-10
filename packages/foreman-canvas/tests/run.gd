@@ -468,6 +468,36 @@ func plugin_vocabulary_tests() -> void:
 	check("each Command of the session is a signal", got == [["FocusTerminal", "term-2"], ["Attach", "term-2"], ["PanTo", "demo"]], got)
 	plugins.free()
 
+	# The camera's project is sent when it changes, and again on a new connection.
+	var sent := []
+	var stub := Node.new()
+	stub.set_script(_focus_client())
+	stub.sent = sent
+	var focusing = load("res://src/plugins.gd").new()
+	focusing.client = stub
+	focusing.set_focus("demo")
+	focusing.set_focus("demo")
+	focusing.set_focus("")
+	check("a focus is sent once per change, and none is null", sent == [{ "project": "demo" }, { "project": null }], sent)
+	sent.clear()
+	stub.open = false
+	focusing.set_focus("other")
+	focusing._on_state("down")
+	stub.open = true
+	focusing._on_state("live")
+	check("a focus the host never got is sent when the connection is live", sent == [{ "project": "other" }], sent)
+	check("the focus payload is the contract's", JsonSchema.check({ "project": null }, Contract.schema_of("PluginFocus")) == "" and JsonSchema.check({ "project": 3 }, Contract.schema_of("PluginFocus")) != "")
+	focusing.free()
+	stub.free()
+
+
+## A client that records the payload of each `Focus` call it is asked to send.
+func _focus_client() -> GDScript:
+	var s := GDScript.new()
+	s.source_code = "extends Node\nvar open := true\nvar sent: Array\nfunc send_call(tag, payload) -> bool:\n\tif not open or tag != \"Focus\":\n\t\treturn false\n\tsent.append(payload)\n\treturn true\n"
+	s.reload()
+	return s
+
 
 func find_of(c: Node, type) -> Node:
 	if is_instance_of(c, type):
