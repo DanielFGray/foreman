@@ -1,58 +1,82 @@
 # The fleet event stream
 
 The `Events` stream of the UI contract (`src/ui-contract.ts`) tells a client
-what happened in the fleet, with a time on each event. `Factory.alerts` is
-current state only and carries no time, so a feed of what happened could not
-be built from it.
+what happened in the fleet, each event with its time. `Factory.alerts` is
+current state with no time, so a feed of what happened cannot be built from
+it.
 
 ## The event
 
-| Field     | Meaning                                                                  |
-| --------- | ------------------------------------------------------------------------ |
-| `id`      | Names the record the event comes from. The same record has the same id.  |
-| `at`      | ISO instant the record was written.                                      |
-| `kind`    | One of `dispatched`, `returned`, `landed`, `parked`, `decided`, `wall`.  |
+| Field     | Meaning                                                                         |
+| --------- | ------------------------------------------------------------------------------- |
+| `id`      | The event's place in the log. A later event has a higher id.                    |
+| `at`      | ISO instant the event was written.                                              |
+| `kind`    | One of `dispatched`, `decided`, `returned`, `landed`, `parked`, `wall`.         |
 | `subject` | `task`, `project`, and `terminal`: the hc terminal of the task's live agent, or null. |
-| `text`    | One line.                                                                |
+| `text`    | One line.                                                                       |
 
-## Source
+## Source: a log written with the step
 
-The events come from records the dispatcher already writes. No second log
-exists, and the task's free-text log is not parsed.
+The events are rows of the `fleet_events` table, in foreman's own records
+beside the runs. A row is written once and never changed.
 
-| Kind         | Record                                                                    |
-| ------------ | ------------------------------------------------------------------------- |
-| `dispatched` | A run with a rung and a start time: its start.                            |
-| `wall`       | A run that closed with the ending `walled`.                               |
-| `decided`    | A review run that closed on an exit: a reviewer's or the operator's verdict. |
-| `landed`     | An author run that closed on an exit and that foreman landed (its outcome is `committed` or `answered`). |
-| `returned`   | Any other author run that closed on an exit.                              |
-| `parked`     | A park: a task handed to the operator, with its reason.                   |
+The runs and parks tables cannot be the source, because their rows change
+after the fact. Landing sets the author run's outcome and writes no time, so
+a landing read from the runs carries the time the author's run closed, and a
+client connected before the landing and one connected after see different
+kinds. The operator's answer deletes the park, so a park answered between two
+readings leaves nothing to send.
 
-`fleetEventsOf` (`src/fleet-events.ts`) is the whole mapping. It is a pure
-function of the records.
+Each pipeline step decides its events with its row: `feedOf` in
+`src/run-step.ts` reads the `RunEvent` and the row `stepOf` made, and the row
+carries the result as `feed`. `Records.write` appends the lines in the row's
+transaction, so an event exists exactly when the writes it reports do.
+`Records.park`, the one park outside the joint table (a park block, or a block
+with no rung left), appends its `parked` event the same way. Each event names
+the task's project as the caller holds it, so a GitHub or Linear task, which
+has no row in the local `items` table, has its events too.
 
-Known limits:
+| Kind         | Written by                                                                                           |
+| ------------ | ---------------------------------------------------------------------------------------------------- |
+| `dispatched` | An agent starts: `AuthorStarted`, `AuthorReplaced`, `ReviewStarted`.                                  |
+| `decided`    | An exit is named: by an author or a reviewer (`ExitNamed`), by a check (`Checked`), by the operator (`SentBack`). |
+| `returned`   | The task is sent back for more work: a reviewer's return (`ReviewReturned`), an author's exit into the queue (`Requeued`), a stop or stall the rung retries, a failed check, the operator's send-back, a conflict, a withdrawn pull request, a broken verification. |
+| `landed`     | The task's work is in its target (`Landed`).                                                           |
+| `wall`       | An agent stopped on its account's usage wall (`Walled`).                                               |
+| `parked`     | The task is handed to the operator. It replaces `returned` when one row does both.                    |
 
-- A run that ended with no exit and no wall (`stopped`, `vanished`, `released`,
-  `canceled`) gives its `dispatched` event only.
-- Landing writes no time of its own, so `landed` carries the run's close time.
-- A park is deleted when the operator acts, so a resolved park leaves no event.
-  A park written again replaces the earlier one and gives a new event.
+An agent's exit that sends the task back is two events: `decided` when the
+exit is named, and `returned` when the step after it closes the run. A check's
+and the operator's exits have no step after them, so their own row writes
+both.
+
+Not in the feed:
+
+- The operator's moves outside the joint table (release, kill, unassign,
+  descend, unpark, adopt, diagnose) and the tidy passes. The kinds above name
+  what the fleet does; these are the operator's own acts.
+- A climb by hand and an exit's handoff (`Climbed`, `HandedOff`) write runs
+  and charges and are no event of their own: the exit was the decision.
+- Anything before the table existed. It starts empty; nothing is backfilled.
 
 ## Replay window
 
 When a client connects it gets the newest **50** events (`EVENT_REPLAY`),
-oldest first. A feed shows a screenful, and 50 is enough to see what ran since
-the operator last looked without sending the history. A run holds at most two
-events, so the store reads every open run and the 50 runs that closed last;
-that holds the newest 50 events of the runs. Parks are read the same way.
+oldest first. A feed shows a screenful, and 50 covers what ran since the
+operator last looked without sending the history.
 
 ## Live events
 
-The stream follows the readings, as `Factory` and `Hud` do: after each
-reading it reads the records again and sends the events this client has not
-been sent. The server keeps one set of sent ids per client; nothing persists
-across connections, because the records are the history. Events are sent oldest
-first within a reading. An event that falls outside the newest 50 before it is
-sent is not sent.
+The stream follows the readings, as `Factory` and `Hud` do. The handler keeps
+the id of the last event it sent this client. At each reading it sends every
+event written after that id, with no limit, in id order. Ids order the events,
+not times: the store's clock has whole seconds, so events in one second share a
+time. A one-shot command in another process writes the same table, and the
+reading its write causes sends it.
+
+`terminal` is resolved when the event is sent, from that reading's placements:
+it is where the task's agent is now, so a click flies there. An event sent for
+a task with no live agent has none.
+
+The log grows by a few rows per task step, as the runs table does; nothing
+trims it.

@@ -94,7 +94,8 @@ writes on. Then the dispatcher does its own I/O: logs, notices, git and stopping
 panes.
 
 A row writes in this order: complete, close, name the exit, record the check,
-record the verdict, charge, park, open, land, then claim or reopen. A charge records the task's
+record the verdict, charge, park, open, land, append the feed's events
+(`docs/design/events.md`), then claim or reopen. A charge records the task's
 newest run. So a charge follows the check run it is about, and comes before the
 run the row opens.
 
@@ -180,6 +181,10 @@ Foreman's records are in the same SQLite store as the runs, keyed by task id:
   operator takes the charge back.
 - `parks`: one row per task parked for the operator. The row goes when the
   operator acts.
+- `fleet_events`: one row per event of the fleet's feed, written with the row
+  of the step it reports, or with a park, and never changed
+  (`docs/design/events.md`). It names the task's project, so it reads the same
+  for every tracker.
 
 Labels carry no foreman state. The tracker holds task state, the operator's own
 labels (`size:N`, `research`) and `diagnosing:<intent>`.
