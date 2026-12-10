@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { POWER } from "foreman/power-fixture";
+import { Schema } from "effect";
+import { POWER as FIXTURE } from "foreman/power-fixture";
+import { Power } from "foreman/power-view";
 import { GRAPH_H, GRAPH_W, ROWS, cardFigures, graphShapes, meterText, panelRows } from "./state.ts";
 
 const GiB = 1024 ** 3;
+const POWER = Schema.decodeUnknownSync(Power)(FIXTURE);
 
 describe("cardFigures", () => {
   test("a terminal holding more than a quarter of the machine is hot, a tenth warm, the rest quiet", () => {

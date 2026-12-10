@@ -13,6 +13,7 @@ import { BunSocket } from "@effect/platform-bun";
 import { Deferred, Duration, Effect, Fiber, Layer, Scope, Stream, SubscriptionRef } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import type { FactoryView } from "foreman/factory-view";
+import type { ProductionQuery, ProductionView } from "foreman/production-view";
 import { UiContract } from "foreman/ui-contract";
 import { definePlugin, pluginService } from "./plugin-host.ts";
 
@@ -25,6 +26,21 @@ export const DEFAULT_SERVE_URL = "ws://127.0.0.1:7341/rpc";
  */
 export const Factory = pluginService<Stream.Stream<FactoryView>>("foreman/Factory");
 
+/** Asks `foreman serve` for the production reading under a query; the failure is its reason in words. */
+export type AskProduction = (query: ProductionQuery) => Effect.Effect<ProductionView, string>;
+
+/**
+ * The `Production` call of serve's UI contract, for as long as the connection
+ * holds: what the closed runs and the landed tasks of a range turned out.
+ */
+export const Production = pluginService<AskProduction>("foreman/Production");
+
+/** What a live connection gives: the reading's stream and the production call. */
+interface Connection {
+  readonly factory: Stream.Stream<FactoryView>;
+  readonly production: AskProduction;
+}
+
 export interface ForemanClientOptions {
   readonly url?: string;
   /** Wait before the first reconnect, doubling to `maxBackoff`. */
@@ -35,9 +51,13 @@ export interface ForemanClientOptions {
 export const foremanClient = (options: ForemanClientOptions = {}) =>
   definePlugin({
     id: "foreman-client",
-    provide: [Factory],
+    provide: [Factory, Production],
     activate: (context) =>
-      keepConnected(options, (latest) => context.provide(Factory, latest)).pipe(
+      keepConnected(options, (connection) =>
+        context
+          .provide(Factory, connection.factory)
+          .pipe(Effect.andThen(context.provide(Production, connection.production))),
+      ).pipe(
         Effect.forkScoped,
         Effect.asVoid,
       ),
@@ -50,7 +70,7 @@ export const foremanClient = (options: ForemanClientOptions = {}) =>
  */
 const keepConnected = (
   options: ForemanClientOptions,
-  use: (latest: Stream.Stream<FactoryView>) => Effect.Effect<void, never, Scope.Scope>,
+  use: (connection: Connection) => Effect.Effect<void, never, Scope.Scope>,
 ) =>
   Effect.gen(function* () {
     const first = Duration.fromInputUnsafe(options.backoff ?? "500 millis");
@@ -74,7 +94,7 @@ const keepConnected = (
  */
 const connectOnce = (
   url: string,
-  use: (latest: Stream.Stream<FactoryView>) => Effect.Effect<void, never, Scope.Scope>,
+  use: (connection: Connection) => Effect.Effect<void, never, Scope.Scope>,
 ) =>
   Effect.gen(function* () {
     const client = yield* RpcClient.make(UiContract);
@@ -96,7 +116,17 @@ const connectOnce = (
     );
     // The service is provided in a scope that ends with the connection.
     yield* Effect.raceFirst(
-      Effect.scoped(use(stream).pipe(Effect.andThen(Effect.never))),
+      Effect.scoped(
+        use({
+          factory: stream,
+          production: (query) =>
+            client
+              .Production(query)
+              .pipe(
+                Effect.mapError((error) => (error instanceof Error ? error.message : String(error))),
+              ),
+        }).pipe(Effect.andThen(Effect.never)),
+      ),
       Fiber.await(dropped),
     );
     return true;

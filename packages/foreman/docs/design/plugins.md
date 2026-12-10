@@ -435,6 +435,14 @@ are plugins. The palette (`plugins/palette`, Ctrl+K) and the minimap
 the production line first: a plugin reads `Pipeline`, and a mod draws the
 line.
 
+The `power` plugin (`plugins/power`) is the floor's RAM view: a machine meter
+in `hud.top` that opens a panel (history, the leftover processes with a
+two-click end button that runs the floor's own guarded `kill` command on the
+plugin host's machine, and what each line, task and terminal holds), and a
+`badge` per terminal card. The `production` plugin (`plugins/production`) is the
+floor's production tab as an overlay, over the `Production` call that
+`foreman-client` provides as a service; Alt+P or the palette shows it.
+
 ## Where this differs from amux's design
 
 amux's `ARCHITECTURE.md` planned three things this design does not use:
