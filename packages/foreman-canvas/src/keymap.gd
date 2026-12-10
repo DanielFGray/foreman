@@ -46,7 +46,7 @@ const MODIFIER_KEYS := [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_CAPSLOCK, KE
 ## When an action applies, for a command card or palette that lists what the
 ## selection can do: `always`, `card` (a card is selected or hovered), `task`
 ## (a task is selected) or `typing` (a card has the keyboard).
-const APPLIES := ["always", "card", "task", "typing"]
+const APPLIES := ["always", "card", "task", "typing", "mouse"]
 
 ## Every canvas action in the order the help lists them. `typing` actions work
 ## bare while a card types. The window actions come here later.
@@ -66,8 +66,8 @@ const TABLE := [
 	{ "name": "crt", "keys": ["c"], "description": "CRT look" },
 	{ "name": "tidy", "keys": ["t"], "description": "tidy" },
 	{ "name": "next_attention", "keys": ["j"], "description": "next card needing you" },
-	{ "name": "pin", "applies": "card", "keys": ["p"], "description": "pin the hovered card" },
-	{ "name": "settle", "applies": "card", "keys": ["s"], "description": "settle the hovered card" },
+	{ "name": "pin", "applies": "card", "keys": ["p"], "description": "pin the hovered card (the selected one from the command card)" },
+	{ "name": "settle", "applies": "card", "keys": ["s"], "description": "settle the hovered card (the selected one from the command card)" },
 	{ "name": "unsettle_all", "keys": ["shift+s"], "description": "bring settled cards back" },
 	{ "name": "zoom_in", "keys": ["equal", "plus"], "description": "zoom in" },
 	{ "name": "zoom_out", "keys": ["minus"], "description": "zoom out" },
@@ -159,6 +159,15 @@ static func read_file(path: String) -> Dictionary:
 	return { "overrides": json.data, "errors": [] }
 
 
+## The mouse gestures the canvas answers: what the operator does, and what it
+## does. They are listed beside the actions, for the card's `?`, but run nothing.
+const GESTURES := [
+	["wheel", "pan"], ["ctrl+wheel", "zoom"], ["drag floor", "pan"], ["drag title", "move a card"],
+	["drag project header", "move a project"], ["drag corner", "resize a card"], ["click ×", "close a card"],
+	["click screen", "type into a card"], ["double-click", "fly to a card"],
+]
+
+
 ## The action table as the plugin host sees it: each action's name, what it
 ## does, its keys as the operator reads them (`display`), when it applies and
 ## whether it is a typing action. Every action is listed, the prefix included.
@@ -170,6 +179,8 @@ static func published(map: Dictionary) -> Array:
 			"keys": a["keys"].map(func(k): return display(map, k)),
 			"applies": a["applies"], "typing": a["typing"],
 		})
+	for g in GESTURES:
+		out.append({ "name": "mouse:" + g[0], "description": g[1], "keys": [g[0]], "applies": "mouse", "typing": false })
 	return out
 
 

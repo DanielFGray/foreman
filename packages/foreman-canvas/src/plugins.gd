@@ -126,7 +126,7 @@ func key_actions() -> Array:
 		for chord in views[id].key_chords():
 			var name := _action_name(id, chord)
 			if actions.all(func(a): return a["name"] != name):
-				actions.append({ "name": name, "keys": [chord], "typing": false, "description": "%s: %s" % [id.get_slice("#", 0), chord] })
+				actions.append({ "name": name, "keys": [chord], "typing": false, "description": "%s shortcut" % id.get_slice("#", 0) })
 	return actions
 
 
@@ -478,6 +478,11 @@ func _make_slot(name: String) -> Control:
 		"hud.bottom":
 			slot = HBoxContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+			# The bar is as tall as its tallest view and stands on the bottom
+			# edge: it grows upward, so a view taller than a line is not below
+			# the window.
+			slot.grow_vertical = Control.GROW_DIRECTION_BEGIN
+			slot.alignment = BoxContainer.ALIGNMENT_BEGIN
 		_:
 			slot = CenterContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

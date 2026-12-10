@@ -41,7 +41,15 @@ const mounted = async () => {
         commands: Stream.make([
           { plugin: "demo", id: "hi", title: "say hi", run: Effect.succeedNone },
         ]),
-        actions: Stream.empty,
+        actions: Stream.make([
+          {
+            name: "fit",
+            description: "see everything",
+            keys: ["f", "home"],
+            applies: "always",
+            typing: false,
+          },
+        ]),
         floor: Stream.make(floor),
         factory: Stream.make(factory),
         run: (key) =>
@@ -117,6 +125,7 @@ describe("palette", () => {
     await palette.press("ctrl+k");
     expect(palette.rows()).toEqual([
       "say hi",
+      "see everything (f / home)",
       "project alpha",
       "terminal alpha / 1 (alpha) t1",
       "task ts-1 fix the belt (alpha)",
@@ -144,7 +153,7 @@ describe("palette", () => {
   test("a click on a row runs that row: a task with no agent flies to its project", async () => {
     const palette = await mounted();
     await palette.press("ctrl+k");
-    palette.wire.event(palette.idOf("list"), "select", { index: 4 });
+    palette.wire.event(palette.idOf("list"), "select", { index: 5 });
     await Effect.runPromise(settle);
     expect(palette.commands).toEqual([{ _tag: "PanTo", project: "alpha" }]);
     await palette.close();
@@ -158,6 +167,17 @@ describe("palette", () => {
     await Effect.runPromise(settle);
     expect(palette.ran).toEqual(["demo/hi"]);
     expect(palette.commands).toEqual([{ _tag: "Attach", address: "t5" }]);
+    await palette.close();
+  });
+
+  test("a keymap action is a row, labelled with its keys, and choosing it asks the canvas to run it", async () => {
+    const palette = await mounted();
+    await palette.press("ctrl+k");
+    await palette.type("everything");
+    expect(palette.rows()).toEqual(["see everything (f / home)"]);
+    palette.wire.event(palette.idOf("input"), "submit", { value: "everything" });
+    await Effect.runPromise(settle);
+    expect(palette.commands).toEqual([{ _tag: "RunAction", name: "fit" }]);
     await palette.close();
   });
 });

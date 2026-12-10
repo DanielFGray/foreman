@@ -19,6 +19,7 @@ const table: ReadonlyArray<CanvasAction> = [
   action("pin", "pin the hovered card", ["p"], "card"),
   action("stop_typing", "stop typing", ["shift+escape"], "typing", true),
   action("tidy", "tidy", []),
+  action("font_larger", "font size up", ["ctrl+="], "always", true),
 ];
 
 /** The card on a wire host, fed `selection`; records the Commands it issues. */
@@ -81,6 +82,8 @@ describe("the command card", () => {
     const card = await mounted(Option.none());
     await card.until(() => card.buttonId("f / home  see everything") !== undefined);
     expect(card.buttonId("tidy")).toBeDefined();
+    // Allowed bare while a card types, and always applicable: it has a button.
+    expect(card.buttonId("ctrl+=  font size up")).toBeDefined();
     expect(card.buttonId("p  pin the hovered card")).toBeUndefined();
     expect(card.buttonId("shift+escape  stop typing")).toBeUndefined();
     expect(card.buttonId("ctrl+a  prefix (twice types it)")).toBeUndefined();

@@ -180,8 +180,10 @@ try {
     for (const [tag, call] of [["Selection", Selection], ["Floor", Floor], ["Camera", Camera], ["Actions", Actions]] as const) {
       const sent = everything.filter((f) => f.message.tag === tag).map((f) => f.message.payload);
       const ok = sent.every((payload) => S.is(S.toCodecJson(call.payloadSchema))(payload));
-      if (!ok) failed = true;
-      console.log(`${ok ? "same" : "DIFFERENT"}  the ${sent.length} ${tag} payload(s) are the contract's`);
+      // The canvas publishes its keymap when it connects: none sent is a break.
+      const present = tag !== "Actions" || sent.length > 0;
+      if (!ok || !present) failed = true;
+      console.log(`${ok && present ? "same" : "DIFFERENT"}  the ${sent.length} ${tag} payload(s) are the contract's`);
     }
   }
 } catch (error) {

@@ -356,7 +356,9 @@ connection, and a view reads it as `canvas.actions`. A `RunAction` Command
 runs an action by name, as its key would. The command card
 (`plugins/command-card`, slot `hud.bottom`) draws a button per action that
 applies to the selection, and its `?` lists every binding; the palette lists
-the same table. No key is described anywhere else.
+the same table. No key is described anywhere else. The card is a kept plugin the
+host loads only when `plugins.json` names `command-card`; mouse gestures are
+published in the table with `applies: "mouse"`, listed under `?` and run nothing.
 
 The `terminal` element holds a second card for its address inside the view's
 slot, built from the canvas's card class and fed the same terminal records as

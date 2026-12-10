@@ -169,14 +169,14 @@ export const Selection = Rpc.make("Selection", {
 /**
  * One action of the client's keymap: what it does, its keys as the operator
  * reads them, and when it applies (`always`, or to the selected `card` or
- * `task`, or `typing` while a card has the keyboard). `typing` is whether it
- * works only while a card types.
+ * `task`, `typing` while a card has the keyboard, or `mouse` for a gesture that
+ * runs nothing). `typing` is whether it also works bare while a card types.
  */
 export const CanvasAction = S.Struct({
   name: S.String,
   description: S.String,
   keys: S.Array(S.String),
-  applies: S.Literals(["always", "card", "task", "typing"]),
+  applies: S.Literals(["always", "card", "task", "typing", "mouse"]),
   typing: S.Boolean,
 });
 export type CanvasAction = typeof CanvasAction.Type;

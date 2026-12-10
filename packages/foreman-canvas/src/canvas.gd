@@ -941,19 +941,19 @@ func route_plugin_key(event: InputEventKey) -> bool:
 ## asks. A name the keymap does not have runs nothing.
 func run_command(action: String) -> void:
 	if keymap["actions"].any(func(a): return a["name"] == action):
-		_run_action(action)
+		_run_action(action, true)
 
 
-## The card that pin and settle act on: the selected card, or the card under
-## the pointer when none is selected. A command card's button is under the
-## pointer when pressed, so the selection is what the button means.
-func _card_target() -> String:
-	if cards.has(selected):
-		return selected
+## The card that pin and settle act on. A key acts on the card under the
+## pointer. A button was pressed with the pointer on the button, so it acts on
+## the selected card, and on nothing when that card is gone.
+func _card_target(from_button: bool) -> String:
+	if from_button:
+		return selected if cards.has(selected) else ""
 	return _card_at(screen_to_world(get_viewport().get_mouse_position()))
 
 
-func _run_action(action: String) -> void:
+func _run_action(action: String, from_button := false) -> void:
 	if action.begins_with("select_") or action.begins_with("leave_"):
 		if action.begins_with("leave_"):
 			type_into("")
@@ -976,9 +976,9 @@ func _run_action(action: String) -> void:
 		"next_attention":
 			attention.jump()
 		"pin":
-			attention.toggle_pin(_card_target())
+			attention.toggle_pin(_card_target(from_button))
 		"settle":
-			attention.toggle_settle(_card_target())
+			attention.toggle_settle(_card_target(from_button))
 		"unsettle_all":
 			attention.unsettle_all()
 		"zoom_in":
@@ -1429,7 +1429,7 @@ func line_tokens() -> int:
 
 
 ## The first key the operator has bound to `action`, as the cap shows it.
-func _first_key(action: String) -> String:
+func first_key(action: String) -> String:
 	for a in keymap["actions"]:
 		if a["name"] == action and not a["keys"].is_empty():
 			return Keymap.display(keymap, a["keys"][0])
@@ -1467,5 +1467,5 @@ func _update_hud() -> void:
 	for error in keys_errors:
 		line = "%s\n" % error + line
 	if Time.get_ticks_msec() < _font_note_until:
-		line = "font size %d  ·  %s larger  ·  %s smaller  ·  %s back to %d\n" % [font_size, _first_key("font_larger"), _first_key("font_smaller"), _first_key("font_reset"), Layout.FONT_SIZE] + line
+		line = "font size %d  ·  %s larger  ·  %s smaller  ·  %s back to %d\n" % [font_size, first_key("font_larger"), first_key("font_smaller"), first_key("font_reset"), Layout.FONT_SIZE] + line
 	hud.text = line

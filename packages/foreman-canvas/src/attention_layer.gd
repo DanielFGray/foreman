@@ -94,9 +94,9 @@ func summary() -> String:
 	var waiting := Attention.queue(_canvas.feed.terminals, _canvas.factory, _alert_since).size()
 	var parts := []
 	if waiting > 0:
-		parts.append("%d need you (J)" % waiting)
+		parts.append("%d need you (%s)" % [waiting, _canvas.first_key("next_attention")])
 	if not settled.is_empty():
-		parts.append("%d settled (shift+S)" % settled.size())
+		parts.append("%d settled (%s)" % [settled.size(), _canvas.first_key("unsettle_all")])
 	return "   ".join(parts)
 
 

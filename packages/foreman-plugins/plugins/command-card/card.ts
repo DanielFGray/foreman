@@ -16,16 +16,16 @@ const appliesTo = (action: CanvasAction, selection: Selectable | null): boolean 
 
 /**
  * The actions the card has a button for: each that applies to the selection.
- * The prefix and the typing actions have none, since they act on a key
- * pressed while a card types; `?` lists them with every other binding.
+ * The prefix has none (it only waits for a key), and an action that applies
+ * only while a card types has none; `?` lists them with every other binding.
+ * An `always` action that is also allowed bare while a card types (the font
+ * keys) has a button.
  */
 export const buttonsFor = (
   actions: ReadonlyArray<CanvasAction>,
   selection: Selectable | null,
 ): ReadonlyArray<CanvasAction> =>
-  actions.filter(
-    (action) => action.name !== "prefix" && !action.typing && appliesTo(action, selection),
-  );
+  actions.filter((action) => action.name !== "prefix" && appliesTo(action, selection));
 
 /** A button's text: its keys, then what it does. */
 export const buttonLabel = (action: CanvasAction): string =>
@@ -40,3 +40,14 @@ export const helpLines = (actions: ReadonlyArray<CanvasAction>): ReadonlyArray<s
       ? `(unbound)  ${action.description}`
       : `${action.keys.join(" / ")}  ${action.description}`,
   );
+
+/** `items` in runs of at most `size`: the card lays buttons and help in short rows and columns so it fits the window. */
+export const chunks = <T>(items: ReadonlyArray<T>, size: number): ReadonlyArray<ReadonlyArray<T>> =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, i) =>
+    items.slice(i * size, (i + 1) * size),
+  );
+
+/** Buttons in one row of the card. */
+export const BUTTONS_PER_ROW = 4;
+/** Lines in one column of the `?` list. */
+export const LINES_PER_COLUMN = 12;

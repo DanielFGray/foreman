@@ -318,7 +318,7 @@ func keymap_tests() -> void:
 	canvas._update_hud()
 	check("on screen", canvas.hud.text.contains("bogus: no such action") and canvas.hud.text.contains("pin: "), canvas.hud.text)
 	check("and the action keeps its default", Keymap.resolve(canvas.keymap, false, key(KEY_P, true), false)["action"] == "pin")
-	check("a prefixed key shows its prefix in the help", canvas.hud.text.contains("ctrl+a c CRT look"), canvas.hud.text)
+	check("a prefixed key shows its prefix in the published table", Keymap.published(canvas.keymap).any(func(a): return a["name"] == "crt" and a["keys"] == ["ctrl+a c"]), str(Keymap.published(canvas.keymap)))
 
 	# Not typing: the bare key is no longer C; the prefix then C is.
 	var crt: bool = canvas.crt

@@ -13,7 +13,14 @@ import { CanvasAction, Selectable } from "../../src/contract.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { RunAction, viewFor, type CanvasSink } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
-import { buttonLabel, buttonsFor, helpLines } from "./card.ts";
+import {
+  BUTTONS_PER_ROW,
+  LINES_PER_COLUMN,
+  buttonLabel,
+  buttonsFor,
+  chunks,
+  helpLines,
+} from "./card.ts";
 
 const Message = UiSchema.TaggedEnum({
   Actions: { actions: Schema.Array(CanvasAction) },
@@ -60,7 +67,7 @@ export const CommandCard = (sources: Pick<CanvasSink, "actions" | "selection">) 
       ),
     ],
     view: (h, model) => {
-      const row = h.row(
+      const buttons = [
         ...buttonsFor(model.actions, model.selection).map((action) =>
           h
             .button()
@@ -71,9 +78,14 @@ export const CommandCard = (sources: Pick<CanvasSink, "actions" | "selection">) 
           .button()
           .on("click", Message.Toggled())
           .children(model.open ? "hide keys" : "?"),
+      ];
+      // Short rows and columns: a row of every button is wider than the window.
+      const rows = chunks(buttons, BUTTONS_PER_ROW).map((run) => h.row(...run));
+      if (!model.open) return h.stack(...rows);
+      const columns = chunks(helpLines(model.actions), LINES_PER_COLUMN).map((lines) =>
+        h.stack(...lines.map((line) => h.text(line))),
       );
-      if (!model.open) return row;
-      return h.stack(row, ...helpLines(model.actions).map((line) => h.text(line)));
+      return h.stack(h.row(...columns), ...rows);
     },
   });
 

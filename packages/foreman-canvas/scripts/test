@@ -22,6 +22,8 @@ if command -v bun >/dev/null; then
   bun "$here/tools/contract.ts" --check
   "$here/scripts/check-wire"
   "$here/scripts/check-decode"
+  # The command card and the minimap, from a real plugin host, in the window.
+  bun "$here/tools/hud-check.ts"
 fi
 if ! command -v xvfb-run >/dev/null; then
   echo "foreman-canvas: input and probe tests skipped (needs xvfb-run)"

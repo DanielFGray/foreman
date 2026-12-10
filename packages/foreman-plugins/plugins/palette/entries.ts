@@ -44,11 +44,11 @@ export const commandEntries = (
 
 /**
  * One row per keymap action the canvas answers, labelled with its keys. The
- * prefix alone does nothing, so it has no row.
+ * prefix alone does nothing and a mouse gesture is not run by name, so neither has a row.
  */
 export const actionEntries = (actions: ReadonlyArray<CanvasAction>): ReadonlyArray<Entry> =>
   actions
-    .filter((action) => action.name !== "prefix")
+    .filter((action) => action.name !== "prefix" && action.applies !== "mouse")
     .map((action): Entry => ({
       kind: "command",
       label:

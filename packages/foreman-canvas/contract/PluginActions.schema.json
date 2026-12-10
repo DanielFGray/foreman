@@ -26,7 +26,8 @@
         "always",
         "card",
         "task",
-        "typing"
+        "typing",
+        "mouse"
        ]
       },
       "typing": {
