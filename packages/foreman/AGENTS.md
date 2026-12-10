@@ -593,8 +593,8 @@ a model — so the ordinary rung is chosen again once the account resets.
   derives the account from the model's `<provider>/` prefix, which every rung
   that names a model already states; stating it twice would let the two drift.
   The claude harness is the one default that is not in doubt — the `claude`
-  binary is always signed into the claude.ai account, however it picks its
-  model — so a rung on it spends `claude` even when it names no model. Any
+  binary is always signed into an Anthropic account, however it picks its
+  model — so a rung on it spends `anthropic` even when it names no model. Any
   other rung that names no model, or names one without a provider prefix, has
   to be told; it is warned about at config load and dispatched blind, exactly
   as before this was read at all.
