@@ -133,3 +133,25 @@ describe("Fleet.terminals", () => {
     ]);
   });
 });
+
+describe("Fleet.say", () => {
+  test("sends the text to the named role's live terminal, not to the task's other agent", async () => {
+    const author: Terminal = { ...finishedForeman, address: "t1", state: "live" };
+    const reviewer: Terminal = {
+      ...author,
+      address: "t3",
+      created_ms: 3,
+      labels: { ...author.labels, "fm.role": "review" },
+    };
+    const sent = await withFakeHc([author, reviewer], (fleet, calls) =>
+      Effect.gen(function* () {
+        const [worker] = yield* fleet.roster;
+        yield* fleet.say(worker!, "review", "look again at the tests");
+        return calls.requests
+          .filter((request) => request.method === "terminal.send")
+          .map((request) => [request.params.terminal, request.params.text]);
+      }),
+    );
+    expect(sent).toEqual([["t3", "look again at the tests"]]);
+  });
+});

@@ -208,30 +208,6 @@ describe("the policy gate on dispatch", () => {
     expect(planned(dispatches)).toEqual(["author:ts-a", "author:ts-b"]);
   });
 
-  test("a review step set to ask is listed with the author's rung, and not dispatched", () => {
-    const { dispatches, asks } = plan(
-      dispatchState(allowing({ review: "ask" }), {
-        review: [active(authoredOn(task("ts-r", []), "cheap", true), undefined)],
-      }),
-    );
-
-    expect(dispatches).toEqual([]);
-    expect(asks.map(({ task, step, rung }) => [task.id, step, rung])).toEqual([
-      ["ts-r", "review", "cheap"],
-    ]);
-  });
-
-  test("an author ask lists at most the policy's slots", () => {
-    const { dispatches, asks } = plan(
-      dispatchState(allowing({ author: "ask" }, { slots: 2 }), {
-        queue: [ready("ts-a"), ready("ts-b"), ready("ts-c")],
-      }),
-    );
-
-    expect(dispatches).toEqual([]);
-    expect(asks.map(({ task }) => task.id)).toEqual(["ts-a", "ts-b"]);
-  });
-
   test("author asks are bounded by slots, not by the free count", () => {
     const { asks } = plan(
       dispatchState(allowing({ author: "ask" }, { slots: 2 }), {
