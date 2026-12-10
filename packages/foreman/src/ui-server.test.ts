@@ -526,7 +526,7 @@ describe("UiContract over a WebSocket", () => {
     runtime.runPromise(Command.runWith(pipelineCommand, { version: "test" })(args));
 
   test("PipelineEdit and Readings answer the page's client through the real server", async () => {
-    const port = 7342;
+    const port = freePort();
     writeFileSync(path, JSON.stringify({ pipelines: { amux: pinned }, composites: {} }));
     await runPipeline("edit", "amux", JSON.stringify(change));
     const fromCli = readFileSync(drafts, "utf8");
@@ -554,7 +554,7 @@ describe("UiContract over a WebSocket", () => {
   });
 
   test("stopping the server with a connected page completes and closes the socket", async () => {
-    const port = 7343;
+    const port = freePort();
     const server = runtime.runFork(Layer.launch(uiServerOn(port)));
     // A page that keeps Readings open — the hang Bun's graceful stop had.
     const page = Effect.runFork(
@@ -614,7 +614,7 @@ describe("page assets", () => {
   });
 
   test("Bun.build page is served at every path that names no file, and a missing file is a 404", async () => {
-    const port = 7343;
+    const port = freePort();
     const server = runtime.runFork(Layer.launch(uiServerOn(port, { page: true })));
     try {
       const deadline = Date.now() + 20_000;
@@ -985,3 +985,16 @@ describe("Hud stream", () => {
     expect(second.dispatcher).toEqual({ state: "paused" });
   });
 });
+
+/**
+ * A loopback port no process listens on now. The tests that start a real server
+ * take one, because the fixed ports near 7341 are the live UI server's and the
+ * plugin host's, and a client sent there talks to them instead.
+ */
+function freePort(): number {
+  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const { port } = probe;
+  void probe.stop(true);
+  if (port === undefined) throw new Error("a TCP probe has no port");
+  return port;
+}
