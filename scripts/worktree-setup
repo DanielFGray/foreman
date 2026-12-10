@@ -13,3 +13,13 @@ bun install
 # installs it. Playwright skips the download when the build is present.
 # Skipping its garbage collection keeps the builds other projects use.
 (cd packages/foreman-ui && PLAYWRIGHT_SKIP_BROWSER_GC=1 bunx playwright install chromium-headless-shell)
+
+# The canvas's card, typing and mouse tests need the godotty fork's Terminal,
+# which is built, not installed: addons/godotty is untracked, so a worktree has
+# none and those tests skip. When the environment names the fork's checkout
+# (GODOTTY_SRC, set where foreman runs), build it here so a task's tests and
+# its landing's verify run them. The build does nothing when the addon is
+# current, and reuses the fork's own release build.
+if [ -n "${GODOTTY_SRC:-}" ]; then
+  packages/foreman-canvas/scripts/build-godotty
+fi
