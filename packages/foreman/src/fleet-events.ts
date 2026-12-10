@@ -5,7 +5,8 @@
  * store, so the same records give the same events.
  */
 import { Schema as S } from "effect";
-import { isExit, type ParkRecord, type RunRecord } from "tasks";
+import { isExit } from "tasks/endings";
+import type { ParkRecord, RunRecord } from "tasks";
 
 /** How many of the newest events a client gets when it connects. */
 export const EVENT_REPLAY = 50;
@@ -101,9 +102,7 @@ export const fleetEventsOf = (
       text: oneLine(`${park.task} needs you: ${park.reason}`),
     });
   }
-  return events
-    .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
-    .slice(-limit);
+  return events.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).slice(-limit);
 };
 
 const LINE_WIDTH = 200;

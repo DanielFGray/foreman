@@ -47,9 +47,10 @@ describe("fleetEventsOf", () => {
   test("a closed run gives its dispatch, then what its ending was", () => {
     expect(kinds([closed({ ending: Option.some("done") })])).toEqual(["dispatched", "returned"]);
     expect(kinds([closed({ ending: Option.some("walled") })])).toEqual(["dispatched", "wall"]);
-    expect(
-      kinds([closed({ work: "review", ending: Option.some("approved") })]),
-    ).toEqual(["dispatched", "decided"]);
+    expect(kinds([closed({ work: "review", ending: Option.some("approved") })])).toEqual([
+      "dispatched",
+      "decided",
+    ]);
     expect(
       kinds([closed({ ending: Option.some("done"), outcome: Option.some("committed") })]),
     ).toEqual(["dispatched", "landed"]);
@@ -89,7 +90,12 @@ describe("fleetEventsOf", () => {
 
   test("events come oldest first, and only the newest `limit` stay", () => {
     const runs = [
-      closed({ id: 1, startedAt: Option.some(at(0)), closedAt: Option.some(at(5)), ending: Option.some("done") }),
+      closed({
+        id: 1,
+        startedAt: Option.some(at(0)),
+        closedAt: Option.some(at(5)),
+        ending: Option.some("done"),
+      }),
       run({ id: 2, task: "ts-2", startedAt: Option.some(at(7)) }),
     ];
     expect(fleetEventsOf(runs, [], () => null).map((event) => event.at)).toEqual([
