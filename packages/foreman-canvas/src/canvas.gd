@@ -84,6 +84,7 @@ var font_size := Layout.FONT_SIZE
 var feed_note := ""
 ## Reads a terminal's screen for a peek: (address) -> text. Replaceable.
 var peek_reader := Callable(self, "_hc_read")
+var _peeks: Array[int] = []      # WorkerThreadPool tasks reading a screen for a peek
 var _grabbed := false      # a mouse press began on the typing card's screen and is still held
 var typing_card := ""      # address of the card keys go to, or ""
 var selected := ""         # address of the card the arrow keys last chose, or ""
@@ -659,8 +660,20 @@ func _peek_press(event: InputEvent) -> bool:
 	var cell: Vector2i = cards[hit].cell_at(at)
 	if cell.x < 0:
 		return false
-	WorkerThreadPool.add_task(func(): _peeked.call_deferred(hit, cell, peek_reader.call(hit)))
+	# Every pool task must be waited for, or the pool frees it twice at exit.
+	_peeks = _peeks.filter(func(id):
+		if not WorkerThreadPool.is_task_completed(id):
+			return true
+		WorkerThreadPool.wait_for_task_completion(id)
+		return false)
+	_peeks.append(WorkerThreadPool.add_task(func(): _peeked.call_deferred(hit, cell, peek_reader.call(hit))))
 	return not cards[hit].typing
+
+
+func _exit_tree() -> void:
+	for id in _peeks:
+		WorkerThreadPool.wait_for_task_completion(id)
+	_peeks.clear()
 
 
 func _peeked(from: String, cell: Vector2i, text: String) -> void:
