@@ -88,7 +88,9 @@ describe("the command card", () => {
   });
 
   test("a selected task adds no card action", async () => {
-    const card = await mounted(Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }));
+    const card = await mounted(
+      Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
+    );
     await card.until(() => card.buttonId("f / home  see everything") !== undefined);
     expect(card.buttonId("p  pin the hovered card")).toBeUndefined();
     await card.close();

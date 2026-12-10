@@ -40,7 +40,13 @@ describe("palette search", () => {
 describe("palette action rows", () => {
   const rows = actionEntries([
     { name: "prefix", description: "prefix", keys: ["ctrl+a"], applies: "always", typing: true },
-    { name: "fit", description: "see everything", keys: ["f", "home"], applies: "always", typing: false },
+    {
+      name: "fit",
+      description: "see everything",
+      keys: ["f", "home"],
+      applies: "always",
+      typing: false,
+    },
     { name: "tidy", description: "tidy", keys: [], applies: "always", typing: false },
   ]);
 

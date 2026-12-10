@@ -228,4 +228,13 @@ export const Camera = Rpc.make("Camera", {
 });
 
 /** `Status` is answered from the host's memory; `foreman plugins status` asks it (`foreman/plugin-status`). */
-export const PluginContract = RpcGroup.make(Views, Event, Focus, Selection, Floor, Camera, Actions, Status);
+export const PluginContract = RpcGroup.make(
+  Views,
+  Event,
+  Focus,
+  Selection,
+  Floor,
+  Camera,
+  Actions,
+  Status,
+);

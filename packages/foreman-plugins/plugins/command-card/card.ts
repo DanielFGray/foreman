@@ -36,5 +36,7 @@ export const buttonLabel = (action: CanvasAction): string =>
 /** One line of the `?` list per action, every binding the keymap has. */
 export const helpLines = (actions: ReadonlyArray<CanvasAction>): ReadonlyArray<string> =>
   actions.map((action) =>
-    action.keys.length === 0 ? `(unbound)  ${action.description}` : `${action.keys.join(" / ")}  ${action.description}`,
+    action.keys.length === 0
+      ? `(unbound)  ${action.description}`
+      : `${action.keys.join(" / ")}  ${action.description}`,
   );

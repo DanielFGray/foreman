@@ -54,9 +54,7 @@ export const CommandCard = (sources: Pick<CanvasSink, "actions" | "selection">) 
       Subscription.make(
         "selection",
         sources.selection.pipe(
-          Stream.map((selection) =>
-            Message.Selected({ selection: Option.getOrNull(selection) }),
-          ),
+          Stream.map((selection) => Message.Selected({ selection: Option.getOrNull(selection) })),
           Stream.catchCause(() => Stream.empty),
         ),
       ),
@@ -75,10 +73,7 @@ export const CommandCard = (sources: Pick<CanvasSink, "actions" | "selection">) 
           .children(model.open ? "hide keys" : "?"),
       );
       if (!model.open) return row;
-      return h.stack(
-        row,
-        ...helpLines(model.actions).map((line) => h.text(line)),
-      );
+      return h.stack(row, ...helpLines(model.actions).map((line) => h.text(line)));
     },
   });
 
