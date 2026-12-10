@@ -12,13 +12,14 @@
  * only while the host is connected to `foreman serve`. The programs are read
  * once, when the plugin activates, from `foreman ladder --json`.
  */
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Option, Schema, Stream } from "effect";
 import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
 import { Factory } from "../../src/foreman-client.ts";
-import { definePlugin } from "../../src/plugin-host.ts";
+import type { CanvasCommand } from "../../src/contract.ts";
+import { definePlugin, type PluginContext } from "../../src/plugin-host.ts";
 import { Attach, PanTo, viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
 import { openTerminal, readHarnesses, type Program } from "./terminals.ts";
@@ -155,5 +156,47 @@ export default definePlugin({
           OpenTerminalPanel({ factory, programs, open: openTerminal }),
         ),
       );
+      yield* offerCommands(context, factory, programs, openTerminal).pipe(Effect.forkScoped);
     }),
 });
+
+/**
+ * One command per program and project ("open shell in demo"), for the command
+ * palette. They follow the factory reading: a project that joins or leaves
+ * adds or drops its commands. A command opens the terminal and answers the
+ * `Attach` Command, so the canvas flies to its card.
+ */
+export const offerCommands = (
+  context: Pick<PluginContext, "command">,
+  factory: Stream.Stream<FactoryView>,
+  programs: ReadonlyArray<Program>,
+  open: typeof openTerminal,
+) =>
+  factory.pipe(
+    Stream.map(projectsOf),
+    Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+    // A new reading drops the commands of the last one: the switch closes their scope.
+    Stream.switchMap((projects) =>
+      Stream.fromEffect(
+        Effect.forEach(
+          projects.flatMap((project) => programs.map((program) => ({ project, program }))),
+          ({ project, program }) =>
+            context.command({
+              id: `open:${project.project}:${program.name}`,
+              title: `open ${program.name} in ${project.project}`,
+              run: Effect.tryPromise(() =>
+                open({ project: project.project, directory: project.directory, program }),
+              ).pipe(
+                Effect.map((address) => Option.some<CanvasCommand>({ _tag: "Attach", address })),
+                // A terminal that did not start is the operator's to see in the panel, not a crash here.
+                Effect.orElseSucceed(() => Option.none<CanvasCommand>()),
+              ),
+            }),
+          { discard: true },
+        ).pipe(Effect.andThen(Effect.never)),
+      ).pipe(Stream.scoped),
+    ),
+    Stream.runDrain,
+    Effect.tapCause((cause) => Effect.logWarning("open-terminal commands stopped", cause)),
+    Effect.ignoreCause,
+  );

@@ -55,6 +55,10 @@ export default definePlugin({
   the second argument of `activate`. `Factory` (import it from the host) is
   foreman's live factory reading, a `Stream<FactoryView>`. The plugin
   `foreman-client` provides it, and the operator's `plugins.json` must list that.
+- `context.command({ id, title, run })` offers an action by name to the command
+  palette (Ctrl+K); `run` is an Effect that answers `Option<CanvasCommand>`, a
+  Command for the client that ran it (`Attach` to fly to a terminal it opened).
+  It reverts when the plugin stops. `plugins/open-terminal/index.ts` offers some.
 - `provide: [Key]` declares services the plugin offers to others; make a key
   with `pluginService<T>("<plugin>/<Name>")` and call `context.provide`.
 - A plugin that fails to start stays `failed` with its error until its files change.
@@ -96,7 +100,19 @@ const Hello = component({
     Event: `select` with `{ index }`.
   - `terminal`: the card of an hc terminal. Prop: `.address(s)`. It shows the
     terminal the canvas has under that address.
-    The input, textarea, select, list and terminal elements have no children. A prop or an event
+  - `shapes`: a drawing. Props: `.size(width, height)` (its own units, which
+    are also its size on screen) and `.shapes([...])`, each shape
+    `{ _tag: "Rect", x, y, w, h, fill?, stroke? }` where `fill` and `stroke` are
+    colour roles of the canvas theme (`plate`, `muted`, `text_bright`, ...).
+    Event: `press` with `{ x, y }`, the mouse position in the drawing's units.
+  - `key`: a key binding, drawn as nothing. Prop: `.chord("ctrl+k")` (lower
+    case; modifiers in the order `ctrl`, `alt`, `shift`, `meta`, then a letter,
+    a digit, `f1`..`f12`, `escape`, `enter`, `tab`, `space`, `slash`, `up`,
+    `down`, `left` or `right`). Event: `press`. It shadows a canvas key and
+    does not fire while a terminal card has the keyboard.
+  - `input` and `textarea` also take `.autofocus(true)`: the canvas gives the
+    element the keyboard when it appears.
+    The input, textarea, select, list, terminal, shapes and key elements have no children. A prop or an event
     the tag does not declare is refused, so a typo shows at once.
 - `viewOf(name, slot, component)` shows it. Slots: `hud.left`, `hud.right`,
   `hud.top`, `hud.bottom`, `hud.overlay`. The canvas mounts the view once per
@@ -108,10 +124,14 @@ const Hello = component({
   flies to a terminal's card and gives it the keyboard; `Attach({ address })`
   flies to a terminal's card, or waits for a terminal the canvas does not show
   yet and flies there when it appears (no keyboard).
+- `PanToPoint({ x, y })` moves the camera over a world point (same zoom).
 - `viewFor(name, slot, (canvas) => component)` makes the component for the client
   that shows it. `canvas.focus` is a `Stream<Option<string>>` of the project the
   client's camera rests on (the latest value first), for a view that follows the
-  camera. `button` takes `.disabled(boolean)`.
+  camera. `canvas.floor` is a stream of `{ projects, cards }` in world units
+  (each project's `name` and `rect`; each card's `address`, `project`, `title`
+  and `rect`), and `canvas.camera` a stream of `Option<{ view, zoom }>`. Read
+  `plugins/minimap/index.ts` for a view that draws them. `button` takes `.disabled(boolean)`.
 - `Tracker` (import it from the host; the plugin `foreman-tracker` provides it) is
   foreman's task board: tasks, `supports(project)` (the fields and moves the project's
   tracker can make), create, edit, status moves and dispatch. A dispatch is

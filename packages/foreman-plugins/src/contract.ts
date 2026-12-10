@@ -50,6 +50,10 @@ export const Op = S.Union([
 ]);
 export type Op = typeof Op.Type;
 
+/** A rectangle in canvas world units: its top-left corner and its size. */
+export const Rect = S.Struct({ x: S.Finite, y: S.Finite, w: S.Finite, h: S.Finite });
+export type Rect = typeof Rect.Type;
+
 /** What a plugin may ask of the client that drew its view. */
 export const CanvasCommand = S.Union([
   /** Fly the camera to a project's place on the canvas. */
@@ -62,6 +66,8 @@ export const CanvasCommand = S.Union([
    * floor, it flies there at once, without taking the keyboard.
    */
   S.TaggedStruct("Attach", { address: S.String }),
+  /** Move the camera so a point of the world, `x` and `y`, is at the middle of the screen. The zoom stays. */
+  S.TaggedStruct("PanToPoint", { x: S.Finite, y: S.Finite }),
 ]);
 export type CanvasCommand = typeof CanvasCommand.Type;
 
@@ -104,5 +110,40 @@ export const Focus = Rpc.make("Focus", {
   success: S.Void,
 });
 
+/**
+ * One project's box on the client's floor: its name, and its rectangle in
+ * world units (the box that wraps its cards).
+ */
+export const FloorProject = S.Struct({ name: S.String, rect: Rect });
+
+/** One card on the client's floor: the hc terminal's address, the project whose box holds it, its title and its rectangle. */
+export const FloorCard = S.Struct({
+  address: S.String,
+  project: S.String,
+  title: S.String,
+  rect: Rect,
+});
+
+/**
+ * What the client's floor shows: every project's box and every card in it,
+ * in world units. The client sends it when the layout changes, and again when
+ * it reconnects; the host keeps the latest per connection for the views that
+ * connection shows (`CanvasSink.floor`).
+ */
+export const Floor = Rpc.make("Floor", {
+  payload: { projects: S.Array(FloorProject), cards: S.Array(FloorCard) },
+  success: S.Void,
+});
+
+/**
+ * Where the client's camera looks: the world rectangle on screen, and the
+ * zoom. The client sends it when it changes, at most a few times a second,
+ * and again when it reconnects (`CanvasSink.camera`).
+ */
+export const Camera = Rpc.make("Camera", {
+  payload: { view: Rect, zoom: S.Finite },
+  success: S.Void,
+});
+
 /** `Status` is answered from the host's memory; `foreman plugins status` asks it (`foreman/plugin-status`). */
-export const PluginContract = RpcGroup.make(Views, Event, Focus, Status);
+export const PluginContract = RpcGroup.make(Views, Event, Focus, Floor, Camera, Status);

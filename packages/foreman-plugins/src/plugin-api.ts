@@ -4,9 +4,15 @@
  * each plugin, so this is the one copy the host itself runs.
  */
 export { definePlugin, pluginService } from "./plugin-host.ts";
-export type { PluginContext, PluginDefinition, PluginService } from "./plugin-host.ts";
+export type {
+  CommandSpec,
+  PluginContext,
+  PluginDefinition,
+  PluginService,
+  RegisteredCommand,
+} from "./plugin-host.ts";
 export { Factory } from "./foreman-client.ts";
 export { Tracker } from "./foreman-tracker.ts";
-export { Attach, FocusTerminal, PanTo, viewFor, viewOf } from "./views.ts";
-export type { CanvasSink, Slot, ViewSpec } from "./views.ts";
+export { Attach, FocusTerminal, PanTo, PanToPoint, viewFor, viewOf } from "./views.ts";
+export type { CameraView, CanvasSink, FloorView, Slot, ViewSpec } from "./views.ts";
 export { component } from "./vocabulary.ts";

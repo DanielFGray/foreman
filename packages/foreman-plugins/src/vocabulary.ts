@@ -5,7 +5,9 @@
  * OpenTUI's: builders, a `Vocabulary` value, and a `component` constructor.
  *
  * `stack`, `row` and `panel` are containers that hold only elements; `text`
- * and `button` hold text; `input`, `textarea`, `select`, `list` and `terminal` hold nothing. Props
+ * and `button` hold text; `input`, `textarea`, `select`, `list`, `terminal`,
+ * `shapes` and `key` hold nothing. `shapes` draws rectangles and answers
+ * presses; `key` draws nothing and binds a key chord. Props
  * are JSON data: `props` gives each one its Schema, and `events` gives each
  * event's payload its Schema. The WireHost encodes and decodes with them.
  */
@@ -16,11 +18,50 @@ import * as View from "effect/ui/View";
 
 export const layoutTags = ["stack", "row", "panel"] as const;
 export const textParents = ["text", "button"] as const;
-export const leafTags = ["input", "textarea", "select", "list", "terminal"] as const;
+export const leafTags = [
+  "input",
+  "textarea",
+  "select",
+  "list",
+  "terminal",
+  "shapes",
+  "key",
+] as const;
 export type TagName =
   | (typeof layoutTags)[number]
   | (typeof textParents)[number]
   | (typeof leafTags)[number];
+
+/**
+ * A key chord: modifiers in the order `ctrl`, `alt`, `shift`, `meta`, joined to
+ * a key by `+` (`ctrl+k`, `escape`, `ctrl+shift+p`). A key is a letter, a
+ * digit, `f1` to `f12`, or `escape`, `enter`, `tab`, `space`, `slash`, `up`,
+ * `down`, `left` or `right`. The canvas matches the modifiers exactly.
+ */
+export const Chord = S.String.check(
+  S.isPattern(
+    /^(?:ctrl\+)?(?:alt\+)?(?:shift\+)?(?:meta\+)?(?:[a-z0-9]|f(?:[1-9]|1[0-2])|escape|enter|tab|space|slash|up|down|left|right)$/,
+  ),
+);
+
+/**
+ * One shape of a `shapes` element, in the element's own units (its `width` and
+ * `height`; the canvas scales them to the element's size on screen). `fill` and
+ * `stroke` are colour roles of the canvas's theme (`text`, `label`, `panel`,
+ * `token_running`, ...); a role the theme lacks draws nothing. With neither, a
+ * rectangle is not drawn.
+ */
+export const Shape = S.Union([
+  S.TaggedStruct("Rect", {
+    x: S.Finite,
+    y: S.Finite,
+    w: S.Finite,
+    h: S.Finite,
+    fill: S.optionalKey(S.String),
+    stroke: S.optionalKey(S.String),
+  }),
+]);
+export type Shape = typeof Shape.Type;
 
 /** What each tag's props are: one Schema per prop, in the JSON form the wire carries. */
 export const props = {
@@ -30,15 +71,29 @@ export const props = {
   panel: { title: S.String, gap: S.Finite },
   text: {},
   button: { disabled: S.Boolean },
-  input: { value: S.String, placeholder: S.String, disabled: S.Boolean },
+  input: {
+    value: S.String,
+    placeholder: S.String,
+    disabled: S.Boolean,
+    autofocus: S.Boolean,
+  },
   /** Several lines of text: the same props as `input`. */
-  textarea: { value: S.String, placeholder: S.String, disabled: S.Boolean },
+  textarea: {
+    value: S.String,
+    placeholder: S.String,
+    disabled: S.Boolean,
+    autofocus: S.Boolean,
+  },
   /** A drop-down: `options` are the labels; `selected` is an index, or null for none. */
   select: { options: S.Array(S.String), selected: S.NullOr(S.Int), disabled: S.Boolean },
   /** `items` are the rows' labels; `selected` is a row's index, or null for none. */
   list: { items: S.Array(S.String), selected: S.NullOr(S.Int) },
   /** An hc terminal's card, by the terminal's address. */
   terminal: { address: S.String },
+  /** A drawing of `shapes`, `width` by `height` units. */
+  shapes: { width: S.Finite, height: S.Finite, shapes: S.Array(Shape) },
+  /** A key binding: it draws nothing, and exists while the element does. */
+  key: { chord: Chord },
 } as const satisfies Record<TagName, Record<string, S.Top>>;
 
 /** The payload of each event a tag answers, one Schema per event. */
@@ -52,6 +107,13 @@ export const events = {
   select: { select: S.Struct({ index: S.Int }) },
   /** `select` carries the index of the row the operator chose. */
   list: { select: S.Struct({ index: S.Int }) },
+  /**
+   * `press` carries where the operator pressed the mouse, in the element's own
+   * units (the space of its shapes), from its top-left corner.
+   */
+  shapes: { press: S.Struct({ x: S.Finite, y: S.Finite }) },
+  /** `press` fires when the chord is pressed while no terminal card has the keyboard. */
+  key: { press: S.Struct({}) },
 } as const satisfies Partial<Record<TagName, Record<string, S.Top>>>;
 
 export interface ButtonEvents {
@@ -166,6 +228,10 @@ export class InputElement<
   disabled(disabled: boolean): this {
     return this.prop("disabled", disabled);
   }
+  /** Take the keyboard when the element appears on the canvas. */
+  autofocus(autofocus: boolean): this {
+    return this.prop("autofocus", autofocus);
+  }
 }
 
 /** `textarea`: several lines of editable text, with `input`'s props. */
@@ -233,6 +299,40 @@ export class TerminalElement<
   }
 }
 
+/** `shapes`: a drawing of shapes that reports where it is pressed. */
+export class ShapesElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends LeafElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: ShapesElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  /** The drawing's size, in its own units; the element is that big on screen. */
+  size(width: number, height: number): this {
+    return this.prop("width", width).prop("height", height);
+  }
+  shapes(shapes: ReadonlyArray<Shape>): this {
+    return this.prop("shapes", shapes);
+  }
+}
+
+/** `key`: binds a key chord; it draws nothing. */
+export class KeyElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends LeafElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: KeyElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  chord(chord: string): this {
+    return this.prop("chord", chord);
+  }
+}
+
 /** `text` and `button`: containers of text. */
 export class TextElement<
   out Msg,
@@ -280,7 +380,16 @@ export type Tags<Msg> = {
   readonly select: View.Shorthand<SelectElement<Msg, never, SelectEvents, unknown, "select">>;
   readonly list: View.Shorthand<ListElement<Msg, never, ListEvents, unknown, "list">>;
   readonly terminal: View.Shorthand<TerminalElement<Msg, never, {}, unknown, "terminal">>;
+  readonly shapes: View.Shorthand<ShapesElement<Msg, never, ShapesEvents, unknown, "shapes">>;
+  readonly key: View.Shorthand<KeyElement<Msg, never, KeyEvents, unknown, "key">>;
 };
+
+export interface ShapesEvents {
+  readonly press: typeof events.shapes.press.Type;
+}
+export interface KeyEvents {
+  readonly press: typeof events.key.press.Type;
+}
 
 export interface Elements extends View.Elements {
   readonly Tags: Tags<this["Msg"]>;
@@ -299,6 +408,8 @@ export const tags: Readonly<Record<string, View.ElementBuilder<any, any, any, an
   select: View.shorthand(new SelectElement("select")),
   list: View.shorthand(new ListElement("list")),
   terminal: View.shorthand(new TerminalElement("terminal")),
+  shapes: View.shorthand(new ShapesElement("shapes")),
+  key: View.shorthand(new KeyElement("key")),
 };
 
 export const name = "foreman";

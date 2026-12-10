@@ -203,8 +203,110 @@ func _init() -> void:
 	check("Attach flies to the card once the terminal appears", canvas.view_rect().encloses(attached) and canvas.view_rect().size.x < attached.size.x * 1.4, canvas.view_rect())
 	check("Attach does not take the keyboard", canvas.typing_card == "")
 
+	await plugin_tests()
+
 	print("input: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
+
+
+## What a plugin's views see of the operator's keys and of the floor: a key
+## binding fires, an input with the keyboard takes the letters (a canvas
+## shortcut such as T does not run), Escape and the open chord still reach the
+## bindings while the input has the keyboard, and a card that is typing keeps
+## every key. The canvas also tells the plugin host its floor, and flies to a
+## point a plugin names.
+func plugin_tests() -> void:
+	var plugins = canvas.plugins
+	var pressed := []
+	plugins._open("p#1", "hud.overlay")
+	var view = plugins.views["p#1"]
+	view.event.connect(func(_v, n, name, _payload): pressed.append([n, name]))
+	view.apply([
+		{ "_tag": "Create", "id": 1, "tag": "key" },
+		{ "_tag": "Prop", "id": 1, "name": "chord", "value": "ctrl+k" },
+		{ "_tag": "Listen", "id": 1, "events": ["press"] },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	])
+	await settle()
+	check("a view of only key bindings shows nothing", not view.root.visible)
+	send(key(KEY_K, true))
+	await settle()
+	check("a bare K is not the chord", pressed.is_empty(), pressed)
+	send(key(KEY_K, true, true))
+	await settle()
+	check("Ctrl+K fires its binding", pressed == [[1, "press"]], pressed)
+	check("the canvas does not also act on a chord a binding took", canvas.typing_card == "")
+
+	# The panel opens: an escape binding, and an input that takes the keyboard.
+	pressed.clear()
+	view.apply([
+		{ "_tag": "Create", "id": 2, "tag": "panel" },
+		{ "_tag": "Create", "id": 3, "tag": "key" },
+		{ "_tag": "Prop", "id": 3, "name": "chord", "value": "escape" },
+		{ "_tag": "Listen", "id": 3, "events": ["press"] },
+		{ "_tag": "Create", "id": 4, "tag": "input" },
+		{ "_tag": "Prop", "id": 4, "name": "autofocus", "value": true },
+		{ "_tag": "Listen", "id": 4, "events": ["change"] },
+		{ "_tag": "Insert", "parent": 2, "id": 3, "before": null },
+		{ "_tag": "Insert", "parent": 2, "id": 4, "before": null },
+		{ "_tag": "Insert", "parent": 0, "id": 2, "before": null },
+	])
+	await settle()
+	var edit: LineEdit = view._nodes[4].control
+	check("the panel shows", view.root.visible)
+	check("an autofocus input takes the keyboard when it appears", root.gui_get_focus_owner() == edit, root.gui_get_focus_owner())
+	var crt_before: bool = canvas.crt
+	send(key(KEY_C, true, false, "c"))
+	await settle()
+	check("a letter goes into the input", edit.text == "c", edit.text)
+	check("and not to the canvas's own key (C toggles the CRT look)", canvas.crt == crt_before and pressed == [[4, "change"]], pressed)
+	pressed.clear()
+	send(key(KEY_ESCAPE, true))
+	await settle()
+	check("Escape reaches its binding while the input has the keyboard", pressed == [[3, "press"]], pressed)
+	pressed.clear()
+	send(key(KEY_K, true, true))
+	await settle()
+	check("the open chord reaches its binding while the input has the keyboard", pressed == [[1, "press"]], pressed)
+
+	# A card that is typing keeps every key.
+	view.apply([{ "_tag": "Remove", "id": 2 }])
+	await settle()
+	check("removing the panel hides the view again", not view.root.visible)
+	pressed.clear()
+	canvas.type_into("s1")
+	send(key(KEY_K, true, true))
+	await settle()
+	check("a typing card keeps Ctrl+K", pressed.is_empty(), pressed)
+	canvas.type_into("")
+
+	# The floor: the host is told the projects' boxes and the cards.
+	canvas._relayout(canvas.feed.terminals)
+	var floor: Dictionary = plugins._floor
+	check("the canvas keeps the floor for the host", floor["projects"].size() == 1 and floor["projects"][0]["name"] == "demo", floor)
+	var addresses: Array = floor["cards"].map(func(c): return c["address"])
+	addresses.sort()
+	check("every card is in it, with its project and a rectangle", addresses == ["s0", "s1", "s2", "s9"] and floor["cards"][0]["project"] == "demo" and floor["cards"][0]["rect"]["w"] > 0.0, floor)
+	check("and the camera", plugins._camera["view"]["w"] > 0.0 and plugins._camera["zoom"] == canvas.zoom, plugins._camera)
+
+	# A plugin's PanToPoint flies the camera over a point, at the zoom it has.
+	var zoom_then: float = canvas.goal_zoom
+	plugins.apply({ "_tag": "Command", "command": { "_tag": "PanToPoint", "x": 1234.0, "y": 567.0 } })
+	await settle()
+	check("PanToPoint centres the camera on the point", canvas.pos.distance_to(Vector2(1234, 567)) < 1.0, canvas.pos)
+	check("PanToPoint leaves the zoom alone", is_equal_approx(canvas.goal_zoom, zoom_then))
+
+
+## A key press (or release) of `code`, with Ctrl and the character it types.
+func key(code: Key, down: bool, ctrl := false, text := "") -> InputEventKey:
+	var e := InputEventKey.new()
+	e.keycode = code
+	e.physical_keycode = code
+	e.pressed = down
+	e.ctrl_pressed = ctrl
+	if text != "":
+		e.unicode = text.unicode_at(0)
+	return e
 
 
 ## A press at `from`, a move by `by` in one step, and the release.

@@ -8,7 +8,7 @@ import { setProjectStep } from "foreman/policy";
 import { seedLadder } from "foreman/scratch-store";
 import { TaskBoard } from "foreman/task-board";
 import type { Op } from "../../src/contract.ts";
-import { viewFor } from "../../src/views.ts";
+import { NO_CANVAS, viewFor } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import { TaskListPanel } from "./index.ts";
 
@@ -32,7 +32,11 @@ const mounted = async () => {
     viewFor("task-list", "hud.left", () =>
       TaskListPanel({ board, focus: Stream.make(Option.some("demo")) }),
     )
-      .mount(wire, { command: () => Effect.void, focus: Stream.make(Option.some("demo")) })
+      .mount(wire, {
+        command: () => Effect.void,
+        ...NO_CANVAS,
+        focus: Stream.make(Option.some("demo")),
+      })
       .pipe(Effect.provideService(Scope.Scope, scope)),
   );
 

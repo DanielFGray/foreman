@@ -336,6 +336,29 @@
          "address"
         ],
         "additionalProperties": true
+       },
+       {
+        "type": "object",
+        "properties": {
+         "_tag": {
+          "type": "string",
+          "enum": [
+           "PanToPoint"
+          ]
+         },
+         "x": {
+          "type": "number"
+         },
+         "y": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "_tag",
+         "x",
+         "y"
+        ],
+        "additionalProperties": true
        }
       ]
      }
