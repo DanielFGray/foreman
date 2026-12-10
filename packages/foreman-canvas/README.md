@@ -84,6 +84,7 @@ not a fork build.
   terminals (`Layout.flow_order`). A task with two or more agents gets its id
   drawn once over the first row of its cards (`Layout.task_groups`). A card the
   operator dragged keeps its place and leaves the group.
+- **One selection.** The canvas keeps one selection, shared with the plugin host: a card (the arrow keys), a task (a click on a pipeline dot), a project (a plugin's `Select` Command), or nothing. It sends each change as a `Selection` call and again when the plugin host connects; a plugin reads it as `canvas.selection`. Hovering a dot shows its task's title, id, step and time in step; clicking it selects the task, and the `task-card` plugin (`packages/foreman-plugins/plugins/task-card`, in the right HUD slot) shows its row actions and log. The dot under the pointer is `FactoryWorld.token_at`, over the positions the belt draws now. The tooltip is core code: the plugin vocabulary has no element that follows the pointer over the floor; the card is a plugin in a HUD slot because world slots are not built.
 - **Keys move between cards.** The arrow keys, when nobody is typing, select
   the nearest card in that direction and fly to it (`Layout.neighbour`: the
   card's own project first, then any; a card in line beats a nearer one off to
@@ -181,6 +182,8 @@ Keys below are the defaults of the keymap; `keys.json` rebinds any of them.
 | Enter                          | type into the selected card             |
 | Shift+Esc, click elsewhere     | stop typing                             |
 | ctrl+shift+arrow (typing)      | stop typing and select the card that way |
+| hover a pipeline dot           | tooltip: the task's title, id, step, time in step |
+| click a pipeline dot           | select the task (the task card opens)   |
 | double-click a card            | fly to it                               |
 | double-click the floor, F, Esc | see everything                          |
 | J                              | fly to the next card or task that needs you, oldest first; wraps |

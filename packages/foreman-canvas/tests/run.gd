@@ -37,6 +37,7 @@ func _init() -> void:
 	plugin_tests()
 	plugin_vocabulary_tests()
 	plugin_keys_and_shapes_tests()
+	selection_tests()
 	theme_tests()
 	attention_tests()
 	family_tests()
@@ -325,6 +326,81 @@ func factory_world_tests() -> void:
 	check("named project wins", FactoryWorld.project_of({ "boxes": [{ "project": "a", "tokens": [1] }, { "project": "b", "tokens": [1, 2] }] }, "a") == "a")
 
 
+## Which dot is under the pointer, what a dot's tooltip says, and the one
+## selection the canvas shares with the plugin host.
+func selection_tests() -> void:
+	var drawn := {
+		"a": { "at": Vector2(100, 100), "side": 40.0 },
+		"b": { "at": Vector2(130, 100), "side": 40.0 },
+		"far": { "at": Vector2(1000, 1000), "side": 10.0 },
+	}
+	check("a point inside a dot hits it", FactoryWorld.token_at(drawn, Vector2(85, 90)) == "a")
+	check("a point beside every dot hits none", FactoryWorld.token_at(drawn, Vector2(400, 400)) == "")
+	check("where two dots overlap the nearer centre wins", FactoryWorld.token_at(drawn, Vector2(118, 100)) == "b" and FactoryWorld.token_at(drawn, Vector2(112, 100)) == "a")
+	check("a dot's edge is hit, and a point past it is not", FactoryWorld.token_at(drawn, Vector2(1005, 1005)) == "far" and FactoryWorld.token_at(drawn, Vector2(1006, 1000)) == "")
+	check("slack lets a small dot be hit from beside it", FactoryWorld.token_at(drawn, Vector2(1012, 1000), 8.0) == "far" and FactoryWorld.token_at(drawn, Vector2(1020, 1000), 8.0) == "")
+	check("no dots hit nothing", FactoryWorld.token_at({}, Vector2.ZERO) == "")
+
+	var started := "2026-12-09T10:00:00.000Z"
+	var t0 := Time.get_unix_time_from_datetime_string(started)
+	check("time in step reads seconds, minutes, hours and days", [
+		FactoryWorld.elapsed_text(started, t0 + 45),
+		FactoryWorld.elapsed_text(started, t0 + 12 * 60 + 5),
+		FactoryWorld.elapsed_text(started, t0 + 3 * 3600 + 5 * 60),
+		FactoryWorld.elapsed_text(started, t0 + 2 * 86400 + 4 * 3600)] == ["45s", "12m", "3h 5m", "2d 4h"])
+	check("a task with no open run is not started", FactoryWorld.elapsed_text(null, t0) == "not started")
+	var tip := FactoryWorld.tooltip_text({ "label": "Fix the belt", "key": "ts-1", "node": "author", "startedAt": started }, t0 + 125)
+	check("the tooltip says title, id, step and time in step", tip == "Fix the belt\nts-1 · step author · 2m", tip)
+	check("a token at no block has the step '-'", FactoryWorld.tooltip_text({ "label": "x", "key": "ts-2", "node": null, "startedAt": null }, t0).ends_with("step - · not started"))
+	var box := { "tokens": [token("ts-1", "author")] }
+	check("a token is found by its key", FactoryWorld.token_of(box, "ts-1") != null and FactoryWorld.token_of(box, "nope") == null)
+
+	# The contract: the selection payload and the Select Command.
+	for good in [null, { "_tag": "Card", "address": "t1" }, { "_tag": "Task", "id": "ts-1", "project": "demo" }, { "_tag": "Project", "name": "demo" }]:
+		check("a Selection payload the contract allows is accepted", JsonSchema.check({ "selection": good }, Contract.schema_of("PluginSelection")) == "", good)
+		check("a Select Command the contract allows decodes", Contract.decode("Views", { "_tag": "Command", "command": { "_tag": "Select", "selection": good } }).has("value"), good)
+	for bad in [{ "_tag": "Task", "id": "ts-1" }, { "_tag": "Dot", "id": "x" }, { "_tag": "Card", "address": 3 }]:
+		check("a selection the contract refuses is refused", JsonSchema.check({ "selection": bad }, Contract.schema_of("PluginSelection")) != "" and Contract.decode("Views", { "_tag": "Command", "command": { "_tag": "Select", "selection": bad } }).has("error"), bad)
+
+	# A plugin's Select is a signal that carries the selection; null clears.
+	var plugins = load("res://src/plugins.gd").new()
+	var got := []
+	plugins.select.connect(func(s): got.append(s))
+	plugins.apply({ "_tag": "Command", "command": { "_tag": "Select", "selection": { "_tag": "Task", "id": "ts-1", "project": "demo" } } })
+	plugins.apply({ "_tag": "Command", "command": { "_tag": "Select", "selection": null } })
+	check("a Select Command is a signal, and null clears", got == [{ "_tag": "Task", "id": "ts-1", "project": "demo" }, {}], got)
+	plugins.free()
+
+	# The canvas's selection is sent when it changes, and again on a new connection.
+	var sent := []
+	var stub := Node.new()
+	stub.set_script(_call_client("Selection"))
+	stub.sent = sent
+	var selecting = load("res://src/plugins.gd").new()
+	selecting.client = stub
+	selecting.set_selection({ "_tag": "Card", "address": "t1" })
+	selecting.set_selection({ "_tag": "Card", "address": "t1" })
+	selecting.set_selection({})
+	check("a selection is sent once per change, and none is null", sent == [{ "selection": { "_tag": "Card", "address": "t1" } }, { "selection": null }], sent)
+	sent.clear()
+	stub.open = false
+	selecting.set_selection({ "_tag": "Project", "name": "demo" })
+	selecting._on_state("down")
+	stub.open = true
+	selecting._on_state("live")
+	check("a selection the host never got is sent when the connection is live", sent == [{ "selection": { "_tag": "Project", "name": "demo" } }], sent)
+	selecting.free()
+	stub.free()
+
+
+## A client that records the payload of each call to `tag` it is asked to send.
+func _call_client(tag: String) -> GDScript:
+	var s := GDScript.new()
+	s.source_code = "extends Node\nvar open := true\nvar sent: Array\nfunc send_call(tag, payload) -> bool:\n\tif not open or tag != \"%s\":\n\t\treturn false\n\tsent.append(payload)\n\treturn true\n" % tag
+	s.reload()
+	return s
+
+
 func contract_tests() -> void:
 	for tag in Contract.STREAMS:
 		check("the %s schema uses only keywords the decoder knows" % tag, JsonSchema.unknown_keywords(Contract.schema_of(tag)).is_empty(),
@@ -577,16 +653,17 @@ func plugin_vocabulary_tests() -> void:
 	plugins.pan_to.connect(func(p): got.append(["PanTo", p]))
 	plugins.focus_terminal.connect(func(a): got.append(["FocusTerminal", a]))
 	plugins.attach.connect(func(a): got.append(["Attach", a]))
+	plugins.select.connect(func(s): got.append(["Select", s]))
 	for frame in frames:
 		if frame["_tag"] == "Command":
 			plugins.apply(frame)
-	check("each Command of the session is a signal", got == [["FocusTerminal", "term-2"], ["Attach", "term-2"], ["PanTo", "demo"]], got)
+	check("each Command of the session is a signal", got == [["FocusTerminal", "term-2"], ["Attach", "term-2"], ["PanTo", "demo"], ["Select", { "_tag": "Task", "id": "ts-1", "project": "demo" }]], got)
 	plugins.free()
 
 	# The camera's project is sent when it changes, and again on a new connection.
 	var sent := []
 	var stub := Node.new()
-	stub.set_script(_focus_client())
+	stub.set_script(_call_client("Focus"))
 	stub.sent = sent
 	var focusing = load("res://src/plugins.gd").new()
 	focusing.client = stub
@@ -604,14 +681,6 @@ func plugin_vocabulary_tests() -> void:
 	check("the focus payload is the contract's", JsonSchema.check({ "project": null }, Contract.schema_of("PluginFocus")) == "" and JsonSchema.check({ "project": 3 }, Contract.schema_of("PluginFocus")) != "")
 	focusing.free()
 	stub.free()
-
-
-## A client that records the payload of each `Focus` call it is asked to send.
-func _focus_client() -> GDScript:
-	var s := GDScript.new()
-	s.source_code = "extends Node\nvar open := true\nvar sent: Array\nfunc send_call(tag, payload) -> bool:\n\tif not open or tag != \"Focus\":\n\t\treturn false\n\tsent.append(payload)\n\treturn true\n"
-	s.reload()
-	return s
 
 
 ## The key binding and drawing elements, the Command that flies to a point,

@@ -6,15 +6,26 @@
  * While the connection is up, the `Factory` service holds a stream of foreman's
  * factory reading. When the connection drops the plugin withdraws the service,
  * so every plugin that injects it deactivates; it connects again with backoff
- * and provides the service again. serve restarts after every foreman commit
+ * and provides the service again. The `TaskActions` service rides the same
+ * connection and lifetime. serve restarts after every foreman commit
  * that lands, so a drop is the ordinary case.
  */
 import { BunSocket } from "@effect/platform-bun";
-import { Deferred, Duration, Effect, Fiber, Layer, Scope, Stream, SubscriptionRef } from "effect";
+import {
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Schema,
+  Scope,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import type { FactoryView } from "foreman/factory-view";
 import type { ProductionQuery, ProductionView } from "foreman/production-view";
-import { UiContract } from "foreman/ui-contract";
+import { type RowAction, UiContract } from "foreman/ui-contract";
 import { definePlugin, pluginService } from "./plugin-host.ts";
 
 /** foreman serve's UI contract socket, as its default listener serves it. */
@@ -35,10 +46,30 @@ export type AskProduction = (query: ProductionQuery) => Effect.Effect<Production
  */
 export const Production = pluginService<AskProduction>("foreman/Production");
 
-/** What a live connection gives: the reading's stream and the production call. */
+/** A row action did not run: foreman refused it, failed it, or did not answer. */
+export class TaskActionFailed extends Schema.TaggedError<TaskActionFailed>()("TaskActionFailed", {
+  detail: Schema.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
+/**
+ * Foreman's row actions: `run(id, action)` sends the contract's `TaskAction`
+ * for task `id`, the call the herdr floor's action chips send.
+ */
+export interface TaskActionRunner {
+  readonly run: (id: string, action: RowAction) => Effect.Effect<void, TaskActionFailed>;
+}
+
+export const TaskActions = pluginService<TaskActionRunner>("foreman/TaskActions");
+
+/** What a connection to serve gives plugins while it holds. */
 interface Connection {
   readonly factory: Stream.Stream<FactoryView>;
   readonly production: AskProduction;
+  readonly actions: TaskActionRunner;
 }
 
 export interface ForemanClientOptions {
@@ -51,12 +82,15 @@ export interface ForemanClientOptions {
 export const foremanClient = (options: ForemanClientOptions = {}) =>
   definePlugin({
     id: "foreman-client",
-    provide: [Factory, Production],
+    provide: [Factory, Production, TaskActions],
     activate: (context) =>
       keepConnected(options, (connection) =>
         context
           .provide(Factory, connection.factory)
-          .pipe(Effect.andThen(context.provide(Production, connection.production))),
+          .pipe(
+            Effect.andThen(context.provide(Production, connection.production)),
+            Effect.andThen(context.provide(TaskActions, connection.actions)),
+          ),
       ).pipe(Effect.forkScoped, Effect.asVoid),
   });
 
@@ -124,6 +158,12 @@ const connectOnce = (
                   error instanceof Error ? error.message : String(error),
                 ),
               ),
+          actions: {
+            run: (id, action) =>
+              client
+                .TaskAction({ id, action })
+                .pipe(Effect.mapError((error) => new TaskActionFailed({ detail: error.message }))),
+          },
         }).pipe(Effect.andThen(Effect.never)),
       ),
       Fiber.await(dropped),

@@ -70,6 +70,16 @@ func token_position(key: String) -> Vector2:
 	return _mesh.multimesh.get_instance_transform_2d(_index[key]).origin
 
 
+## Each token as drawn now: { key: { at, side } }, relative to the belt, for
+## `FactoryWorld.token_at`. A token that is still travelling is where it is
+## drawn, not where it is going.
+func drawn_tokens() -> Dictionary:
+	var out := {}
+	for key in _index:
+		out[key] = { "at": token_position(key), "side": _side[key] }
+	return out
+
+
 func token_keys() -> Array:
 	return _index.keys()
 

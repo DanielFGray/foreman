@@ -11,9 +11,11 @@ export type {
   PluginService,
   RegisteredCommand,
 } from "./plugin-host.ts";
-export { Factory } from "./foreman-client.ts";
+export { Factory, TaskActions } from "./foreman-client.ts";
+export type { TaskActionFailed, TaskActionRunner } from "./foreman-client.ts";
 export { LadderEditor } from "./foreman-ladder.ts";
 export { Tracker } from "./foreman-tracker.ts";
-export { Attach, FocusTerminal, PanTo, PanToPoint, viewFor, viewOf } from "./views.ts";
+export { Attach, FocusTerminal, PanTo, PanToPoint, Select, viewFor, viewOf } from "./views.ts";
+export type { Selectable } from "./contract.ts";
 export type { CameraView, CanvasSink, FloorView, Slot, ViewSpec } from "./views.ts";
 export { component } from "./vocabulary.ts";

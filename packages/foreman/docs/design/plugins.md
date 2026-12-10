@@ -212,7 +212,7 @@ or that needs the operator wherever the camera is, is fixed on screen.
 ## Canvas Commands
 
 The plugin host offers Commands that act on the client that drew the view:
-`FocusTerminal`, `PanTo`, `PanToPoint` and `Attach`. The WireHost forwards each
+`FocusTerminal`, `PanTo`, `PanToPoint`, `Attach` and `Select`. The WireHost forwards each
 one to its client. A needs-you row uses `PanTo` to fly the camera to its project.
 
 - `FocusTerminal(address)` flies to the terminal's card and gives it the
@@ -232,6 +232,30 @@ host keeps the latest value per client, and a view reads it as `canvas.focus`, a
 `Stream<Option<string>>` that starts at the current value, so a view mounted late
 still sees it. A view made with `viewFor(name, slot, (canvas) => component)`
 follows its own client's focus; `viewOf` is the same with no canvas.
+
+### The canvas's selection
+
+The canvas keeps one selection and tells the host: a terminal's card (its
+address), a task (its id and project), a project (its name), or nothing. The
+ call carries `{ selection }` (null for nothing) and is sent when the
+selection changes, and again when the client reconnects. A view reads it as
+`canvas.selection`, a `Stream<Option<Selectable>>` per client, like the focus.
+A plugin sets it with the `Select` Command; the canvas applies it, and the host's
+value changes only when the canvas answers with its own `Selection` call, so the
+canvas is the one owner. The canvas refuses a card or project it does not have.
+The arrow keys' selected card is this selection, not a second one. Panels that
+follow it (a selection panel, lines from a selection to its dots and cards, the
+task list) read the stream and need nothing else from the canvas.
+
+A click on a pipeline dot selects its task. The `task-card` plugin shows that
+task in `hud.right`: title, id, step, time in step, a button for each row action
+and the task's log. Its actions are the contract's `TaskAction`, sent over the
+plugin host's own connection to serve (the `TaskActions` service of
+`foreman-client`), and `card.test.ts` checks each encodes to the JSON the herdr
+floor's action chips send. The card is a HUD view because a world slot (a view
+that moves with the camera, beside the dot) is not built. Hovering a dot shows
+its title, id, step and time in step; that tooltip is core, because no plugin
+element follows the pointer over the floor.
 
 ### The canvas's floor and camera
 

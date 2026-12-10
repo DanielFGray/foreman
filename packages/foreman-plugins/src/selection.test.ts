@@ -1,0 +1,120 @@
+import { describe, expect, test } from "bun:test";
+import { BunSocket } from "@effect/platform-bun";
+import { Effect, Layer, Option, Schema, Stream } from "effect";
+import { RpcClient, RpcSerialization } from "effect/rpc";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import { PluginContract, type Frame } from "./contract.ts";
+import { definePlugin, makePluginHost } from "./plugin-host.ts";
+import { pluginServer } from "./server.ts";
+import { viewFor } from "./views.ts";
+import { component } from "./vocabulary.ts";
+
+// A port far from foreman serve's (7341), the plugin host's (7342) and the other tests'.
+const PORT = 17446;
+
+const Message = UiSchema.TaggedEnum({ Selected: { text: Schema.String } });
+
+/** A view that shows what its client has selected. */
+const echo = definePlugin({
+  id: "selection-echo",
+  activate: (context) =>
+    context.view(
+      viewFor("selection-echo", "hud.left", (canvas) =>
+        component({
+          name: "SelectionEcho",
+          props: Schema.Struct({}),
+          model: Schema.Struct({ text: Schema.String }),
+          message: Message,
+          events: Schema.Never,
+        }).make({
+          init: () => ({ text: "nothing" }),
+          update: ($, message) =>
+            Message.match(message, { Selected: ({ text }) => $.evolve({ text }) }),
+          subscriptions: () => [
+            Subscription.make(
+              "selection",
+              canvas.selection.pipe(
+                Stream.map((selected) =>
+                  Message.Selected({
+                    text: Option.match(selected, {
+                      onNone: () => "nothing",
+                      onSome: (value) =>
+                        value._tag === "Card"
+                          ? `card ${value.address}`
+                          : value._tag === "Task"
+                            ? `task ${value.id} of ${value.project}`
+                            : `project ${value.name}`,
+                    }),
+                  }),
+                ),
+              ),
+            ),
+          ],
+          view: (h, model) => h.text(`selected: ${model.text}`),
+        }),
+      ),
+    ),
+});
+
+const canvasClient = RpcClient.layerProtocolSocket().pipe(
+  Layer.provide(BunSocket.layerWebSocket(`ws://127.0.0.1:${PORT}/rpc`)),
+  Layer.provide(RpcSerialization.layerJson),
+);
+
+describe("the canvas's selection", () => {
+  test("reaches a view of the client that sent it, as a card, a task or a project, and clears", async () => {
+    const program = Effect.gen(function* () {
+      const host = yield* makePluginHost;
+      yield* host.load(echo);
+      yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
+      yield* Effect.sleep("300 millis");
+
+      const connect = Effect.gen(function* () {
+        const client = yield* RpcClient.make(PluginContract).pipe(
+          Effect.provide(yield* Layer.build(canvasClient)),
+        );
+        const frames: Array<Frame> = [];
+        yield* Effect.forkScoped(
+          client.Views().pipe(Stream.runForEach((frame) => Effect.sync(() => frames.push(frame)))),
+        );
+        const shown = () =>
+          frames.flatMap((frame) =>
+            frame._tag === "Patch"
+              ? frame.ops.flatMap((op) =>
+                  op._tag === "Text" || op._tag === "SetText" ? [op.text] : [],
+                )
+              : [],
+          );
+        return { client, shown };
+      });
+      const until = (check: () => boolean) =>
+        Effect.gen(function* () {
+          for (let waited = 0; waited < 8000 && !check(); waited += 50) {
+            yield* Effect.sleep("50 millis");
+          }
+          expect(check()).toBe(true);
+        });
+
+      const first = yield* connect;
+      const second = yield* connect;
+      yield* until(() => first.shown().includes("selected: nothing"));
+      yield* until(() => second.shown().includes("selected: nothing"));
+
+      yield* first.client.Selection({ selection: { _tag: "Card", address: "t1" } });
+      yield* until(() => first.shown().includes("selected: card t1"));
+      yield* first.client.Selection({
+        selection: { _tag: "Task", id: "ts-1", project: "demo" },
+      });
+      yield* until(() => first.shown().includes("selected: task ts-1 of demo"));
+      yield* first.client.Selection({ selection: { _tag: "Project", name: "demo" } });
+      yield* until(() => first.shown().includes("selected: project demo"));
+      yield* Effect.sleep("200 millis");
+      expect(second.shown().filter((text) => text !== "selected: nothing")).toEqual([]);
+
+      yield* first.client.Selection({ selection: null });
+      yield* until(() => first.shown().at(-1) === "selected: nothing");
+    }).pipe(Effect.scoped);
+    await Effect.runPromise(program);
+  }, 30_000);
+});

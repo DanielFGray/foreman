@@ -127,6 +127,15 @@ export class TaskBoard extends Context.Service<TaskBoard>()("TaskBoard", {
         failing,
       );
 
+    /** The task's log, oldest first. */
+    const logs = (task: string) =>
+      tracker.logs(task).pipe(
+        Effect.map((entries) =>
+          [...entries].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
+        ),
+        failing,
+      );
+
     const create = (task: NewTask) => tracker.add(task).pipe(failing);
 
     const edit = (task: string, change: TaskEdit) => tracker.edit(task, change).pipe(failing);
@@ -182,6 +191,7 @@ export class TaskBoard extends Context.Service<TaskBoard>()("TaskBoard", {
       projects,
       supports,
       tasks,
+      logs,
       create,
       edit,
       setPriority,

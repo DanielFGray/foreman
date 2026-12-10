@@ -60,6 +60,8 @@ const PAN_STEP := 90.0        # wheel, screen pixels per notch
 const NAME_PX := 15.0         # floating project names, in screen pixels
 const SNAP_AFTER := 0.15      # how long the camera is still before it snaps to a font's zoom
 const FONT_NOTE_S := 3.0      # how long the HUD announces a font size change
+const DOT_SLACK_PX := 5.0     # how far past its edge, on screen, a pipeline dot is still hit
+const TIP_OFFSET := Vector2(16, 18)   # where a dot's tooltip stands from the pointer, in screen pixels
 
 @onready var camera: Camera2D = $Camera
 @onready var floor_rect: ColorRect = $Floor/Rect
@@ -102,7 +104,15 @@ var _prefix_since := 0           # msec ticks of that press
 var _key_overrides := {}         # keys.json's bindings, by action
 var _key_file_errors: Array = []
 var _swallow := {}               # keycodes whose press the keymap took: the release is not the terminal's
-var selected := ""         # address of the card the arrow keys last chose, or ""
+## What is selected, shared with the plugins (`plugins.set_selection`): {} for
+## nothing, else the contract's `Selectable`, a Dictionary whose `_tag` is Card
+## (`address`), Task (`id`, `project`) or Project (`name`). One selection: a
+## card the arrow keys chose, a dot the operator clicked, or what a plugin set.
+var selection := {}
+## The selected card's address, "" when the selection is not a card.
+var selected: String:
+	get:
+		return selection["address"] if selection.get("_tag") == "Card" else ""
 var task_groups := []      # [{ task, project, anchor }] from Layout.task_groups
 
 var factory := {}          # the latest Factory value
@@ -132,6 +142,7 @@ var _lod_wait := 0.0
 var _still := 0.0          # how long the camera has stood still, in seconds
 var _badges := {}  # address -> a plugin's figure for that card
 var _font_note_until := 0  # msec ticks until which the HUD announces the font size
+var _tip: Label            # the hovered pipeline dot's tooltip
 
 
 func _ready() -> void:
@@ -153,6 +164,8 @@ func _ready() -> void:
 	plugins.attach.connect(attach_terminal)
 	plugins.pan_to_point.connect(pan_to_point)
 	plugins.badges_changed.connect(_on_badges)
+	plugins.select.connect(apply_selection)
+	_make_tip()
 	plugins.connect_to($PluginClient)
 	plugins.route_input = route_plugin_key
 	plugins.keys_changed.connect(_rebuild_keymap)
@@ -174,6 +187,9 @@ func _process(delta: float) -> void:
 		_lod_wait = 0.1
 		_update_lod()
 	_update_hud()
+	# A plugin's panel under the pointer takes the motion, so the tooltip would stay.
+	if _tip.visible and get_viewport().gui_get_hovered_control() != null:
+		_tip.visible = false
 
 
 # --- terminals -------------------------------------------------------------
@@ -186,7 +202,7 @@ func _on_terminals(all: Dictionary) -> void:
 			if address == typing_card:
 				typing_card = ""
 			if address == selected:
-				selected = ""
+				select("")
 			cards[address].go_dark()
 			cards[address].queue_free()
 			cards.erase(address)
@@ -407,13 +423,36 @@ func fly_to_card(address: String) -> bool:
 
 ## Makes `address` the selected card ("" for none): it gets a frame.
 func select(address: String) -> void:
-	if selected == address:
+	set_selection({ "_tag": "Card", "address": address } if address != "" else {})
+
+
+## Makes `next` the one selection ({} for none) and tells the plugin host.
+func set_selection(next: Dictionary) -> void:
+	if next == selection:
 		return
 	if cards.has(selected):
 		cards[selected].selected = false
-	selected = address
-	if cards.has(address):
-		cards[address].selected = true
+	selection = next
+	if cards.has(selected):
+		cards[selected].selected = true
+	plugins.set_selection(selection)
+
+
+## A plugin's Select: makes `wanted` the selection ({} clears it). A card the
+## floor lacks, or a project it lacks, cannot be selected: the selection stays
+## as it is, and this answers false.
+func apply_selection(wanted: Dictionary) -> bool:
+	match wanted.get("_tag", ""):
+		"":
+			pass
+		"Card":
+			if not cards.has(wanted["address"]):
+				return false
+		"Project":
+			if _box_of(wanted["name"]).is_empty():
+				return false
+	set_selection(wanted)
+	return true
 
 
 ## An arrow key: selects the card nearest in direction `dir` (`Layout.neighbour`)
@@ -761,6 +800,8 @@ func _on_button(event: InputEventMouseButton) -> void:
 				return
 			var at := screen_to_world(event.position)
 			var hit := _card_at(at)
+			if hit == "" and _click_dot(at):
+				return
 			if hit != "":
 				var local: Vector2 = at - cards[hit].position
 				if cards[hit].close_rect().has_point(local):
@@ -804,6 +845,7 @@ func _on_motion(event: InputEventMouseMotion) -> void:
 	var hit := _card_at(screen_to_world(event.position))
 	for address in cards:
 		cards[address].set_hover(address == hit)
+	_show_tip(event.position, hit)
 
 
 # --- keymap ----------------------------------------------------------------
@@ -936,6 +978,48 @@ func _pan_by(screen_delta: Vector2) -> void:
 	anchor = null
 	pos += screen_delta / zoom
 	goal_pos = pos
+
+
+## The pipeline dot under world point `at`: the task's id, '' when none.
+func _dot_at(at: Vector2) -> String:
+	if belt_line.is_empty() or not belt.visible:
+		return ""
+	return FactoryWorld.token_at(belt.drawn_tokens(), belt.to_local(at), DOT_SLACK_PX / zoom)
+
+
+## A press on a pipeline dot selects its task (the plugins' task card opens on
+## it) and stops typing. False when no dot is there.
+func _click_dot(at: Vector2) -> bool:
+	var key := _dot_at(at)
+	if key == "":
+		return false
+	type_into("")
+	set_selection({ "_tag": "Task", "id": key, "project": project })
+	return true
+
+
+## Hovering a dot shows its task's title, id, step and time in the step. It is
+## core code because no plugin element follows the pointer over the floor.
+func _show_tip(screen_at: Vector2, card_hit: String) -> void:
+	var key := _dot_at(screen_to_world(screen_at)) if card_hit == "" else ""
+	var token = FactoryWorld.token_of(FactoryWorld.box_of(factory, project), key) if key != "" else null
+	_tip.visible = token != null
+	if token != null:
+		_tip.text = FactoryWorld.tooltip_text(token, Time.get_unix_time_from_system())
+		_tip.position = screen_at + TIP_OFFSET
+
+
+func _make_tip() -> void:
+	_tip = Label.new()
+	var box := StyleBoxFlat.new()
+	box.bg_color = Colours.role("panel")
+	box.set_content_margin_all(8)
+	box.set_corner_radius_all(6)
+	_tip.add_theme_stylebox_override("normal", box)
+	_tip.add_theme_color_override("font_color", Colours.role("label"))
+	_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tip.visible = false
+	$Hud.add_child(_tip)
 
 
 ## The topmost card under a world point, or "".
@@ -1187,6 +1271,8 @@ func _update_hud() -> void:
 		line += "   typing into %s" % Terminals.title_of(cards[typing_card].record)
 	elif cards.has(selected):
 		line += "   selected %s" % Terminals.title_of(cards[selected].record)
+	elif selection.get("_tag") == "Task":
+		line += "   selected task %s" % selection["id"]
 	if not factory.is_empty():
 		line = "%s: %d tasks · %d of %d slots running · %d agent cards\n" % [
 			project, line_tokens(), int(factory["running"]), int(factory["slots"]), belt_line.get("cards", {}).size()] + line
