@@ -18,6 +18,7 @@
 ## The arrow keys select the nearest card that way (its own project's first)
 ## and fly to it; Enter types into the selected card, and Ctrl+Shift+arrow
 ## stops typing and selects that way.
+## Every key is an action of the keymap (`keymap.gd`, rebound in keys.json).
 ## Esc itself goes to the terminal, where programs use it. Ctrl+= and Ctrl+-
 ## step the font size, Ctrl+0 resets it, typing or not: the font's cells are
 ## the terminals' cells against the floor, so every card grows or shrinks, and
@@ -39,6 +40,7 @@ const Terminals := preload("res://src/terminals.gd")
 const Layout := preload("res://src/layout.gd")
 const Family := preload("res://src/family.gd")
 const Peek := preload("res://src/peek.gd")
+const Keymap := preload("res://src/keymap.gd")
 const Lod := preload("res://src/lod.gd")
 const Fonts := preload("res://src/fonts.gd")
 const Colours := preload("res://src/theme.gd")
@@ -47,6 +49,7 @@ const FactoryWorld := preload("res://src/factory_world.gd")
 const VIEW_FILE := "user://layout.json"
 const SETTINGS_FILE := "user://settings.json"
 const GRIP_PX := 18.0         # the corner grip's least size on screen
+const DIRECTIONS := { "left": Vector2.LEFT, "right": Vector2.RIGHT, "up": Vector2.UP, "down": Vector2.DOWN }
 const ARM_MS := 3000          # how long a first click on × waits for the second
 
 const MIN_ZOOM := 0.02
@@ -87,6 +90,18 @@ var peek_reader := Callable(self, "_hc_read")
 var _peeks: Array[int] = []      # WorkerThreadPool tasks reading a screen for a peek
 var _grabbed := false      # a mouse press began on the typing card's screen and is still held
 var typing_card := ""      # address of the card keys go to, or ""
+## The compiled keymap (`Keymap.build`): the action table with the operator's
+## keys.json and the plugins' key bindings applied.
+var keymap := {}
+## Where the operator's keymap file is; a test points it at a scratch folder.
+var keys_file := OS.get_config_dir().path_join("foreman/keys.json")
+## What the HUD reports about the keymap: the entries of keys.json that were not used.
+var keys_errors: Array = []
+var prefix_pending := false      # the prefix was pressed and waits for its key
+var _prefix_since := 0           # msec ticks of that press
+var _key_overrides := {}         # keys.json's bindings, by action
+var _key_file_errors: Array = []
+var _swallow := {}               # keycodes whose press the keymap took: the release is not the terminal's
 var selected := ""         # address of the card the arrow keys last chose, or ""
 var task_groups := []      # [{ task, project, anchor }] from Layout.task_groups
 
@@ -137,6 +152,9 @@ func _ready() -> void:
 	plugins.attach.connect(attach_terminal)
 	plugins.pan_to_point.connect(pan_to_point)
 	plugins.connect_to($PluginClient)
+	plugins.route_input = route_plugin_key
+	plugins.keys_changed.connect(_rebuild_keymap)
+	load_keys()
 	attention.setup(self)
 	attention.settled_changed.connect(_on_settled_changed)
 
@@ -145,6 +163,8 @@ func _process(delta: float) -> void:
 	_ease_camera(delta)
 	_snap_camera(delta)
 	plugins.set_camera(view_rect(), zoom)
+	if prefix_pending and Keymap.expired(_prefix_since, Time.get_ticks_msec()):
+		prefix_pending = false
 	if _still >= SNAP_AFTER:
 		plugins.set_focus(_project_under(pos))
 	_lod_wait -= delta
@@ -515,23 +535,6 @@ func _screen_scale() -> float:
 	return get_viewport().get_final_transform().get_scale().x
 
 
-## Ctrl+= and Ctrl+- step the font size, Ctrl+0 returns it to the layout's;
-## whether `event` was one of them.
-func _font_key(event: InputEventKey) -> bool:
-	if not event.pressed or not event.ctrl_pressed:
-		return false
-	match event.keycode:
-		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
-			set_font_size(Lod.step_font(font_size, 1))
-		KEY_MINUS, KEY_KP_SUBTRACT:
-			set_font_size(Lod.step_font(font_size, -1))
-		KEY_0, KEY_KP_0:
-			set_font_size(Layout.FONT_SIZE)
-		_:
-			return false
-	return true
-
-
 ## Sets the world font size and lays the cards out again at it. The camera
 ## stays where it is.
 func set_font_size(font: int) -> void:
@@ -590,22 +593,16 @@ func _update_lod() -> void:
 # --- input -----------------------------------------------------------------
 
 ## Keys go to the typing card before anything else sees them, so the canvas's
-## own shortcuts (F, C, R...) are letters in the terminal while typing.
+## own bare shortcuts (F, C, R...) are letters in the terminal while typing.
+## What the keymap takes while a card types (a prefixed key, or a `typing`
+## action such as Ctrl+= or Shift+Esc) never reaches the terminal.
 func _input(event: InputEvent) -> void:
 	if typing_card == "" or not event is InputEventKey:
 		return
 	get_viewport().set_input_as_handled()
-	# The font size is the canvas's even while typing: Ctrl+= is not a
-	# program's key here.
-	if _font_key(event):
+	if not event.pressed and _swallow.erase(event.keycode):
 		return
-	if event.pressed and event.keycode == KEY_ESCAPE and event.shift_pressed:
-		type_into("")
-		return
-	# Ctrl+Shift+arrow leaves typing and moves the selection that way.
-	if event.pressed and event.ctrl_pressed and event.shift_pressed and _arrow(event.keycode) != Vector2.ZERO:
-		type_into("")
-		select_toward(_arrow(event.keycode))
+	if event.pressed and _route_key(event, true):
 		return
 	cards[typing_card].type(event)
 
@@ -641,8 +638,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			_pan_by(event.delta * 30.0)
 	elif event is InputEventMagnifyGesture:
 		_zoom_at(event.factor, event.position)
-	elif event is InputEventKey and event.pressed and not event.echo:
-		_on_key(event)
+	elif event is InputEventKey:
+		if not event.pressed:
+			_swallow.erase(event.keycode)
+		elif not event.echo:
+			_route_key(event, false)
 
 
 ## Ctrl+click on a live card's screen peeks at the terminal whose address is
@@ -796,57 +796,101 @@ func _on_motion(event: InputEventMouseMotion) -> void:
 		cards[address].set_hover(address == hit)
 
 
-func _on_key(event: InputEventKey) -> void:
-	if _font_key(event):
+# --- keymap ----------------------------------------------------------------
+
+## Reads keys.json and builds the keymap again.
+func load_keys() -> void:
+	var read := Keymap.read_file(keys_file)
+	_key_overrides = read["overrides"]
+	_key_file_errors = read["errors"]
+	_rebuild_keymap()
+
+
+## The keymap of the action table, keys.json and the plugins' key bindings.
+func _rebuild_keymap() -> void:
+	keymap = Keymap.build(_key_overrides, plugins.key_actions())
+	keys_errors = _key_file_errors + keymap["errors"]
+	prefix_pending = false
+
+
+## Sends `event` through the keymap; whether the keymap took it. A card that
+## types gets what it does not take, and a second prefix press.
+func _route_key(event: InputEventKey, typing: bool) -> bool:
+	var got := Keymap.resolve(keymap, prefix_pending and not event.echo, event, typing)
+	match got["kind"]:
+		"pass":
+			return false
+		"literal":
+			prefix_pending = false
+			return not typing
+		"pending":
+			if not event.echo:
+				prefix_pending = true
+				_prefix_since = Time.get_ticks_msec()
+		"cancel":
+			prefix_pending = false
+		"action":
+			prefix_pending = false
+			_run_action(got["action"])
+	_swallow[event.keycode] = true
+	return true
+
+
+## A key pressed in an input of a plugin's view: fires the plugin binding it
+## is, if any. The prefix and the canvas's own actions are not the input's to
+## spend, so they pass.
+func route_plugin_key(event: InputEventKey) -> bool:
+	var got := Keymap.resolve(keymap, false, event, false)
+	return got["kind"] == "action" and got["action"].begins_with(Keymap.PLUGIN) and plugins.fire_action(got["action"])
+
+
+func _run_action(action: String) -> void:
+	if action.begins_with("select_") or action.begins_with("leave_"):
+		if action.begins_with("leave_"):
+			type_into("")
+		select_toward(DIRECTIONS[action.get_slice("_", 1)])
 		return
-	if _arrow(event.keycode) != Vector2.ZERO and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
-		select_toward(_arrow(event.keycode))
-		return
-	match event.keycode:
-		KEY_ENTER, KEY_KP_ENTER:
+	match action:
+		"stop_typing":
+			type_into("")
+		"type":
 			if cards.has(selected):
 				type_into(selected)
-		KEY_F, KEY_HOME, KEY_ESCAPE:
+		"fit":
 			fit(_all_bounds())
-		KEY_C:
+		"crt":
 			crt = not crt
 			for address in cards:
 				cards[address].crt = crt
-		KEY_T:
+		"tidy":
 			tidy("")
-		KEY_J:
+		"next_attention":
 			attention.jump()
-		KEY_P:
+		"pin":
 			attention.toggle_pin(_card_at(screen_to_world(get_viewport().get_mouse_position())))
-		KEY_S:
-			if event.shift_pressed:
-				attention.unsettle_all()
-			else:
-				attention.toggle_settle(_card_at(screen_to_world(get_viewport().get_mouse_position())))
-		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
+		"settle":
+			attention.toggle_settle(_card_at(screen_to_world(get_viewport().get_mouse_position())))
+		"unsettle_all":
+			attention.unsettle_all()
+		"zoom_in":
 			_zoom_at(1.25, get_viewport_rect().size * 0.5)
-		KEY_MINUS, KEY_KP_SUBTRACT:
+		"zoom_out":
 			_zoom_at(0.8, get_viewport_rect().size * 0.5)
-		KEY_1:
+		"zoom_100":
 			_zoom_at(1.0 / goal_zoom, get_viewport_rect().size * 0.5)
+		"font_larger":
+			set_font_size(Lod.step_font(font_size, 1))
+		"font_smaller":
+			set_font_size(Lod.step_font(font_size, -1))
+		"font_reset":
+			set_font_size(Layout.FONT_SIZE)
+		_:
+			plugins.fire_action(action)
 
 
 ## Ctrl+wheel zooms about the pointer; the wheel alone pans, sideways with
 ## Shift or on a tilt wheel. `factor` is how far a smooth-scrolling device
 ## moved this step; a notched wheel reports 0 or 1.
-func _arrow(keycode: Key) -> Vector2:
-	match keycode:
-		KEY_LEFT:
-			return Vector2.LEFT
-		KEY_RIGHT:
-			return Vector2.RIGHT
-		KEY_UP:
-			return Vector2.UP
-		KEY_DOWN:
-			return Vector2.DOWN
-	return Vector2.ZERO
-
-
 func _on_wheel(event: InputEventMouseButton) -> void:
 	var notches := event.factor if event.factor > 0.0 else 1.0
 	var up := event.button_index == MOUSE_BUTTON_WHEEL_UP
@@ -1146,6 +1190,10 @@ func _update_hud() -> void:
 		line = feed_note + "\n" + line
 	elif cards.is_empty():
 		line = "waiting for hc…\n" + line
+	if prefix_pending:
+		line = "%s …  (a key for the prefix; %s again types it)\n" % [keymap["prefix"]["chord"], keymap["prefix"]["chord"]] + line
+	for error in keys_errors:
+		line = "%s\n" % error + line
 	if Time.get_ticks_msec() < _font_note_until:
 		line = "font size %d  ·  ctrl+= larger  ·  ctrl+- smaller  ·  ctrl+0 back to %d\n" % [font_size, Layout.FONT_SIZE] + line
-	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag project header move project · drag corner resize · × close · click screen or enter type · shift+esc stop typing · arrows select a card · ctrl+shift+arrows stop typing and select · double-click fly · F fit · C crt · T tidy · J next needing you · S settle card · ctrl+= / ctrl+- / ctrl+0 font size"
+	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag project header move project · drag corner resize · × close · click screen type · double-click fly · " + Keymap.help(keymap)

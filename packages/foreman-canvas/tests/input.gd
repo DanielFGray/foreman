@@ -5,6 +5,7 @@
 extends SceneTree
 
 const Layout := preload("res://src/layout.gd")
+const Keymap := preload("res://src/keymap.gd")
 
 var failures := 0
 var count := 0
@@ -22,6 +23,9 @@ func _init() -> void:
 	root.size = Vector2i(1600, 1000)
 	canvas = load("res://src/canvas.tscn").instantiate()
 	canvas.get_node("Ui").url = ""
+	# The operator's own keys.json stays out of the test.
+	canvas.keys_file = OS.get_user_data_dir().path_join("keys.json")
+	DirAccess.remove_absolute(canvas.keys_file)
 	var stub := Node.new()
 	stub.set_script(_stub_feed())
 	stub.name = "Feed"
@@ -204,6 +208,7 @@ func _init() -> void:
 	check("Attach does not take the keyboard", canvas.typing_card == "")
 
 	await plugin_tests()
+	await keymap_tests()
 
 	print("input: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
@@ -295,6 +300,114 @@ func plugin_tests() -> void:
 	await settle()
 	check("PanToPoint centres the camera on the point", canvas.pos.distance_to(Vector2(1234, 567)) < 1.0, canvas.pos)
 	check("PanToPoint leaves the zoom alone", is_equal_approx(canvas.goal_zoom, zoom_then))
+
+
+## The keymap end to end: the prefix, bare and prefixed bindings with and
+## without a typing card, the file's bad entries on screen, the pending wait
+## and its timeout, and a plugin's chord rebound.
+func keymap_tests() -> void:
+	write_keys({ "crt": "<prefix> c", "bogus": "a", "pin": "<prefix> <prefix> p", "plugin:q:ctrl+j": "<prefix> j" })
+	canvas.load_keys()
+	check("each bad entry of keys.json is reported", canvas.keys_errors.size() == 2, canvas.keys_errors)
+	canvas._update_hud()
+	check("on screen", canvas.hud.text.contains("bogus: no such action") and canvas.hud.text.contains("pin: "), canvas.hud.text)
+	check("and the action keeps its default", Keymap.resolve(canvas.keymap, false, key(KEY_P, true), false)["action"] == "pin")
+	check("a prefixed key shows its prefix in the help", canvas.hud.text.contains("ctrl+a c CRT look"), canvas.hud.text)
+
+	# Not typing: the bare key is no longer C; the prefix then C is.
+	var crt: bool = canvas.crt
+	tap(KEY_C)
+	check("the old bare key does nothing once rebound", canvas.crt == crt)
+	tap(KEY_A, true)
+	canvas._update_hud()
+	check("the prefix waits, and the HUD says so", canvas.prefix_pending and canvas.hud.text.contains("ctrl+a …"), canvas.hud.text)
+	tap(KEY_C)
+	check("the prefixed key runs the action and ends the wait", canvas.crt != crt and not canvas.prefix_pending)
+	tap(KEY_A, true)
+	tap(KEY_C)
+	check("so does the next one", canvas.crt == crt)
+
+	# The wait ends by itself, and a key the prefix has nothing for is swallowed.
+	tap(KEY_A, true)
+	canvas._prefix_since -= Keymap.TIMEOUT_MS
+	await process_frame
+	check("a pending prefix times out", not canvas.prefix_pending)
+	tap(KEY_C)
+	check("and its key is then nothing", canvas.crt == crt)
+	var zoom: float = canvas.goal_zoom
+	tap(KEY_A, true)
+	tap(KEY_EQUAL)
+	check("a key with no prefixed binding is swallowed, and ends the wait", canvas.goal_zoom == zoom and not canvas.prefix_pending)
+	tap(KEY_EQUAL)
+	check("the bare key zooms while nothing types", canvas.goal_zoom > zoom, canvas.goal_zoom)
+	canvas._zoom_at(zoom / canvas.goal_zoom, Vector2(800, 500))
+
+	# Typing: a prefixed binding works, a bare one is the terminal's.
+	canvas.type_into("s1")
+	zoom = canvas.goal_zoom
+	tap(KEY_EQUAL)
+	check("a bare binding does not work while a card types", canvas.goal_zoom == zoom and canvas.typing_card == "s1")
+	tap(KEY_A, true)
+	tap(KEY_C)
+	check("a prefixed binding does", canvas.crt != crt and canvas.typing_card == "s1" and not canvas.prefix_pending)
+	canvas.crt = crt
+	tap(KEY_A, true)
+	tap(KEY_A, true)
+	check("the prefix twice is for the terminal, and ends the wait", canvas.typing_card == "s1" and not canvas.prefix_pending and canvas.crt == crt)
+	var font: int = canvas.font_size
+	tap(KEY_EQUAL, true)
+	check("the font keys work while a card types", canvas.font_size > font and canvas.typing_card == "s1", canvas.font_size)
+	tap(KEY_0, true)
+	check("and Ctrl+0 resets it", canvas.font_size == Layout.FONT_SIZE)
+	tap(KEY_ESCAPE, false, true)
+	check("Shift+Esc stops typing", canvas.typing_card == "")
+
+	# A plugin's chord is rebindable: keys.json named it before the view opened.
+	var fired := []
+	canvas.plugins._open("q#1", "hud.overlay")
+	var view = canvas.plugins.views["q#1"]
+	view.event.connect(func(_v, n, name, _payload): fired.append([n, name]))
+	view.apply([
+		{ "_tag": "Create", "id": 1, "tag": "key" },
+		{ "_tag": "Prop", "id": 1, "name": "chord", "value": "ctrl+j" },
+		{ "_tag": "Listen", "id": 1, "events": ["press"] },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	])
+	check("a plugin's chord is an action of the keymap", canvas.keymap["actions"].any(func(a): return a["name"] == "plugin:q:ctrl+j"))
+	tap(KEY_J, true)
+	check("the chord it asked for is not bound once keys.json moved it", fired.is_empty(), fired)
+	canvas.type_into("s1")
+	tap(KEY_A, true)
+	tap(KEY_J)
+	check("its prefixed key fires it, even while a card types", fired == [[1, "press"]], fired)
+	canvas.type_into("")
+	view.apply([{ "_tag": "Remove", "id": 1 }])
+	check("closing the binding takes the action away", not canvas.keymap["actions"].any(func(a): return a["name"] == "plugin:q:ctrl+j"))
+
+	# An unreadable file is one line, and the defaults rule.
+	var out := FileAccess.open(canvas.keys_file, FileAccess.WRITE)
+	out.store_string("{ not json")
+	out.close()
+	canvas.load_keys()
+	check("a file that is not JSON is reported", canvas.keys_errors.size() == 1 and canvas.keys_errors[0].begins_with("keys.json: not JSON"), canvas.keys_errors)
+	check("and every default holds", Keymap.resolve(canvas.keymap, false, key(KEY_C, true), false)["action"] == "crt")
+	DirAccess.remove_absolute(canvas.keys_file)
+	canvas.load_keys()
+	check("no file is no error", canvas.keys_errors.is_empty())
+
+
+func write_keys(bindings: Dictionary) -> void:
+	var out := FileAccess.open(canvas.keys_file, FileAccess.WRITE)
+	out.store_string(JSON.stringify(bindings))
+	out.close()
+
+
+## A key pressed and released.
+func tap(code: Key, ctrl := false, shift := false) -> void:
+	for down in [true, false]:
+		var e := key(code, down, ctrl)
+		e.shift_pressed = shift
+		send(e)
 
 
 ## A key press (or release) of `code`, with Ctrl and the character it types.

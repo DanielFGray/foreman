@@ -244,9 +244,13 @@ The `key` element binds a chord (`ctrl+k`, `escape`; modifiers in the order
 `ctrl`, `alt`, `shift`, `meta`, then one key, matched exactly) and sends
 `press`. It draws nothing, and the binding lives as long as the element does.
 A view that shows only `key` elements leaves nothing on screen. The canvas
-tries the bindings before its own shortcuts, so a binding shadows a canvas key
-of the same chord. A card that has the keyboard (typing) gets every key, and
-no binding fires. While an input of the same view has the keyboard, the view's
+adds each chord to its keymap (`packages/foreman-canvas/src/keymap.gd`) as an
+action named `plugin:<plugin/view>:<chord>`, so the operator rebinds it in
+`keys.json` like any canvas key, including to a prefixed key
+(`<prefix> k`). A plugin's action is tried before the canvas's own, so it
+shadows a canvas key of the same chord. A bare binding fires only while no card
+types (a card that has the keyboard gets every bare key); a prefixed one fires
+while a card types too. While an input of the same view has the keyboard, the view's
 bindings still fire for a key that types no character (Escape), or that holds
 Ctrl, Alt or Meta, and not for a letter.
 
