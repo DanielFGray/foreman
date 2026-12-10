@@ -12,6 +12,7 @@ const Colours := preload("res://src/theme.gd")
 const Attention := preload("res://src/attention.gd")
 const Family := preload("res://src/family.gd")
 const Peek := preload("res://src/peek.gd")
+const Keymap := preload("res://src/keymap.gd")
 
 var failures := 0
 var count := 0
@@ -40,6 +41,7 @@ func _init() -> void:
 	attention_tests()
 	family_tests()
 	peek_tests()
+	keymap_tests()
 	print("%d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -637,12 +639,12 @@ func plugin_keys_and_shapes_tests() -> void:
 	esc.keycode = KEY_ESCAPE
 	var f5 := InputEventKey.new()
 	f5.keycode = KEY_F5
-	check("ctrl+k matches Ctrl+K", PluginView.chord_matches("ctrl+k", ctrl_k))
-	check("ctrl+k does not match Ctrl+Shift+K", not PluginView.chord_matches("ctrl+k", shifted))
-	check("k does not match Ctrl+K", not PluginView.chord_matches("k", ctrl_k))
-	check("ctrl+shift+k matches Ctrl+Shift+K", PluginView.chord_matches("ctrl+shift+k", shifted))
-	check("escape and f5 match their keys", PluginView.chord_matches("escape", esc) and PluginView.chord_matches("f5", f5) and not PluginView.chord_matches("f6", f5))
-	check("an empty chord matches nothing", not PluginView.chord_matches("", esc))
+	check("ctrl+k matches Ctrl+K", Keymap.chord_matches("ctrl+k", ctrl_k))
+	check("ctrl+k does not match Ctrl+Shift+K", not Keymap.chord_matches("ctrl+k", shifted))
+	check("k does not match Ctrl+K", not Keymap.chord_matches("k", ctrl_k))
+	check("ctrl+shift+k matches Ctrl+Shift+K", Keymap.chord_matches("ctrl+shift+k", shifted))
+	check("escape and f5 match their keys", Keymap.chord_matches("escape", esc) and Keymap.chord_matches("f5", f5) and not Keymap.chord_matches("f6", f5))
+	check("an empty chord matches nothing", not Keymap.chord_matches("", esc))
 
 	# A key element fires on its chord, only while it listens, and shows nothing.
 	var view := PluginView.new("v", "hud.overlay")
@@ -654,10 +656,11 @@ func plugin_keys_and_shapes_tests() -> void:
 		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
 	])
 	check("a view of no visible element is hidden", not view.root.visible)
-	check("a key nobody listens to fires nothing", not view.press_key(ctrl_k) and events.is_empty())
+	check("a key nobody listens to binds and fires nothing", view.key_chords().is_empty() and not view.fire_chord("ctrl+k") and events.is_empty())
 	view.apply([{ "_tag": "Listen", "id": 1, "events": ["press"] }])
-	check("a bound chord fires its press", view.press_key(ctrl_k) and events == [[1, "press", {}]], events)
-	check("another key does not", not view.press_key(esc))
+	check("a listening key binds its chord", view.key_chords() == ["ctrl+k"], view.key_chords())
+	check("and fires its press", view.fire_chord("ctrl+k") and events == [[1, "press", {}]], events)
+	check("another chord does not", not view.fire_chord("escape"))
 
 	# A shapes element is as big as its units, scales a press back to them, and shows the view.
 	var drawn := PluginView.new("w", "hud.bottom")
@@ -935,3 +938,96 @@ func peek_tests() -> void:
 	check("a path is no address", Peek.address_at(screen, 5, 2, live, "t1") == "")
 	check("a longer word is no address", Peek.address_at(screen, 12, 2, live, "t1") == "")
 	check("off the text", Peek.address_at(screen, 0, 9, live, "t1") == "" and Peek.address_at(screen, 0, -1, live, "t1") == "")
+
+
+## A key press for the keymap: `chord` as the keymap writes it.
+func press(chord: String) -> InputEventKey:
+	var parts := chord.split("+")
+	var e := InputEventKey.new()
+	e.pressed = true
+	e.keycode = Keymap.parse_chord(chord)["codes"][0]
+	e.ctrl_pressed = "ctrl" in parts
+	e.alt_pressed = "alt" in parts
+	e.shift_pressed = "shift" in parts
+	e.meta_pressed = "meta" in parts
+	return e
+
+
+func kind_of(map: Dictionary, pending: bool, chord: String, typing: bool) -> String:
+	var got := Keymap.resolve(map, pending, press(chord), typing)
+	return got["action"] if got["kind"] == "action" else got["kind"]
+
+
+## The action table, the matching of keys to actions, the file's entries and
+## what is written back.
+func keymap_tests() -> void:
+	var map := Keymap.build({})
+	check("the defaults raise no error", map["errors"].is_empty(), map["errors"])
+	var names := []
+	var parses := true
+	for a in map["actions"]:
+		names.append(a["name"])
+		parses = parses and a["bindings"].all(func(b): return not b.has("error"))
+		check("%s is described" % a["name"], a["description"] != "" and not a["keys"].is_empty())
+		check("%s says when it applies" % a["name"], a["applies"] in Keymap.APPLIES)
+	check("every default binding parses", parses)
+	check("action names are unique", names.size() == Keymap.TABLE.size() and names.size() == names.duplicate().filter(func(n): return names.count(n) == 1).size())
+	var by_name := {}
+	for a in map["actions"]:
+		by_name[a["name"]] = a
+	check("an action says when it applies", by_name["pin"]["applies"] == "card" and by_name["stop_typing"]["applies"] == "typing" and by_name["fit"]["applies"] == "always")
+	check("the prefix defaults to ctrl+a", map["prefix"]["chord"] == "ctrl+a" and not map["prefix"]["prefixed"])
+	check("today's keys are defaults", kind_of(map, false, "f", false) == "fit" and kind_of(map, false, "home", false) == "fit" and kind_of(map, false, "escape", false) == "fit" and kind_of(map, false, "j", false) == "next_attention" and kind_of(map, false, "shift+s", false) == "unsettle_all" and kind_of(map, false, "s", false) == "settle" and kind_of(map, false, "enter", false) == "type")
+	check("a modifier changes the key", kind_of(map, false, "ctrl+f", false) == "pass" and kind_of(map, false, "shift+f", false) == "pass")
+	check("the shifted + is the zoom's key", kind_of(map, false, "shift+equal", false) == "zoom_in" and kind_of(map, false, "equal", false) == "zoom_in" and kind_of(map, false, "ctrl+shift+equal", false) == "font_larger")
+	check("the keypad's plus and a digit are the same keys", Keymap.chord_matches("plus", _keypad(KEY_KP_ADD)) and Keymap.chord_matches("1", _keypad(KEY_1)))
+
+	# Typing: bare keys are the terminal's, but the `typing` actions are the canvas's.
+	check("a bare key is the terminal's while typing", kind_of(map, false, "f", true) == "pass" and kind_of(map, false, "enter", true) == "pass" and kind_of(map, false, "left", true) == "pass")
+	check("the typing actions stay bound", kind_of(map, false, "shift+escape", true) == "stop_typing" and kind_of(map, false, "ctrl+equal", true) == "font_larger" and kind_of(map, false, "ctrl+shift+left", true) == "leave_left")
+	check("Escape alone is the terminal's", kind_of(map, false, "escape", true) == "pass")
+
+	# The prefix.
+	check("the prefix waits", kind_of(map, false, "ctrl+a", false) == "pending" and kind_of(map, false, "ctrl+a", true) == "pending")
+	check("a modifier alone neither ends the wait nor is a key", Keymap.resolve(map, true, _keypad(KEY_CTRL), true)["kind"] == "pass" and Keymap.resolve(map, false, _keypad(KEY_SHIFT), false)["kind"] == "pass")
+	check("the prefix twice is a literal press", kind_of(map, true, "ctrl+a", true) == "literal")
+	check("a key the prefix has nothing for is swallowed", kind_of(map, true, "x", true) == "cancel" and kind_of(map, true, "f", true) == "cancel")
+	var custom := Keymap.build({ "fit": ["<prefix> f"], "crt": "<prefix> shift+c", "tidy": "ctrl+t" })
+	check("a prefixed binding follows the prefix", kind_of(custom, true, "f", false) == "fit" and kind_of(custom, true, "shift+c", false) == "crt")
+	check("and works while a card types", kind_of(custom, true, "f", true) == "fit")
+	check("and is not bare", kind_of(custom, false, "f", false) == "pass")
+	check("a bare binding of the operator's works while nothing types only", kind_of(custom, false, "ctrl+t", false) == "tidy" and kind_of(custom, false, "ctrl+t", true) == "pass")
+	check("a rebound action gives up its old key", kind_of(custom, false, "t", false) == "pass")
+	var moved := Keymap.build({ "prefix": "ctrl+b", "fit": "<prefix> f" })
+	check("the prefix can be another key", kind_of(moved, false, "ctrl+b", true) == "pending" and kind_of(moved, true, "f", true) == "fit" and kind_of(moved, false, "ctrl+a", true) == "pass")
+	check("a pending wait times out", not Keymap.expired(1000, 1000 + Keymap.TIMEOUT_MS - 1) and Keymap.expired(1000, 1000 + Keymap.TIMEOUT_MS))
+
+	# Bad entries are reported and keep their defaults.
+	var bad := Keymap.build({ "fit": "ctrl+nonsense", "crt": 7, "tidy": ["<prefix> t", "x y z"], "nothing": "a", "prefix": "<prefix> a", "pin": [] })
+	check("each bad entry is one error", bad["errors"].size() == 5, bad["errors"])
+	check("an error names the action", bad["errors"].all(func(e): return e.split(":")[0] in ["fit", "crt", "tidy", "nothing", "prefix"]), bad["errors"])
+	check("a bad entry keeps the default", kind_of(bad, false, "f", false) == "fit" and kind_of(bad, false, "c", false) == "crt" and kind_of(bad, false, "t", false) == "tidy" and kind_of(bad, false, "ctrl+a", false) == "pending")
+	check("an empty list unbinds", kind_of(bad, false, "p", false) == "pass")
+	check("a plugin's action that is not open yet is no error", Keymap.build({ "plugin:p/v:ctrl+k": "ctrl+j" })["errors"].is_empty())
+	check("a binding is any order of modifiers, in the canonical text", Keymap.build({ "fit": "shift+ctrl+f" })["actions"].filter(func(a): return a["name"] == "fit")[0]["keys"] == ["ctrl+shift+f"])
+
+	# A plugin's chord is an action of its own, rebindable.
+	var extra := [{ "name": "plugin:palette/palette:ctrl+k", "keys": ["ctrl+k"], "typing": false, "description": "palette" }]
+	var with_plugin := Keymap.build({}, extra)
+	check("a plugin's chord is an action", kind_of(with_plugin, false, "ctrl+k", false) == "plugin:palette/palette:ctrl+k" and kind_of(with_plugin, false, "ctrl+k", true) == "pass")
+	var rebound := Keymap.build({ "plugin:palette/palette:ctrl+k": "<prefix> k" }, extra)
+	check("and moves to another key", kind_of(rebound, false, "ctrl+k", false) == "pass" and kind_of(rebound, true, "k", true) == "plugin:palette/palette:ctrl+k")
+
+	# What is written: only what differs.
+	check("the defaults write nothing", Keymap.diff(map).is_empty())
+	check("only a changed action is written", Keymap.diff(rebound) == { "plugin:palette/palette:ctrl+k": ["<prefix> k"] } and Keymap.diff(moved) == { "prefix": ["ctrl+b"], "fit": ["<prefix> f"] }, Keymap.diff(moved))
+	check("a written file reads back to the same keymap", Keymap.build(JSON.parse_string(JSON.stringify(Keymap.diff(moved))))["actions"] == moved["actions"])
+	check("the help shows keys and what they do", Keymap.help(map).contains("f/home/esc see everything") and Keymap.help(moved).contains("ctrl+b f see everything"), Keymap.help(moved))
+	check("keys read as the cap shows them", Keymap.display(map, "ctrl+equal") == "ctrl+=" and Keymap.display(moved, "<prefix> f") == "ctrl+b f")
+	check("the file reads as overrides", Keymap.read_file("res://tests/fixtures/no-such-keys.json") == { "overrides": {}, "errors": [] })
+
+
+func _keypad(code: Key) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.keycode = code
+	return e

@@ -31,6 +31,11 @@ func _init() -> void:
 	check("test terminal started", address != "", started)
 
 	canvas = load("res://src/canvas.tscn").instantiate()
+	# A prefixed binding for the CRT look, to show it works while the card types.
+	canvas.keys_file = OS.get_user_data_dir().path_join("typing-keys.json")
+	var keys := FileAccess.open(canvas.keys_file, FileAccess.WRITE)
+	keys.store_string(JSON.stringify({ "crt": "<prefix> c" }))
+	keys.close()
 	var stub := Node.new()
 	stub.set_script(_stub_feed())
 	stub.name = "Feed"
@@ -56,9 +61,19 @@ func _init() -> void:
 
 	for ch in "hi f":
 		_press(OS.find_keycode_from_string(ch) if ch != " " else KEY_SPACE, ch.unicode_at(0))
+	# The prefix and a prefixed key are the canvas's; the prefix twice is the
+	# terminal's own Ctrl+A.
+	_press(KEY_A, 0, true)
+	_press(KEY_C, 0)
+	check("a prefixed key works while the card types", canvas.crt and canvas.typing_card == address)
+	_press(KEY_A, 0, true)
+	_press(KEY_A, 0, true)
 	_press(KEY_ENTER, 0)
-	await create_timer(1.5).timeout
-	check("the program read the keys", FileAccess.get_file_as_string(out) == "hi f\n", FileAccess.get_file_as_string(out))
+	for i in 600:
+		if FileAccess.get_file_as_string(out).ends_with("\n"):
+			break
+		await process_frame
+	check("the program read the keys, and a real Ctrl+A from the prefix twice, and no C", FileAccess.get_file_as_string(out) == "hi f\u0001\n", FileAccess.get_file_as_string(out).to_utf8_buffer())
 	check("typing did not resize the terminal", Vector2i(hc_get(name).get("cols", 0), hc_get(name).get("rows", 0)) == Vector2i(record["cols"], record["rows"]))
 
 	var stop := InputEventKey.new()
@@ -83,11 +98,12 @@ func hc_get(name: String) -> Dictionary:
 	return parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 
 
-func _press(code: Key, unicode: int) -> void:
+func _press(code: Key, unicode: int, ctrl := false) -> void:
 	for down in [true, false]:
 		var e := InputEventKey.new()
 		e.keycode = code
 		e.physical_keycode = code
+		e.ctrl_pressed = ctrl
 		e.unicode = unicode if down else 0
 		e.pressed = down
 		root.push_input(e)

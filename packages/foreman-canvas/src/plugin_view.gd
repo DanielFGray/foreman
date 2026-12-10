@@ -11,7 +11,7 @@
 ## A `shapes` element draws rectangles, lines and text, scaled from the element's own units
 ## (its `width` and `height`) to its size on screen, and reports a mouse press
 ## in those units. A `key` element draws nothing: it binds a key chord, and
-## `press_key` fires it.
+## `fire_chord` fires it; the canvas's keymap decides which chord the operator pressed.
 ##
 ## A `badge` element draws nothing here: it names a figure for a terminal's
 ## card, which the canvas draws (`badges`, `badges_changed`).
@@ -36,6 +36,9 @@ signal badges_changed
 ## host receives it as an `Event` call.
 signal event(view: String, node: int, name: String, payload: Dictionary)
 
+## A Patch was applied: the view's key chords may have changed.
+signal patched
+
 ## What each tag of the plugin vocabulary draws as, and the props it answers.
 ## A tag the table lacks is drawn as an error placeholder.
 const TAGS := {
@@ -54,16 +57,12 @@ const TAGS := {
 	"badge": { "make": "_make_key", "props": ["address", "text", "role", "tip"] },
 }
 
-## The named keys a chord may use, and the key code of each.
-const CHORD_KEYS := {
-	"escape": KEY_ESCAPE, "enter": KEY_ENTER, "tab": KEY_TAB, "space": KEY_SPACE, "slash": KEY_SLASH,
-	"up": KEY_UP, "down": KEY_DOWN, "left": KEY_LEFT, "right": KEY_RIGHT,
-}
-
 const DEFAULT_GAP := 4
 
 var view := ""
 var slot := ""
+## Asked with a key pressed in an input of this view: whether a binding took it.
+var route := Callable()
 ## The Control that goes in the slot: node 0's.
 var root: Control
 
@@ -163,16 +162,27 @@ func _apply_ops(ops: Array) -> void:
 			"Insert": _insert(int(op["parent"]), int(op["id"]), op["before"])
 			"Remove": _remove(int(op["id"]))
 			"Listen": _listen(int(op["id"]), op["events"])
+	patched.emit()
 
 
-## Fires every `key` element whose chord `event` is, when it listens for
-## `press`; whether one did. The caller sends only a key press that no terminal
-## card is typing.
-func press_key(event: InputEventKey) -> bool:
+## The chords of this view's `key` elements that listen for `press`, as the
+## plugin wrote them. The canvas's keymap binds each one.
+func key_chords() -> Array:
+	var chords := []
+	for id in _nodes:
+		var n: PNode = _nodes[id]
+		if n.tag == "key" and "press" in n.listens and n.chord != "" and not n.chord in chords:
+			chords.append(n.chord)
+	return chords
+
+
+## Fires every `key` element of the chord `chord` that listens for `press`;
+## whether one did.
+func fire_chord(chord: String) -> bool:
 	var fired := false
 	for id in _nodes:
 		var n: PNode = _nodes[id]
-		if n.tag == "key" and "press" in n.listens and chord_matches(n.chord, event):
+		if n.tag == "key" and n.chord == chord and "press" in n.listens:
 			fired = true
 			_fire(null, n, "press")
 	return fired
@@ -180,44 +190,16 @@ func press_key(event: InputEventKey) -> bool:
 
 ## A key pressed while an input of this view has the keyboard. The input sees
 ## it before the canvas's unhandled-key stage does and keeps some for itself
-## (Escape), so a binding of this view is tried here first. A key that types a
-## character is the input's own unless Ctrl, Alt or Meta is held.
+## (Escape), so the keymap is asked here first (`route`, set by the canvas
+## through the plugin host). A key that types a character is the input's own
+## unless Ctrl, Alt or Meta is held.
 func _key_from_input(input: InputEvent, control: Control) -> void:
 	if not (input is InputEventKey and input.pressed and not input.echo):
 		return
 	if input.unicode != 0 and not (input.ctrl_pressed or input.alt_pressed or input.meta_pressed):
 		return
-	if press_key(input):
+	if route.is_valid() and route.call(input):
 		control.accept_event()
-
-
-## Whether `event` is the key `chord` names, with exactly the modifiers it
-## names (`ctrl+k`, `escape`; see the vocabulary's `Chord`).
-static func chord_matches(chord: String, event: InputEventKey) -> bool:
-	if chord == "":
-		return false
-	var parts := chord.split("+")
-	var name := parts[parts.size() - 1]
-	var mods := parts.slice(0, parts.size() - 1)
-	if event.ctrl_pressed != ("ctrl" in mods) or event.alt_pressed != ("alt" in mods):
-		return false
-	if event.shift_pressed != ("shift" in mods) or event.meta_pressed != ("meta" in mods):
-		return false
-	return event.keycode == _keycode_of(name)
-
-
-static func _keycode_of(name: String) -> int:
-	if CHORD_KEYS.has(name):
-		return CHORD_KEYS[name]
-	if name.length() == 1:
-		var c := name.unicode_at(0)
-		if c >= "a".unicode_at(0) and c <= "z".unicode_at(0):
-			return KEY_A + c - "a".unicode_at(0)
-		if c >= "0".unicode_at(0) and c <= "9".unicode_at(0):
-			return KEY_0 + c - "0".unicode_at(0)
-	if name.begins_with("f") and name.substr(1).is_valid_int():
-		return KEY_F1 + int(name.substr(1)) - 1
-	return KEY_NONE
 
 
 ## Takes the canvas's terminals: each `terminal` element shows the card of its

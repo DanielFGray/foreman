@@ -13,6 +13,7 @@
 extends Node
 
 const PluginView := preload("res://src/plugin_view.gd")
+const Keymap := preload("res://src/keymap.gd")
 const Terminals := preload("res://src/terminals.gd")
 
 ## The camera is sent at most this often, in seconds, while it moves.
@@ -36,6 +37,13 @@ signal pan_to_point(x: float, y: float)
 ## The figures plugins put on cards changed: address -> { text, role, tip }.
 signal badges_changed(badges: Dictionary)
 
+## The key actions of the open views changed: the canvas builds its keymap again.
+signal keys_changed
+
+## Asked with a key pressed in an input of a view: whether a binding took it. The
+## canvas sets it.
+var route_input := Callable()
+
 ## "" while the host is live; else why it is not, for the HUD.
 var note := "plugins: connecting"
 
@@ -45,6 +53,7 @@ var views := {}
 ## The `ui_client.gd` this talks through. The canvas scene wires it.
 var client: Node
 var _slots := {}
+var _keys_seen := []
 var _terminals := {}
 var _focus := ""
 ## Whether the host has the current focus: a lost connection forgets it.
@@ -75,16 +84,40 @@ func _process(delta: float) -> void:
 		_send_camera()
 
 
-## Fires the key bindings of the views. It runs before the canvas's own
-## `_unhandled_input`, and the canvas hands no key here while a terminal card
-## has the keyboard, so a binding wins over a canvas shortcut, and never over a
-## terminal's key.
-func _unhandled_key_input(event: InputEvent) -> void:
-	if not (event is InputEventKey and event.pressed and not event.echo):
-		return
-	for view in views.values():
-		if view.press_key(event):
-			get_viewport().set_input_as_handled()
+## The actions the views' `key` elements add to the canvas's keymap, one per
+## view and chord, named `plugin:<view>:<chord>` (the view's id without its
+## number, so the name outlives the session). Their default key is the chord.
+func key_actions() -> Array:
+	var actions := []
+	for id in views:
+		for chord in views[id].key_chords():
+			var name := _action_name(id, chord)
+			if actions.all(func(a): return a["name"] != name):
+				actions.append({ "name": name, "keys": [chord], "typing": false, "description": "%s: %s" % [id.get_slice("#", 0), chord] })
+	return actions
+
+
+## Fires the `key` elements the keymap action `name` stands for; whether any
+## did.
+func fire_action(name: String) -> bool:
+	var fired := false
+	for id in views:
+		for chord in views[id].key_chords():
+			if _action_name(id, chord) == name and views[id].fire_chord(chord):
+				fired = true
+	return fired
+
+
+static func _action_name(view_id: String, chord: String) -> String:
+	return "%s%s:%s" % [Keymap.PLUGIN, view_id.get_slice("#", 0), chord]
+
+
+## Tells the canvas when the views' key actions are not what it last heard.
+func _keys_maybe_changed() -> void:
+	var now := key_actions()
+	if now != _keys_seen:
+		_keys_seen = now
+		keys_changed.emit()
 
 
 ## Starts the `Views` subscription on `ui_client`, a client of the plugin host.
@@ -134,6 +167,8 @@ func _open(id: String, slot: String) -> void:
 	view.set_terminals(_terminals)
 	view.event.connect(_send_event)
 	view.badges_changed.connect(_tell_badges)
+	view.patched.connect(_keys_maybe_changed)
+	view.route = func(event): return route_input.is_valid() and route_input.call(event)
 	views[id] = view
 	_slots[slot].add_child(view.root)
 
@@ -149,6 +184,8 @@ func _close(id: String) -> void:
 	view.close()
 	if had_badges:
 		_tell_badges()
+	# The view's chords leave the keymap with it, so the canvas unbinds them.
+	_keys_maybe_changed()
 
 
 ## Every view's card figures, merged; the latest view to name an address wins.

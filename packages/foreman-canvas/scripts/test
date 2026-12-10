@@ -12,7 +12,10 @@ if ! command -v godot >/dev/null; then
   exit 0
 fi
 quiet() { grep -v '^Godot Engine\|^Initialize godot-rust\|^$\|V-Sync\|set_use_vsync\|^OpenGL API'; }
-godot --headless --path "$here" --script res://tests/run.gd 2>&1 | quiet
+# No test reads or writes the operator's own keys.json.
+config="$(mktemp -d)"
+XDG_CONFIG_HOME="$config" godot --headless --path "$here" --script res://tests/run.gd 2>&1 | quiet
+rm -rf "${config:?}"
 if command -v bun >/dev/null; then
   bun "$here/tools/contract.ts" --check
   "$here/scripts/check-wire"
@@ -27,7 +30,7 @@ display() {
   # No test reaches a foreman serve or plugin host that happens to run here:
   # empty urls leave both clients unconnected.
   data="$(mktemp -d)"
-  XDG_DATA_HOME="$data" xvfb-run -a -s '-screen 0 1600x1000x24' \
+  XDG_DATA_HOME="$data" XDG_CONFIG_HOME="$data/config" xvfb-run -a -s '-screen 0 1600x1000x24' \
     godot --rendering-driver opengl3 --path "$here" --script "$1" -- --url= --plugins-url= "${@:2}" 2>&1 | quiet
   rm -rf "${data:?}"
 }
