@@ -73,6 +73,16 @@ const dirtyPaths = (status: string): ReadonlyArray<string> => {
   return paths;
 };
 
+/** The new files of `git status --porcelain -z`: entries marked `??`. */
+const untrackedPaths = (status: string): ReadonlyArray<string> =>
+  status
+    .split("\0")
+    .filter((entry) => entry.startsWith("?? "))
+    .map((entry) => entry.slice(3));
+
+/** The largest new file whose lines are counted; a bigger one counts as binary. */
+const COUNT_LIMIT = 1_000_000;
+
 /**
  * The script a project may keep to make a fresh worktree usable. A path rather
  * than a config field: the project is what knows how to build itself, and
@@ -134,6 +144,21 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       ).pipe(Effect.mapError((cause) => new RepositoryError({ directory, detail: String(cause) })));
 
     const git = (directory: string, ...args: Array<string>) => run(directory, "git", args);
+
+    /**
+     * The lines of a new file, or null for one git would call binary (a NUL
+     * byte), one over the limit, or one that cannot be read.
+     */
+    const countLines = (file: string) =>
+      fs.readFile(file).pipe(
+        Effect.map((bytes) => {
+          if (bytes.length > COUNT_LIMIT || bytes.includes(0)) return null;
+          if (bytes.length === 0) return 0;
+          const breaks = bytes.reduce((count, byte) => count + (byte === 10 ? 1 : 0), 0);
+          return bytes[bytes.length - 1] === 10 ? breaks : breaks + 1;
+        }),
+        Effect.orElseSucceed(() => null),
+      );
 
     /** The trimmed output of a command that must succeed. */
     const output = (
@@ -799,6 +824,71 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         gitRaw(directory, "status", "--porcelain", "-z", "--untracked-files=all").pipe(
           Effect.map(dirtyPaths),
         ),
+
+      /**
+       * What `directory`'s working tree holds beyond `base`, committed and
+       * uncommitted together: `numstat` is `git diff --numstat -z` of `base`
+       * against the working tree (tracked files only), `uncommitted` the paths
+       * `git status` lists, and `untracked` the new files with their line
+       * counts (null for a binary or a file too large to count), which no diff
+       * of tracked files sees. A read: no lock, nothing written under `.git`.
+       */
+      workingChanges: (directory: string, base: string) =>
+        Effect.gen(function* () {
+          const [numstat, status] = yield* Effect.all(
+            [
+              gitRaw(directory, "diff", "--numstat", "-z", "--no-renames", base),
+              gitRaw(directory, "status", "--porcelain", "-z", "--untracked-files=all"),
+            ],
+            { concurrency: 2 },
+          );
+          const untracked = yield* Effect.forEach(
+            untrackedPaths(status),
+            (file) =>
+              countLines(path.join(directory, file)).pipe(
+                Effect.map((added) => ({ path: file, added })),
+              ),
+            { concurrency: 8 },
+          );
+          return { numstat, uncommitted: dirtyPaths(status), untracked };
+        }),
+
+      /** `git diff --numstat -z` between two commits: what `ref` holds beyond `base`. */
+      committedChanges: (directory: string, base: string, ref: string) =>
+        gitRaw(directory, "diff", "--numstat", "-z", "--no-renames", base, ref),
+
+      /**
+       * One file's diff from `base` as git prints it: against the working tree
+       * when `ref` is undefined, else against that ref. An untracked file is
+       * diffed against nothing.
+       */
+      fileDiff: (
+        directory: string,
+        base: string,
+        file: string,
+        ref: string | undefined,
+        untracked: boolean,
+      ) =>
+        Effect.gen(function* () {
+          const args = untracked
+            ? ["diff", "--no-index", "--no-color", "--", "/dev/null", file]
+            : [
+                "diff",
+                "--no-color",
+                "--no-renames",
+                base,
+                ...(ref === undefined ? [] : [ref]),
+                "--",
+                file,
+              ];
+          const result = yield* git(directory, ...args);
+          // `--no-index` exits 1 when the files differ, which is the answer here.
+          if (result.exitCode === 0 || (untracked && result.exitCode === 1)) return result.stdout;
+          return yield* new RepositoryError({
+            directory,
+            detail: result.stderr.trim() || `git diff exited ${result.exitCode}`,
+          });
+        }),
 
       /** The commit HEAD names: the operator's branch tip, where a direct task works. */
       head: (directory: string) => gitOutput(directory, "rev-parse", "HEAD"),

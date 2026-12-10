@@ -13,6 +13,7 @@ import type { Published } from "./published-schema.ts";
 import type { HeavyView } from "./heavy-view.ts";
 import type { HudView } from "./hud-view.ts";
 import { Tracker } from "./tracker.ts";
+import type { ChangesSummary } from "./task-changes-view.ts";
 import {
   FACTORY_LANES,
   type FactoryAlert,
@@ -51,6 +52,7 @@ export const factoryOf = (
   reading: Published,
   blocked: ReadonlyArray<BlockedTask>,
   heavy: Omit<HeavyView, "slots"> = { running: [], waiting: [], commands: [] },
+  changes: ReadonlyMap<string, ChangesSummary> = new Map(),
 ): FactoryView => {
   const actionsOf = new Map<string, ReadonlyArray<string>>();
   for (const row of reading.rows) {
@@ -71,6 +73,7 @@ export const factoryOf = (
         url: null,
         terminal: null,
         startedAt: null,
+        changes: null,
       })),
     ...reading.placements.map((placement): FactoryToken => ({
       key: placement.key,
@@ -86,6 +89,7 @@ export const factoryOf = (
       url: placement.url,
       terminal: placement.terminal,
       startedAt: placement.startedAt,
+      changes: changes.get(placement.key) ?? null,
     })),
     ...reading.landed.map((task): FactoryToken => ({
       ...task,
@@ -98,6 +102,7 @@ export const factoryOf = (
       url: null,
       terminal: null,
       startedAt: null,
+      changes: null,
     })),
   ];
   const projects = reading.projects.map((project) => project.name);

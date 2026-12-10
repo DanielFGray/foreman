@@ -83,6 +83,7 @@ import { Paths } from "./paths.ts";
 import { blockedTasks, factoryOf, hudOf, sameFactory } from "./factory.ts";
 import { canvasPlace, floorPlace, readFloorLayout } from "./floor-layout-file.ts";
 import { taskEvidence } from "./task-evidence.ts";
+import { changeSummaries, taskChanges, taskDiff } from "./task-changes.ts";
 import { heavyReading } from "./heavy-queue.ts";
 import { type Published } from "./published-schema.ts";
 import { UiContract } from "./ui-contract.ts";
@@ -219,7 +220,12 @@ export const uiHandlersLayer = UiContract.toLayer(
             Effect.all([
               blockedTasks(reading.projects.map((project) => project.name)),
               heavyReading(reading.policy.heavy.slots),
-            ]).pipe(Effect.map(([blocked, heavy]) => factoryOf(reading, blocked, heavy))),
+              changeSummaries(reading),
+            ]).pipe(
+              Effect.map(([blocked, heavy, changes]) =>
+                factoryOf(reading, blocked, heavy, changes),
+              ),
+            ),
           ),
           Stream.changesWith(sameFactory),
         ),
@@ -287,6 +293,14 @@ export const uiHandlersLayer = UiContract.toLayer(
       TaskEvidence: (payload) =>
         SubscriptionRef.get(readings).pipe(
           Effect.flatMap((reading) => infraAsDefects(taskEvidence(payload, reading))),
+        ),
+      TaskChanges: (payload) =>
+        SubscriptionRef.get(readings).pipe(
+          Effect.flatMap((reading) => infraAsDefects(taskChanges(payload, reading))),
+        ),
+      TaskDiff: (payload) =>
+        SubscriptionRef.get(readings).pipe(
+          Effect.flatMap((reading) => infraAsDefects(taskDiff(payload, reading))),
         ),
       CompositeShow: (payload) => infraAsDefects(compositeShow(payload)),
       CompositeEdit: (payload) => infraAsDefects(compositeEdit(payload)),

@@ -47,6 +47,7 @@ import { Check } from "./doctor.ts";
 import { FactoryView } from "./factory-view.ts";
 import { HudView } from "./hud-view.ts";
 import { TaskEvidenceView } from "./task-evidence-view.ts";
+import { TaskChangesView, TaskDiffView } from "./task-changes-view.ts";
 import { CanvasEdit, FloorLayout, PlacedCard } from "./floor-layout.ts";
 import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
 
@@ -324,6 +325,24 @@ export const TaskEvidence = Rpc.make("TaskEvidence", {
   error: S.Union([Refused, RecordsError, RepositoryError, TrackerError]),
 });
 
+/**
+ * A task's changes wherever it works (`task-changes.ts`): its worktree, the
+ * operator's checkout on its branch, or the checkout directly. The committed
+ * changes since its base plus the uncommitted ones, one row per file.
+ */
+export const TaskChanges = Rpc.make("TaskChanges", {
+  payload: { id: S.String },
+  success: TaskChangesView,
+  error: S.Union([Refused, RecordsError, RepositoryError, TrackerError]),
+});
+
+/** One changed file of a task, as a diff from the task's base. */
+export const TaskDiff = Rpc.make("TaskDiff", {
+  payload: { id: S.String, path: S.String },
+  success: TaskDiffView,
+  error: S.Union([Refused, RecordsError, RepositoryError, TrackerError]),
+});
+
 /** Composite verbs: one Rpc per exported Effect in `composite-command.ts`. */
 export const CompositeShow = Rpc.make("CompositeShow", {
   payload: { name: S.String, flow: flowField },
@@ -390,6 +409,8 @@ export const UiContract = RpcGroup.make(
   ProjectRemove,
   TaskAction,
   TaskEvidence,
+  TaskChanges,
+  TaskDiff,
   CompositeShow,
   CompositeEdit,
   CompositeSave,

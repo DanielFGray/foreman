@@ -42,6 +42,7 @@ const token = (key: string, project: string) => ({
   url: null,
   terminal: null,
   startedAt: null,
+  changes: { files: 2, added: 5, removed: 1, uncommitted: 1 },
 });
 
 const box = (project: string, row: number, tokens: number) => ({

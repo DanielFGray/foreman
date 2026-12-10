@@ -735,6 +735,45 @@
             "type": "null"
            }
           ]
+         },
+         "changes": {
+          "anyOf": [
+           {
+            "type": "object",
+            "properties": {
+             "files": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "added": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "removed": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "uncommitted": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             }
+            },
+            "required": [
+             "files",
+             "added",
+             "removed",
+             "uncommitted"
+            ],
+            "additionalProperties": true
+           },
+           {
+            "type": "null"
+           }
+          ]
          }
         },
         "required": [
@@ -750,7 +789,8 @@
          "actions",
          "url",
          "terminal",
-         "startedAt"
+         "startedAt",
+         "changes"
         ],
         "additionalProperties": true
        }

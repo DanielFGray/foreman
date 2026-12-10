@@ -10,6 +10,7 @@ import { HeavyView } from "./heavy-view.ts";
 import { WireRef } from "./pipeline.ts";
 import { Power } from "./power-view.ts";
 import { DispatcherStatus } from "./published-schema.ts";
+import { ChangesSummary } from "./task-changes-view.ts";
 
 /** A box's lanes, left to right: tasks a blocker holds, then the board's columns. */
 export const FACTORY_LANES = ["blocked", ...BOARD_COLUMNS] as const;
@@ -59,6 +60,12 @@ export const FactoryToken = S.Struct({
   terminal: S.NullOr(S.String),
   /** ISO instant the task's open run started, or null: where its elapsed time counts from. */
   startedAt: S.NullOr(S.String),
+  /**
+   * What the task has changed since its base, committed and uncommitted
+   * (`task-changes.ts`), or null for a task that has no work placed or whose
+   * changes could not be read. The `TaskChanges` call lists the files.
+   */
+  changes: S.NullOr(ChangesSummary),
 });
 export type FactoryToken = typeof FactoryToken.Type;
 
