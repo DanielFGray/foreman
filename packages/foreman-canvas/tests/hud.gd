@@ -14,6 +14,8 @@ var failures := 0
 var count := 0
 var canvas
 var size := Vector2(1600, 1000)
+## The size the window started at, for the summary line.
+var started := size
 
 
 func check(name: String, ok: bool, detail = "") -> void:
@@ -28,6 +30,7 @@ func _init() -> void:
 		if arg.begins_with("--size="):
 			var wh := arg.trim_prefix("--size=").split("x")
 			size = Vector2(int(wh[0]), int(wh[1]))
+			started = size
 	canvas = load("res://src/canvas.tscn").instantiate()
 	var stub := Node.new()
 	stub.set_script(_stub_feed())
@@ -106,11 +109,19 @@ func run() -> void:
 		check("the list names a mouse gesture", label("wheel  pan") != null)
 		check("the list shows the rebound key with its prefix", label(CRT) != null)
 		laid_out("with the ? list open and a card selected")
+		# The operator narrows the window with all of it showing: the bar is
+		# laid out again for the new width.
+		if size.x > 1280:
+			size = Vector2(1280, size.y)
+			root.size = Vector2i(size)
+			await settle_layout()
+			check("the window narrowed", Vector2(root.size) == size, root.size)
+			laid_out("after the window narrowed")
 	finish()
 
 
 func finish() -> void:
-	print("hud %dx%d: %d checks, %d failed" % [size.x, size.y, count, failures])
+	print("hud %dx%d: %d checks, %d failed" % [started.x, started.y, count, failures])
 	quit(1 if failures > 0 else 0)
 
 
