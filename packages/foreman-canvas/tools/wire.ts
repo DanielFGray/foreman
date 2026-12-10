@@ -5,7 +5,8 @@
  *
  * The server plays the same scenario to each client and logs every frame the
  * client sends:
- *   1. on the Factory request, a Factory value where p1 is busiest;
+ *   1. on the Factory request, a Factory value where p1 is busiest; the
+ *      FloorLayout request is taken;
  *   2. on the Pipeline request for p1, a Pipeline value;
  *   3. a Factory value where p2 is busiest;
  *   4. after the Interrupt and the Pipeline request for p2, it drops the socket;
@@ -105,6 +106,7 @@ async function scenario(s: Session) {
   await s.connected(1);
   const f = await s.expect("Factory request", request("Factory", 1));
   s.send({ _tag: "Chunk", requestId: f.id, values: [A] });
+  await s.expect("FloorLayout request", request("FloorLayout", 1));
   await s.expect("Ack of Factory A", ack(f.id));
   const p1 = await s.expect("Pipeline request for p1", request("Pipeline", 1, "p1"));
   s.send({ _tag: "Chunk", requestId: p1.id, values: [pipeline("p1")] });
@@ -116,6 +118,7 @@ async function scenario(s: Session) {
   s.drop();
   await s.connected(2);
   await s.expect("Factory request again", request("Factory", 2));
+  await s.expect("FloorLayout request again", request("FloorLayout", 2));
   await s.expect("Pipeline request again", request("Pipeline", 2, "p2"));
   await new Promise((resolve) => setTimeout(resolve, QUIET));
   return s.frames;
@@ -153,6 +156,7 @@ async function runRpcJs(): Promise<Array<Frame>> {
     },
     () => {},
   );
+  client.stream("FloorLayout", null, () => {}, () => {});
   const cx = { sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)) };
   const running = client.run(cx, () => {});
   try {
@@ -183,6 +187,7 @@ async function runCanvas(): Promise<{ frames: Array<Frame>; log: string }> {
 
 const ACTIONS: Array<[string, (f: Frame, frames: Array<Frame>) => boolean]> = [
   ["(a) open Factory, payload null", (f) => f.conn === 1 && f.message.tag === "Factory"],
+  ["(a2) open FloorLayout, payload null", (f) => f.conn === 1 && f.message.tag === "FloorLayout"],
   ["(b) Ack every Chunk", (f) => f.message._tag === "Ack"],
   ["(c) open Pipeline for the busiest", (f) => f.conn === 1 && f.message.tag === "Pipeline" && f.message.payload?.project === "p1"],
   [

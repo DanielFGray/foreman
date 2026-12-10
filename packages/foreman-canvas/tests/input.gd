@@ -1,7 +1,7 @@
 ## Drives the canvas with real input events through the viewport, over stub
 ## terminals, and checks what the operator would see. Needs a display
-## (scripts/test runs it under xvfb-run) and a scratch XDG_DATA_HOME, because
-## dragging a card writes user://layout.json.
+## (scripts/test runs it under xvfb-run). The canvas has no foreman to talk to
+## (its Ui node has no url), so a drag's places stay in `canvas.spots`.
 extends SceneTree
 
 const Layout := preload("res://src/layout.gd")
@@ -21,6 +21,7 @@ func check(name: String, ok: bool, detail = "") -> void:
 func _init() -> void:
 	root.size = Vector2i(1600, 1000)
 	canvas = load("res://src/canvas.tscn").instantiate()
+	canvas.get_node("Ui").url = ""
 	var stub := Node.new()
 	stub.set_script(_stub_feed())
 	stub.name = "Feed"
@@ -88,8 +89,79 @@ func _init() -> void:
 	await settle()
 	var moved_by: Vector2 = (card.position - before) * canvas.zoom
 	check("title drag moves the card", moved_by.distance_to(Vector2(120, 80)) < 2.0, moved_by)
-	var saved = JSON.parse_string(FileAccess.get_file_as_string("user://layout.json"))
-	check("drag is saved", typeof(saved) == TYPE_DICTIONARY and saved.get("moved", {}).has("s0"), saved)
+	var key := "s0@0"
+	check("the drag is a place offset from the project's origin", canvas.spots["terminals"].has(key) and canvas.spots["projects"].has("demo"), canvas.spots)
+	check("a place is whole numbers, as foreman keeps it", canvas.spots["terminals"][key] == canvas.spots["terminals"][key].round(), canvas.spots)
+
+	# Drag the card far up and left of its project: the box grows to wrap it, and
+	# the other cards stay where they are.
+	var others_before: Vector2 = canvas.cards["s1"].position
+	drag(world_to_screen(card.position + Vector2(200, Layout.TITLE_H * 0.5)), Vector2(-700, -500))
+	await settle()
+	var box: Rect2 = canvas.project_boxes[0]["rect"]
+	check("the box wraps a card dragged out of it", box.encloses(Rect2(card.position, card.size())), [box, card.position])
+	check("the box's header is above the topmost card", box.position.y <= card.position.y - Layout.PROJECT_HEADER + 0.5, [box, card.position])
+	check("the other cards do not move with it", canvas.cards["s1"].position == others_before, canvas.cards["s1"].position)
+	var boxes_hold_all := true
+	for address in canvas.cards:
+		boxes_hold_all = boxes_hold_all and box.encloses(Rect2(canvas.cards[address].position, canvas.cards[address].size()))
+	check("every card of the project is in the box", boxes_hold_all)
+
+	# Drag the project's header: the box and every card move together.
+	var card_before: Vector2 = card.position
+	var box_before: Rect2 = canvas.project_boxes[0]["rect"]
+	var rest_before := {}
+	for address in canvas.cards:
+		rest_before[address] = canvas.cards[address].position
+	var header_at: Vector2 = world_to_screen(box_before.position + Vector2(300, 60))
+	drag(header_at, Vector2(160, 90))
+	await settle()
+	var shift: Vector2 = Vector2(160, 90) / canvas.zoom
+	var together := true
+	for address in canvas.cards:
+		together = together and (canvas.cards[address].position - rest_before[address]).distance_to(shift) < 2.0
+	check("a header drag moves every card of the project", together, canvas.cards["s1"].position - rest_before["s1"])
+	check("a header drag moves the box with them", (canvas.project_boxes[0]["rect"].position - box_before.position).distance_to(shift) < 2.0, canvas.project_boxes[0]["rect"])
+	check("a header drag keeps each card's offset", (card.position - card_before).distance_to(shift) < 2.0)
+
+	# Tidy: the button in the header forgets the places and the cards flow again.
+	var tidy_at: Vector2 = world_to_screen(Layout.tidy_rect(canvas.project_boxes[0]["rect"]).get_center())
+	send(button(tidy_at, true))
+	send(button(tidy_at, false))
+	await settle()
+	check("the Tidy button forgets the project's places", canvas.spots["projects"].is_empty() and canvas.spots["terminals"].is_empty(), canvas.spots)
+	var flowed: Dictionary = Layout.arrange(canvas.feed.terminals, Layout.sizes_of(canvas.feed.terminals, canvas.font_size))["cards"]
+	check("Tidy puts the cards back in rows", canvas.cards["s0"].position == flowed["s0"].position and canvas.cards["s2"].position == flowed["s2"].position, canvas.cards["s0"].position)
+	check("a tidy project shows no Tidy button", not canvas._is_placed("demo"))
+
+	# T tidies every project.
+	drag(world_to_screen(canvas.cards["s0"].position + Vector2(200, Layout.TITLE_H * 0.5)), Vector2(90, 90))
+	await settle()
+	check("a drag places the project again", canvas._is_placed("demo"))
+	var t := InputEventKey.new()
+	t.keycode = KEY_T
+	t.pressed = true
+	send(t)
+	await settle()
+	check("T tidies every project", canvas.spots["projects"].is_empty() and canvas.spots["terminals"].is_empty(), canvas.spots)
+
+	# A click on a title bar that does not move places nothing.
+	var click_at: Vector2 = world_to_screen(canvas.cards["s1"].position + Vector2(200, Layout.TITLE_H * 0.5))
+	send(button(click_at, true))
+	send(button(click_at, false))
+	await settle()
+	check("a click on a title bar places nothing", canvas.spots["projects"].is_empty(), canvas.spots)
+
+	# foreman's FloorLayout, as the stream delivers it, places the cards.
+	canvas._on_layout({ "cards": {}, "canvas": { "projects": { "demo": { "x": 5000, "y": 4000 } }, "terminals": { "s1@0": { "x": 10, "y": 300 } } } })
+	await settle()
+	check("a FloorLayout value places the project", canvas.project_boxes[0]["origin"] == Vector2(5000, 4000), canvas.project_boxes[0])
+	check("and its card at the offset from the origin", canvas.cards["s1"].position == Vector2(5010, 4300), canvas.cards["s1"].position)
+	canvas._on_layout({ "cards": {} })
+	await settle()
+	check("a FloorLayout value with no canvas places nothing", canvas.spots["projects"].is_empty())
+	canvas.fit(canvas._all_bounds(), true)
+	await settle()
 
 	# Floor drag pans, and the floor's dots travel with the cards.
 	var floor_point := Vector2(40, 900)
@@ -133,6 +205,13 @@ func _init() -> void:
 
 	print("input: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
+
+
+## A press at `from`, a move by `by` in one step, and the release.
+func drag(from: Vector2, by: Vector2) -> void:
+	send(button(from, true))
+	send(motion(from + by, by))
+	send(button(from + by, false))
 
 
 ## The vertical shift (in pixels) that best lines up a strip of bare floor in

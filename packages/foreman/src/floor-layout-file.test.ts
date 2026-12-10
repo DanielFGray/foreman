@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer } from "effect";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EMPTY_LAYOUT, placeCards } from "./floor-layout.ts";
+import { EMPTY_LAYOUT, editCanvas, placeCards } from "./floor-layout.ts";
 import { floorPlace, readFloorLayout } from "./floor-layout-file.ts";
 import { Paths } from "./paths.ts";
 
@@ -23,15 +23,47 @@ const run = <A, E>(
 
 describe("placeCards", () => {
   test("sets the named cards and keeps the others", () => {
-    const before = { cards: { a: { x: 0, y: 0 }, b: { x: 20, y: 40 } } };
+    const before = { ...EMPTY_LAYOUT, cards: { a: { x: 0, y: 0 }, b: { x: 20, y: 40 } } };
     expect(
       placeCards(before, [
         { project: "b", x: 60, y: 0 },
         { project: "c", x: 0, y: 80 },
       ]),
     ).toEqual({
+      ...EMPTY_LAYOUT,
       cards: { a: { x: 0, y: 0 }, b: { x: 60, y: 0 }, c: { x: 0, y: 80 } },
     });
+  });
+});
+
+describe("editCanvas", () => {
+  test("sets places, forgets those given null, and keeps the rest and the floor's cards", () => {
+    const before = {
+      cards: { a: { x: 0, y: 0 } },
+      canvas: {
+        projects: { p: { x: 1, y: 1 } },
+        terminals: { "t@1": { x: 5, y: 5 }, "u@2": { x: 6, y: 6 } },
+      },
+    };
+    expect(
+      editCanvas(before, {
+        projects: { q: { x: 2, y: 2 } },
+        terminals: { "t@1": null, "v@3": { x: 7, y: 7 } },
+      }),
+    ).toEqual({
+      cards: { a: { x: 0, y: 0 } },
+      canvas: {
+        projects: { p: { x: 1, y: 1 }, q: { x: 2, y: 2 } },
+        terminals: { "u@2": { x: 6, y: 6 }, "v@3": { x: 7, y: 7 } },
+      },
+    });
+  });
+
+  test("a file written before the canvas had places decodes with none", async () => {
+    mkdirSync(join(folder, "nested"), { recursive: true });
+    writeFileSync(file, JSON.stringify({ cards: { a: { x: 20, y: 40 } } }));
+    expect(await run(readFloorLayout)).toEqual({ ...EMPTY_LAYOUT, cards: { a: { x: 20, y: 40 } } });
+    rmSync(file);
   });
 });
 
@@ -44,6 +76,7 @@ describe("the layout file", () => {
     await run(floorPlace({ places: [{ project: "a", x: 20, y: 40 }] }));
     const saved = await run(floorPlace({ places: [{ project: "b", x: 380, y: 0 }] }));
     expect(saved.cards).toEqual({ a: { x: 20, y: 40 }, b: { x: 380, y: 0 } });
+    expect(saved.canvas).toEqual(EMPTY_LAYOUT.canvas);
     expect(await run(readFloorLayout)).toEqual(saved);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(saved);
   });

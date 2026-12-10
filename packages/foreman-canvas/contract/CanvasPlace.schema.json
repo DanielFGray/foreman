@@ -1,0 +1,74 @@
+{
+ "dialect": "draft-2020-12",
+ "schema": {
+  "type": "object",
+  "properties": {
+   "projects": {
+    "type": "object",
+    "additionalProperties": {
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "x": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "y": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        }
+       },
+       "required": [
+        "x",
+        "y"
+       ],
+       "additionalProperties": true
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "terminals": {
+    "type": "object",
+    "additionalProperties": {
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "x": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "y": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        }
+       },
+       "required": [
+        "x",
+        "y"
+       ],
+       "additionalProperties": true
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   }
+  },
+  "required": [
+   "projects",
+   "terminals"
+  ],
+  "additionalProperties": true
+ },
+ "definitions": {}
+}

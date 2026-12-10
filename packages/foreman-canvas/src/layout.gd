@@ -39,8 +39,11 @@ const TERM_PAD := 4.0
 
 const GAP := 60.0
 const PER_ROW := 4
-const LOT_HEADER := 150.0
-const LOT_GAP := 320.0
+const PROJECT_HEADER := 150.0
+const PROJECT_MARGIN := 60.0      # how far a project's drawn plate reaches past its box
+const MIN_BOX_W := 600.0
+const TIDY_SIZE := Vector2(380, 120)
+const PROJECT_GAP := 320.0
 
 const Terminals := preload("res://src/terminals.gd")
 
@@ -101,26 +104,36 @@ static func sizes_of(terminals: Dictionary, font: int, held: Dictionary = {}) ->
 	return out
 
 
-## Places every terminal: one lot per project, lots in name order flowing
+## Places every terminal: one project box per project, in name order flowing
 ## left to right and wrapping so the whole floor has about the shape `aspect`
-## (width / height) of the window; inside a lot, cards in title order, PER_ROW
-## to a row. `moved` (address -> position) holds cards the operator
-## dragged; they keep their spot and the rest stay where the flow puts them.
+## (width / height) of the window; inside a project, cards in title order,
+## PER_ROW to a row (what Tidy returns to).
+##
+## `spots` is the operator's arrangement (`Spots`): a project with a spot has
+## its origin there and no longer takes part in the flow, and a terminal with
+## a spot stands at that offset from its project's origin instead of in its
+## row. A project's box always wraps its cards (and its belt), wherever they
+## stand, with the header above the topmost.
 ##
 ## `sizes` holds each card's size (`sizes_of`).
 ##
 ## `belt` is one project's line ({ project, size, cards: {address: offset} },
-## from FactoryWorld.card_places): it fills the top of that project's lot,
+## from FactoryWorld.card_places): it fills the top of that project's box,
 ## each of its cards stands at its offset there whatever its terminal's
-## project and wherever it was dragged, and the lot's other cards flow below.
-## Returns { cards: {address: Rect2}, lots: [{ name, rect }] }.
-static func arrange(terminals: Dictionary, sizes: Dictionary, moved: Dictionary = {}, aspect := 1.6, belt := {}) -> Dictionary:
+## project, and the project's other cards flow below.
+## Returns { cards: {address: Rect2}, projects: [{ name, rect, origin }],
+## project_of: {address: name} }.
+static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belt := {}) -> Dictionary:
 	var on_belt: Dictionary = belt.get("cards", {})
+	var pinned: Dictionary = spots.get("projects", {})
+	var offsets: Dictionary = spots.get("terminals", {})
 	var by_project := {}
 	if not belt.is_empty():
 		by_project[belt["project"]] = []
+	var project_of := {}
 	for address in terminals:
 		var project: String = belt["project"] if on_belt.has(address) else Terminals.project_of(terminals[address])
+		project_of[address] = project
 		if not by_project.has(project):
 			by_project[project] = []
 		by_project[project].append(address)
@@ -132,56 +145,155 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, moved: Dictionary 
 	for project in names:
 		var members: Array = by_project[project]
 		members.sort_custom(func(a, b): return Terminals.title_of(terminals[a]) < Terminals.title_of(terminals[b]))
-		built[project] = _lot(members, sizes, belt if not belt.is_empty() and project == belt["project"] else {})
-		var padded: Vector2 = built[project].size + Vector2(LOT_GAP, LOT_GAP)
-		area += padded.x * padded.y
+		var on_this_belt: Dictionary = belt if not belt.is_empty() and project == belt["project"] else {}
+		built[project] = _project_box(members, sizes, on_this_belt, terminals, offsets)
+		if not pinned.has(project):
+			var padded: Vector2 = built[project].box.size + Vector2(PROJECT_GAP, PROJECT_GAP)
+			area += padded.x * padded.y
 	var wrap := sqrt(area * aspect)
 
 	var cards := {}
-	var lots := []
+	var projects := []
 	var cursor := Vector2.ZERO
 	var row_h := 0.0
 	for project in names:
-		var lot: Dictionary = built[project]
-		if cursor.x > 0.0 and cursor.x + lot.size.x > wrap:
-			cursor = Vector2(0, cursor.y + row_h + LOT_GAP)
-			row_h = 0.0
-		for address in lot.places:
-			var size: Vector2 = sizes[address]
-			var at: Vector2 = cursor + lot.places[address] if on_belt.has(address) else moved.get(address, cursor + lot.places[address])
-			cards[address] = Rect2(at, size)
-		lots.append({ "name": project, "rect": Rect2(cursor, lot.size) })
-		cursor.x += lot.size.x + LOT_GAP
-		row_h = maxf(row_h, lot.size.y)
-	return { "cards": cards, "lots": lots }
+		var built_box: Dictionary = built[project]
+		var box: Rect2 = built_box.box
+		var origin: Vector2
+		if pinned.has(project):
+			origin = pinned[project]
+		else:
+			if cursor.x > 0.0 and cursor.x + box.size.x > wrap:
+				cursor = Vector2(0, cursor.y + row_h + PROJECT_GAP)
+				row_h = 0.0
+			origin = cursor - box.position
+			cursor.x += box.size.x + PROJECT_GAP
+			row_h = maxf(row_h, box.size.y)
+		for address in built_box.places:
+			cards[address] = Rect2(origin + built_box.places[address], sizes[address])
+		projects.append({ "name": project, "rect": Rect2(origin + box.position, box.size), "origin": origin })
+	return { "cards": cards, "projects": projects, "project_of": project_of }
 
 
-## Card offsets inside one lot, and the lot's size. A belt's cards keep its
-## offsets under the header; the rest flow PER_ROW to a row below the belt.
-static func _lot(members: Array, sizes: Dictionary, belt := {}) -> Dictionary:
+## Card offsets from one project's origin, and the box that wraps them, in the
+## same offsets. A belt's cards keep its offsets under the header; the rest
+## flow PER_ROW to a row below the belt; a terminal with a spot stands at its
+## offset and leaves its slot in the flow empty, so the others do not shift
+## while it is dragged.
+static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, terminals: Dictionary, offsets: Dictionary) -> Dictionary:
 	var places := {}
 	var on_belt: Dictionary = belt.get("cards", {})
 	var belt_size: Vector2 = belt.get("size", Vector2.ZERO)
 	var x := 0.0
-	var y := LOT_HEADER + (belt_size.y + GAP if not belt.is_empty() else 0.0)
+	var y := PROJECT_HEADER + (belt_size.y + GAP if not belt.is_empty() else 0.0)
 	var row_h := 0.0
-	var width := belt_size.x
 	var flowed := 0
 	for address in members:
 		if on_belt.has(address):
-			places[address] = Vector2(0, LOT_HEADER) + on_belt[address]
+			places[address] = Vector2(0, PROJECT_HEADER) + on_belt[address]
 			continue
 		if flowed > 0 and flowed % PER_ROW == 0:
 			x = 0.0
 			y += row_h + GAP
 			row_h = 0.0
-		var size: Vector2 = sizes[address]
 		places[address] = Vector2(x, y)
-		x += size.x + GAP
-		width = maxf(width, x - GAP)
-		row_h = maxf(row_h, size.y)
+		x += sizes[address].x + GAP
+		row_h = maxf(row_h, sizes[address].y)
 		flowed += 1
-	return { "places": places, "size": Vector2(maxf(width, 600.0), maxf(y + row_h, LOT_HEADER + belt_size.y)) }
+	# A terminal with a spot leaves a hole in the row it would have flowed into.
+	for address in members:
+		var spot = offsets.get(Terminals.key_of(terminals[address]))
+		if spot != null and not on_belt.has(address):
+			places[address] = spot
+	var rects := []
+	for address in places:
+		rects.append(Rect2(places[address], sizes[address]))
+	if not belt.is_empty():
+		rects.append(Rect2(Vector2(0, PROJECT_HEADER), belt_size))
+	var content := bounds(rects)
+	# The header sits above the topmost card; a box is never narrower than its name.
+	var box := Rect2(content.position - Vector2(0, PROJECT_HEADER), Vector2(maxf(content.size.x, MIN_BOX_W), content.size.y + PROJECT_HEADER))
+	return { "places": places, "box": box }
+
+
+## The header strip of a project's box: where its name is drawn and where a
+## drag moves the project. It reaches PROJECT_MARGIN past the box's edges, as
+## the drawn plate does.
+static func header_rect(box: Rect2) -> Rect2:
+	return Rect2(box.position - Vector2(PROJECT_MARGIN, PROJECT_MARGIN), Vector2(box.size.x + PROJECT_MARGIN * 2.0, PROJECT_HEADER + PROJECT_MARGIN))
+
+
+## The Tidy button in a project's header, at its right end.
+static func tidy_rect(box: Rect2) -> Rect2:
+	var header := header_rect(box)
+	return Rect2(Vector2(header.end.x - PROJECT_MARGIN - TIDY_SIZE.x, header.position.y + 30.0), TIDY_SIZE)
+
+
+# --- the operator's arrangement ----------------------------------------------
+
+## `Spots` is { projects: {name: Vector2}, terminals: {key: Vector2} }, the
+## canvas's places in foreman's FloorLayout: a project's origin, and a
+## terminal's offset from its project's origin (key: Terminals.key_of). The
+## canvas keeps none of it on disk.
+
+static func no_spots() -> Dictionary:
+	return { "projects": {}, "terminals": {} }
+
+
+## The spots a FloorLayout value holds.
+static func spots_of(layout: Dictionary) -> Dictionary:
+	var out := no_spots()
+	var canvas = layout.get("canvas")
+	if typeof(canvas) != TYPE_DICTIONARY:
+		return out
+	for kind in out:
+		for name in canvas.get(kind, {}):
+			var place: Dictionary = canvas[kind][name]
+			out[kind][name] = Vector2(place["x"], place["y"])
+	return out
+
+
+## What a CanvasPlace call carries to set `spots`' named places:
+## { projects: {name: {x, y}}, terminals: {key: {x, y}} }, whole numbers.
+static func place_payload(spots: Dictionary, projects: Array, terminal_keys: Array) -> Dictionary:
+	var out := { "projects": {}, "terminals": {} }
+	for name in projects:
+		out["projects"][name] = _place(spots["projects"][name])
+	for key in terminal_keys:
+		out["terminals"][key] = _place(spots["terminals"][key])
+	return out
+
+
+## What a CanvasPlace call carries to forget the spots of `project`'s
+## terminals (`keys`) and of the project itself; with no project named, every
+## spot there is.
+static func forget_payload(spots: Dictionary, project := "", keys := []) -> Dictionary:
+	var out := { "projects": {}, "terminals": {} }
+	if project == "":
+		for name in spots["projects"]:
+			out["projects"][name] = null
+		for key in spots["terminals"]:
+			out["terminals"][key] = null
+	else:
+		out["projects"][project] = null
+		for key in keys:
+			out["terminals"][key] = null
+	return out
+
+
+## `spots` with a CanvasPlace payload applied: places set, null ones forgotten.
+static func apply(spots: Dictionary, payload: Dictionary) -> void:
+	for kind in ["projects", "terminals"]:
+		for name in payload[kind]:
+			var place = payload[kind][name]
+			if place == null:
+				spots[kind].erase(name)
+			else:
+				spots[kind][name] = Vector2(place["x"], place["y"])
+
+
+static func _place(at: Vector2) -> Dictionary:
+	return { "x": roundi(at.x), "y": roundi(at.y) }
 
 
 ## The smallest rect holding every rect in `rects`, or an empty Rect2.

@@ -42,7 +42,7 @@ func _init() -> void:
 	var zoom_was: float = canvas.zoom
 	var pos_was: Vector2 = canvas.pos
 	var size_was: Vector2 = canvas.cards["r1"].size()
-	var lot_was: Rect2 = canvas.lot_rects[0]["rect"]
+	var box_was: Rect2 = canvas.project_boxes[0]["rect"]
 
 	press(KEY_EQUAL)
 	check("the camera is not moved by the key", canvas.goal_zoom == zoom_was and canvas.goal_pos == pos_was, [canvas.goal_zoom, canvas.goal_pos])
@@ -53,7 +53,7 @@ func _init() -> void:
 	check("ctrl+= steps the font size up", canvas.font_size == 15, canvas.font_size)
 	check("a card is laid out at the font's cells", canvas.cards["r1"].size() == Layout.card_size(Vector2i(200, 60), 15), canvas.cards["r1"].size())
 	check("a card grows against the floor at the same zoom", canvas.cards["r1"].size().y > size_was.y and canvas.zoom == zoom_was, [size_was, canvas.cards["r1"].size(), canvas.zoom])
-	check("so does the project box", canvas.lot_rects[0]["rect"].size.y > lot_was.size.y, [lot_was, canvas.lot_rects[0]["rect"]])
+	check("so does the project box", canvas.project_boxes[0]["rect"].size.y > box_was.size.y, [box_was, canvas.project_boxes[0]["rect"]])
 	check("the camera stays put", canvas.pos == pos_was, canvas.pos)
 	press(KEY_MINUS)
 	press(KEY_MINUS)

@@ -37,7 +37,7 @@ mouse_filter = 2
 
 [node name="World" type="Node2D" parent="."]
 
-[node name="Lots" type="Node2D" parent="World"]
+[node name="Projects" type="Node2D" parent="World"]
 
 [node name="Belt" type="Node2D" parent="World"]
 script = ExtResource("5")

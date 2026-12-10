@@ -1,11 +1,16 @@
-## The infinite canvas: every live hc terminal as a card, grouped into one lot
+## The infinite canvas: every live hc terminal as a card, grouped into one box
 ## per project, on a floor the camera pans and zooms across.
 ##
 ## The wheel pans (Shift+wheel sideways); Ctrl+wheel or a pinch zooms about
 ## the pointer, and over a typing card's screen the mouse (wheel included, but
 ## not Ctrl+wheel) goes to its terminal; dragging empty floor (or with the middle button)
-## pans; dragging a title bar moves a card, and dragging its corner resizes
-## the terminal; both are kept in user://layout.json. The × in a title bar
+## pans; dragging a title bar moves a card, dragging a project's header moves
+## the project with its cards, and dragging a card's corner resizes the
+## terminal. A project's box always wraps its cards. Where the operator put
+## projects and cards is foreman's (the FloorLayout stream, the CanvasPlace
+## call); a resized grid is kept in user://layout.json. Tidy (the button in a
+## project's header, T for every project) forgets those places, and the cards
+## flow into rows again. The × in a title bar
 ## closes the terminal, after a second click when that would end an agent or
 ## a running command. Double-click a card to fly to it, empty
 ## floor (or F) to see everything. C toggles the CRT look. Click a live card's
@@ -19,7 +24,7 @@
 ## on screen (`Lod.snap_zoom`), where each card draws its text 1:1 and its
 ## frame wraps it.
 ##
-## The busiest project's lot (or the one `--project=<name>` names) shows its
+## The busiest project's box (or the one `--project=<name>` names) shows its
 ## pipeline as a production line, from foreman's UI contract (`ui_client.gd`):
 ## the Factory stream says where each task stands, the Pipeline stream where
 ## each block is, and the card of each task's agent stands under its block,
@@ -44,14 +49,14 @@ const MAX_ZOOM := 4.0
 const EASE := 14.0
 const ZOOM_STEP := 1.15       # Ctrl+wheel, per notch
 const PAN_STEP := 90.0        # wheel, screen pixels per notch
-const NAME_PX := 15.0         # floating lot names, in screen pixels
+const NAME_PX := 15.0         # floating project names, in screen pixels
 const SNAP_AFTER := 0.15      # how long the camera is still before it snaps to a font's zoom
 const FONT_NOTE_S := 3.0      # how long the HUD announces a font size change
 
 @onready var camera: Camera2D = $Camera
 @onready var floor_rect: ColorRect = $Floor/Rect
 @onready var world: Node2D = $World
-@onready var lots: Node2D = $World/Lots
+@onready var project_layer: Node2D = $World/Projects
 @onready var names: Node2D = $Names
 @onready var hud: Label = $Hud/Label
 @onready var feed: Node = $Feed
@@ -61,8 +66,10 @@ const FONT_NOTE_S := 3.0      # how long the HUD announces a font size change
 
 var cards := {}            # address -> card node
 var places := {}           # address -> Rect2, from Layout.arrange
-var lot_rects := []        # [{ name, rect }]
-var moved := {}            # address -> Vector2, cards the operator dragged
+var project_boxes := []    # [{ name, rect, origin }]
+var project_of := {}       # address -> the project whose box holds the card
+var spots := Layout.no_spots()   # the operator's places, from foreman's FloorLayout
+var _spots_seen := false   # the FloorLayout stream has answered
 var held := {}             # Terminals.key_of -> Vector2i, grids the operator resized terminals to
 var crt := false
 ## The world font size: a terminal's cells are that font's cells against the
@@ -89,6 +96,9 @@ var anchor = null          # [world point, screen point] held still while zoomin
 
 var _panning := false
 var _dragging := ""        # address of the card being moved
+var _moving := ""          # name of the project being moved by its header, or by a belt card
+var _move_project := ""    # the project whose box a card or header drag changes
+var _move_started := false # the pointer has moved since the press
 var _resizing := ""        # address of the card whose corner is dragged
 var _drag_offset := Vector2.ZERO
 var _fitted := false
@@ -101,7 +111,7 @@ func _ready() -> void:
 	_apply_theme()
 	_load_view()
 	_load_settings()
-	lots.draw.connect(_draw_lots)
+	project_layer.draw.connect(_draw_projects)
 	names.draw.connect(_draw_names)
 	feed.changed.connect(_on_terminals)
 	feed.down.connect(func(reason): feed_note = reason)
@@ -110,6 +120,7 @@ func _ready() -> void:
 			_wanted = arg.trim_prefix("--project=")
 	ui.state.connect(func(text): factory_note = "" if text == "live" else "foreman: " + text)
 	ui.stream("Factory", null, _on_factory, func(why): factory_note = "Factory: " + why)
+	ui.stream("FloorLayout", null, _on_layout, func(why): factory_note = "FloorLayout: " + why)
 	plugins.pan_to.connect(pan_to_project)
 	plugins.focus_terminal.connect(focus_terminal)
 	plugins.attach.connect(attach_terminal)
@@ -152,6 +163,7 @@ func _on_terminals(terminals: Dictionary) -> void:
 			card.held = held.get(Terminals.key_of(terminals[address]), Vector2i.ZERO)
 		else:
 			cards[address].set_record(terminals[address])
+	_forget_stale(terminals)
 	_relayout(terminals, fresh)
 	plugins.set_terminals(terminals)
 	if _awaited != "" and cards.has(_awaited):
@@ -208,27 +220,29 @@ func _line_of(terminals: Dictionary) -> Dictionary:
 
 
 ## Moves every card to its place. A new card appears there; one that already
-## stood somewhere slides, so a terminal joining a lot visibly makes room.
+## stood somewhere slides, so a terminal joining a project visibly makes room.
 func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	var screen := get_viewport_rect().size
 	belt_line = _line_of(terminals)
-	var placed := Layout.arrange(terminals, Layout.sizes_of(terminals, font_size, held), moved, screen.x / screen.y, belt_line)
+	var placed := Layout.arrange(terminals, Layout.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line)
 	places = placed["cards"]
-	lot_rects = placed["lots"]
+	project_boxes = placed["projects"]
+	project_of = placed["project_of"]
 	belt.visible = not belt_line.is_empty()
 	if not belt_line.is_empty():
-		for lot in lot_rects:
-			if lot["name"] == project:
-				belt.position = lot["rect"].position + Vector2(0, Layout.LOT_HEADER)
+		for box in project_boxes:
+			if box["name"] == project:
+				belt.position = box["origin"] + Vector2(0, Layout.PROJECT_HEADER)
 		belt.show_reading(drawing, belt_line["tokens"], belt_line["leaders"])
 	for address in places:
 		var card: Node2D = cards[address]
 		var to: Vector2 = places[address].position
-		if fresh.has(address) or address == _dragging:
+		# What the hand moves follows it at once, not 0.35 s behind.
+		if fresh.has(address) or address == _dragging or (_moving != "" and project_of[address] == _moving):
 			card.position = to
 		elif card.position != to:
 			create_tween().tween_property(card, "position", to, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	lots.queue_redraw()
+	project_layer.queue_redraw()
 	names.queue_redraw()
 
 
@@ -241,31 +255,37 @@ func _apply_theme() -> void:
 	hud.add_theme_color_override("font_color", Colours.role("label"))
 
 
-## Close up, each lot's name sits in its header above the cards.
-func _draw_lots() -> void:
+## Each project's box, with its name in the header above the cards, and a Tidy
+## button when the operator has placed something in it.
+func _draw_projects() -> void:
 	var font := Fonts.ui()
-	for lot in lot_rects:
-		var r: Rect2 = lot["rect"].grow(60)
-		lots.draw_rect(r, Colours.role("lot_fill"))
-		lots.draw_rect(r, Colours.role("lot_edge"), false, 4.0)
+	for box in project_boxes:
+		var r: Rect2 = box["rect"].grow(Layout.PROJECT_MARGIN)
+		project_layer.draw_rect(r, Colours.role("project_fill"))
+		project_layer.draw_rect(r, Colours.role("project_edge"), false, 4.0)
 		if not _names_float():
-			lots.draw_string(font, r.position + Vector2(60, 150), lot["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 120, 110, Colours.role("label"))
+			project_layer.draw_string(font, r.position + Vector2(60, 150), box["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 120 - Layout.TIDY_SIZE.x, 110, Colours.role("label"))
+		if _is_placed(box["name"]):
+			var button := Layout.tidy_rect(box["rect"])
+			project_layer.draw_rect(button, Colours.role("plate"))
+			project_layer.draw_rect(button, Colours.role("project_edge"), false, 4.0)
+			project_layer.draw_string(font, button.position + Vector2(40, 90), "Tidy", HORIZONTAL_ALIGNMENT_LEFT, button.size.x - 80, 80, Colours.role("text"))
 
 
 ## Far out, the header text would be a few pixels tall, so each name floats
-## over the middle of its lot at a fixed screen size, like a map label.
+## over the middle of its box at a fixed screen size, like a map label.
 func _draw_names() -> void:
 	if not _names_float():
 		return
 	var font := Fonts.ui()
 	var px := NAME_PX / zoom
-	for lot in lot_rects:
-		var r: Rect2 = lot["rect"]
-		var width := font.get_string_size(lot["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(px)).x
+	for box in project_boxes:
+		var r: Rect2 = box["rect"]
+		var width := font.get_string_size(box["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(px)).x
 		width = minf(width, r.size.x)
 		var at := Vector2(r.get_center().x - width * 0.5, r.position.y + px * 1.1)
 		names.draw_rect(Rect2(at - Vector2(px * 0.4, px * 1.05), Vector2(width + px * 0.8, px * 1.5)), Colours.role("plate"))
-		names.draw_string(font, at, lot["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x, int(px), Colours.role("text"))
+		names.draw_string(font, at, box["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x, int(px), Colours.role("text"))
 
 
 func _names_float() -> bool:
@@ -287,11 +307,11 @@ func fit(rect: Rect2, now := false) -> void:
 		pos = goal_pos
 
 
-## Flies the camera to a project's lot. False when the canvas has no such lot.
+## Flies the camera to a project's box. False when the canvas has no such project.
 func pan_to_project(name: String) -> bool:
-	for lot in lot_rects:
-		if lot["name"] == name:
-			fit(lot["rect"].grow(60))
+	for box in project_boxes:
+		if box["name"] == name:
+			fit(box["rect"].grow(Layout.PROJECT_MARGIN))
 			return true
 	return false
 
@@ -343,7 +363,7 @@ func _ease_camera(delta: float) -> void:
 	else:
 		pos = pos.lerp(goal_pos, k)
 	if zoom != before:
-		lots.queue_redraw()
+		project_layer.queue_redraw()
 		names.queue_redraw()
 	camera.zoom = Vector2(zoom, zoom)
 	camera.position = pos
@@ -398,8 +418,8 @@ func view_rect() -> Rect2:
 
 func _all_bounds() -> Rect2:
 	var rects := []
-	for lot in lot_rects:
-		rects.append(lot["rect"])
+	for box in project_boxes:
+		rects.append(box["rect"])
 	for address in cards:
 		rects.append(Rect2(cards[address].position, cards[address].size()))
 	return Layout.bounds(rects).grow(200)
@@ -578,11 +598,9 @@ func _on_button(event: InputEventMouseButton) -> void:
 			_panning = event.pressed
 		MOUSE_BUTTON_LEFT:
 			if not event.pressed:
-				if _dragging != "":
-					_save_view()
 				if _resizing != "":
 					_finish_resize()
-				_dragging = ""
+				_finish_move()
 				_panning = false
 				return
 			var at := screen_to_world(event.position)
@@ -602,8 +620,7 @@ func _on_button(event: InputEventMouseButton) -> void:
 				fit(Rect2(cards[hit].position, cards[hit].size()) if hit != "" else _all_bounds())
 				return
 			if hit != "" and at.y - cards[hit].position.y <= Layout.TITLE_H:
-				_dragging = hit
-				_drag_offset = at - cards[hit].position
+				_begin_move(hit, at)
 				world.move_child(cards[hit], -1)
 				if hit != typing_card:
 					type_into("")
@@ -611,17 +628,19 @@ func _on_button(event: InputEventMouseButton) -> void:
 				type_into(hit if cards[hit].is_live() else "")
 			else:
 				type_into("")
-				_panning = true
+				var name := _project_header_at(at)
+				if name != "":
+					_header_press(name, at)
+				else:
+					_panning = true
 
 
 func _on_motion(event: InputEventMouseMotion) -> void:
 	if _resizing != "":
 		var card: Node2D = cards[_resizing]
 		card.preview = Layout.grid_for(screen_to_world(event.position) - card.position - Vector2(0, Layout.TITLE_H), font_size, _grid_cap())
-	elif _dragging != "":
-		var card: Node2D = cards[_dragging]
-		card.position = screen_to_world(event.position) - _drag_offset
-		moved[_dragging] = card.position
+	elif _moving != "" or _dragging != "":
+		_move_to(screen_to_world(event.position))
 	elif _panning:
 		_pan_by(-event.relative)
 	var hit := _card_at(screen_to_world(event.position))
@@ -639,10 +658,8 @@ func _on_key(event: InputEventKey) -> void:
 			crt = not crt
 			for address in cards:
 				cards[address].crt = crt
-		KEY_R:
-			moved = {}
-			_save_view()
-			_relayout(feed.terminals)
+		KEY_T:
+			tidy("")
 		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
 			_zoom_at(1.25, get_viewport_rect().size * 0.5)
 		KEY_MINUS, KEY_KP_SUBTRACT:
@@ -700,6 +717,135 @@ func _card_at(at: Vector2) -> String:
 	return ""
 
 
+# --- placing projects and cards ----------------------------------------------
+
+## A press on a card's title bar. A card on the belt stands where the belt
+## puts it, so its drag moves its project instead.
+func _begin_move(address: String, at: Vector2) -> void:
+	_move_project = project_of[address]
+	if belt_line.get("cards", {}).has(address):
+		_moving = _move_project
+		_drag_offset = at - _origin_of(_move_project)
+	else:
+		_dragging = address
+		_drag_offset = at - cards[address].position
+
+
+## A press on a project's header: its Tidy button, or the start of a drag.
+func _header_press(name: String, at: Vector2) -> void:
+	var box := _box_of(name)
+	if _is_placed(name) and Layout.tidy_rect(box["rect"]).has_point(at):
+		tidy(name)
+		return
+	_moving = name
+	_move_project = name
+	_drag_offset = at - box["origin"]
+
+
+## The pointer is at `at` during a project or card drag. The first move places
+## the project where it stands, so the box does not follow the flow while a
+## card is dragged out of it.
+func _move_to(at: Vector2) -> void:
+	var name := _move_project
+	if not spots["projects"].has(name):
+		spots["projects"][name] = _box_of(name)["origin"]
+	if _moving != "":
+		spots["projects"][name] = at - _drag_offset
+	else:
+		spots["terminals"][Terminals.key_of(cards[_dragging].record)] = at - _drag_offset - spots["projects"][name]
+	_move_started = true
+	_relayout(feed.terminals)
+
+
+## The button went up: the places the drag changed go to foreman.
+func _finish_move() -> void:
+	if _move_started:
+		var keys := []
+		if _dragging != "":
+			keys.append(Terminals.key_of(cards[_dragging].record))
+		var edit := Layout.place_payload(spots, [_move_project], keys)
+		_dragging = ""
+		_moving = ""
+		_move_started = false
+		_edit_places(edit)
+	_dragging = ""
+	_moving = ""
+	_move_project = ""
+	_move_started = false
+
+
+## Forgets the places the operator gave `name`'s box and cards, or, with no
+## name, every project's: the cards flow into rows again and the projects
+## pack into the window's shape.
+func tidy(name := "") -> void:
+	var keys := []
+	for address in cards:
+		if name != "" and project_of.get(address) == name:
+			keys.append(Terminals.key_of(cards[address].record))
+	_edit_places(Layout.forget_payload(spots, name, keys))
+
+
+## Applies a CanvasPlace payload here and sends it to foreman, which keeps
+## the places. Offline, the places last until the next FloorLayout value.
+func _edit_places(payload: Dictionary) -> void:
+	if payload["projects"].is_empty() and payload["terminals"].is_empty():
+		return
+	Layout.apply(spots, payload)
+	ui.send_call("CanvasPlace", payload)
+	_relayout(feed.terminals)
+
+
+## foreman's FloorLayout: the places of every client's drags. A drag in
+## progress keeps its own; its release is sent and comes back.
+func _on_layout(value: Dictionary) -> void:
+	if _move_started:
+		return
+	spots = Layout.spots_of(value)
+	_spots_seen = true
+	_forget_stale(feed.terminals)
+	_relayout(feed.terminals)
+
+
+## A terminal's spot is keyed by its address and creation time, so one whose
+## terminal has gone is never read again; foreman is told to drop it. Nothing
+## is dropped before both the terminals and the places have arrived.
+func _forget_stale(terminals: Dictionary) -> void:
+	if not _spots_seen or terminals.is_empty():
+		return
+	var live := {}
+	for address in terminals:
+		live[Terminals.key_of(terminals[address])] = true
+	var stale := { "projects": {}, "terminals": {} }
+	for key in spots["terminals"]:
+		if not live.has(key):
+			stale["terminals"][key] = null
+	_edit_places(stale)
+
+
+func _box_of(name: String) -> Dictionary:
+	for box in project_boxes:
+		if box["name"] == name:
+			return box
+	return {}
+
+
+func _origin_of(name: String) -> Vector2:
+	return _box_of(name).get("origin", Vector2.ZERO)
+
+
+## Whether the operator has placed `name` or one of its cards.
+func _is_placed(name: String) -> bool:
+	return spots["projects"].has(name)
+
+
+## The project whose header is under a world point, or "".
+func _project_header_at(at: Vector2) -> String:
+	for i in range(project_boxes.size() - 1, -1, -1):
+		if Layout.header_rect(project_boxes[i]["rect"]).has_point(at):
+			return project_boxes[i]["name"]
+	return ""
+
+
 # --- resizing and closing --------------------------------------------------
 
 func _finish_resize() -> void:
@@ -741,36 +887,32 @@ func close_card(address: String) -> void:
 	if address == typing_card:
 		type_into("")
 	held.erase(Terminals.key_of(card.record))
-	moved.erase(address)
 	_save_view()
+	_edit_places({ "projects": {}, "terminals": { Terminals.key_of(card.record): null } })
 	OS.create_process("sh", PackedStringArray(["-c", "hc kill \"$1\"; hc rm \"$1\"", "sh", address]))
 
 
 # --- the canvas's own view state -------------------------------------------
 
-## user://layout.json: { moved: {address: [x, y]}, held: {key: [cols, rows]} },
-## where a key is Terminals.key_of: holds on terminals that are gone never
-## match a new one, and are dropped at the next save.
+## user://layout.json: { held: {key: [cols, rows]} }, where a key is
+## Terminals.key_of: holds on terminals that are gone never match a new one,
+## and are dropped at the next save. Where projects and cards stand is
+## foreman's, not kept here.
 func _load_view() -> void:
-	moved = {}
 	held = {}
 	if not FileAccess.file_exists(VIEW_FILE):
 		return
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(VIEW_FILE))
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
-	for address in parsed.get("moved", {}):
-		var p = parsed["moved"][address]
-		if typeof(p) == TYPE_ARRAY and p.size() == 2:
-			moved[address] = Vector2(p[0], p[1])
 	for key in parsed.get("held", {}):
 		var g = parsed["held"][key]
 		if typeof(g) == TYPE_ARRAY and g.size() == 2:
 			held[key] = Vector2i(int(g[0]), int(g[1]))
 
 
-## user://settings.json: { font_size }. Kept apart from layout.json, which
-## holds the operator's arrangement and resets with R.
+## user://settings.json: { font_size }. Kept apart from layout.json, whose
+## holds go with their terminals.
 func _load_settings() -> void:
 	if not FileAccess.file_exists(SETTINGS_FILE):
 		return
@@ -785,9 +927,7 @@ func _save_settings() -> void:
 
 
 func _save_view() -> void:
-	var out := { "moved": {}, "held": {} }
-	for address in moved:
-		out["moved"][address] = [moved[address].x, moved[address].y]
+	var out := { "held": {} }
 	var current := {}
 	for address in cards:
 		current[Terminals.key_of(cards[address].record)] = true
@@ -811,7 +951,7 @@ func _update_hud() -> void:
 		if cards[address].is_live():
 			live += 1
 	var line := "%d terminals in %d projects   %d live   %d%%   font %d   %s" % [
-		cards.size(), lot_rects.size(), live, roundi(zoom * 100.0), font_size, "CRT" if crt else ""]
+		cards.size(), project_boxes.size(), live, roundi(zoom * 100.0), font_size, "CRT" if crt else ""]
 	if typing_card != "":
 		line += "   typing into %s" % Terminals.title_of(cards[typing_card].record)
 	if not factory.is_empty():
@@ -827,4 +967,4 @@ func _update_hud() -> void:
 		line = "waiting for hc…\n" + line
 	if Time.get_ticks_msec() < _font_note_until:
 		line = "font size %d  ·  ctrl+= larger  ·  ctrl+- smaller  ·  ctrl+0 back to %d\n" % [font_size, Layout.FONT_SIZE] + line
-	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag corner resize · × close · click screen type · double-click fly · F fit · C crt · R reset layout · ctrl+= / ctrl+- / ctrl+0 font size"
+	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag project header move project · drag corner resize · × close · click screen type · double-click fly · F fit · C crt · T tidy · ctrl+= / ctrl+- / ctrl+0 font size"

@@ -205,9 +205,9 @@ func tour(out: String) -> void:
 	canvas.fit(canvas._all_bounds(), true)
 	await frames(30)
 	shot(out, "1-all")
-	for lot in canvas.lot_rects:
-		if lot["name"] == canvas.project:
-			canvas.fit(lot["rect"], true)
+	for box in canvas.project_boxes:
+		if box["name"] == canvas.project:
+			canvas.fit(box["rect"], true)
 	await frames(60)
 	shot(out, "2-line")
 	var line: Dictionary = canvas.belt_line.get("blocks", {})

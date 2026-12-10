@@ -11,7 +11,7 @@ const JsonSchema := preload("res://src/json_schema.gd")
 ## The streams the canvas reads, by Rpc tag, each with the schema file it
 ## decodes against (`contract/<file>.schema.json`). A call the canvas makes has
 ## a schema file too, named the same way, for `schema_of`.
-const STREAMS := { "Factory": "Factory", "Pipeline": "Pipeline", "Views": "PluginFrame" }
+const STREAMS := { "Factory": "Factory", "FloorLayout": "FloorLayout", "Pipeline": "Pipeline", "Views": "PluginFrame" }
 
 static var _schemas := {}
 

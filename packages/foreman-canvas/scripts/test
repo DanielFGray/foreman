@@ -23,7 +23,7 @@ if ! command -v xvfb-run >/dev/null; then
   exit 0
 fi
 display() {
-  # Dragging a card writes user://layout.json; keep that out of the user's own.
+  # Resizing a card writes user://layout.json; keep that out of the user's own.
   data="$(mktemp -d)"
   XDG_DATA_HOME="$data" xvfb-run -a -s '-screen 0 1600x1000x24' \
     godot --rendering-driver opengl3 --path "$here" --script "$1" -- "${@:2}" 2>&1 | quiet

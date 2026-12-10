@@ -73,7 +73,12 @@ The procedures are of two kinds:
   - `FloorLayout`: where the operator placed each project's card on the floor
     (`src/floor-layout.ts`), read from `floor-layout.json` beside the config file
     (`FOREMAN_FLOOR_LAYOUT` overrides). The `FloorPlace { places }` call saves
-    the places one drop changed in one write.
+    the places one drop changed in one write. The same file holds the Godot
+    canvas's arrangement under `canvas`, apart from the floor's cards because the
+    two draw at other scales: a place per project (the origin of its box) and
+    per terminal (its card's offset from its project's origin, keyed
+    `address@created_ms`). `CanvasPlace { projects, terminals }` sets a place or,
+    given null, forgets it, in one write.
   - `Pipeline { project }`: what `foreman pipeline show --json` prints for the
     project, sent again when a change to the pipelines, drafts or commands file
     changes it.
