@@ -13,6 +13,8 @@ import { type Authored, EMPTY_FLEET, type FleetState } from "./dispatcher/index.
 import type { Worker } from "./fleet.ts";
 import type { Item } from "./records.ts";
 import type { Tracker } from "./tracker.ts";
+import { type Policy, setProjectStep } from "./policy.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { publishedOf } from "./published.ts";
 import type { Published, PublishedRow } from "./published-schema.ts";
 import { statusLines } from "./commands.ts";
@@ -55,6 +57,8 @@ interface Setup {
   readonly worker?: boolean;
   /** What the dispatcher's author answers; it starts the rung asked for, else `cheap`. */
   readonly answer?: Authored;
+  /** Draws the worktree example for `fibrae` and changes the policy it runs under. */
+  readonly drawn?: (policy: Policy) => Policy;
 }
 
 /**
@@ -74,8 +78,20 @@ const doubles = (setup: Setup) =>
       state: yield* SubscriptionRef.make<FleetState>({
         ...EMPTY_FLEET,
         queue: setup.queued ?? [],
+        pipelines:
+          setup.drawn === undefined
+            ? new Map()
+            : new Map([
+                [
+                  "fibrae",
+                  { _tag: "Runs", pipeline: EXAMPLE_PIPELINES.worktree, drawn: true } as const,
+                ],
+              ]),
         yours: setup.parked ?? [],
-        policy: { ...EMPTY_FLEET.policy, slots: setup.slots ?? EMPTY_FLEET.policy.slots },
+        policy: (setup.drawn ?? ((policy: Policy) => policy))({
+          ...EMPTY_FLEET.policy,
+          slots: setup.slots ?? EMPTY_FLEET.policy.slots,
+        }),
         workers: Array.from({ length: setup.busy ?? 0 }, (_, index) =>
           busyWorker(`ts-busy${index}`),
         ),
@@ -335,6 +351,35 @@ describe("foreman dispatch", () => {
     });
     expect(refused).toEqual(Option.none());
     expect(authored).toEqual([{ task: "ts-1", rung: Option.none() }]);
+  });
+
+  test("a task whose author step is off is refused, and no author is asked", async () => {
+    const { refused, authored } = await dispatch("ts-1", {
+      queued: [task("ts-1")],
+      drawn: (policy) => setProjectStep(policy, "fibrae", "author", "off"),
+    });
+    expect(refused).toEqual(
+      Option.some("the author step is off: set it with foreman policy, then dispatch again"),
+    );
+    expect(authored).toEqual([]);
+  });
+
+  test("a task whose author step asks is refused with the way to approve it", async () => {
+    const { refused, authored } = await dispatch("ts-1", {
+      queued: [task("ts-1")],
+      drawn: (policy) => setProjectStep(policy, "fibrae", "author", "ask"),
+    });
+    expect(refused).toEqual(Option.some("the author step asks first: foreman approve ts-1"));
+    expect(authored).toEqual([]);
+  });
+
+  test("a task whose author step is on starts its author under a drawn pipeline", async () => {
+    const { refused, authored } = await dispatch("ts-1", {
+      queued: [task("ts-1")],
+      drawn: (policy) => setProjectStep(policy, "fibrae", "author", "on"),
+    });
+    expect(refused).toEqual(Option.none());
+    expect(authored).toHaveLength(1);
   });
 
   test("a parked task is refused with the way to unpark it", async () => {

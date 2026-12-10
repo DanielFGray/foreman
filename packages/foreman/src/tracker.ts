@@ -36,86 +36,158 @@ export type TaskAddStatus = typeof TaskAddStatus.Type;
  */
 export class Tracker extends Context.Service<
   Tracker,
-  {
-    /**
-     * Reads `project` anew. The reads after it answer from what it read until
-     * the next refresh or a write in the project, so the dispatcher calls it
-     * once at the start of each reading of the world. Its failure says the
-     * tracker did not answer: the dispatcher then takes no step in the project.
-     * A tracker that reads its store on every call has nothing to refresh.
-     */
-    readonly refresh: (project: string) => Effect.Effect<void, TrackerError>;
-    /** One task, or nothing when the tracker has no such task. */
-    readonly lookup: (task: string) => Effect.Effect<Option.Option<Item>, TrackerError>;
-    readonly list: (filter: ListFilterInput) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
-    /** Tasks with a label, including closed tasks the normal project snapshot omits. */
-    readonly labeled: (
-      project: string,
-      label: string,
-    ) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
-    /** Every dependency edge from an item of `project`, whatever the status of either end. */
-    readonly dependencies: (
-      project: string,
-    ) => Effect.Effect<ReadonlyArray<Dependency>, TrackerError>;
-    /** Unblocked, unclaimed tasks, in every project or in one. */
-    readonly ready: (
-      project: string | undefined,
-    ) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
-    readonly logs: (task: string) => Effect.Effect<ReadonlyArray<LogEntry>, TrackerError>;
-    /** Creates a task and answers its id. */
-    readonly add: (task: {
-      readonly project: string;
-      readonly title: string;
-      readonly description: string;
-      readonly labels: ReadonlyArray<string>;
+  TrackerBase &
+    Writes & {
       /**
-       * The status the task is filed in: `open`, or `proposed`, which holds it
-       * out of the queue until the operator opens it. Absent means `open`.
+       * What `project`'s tracker can do beyond the base surface, read off the
+       * adapter that serves it (`supportOf`), so a front end greys out the rest.
        */
-      readonly status?: TaskAddStatus;
-    }) => Effect.Effect<string, TrackerError>;
-    /**
-     * The status moves. Each skips a task that already has the status it
-     * leads to, so a caller need not check the status first.
-     *
-     * Takes the task out of ready work. Open, done and
-     * canceled work may all be claimed — done or canceled when an unread
-     * branch on them needs a reader.
-     *
-     * Answers only once a read of the task shows the claim, because a tracker
-     * whose reads lag its writes would otherwise show the task as ready to
-     * the next dispatch, which starts a second worker on it. An adapter whose
-     * reads can lag re-reads until the claim shows, and fails with a
-     * `TrackerError` after 30 seconds; the claim then stays, and the release
-     * of stale claims reopens it. `TasksTracker` writes in one SQL
-     * transaction on the connection it reads from, so its write is its read.
-     */
-    readonly claim: (task: string) => Effect.Effect<void, TrackerError>;
-    /**
-     * Records that `second` waits for `first`: `dependencies` then lists the
-     * edge, and `second` is not ready while `first` is open. Recording an
-     * edge that exists changes nothing. Both ends are in one tracker; the
-     * router refuses an edge across two.
-     */
-    readonly blocks: (first: string, second: string) => Effect.Effect<void, TrackerError>;
-    /** Puts the task back among the ready work. */
-    readonly reopen: (task: string) => Effect.Effect<void, TrackerError>;
-    readonly complete: (task: string) => Effect.Effect<void, TrackerError>;
-    /** Closes the task as not to be done: `canceled` in tasks, closed as not planned on GitHub. */
-    readonly cancel: (task: string) => Effect.Effect<void, TrackerError>;
-    readonly label: (task: string, label: string) => Effect.Effect<void, TrackerError>;
-    readonly unlabel: (task: string, label: string) => Effect.Effect<void, TrackerError>;
-    /** Rewrites the task's labels in one write, answering the ones it carried before. */
-    readonly relabel: (
-      task: string,
-      change: (labels: ReadonlyArray<string>) => ReadonlyArray<string>,
-    ) => Effect.Effect<ReadonlyArray<string>, TrackerError>;
-    /** Appends to the task's log. Also counts as activity. */
-    readonly log: (task: string, message: string) => Effect.Effect<void, TrackerError>;
-    /** The web page of the task in its tracker, or nothing when the tracker has none. */
-    readonly url: (task: string) => Effect.Effect<Option.Option<string>, TrackerError>;
-  }
+      readonly supports: (project: string) => Effect.Effect<Support, TrackerError>;
+    }
 >()("Tracker") {}
+
+/** The part of the tracker surface every adapter implements. */
+export interface TrackerBase {
+  /**
+   * Reads `project` anew. The reads after it answer from what it read until
+   * the next refresh or a write in the project, so the dispatcher calls it
+   * once at the start of each reading of the world. Its failure says the
+   * tracker did not answer: the dispatcher then takes no step in the project.
+   * A tracker that reads its store on every call has nothing to refresh.
+   */
+  readonly refresh: (project: string) => Effect.Effect<void, TrackerError>;
+  /** One task, or nothing when the tracker has no such task. */
+  readonly lookup: (task: string) => Effect.Effect<Option.Option<Item>, TrackerError>;
+  readonly list: (filter: ListFilterInput) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
+  /** Tasks with a label, including closed tasks the normal project snapshot omits. */
+  readonly labeled: (
+    project: string,
+    label: string,
+  ) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
+  /** Every dependency edge from an item of `project`, whatever the status of either end. */
+  readonly dependencies: (
+    project: string,
+  ) => Effect.Effect<ReadonlyArray<Dependency>, TrackerError>;
+  /** Unblocked, unclaimed tasks, in every project or in one. */
+  readonly ready: (project: string | undefined) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
+  readonly logs: (task: string) => Effect.Effect<ReadonlyArray<LogEntry>, TrackerError>;
+  /** Creates a task and answers its id. */
+  readonly add: (task: {
+    readonly project: string;
+    readonly title: string;
+    readonly description: string;
+    readonly labels: ReadonlyArray<string>;
+    /**
+     * The status the task is filed in: `open`, or `proposed`, which holds it
+     * out of the queue until the operator opens it. Absent means `open`.
+     */
+    readonly status?: TaskAddStatus;
+  }) => Effect.Effect<string, TrackerError>;
+  /**
+   * The status moves. Each skips a task that already has the status it
+   * leads to, so a caller need not check the status first.
+   *
+   * Takes the task out of ready work. Open, done and
+   * canceled work may all be claimed — done or canceled when an unread
+   * branch on them needs a reader.
+   *
+   * Answers only once a read of the task shows the claim, because a tracker
+   * whose reads lag its writes would otherwise show the task as ready to
+   * the next dispatch, which starts a second worker on it. An adapter whose
+   * reads can lag re-reads until the claim shows, and fails with a
+   * `TrackerError` after 30 seconds; the claim then stays, and the release
+   * of stale claims reopens it. `TasksTracker` writes in one SQL
+   * transaction on the connection it reads from, so its write is its read.
+   */
+  readonly claim: (task: string) => Effect.Effect<void, TrackerError>;
+  /**
+   * Records that `second` waits for `first`: `dependencies` then lists the
+   * edge, and `second` is not ready while `first` is open. Recording an
+   * edge that exists changes nothing. Both ends are in one tracker; the
+   * router refuses an edge across two.
+   */
+  readonly blocks: (first: string, second: string) => Effect.Effect<void, TrackerError>;
+  /** Puts the task back among the ready work. */
+  readonly reopen: (task: string) => Effect.Effect<void, TrackerError>;
+  readonly complete: (task: string) => Effect.Effect<void, TrackerError>;
+  /** Closes the task as not to be done: `canceled` in tasks, closed as not planned on GitHub. */
+  readonly cancel: (task: string) => Effect.Effect<void, TrackerError>;
+  readonly label: (task: string, label: string) => Effect.Effect<void, TrackerError>;
+  readonly unlabel: (task: string, label: string) => Effect.Effect<void, TrackerError>;
+  /** Rewrites the task's labels in one write, answering the ones it carried before. */
+  readonly relabel: (
+    task: string,
+    change: (labels: ReadonlyArray<string>) => ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string>, TrackerError>;
+  /** Appends to the task's log. Also counts as activity. */
+  readonly log: (task: string, message: string) => Effect.Effect<void, TrackerError>;
+  /** The web page of the task in its tracker, or nothing when the tracker has none. */
+  readonly url: (task: string) => Effect.Effect<Option.Option<string>, TrackerError>;
+}
+
+/**
+ * Writes some trackers cannot make. An adapter that makes one implements it;
+ * an adapter that cannot leaves it out, and `supportOf` reads the difference.
+ */
+export interface Writes {
+  /** Changes the text fields named; one left out is kept, an empty definition of done clears it. */
+  readonly edit: (task: string, change: TaskEdit) => Effect.Effect<void, TrackerError>;
+  /** 1 is high, 3 is low. */
+  readonly setPriority: (task: string, priority: number) => Effect.Effect<void, TrackerError>;
+  /** Holds the task out of the queue until the operator opens it. */
+  readonly propose: (task: string) => Effect.Effect<void, TrackerError>;
+  /** Takes the task back to being scoped; it is not ready work. */
+  readonly draft: (task: string) => Effect.Effect<void, TrackerError>;
+}
+
+export interface TaskEdit {
+  readonly title?: string;
+  readonly description?: string;
+  readonly definitionOfDone?: string;
+}
+
+/** What one tracker serves: the base surface and the writes it makes. */
+export type Adapter = TrackerBase & Partial<Writes>;
+
+/** Types an adapter's object, so what it lacks of `Writes` stays visible to `supportOf`. */
+export const defineAdapter = (adapter: Adapter): Adapter => adapter;
+
+export const EDITABLE_FIELDS = [
+  "title",
+  "description",
+  "definitionOfDone",
+  "priority",
+  "labels",
+] as const;
+export const MOVES = ["open", "start", "done", "cancel", "propose", "draft"] as const;
+
+/** The fields a project's tasks can be changed in, and the status moves they take. */
+export const Support = S.Struct({
+  fields: S.Array(S.Literals(EDITABLE_FIELDS)),
+  moves: S.Array(S.Literals(MOVES)),
+});
+export type Support = typeof Support.Type;
+
+/**
+ * What an adapter supports, from the writes it implements: an adapter that
+ * gains a write gains the support, with no list to update. The base surface
+ * (labels, open, start, done, cancel) is every adapter's.
+ */
+export const supportOf = (adapter: Adapter): Support => ({
+  fields: [
+    ...(adapter.edit ? (["title", "description", "definitionOfDone"] as const) : []),
+    ...(adapter.setPriority ? (["priority"] as const) : []),
+    "labels",
+  ],
+  moves: [
+    "open",
+    "start",
+    "done",
+    "cancel",
+    ...(adapter.propose ? (["propose"] as const) : []),
+    ...(adapter.draft ? (["draft"] as const) : []),
+  ],
+});
 
 /**
  * The `tasks` package's store as the tracker.
@@ -124,67 +196,70 @@ export class Tracker extends Context.Service<
  * so a records write and a status move inside one `withTransaction` on that
  * connection commit or roll back together.
  */
-export const TasksTracker: Effect.Effect<Tracker["Service"], never, Tasks> = Effect.gen(
-  function* () {
-    const tasks = yield* Tasks;
+export const TasksTracker: Effect.Effect<Adapter, never, Tasks> = Effect.gen(function* () {
+  const tasks = yield* Tasks;
 
-    /** Runs a store call, naming the operation in its failure. */
-    const as =
-      (command: string) =>
-      <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, TrackerError> =>
-        effect.pipe(
-          Effect.mapError(
-            (cause) =>
-              new TrackerError({
-                command,
-                detail: cause instanceof TaskError ? cause.detail : String(cause),
-              }),
-          ),
-        );
-
-    /**
-     * Sends a status event, skipping it when the task already has the status
-     * the event leads to: claiming claimed work or reopening open work changes
-     * nothing, and the store would refuse it as a move from a status to itself.
-     */
-    const move = (event: TaskEvent, to: Status) => (task: string) =>
-      tasks.get(task).pipe(
-        Effect.flatMap((item) =>
-          Option.isSome(item) && item.value.status === to
-            ? Effect.void
-            : tasks.send(task, event).pipe(Effect.asVoid),
+  /** Runs a store call, naming the operation in its failure. */
+  const as =
+    (command: string) =>
+    <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, TrackerError> =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            new TrackerError({
+              command,
+              detail: cause instanceof TaskError ? cause.detail : String(cause),
+            }),
         ),
-        as(`${event} ${task}`),
       );
 
-    return Tracker.of({
-      refresh: () => Effect.void,
-      lookup: (task) => tasks.get(task).pipe(as(`show ${task}`)),
-      list: (filter) => tasks.list(filter).pipe(as(`list ${JSON.stringify(filter)}`)),
-      labeled: (project, label) =>
-        tasks.list({ project }).pipe(
-          Effect.map((items) => items.filter((item) => item.labels.includes(label))),
-          as(`list ${label}`),
-        ),
-      dependencies: (project) =>
-        tasks.allDependencies(project).pipe(as(`dependencies of ${project}`)),
-      ready: (project) => tasks.ready(project).pipe(as("ready")),
-      logs: (task) => tasks.logs(task).pipe(as(`show ${task}`)),
-      add: (task) => tasks.add(task).pipe(as(`add ${task.title}`)),
-      blocks: (first, second) =>
-        tasks.block(first, second).pipe(Effect.asVoid, as(`blocks ${first} ${second}`)),
-      claim: move("start", "in_progress"),
-      reopen: move("open", "open"),
-      complete: move("done", "done"),
-      cancel: move("cancel", "canceled"),
-      label: (task, label) => tasks.label(task, label).pipe(as(`label ${task} ${label}`)),
-      unlabel: (task, label) => tasks.unlabel(task, label).pipe(as(`unlabel ${task} ${label}`)),
-      relabel: (task, change) => tasks.relabel(task, change).pipe(as(`relabel ${task}`)),
-      log: (task, message) => tasks.log(task, message).pipe(as(`log ${task}`), Effect.asVoid),
-      url: () => Effect.succeedNone,
-    });
-  },
-);
+  /**
+   * Sends a status event, skipping it when the task already has the status
+   * the event leads to: claiming claimed work or reopening open work changes
+   * nothing, and the store would refuse it as a move from a status to itself.
+   */
+  const move = (event: TaskEvent, to: Status) => (task: string) =>
+    tasks.get(task).pipe(
+      Effect.flatMap((item) =>
+        Option.isSome(item) && item.value.status === to
+          ? Effect.void
+          : tasks.send(task, event).pipe(Effect.asVoid),
+      ),
+      as(`${event} ${task}`),
+    );
+
+  const adapter: Adapter = {
+    refresh: () => Effect.void,
+    lookup: (task) => tasks.get(task).pipe(as(`show ${task}`)),
+    list: (filter) => tasks.list(filter).pipe(as(`list ${JSON.stringify(filter)}`)),
+    labeled: (project, label) =>
+      tasks.list({ project }).pipe(
+        Effect.map((items) => items.filter((item) => item.labels.includes(label))),
+        as(`list ${label}`),
+      ),
+    dependencies: (project) =>
+      tasks.allDependencies(project).pipe(as(`dependencies of ${project}`)),
+    ready: (project) => tasks.ready(project).pipe(as("ready")),
+    logs: (task) => tasks.logs(task).pipe(as(`show ${task}`)),
+    add: (task) => tasks.add(task).pipe(as(`add ${task.title}`)),
+    blocks: (first, second) =>
+      tasks.block(first, second).pipe(Effect.asVoid, as(`blocks ${first} ${second}`)),
+    claim: move("start", "in_progress"),
+    reopen: move("open", "open"),
+    complete: move("done", "done"),
+    cancel: move("cancel", "canceled"),
+    label: (task, label) => tasks.label(task, label).pipe(as(`label ${task} ${label}`)),
+    unlabel: (task, label) => tasks.unlabel(task, label).pipe(as(`unlabel ${task} ${label}`)),
+    relabel: (task, change) => tasks.relabel(task, change).pipe(as(`relabel ${task}`)),
+    log: (task, message) => tasks.log(task, message).pipe(as(`log ${task}`), Effect.asVoid),
+    url: () => Effect.succeedNone,
+    edit: (task, change) => tasks.edit(task, change).pipe(as(`edit ${task}`)),
+    setPriority: (task, priority) => tasks.setPriority(task, priority).pipe(as(`priority ${task}`)),
+    propose: move("propose", "proposed"),
+    draft: move("draft", "draft"),
+  };
+  return adapter;
+});
 
 /**
  * The `Tracker` foreman runs on: each call goes to the adapter of its
@@ -247,7 +322,7 @@ export const ProjectTracker = Layer.effect(
  * of the fleet.
  */
 export const routeByProject = (
-  adapters: Readonly<Record<TrackerName, Tracker["Service"]>>,
+  adapters: Readonly<Record<TrackerName, Adapter>>,
   choices: Effect.Effect<Policy>,
 ): Tracker["Service"] => {
   const forProject = (project: string) =>
@@ -258,11 +333,7 @@ export const routeByProject = (
   };
   const byId =
     <A extends ReadonlyArray<unknown>, R>(
-      call: (
-        tracker: Tracker["Service"],
-        task: string,
-        ...rest: A
-      ) => Effect.Effect<R, TrackerError>,
+      call: (tracker: Adapter, task: string, ...rest: A) => Effect.Effect<R, TrackerError>,
     ) =>
     (task: string, ...rest: A) =>
       forId(task).pipe(Effect.flatMap((tracker) => call(tracker, task, ...rest)));
@@ -271,7 +342,7 @@ export const routeByProject = (
   const everywhere = (
     fromTasks: Effect.Effect<ReadonlyArray<Item>, TrackerError>,
     fromProject: (
-      tracker: Tracker["Service"],
+      tracker: Adapter,
       project: string,
     ) => Effect.Effect<ReadonlyArray<Item>, TrackerError>,
   ) =>
@@ -332,6 +403,31 @@ export const routeByProject = (
         }
         yield* adapters[from].blocks(first, second);
       }),
+    supports: (project) => forProject(project).pipe(Effect.map(supportOf)),
+    edit: (task, change) =>
+      forId(task).pipe(
+        Effect.flatMap((tracker) =>
+          tracker.edit ? tracker.edit(task, change) : unsupported("edit", task),
+        ),
+      ),
+    setPriority: (task, priority) =>
+      forId(task).pipe(
+        Effect.flatMap((tracker) =>
+          tracker.setPriority ? tracker.setPriority(task, priority) : unsupported("priority", task),
+        ),
+      ),
+    propose: (task) =>
+      forId(task).pipe(
+        Effect.flatMap((tracker) =>
+          tracker.propose ? tracker.propose(task) : unsupported("propose", task),
+        ),
+      ),
+    draft: (task) =>
+      forId(task).pipe(
+        Effect.flatMap((tracker) =>
+          tracker.draft ? tracker.draft(task) : unsupported("draft", task),
+        ),
+      ),
     claim: byId((tracker, task) => tracker.claim(task)),
     reopen: byId((tracker, task) => tracker.reopen(task)),
     complete: byId((tracker, task) => tracker.complete(task)),
@@ -346,6 +442,14 @@ export const routeByProject = (
     url: byId((tracker, task) => tracker.url(task)),
   });
 };
+
+const unsupported = (write: string, task: string) =>
+  Effect.fail(
+    new TrackerError({
+      command: `${write} ${task}`,
+      detail: `the tracker of ${task} does not support ${write}`,
+    }),
+  );
 
 /** The project an issue id `<project>#<n>` names; local tasks ids name none. */
 const projectOfId = (id: string): string | undefined => {

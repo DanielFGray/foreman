@@ -2,7 +2,7 @@ import { Clock, Effect, Exit, Option, Ref, Schema as S } from "effect";
 import { type Dependency, Item, type ListFilterInput, type Status } from "tasks";
 import { confirm, splitBody } from "./github-tracker.ts";
 import { Linear, LinearError, type LinearRate } from "./linear.ts";
-import { Tracker } from "./tracker.ts";
+import { type Adapter, defineAdapter } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { allTrackerPages } from "./tracker-pages.ts";
 
@@ -31,7 +31,7 @@ import type { LinearPlace } from "./policy.ts";
  */
 export const linearTracker = (
   placeOf: (project: string) => Effect.Effect<LinearPlace, TrackerError>,
-): Effect.Effect<Tracker["Service"], never, Linear> =>
+): Effect.Effect<Adapter, never, Linear> =>
   Effect.gen(function* () {
     const linear = yield* Linear;
     const snapshots = yield* Ref.make(new Map<string, Read>());
@@ -311,7 +311,7 @@ export const linearTracker = (
         }),
       );
 
-    return Tracker.of({
+    return defineAdapter({
       refresh: (project) => refresh(project).pipe(Effect.mapError(fail(`read ${project}`))),
       lookup,
       blocks,

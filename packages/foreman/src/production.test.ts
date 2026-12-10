@@ -11,7 +11,8 @@ import { production, type DoneTask } from "./production.ts";
 import { productionView } from "./production-command.ts";
 import { BUCKETS, type ProductionQuery } from "./production-view.ts";
 import { Records } from "./records.ts";
-import { Tracker, TasksTracker } from "./tracker.ts";
+import { DEFAULT_POLICY } from "./policy.ts";
+import { routeByProject, Tracker, TasksTracker } from "./tracker.ts";
 
 const HOUR = 3_600_000;
 const NOW = Date.UTC(2026, 10, 10, 12);
@@ -363,9 +364,14 @@ describe("productionView", () => {
   const platform = Layer.mergeAll(store, Paths.layer.pipe(Layer.provide(store)));
   const layer = Layer.mergeAll(
     Records.layer.pipe(Layer.provide(platform)),
-    Layer.effect(Tracker, TasksTracker.pipe(Effect.map(Tracker.of))).pipe(
-      Layer.provide(Tasks.layerSql.pipe(Layer.provide(platform))),
-    ),
+    Layer.effect(
+      Tracker,
+      TasksTracker.pipe(
+        Effect.map((tasks) =>
+          routeByProject({ tasks, github: tasks, linear: tasks }, Effect.succeed(DEFAULT_POLICY)),
+        ),
+      ),
+    ).pipe(Layer.provide(Tasks.layerSql.pipe(Layer.provide(platform)))),
     platform,
   );
 

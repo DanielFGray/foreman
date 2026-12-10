@@ -416,6 +416,11 @@ class World {
     label: () => Effect.die("unused"),
     unlabel: () => Effect.die("unused"),
     relabel: () => Effect.die("unused"),
+    edit: () => Effect.die("unused"),
+    setPriority: () => Effect.die("unused"),
+    propose: () => Effect.die("unused"),
+    draft: () => Effect.die("unused"),
+    supports: () => Effect.die("unused"),
     claim: (id) =>
       this.write("tracker.claim", () =>
         this.update(id, (task) => ({ ...task, status: "in_progress" })),

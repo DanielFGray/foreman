@@ -28,7 +28,14 @@ import {
   performUnassign,
   rowFor,
 } from "./actions.ts";
-import { Dispatcher, type FleetState, freeSlots, notAuthored } from "./dispatcher/index.ts";
+import {
+  Dispatcher,
+  type FleetState,
+  freeSlots,
+  heldReason,
+  holdOf,
+  notAuthored,
+} from "./dispatcher/index.ts";
 import { Fleet, terminalOf, untilNotWorking } from "./fleet.ts";
 import { roundsOf } from "./lap.ts";
 import { callerReference, REF, Records } from "./records.ts";
@@ -412,6 +419,8 @@ const startAuthor = Effect.fn("startAuthor")(function* (
   const state = yield* SubscriptionRef.get(dispatcher.state);
   const task = state.queue.find((candidate) => candidate.id === id);
   if (!task) return yield* new Refused({ detail: notQueued(id, state) });
+  const hold = holdOf(state, task);
+  if (hold !== undefined) return yield* new Refused({ detail: heldReason(hold, id) });
   if (freeSlots(state) <= 0) return yield* new Refused({ detail: noFreeSlot(state) });
   const authored = yield* dispatcher.author(task, rung);
   if (authored._tag !== "Started") return yield* new Refused({ detail: notAuthored(authored) });

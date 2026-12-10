@@ -3,7 +3,7 @@ import { Effect, Exit, Option } from "effect";
 import { Tasks, type Item } from "tasks";
 import { DEFAULT_POLICY, setProjectTracker, type Policy } from "./policy.ts";
 import { scratchStore } from "./scratch-store.ts";
-import { routeByProject, TasksTracker, Tracker } from "./tracker.ts";
+import { type Adapter, defineAdapter, routeByProject, TasksTracker } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 
 const item = (id: string, project: string) => ({ id, project }) as unknown as Item;
@@ -11,7 +11,7 @@ const item = (id: string, project: string) => ({ id, project }) as unknown as It
 /** A tracker that records each call it answers and serves `items`. */
 const recording = (name: string, calls: Array<string>, items: ReadonlyArray<Item>) => {
   const note = (call: string) => Effect.sync(() => void calls.push(`${name} ${call}`));
-  return Tracker.of({
+  return defineAdapter({
     refresh: (project) => note(`refresh ${project}`),
     lookup: (task) => note(`lookup ${task}`).pipe(Effect.as(Option.none())),
     list: (filter) => note(`list ${JSON.stringify(filter)}`).pipe(Effect.as(items)),
@@ -36,7 +36,7 @@ const recording = (name: string, calls: Array<string>, items: ReadonlyArray<Item
   });
 };
 
-const failing = Tracker.of(
+const failing = defineAdapter(
   Object.fromEntries(
     [
       "refresh",
@@ -61,10 +61,10 @@ const failing = Tracker.of(
       () =>
         Effect.fail(new TrackerError({ command: "github tracker", detail: "adapter not built" })),
     ]),
-  ) as unknown as Tracker["Service"],
+  ) as unknown as Adapter,
 );
 
-const world = (policy: Policy, github: Tracker["Service"] | "recording" = "recording") => {
+const world = (policy: Policy, github: Adapter | "recording" = "recording") => {
   const calls: Array<string> = [];
   let reads = 0;
   const tasksItems = [item("ts-1", "alpha"), item("ts-2", "beta")];
