@@ -486,6 +486,25 @@ describe("Records against a scratch store", () => {
     expect(after.status).toBe("in_progress");
     expect(after.runs).toEqual([]);
   });
+
+  test("an author that never started is returned in the feed, after its dispatch", async () => {
+    const id = await run((_, tracker) =>
+      tracker.add({ project: "foreman", title: "did not start", description: "", labels: [] }),
+    );
+    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+    await run((records) => records.abandon({ id, project: "foreman" }, "author"));
+
+    const task = await run((records) => records.show(id));
+    const feed = (await run((records) => records.newestEvents(1000))).filter(
+      (event) => event.task === id,
+    );
+    expect(task.status).toBe("open");
+    expect(task.runs).toEqual([]);
+    expect(feed.map((event) => [event.kind, event.text])).toEqual([
+      ["dispatched", `${id} dispatched to cheap at author`],
+      ["returned", `${id} returned: its author did not start`],
+    ]);
+  });
 });
 
 describe("usage walls", () => {

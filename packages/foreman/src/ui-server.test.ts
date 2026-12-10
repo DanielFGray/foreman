@@ -625,9 +625,9 @@ describe("UiContract over a WebSocket", () => {
       const ids = live.map((event) => event.id);
       expect(ids).toEqual([...ids].sort((a, b) => a - b));
       expect(new Set(ids).size).toBe(ids.length);
-      // The landing carries its own time, not the author run's close.
-      const landed = ours.at(-1)!;
-      expect(landed.at >= live.at(-2)!.at).toBe(true);
+      // The landing is written when it lands, after the busy task's events,
+      // not where the author run closed.
+      expect(live.at(-1)).toMatchObject({ kind: "landed", subject: { task: "ts-ws" } });
 
       const replayed = await received(0);
       expect(replayed).toEqual(live.slice(-EVENT_REPLAY));
@@ -1094,17 +1094,38 @@ const dispatchAndStop = (id: string, pairs: number) =>
     ]).flat(),
   );
 
-/** Publishes a reading that differs from the last, so every stream reads again. */
-const nextReading = (n: number) =>
+/**
+ * Publishes a reading that differs from the last, so every stream reads again.
+ * `terminals` places each named task's live agent in that terminal.
+ */
+const nextReading = (n: number, terminals: Readonly<Record<string, string>> = {}) =>
   Effect.gen(function* () {
     const readings = yield* ReadingsRef;
-    yield* SubscriptionRef.set(
-      readings,
-      publishedOf(
-        EMPTY_FLEET,
-        n % 2 === 0 ? Option.none() : Option.some({ state: "paused" as const }),
-      ),
+    const base = publishedOf(
+      EMPTY_FLEET,
+      n % 2 === 0 ? Option.none() : Option.some({ state: "paused" as const }),
     );
+    yield* SubscriptionRef.set(readings, {
+      ...base,
+      placements: Object.entries(terminals).map(([key, terminal]) => ({
+        key,
+        label: key,
+        project: "evp",
+        parent: null,
+        node: "author",
+        stands: "author",
+        via: null,
+        state: "running" as const,
+        gates: [],
+        column: "authoring" as const,
+        url: null,
+        pr: null,
+        modes: [],
+        terminal,
+        startedAt: null,
+        runs: [],
+      })),
+    });
   });
 
 describe("Events stream", () => {
@@ -1141,7 +1162,7 @@ describe("Events stream", () => {
         yield* tracker.claim("ts-ev");
         yield* records.park(parked, "every rung has failed");
         yield* records.unpark("ts-ev");
-        yield* nextReading(1);
+        yield* nextReading(1, { "ts-ev": "term-7" });
         const live = yield* Effect.replicateEffect(next(first), 61);
         // A reading with nothing new sends nothing.
         yield* nextReading(2);
@@ -1168,7 +1189,7 @@ describe("Events stream", () => {
     expect(plain(outcome.live)).toEqual(logged.slice(60));
     expect(outcome.live.at(-1)).toMatchObject({
       kind: "parked",
-      subject: { task: "ts-ev", project: "evp", terminal: null },
+      subject: { task: "ts-ev", project: "evp", terminal: "term-7" },
       text: "ts-ev needs you: every rung has failed",
     });
     expect(Option.isNone(outcome.extra)).toBe(true);

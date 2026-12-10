@@ -346,14 +346,27 @@ export class Records extends Context.Service<Records>()("Records", {
       /**
        * Takes back a dispatch whose agent never started: deletes the open run
        * of that role, and for an author returns the task to the queue in the
-       * same transaction. The agent never ran, so the run never happened.
+       * same transaction, with the feed's `returned` event. The agent never
+       * ran, so the run never happened; its `dispatched` event stays, because
+       * foreman did dispatch it.
        */
-      abandon: (task: string, role: Role) =>
+      abandon: ({ id: task, project }: Subject, role: Role) =>
         together(
           `abandon ${role} of ${task}`,
-          runs
-            .deleteOpenRunOf(task, role)
-            .pipe(Effect.andThen(role === "author" ? tracker.reopen(task) : Effect.void)),
+          runs.deleteOpenRunOf(task, role).pipe(
+            Effect.andThen(
+              role === "author"
+                ? runs
+                    .recordEvent({
+                      kind: "returned",
+                      task,
+                      project,
+                      text: oneLine(`${task} returned: its author did not start`),
+                    })
+                    .pipe(Effect.andThen(tracker.reopen(task)))
+                : Effect.void,
+            ),
+          ),
         ),
 
       release,

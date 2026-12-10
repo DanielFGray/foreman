@@ -492,7 +492,7 @@ class World {
       this.write("records.endReview", () => this.closeRuns(id, { review: ending })),
     endRuns: (id: string, endings: { author?: Ending; review?: Ending }) =>
       this.write("records.endRuns", () => this.closeRuns(id, endings)),
-    abandon: (id: string, role: Role) =>
+    abandon: ({ id }: Subject, role: Role) =>
       this.write("records.abandon", () => {
         this.update(id, (task) => ({
           ...task,

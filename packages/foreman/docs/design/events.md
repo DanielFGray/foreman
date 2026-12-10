@@ -35,7 +35,11 @@ exists exactly when the writes it reports do. A GitHub or Linear move shares no
 transaction with the records: when it fails after the records commit, the next
 tick writes the step again, and its event with it.
 `Records.park`, the one park outside the joint table (a park block, or a block
-with no rung left), appends its `parked` event the same way. Each event names
+with no rung left), appends its `parked` event the same way, and
+`Records.abandon` appends `returned` for an author whose agent never started,
+whose task goes back to the queue. Its `dispatched` event stays: foreman did
+dispatch it. A reviewer that never started leaves the task at review, so its
+abandon writes nothing, and the next dispatch follows. Each event names
 the task's project as the caller holds it, so a GitHub or Linear task, which
 has no row in the local `items` table, has its events too.
 
@@ -55,9 +59,11 @@ both.
 
 Not in the feed:
 
-- The operator's moves outside the joint table (release, kill, unassign,
-  descend, unpark, adopt, diagnose) and the tidy passes. The kinds above name
-  what the fleet does; these are the operator's own acts.
+- The other writes outside the joint table: the operator's moves (release,
+  kill, unassign, descend, unpark, adopt, diagnose), the tidy passes, settle's
+  close of a task completed or canceled by hand, and correction rounds. The
+  kinds above name what the fleet does to a task; these are the operator's
+  own acts, or turns inside one run.
 - A climb by hand and an exit's handoff (`Climbed`, `HandedOff`) write runs
   and charges and are no event of their own: the exit was the decision.
 - Anything before the table existed. It starts empty; nothing is backfilled.
