@@ -144,7 +144,7 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 	var area := 0.0
 	for project in names:
 		var members: Array = by_project[project]
-		members.sort_custom(func(a, b): return Terminals.title_of(terminals[a]) < Terminals.title_of(terminals[b]))
+		members = flow_order(members, terminals)
 		var on_this_belt: Dictionary = belt if not belt.is_empty() and project == belt["project"] else {}
 		built[project] = _project_box(members, sizes, on_this_belt, terminals, offsets)
 		if not pinned.has(project):
@@ -173,6 +173,101 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 			cards[address] = Rect2(origin + built_box.places[address], sizes[address])
 		projects.append({ "name": project, "rect": Rect2(origin + box.position, box.size), "origin": origin })
 	return { "cards": cards, "projects": projects, "project_of": project_of }
+
+
+## The order a project's cards flow in: terminals that are no task's agent
+## first, by title; then each task's agents together, tasks by id, the author
+## before the reviewer (`Terminals.role_rank`), then by title.
+static func flow_order(members: Array, terminals: Dictionary) -> Array:
+	var out := members.duplicate()
+	out.sort_custom(func(a, b):
+		var ra: Dictionary = terminals[a]
+		var rb: Dictionary = terminals[b]
+		var ta := Terminals.task_of(ra)
+		var tb := Terminals.task_of(rb)
+		if ta != tb:
+			# "" sorts before any id, so the loose terminals lead.
+			return ta < tb
+		if Terminals.role_rank(ra) != Terminals.role_rank(rb):
+			return Terminals.role_rank(ra) < Terminals.role_rank(rb)
+		return Terminals.title_of(ra) < Terminals.title_of(rb))
+	return out
+
+
+## The task groups on the floor, from `arrange`'s result: each task with two
+## or more agents standing in one project's flow, as { task, project, anchor },
+## where `anchor` is the rect of the group's first row of cards (the task id is
+## drawn over it). A card the operator placed (a spot) or the belt holds is not
+## in the flow, so it is not in a group.
+static func task_groups(terminals: Dictionary, arranged: Dictionary, spots := {}, belt := {}) -> Array:
+	var offsets: Dictionary = spots.get("terminals", {})
+	var on_belt: Dictionary = belt.get("cards", {})
+	var by_key := {}
+	for address in flow_order(arranged["cards"].keys(), terminals):
+		var record: Dictionary = terminals[address]
+		var task := Terminals.task_of(record)
+		if task == "" or on_belt.has(address) or offsets.has(Terminals.key_of(record)):
+			continue
+		var key := "%s\n%s" % [arranged["project_of"][address], task]
+		if not by_key.has(key):
+			by_key[key] = { "task": task, "project": arranged["project_of"][address], "members": [] }
+		by_key[key]["members"].append(address)
+	var out := []
+	for key in by_key:
+		var members: Array = by_key[key]["members"]
+		if members.size() < 2:
+			continue
+		var first: Rect2 = arranged["cards"][members[0]]
+		var anchor := first
+		for address in members:
+			var rect: Rect2 = arranged["cards"][address]
+			if is_equal_approx(rect.position.y, first.position.y):
+				anchor = anchor.merge(rect)
+		out.append({ "task": by_key[key]["task"], "project": by_key[key]["project"], "anchor": anchor })
+	return out
+
+
+## The card a key moves the selection to: the nearest card in direction `dir`
+## (a unit vector along an axis) from card `from`, among the cards of its own
+## project first, else among every card. A card is in the direction when its
+## centre is past `from`'s centre along it; the nearest has the least distance
+## along it plus twice the distance across it, so a card in line wins over a
+## nearer one off to the side. "" when no card lies that way.
+## `places` is address -> Rect2; `project_of` is address -> project name.
+static func neighbour(places: Dictionary, project_of: Dictionary, from: String, dir: Vector2) -> String:
+	if not places.has(from):
+		return ""
+	var here: Vector2 = places[from].get_center()
+	for same_project in [true, false]:
+		var found := ""
+		var found_cost := INF
+		for address in places:
+			if address == from or (project_of.get(address) == project_of.get(from)) != same_project:
+				continue
+			var offset: Vector2 = places[address].get_center() - here
+			var along := offset.dot(dir)
+			if along <= 0.0:
+				continue
+			var cost := along + 2.0 * absf(offset.dot(Vector2(dir.y, dir.x)))
+			if cost < found_cost or (is_equal_approx(cost, found_cost) and address < found):
+				found = address
+				found_cost = cost
+		if found != "":
+			return found
+	return ""
+
+
+## The card whose centre is nearest `point`: where a key's selection starts
+## when none is selected. "" when there are no cards.
+static func nearest(places: Dictionary, point: Vector2) -> String:
+	var found := ""
+	var found_cost := INF
+	for address in places:
+		var cost: float = places[address].get_center().distance_squared_to(point)
+		if cost < found_cost or (cost == found_cost and address < found):
+			found = address
+			found_cost = cost
+	return found
 
 
 ## Card offsets from one project's origin, and the box that wraps them, in the

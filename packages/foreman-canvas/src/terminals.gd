@@ -125,6 +125,30 @@ static func needs_confirm(record: Dictionary) -> bool:
 	return String(fg.get("name", "")) != String(argv[0]).get_file()
 
 
+## The task whose agent the terminal is (foreman's `fm.task` label), or "" for
+## a terminal that is not a task's.
+static func task_of(record: Dictionary) -> String:
+	var labels = record.get("labels")
+	if typeof(labels) == TYPE_DICTIONARY and typeof(labels.get("fm.task")) == TYPE_STRING:
+		return labels["fm.task"]
+	return ""
+
+
+## Where a task's agent comes in its group: the author first, then the
+## reviewer, then any other role. A task's agent with no `fm.role` is its author.
+static func role_rank(record: Dictionary) -> int:
+	var labels = record.get("labels")
+	var role := "author"
+	if typeof(labels) == TYPE_DICTIONARY and typeof(labels.get("fm.role")) == TYPE_STRING:
+		role = labels["fm.role"]
+	match role:
+		"author":
+			return 0
+		"review":
+			return 1
+	return 2
+
+
 ## The terminal's grid in cells; hc reports it for every live terminal.
 static func grid_of(record: Dictionary) -> Vector2i:
 	return Vector2i(int(record.get("cols", 80)), int(record.get("rows", 24)))

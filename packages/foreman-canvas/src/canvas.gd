@@ -15,6 +15,9 @@
 ## a running command. Double-click a card to fly to it, empty
 ## floor (or F) to see everything. C toggles the CRT look. Click a live card's
 ## screen to type into it; Shift+Esc, or a click anywhere else, stops typing.
+## The arrow keys select the nearest card that way (its own project's first)
+## and fly to it; Enter types into the selected card, and Ctrl+Shift+arrow
+## stops typing and selects that way.
 ## Esc itself goes to the terminal, where programs use it. Ctrl+= and Ctrl+-
 ## step the font size, Ctrl+0 resets it, typing or not: the font's cells are
 ## the terminals' cells against the floor, so every card grows or shrinks, and
@@ -79,6 +82,8 @@ var font_size := Layout.FONT_SIZE
 var feed_note := ""
 var _grabbed := false      # a mouse press began on the typing card's screen and is still held
 var typing_card := ""      # address of the card keys go to, or ""
+var selected := ""         # address of the card the arrow keys last chose, or ""
+var task_groups := []      # [{ task, project, anchor }] from Layout.task_groups
 
 var factory := {}          # the latest Factory value
 var project := ""          # whose line the belt draws
@@ -151,6 +156,8 @@ func _on_terminals(all: Dictionary) -> void:
 		if not terminals.has(address):
 			if address == typing_card:
 				typing_card = ""
+			if address == selected:
+				selected = ""
 			cards[address].go_dark()
 			cards[address].queue_free()
 			cards.erase(address)
@@ -242,6 +249,7 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	places = placed["cards"]
 	project_boxes = placed["projects"]
 	project_of = placed["project_of"]
+	task_groups = Layout.task_groups(terminals, placed, spots, belt_line)
 	belt.visible = not belt_line.is_empty()
 	if not belt_line.is_empty():
 		for box in project_boxes:
@@ -285,6 +293,17 @@ func _draw_projects() -> void:
 			project_layer.draw_rect(button, Colours.role("plate"))
 			project_layer.draw_rect(button, Colours.role("project_edge"), false, 4.0)
 			project_layer.draw_string(font, button.position + Vector2(40, 90), "Tidy", HORIZONTAL_ALIGNMENT_LEFT, button.size.x - 80, 80, Colours.role("text"))
+	_draw_groups()
+
+
+## Each task group's id, once, over the first row of its cards.
+func _draw_groups() -> void:
+	var font := Fonts.ui()
+	for group in task_groups:
+		var anchor: Rect2 = group["anchor"]
+		var top := anchor.position.y - 10.0
+		project_layer.draw_line(Vector2(anchor.position.x, top), Vector2(anchor.end.x, top), Colours.role("label"), 4.0)
+		project_layer.draw_string(font, Vector2(anchor.position.x, top - 10.0), group["task"], HORIZONTAL_ALIGNMENT_LEFT, anchor.size.x, 34, Colours.role("label"))
 
 
 ## Far out, the header text would be a few pixels tall, so each name floats
@@ -345,6 +364,31 @@ func fly_to_card(address: String) -> bool:
 		return false
 	fit(places[address])
 	return true
+
+
+## Makes `address` the selected card ("" for none): it gets a frame.
+func select(address: String) -> void:
+	if selected == address:
+		return
+	if cards.has(selected):
+		cards[selected].selected = false
+	selected = address
+	if cards.has(address):
+		cards[address].selected = true
+
+
+## An arrow key: selects the card nearest in direction `dir` (`Layout.neighbour`)
+## and flies to it. With nothing selected, selects the card nearest the middle
+## of the view instead.
+func select_toward(dir: Vector2) -> void:
+	var next := ""
+	if places.has(selected):
+		next = Layout.neighbour(places, project_of, selected, dir)
+	else:
+		next = Layout.nearest(places, view_rect().get_center())
+	if next != "":
+		select(next)
+		fly_to_card(next)
 
 
 ## A plugin's FocusTerminal: flies to the card and gives it the keyboard. The
@@ -543,6 +587,11 @@ func _input(event: InputEvent) -> void:
 	if event.pressed and event.keycode == KEY_ESCAPE and event.shift_pressed:
 		type_into("")
 		return
+	# Ctrl+Shift+arrow leaves typing and moves the selection that way.
+	if event.pressed and event.ctrl_pressed and event.shift_pressed and _arrow(event.keycode) != Vector2.ZERO:
+		type_into("")
+		select_toward(_arrow(event.keycode))
+		return
 	cards[typing_card].type(event)
 
 
@@ -554,6 +603,7 @@ func type_into(address: String) -> void:
 		cards[typing_card].typing = false
 	typing_card = address
 	if address != "":
+		select(address)
 		cards[address].typing = true
 		attention.mark_seen(address)
 
@@ -640,6 +690,8 @@ func _on_button(event: InputEventMouseButton) -> void:
 					_resizing = hit
 					world.move_child(cards[hit], -1)
 					return
+			if hit != "":
+				select(hit)
 			if event.double_click:
 				fit(Rect2(cards[hit].position, cards[hit].size()) if hit != "" else _all_bounds())
 				return
@@ -675,7 +727,13 @@ func _on_motion(event: InputEventMouseMotion) -> void:
 func _on_key(event: InputEventKey) -> void:
 	if _font_key(event):
 		return
+	if _arrow(event.keycode) != Vector2.ZERO and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
+		select_toward(_arrow(event.keycode))
+		return
 	match event.keycode:
+		KEY_ENTER, KEY_KP_ENTER:
+			if cards.has(selected):
+				type_into(selected)
 		KEY_F, KEY_HOME, KEY_ESCAPE:
 			fit(_all_bounds())
 		KEY_C:
@@ -702,6 +760,19 @@ func _on_key(event: InputEventKey) -> void:
 ## Ctrl+wheel zooms about the pointer; the wheel alone pans, sideways with
 ## Shift or on a tilt wheel. `factor` is how far a smooth-scrolling device
 ## moved this step; a notched wheel reports 0 or 1.
+func _arrow(keycode: Key) -> Vector2:
+	match keycode:
+		KEY_LEFT:
+			return Vector2.LEFT
+		KEY_RIGHT:
+			return Vector2.RIGHT
+		KEY_UP:
+			return Vector2.UP
+		KEY_DOWN:
+			return Vector2.DOWN
+	return Vector2.ZERO
+
+
 func _on_wheel(event: InputEventMouseButton) -> void:
 	var notches := event.factor if event.factor > 0.0 else 1.0
 	var up := event.button_index == MOUSE_BUTTON_WHEEL_UP
@@ -986,6 +1057,8 @@ func _update_hud() -> void:
 		cards.size(), project_boxes.size(), live, roundi(zoom * 100.0), font_size, "CRT" if crt else ""]
 	if typing_card != "":
 		line += "   typing into %s" % Terminals.title_of(cards[typing_card].record)
+	elif cards.has(selected):
+		line += "   selected %s" % Terminals.title_of(cards[selected].record)
 	if not factory.is_empty():
 		line = "%s: %d tasks · %d of %d slots running · %d agent cards\n" % [
 			project, line_tokens(), int(factory["running"]), int(factory["slots"]), belt_line.get("cards", {}).size()] + line
@@ -1001,4 +1074,4 @@ func _update_hud() -> void:
 		line = "waiting for hc…\n" + line
 	if Time.get_ticks_msec() < _font_note_until:
 		line = "font size %d  ·  ctrl+= larger  ·  ctrl+- smaller  ·  ctrl+0 back to %d\n" % [font_size, Layout.FONT_SIZE] + line
-	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag project header move project · drag corner resize · × close · click screen type · double-click fly · F fit · C crt · T tidy · J next needing you · S settle card · ctrl+= / ctrl+- / ctrl+0 font size"
+	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag project header move project · drag corner resize · × close · click screen or enter type · shift+esc stop typing · arrows select a card · ctrl+shift+arrows stop typing and select · double-click fly · F fit · C crt · T tidy · J next needing you · S settle card · ctrl+= / ctrl+- / ctrl+0 font size"

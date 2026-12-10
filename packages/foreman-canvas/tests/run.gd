@@ -26,6 +26,8 @@ func _init() -> void:
 	parse_tests()
 	fold_tests()
 	layout_tests()
+	group_tests()
+	neighbour_tests()
 	lod_tests()
 	factory_world_tests()
 	contract_tests()
@@ -112,6 +114,56 @@ func layout_tests() -> void:
 	check("grid_for has a floor", Layout.grid_for(Vector2(5, 5), 14) == Layout.MIN_GRID)
 	check("grid_for has a ceiling", Layout.grid_for(Vector2(1e6, 1e6), 14) == Layout.MAX_GRID)
 	box_tests(terms)
+
+
+## A task's agents stand together, the author before the reviewer, and the
+## operator's places still win.
+func group_tests() -> void:
+	var terms := {}
+	var add := func(address: String, title: String, labels := {}):
+		var all := { "where": "alpha / " + title }
+		all.merge(labels)
+		terms[address] = { "address": address, "created_ms": 1, "cols": 80, "rows": 24, "cwd": "/w/alpha", "labels": all }
+	add.call("r2", "a review", { "fm.task": "ts-2", "fm.role": "review" })
+	add.call("sh", "z shell")
+	add.call("w2", "b author", { "fm.task": "ts-2", "fm.role": "author" })
+	add.call("w1", "c author", { "fm.task": "ts-1" })
+	add.call("solo", "m", { "fm.task": "ts-9" })
+	add.call("r1", "a review", { "fm.task": "ts-1", "fm.role": "review" })
+	var order := Layout.flow_order(terms.keys(), terms)
+	check("loose terminals lead, then each task together, author before review", order == ["sh", "w1", "r1", "w2", "r2", "solo"], order)
+	var sizes := Layout.sizes_of(terms, 14)
+	var placed := Layout.arrange(terms, sizes)
+	var cards: Dictionary = placed["cards"]
+	check("the reviewer stands right after its author", cards["r1"].position.x > cards["w1"].position.x and cards["r1"].position.y == cards["w1"].position.y)
+	var groups := Layout.task_groups(terms, placed)
+	var names := groups.map(func(g): return g["task"])
+	names.sort()
+	check("a task with two agents is a group, a lone one is not", names == ["ts-1", "ts-2"], names)
+	var one: Dictionary = groups.filter(func(g): return g["task"] == "ts-1")[0]
+	check("the group's anchor spans its first row's cards", one["anchor"].encloses(cards["w1"]) and one["anchor"].encloses(cards["r1"]) and one["project"] == "alpha", one)
+	# A card the operator dragged leaves its group and keeps its place.
+	var spots := Layout.no_spots()
+	spots["terminals"][Terminals.key_of(terms["r1"])] = Vector2(-900, -700)
+	var dragged := Layout.arrange(terms, sizes, spots)
+	check("a dragged agent stands at its place", dragged["cards"]["r1"].position == dragged["projects"][0]["origin"] + Vector2(-900, -700))
+	check("a dragged agent is not in a group", Layout.task_groups(terms, dragged, spots).all(func(g): return g["task"] != "ts-1"))
+
+
+## The key to the neighbouring card: its own project first, then any.
+func neighbour_tests() -> void:
+	var at := func(x: float, y: float): return Rect2(x, y, 100, 100)
+	var places := { "a": at.call(0, 0), "b": at.call(200, 0), "c": at.call(0, 200), "far": at.call(1000, 0), "d": at.call(220, 400) }
+	var project := { "a": "p", "b": "p", "c": "p", "far": "q", "d": "p" }
+	check("right goes to the nearest card to the right", Layout.neighbour(places, project, "a", Vector2.RIGHT) == "b")
+	check("down goes to the card below", Layout.neighbour(places, project, "a", Vector2.DOWN) == "c")
+	check("a card in line beats a nearer one off to the side", Layout.neighbour({ "a": at.call(0, 0), "near": at.call(150, 300), "inline": at.call(600, 0) }, { "a": "p", "near": "p", "inline": "p" }, "a", Vector2.RIGHT) == "inline")
+	check("left of a lone project's card goes to another project's card", Layout.neighbour(places, project, "far", Vector2.LEFT) == "b")
+	check("its own project is searched first", Layout.neighbour({ "a": at.call(0, 0), "b": at.call(300, 0), "q": at.call(150, 0) }, { "a": "p", "b": "p", "q": "q" }, "a", Vector2.RIGHT) == "b")
+	check("no card that way is no choice", Layout.neighbour(places, project, "a", Vector2.UP) == "")
+	check("an unknown card is no choice", Layout.neighbour(places, project, "x", Vector2.UP) == "")
+	check("nearest to a point", Layout.nearest(places, Vector2(190, 10)) == "b")
+	check("no cards, no nearest", Layout.nearest({}, Vector2.ZERO) == "")
 
 
 ## The project box wraps its cards wherever they stand, a project with a spot
