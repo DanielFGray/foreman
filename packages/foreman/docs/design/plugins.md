@@ -149,7 +149,7 @@ events, with pure `init`, `update` and `view`. Commands run its side effects.
 own vocabulary, Host and Commands, under one component model with `Html`.
 
 - **The vocabulary** is foreman's own, small and closed: `stack`, `row`,
-  `text`, `button`, `input`, `textarea`, `select`, `list`, `panel`, `terminal` (an hc terminal's
+  `flow` (a row that wraps to the width the canvas gives it), `text`, `button`, `input`, `textarea`, `select`, `list`, `panel`, `terminal` (an hc terminal's
   card), `shapes` (a drawing of rectangles, lines and text), `key` (a key binding) and `badge` (a figure on a terminal card). It is declared with `View.Vocabulary` and `Component.withElements`,
   as `@effect/ui-opentui` declares OpenTUI's. Its layout rules are simple
   enough for Godot Containers. The tree holds no Godot types, so a web client
@@ -355,6 +355,24 @@ reload swaps a plugin's commands at the commit. `context.commands` is the list
 of every active plugin's commands, and a command's `run` answers an optional
 canvas Command to issue to the client that ran it (the terminal it opened, to
 fly to). The command palette lists them.
+
+### The canvas's actions
+
+The client publishes its keymap to the host with the `Actions` call: each
+action's name, description, keys as the operator reads them (so a `keys.json`
+rebinding shows), when it applies (`always`, `card`, `task`, `typing`) and
+whether it works while a card types. The host keeps the latest table per
+connection, and a view reads it as `canvas.actions`. A `RunAction` Command
+runs an action by name on a selection: the one the operator saw when they
+pressed the button or chose the row, so a selection that moves while the
+command is on its way does not redirect it. A card action acts on that card,
+and on nothing when the card is gone; a key acts on the card it always has
+(the hovered card for pin and settle). The command card
+(`plugins/command-card`, slot `hud.bottom`) draws a button per action that
+applies to the selection, and its `?` lists every binding; the palette lists
+the same table. No key is described anywhere else. The card is a kept plugin the
+host loads only when `plugins.json` names `command-card`; mouse gestures are
+published in the table with `applies: "mouse"`, listed under `?` and run nothing.
 
 The `terminal` element holds a second card for its address inside the view's
 slot, built from the canvas's card class and fed the same terminal records as

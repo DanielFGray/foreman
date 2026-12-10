@@ -44,6 +44,7 @@ signal patched
 const TAGS := {
 	"stack": { "make": "_make_box", "vertical": true, "props": ["gap"] },
 	"row": { "make": "_make_box", "vertical": false, "props": ["gap"] },
+	"flow": { "make": "_make_flow", "props": ["gap"] },
 	"text": { "make": "_make_label", "props": ["role"] },
 	"button": { "make": "_make_button", "props": ["disabled"] },
 	"panel": { "make": "_make_panel", "props": ["gap", "title"] },
@@ -259,7 +260,12 @@ func _prop(id: int, name: String, value) -> void:
 	_applying = true
 	match name:
 		"gap":
-			n.body.add_theme_constant_override("separation", int(value) if value != null else DEFAULT_GAP)
+			var gap := int(value) if value != null else DEFAULT_GAP
+			if n.body is FlowContainer:
+				n.body.add_theme_constant_override("h_separation", gap)
+				n.body.add_theme_constant_override("v_separation", gap)
+			else:
+				n.body.add_theme_constant_override("separation", gap)
 		"title":
 			n.title.text = value if value != null else ""
 			n.title.visible = n.title.text != ""
@@ -433,6 +439,17 @@ func _show_text(n: PNode) -> void:
 
 func _make_box(_n: PNode, spec: Dictionary) -> Control:
 	return VBoxContainer.new() if spec["vertical"] else HBoxContainer.new()
+
+
+## A `flow` lines its children up left to right and wraps them where the width
+## runs out. It wraps only when it is given a width, so it and the view that
+## holds it take the width their containers give: in a slot of several views
+## (`hud.bottom`), the rest of the bar beside the others.
+func _make_flow(_n: PNode, _spec: Dictionary) -> Control:
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var flow := HFlowContainer.new()
+	flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return flow
 
 
 func _make_label(n: PNode, _spec: Dictionary) -> Control:

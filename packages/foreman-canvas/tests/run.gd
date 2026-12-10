@@ -588,6 +588,19 @@ func plugin_tests() -> void:
 	check("a node that stopped listening sends nothing", events.size() == 1, events)
 	clicking.close()
 
+	# A flow wraps, so it and its view take the width their containers give.
+	var flowing := PluginView.new("v", "hud.bottom")
+	check("a view without a flow keeps its own width", flowing.root.size_flags_horizontal == Control.SIZE_FILL)
+	flowing.apply([
+		{ "_tag": "Create", "id": 1, "tag": "flow" },
+		{ "_tag": "Prop", "id": 1, "name": "gap", "value": 12 },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	])
+	var flow := find_of(flowing.root, HFlowContainer) as HFlowContainer
+	check("a flow is a wrapping row, its gap both ways", flow != null and flow.get_theme_constant("h_separation") == 12 and flow.get_theme_constant("v_separation") == 12)
+	check("a flow and its view take the width they are given", flow != null and flow.size_flags_horizontal == Control.SIZE_EXPAND_FILL and flowing.root.size_flags_horizontal == Control.SIZE_EXPAND_FILL)
+	flowing.close()
+
 	# Insert order, reparenting, text joins, unknown tags and stale nodes.
 	var tree := PluginView.new("v", "hud.left")
 	tree.apply([
@@ -1155,7 +1168,24 @@ func keymap_tests() -> void:
 	check("the defaults write nothing", Keymap.diff(map).is_empty())
 	check("only a changed action is written", Keymap.diff(rebound) == { "plugin:palette/palette:ctrl+k": ["<prefix> k"] } and Keymap.diff(moved) == { "prefix": ["ctrl+b"], "fit": ["<prefix> f"] }, Keymap.diff(moved))
 	check("a written file reads back to the same keymap", Keymap.build(JSON.parse_string(JSON.stringify(Keymap.diff(moved))))["actions"] == moved["actions"])
-	check("the help shows keys and what they do", Keymap.help(map).contains("f/home/esc see everything") and Keymap.help(moved).contains("ctrl+b f see everything"), Keymap.help(moved))
+	var listed := Keymap.published(map)
+	var published_by_name := {}
+	for a in listed:
+		published_by_name[a["name"]] = a
+	check("the published table has every action of TABLE with its keys", Keymap.TABLE.all(func(t): return published_by_name.has(t["name"]) and published_by_name[t["name"]]["keys"] == Keymap.build({})["actions"].filter(func(a): return a["name"] == t["name"])[0]["keys"].map(func(k): return Keymap.display(map, k))), str(published_by_name.keys()))
+	check("a published action says what it does and when it applies", published_by_name["fit"]["description"] == "see everything" and published_by_name["fit"]["keys"] == ["f", "home", "esc"] and published_by_name["pin"]["applies"] == "card" and published_by_name["fit"]["applies"] == "always", str(published_by_name["fit"]))
+	var moved_published_by_name := {}
+	for a in Keymap.published(moved):
+		moved_published_by_name[a["name"]] = a
+	check("a rebinding shows in the published table", moved_published_by_name["fit"]["keys"] == ["ctrl+b f"] and moved_published_by_name["prefix"]["keys"] == ["ctrl+b"], str(moved_published_by_name["fit"]))
+	# A keys.json the operator wrote, read from disk, shows in the table.
+	var read := Keymap.read_file("res://tests/fixtures/keys.json")
+	check("a keys.json reads without errors", read["errors"].is_empty(), str(read["errors"]))
+	var from_file := {}
+	for a in Keymap.published(Keymap.build(read["overrides"])):
+		from_file[a["name"]] = a
+	check("a keys.json rebinding shows in the published table", from_file["fit"]["keys"] == ["ctrl+g"] and from_file["crt"]["keys"] == ["x", "y"], str(from_file["fit"]))
+	check("the mouse gestures are published too, as actions that run nothing", from_file["mouse:wheel"]["applies"] == "mouse" and from_file["mouse:wheel"]["description"] == "pan", str(from_file.get("mouse:wheel")))
 	check("keys read as the cap shows them", Keymap.display(map, "ctrl+equal") == "ctrl+=" and Keymap.display(moved, "<prefix> f") == "ctrl+b f")
 	check("the file reads as overrides", Keymap.read_file("res://tests/fixtures/no-such-keys.json") == { "overrides": {}, "errors": [] })
 

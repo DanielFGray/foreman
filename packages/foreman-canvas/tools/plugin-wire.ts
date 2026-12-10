@@ -26,7 +26,7 @@
  * Usage: bun tools/plugin-wire.ts  (exits 1 on any difference)
  */
 import { Schema as S } from "effect";
-import { Camera, Event, Floor, Focus, Selection } from "foreman-plugins/contract";
+import { Actions, Camera, Event, Floor, Focus, Selection } from "foreman-plugins/contract";
 import { fake, QUIET, server, url, type Frame, type Session } from "./wire-kit.ts";
 
 const here = new URL("..", import.meta.url).pathname;
@@ -148,7 +148,7 @@ try {
     // Where the camera rests, and what is selected and what the floor and camera show, are the
     // canvas's own business, not part of the floor's session: those calls are
     // checked against the contract below.
-    const own = ["Focus", "Selection", "Floor", "Camera"];
+    const own = ["Focus", "Selection", "Floor", "Camera", "Actions"];
     // Those calls take request ids too, so the rest are numbered again, in order.
     const canvas = renumbered(everything.filter((f) => !own.includes(f.message.tag)));
 
@@ -177,11 +177,13 @@ try {
     if (!focusOk) failed = true;
     console.log(`${focusOk ? "same" : "DIFFERENT"}  the ${focuses.length} Focus payload(s) are the contract's`);
 
-    for (const [tag, call] of [["Selection", Selection], ["Floor", Floor], ["Camera", Camera]] as const) {
+    for (const [tag, call] of [["Selection", Selection], ["Floor", Floor], ["Camera", Camera], ["Actions", Actions]] as const) {
       const sent = everything.filter((f) => f.message.tag === tag).map((f) => f.message.payload);
       const ok = sent.every((payload) => S.is(S.toCodecJson(call.payloadSchema))(payload));
-      if (!ok) failed = true;
-      console.log(`${ok ? "same" : "DIFFERENT"}  the ${sent.length} ${tag} payload(s) are the contract's`);
+      // The canvas publishes its keymap when it connects: none sent is a break.
+      const present = tag !== "Actions" || sent.length > 0;
+      if (!ok || !present) failed = true;
+      console.log(`${ok && present ? "same" : "DIFFERENT"}  the ${sent.length} ${tag} payload(s) are the contract's`);
     }
   }
 } catch (error) {

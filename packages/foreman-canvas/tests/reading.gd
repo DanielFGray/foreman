@@ -36,7 +36,7 @@ func _init() -> void:
 	check("the first sight of a terminal leaves its grid", canvas.cards["r1"].held == Vector2i.ZERO, canvas.cards["r1"].held)
 	check("the font size starts at the layout's", canvas.font_size == Layout.FONT_SIZE)
 	check("the HUD shows the font size", "font 14" in canvas.hud.text, canvas.hud.text)
-	check("the HUD names the keys", "ctrl+=" in canvas.hud.text, canvas.hud.text)
+	check("the HUD carries no key help; the command card lists the keys", not ("ctrl+=" in canvas.hud.text), canvas.hud.text)
 	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
 	await settle()
 	var zoom_was: float = canvas.zoom

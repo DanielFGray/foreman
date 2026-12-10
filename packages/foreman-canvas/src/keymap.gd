@@ -1,10 +1,11 @@
 ## The canvas's keymap. Pure.
 ##
 ## One action table (`TABLE`: name, default keys, description) holds every key
-## the canvas answers. The matching below, the HUD's help text, the file the
-## operator edits and a settings panel to come all read it, so no key is
-## described twice. Plugin `key` elements add actions of their own beside it
-## (`build`'s `extra`), so the operator rebinds those the same way.
+## the canvas answers. The matching below, the command card and the palette
+## (both read `published`), the file the operator edits and a settings panel to
+## come all read it, so no key is described twice. Plugin `key` elements add
+## actions of their own beside it (`build`'s `extra`), so the operator rebinds
+## those the same way.
 ##
 ## A binding is a chord (`f`, `ctrl+=` written `ctrl+equal`, `shift+escape`) or
 ## the prefix token and a chord (`<prefix> f`). The prefix is itself the action
@@ -45,8 +46,9 @@ const MODIFIER_KEYS := [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_CAPSLOCK, KE
 
 ## When an action applies, for a command card or palette that lists what the
 ## selection can do: `always`, `card` (a card is selected or hovered), `task`
-## (a task is selected) or `typing` (a card has the keyboard).
-const APPLIES := ["always", "card", "task", "typing"]
+## (a task is selected), `typing` (a card has the keyboard) or `mouse` (a
+## gesture of `GESTURES`: listed, and run by no name).
+const APPLIES := ["always", "card", "task", "typing", "mouse"]
 
 ## Every canvas action in the order the help lists them. `typing` actions work
 ## bare while a card types. The window actions come here later.
@@ -66,8 +68,8 @@ const TABLE := [
 	{ "name": "crt", "keys": ["c"], "description": "CRT look" },
 	{ "name": "tidy", "keys": ["t"], "description": "tidy" },
 	{ "name": "next_attention", "keys": ["j"], "description": "next card needing you" },
-	{ "name": "pin", "applies": "card", "keys": ["p"], "description": "pin the hovered card" },
-	{ "name": "settle", "applies": "card", "keys": ["s"], "description": "settle the hovered card" },
+	{ "name": "pin", "applies": "card", "keys": ["p"], "description": "pin the hovered card (the selected one from the command card)" },
+	{ "name": "settle", "applies": "card", "keys": ["s"], "description": "settle the hovered card (the selected one from the command card)" },
 	{ "name": "unsettle_all", "keys": ["shift+s"], "description": "bring settled cards back" },
 	{ "name": "zoom_in", "keys": ["equal", "plus"], "description": "zoom in" },
 	{ "name": "zoom_out", "keys": ["minus"], "description": "zoom out" },
@@ -159,14 +161,29 @@ static func read_file(path: String) -> Dictionary:
 	return { "overrides": json.data, "errors": [] }
 
 
-## One line per action for the HUD: its keys and what it does.
-static func help(map: Dictionary) -> String:
-	var items := []
+## The mouse gestures the canvas answers: what the operator does, and what it
+## does. They are listed beside the actions, for the card's `?`, but run nothing.
+const GESTURES := [
+	["wheel", "pan"], ["ctrl+wheel", "zoom"], ["drag floor", "pan"], ["drag title", "move a card"],
+	["drag project header", "move a project"], ["drag corner", "resize a card"], ["click ×", "close a card"],
+	["click screen", "type into a card"], ["double-click", "fly to a card"],
+]
+
+
+## The action table as the plugin host sees it: each action's name, what it
+## does, its keys as the operator reads them (`display`), when it applies and
+## whether it is a typing action. Every action is listed, the prefix included.
+static func published(map: Dictionary) -> Array:
+	var out := []
 	for a in map["actions"]:
-		if a["name"].begins_with(PLUGIN) or a["keys"].is_empty():
-			continue
-		items.append("%s %s" % ["/".join(PackedStringArray(a["keys"].map(func(k): return display(map, k)))), a["description"]])
-	return " · ".join(PackedStringArray(items))
+		out.append({
+			"name": a["name"], "description": a["description"],
+			"keys": a["keys"].map(func(k): return display(map, k)),
+			"applies": a["applies"], "typing": a["typing"],
+		})
+	for g in GESTURES:
+		out.append({ "name": "mouse:" + g[0], "description": g[1], "keys": [g[0]], "applies": "mouse", "typing": false })
+	return out
 
 
 ## A binding as the operator reads it: the prefix token is the prefix's key,

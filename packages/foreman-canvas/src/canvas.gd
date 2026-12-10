@@ -166,6 +166,7 @@ func _ready() -> void:
 	plugins.pan_to_point.connect(pan_to_point)
 	plugins.badges_changed.connect(_on_badges)
 	plugins.select.connect(apply_selection)
+	plugins.run_action.connect(run_command)
 	# A world slot's view stands in the world, under the camera, so it moves
 	# with the place it belongs to.
 	plugins.world = $World/PluginWorld
@@ -902,6 +903,7 @@ func _rebuild_keymap() -> void:
 	keymap = Keymap.build(_key_overrides, plugins.key_actions())
 	keys_errors = _key_file_errors + keymap["errors"]
 	prefix_pending = false
+	plugins.set_actions(Keymap.published(keymap))
 
 
 ## Sends `event` through the keymap; whether the keymap took it. A card that
@@ -922,7 +924,7 @@ func _route_key(event: InputEventKey, typing: bool) -> bool:
 			prefix_pending = false
 		"action":
 			prefix_pending = false
-			_run_action(got["action"])
+			_run_action(got["action"], _key_card(got["action"]))
 	_swallow[event.keycode] = true
 	return true
 
@@ -935,7 +937,28 @@ func route_plugin_key(event: InputEventKey) -> bool:
 	return got["kind"] == "action" and got["action"].begins_with(Keymap.PLUGIN) and plugins.fire_action(got["action"])
 
 
-func _run_action(action: String) -> void:
+## Runs the keymap action `action`, as a command card button or a palette row
+## asks, on `selection`: the selection the operator saw when they asked, which
+## the canvas's own may have left since. A card action acts on the card it
+## names, and on nothing when that card is gone. A name the keymap does not
+## have runs nothing.
+func run_command(action: String, selection: Dictionary) -> void:
+	if not keymap["actions"].any(func(a): return a["name"] == action):
+		return
+	var card: String = selection.get("address", "") if selection.get("_tag", "") == "Card" else ""
+	_run_action(action, card if cards.has(card) else "")
+
+
+## The card a key for `action` acts on: pin and settle act on the card under
+## the pointer, every other action on the selected card.
+func _key_card(action: String) -> String:
+	if action == "pin" or action == "settle":
+		return _card_at(screen_to_world(get_viewport().get_mouse_position()))
+	return selected
+
+
+## Runs `action`. `card` is the card a card action acts on ("" for none).
+func _run_action(action: String, card: String) -> void:
 	if action.begins_with("select_") or action.begins_with("leave_"):
 		if action.begins_with("leave_"):
 			type_into("")
@@ -945,8 +968,8 @@ func _run_action(action: String) -> void:
 		"stop_typing":
 			type_into("")
 		"type":
-			if cards.has(selected):
-				type_into(selected)
+			if cards.has(card):
+				type_into(card)
 		"fit":
 			fit(_all_bounds())
 		"crt":
@@ -958,9 +981,9 @@ func _run_action(action: String) -> void:
 		"next_attention":
 			attention.jump()
 		"pin":
-			attention.toggle_pin(_card_at(screen_to_world(get_viewport().get_mouse_position())))
+			attention.toggle_pin(card)
 		"settle":
-			attention.toggle_settle(_card_at(screen_to_world(get_viewport().get_mouse_position())))
+			attention.toggle_settle(card)
 		"unsettle_all":
 			attention.unsettle_all()
 		"zoom_in":
@@ -1410,6 +1433,14 @@ func line_tokens() -> int:
 	return 0 if box == null else box["tokens"].size()
 
 
+## The first key the operator has bound to `action`, as the cap shows it.
+func first_key(action: String) -> String:
+	for a in keymap["actions"]:
+		if a["name"] == action and not a["keys"].is_empty():
+			return Keymap.display(keymap, a["keys"][0])
+	return "unbound"
+
+
 func _update_hud() -> void:
 	var live := 0
 	for address in cards:
@@ -1441,5 +1472,5 @@ func _update_hud() -> void:
 	for error in keys_errors:
 		line = "%s\n" % error + line
 	if Time.get_ticks_msec() < _font_note_until:
-		line = "font size %d  ·  ctrl+= larger  ·  ctrl+- smaller  ·  ctrl+0 back to %d\n" % [font_size, Layout.FONT_SIZE] + line
-	hud.text = line + "\nwheel pan · ctrl+wheel zoom · drag floor pan · drag title move · drag project header move project · drag corner resize · × close · click screen type · double-click fly · " + Keymap.help(keymap)
+		line = "font size %d  ·  %s larger  ·  %s smaller  ·  %s back to %d\n" % [font_size, first_key("font_larger"), first_key("font_smaller"), first_key("font_reset"), Layout.FONT_SIZE] + line
+	hud.text = line

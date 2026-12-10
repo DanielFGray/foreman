@@ -1,0 +1,231 @@
+## The command card and the minimap in the bottom slot, against a real plugin
+## host (tools/hud-check.ts starts it, with a keys.json that rebinds `crt` to
+## the prefix then `x`). At the window size `--size=WxH` (1600x1000 by default;
+## godot's `--resolution` makes the window that size) every control must be inside the window and reachable, with a card selected
+## and with the `?` list open: a real click on a button runs its action, on the
+## card that was selected when it was pressed. Needs a display.
+extends SceneTree
+
+const TIMEOUT := 20.0
+const CRT := "ctrl+a x  CRT look"
+const PIN := "p  pin the hovered card (the selected one from the command card)"
+
+var failures := 0
+var count := 0
+var canvas
+var size := Vector2(1600, 1000)
+## The size the window started at, for the summary line.
+var started := size
+
+
+func check(name: String, ok: bool, detail = "") -> void:
+	count += 1
+	if not ok:
+		failures += 1
+		printerr("FAIL [%dx%d] " % [size.x, size.y], name, "  ", detail)
+
+
+func _init() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--size="):
+			var wh := arg.trim_prefix("--size=").split("x")
+			size = Vector2(int(wh[0]), int(wh[1]))
+			started = size
+	canvas = load("res://src/canvas.tscn").instantiate()
+	var stub := Node.new()
+	stub.set_script(_stub_feed())
+	stub.name = "Feed"
+	var real: Node = canvas.get_node("Feed")
+	canvas.remove_child(real)
+	real.free()
+	canvas.add_child(stub)
+	canvas.get_node("Ui").url = ""
+	root.add_child(canvas)
+	run()
+
+
+func run() -> void:
+	await process_frame
+	check("the window is the size asked for", Vector2(root.size) == size, root.size)
+	var crt_button = await wait_for(func(): return button(CRT))
+	check("the card's button shows the rebound key with its prefix", crt_button != null, labels())
+	if crt_button == null:
+		finish()
+		return
+	var mounted = await wait_for(func(): return true if view_root("minimap") != null and view_root("command-card") != null else null)
+	check("the minimap and the card are both mounted in the bottom slot", mounted != null, slot().get_children())
+	if mounted == null:
+		finish()
+		return
+	await settle_layout()
+	check("both views have a size on screen", view_root("minimap").get_global_rect().has_area() and view_root("command-card").get_global_rect().has_area())
+	laid_out("with nothing selected")
+
+	var before: bool = canvas.crt
+	click(crt_button)
+	# The click goes to the plugin host and the command comes back.
+	await wait_for(func(): return true if canvas.crt != before else null)
+	check("a click on a button runs its action", canvas.crt != before)
+
+	# Pin, pressed on the card, acts on the card that was selected when the
+	# button was pressed: not on one selected while the command was on its way,
+	# and on nothing when that card is gone by then.
+	var pinned := []
+	var ran := []
+	canvas.attention.labeller = func(address, _label, _value): pinned.append(address)
+	canvas.plugins.run_action.connect(func(name, _selection): ran.append(name))
+	show_terminals(["a0", "b0"])
+	await process_frame
+	canvas.apply_selection({ "_tag": "Card", "address": "a0" })
+	var pin = await wait_for(func(): return button(PIN))
+	check("a selected card gets a pin button", pin != null)
+	if pin:
+		await settle_layout()
+		laid_out("with a card selected")
+		click(pin)
+		canvas.apply_selection({ "_tag": "Card", "address": "b0" })
+		await wait_for(func(): return true if not ran.is_empty() else null)
+		check("the pin button pins the card selected when it was pressed", pinned == ["a0"], str(pinned))
+
+		canvas.apply_selection({ "_tag": "Card", "address": "a0" })
+		pin = await wait_for(func(): return button(PIN) if canvas.plugins._selection.get("address") == "a0" else null)
+		await settle_layout()
+		ran.clear()
+		pinned.clear()
+		click(pin)
+		show_terminals(["b0"])
+		canvas.apply_selection({ "_tag": "Card", "address": "b0" })
+		await wait_for(func(): return true if not ran.is_empty() else null)
+		check("the command came back", ran == ["pin"], str(ran))
+		check("a pin button acts on nothing once its card is gone", pinned.is_empty(), str(pinned))
+
+	var help = button("?")
+	check("the ? button is there", help != null)
+	if help:
+		click(help)
+		await wait_for(func(): return button("hide keys"))
+		await settle_layout()
+		check("the ? list opens", button("hide keys") != null)
+		check("the list names a mouse gesture", label("wheel  pan") != null)
+		check("the list shows the rebound key with its prefix", label(CRT) != null)
+		laid_out("with the ? list open and a card selected")
+		# The operator narrows the window with all of it showing: the bar is
+		# laid out again for the new width.
+		if size.x > 1280:
+			size = Vector2(1280, size.y)
+			root.size = Vector2i(size)
+			await settle_layout()
+			check("the window narrowed", Vector2(root.size) == size, root.size)
+			laid_out("after the window narrowed")
+	finish()
+
+
+func finish() -> void:
+	print("hud %dx%d: %d checks, %d failed" % [started.x, started.y, count, failures])
+	quit(1 if failures > 0 else 0)
+
+
+func slot() -> Control:
+	return canvas.plugins._slots.get("hud.bottom", Control.new())
+
+
+## The root Control of the plugin `plugin`'s view in the bottom slot, or null.
+func view_root(plugin: String):
+	for id in canvas.plugins.views:
+		var view = canvas.plugins.views[id]
+		if id.get_slice("/", 0) == plugin and view.root.get_parent() == slot():
+			return view.root
+	return null
+
+
+func show_terminals(addresses: Array) -> void:
+	var terminals := {}
+	for address in addresses:
+		terminals[address] = { "address": address, "cols": 80, "rows": 24, "cwd": "/w/" + address }
+	canvas.feed.terminals = terminals
+	canvas.feed.changed.emit(terminals)
+
+
+## A few frames for the containers to lay the views out again.
+func settle_layout() -> void:
+	for i in 10:
+		await process_frame
+
+
+func window() -> Rect2:
+	return Rect2(Vector2.ZERO, size)
+
+
+## Every button and label of the bottom slot lies inside the window, and the
+## two views do not cover one another.
+func laid_out(state: String) -> void:
+	var bad := []
+	for c in controls(slot()):
+		if (c is Button or c is Label) and c.is_visible_in_tree() and not window().encloses(c.get_global_rect()):
+			bad.append([c.get("text"), c.get_global_rect()])
+	check("every control is inside the window " + state, bad.is_empty(), str(bad.slice(0, 4)))
+	var a: Rect2 = view_root("minimap").get_global_rect()
+	var b: Rect2 = view_root("command-card").get_global_rect()
+	check("the views do not overlap " + state, not a.intersects(b), [a, b])
+
+
+func controls(node: Node) -> Array:
+	var out := []
+	for c in node.get_children():
+		if c is Control:
+			out.append(c)
+		out.append_array(controls(c))
+	return out
+
+
+func button(text: String):
+	for c in controls(slot()):
+		if c is Button and c.text == text:
+			return c
+	return null
+
+
+func label(text: String):
+	for c in controls(slot()):
+		if c is Label and c.text == text:
+			return c
+	return null
+
+
+func labels() -> Array:
+	return controls(slot()).filter(func(c): return c is Button or c is Label).map(func(c): return c.text)
+
+
+## A real pointer press and release on the control's centre, through the window's input.
+func click(c: Control) -> void:
+	var at := c.get_global_rect().get_center()
+	var move := InputEventMouseMotion.new()
+	move.position = at
+	move.global_position = at
+	root.push_input(move)
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = pressed
+		e.position = at
+		e.global_position = at
+		root.push_input(e)
+
+
+## Polls `probe` until it answers something other than null, up to TIMEOUT seconds.
+func wait_for(probe: Callable):
+	var waited := 0.0
+	while waited < TIMEOUT:
+		var got = probe.call()
+		if got != null:
+			return got
+		await create_timer(0.1).timeout
+		waited += 0.1
+	return null
+
+
+func _stub_feed() -> GDScript:
+	var s := GDScript.new()
+	s.source_code = "extends Node\nsignal changed(terminals: Dictionary)\nsignal down(reason: String)\nvar terminals := {}\n"
+	s.reload()
+	return s

@@ -50,6 +50,11 @@ signal keys_changed
 ## with `_tag` Card, Task or Project), or {} to clear it.
 signal select(selection: Dictionary)
 
+## A plugin asked the canvas to run the keymap action `name` (a command card
+## button or a palette row) on `selection`, the selection the operator saw when
+## they asked ({} for none).
+signal run_action(name: String, selection: Dictionary)
+
 ## Asked with a key pressed in an input of a view: whether a binding took it. The
 ## canvas sets it.
 var route_input := Callable()
@@ -83,6 +88,9 @@ var _focus_sent := false
 ## The selection the canvas last gave ({} for none), and whether the host has it.
 var _selection := {}
 var _selection_sent := false
+## The keymap's action table, as the plugin host lists it (`Keymap.published`).
+var _actions := []
+var _actions_sent := false
 ## The floor and camera the host last got, as the payloads, and the latest the
 ## canvas gave. The floor goes when it changes; the camera when it changes and
 ## CAMERA_EVERY has passed. A lost connection forgets what the host has.
@@ -119,7 +127,7 @@ func key_actions() -> Array:
 		for chord in views[id].key_chords():
 			var name := _action_name(id, chord)
 			if actions.all(func(a): return a["name"] != name):
-				actions.append({ "name": name, "keys": [chord], "typing": false, "description": "%s: %s" % [id.get_slice("#", 0), chord] })
+				actions.append({ "name": name, "keys": [chord], "typing": false, "description": "%s shortcut" % id.get_slice("#", 0) })
 	return actions
 
 
@@ -176,6 +184,8 @@ func apply(frame: Dictionary) -> void:
 					pan_to_point.emit(command["x"], command["y"])
 				"Select":
 					select.emit(command["selection"] if command["selection"] != null else {})
+				"RunAction":
+					run_action.emit(command["name"], command["selection"] if command["selection"] != null else {})
 
 
 ## The hc terminals the floor shows, address -> record: what a view's
@@ -403,6 +413,18 @@ func _send_selection() -> void:
 	_selection_sent = client.send_call("Selection", { "selection": _selection if not _selection.is_empty() else null })
 
 
+## Publishes the keymap's action table to the plugin host. The table is sent
+## when the keymap is built and again when the connection is live again.
+func set_actions(actions: Array) -> void:
+	_actions = actions
+	_send_actions()
+
+
+func _send_actions() -> void:
+	if client != null:
+		_actions_sent = client.send_call("Actions", { "actions": _actions })
+
+
 func _send_event(view: String, node: int, name: String, payload: Dictionary) -> void:
 	if client != null:
 		client.send_call("Event", { "view": view, "node": node, "event": name, "payload": payload })
@@ -416,9 +438,12 @@ func _on_state(text: String) -> void:
 		_send_selection()
 	if text == "live" and not _floor.is_empty():
 		_send_floor()
+	if text == "live" and not _actions.is_empty() and not _actions_sent:
+		_send_actions()
 	if text != "live":
 		_focus_sent = false
 		_selection_sent = false
+		_actions_sent = false
 		_floor_sent = {}
 		_camera_sent = {}
 		for id in views.keys():
@@ -454,6 +479,11 @@ func _make_slot(name: String) -> Control:
 		"hud.bottom":
 			slot = HBoxContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+			# The bar is as tall as its tallest view and stands on the bottom
+			# edge: it grows upward, so a view taller than a line is not below
+			# the window.
+			slot.grow_vertical = Control.GROW_DIRECTION_BEGIN
+			slot.alignment = BoxContainer.ALIGNMENT_BEGIN
 		_:
 			slot = CenterContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
