@@ -2,7 +2,7 @@
 # Runs the canvas's tests: the pure modules headless; then, under a virtual
 # display, real input events over stub terminals, and, when godotty is
 # built, the cell-metric probe, and text sharpness, theme background, typing,
-# the mouse in a typing card, agent attention (alerts, seen, settle, the J cycle),
+# the mouse in a typing card, agent attention (alerts, seen, settle, the J cycle), sub-agents, pins and peeks,
 # resizing and closing on
 # terminals of their own.
 set -euo pipefail
@@ -51,6 +51,7 @@ if [ -n "${GODOTTY_SRC:-}" ] || [ -e "$here/addons/godotty" ]; then
     display res://tests/sharp.gd
     display res://tests/panes.gd
     display res://tests/attention.gd
+    display res://tests/family.gd
   else
     echo "foreman-canvas: typing and panes tests skipped (needs hc)"
   fi

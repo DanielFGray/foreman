@@ -34,6 +34,8 @@ extends Node2D
 
 const Terminals := preload("res://src/terminals.gd")
 const Layout := preload("res://src/layout.gd")
+const Family := preload("res://src/family.gd")
+const Peek := preload("res://src/peek.gd")
 const Lod := preload("res://src/lod.gd")
 const Fonts := preload("res://src/fonts.gd")
 const Colours := preload("res://src/theme.gd")
@@ -77,6 +79,8 @@ var crt := false
 ## floor (Layout). Ctrl+= / Ctrl+- / Ctrl+0 change it.
 var font_size := Layout.FONT_SIZE
 var feed_note := ""
+## Reads a terminal's screen for a peek: (address) -> text. Replaceable.
+var peek_reader := Callable(self, "_hc_read")
 var _grabbed := false      # a mouse press began on the typing card's screen and is still held
 var typing_card := ""      # address of the card keys go to, or ""
 
@@ -238,10 +242,11 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	terminals = attention.without_settled(terminals)
 	var screen := get_viewport_rect().size
 	belt_line = _line_of(terminals)
-	var placed := Layout.arrange(terminals, Layout.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line)
+	var placed := Family.arrange(terminals, Layout.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line)
 	places = placed["cards"]
 	project_boxes = placed["projects"]
 	project_of = placed["project_of"]
+	var root_of: Dictionary = placed["root_of"]
 	belt.visible = not belt_line.is_empty()
 	if not belt_line.is_empty():
 		for box in project_boxes:
@@ -252,7 +257,7 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 		var card: Node2D = cards[address]
 		var to: Vector2 = places[address].position
 		# What the hand moves follows it at once, not 0.35 s behind.
-		if fresh.has(address) or address == _dragging or (_moving != "" and project_of[address] == _moving):
+		if fresh.has(address) or address == _dragging or root_of.get(address) == _dragging or (_moving != "" and project_of[address] == _moving):
 			card.position = to
 		elif card.position != to:
 			create_tween().tween_property(card, "position", to, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
@@ -559,6 +564,9 @@ func type_into(address: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _peek_press(event):
+		get_viewport().set_input_as_handled()
+		return
 	if _mouse_for_terminal(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -575,6 +583,48 @@ func _unhandled_input(event: InputEvent) -> void:
 		_zoom_at(event.factor, event.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		_on_key(event)
+
+
+## Ctrl+click on a live card's screen peeks at the terminal whose address is
+## under the pointer: the canvas reads the screen's text (`hc read`, off the
+## main thread) and flies to that terminal's card. Returns whether the press is
+## the canvas's; a typing card's terminal still gets it, because a program may
+## want a Ctrl+click too.
+func _peek_press(event: InputEvent) -> bool:
+	if not (event is InputEventMouseButton and event.pressed and event.ctrl_pressed and event.button_index == MOUSE_BUTTON_LEFT):
+		return false
+	var at := screen_to_world(event.position)
+	var hit := _card_at(at)
+	if hit == "" or not cards[hit].on_screen(at):
+		return false
+	var cell: Vector2i = cards[hit].cell_at(at)
+	if cell.x < 0:
+		return false
+	WorkerThreadPool.add_task(func(): _peeked.call_deferred(hit, cell, peek_reader.call(hit)))
+	return not cards[hit].typing
+
+
+func _peeked(from: String, cell: Vector2i, text: String) -> void:
+	peek(Peek.address_at(text, cell.x, cell.y, feed.terminals, from))
+
+
+## Flies to a live terminal's card; a settled one comes back first. False for
+## "" or a terminal hc does not list.
+func peek(address: String) -> bool:
+	if not feed.terminals.has(address):
+		return false
+	if not attach_terminal(address):
+		attention.unsettle(address)
+	return true
+
+
+## The text of a terminal's screen, one line per row ("" when hc will not say).
+func _hc_read(address: String) -> String:
+	var output := []
+	if OS.execute("hc", PackedStringArray(["read", address, "--json"]), output) != 0:
+		return ""
+	var parsed = JSON.parse_string("".join(output))
+	return String(parsed.get("text", "")) if typeof(parsed) == TYPE_DICTIONARY else ""
 
 
 ## Gives the typing card's terminal the mouse while the pointer is over its
@@ -686,6 +736,8 @@ func _on_key(event: InputEventKey) -> void:
 			tidy("")
 		KEY_J:
 			attention.jump()
+		KEY_P:
+			attention.toggle_pin(_card_at(screen_to_world(get_viewport().get_mouse_position())))
 		KEY_S:
 			if event.shift_pressed:
 				attention.unsettle_all()

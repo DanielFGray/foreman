@@ -144,7 +144,7 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 	var area := 0.0
 	for project in names:
 		var members: Array = by_project[project]
-		members.sort_custom(func(a, b): return Terminals.title_of(terminals[a]) < Terminals.title_of(terminals[b]))
+		members.sort_custom(func(a, b): return Terminals.before(terminals[a], terminals[b]))
 		var on_this_belt: Dictionary = belt if not belt.is_empty() and project == belt["project"] else {}
 		built[project] = _project_box(members, sizes, on_this_belt, terminals, offsets)
 		if not pinned.has(project):

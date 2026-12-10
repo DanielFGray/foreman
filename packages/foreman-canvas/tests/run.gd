@@ -10,6 +10,8 @@ const Contract := preload("res://src/contract.gd")
 const PluginView := preload("res://src/plugin_view.gd")
 const Colours := preload("res://src/theme.gd")
 const Attention := preload("res://src/attention.gd")
+const Family := preload("res://src/family.gd")
+const Peek := preload("res://src/peek.gd")
 
 var failures := 0
 var count := 0
@@ -33,6 +35,8 @@ func _init() -> void:
 	plugin_vocabulary_tests()
 	theme_tests()
 	attention_tests()
+	family_tests()
+	peek_tests()
 	print("%d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -685,3 +689,85 @@ func attention_tests() -> void:
 	check("it is dropped from the settled set", not Attention.unsettled(settled, terms([waiting])).has(Terminals.key_of(waiting)))
 	check("a settled quiet one stays settled", Attention.unsettled(settled, terms([quiet])).has(Terminals.key_of(quiet)))
 	check("a settled one hc forgot is dropped", not Attention.unsettled(settled, terms([quiet])).has("t9@1"))
+	var pinned := term("t1", "working")
+	pinned["labels"]["herdr.pinned"] = "1"
+	check("a pinned terminal is shown though settled", Attention.shown(terms([pinned]), settled).has("t1"))
+	check("pinning takes it out of the settled set", not Attention.unsettled(settled, terms([pinned])).has(Terminals.key_of(pinned)))
+
+
+## A terminal that `parent` started, in project `project`.
+func kid(address: String, parent, project := "p", labels := {}) -> Dictionary:
+	var record := term(address, "", 0, null, 0, project)
+	record["parent"] = parent
+	record["cols"] = 80
+	record["rows"] = 24
+	record["labels"].merge(labels)
+	return record
+
+
+func family_tests() -> void:
+	var pinned := { "address": "t1", "labels": { "herdr.pinned": "1" } }
+	check("a pin is a non-empty label", Terminals.is_pinned(pinned) and not Terminals.is_pinned({ "labels": { "herdr.pinned": "" } }) and not Terminals.is_pinned({ "address": "t1" }))
+	check("a parent", Terminals.parent_of({ "parent": "t1" }) == "t1" and Terminals.parent_of({ "parent": null }) == "")
+	check("a remote terminal's bare parent is on its machine", Terminals.parent_of({ "address": "box/t5", "parent": "t1" }) == "box/t1")
+	check("pinned goes first in a row", Terminals.before(pinned, { "address": "t0", "labels": { "where": "a / 1" } }) and not Terminals.before({ "address": "t0", "labels": { "where": "a / 1" } }, pinned))
+
+	var all := terms([term("t1", "") , kid("t2", "t1"), kid("t3", "t2"), kid("t4", "t1"), kid("t5", "t9"), kid("t6", "t1", "p", { "herdr.pinned": "1" })])
+	all["t1"]["cols"] = 80
+	all["t1"]["rows"] = 24
+	var family := Family.split(all)
+	check("roots are the terminals with no parent on the floor", family["roots"].keys() == ["t1", "t5", "t6"], family["roots"].keys())
+	check("a root holds every descendant, parent first", family["kids"]["t1"] == ["t2", "t3", "t4"], family["kids"])
+	check("a sub-agent names its root", family["root_of"]["t3"] == "t1")
+	check("a sub-agent of a terminal not on the floor is a root", family["roots"].has("t5"))
+	check("a pinned sub-agent stands alone", family["roots"].has("t6"))
+	var loop := terms([kid("t1", "t2"), kid("t2", "t1")])
+	check("a loop of parents leaves both standing", Family.split(loop)["roots"].size() == 2)
+	var placed_spot := Layout.no_spots()
+	placed_spot["terminals"][Terminals.key_of(all["t4"])] = Vector2.ZERO
+	check("a placed sub-agent stands alone", Family.split(all, {}, placed_spot)["roots"].has("t4"))
+	check("a sub-agent of a belt card stands alone", Family.split(all, { "t1": Vector2.ZERO })["roots"].has("t2"))
+
+	var sizes := Layout.sizes_of(all, 14)
+	var placed := Family.arrange(all, sizes)
+	var cards: Dictionary = placed["cards"]
+	check("every card is placed", cards.size() == 6, cards.keys())
+	check("a card keeps its own size", cards["t1"].size == sizes["t1"] and cards["t2"].size == sizes["t2"])
+	check("a sub-agent stands under its parent, indented", cards["t2"].position.y > cards["t1"].end.y and cards["t2"].position.x == cards["t1"].position.x + Family.INDENT, [cards["t1"], cards["t2"]])
+	check("sub-agents of one parent stack in order", cards["t3"].position.y > cards["t2"].end.y and cards["t4"].position.y > cards["t3"].end.y)
+	var rects := cards.values()
+	var overlap := false
+	for i in rects.size():
+		for j in range(i + 1, rects.size()):
+			if rects[i].intersects(rects[j]):
+				overlap = true
+	check("no overlaps with sub-agents", not overlap)
+	check("a sub-agent is in its parent's project", placed["project_of"]["t2"] == placed["project_of"]["t1"])
+	var box: Rect2 = placed["projects"][0]["rect"]
+	check("the box wraps the column", box.encloses(cards["t4"]), [box, cards["t4"]])
+	var moved := Layout.no_spots()
+	moved["terminals"][Terminals.key_of(all["t1"])] = Vector2(5000, 5000)
+	var carried: Dictionary = Family.arrange(all, sizes, moved)["cards"]
+	check("a moved parent carries its column", carried["t2"].position - carried["t1"].position == cards["t2"].position - cards["t1"].position)
+	var plain := Layout.arrange(terms([term("t1", ""), term("t2", "")]), { "t1": Vector2(10, 10), "t2": Vector2(10, 10) })
+	check("pinned leads the row", Layout.arrange(terms([term("t1", ""), pinned_term("t2")]), { "t1": Vector2(10, 10), "t2": Vector2(10, 10) })["cards"]["t2"].position.x < plain["cards"]["t1"].position.x + 1)
+
+
+func pinned_term(address: String) -> Dictionary:
+	var record := term(address, "")
+	record["labels"]["herdr.pinned"] = "1"
+	return record
+
+
+func peek_tests() -> void:
+	var live := { "t7": true, "t1b": true, "box/t3": true }
+	var screen := "started t7 and\n  see t1b, t99 or box/t3.\nfoo/t7 t7x"
+	check("an address under the cell", Peek.address_at(screen, 8, 0, live, "t1") == "t7")
+	check("either end of the word", Peek.address_at(screen, 8, 0, live, "t1") == "t7" and Peek.address_at(screen, 9, 0, live, "t1") == "t7" and Peek.address_at(screen, 10, 0, live, "t1") == "")
+	check("an alphanumeric address", Peek.address_at(screen, 7, 1, live, "t1") == "t1b")
+	check("an address that is gone is no link", Peek.address_at(screen, 13, 1, live, "t1") == "")
+	check("a machine's address", Peek.address_at(screen, 22, 1, live, "t1") == "box/t3")
+	check("a bare address is on the showing terminal's machine", Peek.address_at("t3", 0, 0, live, "box/t1") == "box/t3")
+	check("a path is no address", Peek.address_at(screen, 5, 2, live, "t1") == "")
+	check("a longer word is no address", Peek.address_at(screen, 12, 2, live, "t1") == "")
+	check("off the text", Peek.address_at(screen, 0, 9, live, "t1") == "" and Peek.address_at(screen, 0, -1, live, "t1") == "")
