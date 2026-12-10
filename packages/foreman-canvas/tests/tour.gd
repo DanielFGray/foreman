@@ -64,6 +64,7 @@ func _init() -> void:
 	canvas.get_node("Ui").url = ""
 	root.add_child(canvas)
 	await process_frame
+	check("the window is 1920x1080", Vector2i(canvas.get_viewport_rect().size) == Vector2i(1920, 1080), canvas.get_viewport_rect().size)
 
 	var latest_pipeline := {}
 	var served := ""   # the Pipeline stream id the canvas has been sent a value on
@@ -280,7 +281,9 @@ func check_stands(factory: Dictionary) -> void:
 ## No two labels on screen touch.
 func check_labels(band: String) -> void:
 	var drawn: Array = canvas.labels.drawn
-	check("%s: labels are drawn" % band, not drawn.is_empty())
+	# A live card covers its own text; labels stand around it.
+	var covered: bool = canvas.cards.values().any(func(c): return c.is_live())
+	check("%s: labels are drawn" % band, not drawn.is_empty() or covered)
 	var clashes := 0
 	for i in drawn.size():
 		for j in range(i + 1, drawn.size()):
@@ -288,6 +291,8 @@ func check_labels(band: String) -> void:
 				clashes += 1
 				printerr("clash at %s: %s %s / %s %s" % [band, drawn[i]["text"], drawn[i]["rect"], drawn[j]["text"], drawn[j]["rect"]])
 	check("%s: no two labels intersect" % band, clashes == 0, clashes)
+	if band in [Bands.OVERVIEW, Bands.FLOOR]:
+		check("%s: the project's name is drawn" % band, drawn.any(func(l): return l["id"] == "name:" + canvas.project), drawn.map(func(l): return l["id"]))
 	var stats := drawn.filter(func(l): return l["kind"] == "stats").map(func(l): return l["id"])
 	check("%s: a project's stats row is drawn once" % band, stats.size() == len(Array(stats).filter(func(id): return stats.count(id) == 1)))
 

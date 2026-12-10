@@ -60,6 +60,15 @@ func run() -> void:
 	await settle_layout()
 	check("both views have a size on screen", view_root("minimap").get_global_rect().has_area() and view_root("command-card").get_global_rect().has_area())
 	laid_out("with nothing selected")
+	# Layout B: needs-you is the first view of the left stack, above the lists;
+	# the stacks hold their views in view-id order whichever answered first.
+	var left: Control = canvas.plugins._slots["hud.left"]
+	var needs = await wait_for(func(): return true if left.get_child_count() > 0 and String(left.get_child(0).get_meta("view_id", "")).begins_with("needs-you") else null)
+	check("needs-you stands first on the left edge", needs != null, left.get_children().map(func(c): return c.get_meta("view_id", "")))
+	var ids := slot().get_children().map(func(c): return String(c.get_meta("view_id", "")))
+	var sorted_ids := ids.duplicate()
+	sorted_ids.sort()
+	check("the bottom views stand in view-id order", ids == sorted_ids and ids.size() >= 2, ids)
 
 	var before: bool = canvas.crt
 	click(crt_button)

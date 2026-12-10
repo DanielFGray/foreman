@@ -333,8 +333,10 @@ func lod_tests() -> void:
 	check("capped", live.size() == Bands.MAX_LIVE, live.size())
 	check("nearest centre first", live[0] in ["c9", "c10"], live)
 	var one := { "x": Rect2(0, 0, 900, 600) }
-	check("between keep and start stays dark", Bands.live_set(one, Rect2(0, 0, 1000, 1000), 0.2, {}, cell).is_empty())
-	check("live card kept above keep size", Bands.live_set(one, Rect2(0, 0, 1000, 1000), 0.2, { "x": true }, cell) == ["x"])
+	var small := 14.0   # a cell of 3.5 to 5 px at zoom 0.3: between keep and start
+	check("between keep and start stays dark", Bands.live_set(one, Rect2(0, 0, 1000, 1000), 0.3, {}, small).is_empty())
+	check("live card kept above keep size", Bands.live_set(one, Rect2(0, 0, 1000, 1000), 0.3, { "x": true }, small) == ["x"])
+	check("no card runs while the floor is tilted", Bands.live_set(one, Rect2(0, 0, 1000, 1000), 0.2, { "x": true }, 40.0).is_empty())
 	check("off screen dark", Bands.live_set({ "x": Rect2(5000, 0, 900, 600) }, Rect2(0, 0, 1000, 1000), 1.0, {}, cell).is_empty())
 	render_font_tests()
 

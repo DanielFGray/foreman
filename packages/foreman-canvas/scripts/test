@@ -38,7 +38,7 @@ display() {
   # empty urls leave both clients unconnected.
   data="$(mktemp -d)"
   XDG_DATA_HOME="$data" XDG_CONFIG_HOME="$data/config" xvfb-run -a -s "-screen 0 ${SCREEN:-1600x1000}x24" \
-    godot --rendering-driver opengl3 --path "$here" --script "$1" -- --url= --plugins-url= "${@:2}" 2>&1 | quiet
+    godot --rendering-driver opengl3 ${RESOLUTION:+--resolution "$RESOLUTION"} --path "$here" --script "$1" -- --url= --plugins-url= "${@:2}" 2>&1 | quiet
   rm -rf "${data:?}"
 }
 display res://tests/input.gd
@@ -52,7 +52,7 @@ display res://tests/picking.gd
 # which stays out of the repository.
 if [ -f "$here/recordings/fleet.jsonl" ]; then
   tour_dir="${TOUR_DIR:-$(mktemp -d)}"
-  SCREEN=1920x1080 display res://tests/tour.gd "$here/recordings/fleet.jsonl" "$tour_dir"
+  SCREEN=1920x1080 RESOLUTION=1920x1080 display res://tests/tour.gd "$here/recordings/fleet.jsonl" "$tour_dir"
   echo "foreman-canvas: tour screenshots in $tour_dir"
 else
   echo "foreman-canvas: replay skipped (record one with tools/record.ts recordings/fleet.jsonl)"

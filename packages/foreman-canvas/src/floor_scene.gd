@@ -56,9 +56,9 @@ static func build(model: Dictionary) -> Dictionary:
 			"height": Heights.tower(entry, fbox),
 			"state": Heights.state_of(entry, fbox), "needs": needs, "tokens": [],
 		})
-		if needs > 0:
-			labels.append({ "id": "mark:" + name, "text": str(needs), "area": rect, "dy": -6.0, "px": 14.0, "priority": P_NEEDS, "kind": "mark" })
-		labels.append({ "id": "name:" + name, "text": name, "area": rect, "dy": 0.0, "px": 15.0, "priority": P_PROJECT, "kind": "project" })
+		# The name carries the count of what waits for the operator, so the two
+		# are one rectangle and one placement.
+		labels.append({ "id": "name:" + name, "text": name if needs == 0 else "%s · %d need you" % [name, needs], "area": rect, "dy": 0.0, "px": 15.0, "priority": P_NEEDS if needs > 0 else P_PROJECT, "kind": "project" })
 		var stats := stats_text(fbox)
 		if stats != "":
 			labels.append({ "id": "stats:" + name, "text": stats, "area": rect, "dy": 18.0, "px": 12.0, "priority": P_STATS, "kind": "stats" })

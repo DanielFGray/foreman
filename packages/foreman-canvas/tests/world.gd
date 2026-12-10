@@ -76,6 +76,16 @@ func _init() -> void:
 	await settle()
 	check("a world view keeps its height on the screen", absf(card.size.y - tall) < 1.0, [card.size.y, tall])
 
+	# A card being typed into stays live at any zoom, so the floor lies flat
+	# for it: a live terminal is never drawn skewed.
+	check("the floor is isometric far out", canvas.tilt == 1.0, canvas.tilt)
+	canvas.typing_card = "a0"
+	await settle()
+	check("the floor is flat while a card is typed into", canvas.tilt == 0.0 and canvas.world.transform == Transform2D.IDENTITY, canvas.tilt)
+	canvas.typing_card = ""
+	await settle()
+	check("the floor tilts again when typing ends", canvas.tilt == 1.0, canvas.tilt)
+
 	# The canvas does not draw the project's name over the view, which carries
 	# the name itself.
 	check("the canvas knows the project has a world view", canvas.plugins.world_projects().has("alpha"), canvas.plugins.world_projects())

@@ -44,6 +44,10 @@ const FONT_MAX := 60
 ## `view` the visible world rect, `zoom` screen pixels per world unit,
 ## `live` the addresses live now, `cell_h` a cell's height in world units.
 static func live_set(cards: Dictionary, view: Rect2, zoom: float, live: Dictionary, cell_h: float) -> Array:
+	# Below LIVE_ZOOM the floor is tilted (at least partly), and a terminal is
+	# never drawn skewed.
+	if zoom < LIVE_ZOOM:
+		return []
 	var centre := view.get_center()
 	var picked := []
 	for address in cards:

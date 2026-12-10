@@ -16,11 +16,15 @@ const PAD := 2.0
 ## The placed labels: { id, text, rect, px, priority, kind }, rect in viewport pixels.
 var drawn: Array[Dictionary] = []
 
+var _obstacles := []
+
 
 ## Places `items` (`FloorScene` labels) given `to_screen`, which maps a floor
 ## point to a viewport point, and keeps the ones that fit inside `view`.
-## `hidden` holds the ids to leave out.
-func place(items: Array, to_screen: Callable, view: Rect2, hidden := {}) -> void:
+## `hidden` holds the ids to leave out; `obstacles` are screen rectangles that
+## carry text of their own (a live terminal), which no label may cover.
+func place(items: Array, to_screen: Callable, view: Rect2, hidden := {}, obstacles := []) -> void:
+	_obstacles = obstacles
 	var font := Fonts.ui()
 	var order := items.duplicate()
 	order.sort_custom(func(a, b): return a["priority"] > b["priority"] or (a["priority"] == b["priority"] and a["id"] < b["id"]))
@@ -32,7 +36,7 @@ func place(items: Array, to_screen: Callable, view: Rect2, hidden := {}) -> void
 		var anchor := Vector2.INF
 		if item.has("area"):
 			# A region's name stays over the part of the region that is on screen.
-			var seen := _screen_box(item["area"], to_screen).intersection(view)
+			var seen := screen_box(item["area"], to_screen).intersection(view)
 			if seen.size.x <= 0.0 or seen.size.y <= 0.0:
 				continue
 			anchor = Vector2(seen.get_center().x, seen.position.y) + Vector2(0, item["dy"])
@@ -40,6 +44,12 @@ func place(items: Array, to_screen: Callable, view: Rect2, hidden := {}) -> void
 			anchor = to_screen.call(item["at"]) + Vector2(0, item["dy"])
 		var centred: bool = item["kind"] in ["project", "stats"]
 		var rect := Rect2(Vector2(anchor.x - (size.x * 0.5 if centred else 0.0), anchor.y), Vector2(size.x, item["px"] * 1.3)).grow(PAD)
+		if item.has("area"):
+			# A region's name slides to stay inside the window while its
+			# region is partly on screen.
+			var room := view.size - rect.size
+			if room.x >= 0.0 and room.y >= 0.0:
+				rect.position = rect.position.clamp(view.position, view.position + room)
 		if not view.encloses(rect) or _touches(rect):
 			continue
 		drawn.append({ "id": item["id"], "text": item["text"], "rect": rect, "px": item["px"], "priority": item["priority"], "kind": item["kind"] })
@@ -47,7 +57,7 @@ func place(items: Array, to_screen: Callable, view: Rect2, hidden := {}) -> void
 
 
 ## The screen rectangle that holds a floor rectangle's four corners.
-func _screen_box(area: Rect2, to_screen: Callable) -> Rect2:
+func screen_box(area: Rect2, to_screen: Callable) -> Rect2:
 	var box := Rect2(to_screen.call(area.position), Vector2.ZERO)
 	for corner in [Vector2(area.end.x, area.position.y), area.end, Vector2(area.position.x, area.end.y)]:
 		box = box.expand(to_screen.call(corner))
@@ -55,6 +65,9 @@ func _screen_box(area: Rect2, to_screen: Callable) -> Rect2:
 
 
 func _touches(rect: Rect2) -> bool:
+	for obstacle in _obstacles:
+		if rect.intersects(obstacle):
+			return true
 	for placed in drawn:
 		if rect.intersects(placed["rect"]):
 			return true

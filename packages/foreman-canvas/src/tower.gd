@@ -16,6 +16,7 @@ var data := {}
 var _base := PackedVector2Array()   # footprint corners, relative to position
 var _lift := 0.0
 var _dots := {}                     # token key -> { at, side, state, corners }
+var _dot_mesh: ArrayMesh            # every token on top, as one draw command
 
 
 ## Shows `next` (a `FloorScene` tower) under the floor transform `xf` at `tilt`.
@@ -38,6 +39,7 @@ func show_tower(next: Dictionary, xf: Transform2D, tilt: float) -> void:
 		for c in [Vector2(-half, -half), Vector2(half, -half), Vector2(half, half), Vector2(-half, half)]:
 			corners.append(xf.basis_xform(c))
 		_dots[token["key"]] = { "at": xf * token["at"] - centre, "side": token["side"], "state": token["state"], "corners": corners }
+	_dot_mesh = _dots_mesh()
 	queue_redraw()
 
 
@@ -86,12 +88,33 @@ func _draw() -> void:
 	draw_colored_polygon(top, top_colour)
 	top.append(top[0])
 	draw_polyline(top, edge, 2.0)
+	if _dot_mesh != null:
+		draw_set_transform(Vector2(0, -_lift))
+		draw_mesh(_dot_mesh, null)
+		draw_set_transform(Vector2.ZERO)
+
+
+## The tokens as one coloured mesh: a stack of hundreds costs one draw command,
+## not one per token.
+func _dots_mesh() -> ArrayMesh:
+	if _dots.is_empty():
+		return null
+	var vertices := PackedVector2Array()
+	var colours := PackedColorArray()
 	for key in _dots:
 		var dot: Dictionary = _dots[key]
-		var corners := PackedVector2Array()
-		for c in dot["corners"]:
-			corners.append(dot["at"] + c - Vector2(0, _lift))
-		draw_colored_polygon(corners, Colours.pick("token_", dot["state"]))
+		var colour := Colours.pick("token_", dot["state"])
+		var c: PackedVector2Array = dot["corners"]
+		for i in [0, 1, 2, 0, 2, 3]:
+			vertices.append(dot["at"] + c[i])
+			colours.append(colour)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_COLOR] = colours
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 func _top_colour() -> Color:

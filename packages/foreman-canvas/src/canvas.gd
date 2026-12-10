@@ -430,12 +430,23 @@ func _stand_towers() -> void:
 func _place_labels() -> void:
 	if _scene.is_empty():
 		return
-	var key := [pos, zoom, _scene["labels"].size(), _selected_label()]
+	var obstacles := _live_boxes()
+	var key := [pos, zoom, _scene["labels"].size(), _selected_label(), obstacles]
 	if key == _labelled:
 		return
 	_labelled = key
 	var size := get_viewport_rect().size
-	labels.place(_scene["labels"], func(p: Vector2) -> Vector2: return world_to_screen(p), Rect2(Vector2.ZERO, size), _hidden_labels())
+	labels.place(_scene["labels"], func(p: Vector2) -> Vector2: return world_to_screen(p), Rect2(Vector2.ZERO, size), _hidden_labels(), obstacles)
+
+
+## The screen rectangles of the live cards: they draw their own text.
+func _live_boxes() -> Array:
+	var boxes := []
+	for address in cards:
+		var card: Node2D = cards[address]
+		if card.is_live():
+			boxes.append(labels.screen_box(Rect2(card.position, card.frame_size()), world_to_screen))
+	return boxes
 
 
 ## Ids of labels to leave out: a project whose world view carries its name.
@@ -462,7 +473,7 @@ func fit(rect: Rect2, now := false) -> void:
 	var z := goal_zoom
 	var flat := rect
 	for _round in 4:
-		flat = Bands.floor_transform(Bands.tilt(z)) * rect
+		flat = Bands.floor_transform(_tilt_at(z)) * rect
 		z = clampf(minf(screen.x / flat.size.x, screen.y / flat.size.y) * 0.92, MIN_ZOOM, MAX_ZOOM)
 	goal_zoom = z
 	goal_pos = rect.get_center()
@@ -591,7 +602,7 @@ func _ease_camera(delta: float) -> void:
 			anchor = null
 	else:
 		pos = pos.lerp(goal_pos, k)
-	if zoom != before or tilt != Bands.tilt(zoom):
+	if zoom != before or tilt != _tilt_at(zoom):
 		_set_tilt()
 	camera.zoom = Vector2(zoom, zoom)
 	camera.position = _xf * pos
@@ -633,9 +644,15 @@ func _snapped_zoom(at: float) -> float:
 
 ## The floor transform follows the zoom: `tilt` and the transform are the ones
 ## `zoom` asks for.
+## The floor's tilt at zoom `z`: `Bands.tilt`, except that the card being typed
+## into stays live at any zoom, so the floor lies flat while one is.
+func _tilt_at(z: float) -> float:
+	return 0.0 if typing_card != "" else Bands.tilt(z)
+
+
 func _set_tilt() -> void:
 	var before := tilt
-	tilt = Bands.tilt(zoom)
+	tilt = _tilt_at(zoom)
 	_xf = Bands.floor_transform(tilt)
 	_xf_inv = _xf.affine_inverse()
 	world.transform = _xf
@@ -650,7 +667,7 @@ func _set_tilt() -> void:
 
 ## The camera position that puts `world_point` under `screen_point` at `z`.
 func _pos_holding(world_point: Vector2, screen_point: Vector2, z: float) -> Vector2:
-	var xf := Bands.floor_transform(Bands.tilt(z))
+	var xf := Bands.floor_transform(_tilt_at(z))
 	return xf.affine_inverse() * (xf * world_point - (screen_point - get_viewport_rect().size * 0.5) / z)
 
 
