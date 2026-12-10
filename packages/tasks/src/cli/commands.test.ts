@@ -4,7 +4,7 @@ import { Effect, Layer, ManagedRuntime, Stdio, Stream } from "effect";
 import { Command } from "effect/cli";
 import { Runs } from "../runs.ts";
 import { tasksCommand } from "./commands.ts";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -428,5 +428,65 @@ describe("tasks CLI shape", () => {
     expect(shown).toContain("Questions (open decisions):");
     expect(shown).toContain(question);
     expect(shown).not.toContain("Ready");
+  });
+});
+
+console.error("REG");
+describe("tasks start, done and cancel label the hc terminal", () => {
+  const { run, created } = cli();
+  const bin = mkdtempSync(join(tmpdir(), "tasks-hc-"));
+  const calls = join(bin, "calls");
+  afterAll(() => rmSync(bin, { recursive: true, force: true }));
+
+  /** Runs `body` with a fake `hc` first on PATH that appends its arguments to `calls`. */
+  const withFakeHc = async (script: string, terminal: string | undefined, body: () => Promise<void>) => {
+    const saved = { path: process.env["PATH"], terminal: process.env["HC_TERMINAL_ID"] };
+    await Bun.write(join(bin, "hc"), `#!/bin/sh\necho "$@" >> ${calls}\n${script}\n`);
+    chmodSync(join(bin, "hc"), 0o755);
+    rmSync(calls, { force: true });
+    process.env["PATH"] = `${bin}:${saved.path}`;
+    if (terminal === undefined) delete process.env["HC_TERMINAL_ID"];
+    else process.env["HC_TERMINAL_ID"] = terminal;
+    try {
+      await body();
+    } finally {
+      process.env["PATH"] = saved.path;
+      if (saved.terminal === undefined) delete process.env["HC_TERMINAL_ID"];
+      else process.env["HC_TERMINAL_ID"] = saved.terminal;
+    }
+  };
+  const recorded = async () =>
+    (await Bun.file(calls).exists()) ? (await Bun.file(calls).text()).trim().split("\n") : [];
+
+  test("start sets task and project; done and cancel remove task", async () => {
+    const a = await created("Label a", "-p", "proj");
+    const b = await created("Label b", "-p", "proj");
+    await withFakeHc("", "t7", async () => {
+      await run(["start", a]);
+      await run(["done", a]);
+      await run(["start", b]);
+      await run(["cancel", b]);
+      expect(await recorded()).toEqual([
+        `label t7 task=${a} project=proj`,
+        "label t7 task=",
+        `label t7 task=${b} project=proj`,
+        "label t7 task=",
+      ]);
+    });
+  });
+
+  test("a failing hc does not fail the status change", async () => {
+    const id = await created("Label c", "-p", "proj");
+    await withFakeHc("exit 3", "t7", async () => {
+      expect(await run(["start", id])).toBe(`Started ${id}`);
+    });
+  });
+
+  test("outside hc, start prints as before and runs no hc", async () => {
+    const id = await created("Label d", "-p", "proj");
+    await withFakeHc("", undefined, async () => {
+      expect(await run(["start", id])).toBe(`Started ${id}`);
+      expect(await recorded()).toEqual([]);
+    });
   });
 });
