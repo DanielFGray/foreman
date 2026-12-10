@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Exit, Option, Scope, Stream } from "effect";
+import { Effect, Exit, Option, Scope, Stream, SubscriptionRef } from "effect";
 import type { CanvasAction, CanvasCommand, Op, Selectable } from "../../src/contract.ts";
 import { viewFor } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
@@ -22,16 +22,22 @@ const table: ReadonlyArray<CanvasAction> = [
   action("font_larger", "font size up", ["ctrl+="], "always", true),
 ];
 
-/** The card on a wire host, fed `selection`; records the Commands it issues. */
+/**
+ * The card on a wire host, fed `selection` first; `select` changes it.
+ * Records the Commands the card issues.
+ */
 const mounted = async (selection: Option.Option<Selectable>) => {
   const ops: Array<Op> = [];
   const commands: Array<CanvasCommand> = [];
   const wire = makeWireHost((patch) => ops.push(...patch));
   const scope = Scope.makeUnsafe();
+  const selected = await Effect.runPromise(SubscriptionRef.make(selection));
+  const select = (next: Selectable) =>
+    Effect.runPromise(SubscriptionRef.set(selected, Option.some(next)));
   const canvas = {
     command: (command: CanvasCommand) => Effect.sync(() => void commands.push(command)),
     focus: Stream.make(Option.none<string>()),
-    selection: Stream.make(selection),
+    selection: SubscriptionRef.changes(selected),
     floor: Stream.empty,
     camera: Stream.empty,
     actions: Stream.make(table),
@@ -74,7 +80,7 @@ const mounted = async (selection: Option.Option<Selectable>) => {
     expect(check()).toBe(true);
   };
   const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
-  return { wire, shown, buttonId, until, commands, close };
+  return { wire, shown, buttonId, until, commands, select, close };
 };
 
 describe("the command card", () => {
@@ -99,12 +105,26 @@ describe("the command card", () => {
     await card.close();
   });
 
-  test("a selected card adds its actions, and a click runs one as a RunAction", async () => {
+  test("a selected card adds its actions, and a click runs one on that card", async () => {
     const card = await mounted(Option.some<Selectable>({ _tag: "Card", address: "t1" }));
     await card.until(() => card.buttonId("p  pin the hovered card") !== undefined);
     card.wire.event(card.buttonId("p  pin the hovered card") ?? -1, "click", {});
     await card.until(() => card.commands.length === 1);
-    expect(card.commands).toEqual([{ _tag: "RunAction", name: "pin" }]);
+    expect(card.commands).toEqual([
+      { _tag: "RunAction", name: "pin", selection: { _tag: "Card", address: "t1" } },
+    ]);
+    await card.close();
+  });
+
+  test("a click names the card its button was drawn for, though the selection moves on", async () => {
+    const card = await mounted(Option.some<Selectable>({ _tag: "Card", address: "t1" }));
+    await card.until(() => card.buttonId("p  pin the hovered card") !== undefined);
+    card.wire.event(card.buttonId("p  pin the hovered card") ?? -1, "click", {});
+    await card.select({ _tag: "Card", address: "t2" });
+    await card.until(() => card.commands.length === 1);
+    expect(card.commands).toEqual([
+      { _tag: "RunAction", name: "pin", selection: { _tag: "Card", address: "t1" } },
+    ]);
     await card.close();
   });
 

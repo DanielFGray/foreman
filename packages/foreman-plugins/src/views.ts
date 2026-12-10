@@ -101,11 +101,12 @@ export class Select extends Command.Service<Select>()("foreman/Select", {
 }) {}
 
 /**
- * The RunAction Command: run a keymap action of the client, by its name, as
- * its key would. A command card's button and a palette row issue it.
+ * The RunAction Command: run a keymap action of the client, by its name, on
+ * the selection the operator saw when they asked. A command card's button and
+ * a palette row issue it.
  */
 export class RunAction extends Command.Service<RunAction>()("foreman/RunAction", {
-  args: { name: Schema.String },
+  args: { name: Schema.String, selection: Schema.NullOr(SelectableSchema) },
 }) {}
 
 /** The Commands a view may issue. */
@@ -157,7 +158,9 @@ export const viewFor = (
           Attach.toLayer(({ address }) => canvas.command({ _tag: "Attach", address })),
           PanToPoint.toLayer(({ x, y }) => canvas.command({ _tag: "PanToPoint", x, y })),
           Select.toLayer(({ selection }) => canvas.command({ _tag: "Select", selection })),
-          RunAction.toLayer(({ name }) => canvas.command({ _tag: "RunAction", name })),
+          RunAction.toLayer(({ name, selection }) =>
+            canvas.command({ _tag: "RunAction", name, selection }),
+          ),
         ),
       ),
     ),

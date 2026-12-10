@@ -924,7 +924,7 @@ func _route_key(event: InputEventKey, typing: bool) -> bool:
 			prefix_pending = false
 		"action":
 			prefix_pending = false
-			_run_action(got["action"])
+			_run_action(got["action"], _key_card(got["action"]))
 	_swallow[event.keycode] = true
 	return true
 
@@ -938,22 +938,27 @@ func route_plugin_key(event: InputEventKey) -> bool:
 
 
 ## Runs the keymap action `action`, as a command card button or a palette row
-## asks. A name the keymap does not have runs nothing.
-func run_command(action: String) -> void:
-	if keymap["actions"].any(func(a): return a["name"] == action):
-		_run_action(action, true)
+## asks, on `selection`: the selection the operator saw when they asked, which
+## the canvas's own may have left since. A card action acts on the card it
+## names, and on nothing when that card is gone. A name the keymap does not
+## have runs nothing.
+func run_command(action: String, selection: Dictionary) -> void:
+	if not keymap["actions"].any(func(a): return a["name"] == action):
+		return
+	var card: String = selection.get("address", "") if selection.get("_tag", "") == "Card" else ""
+	_run_action(action, card if cards.has(card) else "")
 
 
-## The card that pin and settle act on. A key acts on the card under the
-## pointer. A button was pressed with the pointer on the button, so it acts on
-## the selected card, and on nothing when that card is gone.
-func _card_target(from_button: bool) -> String:
-	if from_button:
-		return selected if cards.has(selected) else ""
-	return _card_at(screen_to_world(get_viewport().get_mouse_position()))
+## The card a key for `action` acts on: pin and settle act on the card under
+## the pointer, every other action on the selected card.
+func _key_card(action: String) -> String:
+	if action == "pin" or action == "settle":
+		return _card_at(screen_to_world(get_viewport().get_mouse_position()))
+	return selected
 
 
-func _run_action(action: String, from_button := false) -> void:
+## Runs `action`. `card` is the card a card action acts on ("" for none).
+func _run_action(action: String, card: String) -> void:
 	if action.begins_with("select_") or action.begins_with("leave_"):
 		if action.begins_with("leave_"):
 			type_into("")
@@ -963,8 +968,8 @@ func _run_action(action: String, from_button := false) -> void:
 		"stop_typing":
 			type_into("")
 		"type":
-			if cards.has(selected):
-				type_into(selected)
+			if cards.has(card):
+				type_into(card)
 		"fit":
 			fit(_all_bounds())
 		"crt":
@@ -976,9 +981,9 @@ func _run_action(action: String, from_button := false) -> void:
 		"next_attention":
 			attention.jump()
 		"pin":
-			attention.toggle_pin(_card_target(from_button))
+			attention.toggle_pin(card)
 		"settle":
-			attention.toggle_settle(_card_target(from_button))
+			attention.toggle_settle(card)
 		"unsettle_all":
 			attention.unsettle_all()
 		"zoom_in":

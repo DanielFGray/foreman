@@ -18,7 +18,7 @@ import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
-import { CanvasAction, CanvasCommand } from "../../src/contract.ts";
+import { CanvasAction, CanvasCommand, Selectable } from "../../src/contract.ts";
 import { Factory } from "../../src/foreman-client.ts";
 import { definePlugin, type RegisteredCommand } from "../../src/plugin-host.ts";
 import {
@@ -53,6 +53,8 @@ const Message = UiSchema.TaggedEnum({
   Ran: { then: Schema.NullOr(CanvasCommand) },
   Commands: { entries: Schema.Array(Entry) },
   Actions: { entries: Schema.Array(Entry) },
+  /** The client's selection: a keymap action chosen here acts on it. */
+  Selected: { selection: Schema.NullOr(Selectable) },
   Floor: { entries: Schema.Array(Entry) },
   Tasks: { entries: Schema.Array(Entry) },
 });
@@ -61,6 +63,7 @@ const Message = UiSchema.TaggedEnum({
 export const Palette = (sources: {
   readonly commands: Stream.Stream<ReadonlyArray<RegisteredCommand>>;
   readonly actions: Stream.Stream<ReadonlyArray<CanvasAction>>;
+  readonly selection: Stream.Stream<Option.Option<Selectable>>;
   readonly floor: Stream.Stream<FloorView>;
   readonly factory: Stream.Stream<FactoryView>;
   readonly run: (key: string) => Effect.Effect<Option.Option<CanvasCommand>>;
@@ -84,13 +87,22 @@ export const Palette = (sources: {
       query: Schema.String,
       commands: Schema.Array(Entry),
       actions: Schema.Array(Entry),
+      selection: Schema.NullOr(Selectable),
       floor: Schema.Array(Entry),
       tasks: Schema.Array(Entry),
     }),
     message: Message,
     events: Schema.Never,
   }).make({
-    init: () => ({ open: false, query: "", commands: [], actions: [], floor: [], tasks: [] }),
+    init: () => ({
+      open: false,
+      query: "",
+      commands: [],
+      actions: [],
+      selection: null,
+      floor: [],
+      tasks: [],
+    }),
     update: ($, message) => {
       const all = () => [
         ...$.model.commands,
@@ -106,7 +118,7 @@ export const Palette = (sources: {
             Focus: ({ address }) => closed.run(FocusTerminal.make({ address })),
             Pan: ({ project }) => closed.run(PanTo.make({ project })),
             Run: ({ key }) => closed.run(Run.make({ key })),
-            Act: ({ name }) => closed.run(RunAction.make({ name })),
+            Act: ({ name }) => closed.run(RunAction.make({ name, selection: $.model.selection })),
           }),
         );
       };
@@ -132,11 +144,12 @@ export const Palette = (sources: {
                   Attach: ({ address }) => $.run(Attach.make({ address })),
                   PanToPoint: ({ x, y }) => $.run(PanToPoint.make({ x, y })),
                   Select: ({ selection }) => $.run(Select.make({ selection })),
-                  RunAction: ({ name }) => $.run(RunAction.make({ name })),
+                  RunAction: ({ name, selection }) => $.run(RunAction.make({ name, selection })),
                 }),
               ),
         Commands: ({ entries }) => $.evolve({ commands: entries }),
         Actions: ({ entries }) => $.evolve({ actions: entries }),
+        Selected: ({ selection }) => $.evolve({ selection }),
         Floor: ({ entries }) => $.evolve({ floor: entries }),
         Tasks: ({ entries }) => $.evolve({ tasks: entries }),
       });
@@ -149,6 +162,12 @@ export const Palette = (sources: {
       Subscription.make(
         "actions",
         feed(sources.actions, (all) => Message.Actions({ entries: actionEntries(all) })),
+      ),
+      Subscription.make(
+        "selection",
+        feed(sources.selection, (selection) =>
+          Message.Selected({ selection: Option.getOrNull(selection) }),
+        ),
       ),
       Subscription.make(
         "floor",
@@ -198,6 +217,7 @@ export default definePlugin({
         Palette({
           commands: context.commands,
           actions: canvas.actions,
+          selection: canvas.selection,
           floor: canvas.floor,
           factory,
           run: (key) =>

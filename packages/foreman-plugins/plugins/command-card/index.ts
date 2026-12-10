@@ -25,7 +25,8 @@ import {
 const Message = UiSchema.TaggedEnum({
   Actions: { actions: Schema.Array(CanvasAction) },
   Selected: { selection: Schema.NullOr(Selectable) },
-  Pressed: { name: Schema.String },
+  /** A button was pressed: it carries the selection it was drawn for. */
+  Pressed: { name: Schema.String, selection: Schema.NullOr(Selectable) },
   Toggled: {},
 });
 
@@ -47,7 +48,7 @@ export const CommandCard = (sources: Pick<CanvasSink, "actions" | "selection">) 
       Message.match(message, {
         Actions: ({ actions }) => $.evolve({ actions }),
         Selected: ({ selection }) => $.evolve({ selection }),
-        Pressed: ({ name }) => $.run(RunAction.make({ name })),
+        Pressed: ({ name, selection }) => $.run(RunAction.make({ name, selection })),
         Toggled: () => $.evolve({ open: !$.model.open }),
       }),
     subscriptions: () => [
@@ -71,7 +72,7 @@ export const CommandCard = (sources: Pick<CanvasSink, "actions" | "selection">) 
         ...buttonsFor(model.actions, model.selection).map((action) =>
           h
             .button()
-            .on("click", Message.Pressed({ name: action.name }))
+            .on("click", Message.Pressed({ name: action.name, selection: model.selection }))
             .children(buttonLabel(action)),
         ),
         h

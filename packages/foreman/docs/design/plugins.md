@@ -353,7 +353,11 @@ action's name, description, keys as the operator reads them (so a `keys.json`
 rebinding shows), when it applies (`always`, `card`, `task`, `typing`) and
 whether it works while a card types. The host keeps the latest table per
 connection, and a view reads it as `canvas.actions`. A `RunAction` Command
-runs an action by name, as its key would. The command card
+runs an action by name on a selection: the one the operator saw when they
+pressed the button or chose the row, so a selection that moves while the
+command is on its way does not redirect it. A card action acts on that card,
+and on nothing when the card is gone; a key acts on the card it always has
+(the hovered card for pin and settle). The command card
 (`plugins/command-card`, slot `hud.bottom`) draws a button per action that
 applies to the selection, and its `?` lists every binding; the palette lists
 the same table. No key is described anywhere else. The card is a kept plugin the

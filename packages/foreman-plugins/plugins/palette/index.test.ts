@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Exit, Option, Scope, Stream } from "effect";
 import type { FactoryView } from "foreman/factory-view";
-import type { CanvasCommand, Op } from "../../src/contract.ts";
+import type { CanvasCommand, Op, Selectable } from "../../src/contract.ts";
 import type { FloorView } from "../../src/views.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
@@ -50,6 +50,7 @@ const mounted = async () => {
             typing: false,
           },
         ]),
+        selection: Stream.make(Option.some<Selectable>({ _tag: "Card", address: "t1" })),
         floor: Stream.make(floor),
         factory: Stream.make(factory),
         run: (key) =>
@@ -170,14 +171,16 @@ describe("palette", () => {
     await palette.close();
   });
 
-  test("a keymap action is a row, labelled with its keys, and choosing it asks the canvas to run it", async () => {
+  test("a keymap action is a row, labelled with its keys, and choosing it asks the canvas to run it on the selection", async () => {
     const palette = await mounted();
     await palette.press("ctrl+k");
     await palette.type("everything");
     expect(palette.rows()).toEqual(["see everything (f / home)"]);
     palette.wire.event(palette.idOf("input"), "submit", { value: "everything" });
     await Effect.runPromise(settle);
-    expect(palette.commands).toEqual([{ _tag: "RunAction", name: "fit" }]);
+    expect(palette.commands).toEqual([
+      { _tag: "RunAction", name: "fit", selection: { _tag: "Card", address: "t1" } },
+    ]);
     await palette.close();
   });
 });

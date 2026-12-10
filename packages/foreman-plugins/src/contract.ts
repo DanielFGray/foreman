@@ -109,10 +109,13 @@ export const CanvasCommand = S.Union([
    */
   S.TaggedStruct("Select", { selection: S.NullOr(Selectable) }),
   /**
-   * Run the canvas's keymap action `name`, as its key would: a command card's
-   * button or a palette row asks for it. A name the keymap does not have runs nothing.
+   * Run the canvas's keymap action `name`: a command card's button or a
+   * palette row asks for it. A card action acts on the card `selection` names,
+   * the selection the operator saw when they asked, and on nothing when that
+   * card is gone or `selection` is not a card. A name the keymap does not have
+   * runs nothing.
    */
-  S.TaggedStruct("RunAction", { name: S.String }),
+  S.TaggedStruct("RunAction", { name: S.String, selection: S.NullOr(Selectable) }),
 ]);
 export type CanvasCommand = typeof CanvasCommand.Type;
 

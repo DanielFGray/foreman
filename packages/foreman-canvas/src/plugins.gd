@@ -51,8 +51,9 @@ signal keys_changed
 signal select(selection: Dictionary)
 
 ## A plugin asked the canvas to run the keymap action `name` (a command card
-## button or a palette row).
-signal run_action(name: String)
+## button or a palette row) on `selection`, the selection the operator saw when
+## they asked ({} for none).
+signal run_action(name: String, selection: Dictionary)
 
 ## Asked with a key pressed in an input of a view: whether a binding took it. The
 ## canvas sets it.
@@ -184,7 +185,7 @@ func apply(frame: Dictionary) -> void:
 				"Select":
 					select.emit(command["selection"] if command["selection"] != null else {})
 				"RunAction":
-					run_action.emit(command["name"])
+					run_action.emit(command["name"], command["selection"] if command["selection"] != null else {})
 
 
 ## The hc terminals the floor shows, address -> record: what a view's
