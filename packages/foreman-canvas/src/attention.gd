@@ -1,7 +1,7 @@
 ## What needs the operator, from the hc terminals and foreman's Factory
 ## reading. Pure: every function maps readings to answers, so the order of
 ## the cycle, a project's colour and the alerts to raise are tested without a
-## display. `attention_layer.gd` is the node that draws and sounds them.
+## display. `attention_desk.gd` is the node that keeps and sounds them.
 ##
 ## A terminal's state is the program's own report (hc's `status`). hc counts a
 ## `turn` for each time the status left `working`, and herdr-app keeps the last

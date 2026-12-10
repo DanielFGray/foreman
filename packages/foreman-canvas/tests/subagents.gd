@@ -8,6 +8,7 @@ extends SceneTree
 
 const Terminals := preload("res://src/terminals.gd")
 const Cell := preload("res://src/cell.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
 const HcFeed := preload("res://src/hc_feed.gd")
 
 var failures := 0

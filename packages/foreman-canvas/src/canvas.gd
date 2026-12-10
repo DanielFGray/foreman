@@ -128,7 +128,7 @@ var selected: String:
 var task_groups := []      # [{ task, project, anchor }] from FloorPlan.task_groups
 
 var factory := {}          # the latest Factory value
-var project := ""          # whose line the belt draws
+var project := ""          # whose line the floor draws
 var drawing := {}          # that project's latest DrawingView
 var belt_line := {}        # what the line shows, from Line
 var factory_note := ""
@@ -149,9 +149,10 @@ var anchor = null          # [world point, screen point] held still while zoomin
 
 var _panning := false
 var _dragging := ""        # address of the card being moved
-var _moving := ""          # name of the project being moved by its header, or by a belt card
+var _moving := ""          # name of the project being moved by its header, or by a line card
 var _move_project := ""    # the project whose box a card or header drag changes
 var _move_started := false # the pointer has moved since the press
+var _header_held := ""     # the project whose header the press began on
 var _resizing := ""        # address of the card whose corner is dragged
 var _drag_offset := Vector2.ZERO
 var _fitted := false
@@ -311,7 +312,7 @@ func _on_pipeline(shown: Dictionary) -> void:
 	_relayout(feed.terminals)
 
 
-## The belt's contents for the latest readings, or {} until both streams have
+## The line's contents for the latest readings, or {} until both streams have
 ## spoken: the line's size, each agent card's offset, the leaders and tokens.
 func _line_of(terminals: Dictionary) -> Dictionary:
 	if factory.is_empty() or drawing.is_empty():
@@ -1226,7 +1227,7 @@ func _card_at(at: Vector2) -> String:
 
 # --- placing projects and cards ----------------------------------------------
 
-## A press on a card's title bar. A card on the belt stands where the belt
+## A press on a card's title bar. A card on the line stands where the line
 ## puts it, so its drag moves its project instead.
 func _begin_move(address: String, at: Vector2) -> void:
 	_move_project = project_of[address]
@@ -1245,6 +1246,7 @@ func _header_press(name: String, at: Vector2) -> void:
 		tidy(name)
 		return
 	_moving = name
+	_header_held = name
 	_move_project = name
 	_drag_offset = at - box["origin"]
 
@@ -1276,6 +1278,11 @@ func _finish_move() -> void:
 		_moving = ""
 		_move_started = false
 		_edit_places(edit)
+	elif _header_held != "":
+		# A press and release on a header, with no move between, selects the project.
+		block_selected = ""
+		set_selection({ "_tag": "Project", "name": _header_held })
+	_header_held = ""
 	_dragging = ""
 	_moving = ""
 	_move_project = ""

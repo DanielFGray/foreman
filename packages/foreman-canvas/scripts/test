@@ -4,9 +4,12 @@
 # built, the cell-metric probe, and text sharpness, theme background, typing,
 # the mouse in a typing card, agent attention (alerts, seen, settle, the J cycle), sub-agents, pins and peeks,
 # resizing and closing on
-# terminals of their own, the placement of a dropped card (it lands on the
-# grid and pushes the others aside), and a world slot's view (it stands at its
-# project's place on the floor).
+# terminals of their own, the placement of a dropped region (it lands on the
+# free place nearest the drop, and nothing else moves), picking at every band
+# through the isometric and the flat floor, and a world slot's view (it stands
+# at its project's place on the floor). The replay of a recording tours the
+# four bands at 1920x1080 and saves a screenshot of each to the folder in
+# TOUR_DIR (a scratch folder by default).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 if ! command -v godot >/dev/null; then
@@ -34,7 +37,7 @@ display() {
   # No test reaches a foreman serve or plugin host that happens to run here:
   # empty urls leave both clients unconnected.
   data="$(mktemp -d)"
-  XDG_DATA_HOME="$data" XDG_CONFIG_HOME="$data/config" xvfb-run -a -s '-screen 0 1600x1000x24' \
+  XDG_DATA_HOME="$data" XDG_CONFIG_HOME="$data/config" xvfb-run -a -s "-screen 0 ${SCREEN:-1600x1000}x24" \
     godot --rendering-driver opengl3 --path "$here" --script "$1" -- --url= --plugins-url= "${@:2}" 2>&1 | quiet
   rm -rf "${data:?}"
 }
@@ -44,10 +47,13 @@ display res://tests/dots.gd
 display res://tests/reading.gd
 display res://tests/placement.gd
 display res://tests/world.gd
+display res://tests/picking.gd
 # The replay needs a recording of this machine's fleet (tools/record.ts),
 # which stays out of the repository.
 if [ -f "$here/recordings/fleet.jsonl" ]; then
-  display res://tests/tour.gd "$here/recordings/fleet.jsonl"
+  tour_dir="${TOUR_DIR:-$(mktemp -d)}"
+  SCREEN=1920x1080 display res://tests/tour.gd "$here/recordings/fleet.jsonl" "$tour_dir"
+  echo "foreman-canvas: tour screenshots in $tour_dir"
 else
   echo "foreman-canvas: replay skipped (record one with tools/record.ts recordings/fleet.jsonl)"
 fi
@@ -62,7 +68,7 @@ if [ -n "${GODOTTY_SRC:-}" ] || [ -e "$here/addons/godotty" ]; then
     display res://tests/sharp.gd
     display res://tests/panes.gd
     display res://tests/attention.gd
-    display res://tests/family.gd
+    display res://tests/subagents.gd
   else
     echo "foreman-canvas: typing and panes tests skipped (needs hc)"
   fi

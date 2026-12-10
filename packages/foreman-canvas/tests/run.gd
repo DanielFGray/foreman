@@ -38,7 +38,7 @@ func _init() -> void:
 	neighbour_tests()
 	lod_tests()
 	band_tests()
-	factory_world_tests()
+	line_tests()
 	scene_tests()
 	contract_tests()
 	plugin_tests()
@@ -394,7 +394,7 @@ func token(key: String, node, terminal = null) -> Dictionary:
 	return { "key": key, "node": node, "state": "waiting", "terminal": terminal }
 
 
-func factory_world_tests() -> void:
+func line_tests() -> void:
 	var drawing := { "width": 400, "height": 100, "wires": [], "blocks": [
 		{ "id": "queue", "kind": "source", "x": 10, "y": 10, "w": 100, "h": 44 },
 		{ "id": "author", "kind": "agent", "x": 150, "y": 10, "w": 60, "h": 60 },

@@ -106,7 +106,7 @@ describe("the plugin host against a serve that goes away and comes back", () => 
         Layer.launch(fakeServe(reading(["decide this", "unowned"]))),
       );
       const opened = yield* until((f) => (f._tag === "Opened" ? f : undefined));
-      expect(opened.slot).toBe("hud.right");
+      expect(opened.slot).toBe("hud.left");
       const button = yield* Effect.gen(function* () {
         let listen: number | undefined;
         let sawList = false;

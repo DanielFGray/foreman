@@ -215,6 +215,7 @@ func _open(id: String, slot: String) -> void:
 	var project := _project_of_slot(slot)
 	if project == "":
 		_lists[slot].add_child(view.root)
+		_order(_lists[slot], id, view.root)
 	else:
 		var holder := _world_of(project)
 		if holder == null:
@@ -222,6 +223,18 @@ func _open(id: String, slot: String) -> void:
 			view.close()
 			return
 		holder.add_child(view.root)
+
+
+## Stands a view in its place in a slot's list: by view id, so the order of a
+## stack does not depend on which plugin answered first (needs-you stands above
+## the other lists on the left edge).
+func _order(list: Node, id: String, root: Node) -> void:
+	root.set_meta("view_id", id)
+	var at := 0
+	for sibling in list.get_children():
+		if sibling != root and String(sibling.get_meta("view_id", "")) < id:
+			at += 1
+	list.move_child(root, at)
 
 
 ## The project a world slot is pinned to, or "" for a HUD slot.

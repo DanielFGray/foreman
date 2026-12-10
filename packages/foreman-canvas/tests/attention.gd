@@ -80,13 +80,13 @@ func _init() -> void:
 	report(b1, "state=working")
 	await until(func(): return Attention.state_of(canvas.cards[a1].record) == "working" and Attention.state_of(canvas.cards[b1].record) == "working", 6.0)
 	await frames(3)
-	check("the project shows working", attention._states.get("att-alpha", {}).get("state") == "working", attention._states)
+	check("the project shows working", _states().get("att-alpha", {}).get("state") == "working", _states())
 
 	# Blocked: an alert, a tone, and the project takes the stronger state.
 	report(a2, "state=blocked:kind=permission")
 	await until(func(): return Attention.needs_operator(canvas.cards[a2].record), 6.0)
 	await frames(3)
-	var alpha: Dictionary = attention._states.get("att-alpha", {})
+	var alpha: Dictionary = _states().get("att-alpha", {})
 	check("blocked outranks working in the project", alpha.get("state") == "blocked" and alpha.get("needs") == 1, alpha)
 	check("the blocked card needs the operator", Attention.needs_operator(canvas.cards[a2].record))
 	await create_timer(0.3).timeout
@@ -98,7 +98,7 @@ func _init() -> void:
 	report(b1, "state=done")
 	await until(func(): return Attention.needs_operator(canvas.cards[b1].record), 6.0)
 	await frames(3)
-	var beta: Dictionary = attention._states.get("att-beta", {})
+	var beta: Dictionary = _states().get("att-beta", {})
 	check("done is the beta project's state", beta.get("state") == "done" and beta.get("needs") == 1, beta)
 	check("hc counted a turn for the done", Attention.turn_of(canvas.cards[b1].record) >= 1 and Attention.is_unseen(canvas.cards[b1].record), canvas.cards[b1].record.get("turn"))
 	check("the summary counts both", attention.summary().begins_with("2 need you"), attention.summary())
@@ -121,7 +121,7 @@ func _init() -> void:
 	await until(func(): return not Attention.needs_operator(canvas.cards[b1].record), 6.0)
 	check("the canvas reads the seen label back", Attention.state_of(canvas.cards[b1].record) == "idle", canvas.cards[b1].record.get("labels"))
 	await frames(3)
-	check("the seen done no longer colours its project", attention._states.get("att-beta", {}).get("state") == "idle", attention._states)
+	check("the seen done no longer colours its project", _states().get("att-beta", {}).get("state") == "idle", _states())
 	check("the summary drops it", attention.summary().begins_with("1 need you"), attention.summary())
 	root.push_input(key(KEY_J))
 	await frames(2)
@@ -259,3 +259,12 @@ func frames(n: int) -> void:
 	for i in n:
 		await process_frame
 	canvas.rest_camera()
+
+
+## Each project's state as the floor shows it: its tower's.
+func _states() -> Dictionary:
+	var out := {}
+	for tower in canvas._scene["towers"]:
+		if tower["kind"] == "project":
+			out[tower["project"]] = { "state": tower["state"], "needs": tower["needs"] }
+	return out
