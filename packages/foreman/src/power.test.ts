@@ -230,7 +230,7 @@ describe("rollUp", () => {
       table: procs,
       pss,
       cpu,
-      leftovers: [{ pid: 50, cwd: worktree, project: "app", task: "ts-1" }],
+      leftovers: [{ pid: 50, cwd: worktree, project: "app", task: "ts-1", kind: "running" }],
       btime: 1000,
       hz: 100,
     });
@@ -269,6 +269,7 @@ describe("rollUp", () => {
         pss: 3500,
         project: "app",
         task: "ts-1",
+        kind: "running",
         since: 1000 * 1000 + 10,
       },
     ]);
@@ -310,8 +311,30 @@ describe("leftoversOf", () => {
       [60, "/home/x"],
     ]);
     expect(leftoversOf(procs, owners, cwds, where, new Set([70]))).toEqual([
-      { pid: 50, cwd: "/data/worktrees/app/ts-1", project: "app", task: "ts-1" },
-      { pid: 51, cwd: "/data/worktrees/app/ts-1", project: "app", task: "ts-1" },
+      { pid: 50, cwd: "/data/worktrees/app/ts-1", project: "app", task: "ts-1", kind: "running" },
+      { pid: 51, cwd: "/data/worktrees/app/ts-1", project: "app", task: "ts-1", kind: "running" },
+    ]);
+  });
+
+  test("a process whose folder was removed is an orphan, attributed to the folder it had", () => {
+    const cwds = new Map([[60, "/data/worktrees/app/ts-1 (deleted)"]]);
+    expect(leftoversOf(procs, owners, cwds, where, new Set())).toEqual([
+      { pid: 60, cwd: "/data/worktrees/app/ts-1", project: "app", task: "ts-1", kind: "orphan" },
+    ]);
+  });
+
+  test("a heavy run and its children are heavy, even when their folder was removed", () => {
+    const cwds = new Map([
+      [50, "/data/worktrees/app/ts-1"],
+      [51, "/data/worktrees/app/ts-1 (deleted)"],
+      [60, "/data/worktrees/app/ts-2"],
+    ]);
+    expect(
+      leftoversOf(procs, owners, cwds, where, new Set(), [50]).map(({ pid, kind }) => [pid, kind]),
+    ).toEqual([
+      [50, "heavy"],
+      [51, "heavy"],
+      [60, "running"],
     ]);
   });
 

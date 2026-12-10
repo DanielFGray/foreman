@@ -161,6 +161,7 @@ export class Machine extends Context.Service<Machine>()("Machine", {
     const power = (
       terminals: ReadonlyArray<LiveTerminal>,
       places: Places,
+      heavyRuns: ReadonlyArray<number> = [],
     ): Effect.Effect<Option.Option<Power>> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -206,7 +207,7 @@ export class Machine extends Context.Service<Machine>()("Machine", {
             { concurrency: READ_CONCURRENCY },
           )).flatMap((found) => (Option.isSome(found) ? [found.value] : [])),
         );
-        const leftovers = leftoversOf(table, owners, cwds, places, mine);
+        const leftovers = leftoversOf(table, owners, cwds, places, mine, heavyRuns);
 
         // Names people read: every process the reading shows, from its command line.
         const shown = [...owners.keys(), ...leftovers.map((found) => found.pid)];

@@ -174,6 +174,7 @@ describe("Machine.power", () => {
         pss: 3500 * 1024,
         project: "app",
         task: "ts-1",
+        kind: "running",
         since: 1000 * 1000 + 70,
       },
     ]);

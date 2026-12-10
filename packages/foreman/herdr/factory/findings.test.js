@@ -174,7 +174,7 @@ describe("findingsOf with power", () => {
     const small = { ...POWER.leftovers[0], pid: 9, pss: 10 * 1024 ** 2 };
     const found = findingsOf(null, [], { ...calm, leftovers: [POWER.leftovers[0], small] });
     expect(found.filter((one) => one.kind === "leftover")).toEqual([
-      { kind: "leftover", ...POWER.leftovers[0] },
+      { ...POWER.leftovers[0], kind: "leftover" },
     ]);
   });
 
@@ -204,10 +204,10 @@ describe("findingText for power", () => {
   });
 
   test("a leftover says what runs, how big, and where", () => {
-    expect(findingText({ kind: "leftover", ...POWER.leftovers[0] })).toBe(
+    expect(findingText({ ...POWER.leftovers[0], kind: "leftover" })).toBe(
       "bun (3.4 GB) still runs in ts-9f01aa after its terminal ended",
     );
-    expect(findingText({ kind: "leftover", ...POWER.leftovers[0], task: null, project: "p" })).toBe(
+    expect(findingText({ ...POWER.leftovers[0], kind: "leftover", task: null, project: "p" })).toBe(
       "bun (3.4 GB) still runs in p after its terminal ended",
     );
   });
