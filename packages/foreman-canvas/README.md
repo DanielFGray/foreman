@@ -78,6 +78,21 @@ not a fork build.
   card's screen restarts it as a plain `hc attach`, and keys go to that card
   only. Esc goes to the terminal; Shift+Esc, or a click anywhere else, goes
   back to watching. Typing never resizes: the card is the terminal's own grid.
+- **A task's agents stand together.** Terminals that share an `fm.task` label
+  flow side by side in their project's box, the author (`fm.role` author, or
+  no role) before the reviewer, tasks in id order after the project's loose
+  terminals (`Layout.flow_order`). A task with two or more agents gets its id
+  drawn once over the first row of its cards (`Layout.task_groups`). A card the
+  operator dragged keeps its place and leaves the group.
+- **Keys move between cards.** The arrow keys, when nobody is typing, select
+  the nearest card in that direction and fly to it (`Layout.neighbour`: the
+  card's own project first, then any; a card in line beats a nearer one off to
+  the side). With no selection the first arrow selects the card nearest the
+  middle of the view. Enter types into the selected card. While typing every
+  key but Shift+Esc, Ctrl+Shift+arrow and the font keys goes to the program;
+  the chords are the canvas's because a shell or an editor does not bind
+  them. Selecting, like grouping, is core code: the plugin vocabulary has no
+  key binding.
 - **A resized card holds its grid.** hc has no call that sets a terminal's
   size; a terminal takes the size of its newest attached client and of the one
   that last typed, and a client that detaches hands the size back. So a card
@@ -150,7 +165,10 @@ not a fork build.
 | drag a card's corner           | resize the terminal                     |
 | × in a title bar               | close the terminal (twice for running work) |
 | click a live card's screen     | type into it                            |
+| arrow keys                     | select the nearest card that way (its own project's first, then any) and fly to it; a framed card is the selected one |
+| Enter                          | type into the selected card             |
 | Shift+Esc, click elsewhere     | stop typing                             |
+| ctrl+shift+arrow (typing)      | stop typing and select the card that way |
 | double-click a card            | fly to it                               |
 | double-click the floor, F, Esc | see everything                          |
 | J                              | fly to the next card or task that needs you, oldest first; wraps |

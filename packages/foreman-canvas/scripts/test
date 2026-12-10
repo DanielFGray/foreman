@@ -32,6 +32,7 @@ display() {
   rm -rf "${data:?}"
 }
 display res://tests/input.gd
+display res://tests/navigate.gd
 display res://tests/reading.gd
 # The replay needs a recording of this machine's fleet (tools/record.ts),
 # which stays out of the repository.

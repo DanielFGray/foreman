@@ -48,6 +48,12 @@ var typing := false:
 		if value != typing:
 			typing = value
 			_sync_attach()
+## Whether the keyboard selection (arrow keys) is on this card.
+var selected := false:
+	set(value):
+		if value != selected:
+			selected = value
+			queue_redraw()
 ## The grid the operator resized the card to, held with a plain attach, or
 ## ZERO to follow the terminal.
 var held := Vector2i.ZERO:
@@ -391,6 +397,8 @@ func _draw() -> void:
 	if Attention.needs_operator(record):
 		# Blocked, or finished a turn nobody has looked at: a frame in the state's colour.
 		draw_rect(Rect2(Vector2(-8, -8), s + Vector2(16, 16)), Colours.pick("status_", Attention.state_of(record)), false, 10.0)
+	if selected and not typing:
+		draw_rect(Rect2(Vector2(-6, -6), s + Vector2(12, 12)), Colours.role("text_bright"), false, 5.0)
 	if typing:
 		draw_rect(Rect2(Vector2(-4, -4), s + Vector2(8, 8)), typing_colour, false, 6.0)
 	else:
