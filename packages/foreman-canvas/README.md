@@ -69,6 +69,17 @@ not a fork build.
   and projects flow again. A card on the production line stands where the line
   puts it, so its title bar moves the project. With no foreman, a drag lasts
   until the canvas connects and foreman's layout replaces it.
+- **Nothing stands on top of anything else.** A project the operator drops
+  lands on the grid (40 world units), and what it lands on is pushed aside, so
+  two project boxes never rest in the same place: the one that was there
+  moves right or down, whichever takes the shorter move, to the next grid line
+  that clears it, and the boxes it then overlaps move in turn. What the push
+  moved down floats up again, so the floor keeps no empty rows under it; a
+  project the operator did not touch keeps its place, and the cards in it with
+  it. The rules are in `src/layout.gd` (`snap`, `push_aside`, `compacted`), the
+  same ones the herdr floor uses, and they are pure. A terminal card's place
+  is an offset inside its project, so a card dragged out of its project stands
+  where the operator put it; the boxes are what stand apart on the floor.
 
 - **One feed.** `hc events --json` gives a snapshot of every live terminal and
   then an event per change (`src/hc_feed.gd`). `src/terminals.gd` folds those

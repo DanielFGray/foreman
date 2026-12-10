@@ -1077,6 +1077,7 @@ func _finish_move() -> void:
 		var keys := []
 		if _dragging != "":
 			keys.append(Terminals.key_of(cards[_dragging].record))
+		_settle_drag()
 		var edit := Layout.place_payload(spots, [_move_project], keys)
 		_dragging = ""
 		_moving = ""
@@ -1086,6 +1087,116 @@ func _finish_move() -> void:
 	_moving = ""
 	_move_project = ""
 	_move_started = false
+
+
+## The drag ended: the thing that moved lands on the grid, and what it landed on
+## is pushed aside, so two things never rest in the same place. The pushed
+## ones float up afterwards, so the floor keeps no empty rows under them.
+##
+## The project boxes are what stand apart on the floor; a terminal card's place
+## is an offset inside its project, so a card the operator dragged out is
+## placed by the operator alone.
+func _settle_drag() -> void:
+	var moved_key := _moved_key()
+	if moved_key == "":
+		return
+	# The dragged thing lands on the grid.
+	_set_origin(moved_key, Layout.snap(_moved_origin()))
+	if not spots["projects"].has(moved_key):
+		# A card dragged out of its project: it stands where it was put.
+		return
+	# What it landed on is pushed aside. The rects are the ones the spots make
+	# now, so each step sees the last step's result.
+	var pushed := Layout.push_aside(_placed_boxes(), moved_key)
+	for one in pushed:
+		_set_origin(one["key"], one["rect"].position)
+	# Only what the push moved floats up: the floor closes the gap the push
+	# left, and nothing else moves. A project the operator did not touch keeps
+	# its place, and the cards in it with it.
+	var moved := {}
+	moved[moved_key] = true
+	for one in pushed:
+		moved[one["key"]] = true
+	for one in Layout.compacted(_placed_boxes()):
+		if moved.has(one["key"]):
+			_set_origin(one["key"], one["rect"].position)
+
+
+## The key of the thing the operator just moved: its project, or the terminal
+## card it dragged.
+func _moved_key() -> String:
+	if _moving != "":
+		return _moving
+	if _dragging != "":
+		return Terminals.key_of(cards[_dragging].record)
+	return ""
+
+
+## Where the moved thing stands now: a project's origin, or a card's place.
+func _moved_origin() -> Vector2:
+	if _moving != "":
+		return spots["projects"].get(_moving, Vector2.ZERO)
+	if _dragging != "":
+		var key := Terminals.key_of(cards[_dragging].record)
+		var project: String = project_of.get(_dragging, "")
+		return spots["projects"].get(project, Vector2.ZERO) + spots["terminals"].get(key, Vector2.ZERO)
+	return Vector2.ZERO
+
+
+## The rects of every placed thing, as the spots make them now: a project's
+## box at its origin, and a terminal card the operator dragged out of its
+## project at its own place. A card still inside its project is not placed of
+## its own, so it is not here.
+##
+## The arrangement is made again from the spots, so a rect is where the thing
+## stands after the last change, not where it stood before it.
+func _placed_rects() -> Array:
+	var out := []
+	var terminals: Dictionary = attention.without_settled(feed.terminals)
+	var screen := get_viewport_rect().size
+	var placed := Family.arrange(terminals, Layout.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line)
+	for box in placed["projects"]:
+		if not spots["projects"].has(box["name"]):
+			continue
+		var at: Vector2 = spots["projects"][box["name"]]
+		# The box's rect is absolute; its place is its origin, so the box moves
+		# with it.
+		var offset: Vector2 = box["rect"].position - Vector2(box["origin"])
+		out.append({ "key": box["name"], "rect": Rect2(at + offset, box["rect"].size) })
+	for address in placed["cards"]:
+		var key := Terminals.key_of(cards[address].record)
+		if not spots["terminals"].has(key):
+			continue
+		var project: String = placed["project_of"].get(address, "")
+		var origin: Vector2 = spots["projects"].get(project, Vector2.ZERO)
+		out.append({ "key": key, "rect": Rect2(origin + spots["terminals"][key], cards[address].frame_size()) })
+	return out
+
+
+## The rects of the placed project boxes alone. A terminal card's place is an
+## offset inside its project, so the boxes are what stand apart from each
+## other on the floor.
+func _placed_boxes() -> Array:
+	var out := []
+	for one in _placed_rects():
+		if spots["projects"].has(one["key"]):
+			out.append(one)
+	return out
+
+
+## Moves a project or a terminal card to `at`. A terminal's place is an offset
+## from its project's origin, so the project's origin is added.
+func _set_origin(key: String, at: Vector2) -> void:
+	if spots["projects"].has(key):
+		spots["projects"][key] = at
+		return
+	if not spots["terminals"].has(key):
+		return
+	for address in cards:
+		if Terminals.key_of(cards[address].record) == key:
+			var project: String = project_of.get(address, "")
+			spots["terminals"][key] = at - spots["projects"].get(project, Vector2.ZERO)
+			return
 
 
 ## Forgets the places the operator gave `name`'s box and cards, or, with no

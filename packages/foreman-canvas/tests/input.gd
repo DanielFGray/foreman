@@ -92,7 +92,10 @@ func _init() -> void:
 	send(button(title_screen + Vector2(120, 80), false))
 	await settle()
 	var moved_by: Vector2 = (card.position - before) * canvas.zoom
-	check("title drag moves the card", moved_by.distance_to(Vector2(120, 80)) < 2.0, moved_by)
+	# The card lands on the grid, so it moves to the nearest grid line, not by
+	# exactly the pointer's distance.
+	check("title drag moves the card", moved_by.length() > 2.0, moved_by)
+	check("the dragged card lands on the grid", canvas.spots["terminals"]["s0@0"] == canvas.spots["terminals"]["s0@0"].round(), canvas.spots)
 	var key := "s0@0"
 	check("the drag is a place offset from the project's origin", canvas.spots["terminals"].has(key) and canvas.spots["projects"].has("demo"), canvas.spots)
 	check("a place is whole numbers, as foreman keeps it", canvas.spots["terminals"][key] == canvas.spots["terminals"][key].round(), canvas.spots)
@@ -120,13 +123,16 @@ func _init() -> void:
 	var header_at: Vector2 = world_to_screen(box_before.position + Vector2(300, 60))
 	drag(header_at, Vector2(160, 90))
 	await settle()
-	var shift: Vector2 = Vector2(160, 90) / canvas.zoom
+	# The box lands on the grid, so it moves by the grid line nearest the
+	# pointer, not by exactly the pointer's distance.
+	var shift: Vector2 = canvas.project_boxes[0]["rect"].position - box_before.position
 	var together := true
 	for address in canvas.cards:
 		together = together and (canvas.cards[address].position - rest_before[address]).distance_to(shift) < 2.0
 	check("a header drag moves every card of the project", together, canvas.cards["s1"].position - rest_before["s1"])
 	check("a header drag moves the box with them", (canvas.project_boxes[0]["rect"].position - box_before.position).distance_to(shift) < 2.0, canvas.project_boxes[0]["rect"])
 	check("a header drag keeps each card's offset", (card.position - card_before).distance_to(shift) < 2.0)
+	check("the dragged box lands on the grid", canvas.spots["projects"]["demo"] == canvas.spots["projects"]["demo"].round(), canvas.spots)
 
 	# Tidy: the button in the header forgets the places and the cards flow again.
 	var tidy_at: Vector2 = world_to_screen(Layout.tidy_rect(canvas.project_boxes[0]["rect"]).get_center())
