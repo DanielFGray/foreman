@@ -106,13 +106,13 @@ func _init() -> void:
 
 
 ## Waits until the camera has stopped and snapped, and the card, live, draws
-## its settled font one texel per pixel, with no second Terminal still being
-## built. Waits for those states, not for a time.
+## its settled font one texel per pixel (`Card.is_crisp`) at that camera, not
+## at the one before it. Waits for those states, not for a time.
 func _settled(card) -> void:
 	for i in 1200:
 		await process_frame
 		var still: bool = canvas.anchor == null and is_equal_approx(canvas.zoom, canvas.goal_zoom) and is_equal_approx(canvas._snapped_zoom(canvas.zoom), canvas.zoom)
-		if still and card.is_live() and card._next.is_empty() and card._view.get("settled", false) and card._view["font"] == card._font:
+		if still and card.is_crisp(canvas.zoom * canvas._screen_scale()):
 			break
 	await frames(5)
 
