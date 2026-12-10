@@ -128,7 +128,7 @@ static func sizes_of(terminals: Dictionary, font: int, held: Dictionary = {}) ->
 ## project, and the project's other cards flow below.
 ## Returns { cards: {address: Rect2}, projects: [{ name, rect, origin }],
 ## project_of: {address: name} }.
-static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belt := {}) -> Dictionary:
+static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belt := {}, headers := {}) -> Dictionary:
 	var on_belt: Dictionary = belt.get("cards", {})
 	var pinned: Dictionary = spots.get("projects", {})
 	var offsets: Dictionary = spots.get("terminals", {})
@@ -151,7 +151,7 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 		var members: Array = by_project[project]
 		members = flow_order(members, terminals)
 		var on_this_belt: Dictionary = belt if not belt.is_empty() and project == belt["project"] else {}
-		built[project] = _project_box(members, sizes, on_this_belt, terminals, offsets)
+		built[project] = _project_box(members, sizes, on_this_belt, terminals, offsets, maxf(PROJECT_HEADER, headers.get(project, 0.0)))
 		if not pinned.has(project):
 			var padded: Vector2 = built[project].box.size + Vector2(PROJECT_GAP, PROJECT_GAP)
 			area += padded.x * padded.y
@@ -272,17 +272,21 @@ static func nearest(places: Dictionary, point: Vector2) -> String:
 ## flow PER_ROW to a row below the belt; a terminal with a spot stands at its
 ## offset and leaves its slot in the flow empty, so the others do not shift
 ## while it is dragged.
-static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, terminals: Dictionary, offsets: Dictionary) -> Dictionary:
+##
+## `header` is how tall the project's header band is: the strip above its
+## cards, where its name goes and where a world slot's view stands. It is
+## taller when a view stands there, so the view does not lie over the cards.
+static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, terminals: Dictionary, offsets: Dictionary, header: float) -> Dictionary:
 	var places := {}
 	var on_belt: Dictionary = belt.get("cards", {})
 	var belt_size: Vector2 = belt.get("size", Vector2.ZERO)
 	var x := 0.0
-	var y := PROJECT_HEADER + (belt_size.y + GAP if not belt.is_empty() else 0.0)
+	var y := header + (belt_size.y + GAP if not belt.is_empty() else 0.0)
 	var row_h := 0.0
 	var flowed := 0
 	for address in members:
 		if on_belt.has(address):
-			places[address] = Vector2(0, PROJECT_HEADER) + on_belt[address]
+			places[address] = Vector2(0, header) + on_belt[address]
 			continue
 		if flowed > 0 and flowed % PER_ROW == 0:
 			x = 0.0
@@ -301,10 +305,10 @@ static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, te
 	for address in places:
 		rects.append(Rect2(places[address], sizes[address]))
 	if not belt.is_empty():
-		rects.append(Rect2(Vector2(0, PROJECT_HEADER), belt_size))
+		rects.append(Rect2(Vector2(0, header), belt_size))
 	var content := bounds(rects)
 	# The header sits above the topmost card; a box is never narrower than its name.
-	var box := Rect2(content.position - Vector2(0, PROJECT_HEADER), Vector2(maxf(content.size.x, MIN_BOX_W), content.size.y + PROJECT_HEADER))
+	var box := Rect2(content.position - Vector2(0, header), Vector2(maxf(content.size.x, MIN_BOX_W), content.size.y + header))
 	return { "places": places, "box": box }
 
 

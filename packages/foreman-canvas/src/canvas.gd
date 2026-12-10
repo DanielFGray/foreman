@@ -139,6 +139,7 @@ var _resizing := ""        # address of the card whose corner is dragged
 var _drag_offset := Vector2.ZERO
 var _fitted := false
 var _lod_wait := 0.0
+var _headers := {}          # the header bands the world's views needed last time
 var _still := 0.0          # how long the camera has stood still, in seconds
 var _badges := {}  # address -> a plugin's figure for that card
 var _font_note_until := 0  # msec ticks until which the HUD announces the font size
@@ -189,10 +190,22 @@ func _process(delta: float) -> void:
 	if _lod_wait <= 0.0:
 		_lod_wait = 0.1
 		_update_lod()
+	_check_headers()
 	_update_hud()
 	# A plugin's panel under the pointer takes the motion, so the tooltip would stay.
 	if _tip.visible and get_viewport().gui_get_hovered_control() != null:
 		_tip.visible = false
+
+
+## The header bands the world's views need, and whether they changed: a view
+## that grows, or a camera that pulls back, makes the band taller, and the
+## project's cards move down to make room.
+func _check_headers() -> void:
+	var headers: Dictionary = plugins.world_headers()
+	if headers.hash() == _headers.hash():
+		return
+	_headers = headers
+	_relayout(feed.terminals)
 
 
 # --- terminals -------------------------------------------------------------
@@ -301,7 +314,8 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	terminals = attention.without_settled(terminals)
 	var screen := get_viewport_rect().size
 	belt_line = _line_of(terminals)
-	var placed := Family.arrange(terminals, Layout.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line)
+	var headers: Dictionary = plugins.world_headers()
+	var placed := Family.arrange(terminals, Layout.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line, headers)
 	places = placed["cards"]
 	project_boxes = placed["projects"]
 	project_of = placed["project_of"]
@@ -311,7 +325,7 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	if not belt_line.is_empty():
 		for box in project_boxes:
 			if box["name"] == project:
-				belt.position = box["origin"] + Vector2(0, Layout.PROJECT_HEADER)
+				belt.position = box["origin"] + Vector2(0, _header_of(box["name"]))
 		belt.show_reading(drawing, belt_line["tokens"], belt_line["leaders"])
 	for address in places:
 		var card: Node2D = cards[address]
@@ -348,6 +362,8 @@ func _draw_projects() -> void:
 		var r: Rect2 = box["rect"].grow(Layout.PROJECT_MARGIN)
 		project_layer.draw_rect(r, Colours.role("project_fill"))
 		project_layer.draw_rect(r, Colours.role("project_edge"), false, 4.0)
+		# A project with a world view has no name of its own drawn: the view
+		# stands in the header band and carries the name.
 		if not _names_float() and not named.has(box["name"]):
 			project_layer.draw_string(font, r.position + Vector2(60, 150), box["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 120 - Layout.TIDY_SIZE.x, 110, Colours.role("label"))
 		if _is_placed(box["name"]):
@@ -370,6 +386,9 @@ func _draw_groups() -> void:
 
 ## Far out, the header text would be a few pixels tall, so each name floats
 ## over the middle of its box at a fixed screen size, like a map label.
+##
+## A project whose world view is too far to read is named here too: the view
+## arrives as the camera comes near, and until then the name is the label.
 func _draw_names() -> void:
 	if not _names_float():
 		return
@@ -569,6 +588,11 @@ func screen_to_world(p: Vector2) -> Vector2:
 	return pos + (p - get_viewport_rect().size * 0.5) / zoom
 
 
+## The screen point a world point is at, the other way round.
+func world_to_screen(p: Vector2) -> Vector2:
+	return (p - pos) * zoom + get_viewport_rect().size * 0.5
+
+
 func view_rect() -> Rect2:
 	var screen := get_viewport_rect().size
 	return Rect2(pos - screen * 0.5 / zoom, screen / zoom)
@@ -644,6 +668,14 @@ func _update_lod() -> void:
 			card.set_shown(false)
 		else:
 			card.go_dark()
+
+
+## How tall a project's header band is: the strip above its cards, where its
+## name goes and where a world slot's view stands. A project with a view
+## standing there has a taller band, so the view does not lie over the cards.
+func _header_of(project: String) -> float:
+	var headers: Dictionary = plugins.world_headers()
+	return maxf(Layout.PROJECT_HEADER, headers.get(project, 0.0))
 
 
 # --- input -----------------------------------------------------------------

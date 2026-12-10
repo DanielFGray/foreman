@@ -82,9 +82,9 @@ static func slot_sizes(sizes: Dictionary, kids: Dictionary) -> Dictionary:
 ## `Layout.arrange` for terminals with sub-agents: the same answer, with each
 ## sub-agent's card under its root's and in the root's project, and `root_of`
 ## naming each sub-agent's root.
-static func arrange(terminals: Dictionary, sizes: Dictionary, spots := Layout.no_spots(), aspect := 1.6, belt := {}) -> Dictionary:
+static func arrange(terminals: Dictionary, sizes: Dictionary, spots := Layout.no_spots(), aspect := 1.6, belt := {}, headers := {}) -> Dictionary:
 	var family := split(terminals, belt.get("cards", {}), spots)
-	var placed := Layout.arrange(family["roots"], slot_sizes(sizes, family["kids"]), spots, aspect, belt)
+	var placed := Layout.arrange(family["roots"], slot_sizes(sizes, family["kids"]), spots, aspect, belt, headers)
 	var cards: Dictionary = placed["cards"]
 	for root in family["kids"]:
 		var at: Rect2 = cards[root]

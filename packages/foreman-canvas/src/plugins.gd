@@ -73,6 +73,8 @@ var world: Node2D
 var _worlds := {}
 ## The world's project boxes, name -> the world rectangle it stands in.
 var _world_boxes := {}
+## The camera's zoom, for the world's level of detail.
+var _zoom := 0.0
 var _keys_seen := []
 var _terminals := {}
 var _focus := ""
@@ -228,6 +230,9 @@ func _world_of(project: String) -> Node:
 	world.add_child(holder)
 	_worlds[project] = holder
 	_place_world(project)
+	# A view made after the camera last moved stands at the zoom the camera is
+	# at now, so it keeps its size on the screen.
+	holder.scale = Vector2.ONE / _zoom if _zoom > 0.0 else Vector2.ONE
 	return holder
 
 
@@ -235,6 +240,31 @@ func _world_of(project: String) -> Node:
 ## projects' names over the view, because the view carries the name.
 func world_projects() -> Array:
 	return _worlds.keys()
+
+
+## How tall each project's header band must be, in world units, so the world
+## view standing there does not lie over the project's cards. The view keeps
+## its size on the screen, so the band it needs grows as the camera pulls
+## back.
+func world_headers() -> Dictionary:
+	var headers := {}
+	for project in _worlds:
+		var holder: Node2D = _worlds[project]
+		var tall := 0.0
+		for child in holder.get_children():
+			var control := child as Control
+			if control == null:
+				continue
+			tall = maxf(tall, control.size.y)
+		if tall > 0.0:
+			# The holder is scaled by the camera's zoom, so the view's size on
+			# the screen is the same whatever the zoom: the band it needs in
+			# world units is that size over the zoom.
+			var tall_world := tall
+			if _zoom > 0.0:
+				tall_world = tall / _zoom
+			headers[project] = tall_world + Layout.PROJECT_HEADER_Y * 2.0
+	return headers
 
 
 ## A world view stands in its project's header band: the strip above the
@@ -308,6 +338,22 @@ func set_floor(boxes: Array, places: Dictionary, project_of: Dictionary, termina
 ## Where the camera looks: the world rectangle on screen, and the zoom.
 func set_camera(view: Rect2, zoom: float) -> void:
 	_camera = { "view": _rect_json(view), "zoom": zoom }
+	_zoom = zoom
+	_update_world_detail(zoom)
+
+
+## A world's view keeps its size on screen: the holder is scaled by the
+## camera's zoom, so the card does not shrink into unreadable text as the
+## camera pulls back, while its place in the world still follows the project.
+##
+## The card is drawn at the size of a card, and the world unit it stands at is
+## the project's, so a card is a fixed size on the screen and a fixed place on
+## the floor.
+func _update_world_detail(zoom: float) -> void:
+	if zoom <= 0.0:
+		return
+	for project in _worlds:
+		_worlds[project].scale = Vector2.ONE / zoom
 
 
 func _send_floor() -> void:

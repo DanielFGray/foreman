@@ -111,8 +111,15 @@ func _init(view_id: String, slot_name: String) -> void:
 	slot = slot_name
 	var panel := PanelContainer.new()
 	var style := StyleBoxFlat.new()
-	style.bg_color = Colours.role("panel")
-	style.set_content_margin_all(10)
+	# A view in the world stands on the floor at its project's place, where a
+	# frame would be a box lying on the floor. A view in a HUD slot is a panel
+	# on the screen, and keeps its frame.
+	if slot_name.begins_with("world."):
+		style.bg_color = Colours.role("clear")
+		style.set_content_margin_all(4)
+	else:
+		style.bg_color = Colours.role("panel")
+		style.set_content_margin_all(10)
 	style.set_corner_radius_all(6)
 	panel.add_theme_stylebox_override("panel", style)
 	# Shown once an element in it is (see `_sync`), so an empty view leaves no frame.

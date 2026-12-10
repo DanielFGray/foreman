@@ -63,9 +63,35 @@ func _init() -> void:
 	var header := Vector2(box.position.x + 60.0, box.position.y + 30.0)
 	check("a world view stands in the project's header band", holder.position == header, [holder.position, header])
 
+	# The card is at the project's place on the screen: its top-left in screen
+	# pixels is the project's header band in screen pixels.
+	var card: Control = holder.get_child(0)
+	var screen_at: Vector2 = canvas.world_to_screen(holder.position)
+	var band_at: Vector2 = canvas.world_to_screen(header)
+	check("a world view is at its project's place on the screen", screen_at.distance_to(band_at) < 1.0, [screen_at, band_at])
+	# And it keeps its size on the screen, whatever the zoom.
+	var tall := card.size.y
+	canvas.zoom = 0.2
+	canvas.goal_zoom = 0.2
+	await settle()
+	check("a world view keeps its height on the screen", absf(card.size.y - tall) < 1.0, [card.size.y, tall])
+
 	# The canvas does not draw the project's name over the view, which carries
 	# the name itself.
 	check("the canvas knows the project has a world view", canvas.plugins.world_projects().has("alpha"), canvas.plugins.world_projects())
+
+	# The card keeps its size on the screen: the holder is scaled by the
+	# camera's zoom, so pulling back does not shrink the card into unreadable
+	# text. Its place on the floor still follows the project.
+	canvas.zoom = 0.2
+	canvas.goal_zoom = 0.2
+	await settle()
+	check("a world view keeps its size on the screen", is_equal_approx(holder.scale.x, 1.0 / 0.2), holder.scale)
+	check("a world view is still shown", holder.visible, holder.visible)
+	canvas.zoom = 1.0
+	canvas.goal_zoom = 1.0
+	await settle()
+	check("a world view keeps its size at another zoom", is_equal_approx(holder.scale.x, 1.0), holder.scale)
 
 	# The project moves, so the view moves with it. The project is placed by
 	# dragging it; here the spot is what the operator's drag leaves behind.
