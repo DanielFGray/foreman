@@ -115,7 +115,10 @@ command does, and the board reads and writes through them, so every write goes t
 `ProjectTracker`, which routes by project to the project's tracker. `supports(project)`
 says which fields and status moves that project's tracker can make; it is read off the
 adapter's own methods, so no second list can drift. A dispatch through the board is the
-verb `foreman dispatch` runs, so an `off` or `ask` step refuses it with its reason. The
+verb `foreman dispatch` runs: the operator's override, which does not obey the step
+modes. `hold(task)` names the mode it would override (read with the dispatcher's own
+`holdOf`), and the task-list panel shows it, then asks to confirm before an `ask` or
+`off` step dispatches. The
 board builds a one-shot Dispatcher per call, as the UI server's row actions do.
 
 An action that changes foreman (pause, set a policy mode, file a task, send keys to a

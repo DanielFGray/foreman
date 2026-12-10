@@ -7,10 +7,11 @@
  * Every read and write goes through `ProjectTracker`, which routes by project
  * to the adapter its tracker has. What a project's tracker can do is read off
  * that adapter (`Tracker.supports`), never listed here. A dispatch is
- * `dispatchQueued`, the verb `foreman dispatch` runs, so the policy's step
- * modes, pauses and slots answer it exactly as they answer the command line.
+ * `dispatchQueued`, the verb `foreman dispatch` runs: the operator's override,
+ * which does not obey the step modes. `hold` says what a dispatch would
+ * override, from the policy's own mode lookup, so a front end can ask first.
  */
-import { Context, Effect, FileSystem, Layer, Option, Schema as S } from "effect";
+import { Context, Effect, FileSystem, Layer, Option, Schema as S, SubscriptionRef } from "effect";
 import { SqlClient } from "effect/sql";
 import {
   ItemType,
@@ -22,7 +23,7 @@ import {
   type Item,
 } from "tasks";
 import { dispatchQueued } from "./commands.ts";
-import { Dispatcher } from "./dispatcher/index.ts";
+import { Dispatcher, holdNotice, holdOf } from "./dispatcher/index.ts";
 import { Fleet } from "./fleet.ts";
 import { Paths } from "./paths.ts";
 import type { Quota } from "./quota.ts";
@@ -149,9 +150,9 @@ export class TaskBoard extends Context.Service<TaskBoard>()("TaskBoard", {
     const move = (task: string, event: TaskEvent) => writes[event](task).pipe(failing);
 
     /**
-     * Starts the task's author now: the verb `foreman dispatch` runs. The
-     * policy answers it, so an `off` or `ask` step, a pause or a full fleet
-     * refuses, and the failure's detail says why.
+     * Starts the task's author now: the verb `foreman dispatch` runs, the
+     * operator's override. It ignores the step modes and pauses (a full fleet
+     * still refuses); `hold` is how a front end learns what it overrides.
      */
     const dispatch = (task: string) =>
       Effect.gen(function* () {
@@ -160,7 +161,35 @@ export class TaskBoard extends Context.Service<TaskBoard>()("TaskBoard", {
         return { rung: started.rung };
       }).pipe(Effect.provide(Dispatcher.Default), Effect.provideContext(needs), failing);
 
-    return { projects, supports, tasks, create, edit, setPriority, setLabels, move, dispatch };
+    /**
+     * What the policy holds a queued task's next step with, as a sentence
+     * ("the author step is ask for this task"), or none when its steps are on
+     * or the task is not queued. Read through the dispatcher's own mode lookup
+     * (`holdOf`), the one the tick plans with.
+     */
+    const hold = (task: string) =>
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        yield* dispatcher.read;
+        const state = yield* SubscriptionRef.get(dispatcher.state);
+        return Option.fromNullishOr(state.queue.find((queued) => queued.id === task)).pipe(
+          Option.flatMap((queued) => Option.fromNullishOr(holdOf(state, queued))),
+          Option.map(holdNotice),
+        );
+      }).pipe(Effect.provide(Dispatcher.Default), Effect.provideContext(needs), failing);
+
+    return {
+      projects,
+      supports,
+      tasks,
+      create,
+      edit,
+      setPriority,
+      setLabels,
+      move,
+      dispatch,
+      hold,
+    };
   }),
 }) {
   /** Over the services of a host that runs on `fleet`; a test passes a fleet of its own. */

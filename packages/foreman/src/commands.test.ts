@@ -353,24 +353,15 @@ describe("foreman dispatch", () => {
     expect(authored).toEqual([{ task: "ts-1", rung: Option.none() }]);
   });
 
-  test("a task whose author step is off is refused, and no author is asked", async () => {
-    const { refused, authored } = await dispatch("ts-1", {
-      queued: [task("ts-1")],
-      drawn: (policy) => setProjectStep(policy, "fibrae", "author", "off"),
-    });
-    expect(refused).toEqual(
-      Option.some("the author step is off: set it with foreman policy, then dispatch again"),
-    );
-    expect(authored).toEqual([]);
-  });
-
-  test("a task whose author step asks is refused with the way to approve it", async () => {
-    const { refused, authored } = await dispatch("ts-1", {
-      queued: [task("ts-1")],
-      drawn: (policy) => setProjectStep(policy, "fibrae", "author", "ask"),
-    });
-    expect(refused).toEqual(Option.some("the author step asks first: foreman approve ts-1"));
-    expect(authored).toEqual([]);
+  test("a hand dispatch is the operator's override: an off or ask author step does not stop it", async () => {
+    for (const mode of ["off", "ask"] as const) {
+      const { refused, authored } = await dispatch("ts-1", {
+        queued: [task("ts-1")],
+        drawn: (policy) => setProjectStep(policy, "fibrae", "author", mode),
+      });
+      expect(refused).toEqual(Option.none());
+      expect(authored).toHaveLength(1);
+    }
   });
 
   test("a task whose author step is on starts its author under a drawn pipeline", async () => {

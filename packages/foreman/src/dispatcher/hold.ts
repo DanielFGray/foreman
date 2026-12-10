@@ -15,8 +15,8 @@ export type Hold =
 /**
  * The gate on the route to a waiting task's next block that holds it, read as
  * the tick's plan reads it (`planFrom`), or nothing when every gate permits it
- * or the task stands at no waiting block. A hand dispatch asks the same
- * question, so it cannot start what the plan would pass over.
+ * or the task stands at no waiting block. A front end asks the same
+ * question before a hand dispatch, to tell the operator what the override overrides.
  */
 export const holdOf = (
   current: Pick<DispatchState, "policy" | "scopeChains" | "pipelines">,
@@ -38,14 +38,14 @@ export const holdOf = (
   return ask === undefined ? undefined : { _tag: "Ask", step: ask.step };
 };
 
-/** What the operator reads when a hold stops a dispatch. */
-export const heldReason = (hold: Hold, id: string): string =>
+/**
+ * What the operator reads about a hold before a hand dispatch. A hand dispatch
+ * is the operator's override: it does not obey the hold, so this is the
+ * question's subject, not a refusal.
+ */
+export const holdNotice = (hold: Hold): string =>
   Match.valueTags(hold, {
-    Paused: ({ scope }) =>
-      scope === "fleet"
-        ? "the fleet is paused: foreman policy resume"
-        : "the project is paused: foreman policy resume --project <name>",
-    Off: ({ step, scope }) =>
-      `the ${step} step is off${scope === undefined ? "" : ` on ${scope}`}: set it with foreman policy, then dispatch again`,
-    Ask: ({ step }) => `the ${step} step asks first: foreman approve ${id}`,
+    Paused: ({ scope }) => (scope === "fleet" ? "the fleet is paused" : "the project is paused"),
+    Off: ({ step }) => `the ${step} step is off for this task`,
+    Ask: ({ step }) => `the ${step} step is ask for this task`,
   });

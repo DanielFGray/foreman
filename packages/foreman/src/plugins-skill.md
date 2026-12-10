@@ -114,8 +114,9 @@ const Hello = component({
   camera. `button` takes `.disabled(boolean)`.
 - `Tracker` (import it from the host; the plugin `foreman-tracker` provides it) is
   foreman's task board: tasks, `supports(project)` (the fields and moves the project's
-  tracker can make), create, edit, status moves and dispatch. A dispatch refuses
-  with the policy's reason. Read `plugins/task-list/index.ts` for a view over it.
+  tracker can make), create, edit, status moves and dispatch. A dispatch is
+  the operator's override and ignores step modes; `hold(task)` says what it would
+  override, so ask the operator to confirm first. Read `plugins/task-list/index.ts` for a view over it.
 - Read `plugins/needs-you/index.ts` in the foreman-plugins package for a view
   fed by a service.
 

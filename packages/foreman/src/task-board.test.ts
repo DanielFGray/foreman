@@ -100,52 +100,30 @@ describe("the task board over a tasks project", () => {
     expect(failure.detail.length).toBeGreaterThan(0);
   });
 
-  test("a dispatch obeys the policy: an off author step refuses and says why, an ask step asks", async () => {
-    world.writePolicy((policy) => setProjectStep(policy, "demo", "author", "off"));
-    const off = await onBoard((board) =>
-      Effect.gen(function* () {
-        const id = yield* board.create({
-          project: "demo",
-          title: "go",
-          description: "",
-          labels: [],
-        });
-        return yield* board.dispatch(id).pipe(Effect.flip);
-      }),
-    );
-    expect(off.detail).toBe(
-      "the author step is off: set it with foreman policy, then dispatch again",
-    );
-
-    world.writePolicy((policy) => setProjectStep(policy, "demo", "author", "ask"));
-    const asks = await onBoard((board) =>
-      Effect.gen(function* () {
-        const id = yield* board.create({
-          project: "demo",
-          title: "go",
-          description: "",
-          labels: [],
-        });
-        const failure = yield* board.dispatch(id).pipe(Effect.flip);
-        return { id, failure };
-      }),
-    );
-    expect(asks.failure.detail).toBe(`the author step asks first: foreman approve ${asks.id}`);
-  });
-
-  test("a dispatch the policy allows reaches the fleet, which here has no multiplexer", async () => {
-    world.writePolicy((policy) => setProjectStep(policy, "demo", "author", "on"));
-    const failure = await onBoard((board) =>
-      Effect.gen(function* () {
-        const id = yield* board.create({
-          project: "demo",
-          title: "go",
-          description: "",
-          labels: [],
-        });
-        return yield* board.dispatch(id).pipe(Effect.flip);
-      }),
-    );
-    expect(failure.detail).toContain("this fleet is idle");
+  test("hold names the step mode a dispatch would override, and a dispatch overrides it", async () => {
+    for (const [mode, held] of [
+      ["off", Option.some("the author step is off for this task")],
+      ["ask", Option.some("the author step is ask for this task")],
+      ["on", Option.none()],
+    ] as const) {
+      world.writePolicy((policy) => setProjectStep(policy, "demo", "author", mode));
+      const seen = await onBoard((board) =>
+        Effect.gen(function* () {
+          const id = yield* board.create({
+            project: "demo",
+            title: "go",
+            description: "",
+            labels: [],
+          });
+          return {
+            hold: yield* board.hold(id),
+            // The override ignores the mode: it gets as far as the fleet, which here is idle.
+            dispatch: yield* board.dispatch(id).pipe(Effect.flip),
+          };
+        }),
+      );
+      expect(seen.hold).toEqual(held);
+      expect(seen.dispatch.detail).toContain("this fleet is idle");
+    }
   });
 });

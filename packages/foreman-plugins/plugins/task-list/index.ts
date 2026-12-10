@@ -10,8 +10,9 @@
  * Every read and write goes through the `Tracker` service (`foreman-tracker`),
  * which routes by project to the project's own tracker. A field or a move the
  * project's tracker cannot make is greyed out, and the panel says which. A
- * dispatch is the verb `foreman dispatch` runs, so an `off` or `ask` step
- * refuses it, and the panel shows the refusal's reason.
+ * dispatch is the verb `foreman dispatch` runs, the operator's override. The
+ * panel shows the step's mode for the selected task first; for an `ask` or
+ * `off` step the first click asks to confirm and the second dispatches.
  */
 import { Effect, Option, Schema, Stream } from "effect";
 import * as Command from "effect/ui/Command";
@@ -80,6 +81,8 @@ const Message = UiSchema.TaggedEnum({
   NewTitle: { value: Schema.String },
   Created: {},
   Moved: { move: Schema.Literals(MOVES) },
+  /** What the policy holds the selected task's next step with, as a sentence, or null. */
+  Held: { task: Schema.String, notice: Schema.NullOr(Schema.String) },
   Dispatched: {},
 });
 
@@ -152,6 +155,13 @@ export const TaskListPanel = (options: {
       board.move(task, move).pipe(Effect.andThen(reload(project, `${task}: ${move}`)), failed),
   );
 
+  const ReadHold = Command.make("ReadHold", { args: { task: Schema.String } }, ({ task }) =>
+    board.hold(task).pipe(
+      Effect.map((notice) => Message.Held({ task, notice: Option.getOrNull(notice) })),
+      failed,
+    ),
+  );
+
   const Dispatch = Command.make(
     "Dispatch",
     { args: { project: Schema.String, task: Schema.String } },
@@ -174,6 +184,10 @@ export const TaskListPanel = (options: {
       support: Schema.NullOr(Support),
       filter: Filter,
       selected: Schema.NullOr(Schema.String),
+      /** What the policy holds the selected task's next step with, null when nothing. */
+      held: Schema.NullOr(Schema.String),
+      /** Whether the operator has been asked to confirm dispatching past `held`. */
+      confirming: Schema.Boolean,
       draft: DraftSchema,
       newTitle: Schema.String,
       note: Schema.String,
@@ -189,6 +203,8 @@ export const TaskListPanel = (options: {
       support: null,
       filter: { status: null, label: null, epic: null },
       selected: null,
+      held: null,
+      confirming: false,
       draft: EMPTY_DRAFT,
       newTitle: "",
       note: "",
@@ -202,6 +218,8 @@ export const TaskListPanel = (options: {
           project,
           focus,
           selected: null,
+          held: null,
+          confirming: false,
           draft: EMPTY_DRAFT,
           support: null,
           tasks: [],
@@ -254,7 +272,13 @@ export const TaskListPanel = (options: {
           const picked = visibleTasks(model.tasks, model.filter)[index];
           return picked === undefined
             ? $.model
-            : $.evolve({ selected: picked.id, draft: draftOf(picked), note: "" });
+            : $.evolve({
+                selected: picked.id,
+                held: null,
+                confirming: false,
+                draft: draftOf(picked),
+                note: "",
+              }).run(ReadHold.make({ task: picked.id }));
         },
         Typed: ({ field, value }) => $.evolve({ draft: { ...model.draft, [field]: value } }),
         PickedPriority: ({ index }) => $.evolve({ draft: { ...model.draft, priority: index + 1 } }),
@@ -273,12 +297,16 @@ export const TaskListPanel = (options: {
           !moveEnabled(selectedTask, model.support ?? undefined, move)
             ? $.model
             : $.run(Move_.make({ project: model.project, task: selectedTask.id, move })),
+        Held: ({ task, notice }) =>
+          task === model.selected ? $.evolve({ held: notice }) : $.model,
         Dispatched: () =>
           model.project === null || selectedTask === undefined
             ? $.model
-            : $.evolve({ note: `dispatching ${selectedTask.id}` }).run(
-                Dispatch.make({ project: model.project, task: selectedTask.id }),
-              ),
+            : model.held !== null && !model.confirming
+              ? $.evolve({ confirming: true, note: `${model.held}; dispatch anyway?` })
+              : $.evolve({ confirming: false, note: `dispatching ${selectedTask.id}` }).run(
+                  Dispatch.make({ project: model.project, task: selectedTask.id }),
+                ),
       });
     },
     subscriptions: () => [
@@ -410,11 +438,15 @@ export const TaskListPanel = (options: {
             .button()
             .on("click", Message.Dispatched())
             .disabled(task === undefined || task.status !== "open")
-            .children("dispatch"),
+            .children(model.confirming ? "confirm dispatch" : "dispatch"),
           h.text(
-            missing.length === 0
-              ? model.note
-              : `${model.note}${model.note === "" ? "" : "\n"}this tracker cannot change: ${missing.join(", ")}`,
+            [
+              model.note,
+              model.held !== null && !model.confirming ? model.held : "",
+              missing.length === 0 ? "" : `this tracker cannot change: ${missing.join(", ")}`,
+            ]
+              .filter((line) => line !== "")
+              .join("\n"),
           ),
         )
         .title("tasks")

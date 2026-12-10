@@ -44,7 +44,9 @@ const mounted = async () => {
       .flatMap((op) => (op._tag === "Prop" && op.id === id && op.name === name ? [op.value] : []))
       .at(-1);
   const texts = () =>
-    patches.flatMap((op) => (op._tag === "Text" || op._tag === "SetText" ? [op.text] : []));
+    patches.flatMap((op) =>
+      op._tag === "Text" || op._tag === "SetText" ? op.text.split("\n") : [],
+    );
   const until = async (check: () => boolean) => {
     for (let waited = 0; waited < 5000 && !check(); waited += 25) {
       await Effect.runPromise(Effect.sleep("25 millis"));
@@ -63,7 +65,7 @@ const mounted = async () => {
 };
 
 describe("task-list panel", () => {
-  test("creates a task, edits it, moves its status and refuses a dispatch the policy forbids", async () => {
+  test("creates a task, edits it, moves its status and dispatches past an off step once confirmed", async () => {
     const panel = await mounted();
     await panel.until(() => panel.ids("list").length === 1);
     const inputs = panel.ids("input") as [number, number, number];
@@ -109,13 +111,16 @@ describe("task-list panel", () => {
       labels: ["docs", "urgent"],
     });
 
-    // Dispatch: an off author step refuses, and the panel says why.
+    // Dispatch: the panel shows the off step first, asks to confirm, then
+    // dispatches through the operator's override, which reaches the (idle) fleet.
+    await panel.until(() => panel.texts().includes("the author step is off for this task"));
     panel.send(dispatch, "click", {});
     await panel.until(() =>
-      panel
-        .texts()
-        .includes("the author step is off: set it with foreman policy, then dispatch again"),
+      panel.texts().includes("the author step is off for this task; dispatch anyway?"),
     );
+    expect(panel.texts()).toContain("confirm dispatch");
+    panel.send(dispatch, "click", {});
+    await panel.until(() => panel.texts().some((line) => line.includes("this fleet is idle")));
 
     // Move: a moves the status allows are enabled, the rest are not.
     expect(panel.prop(propose, "disabled")).toBe(false);
