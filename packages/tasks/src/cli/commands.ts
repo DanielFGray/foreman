@@ -155,14 +155,17 @@ const move = (name: TaskEvent, past: string, description: string) =>
       const tasks = yield* Tasks;
       yield* tasks.send(id, name);
       yield* Console.log(`${past} ${id}`);
-      yield* labelTerminal(
-        name === "start"
-          ? tasks.get(id).pipe(
-              Effect.flatMap(Effect.fromOption),
-              Effect.map((task) => [`task=${id}`, `project=${task.project}`]),
-            )
-          : Effect.succeed(["task="]),
-      );
+      // Only start, done and cancel say what this terminal works on.
+      if (name === "start") {
+        yield* labelTerminal(
+          tasks.get(id).pipe(
+            Effect.flatMap(Effect.fromOption),
+            Effect.map((task) => [`task=${id}`, `project=${task.project}`]),
+          ),
+        );
+      } else if (name === "done") {
+        yield* labelTerminal(Effect.succeed(["task="]));
+      }
     }),
   ).pipe(Command.withDescription(description));
 

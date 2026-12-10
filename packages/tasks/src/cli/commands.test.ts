@@ -490,6 +490,16 @@ describe("tasks start, done and cancel label the hc terminal", () => {
     });
   });
 
+  test("open, propose and draft leave the terminal label alone", async () => {
+    const id = await created("Label e", "-p", "proj");
+    await withFakeHc("", "t7", async () => {
+      await run(["propose", id]);
+      await run(["open", id]);
+      await run(["draft", id]);
+      expect(await recorded()).toEqual([]);
+    });
+  });
+
   test("a failing hc does not fail the status change", async () => {
     const id = await created("Label c", "-p", "proj");
     await withFakeHc("exit 3", "t7", async () => {
