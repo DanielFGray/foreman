@@ -31,6 +31,7 @@ func _init() -> void:
 	contract_tests()
 	plugin_tests()
 	plugin_vocabulary_tests()
+	plugin_keys_and_shapes_tests()
 	theme_tests()
 	attention_tests()
 	print("%d checks, %d failed" % [count, failures])
@@ -543,6 +544,80 @@ func _focus_client() -> GDScript:
 	s.source_code = "extends Node\nvar open := true\nvar sent: Array\nfunc send_call(tag, payload) -> bool:\n\tif not open or tag != \"Focus\":\n\t\treturn false\n\tsent.append(payload)\n\treturn true\n"
 	s.reload()
 	return s
+
+
+## The key binding and drawing elements, the Command that flies to a point,
+## and the calls that tell the host about the floor and the camera.
+func plugin_keys_and_shapes_tests() -> void:
+	for good in [
+		{ "_tag": "Command", "command": { "_tag": "PanToPoint", "x": 10.5, "y": -3.0 } },
+		{ "_tag": "Patch", "view": "v", "ops": [{ "_tag": "Prop", "id": 1, "name": "chord", "value": "ctrl+k" }] },
+	]:
+		check("a frame the contract allows decodes", Contract.decode("Views", good).has("value"), good)
+	check("a PanToPoint without a y is refused", Contract.decode("Views", { "_tag": "Command", "command": { "_tag": "PanToPoint", "x": 1.0 } }).has("error"))
+	var rect := { "x": 0.0, "y": 0.0, "w": 5.0, "h": 5.0 }
+	check("a Floor payload decodes", JsonSchema.check({ "projects": [{ "name": "a", "rect": rect }], "cards": [{ "address": "t1", "project": "a", "title": "a / 1", "rect": rect }] }, Contract.schema_of("PluginFloor")) == "")
+	check("a Floor card with no title is refused", JsonSchema.check({ "projects": [], "cards": [{ "address": "t1", "project": "a", "rect": rect }] }, Contract.schema_of("PluginFloor")) != "")
+	check("a Camera payload decodes", JsonSchema.check({ "view": rect, "zoom": 0.5 }, Contract.schema_of("PluginCamera")) == "")
+	check("a Camera with no zoom is refused", JsonSchema.check({ "view": rect }, Contract.schema_of("PluginCamera")) != "")
+
+	# A chord names its key and exactly its modifiers.
+	var ctrl_k := InputEventKey.new()
+	ctrl_k.keycode = KEY_K
+	ctrl_k.ctrl_pressed = true
+	var shifted := ctrl_k.duplicate() as InputEventKey
+	shifted.shift_pressed = true
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	var f5 := InputEventKey.new()
+	f5.keycode = KEY_F5
+	check("ctrl+k matches Ctrl+K", PluginView.chord_matches("ctrl+k", ctrl_k))
+	check("ctrl+k does not match Ctrl+Shift+K", not PluginView.chord_matches("ctrl+k", shifted))
+	check("k does not match Ctrl+K", not PluginView.chord_matches("k", ctrl_k))
+	check("ctrl+shift+k matches Ctrl+Shift+K", PluginView.chord_matches("ctrl+shift+k", shifted))
+	check("escape and f5 match their keys", PluginView.chord_matches("escape", esc) and PluginView.chord_matches("f5", f5) and not PluginView.chord_matches("f6", f5))
+	check("an empty chord matches nothing", not PluginView.chord_matches("", esc))
+
+	# A key element fires on its chord, only while it listens, and shows nothing.
+	var view := PluginView.new("v", "hud.overlay")
+	var events := []
+	view.event.connect(func(_v, n, name, payload): events.append([n, name, payload]))
+	view.apply([
+		{ "_tag": "Create", "id": 1, "tag": "key" },
+		{ "_tag": "Prop", "id": 1, "name": "chord", "value": "ctrl+k" },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	])
+	check("a view of no visible element is hidden", not view.root.visible)
+	check("a key nobody listens to fires nothing", not view.press_key(ctrl_k) and events.is_empty())
+	view.apply([{ "_tag": "Listen", "id": 1, "events": ["press"] }])
+	check("a bound chord fires its press", view.press_key(ctrl_k) and events == [[1, "press", {}]], events)
+	check("another key does not", not view.press_key(esc))
+
+	# A shapes element is as big as its units, scales a press back to them, and shows the view.
+	var drawn := PluginView.new("w", "hud.bottom")
+	var presses := []
+	drawn.event.connect(func(_v, n, name, payload): presses.append([n, name, payload]))
+	drawn.apply([
+		{ "_tag": "Create", "id": 1, "tag": "shapes" },
+		{ "_tag": "Prop", "id": 1, "name": "width", "value": 200.0 },
+		{ "_tag": "Prop", "id": 1, "name": "height", "value": 100.0 },
+		{ "_tag": "Prop", "id": 1, "name": "shapes", "value": [{ "_tag": "Rect", "x": 0, "y": 0, "w": 50, "h": 50, "fill": "plate" }, { "_tag": "Rect", "x": 1, "y": 1, "w": 2, "h": 2, "stroke": "no_such_role" }] },
+		{ "_tag": "Listen", "id": 1, "events": ["press"] },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	])
+	var area: Control = drawn._nodes[1].control
+	check("the drawing is as big as its units", area.custom_minimum_size == Vector2(200, 100))
+	check("a drawing shows its view", drawn.root.visible)
+	check("a theme role is a colour, and an unknown one is none", drawn._role_colour("plate") != null and drawn._role_colour("no_such_role") == null and drawn._role_colour(null) == null)
+	area.size = Vector2(400, 200)
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = Vector2(100, 50)
+	area.gui_input.emit(click)
+	check("a press is reported in the drawing's units, not the screen's", presses == [[1, "press", { "x": 50.0, "y": 25.0 }]], presses)
+	view.close()
+	drawn.close()
 
 
 func find_of(c: Node, type) -> Node:

@@ -29,9 +29,11 @@ import {
   Schema,
   Scope,
   Semaphore,
+  Stream,
   SubscriptionRef,
 } from "effect";
 import type { PluginPhase, PluginStatus } from "foreman/plugin-status";
+import type { CanvasCommand } from "./contract.ts";
 import type { Slot, ViewSpec } from "./views.ts";
 
 /** A service a plugin may provide and another may inject. `S` is its value. */
@@ -78,6 +80,27 @@ export interface PluginContext {
   readonly provide: <S>(key: PluginService<S>, value: S) => Effect.Effect<void, never, Scope.Scope>;
   /** Show a view in a slot until the calling scope closes. */
   readonly view: (spec: ViewSpec) => Effect.Effect<void, never, Scope.Scope>;
+  /**
+   * Offer a command, an action the operator may run by name (the command
+   * palette lists them), until the calling scope closes. A reload of the
+   * plugin replaces its commands at the commit, like its views.
+   */
+  readonly command: (spec: CommandSpec) => Effect.Effect<void, never, Scope.Scope>;
+  /** Every command the active plugins offer, at once and at each change. */
+  readonly commands: Stream.Stream<ReadonlyArray<RegisteredCommand>>;
+}
+
+/** A command a plugin offers: a name for its `id` within the plugin, a title to show, and what it does. */
+export interface CommandSpec {
+  readonly id: string;
+  readonly title: string;
+  /** What it does; it may answer a canvas Command for the client that ran it (fly to the terminal it opened). */
+  readonly run: Effect.Effect<Option.Option<CanvasCommand>>;
+}
+
+/** One command an active plugin offers. */
+export interface RegisteredCommand extends CommandSpec {
+  readonly plugin: string;
 }
 
 /** One view a plugin shows. A client mounts it once per connection. */
@@ -109,6 +132,8 @@ export interface PluginHost {
   readonly reportLoadFailure: (id: string, detail: string) => Effect.Effect<void>;
   /** The views of the plugins that are active, at once and at each change. */
   readonly views: SubscriptionRef.SubscriptionRef<ReadonlyArray<RegisteredView>>;
+  /** The commands of the plugins that are active, at once and at each change. */
+  readonly commands: SubscriptionRef.SubscriptionRef<ReadonlyArray<RegisteredCommand>>;
   readonly status: Effect.Effect<ReadonlyArray<PluginStatus>>;
 }
 
@@ -124,6 +149,7 @@ interface Entry {
   staged: boolean;
   readonly heldServices: Map<string, unknown>;
   readonly heldViews: Array<RegisteredView>;
+  readonly heldCommands: Array<RegisteredCommand>;
   /** The service keys this run read: what it depends on while it is active. */
   bound: ReadonlySet<string>;
   error: string | undefined;
@@ -147,6 +173,7 @@ export const makePluginHost = Effect.gen(function* () {
   const services = new Map<string, Slotted>();
   const generations = new Map<string, number>();
   const views = yield* SubscriptionRef.make<ReadonlyArray<RegisteredView>>([]);
+  const commands = yield* SubscriptionRef.make<ReadonlyArray<RegisteredCommand>>([]);
   // One pending wake is enough: reconciling reads everything again.
   const wake = yield* Queue.sliding<void>(1);
   const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
@@ -244,6 +271,22 @@ export const makePluginHost = Effect.gen(function* () {
               : SubscriptionRef.update(views, (all) => all.filter((one) => one !== view)),
         );
       },
+      command: (spec) => {
+        const command: RegisteredCommand = { plugin: id, ...spec };
+        return Effect.acquireRelease(
+          entry.staged
+            ? Effect.sync(() => void entry.heldCommands.push(command))
+            : SubscriptionRef.update(commands, (all) => [...all, command]),
+          () =>
+            entry.staged
+              ? Effect.sync(() => {
+                  const at = entry.heldCommands.indexOf(command);
+                  if (at >= 0) entry.heldCommands.splice(at, 1);
+                })
+              : SubscriptionRef.update(commands, (all) => all.filter((one) => one !== command)),
+        );
+      },
+      commands: SubscriptionRef.changes(commands),
     };
   };
 
@@ -306,6 +349,7 @@ export const makePluginHost = Effect.gen(function* () {
       staged,
       heldServices: new Map(),
       heldViews: [],
+      heldCommands: [],
       bound: new Set(),
       error: undefined,
     };
@@ -331,12 +375,17 @@ export const makePluginHost = Effect.gen(function* () {
         ...all.filter((view) => view.plugin !== id),
         ...next.heldViews,
       ]);
+      yield* SubscriptionRef.update(commands, (all) => [
+        ...all.filter((command) => command.plugin !== id),
+        ...next.heldCommands,
+      ]);
       entries.set(id, next);
       next.staged = false;
       yield* deactivate(old);
       for (const [key, value] of next.heldServices) services.set(key, { owner: id, value });
       next.heldServices.clear();
       next.heldViews.length = 0;
+      next.heldCommands.length = 0;
       loadErrors.delete(id);
       yield* signal;
     });
@@ -369,6 +418,7 @@ export const makePluginHost = Effect.gen(function* () {
 
   const host: PluginHost = {
     views,
+    commands,
     load: (definition) =>
       loading.withPermits(1)(
         Effect.suspend(() => {

@@ -1,0 +1,102 @@
+{
+ "dialect": "draft-2020-12",
+ "schema": {
+  "type": "object",
+  "properties": {
+   "projects": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "rect": {
+       "type": "object",
+       "properties": {
+        "x": {
+         "type": "number"
+        },
+        "y": {
+         "type": "number"
+        },
+        "w": {
+         "type": "number"
+        },
+        "h": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+       ],
+       "additionalProperties": true
+      }
+     },
+     "required": [
+      "name",
+      "rect"
+     ],
+     "additionalProperties": true
+    }
+   },
+   "cards": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "address": {
+       "type": "string"
+      },
+      "project": {
+       "type": "string"
+      },
+      "title": {
+       "type": "string"
+      },
+      "rect": {
+       "type": "object",
+       "properties": {
+        "x": {
+         "type": "number"
+        },
+        "y": {
+         "type": "number"
+        },
+        "w": {
+         "type": "number"
+        },
+        "h": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+       ],
+       "additionalProperties": true
+      }
+     },
+     "required": [
+      "address",
+      "project",
+      "title",
+      "rect"
+     ],
+     "additionalProperties": true
+    }
+   }
+  },
+  "required": [
+   "projects",
+   "cards"
+  ],
+  "additionalProperties": true
+ },
+ "definitions": {}
+}

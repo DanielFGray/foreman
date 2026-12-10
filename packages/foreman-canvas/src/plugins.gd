@@ -13,6 +13,10 @@
 extends Node
 
 const PluginView := preload("res://src/plugin_view.gd")
+const Terminals := preload("res://src/terminals.gd")
+
+## The camera is sent at most this often, in seconds, while it moves.
+const CAMERA_EVERY := 0.1
 
 ## The slots a view may name, as the contract lists them.
 const SLOTS := ["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]
@@ -25,6 +29,9 @@ signal focus_terminal(address: String)
 
 ## A plugin asked for a terminal's card, wherever it is on the floor.
 signal attach(address: String)
+
+## A plugin asked for the camera over a point of the world.
+signal pan_to_point(x: float, y: float)
 
 ## "" while the host is live; else why it is not, for the HUD.
 var note := "plugins: connecting"
@@ -39,6 +46,14 @@ var _terminals := {}
 var _focus := ""
 ## Whether the host has the current focus: a lost connection forgets it.
 var _focus_sent := false
+## The floor and camera the host last got, as the payloads, and the latest the
+## canvas gave. The floor goes when it changes; the camera when it changes and
+## CAMERA_EVERY has passed. A lost connection forgets what the host has.
+var _floor := {}
+var _floor_sent := {}
+var _camera := {}
+var _camera_sent := {}
+var _camera_wait := 0.0
 
 
 func _ready() -> void:
@@ -49,6 +64,24 @@ func _ready() -> void:
 		var slot := _make_slot(name)
 		layer.add_child(slot)
 		_slots[name] = slot
+
+
+func _process(delta: float) -> void:
+	_camera_wait -= delta
+	if _camera_wait <= 0.0 and not _camera.is_empty() and _camera != _camera_sent:
+		_send_camera()
+
+
+## Fires the key bindings of the views. It runs before the canvas's own
+## `_unhandled_input`, and the canvas hands no key here while a terminal card
+## has the keyboard, so a binding wins over a canvas shortcut, and never over a
+## terminal's key.
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	for view in views.values():
+		if view.press_key(event):
+			get_viewport().set_input_as_handled()
 
 
 ## Starts the `Views` subscription on `ui_client`, a client of the plugin host.
@@ -77,6 +110,8 @@ func apply(frame: Dictionary) -> void:
 					focus_terminal.emit(command["address"])
 				"Attach":
 					attach.emit(command["address"])
+				"PanToPoint":
+					pan_to_point.emit(command["x"], command["y"])
 
 
 ## The hc terminals the floor shows, address -> record: what a view's
@@ -109,6 +144,47 @@ func _close(id: String) -> void:
 	view.close()
 
 
+## What the floor shows: each project's box, and each card with the project it
+## stands in, as world rectangles. `boxes` is `[{ name, rect }]`, `places` is
+## address -> Rect2, `project_of` is address -> project, and `terminals` gives
+## each card its title. Sent to the host when it changes.
+func set_floor(boxes: Array, places: Dictionary, project_of: Dictionary, terminals: Dictionary) -> void:
+	var cards := []
+	for address in places:
+		cards.append({
+			"address": address,
+			"project": project_of.get(address, ""),
+			"title": Terminals.title_of(terminals.get(address, {})),
+			"rect": _rect_json(places[address]),
+		})
+	var projects := []
+	for box in boxes:
+		projects.append({ "name": box["name"], "rect": _rect_json(box["rect"]) })
+	_floor = { "projects": projects, "cards": cards }
+	if _floor.hash() != _floor_sent.hash():
+		_send_floor()
+
+
+## Where the camera looks: the world rectangle on screen, and the zoom.
+func set_camera(view: Rect2, zoom: float) -> void:
+	_camera = { "view": _rect_json(view), "zoom": zoom }
+
+
+func _send_floor() -> void:
+	if client != null and client.send_call("Floor", _floor):
+		_floor_sent = _floor
+
+
+func _send_camera() -> void:
+	_camera_wait = CAMERA_EVERY
+	if client != null and client.send_call("Camera", _camera):
+		_camera_sent = _camera
+
+
+func _rect_json(r: Rect2) -> Dictionary:
+	return { "x": r.position.x, "y": r.position.y, "w": r.size.x, "h": r.size.y }
+
+
 ## The project the camera has settled on, "" when it rests on none. The host
 ## keeps the latest per connection, so it is sent when it changes and again
 ## when the connection is live again.
@@ -134,8 +210,12 @@ func _on_state(text: String) -> void:
 	note = "" if text == "live" else "plugins: " + text
 	if text == "live" and _focus != "" and not _focus_sent:
 		_send_focus()
+	if text == "live" and not _floor.is_empty():
+		_send_floor()
 	if text != "live":
 		_focus_sent = false
+		_floor_sent = {}
+		_camera_sent = {}
 		for id in views.keys():
 			_close(id)
 

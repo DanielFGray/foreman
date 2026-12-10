@@ -141,8 +141,8 @@ events, with pure `init`, `update` and `view`. Commands run its side effects.
 own vocabulary, Host and Commands, under one component model with `Html`.
 
 - **The vocabulary** is foreman's own, small and closed: `stack`, `row`,
-  `text`, `button`, `input`, `textarea`, `select`, `list`, `panel` and `terminal` (an hc terminal's
-  card). It is declared with `View.Vocabulary` and `Component.withElements`,
+  `text`, `button`, `input`, `textarea`, `select`, `list`, `panel`, `terminal` (an hc terminal's
+  card), `shapes` (a drawing of rectangles) and `key` (a key binding). It is declared with `View.Vocabulary` and `Component.withElements`,
   as `@effect/ui-opentui` declares OpenTUI's. Its layout rules are simple
   enough for Godot Containers. The tree holds no Godot types, so a web client
   can draw the same vocabulary later.
@@ -204,14 +204,16 @@ or that needs the operator wherever the camera is, is fixed on screen.
 ## Canvas Commands
 
 The plugin host offers Commands that act on the client that drew the view:
-`FocusTerminal`, `PanTo` and `Attach`. The WireHost forwards each one to its
-client. A needs-you row uses `PanTo` to fly the camera to its project.
+`FocusTerminal`, `PanTo`, `PanToPoint` and `Attach`. The WireHost forwards each
+one to its client. A needs-you row uses `PanTo` to fly the camera to its project.
 
 - `FocusTerminal(address)` flies to the terminal's card and gives it the
   keyboard. It does nothing for a terminal the floor has no card for.
 - `Attach(address)` flies to the terminal's card. For a terminal the floor
   does not show yet, the canvas waits (one address, the latest) and flies
   there when `hc events` reports it. It never takes the keyboard.
+- `PanToPoint(x, y)` moves the camera over a world point and keeps the zoom.
+  The minimap uses it.
 
 ### The canvas's focus
 
@@ -222,6 +224,54 @@ host keeps the latest value per client, and a view reads it as `canvas.focus`, a
 `Stream<Option<string>>` that starts at the current value, so a view mounted late
 still sees it. A view made with `viewFor(name, slot, (canvas) => component)`
 follows its own client's focus; `viewOf` is the same with no canvas.
+
+### The canvas's floor and camera
+
+Two more calls tell the host what the client's floor looks like, so a view can
+draw or search it. `Floor` carries every project's box and every card on the
+floor (address, project, title, rectangle), all in world units. The canvas
+sends it when the layout changes, and again when it reconnects. `Camera`
+carries the world rectangle on screen and the zoom, at most ten times a second
+while the camera moves, and again when it reconnects. A view made with `viewFor`
+reads them as `canvas.floor` (`Stream<Floor>`, empty until the client says) and
+`canvas.camera` (`Stream<Option<Camera>>`), per client, like `canvas.focus`.
+They are the canvas's state, not foreman's, so they are not part of the UI
+contract.
+
+### Key bindings
+
+The `key` element binds a chord (`ctrl+k`, `escape`; modifiers in the order
+`ctrl`, `alt`, `shift`, `meta`, then one key, matched exactly) and sends
+`press`. It draws nothing, and the binding lives as long as the element does.
+A view that shows only `key` elements leaves nothing on screen. The canvas
+tries the bindings before its own shortcuts, so a binding shadows a canvas key
+of the same chord. A card that has the keyboard (typing) gets every key, and
+no binding fires. While an input of the same view has the keyboard, the view's
+bindings still fire for a key that types no character (Escape), or that holds
+Ctrl, Alt or Meta, and not for a letter.
+
+### Drawing
+
+The `shapes` element has a size (`width`, `height`, in its own units) and a list
+of shapes. The one shape today is `Rect` (position, size, and a `fill` and a
+`stroke` that are colour roles of the canvas's theme; a role the theme lacks
+draws nothing). The element is that big on screen, and sends `press` with the
+mouse position in its own units, from its top-left corner. Its event is not
+`click`, which belongs to `button`.
+
+### Input focus
+
+An `input` or `textarea` with `autofocus` takes the keyboard once it is on the
+canvas, so an overlay can type at once.
+
+### Commands plugins offer
+
+`context.command({ id, title, run })` offers an action the operator may run by
+name. It is a contribution like a view: it reverts when the plugin stops, and a
+reload swaps a plugin's commands at the commit. `context.commands` is the list
+of every active plugin's commands, and a command's `run` answers an optional
+canvas Command to issue to the client that ran it (the terminal it opened, to
+fly to). The command palette lists them.
 
 The `terminal` element holds a second card for its address inside the view's
 slot, built from the canvas's card class and fed the same terminal records as
@@ -348,8 +398,8 @@ notification and a sound when a terminal becomes blocked or finishes a turn the
 operator has not seen (hc's `turn` above the terminal's `herdr.seen` label), and
 lists the terminals that wait, oldest first, with a row that issues
 `FocusTerminal`. The canvas keeps the marks on cards and projects, hiding a settled
-card and the J key, because the vocabulary has no element that draws on a card or
-binds a key. Both sides read "needs the operator" from the same two hc fields; a
+card and the J key, because the vocabulary has no element that draws on a card.
+Both sides read "needs the operator" from the same two hc fields; a
 change to that rule changes `attention.ts` and `attention.gd`.
 
 ## What stays in the canvas core
@@ -358,7 +408,8 @@ Camera, input routing, the patch applier, the slot containers, and the mod
 loader. The terminal cards and their level of detail, the production line,
 CRT, the top bar, alerts, tooltips, the palette and minimap, the models board,
 doctor checks, the tasks window, the pipeline editor and the history glance
-are plugins. Features that the core has today move out one task at a time,
+are plugins. The palette (`plugins/palette`, Ctrl+K) and the minimap
+(`plugins/minimap`) are built, on the key, drawing, floor and camera pieces above. Features that the core has today move out one task at a time,
 the production line first: a plugin reads `Pipeline`, and a mod draws the
 line.
 

@@ -125,6 +125,7 @@ func _ready() -> void:
 	plugins.pan_to.connect(pan_to_project)
 	plugins.focus_terminal.connect(focus_terminal)
 	plugins.attach.connect(attach_terminal)
+	plugins.pan_to_point.connect(pan_to_point)
 	plugins.connect_to($PluginClient)
 	attention.setup(self)
 	attention.settled_changed.connect(_on_settled_changed)
@@ -133,6 +134,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_ease_camera(delta)
 	_snap_camera(delta)
+	plugins.set_camera(view_rect(), zoom)
 	if _still >= SNAP_AFTER:
 		plugins.set_focus(_project_under(pos))
 	_lod_wait -= delta
@@ -259,6 +261,7 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	project_layer.queue_redraw()
 	names.queue_redraw()
 	attention.mark_projects(project_boxes, feed.terminals)
+	plugins.set_floor(project_boxes, places, project_of, terminals)
 
 
 ## Gives the floor shader and the HUD their colours from the theme.
@@ -365,6 +368,12 @@ func attach_terminal(address: String) -> bool:
 		return true
 	_awaited = address
 	return false
+
+
+## A plugin's PanToPoint: moves the camera over a world point, at the same zoom.
+func pan_to_point(x: float, y: float) -> void:
+	goal_pos = Vector2(x, y)
+	anchor = null
 
 
 func _zoom_at(factor: float, screen_point: Vector2) -> void:

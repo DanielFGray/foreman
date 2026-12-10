@@ -8,6 +8,11 @@
 ## `button` element it sits under, which shows its text children joined in
 ## order. Node 0 is the view's container, made when the view opens.
 ##
+## A `shapes` element draws rectangles, scaled from the element's own units
+## (its `width` and `height`) to its size on screen, and reports a mouse press
+## in those units. A `key` element draws nothing: it binds a key chord, and
+## `press_key` fires it.
+##
 ## A `terminal` element holds a card (`card.gd`, the class the floor's cards
 ## are) for the hc terminal at its `address`; the canvas hands this view the
 ## terminals it knows with `set_terminals`.
@@ -32,11 +37,19 @@ const TAGS := {
 	"text": { "make": "_make_label", "props": [] },
 	"button": { "make": "_make_button", "props": ["disabled"] },
 	"panel": { "make": "_make_panel", "props": ["gap", "title"] },
-	"input": { "make": "_make_input", "props": ["value", "placeholder", "disabled"] },
-	"textarea": { "make": "_make_textarea", "props": ["value", "placeholder", "disabled"] },
+	"input": { "make": "_make_input", "props": ["value", "placeholder", "disabled", "autofocus"] },
+	"textarea": { "make": "_make_textarea", "props": ["value", "placeholder", "disabled", "autofocus"] },
 	"select": { "make": "_make_select", "props": ["options", "selected", "disabled"] },
 	"list": { "make": "_make_list", "props": ["items", "selected"] },
 	"terminal": { "make": "_make_terminal", "props": ["address"] },
+	"shapes": { "make": "_make_shapes", "props": ["width", "height", "shapes"] },
+	"key": { "make": "_make_key", "props": ["chord"] },
+}
+
+## The named keys a chord may use, and the key code of each.
+const CHORD_KEYS := {
+	"escape": KEY_ESCAPE, "enter": KEY_ENTER, "tab": KEY_TAB, "space": KEY_SPACE, "slash": KEY_SLASH,
+	"up": KEY_UP, "down": KEY_DOWN, "left": KEY_LEFT, "right": KEY_RIGHT,
 }
 
 const DEFAULT_GAP := 4
@@ -52,6 +65,8 @@ var _terminals := {}
 ## Set while the plugin's own prop changes a control, so the control's signal
 ## is not taken for the operator.
 var _applying := false
+## Theme roles the `shapes` colours may name, as a set; filled on first use.
+var _roles := {}
 
 
 ## One node of the view: an element, a text node (no Control), or the container.
@@ -70,6 +85,13 @@ class PNode:
 	## A `panel`'s heading; a `terminal`'s card.
 	var title: Label
 	var card: Node2D
+	## A `shapes` element's drawing, and the units it is drawn in.
+	var shapes: Array = []
+	var units := Vector2(100, 100)
+	## A `key` element's chord, as the plugin wrote it.
+	var chord := ""
+	## An input that takes the keyboard when it is in the tree.
+	var autofocus := false
 
 
 func _init(view_id: String, slot_name: String) -> void:
@@ -81,6 +103,8 @@ func _init(view_id: String, slot_name: String) -> void:
 	style.set_content_margin_all(10)
 	style.set_corner_radius_all(6)
 	panel.add_theme_stylebox_override("panel", style)
+	# Shown once an element in it is (see `_sync`), so an empty view leaves no frame.
+	panel.visible = false
 	var body := VBoxContainer.new()
 	panel.add_child(body)
 	var container := PNode.new()
@@ -102,6 +126,61 @@ func apply(ops: Array) -> void:
 			"Insert": _insert(int(op["parent"]), int(op["id"]), op["before"])
 			"Remove": _remove(int(op["id"]))
 			"Listen": _listen(int(op["id"]), op["events"])
+
+
+## Fires every `key` element whose chord `event` is, when it listens for
+## `press`; whether one did. The caller sends only a key press that no terminal
+## card is typing.
+func press_key(event: InputEventKey) -> bool:
+	var fired := false
+	for id in _nodes:
+		var n: PNode = _nodes[id]
+		if n.tag == "key" and "press" in n.listens and chord_matches(n.chord, event):
+			fired = true
+			_fire(null, n, "press")
+	return fired
+
+
+## A key pressed while an input of this view has the keyboard. The input sees
+## it before the canvas's unhandled-key stage does and keeps some for itself
+## (Escape), so a binding of this view is tried here first. A key that types a
+## character is the input's own unless Ctrl, Alt or Meta is held.
+func _key_from_input(input: InputEvent, control: Control) -> void:
+	if not (input is InputEventKey and input.pressed and not input.echo):
+		return
+	if input.unicode != 0 and not (input.ctrl_pressed or input.alt_pressed or input.meta_pressed):
+		return
+	if press_key(input):
+		control.accept_event()
+
+
+## Whether `event` is the key `chord` names, with exactly the modifiers it
+## names (`ctrl+k`, `escape`; see the vocabulary's `Chord`).
+static func chord_matches(chord: String, event: InputEventKey) -> bool:
+	if chord == "":
+		return false
+	var parts := chord.split("+")
+	var name := parts[parts.size() - 1]
+	var mods := parts.slice(0, parts.size() - 1)
+	if event.ctrl_pressed != ("ctrl" in mods) or event.alt_pressed != ("alt" in mods):
+		return false
+	if event.shift_pressed != ("shift" in mods) or event.meta_pressed != ("meta" in mods):
+		return false
+	return event.keycode == _keycode_of(name)
+
+
+static func _keycode_of(name: String) -> int:
+	if CHORD_KEYS.has(name):
+		return CHORD_KEYS[name]
+	if name.length() == 1:
+		var c := name.unicode_at(0)
+		if c >= "a".unicode_at(0) and c <= "z".unicode_at(0):
+			return KEY_A + c - "a".unicode_at(0)
+		if c >= "0".unicode_at(0) and c <= "9".unicode_at(0):
+			return KEY_0 + c - "0".unicode_at(0)
+	if name.begins_with("f") and name.substr(1).is_valid_int():
+		return KEY_F1 + int(name.substr(1)) - 1
+	return KEY_NONE
 
 
 ## Takes the canvas's terminals: each `terminal` element shows the card of its
@@ -199,6 +278,18 @@ func _prop(id: int, name: String, value) -> void:
 		"address":
 			n.card.address = value if value != null else ""
 			_sync_card(n)
+		"width", "height":
+			n.units[0 if name == "width" else 1] = maxf(float(value) if value != null else 100.0, 1.0)
+			n.control.custom_minimum_size = n.units
+			n.control.queue_redraw()
+		"shapes":
+			n.shapes = value if value != null else []
+			n.control.queue_redraw()
+		"chord":
+			n.chord = value if value != null else ""
+		"autofocus":
+			n.autofocus = value == true
+			_focus_later(n)
 	_applying = false
 
 
@@ -216,6 +307,7 @@ func _insert(parent_id: int, id: int, before) -> void:
 			at = found
 	parent.children.insert(at, n)
 	_sync(parent)
+	_focus_later(n)
 
 
 func _remove(id: int) -> void:
@@ -246,6 +338,17 @@ func _detach(n: PNode) -> void:
 	_sync(parent)
 
 
+## Gives an input the keyboard once it is in the tree, when it asked for it.
+func _focus_later(n: PNode) -> void:
+	if n.autofocus and n.control != null:
+		_grab.call_deferred(n)
+
+
+func _grab(n: PNode) -> void:
+	if n.autofocus and is_instance_valid(n.control) and n.control.is_inside_tree() and n.control.is_visible_in_tree():
+		n.control.grab_focus()
+
+
 ## Forgets `n` and its subtree, freeing their Controls.
 func _drop(n: PNode) -> void:
 	for child in n.children.duplicate():
@@ -268,6 +371,10 @@ func _sync(parent: PNode) -> void:
 			parent.body.add_child(child.control)
 		parent.body.move_child(child.control, at)
 		at += 1
+	if parent.id == 0:
+		# The container's frame shows only while some element in it does: a view
+		# that is only key bindings leaves nothing on screen.
+		root.visible = parent.children.any(func(c): return c.control != null and c.control.visible)
 
 
 func _show_text(n: PNode) -> void:
@@ -322,6 +429,7 @@ func _make_panel(n: PNode, _spec: Dictionary) -> Control:
 func _make_input(n: PNode, _spec: Dictionary) -> Control:
 	var edit := LineEdit.new()
 	edit.custom_minimum_size.x = 160
+	edit.gui_input.connect(_key_from_input.bind(edit))
 	edit.text_changed.connect(_fire.bind(n, "change", "value"))
 	edit.text_submitted.connect(_fire.bind(n, "submit", "value"))
 	return edit
@@ -332,6 +440,7 @@ func _make_textarea(n: PNode, _spec: Dictionary) -> Control:
 	var area := TextEdit.new()
 	area.custom_minimum_size = Vector2(160, 72)
 	area.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	area.gui_input.connect(_key_from_input.bind(area))
 	area.text_changed.connect(func(): _fire(area.text, n, "change", "value"))
 	return area
 
@@ -361,6 +470,58 @@ func _make_terminal(n: PNode, _spec: Dictionary) -> Control:
 	# The card's frame changes as its record and screen come and go.
 	n.card.draw.connect(_fit_slot.bind(n))
 	return slot
+
+
+## A rectangle drawing. Its `shapes` are in `units`; the drawing is as big as
+## the control is, so a press reports where it is in the same units.
+func _make_shapes(n: PNode, _spec: Dictionary) -> Control:
+	var area := Control.new()
+	area.custom_minimum_size = n.units
+	area.draw.connect(_draw_shapes.bind(n, area))
+	area.gui_input.connect(_press_shapes.bind(n, area))
+	return area
+
+
+## A key binding: no drawing, no size, and nothing under the pointer.
+func _make_key(_n: PNode, _spec: Dictionary) -> Control:
+	var none := Control.new()
+	none.visible = false
+	none.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return none
+
+
+func _draw_shapes(n: PNode, area: Control) -> void:
+	var scale := area.size / n.units
+	for shape in n.shapes:
+		if shape.get("_tag") != "Rect":
+			continue
+		var rect := Rect2(float(shape["x"]) * scale.x, float(shape["y"]) * scale.y, float(shape["w"]) * scale.x, float(shape["h"]) * scale.y)
+		var fill = _role_colour(shape.get("fill"))
+		if fill != null:
+			area.draw_rect(rect, fill)
+		var stroke = _role_colour(shape.get("stroke"))
+		if stroke != null:
+			area.draw_rect(rect, stroke, false, 1.0)
+
+
+## The colour of a theme role, or null for a missing or unknown one: a plugin
+## names roles, and a theme without one draws nothing.
+func _role_colour(role) -> Variant:
+	if typeof(role) != TYPE_STRING:
+		return null
+	if _roles.is_empty():
+		for name in Colours.roles():
+			_roles[name] = true
+	return Colours.role(role) if _roles.has(role) else null
+
+
+func _press_shapes(input: InputEvent, n: PNode, area: Control) -> void:
+	if not (input is InputEventMouseButton and input.pressed and input.button_index == MOUSE_BUTTON_LEFT):
+		return
+	if _applying or not "press" in n.listens:
+		return
+	var at: Vector2 = input.position * n.units / area.size
+	event.emit(view, n.id, "press", { "x": at.x, "y": at.y })
 
 
 func _set_options(drop: OptionButton, options: Array) -> void:

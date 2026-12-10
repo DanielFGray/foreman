@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Effect, Exit, Schema, Scope } from "effect";
 import { Frame, type Op } from "./contract.ts";
 import { Story } from "./vocabulary-story.ts";
-import { NO_FOCUS, viewOf } from "./views.ts";
+import { NO_CANVAS, viewOf } from "./views.ts";
 import { makeWireHost } from "./wire-host.ts";
 
 /** The canvas's fixture: this view's frames, as the plugin host sends them. */
@@ -23,7 +23,7 @@ const session = async () => {
     viewOf("story", "hud.right", Story)
       .mount(wire, {
         command: (command) => Effect.sync(() => void frames.push({ _tag: "Command", command })),
-        focus: NO_FOCUS,
+        ...NO_CANVAS,
       })
       .pipe(Effect.provideService(Scope.Scope, scope)),
   );
@@ -119,7 +119,7 @@ describe("the vocabulary's Story", () => {
     const scope = Scope.makeUnsafe();
     await Effect.runPromise(
       viewOf("story", "hud.right", Story)
-        .mount(again, { command: () => Effect.void, focus: NO_FOCUS })
+        .mount(again, { command: () => Effect.void, ...NO_CANVAS })
         .pipe(Effect.provideService(Scope.Scope, scope)),
     );
     await Effect.runPromise(settle);

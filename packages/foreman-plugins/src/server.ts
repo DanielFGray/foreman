@@ -14,10 +14,24 @@ import { RpcServer } from "effect/rpc";
 import { layerUiSerialization } from "foreman/ui-serialization";
 import { type Frame, PluginContract } from "./contract.ts";
 import type { PluginHost, RegisteredView } from "./plugin-host.ts";
+import type { CameraView, FloorView } from "./views.ts";
 import { makeWireHost, type WireHost } from "./wire-host.ts";
 
 export { DEFAULT_PLUGIN_PORT } from "foreman/plugin-status";
 export const PLUGIN_RPC_PATH = "/rpc" as const;
+
+/** What one canvas client has said of itself; each is the latest value. */
+interface ClientState {
+  readonly focus: SubscriptionRef.SubscriptionRef<Option.Option<string>>;
+  readonly floor: SubscriptionRef.SubscriptionRef<FloorView>;
+  readonly camera: SubscriptionRef.SubscriptionRef<Option.Option<CameraView>>;
+}
+
+const makeClientState = Effect.all({
+  focus: SubscriptionRef.make(Option.none<string>()),
+  floor: SubscriptionRef.make<FloorView>({ projects: [], cards: [] }),
+  camera: SubscriptionRef.make(Option.none<CameraView>()),
+});
 
 /** The Layer that answers `PluginContract` for `host`. */
 export const pluginHandlers = (host: PluginHost) =>
@@ -27,22 +41,23 @@ export const pluginHandlers = (host: PluginHost) =>
       // WireHost here. An entry lives exactly as long as its view is open.
       const open = new Map<string, WireHost>();
       let minted = 0;
-      // The project each connection's camera rests on, by the RPC server's client id.
-      // Focus is a call apart from Views, so either may reach a connection first.
-      const focuses = new Map<number, SubscriptionRef.SubscriptionRef<Option.Option<string>>>();
-      const focusOf = (client: number) =>
+      // What each connection's client has said of its camera and floor, by the RPC
+      // server's client id. Focus, Floor and Camera are calls apart from Views, so
+      // either side may reach a connection first.
+      const clients = new Map<number, ClientState>();
+      const stateOf = (client: number) =>
         Effect.suspend(() => {
-          const known = focuses.get(client);
+          const known = clients.get(client);
           if (known !== undefined) return Effect.succeed(known);
-          return SubscriptionRef.make(Option.none<string>()).pipe(
-            Effect.tap((made) => Effect.sync(() => void focuses.set(client, made))),
+          return makeClientState.pipe(
+            Effect.tap((made) => Effect.sync(() => void clients.set(client, made))),
           );
         });
 
       const views = (client: number) =>
         Stream.callback<Frame>((queue) =>
           Effect.gen(function* () {
-            const focus = yield* focusOf(client);
+            const state = yield* stateOf(client);
             const mounted = new Map<RegisteredView, Scope.Closeable>();
             const send = (frame: Frame) => Queue.offerUnsafe(queue, frame);
 
@@ -66,7 +81,9 @@ export const pluginHandlers = (host: PluginHost) =>
                 yield* view.spec
                   .mount(wire, {
                     command: (command) => Effect.sync(() => send({ _tag: "Command", command })),
-                    focus: SubscriptionRef.changes(focus),
+                    focus: SubscriptionRef.changes(state.focus),
+                    floor: SubscriptionRef.changes(state.floor),
+                    camera: SubscriptionRef.changes(state.camera),
                   })
                   .pipe(Effect.provideService(Scope.Scope, scope));
               });
@@ -81,7 +98,7 @@ export const pluginHandlers = (host: PluginHost) =>
                 for (const view of all) if (!mounted.has(view)) yield* show(view);
               });
 
-            yield* Effect.addFinalizer(() => Effect.sync(() => void focuses.delete(client)));
+            yield* Effect.addFinalizer(() => Effect.sync(() => void clients.delete(client)));
             yield* Effect.addFinalizer(() =>
               Effect.forEach([...mounted.values()], (scope) => Scope.close(scope, Exit.void), {
                 discard: true,
@@ -94,8 +111,18 @@ export const pluginHandlers = (host: PluginHost) =>
       return PluginContract.toLayer({
         Views: (_payload, { client }) => views(client.id),
         Focus: ({ project }, { client }) =>
-          focusOf(client.id).pipe(
-            Effect.flatMap((focus) => SubscriptionRef.set(focus, Option.fromNullishOr(project))),
+          stateOf(client.id).pipe(
+            Effect.flatMap((state) =>
+              SubscriptionRef.set(state.focus, Option.fromNullishOr(project)),
+            ),
+          ),
+        Floor: (floor, { client }) =>
+          stateOf(client.id).pipe(
+            Effect.flatMap((state) => SubscriptionRef.set(state.floor, floor)),
+          ),
+        Camera: (camera, { client }) =>
+          stateOf(client.id).pipe(
+            Effect.flatMap((state) => SubscriptionRef.set(state.camera, Option.some(camera))),
           ),
         Status: () => host.status,
         Event: ({ view, node, event, payload }) =>

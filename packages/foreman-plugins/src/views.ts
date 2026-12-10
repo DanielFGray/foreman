@@ -8,12 +8,21 @@ import * as Scope from "effect/Scope";
 import * as Command from "effect/ui/Command";
 import type * as Component from "effect/ui/Component";
 import * as Renderer from "effect/ui/Renderer";
-import type { CanvasCommand, Slot as SlotSchema } from "./contract.ts";
+import type { CanvasCommand, Floor as FloorCall, Rect, Slot as SlotSchema } from "./contract.ts";
 import type { Elements } from "./vocabulary.ts";
 import type { WireHost } from "./wire-host.ts";
 
 /** Where a view's container goes. */
 export type Slot = typeof SlotSchema.Type;
+
+/** What the client's floor shows: the payload of the `Floor` call. */
+export type FloorView = typeof FloorCall.payloadSchema.Type;
+
+/** Where the client's camera looks: the world rectangle on screen, and the zoom. */
+export interface CameraView {
+  readonly view: Rect;
+  readonly zoom: number;
+}
 
 /** What a mounted view may do to the client that draws it. */
 export interface CanvasSink {
@@ -24,6 +33,13 @@ export interface CanvasSink {
    * said. It is per client, like the view.
    */
   readonly focus: Stream.Stream<Option.Option<string>>;
+  /**
+   * The projects' boxes and the cards on the client's floor: the current
+   * layout first, then each change. Empty until the client says.
+   */
+  readonly floor: Stream.Stream<FloorView>;
+  /** Where the client's camera looks: the current view first, then each change. None until the client says. */
+  readonly camera: Stream.Stream<Option.Option<CameraView>>;
 }
 
 /**
@@ -51,8 +67,16 @@ export class Attach extends Command.Service<Attach>()("foreman/Attach", {
   args: { address: Schema.String },
 }) {}
 
+/**
+ * The PanToPoint Command: move the client's camera so a point of the world is
+ * at the middle of its screen. The zoom stays.
+ */
+export class PanToPoint extends Command.Service<PanToPoint>()("foreman/PanToPoint", {
+  args: { x: Schema.Finite, y: Schema.Finite },
+}) {}
+
 /** The Commands a view may issue. */
-export type ViewCommands = PanTo | FocusTerminal | Attach;
+export type ViewCommands = PanTo | FocusTerminal | Attach | PanToPoint;
 
 export interface ViewSpec {
   readonly name: string;
@@ -61,8 +85,12 @@ export interface ViewSpec {
   readonly mount: (wire: WireHost, canvas: CanvasSink) => Effect.Effect<void, never, Scope.Scope>;
 }
 
-/** A canvas that never says where its camera rests. */
-export const NO_FOCUS: Stream.Stream<Option.Option<string>> = Stream.make(Option.none());
+/** A canvas that says nothing of its camera or floor. */
+export const NO_CANVAS = {
+  focus: Stream.make(Option.none<string>()),
+  floor: Stream.succeed<FloorView>({ projects: [], cards: [] }),
+  camera: Stream.make(Option.none<CameraView>()),
+} satisfies Omit<CanvasSink, "command">;
 
 type ViewComponent = Component.Members<string, {}, any, any, any, ViewCommands, Elements, any>;
 
@@ -92,6 +120,7 @@ export const viewFor = (
             canvas.command({ _tag: "FocusTerminal", address }),
           ),
           Attach.toLayer(({ address }) => canvas.command({ _tag: "Attach", address })),
+          PanToPoint.toLayer(({ x, y }) => canvas.command({ _tag: "PanToPoint", x, y })),
         ),
       ),
     ),

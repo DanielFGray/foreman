@@ -26,7 +26,7 @@
  * Usage: bun tools/plugin-wire.ts  (exits 1 on any difference)
  */
 import { Schema as S } from "effect";
-import { Event, Focus } from "foreman-plugins/contract";
+import { Camera, Event, Floor, Focus } from "foreman-plugins/contract";
 import { fake, QUIET, server, url, type Frame, type Session } from "./wire-kit.ts";
 
 const here = new URL("..", import.meta.url).pathname;
@@ -120,6 +120,21 @@ async function runCanvas(recorded: any[]): Promise<Array<Frame>> {
   }
 }
 
+/** The frames with each Request's id replaced by its place among the Requests, and the ids that refer to it too. */
+const renumbered = (frames: Array<Frame>): Array<Frame> => {
+  const ids = new Map<string, string>();
+  for (const f of frames)
+    if (f.message._tag === "Request" && !ids.has(f.message.id)) ids.set(f.message.id, String(ids.size + 1));
+  return frames.map((f) => ({
+    ...f,
+    message: {
+      ...f.message,
+      ...(f.message._tag === "Request" ? { id: ids.get(f.message.id) } : {}),
+      ...(f.message.requestId !== undefined ? { requestId: ids.get(f.message.requestId) ?? f.message.requestId } : {}),
+    },
+  }));
+};
+
 const show = (frames: Array<Frame>) => frames.map((f) => `${f.conn} ${JSON.stringify(f.message)}`);
 
 let failed = false;
@@ -130,9 +145,12 @@ try {
     const herdr = await runRpcJs(recorded);
     fake.reset();
     const everything = await runCanvas(recorded);
-    // Where the camera rests is the canvas's own business, not part of the
-    // floor's session: its Focus calls are checked against the contract below.
-    const canvas = everything.filter((f) => f.message.tag !== "Focus");
+    // Where the camera rests, and what the floor and camera show, are the
+    // canvas's own business, not part of the floor's session: those calls are
+    // checked against the contract below.
+    const own = ["Focus", "Floor", "Camera"];
+    // Those calls take request ids too, so the rest are numbered again, in order.
+    const canvas = renumbered(everything.filter((f) => !own.includes(f.message.tag)));
 
     const left = show(herdr);
     const right = show(canvas);
@@ -158,6 +176,13 @@ try {
     const focusOk = focuses.every((payload) => S.is(S.toCodecJson(Focus.payloadSchema))(payload));
     if (!focusOk) failed = true;
     console.log(`${focusOk ? "same" : "DIFFERENT"}  the ${focuses.length} Focus payload(s) are the contract's`);
+
+    for (const [tag, call] of [["Floor", Floor], ["Camera", Camera]] as const) {
+      const sent = everything.filter((f) => f.message.tag === tag).map((f) => f.message.payload);
+      const ok = sent.every((payload) => S.is(S.toCodecJson(call.payloadSchema))(payload));
+      if (!ok) failed = true;
+      console.log(`${ok ? "same" : "DIFFERENT"}  the ${sent.length} ${tag} payload(s) are the contract's`);
+    }
   }
 } catch (error) {
   failed = true;
