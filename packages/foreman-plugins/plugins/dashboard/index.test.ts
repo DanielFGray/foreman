@@ -4,7 +4,7 @@ import type { FactoryToken, FactoryView } from "foreman/factory-view";
 import type { CanvasCommand, Op } from "../../src/contract.ts";
 import { viewFor } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
-import { Dashboard } from "./index.ts";
+import { ProjectCardView, slotOf } from "./index.ts";
 
 const token = (over: Partial<FactoryToken> = {}): FactoryToken => ({
   key: "ts-1",
@@ -51,14 +51,16 @@ const reading = (boxes: ReadonlyArray<ReturnType<typeof boxOf>>): FactoryView =>
   heavy: { slots: 1, running: [], waiting: [], commands: [] },
 });
 
-/** The dashboard, mounted on a wire host, and the commands it sent. */
-const mounted = async (view: FactoryView) => {
+/** One project's card, mounted on a wire host, and the commands it sent. */
+const mounted = async (project: string, view: FactoryView) => {
   const ops: Array<Op> = [];
   const commands: Array<CanvasCommand> = [];
   const wire = makeWireHost((patch) => ops.push(...patch));
   const scope = Scope.makeUnsafe();
   await Effect.runPromise(
-    viewFor("dashboard", "hud.left", () => Dashboard(Stream.make(view)))
+    viewFor(`dashboard/${project}`, slotOf(project), () =>
+      ProjectCardView(project, Stream.make(view)),
+    )
       .mount(wire, {
         command: (command) => Effect.sync(() => void commands.push(command)),
         focus: Stream.make(Option.none<string>()),
@@ -125,26 +127,39 @@ const mounted = async (view: FactoryView) => {
   return { wire, texts, buttonId, roleOf, until, commands, close };
 };
 
-describe("the dashboard", () => {
-  test("it shows a card per project, with its tasks and steps", async () => {
+describe("a project's card", () => {
+  test("it shows the project's tasks and steps", async () => {
     const card = await mounted(
+      "alpha",
       reading([
         boxOf("alpha", [
           token({ key: "a", lane: "queue" }),
           token({ key: "b", lane: "authoring" }),
         ]),
-        boxOf("bravo", [token({ key: "c", project: "bravo" })]),
       ]),
     );
-    await card.until(() => card.texts().some((line) => line.includes("projects: 2")));
-    expect(card.texts().join("\n")).toContain("alpha");
-    expect(card.texts().join("\n")).toContain("bravo");
+    await card.until(() => card.texts().some((line) => line.includes("alpha")));
     expect(card.texts().join("\n")).toContain("2 tasks");
+    await card.close();
+  });
+
+  test("it shows only its own project", async () => {
+    const card = await mounted(
+      "alpha",
+      reading([
+        boxOf("alpha", [token({ key: "a", lane: "queue" })]),
+        boxOf("bravo", [token({ key: "b", project: "bravo" })]),
+      ]),
+    );
+    await card.until(() => card.texts().some((line) => line.includes("alpha")));
+    expect(card.texts().join("\n")).toContain("alpha");
+    expect(card.texts().join("\n")).not.toContain("bravo");
     await card.close();
   });
 
   test("a card says what needs the operator", async () => {
     const card = await mounted(
+      "alpha",
       reading([boxOf("alpha", [token({ key: "a", lane: "needs-you", state: "waiting" })])]),
     );
     await card.until(() => card.texts().some((line) => line.includes("alpha")));
@@ -154,6 +169,7 @@ describe("the dashboard", () => {
 
   test("a step's count wears the colour of its tasks' state", async () => {
     const card = await mounted(
+      "alpha",
       reading([
         boxOf("alpha", [
           token({ key: "a", lane: "queue", state: "waiting" }),
@@ -169,13 +185,17 @@ describe("the dashboard", () => {
     await card.close();
   });
 
-  test("a click on a project flies the camera to it", async () => {
-    const card = await mounted(reading([boxOf("alpha", [])]));
+  test("a click on the project flies the camera to it", async () => {
+    const card = await mounted("alpha", reading([boxOf("alpha", [])]));
     await card.until(() => card.buttonId("alpha") !== undefined);
     const button = card.buttonId("alpha") ?? -1;
     card.wire.event(button, "click", {});
     await card.until(() => card.commands.length === 1);
     expect(card.commands).toEqual([{ _tag: "PanTo", project: "alpha" }]);
     await card.close();
+  });
+
+  test("the card stands in the world's slot of its project", async () => {
+    expect(slotOf("alpha")).toBe("world.project:alpha");
   });
 });

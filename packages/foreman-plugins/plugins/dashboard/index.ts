@@ -1,7 +1,8 @@
 /**
- * dashboard: every project, one card each, in slot `hud.left`. It is the
- * factory floor the herdr mod draws, in one panel: a status light per project,
- * its task count, and a belt of its steps with the tasks at each.
+ * dashboard: one card per project, standing at that project's place on the
+ * canvas floor. It is the factory floor the herdr mod draws, with the canvas
+ * as its home: a status light per project, its task count, and a belt of its
+ * steps with the tasks at each.
  *
  * It reads foreman's factory reading (the `Factory` service), so it is active
  * only while the plugin host is connected to `foreman serve`.
@@ -9,8 +10,15 @@
  * A click on a project flies the camera to it (`PanTo`), as the herdr floor's
  * card does. The rules that make the card are in `./card.ts`, the same ones
  * the herdr floor uses (herdr/factory/card.js).
+ *
+ * The card is in a world slot, not a HUD slot: the canvas epic's rule says
+ * anything about one project is drawn in the world at that place, and
+ * anything about the whole fleet is fixed on screen. A project card is about
+ * one project, so it stands on the floor where the project is, and the camera
+ * carries it.
  */
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Exit, Schema, Stream } from "effect";
+import * as Scope from "effect/Scope";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
@@ -64,122 +72,163 @@ export const ProjectCard = Schema.Struct({
 export type ProjectCard = typeof ProjectCard.Type;
 
 /**
- * The cards of every project in a reading. A project with no tasks is left
+ * The card of one project, from the reading. A project with no tasks is left
  * out: the floor draws an idle project as a tile, and the dashboard is about
  * the work.
  */
-export const cardsOf = (view: FactoryView): ReadonlyArray<ProjectCard> =>
-  view.boxes.map((box) => {
-    const card: Card = cardOf(box, null, view.power);
-    return {
-      project: card.project,
-      light: card.light,
-      lightRole: LIGHT_ROLE[card.light],
-      tasks: card.tasks,
-      steps: card.steps.map((step) => ({
-        id: step.id,
-        count: step.count,
-        role: step.lead === null ? "muted" : (STATE_ROLE[step.lead] ?? "muted"),
-        first: step.first,
-      })),
-      needsYou: card.attention.needsYou,
-      stuck: card.attention.stuck,
-      ram: card.ram,
-      cpu: card.cpu,
-      hands: card.hands,
-    };
-  });
+export const cardFor = (view: FactoryView, project: string): ProjectCard | null => {
+  const box = view.boxes.find((one) => one.project === project);
+  if (box === undefined) return null;
+  const card: Card = cardOf(box, null, view.power);
+  return {
+    project: card.project,
+    light: card.light,
+    lightRole: LIGHT_ROLE[card.light],
+    tasks: card.tasks,
+    steps: card.steps.map((step) => ({
+      id: step.id,
+      count: step.count,
+      role: step.lead === null ? "muted" : (STATE_ROLE[step.lead] ?? "muted"),
+      first: step.first,
+    })),
+    needsYou: card.attention.needsYou,
+    stuck: card.attention.stuck,
+    ram: card.ram,
+    cpu: card.cpu,
+    hands: card.hands,
+  };
+};
+
+/** The projects the reading shows, by name. */
+export const projectsOf = (view: FactoryView): ReadonlyArray<string> =>
+  view.boxes.filter((box) => box.tokens.length > 0).map((box) => box.project);
 
 const Message = UiSchema.TaggedEnum({
-  Updated: { cards: Schema.Array(ProjectCard) },
+  Updated: { card: Schema.NullOr(ProjectCard) },
   Clicked: { project: Schema.String },
 });
 
-/** The panel of the cards, fed by `factory`. */
-export const Dashboard = (factory: Stream.Stream<FactoryView>) =>
+/** The card of one project, in the slot of that project's place on the floor. */
+export const ProjectCardView = (project: string, factory: Stream.Stream<FactoryView>) =>
   component({
-    name: "Dashboard",
+    name: "ProjectCard",
     props: Schema.Struct({}),
-    model: Schema.Struct({ cards: Schema.Array(ProjectCard) }),
+    model: Schema.Struct({ card: Schema.NullOr(ProjectCard) }),
     message: Message,
     events: Schema.Never,
   }).make({
-    init: () => ({ cards: [] }),
+    init: () => ({ card: null }),
     update: ($, message) =>
       Message.match(message, {
-        Updated: ({ cards }) => ({ cards }),
+        Updated: ({ card }) => ({ card }),
         Clicked: ({ project }) => $.run(PanTo.make({ project })),
       }),
     subscriptions: () => [
       Subscription.make(
         "factory",
         factory.pipe(
-          Stream.map((view) => Message.Updated({ cards: cardsOf(view) })),
+          Stream.map((view) => Message.Updated({ card: cardFor(view, project) })),
           // A reading that stops flowing is the plugin deactivating, not a failure to show.
           Stream.catchCause(() => Stream.empty),
         ),
       ),
     ],
-    view: (h, model) =>
-      h
-        .stack(
-          h.text(`projects: ${model.cards.length}`),
-          model.cards.map((card) =>
+    view: (h, model) => {
+      const card = model.card;
+      if (card === null) return h.stack();
+      return h
+        .stack()
+        .children(
+          // The header: the light, the project's name, its task count and the
+          // RAM it holds. The name is a button: a click flies the camera to
+          // the project. A button holds text, not elements, so the rest of
+          // the header stands beside it.
+          h.row().children([
+            h.text("●").role(card.lightRole),
             h
-              .panel()
-              .children(
-                // The header: the light, the project's name, its task count and
-                // the RAM it holds. The name is a button: a click flies the
-                // camera to the project. A button holds text, not elements, so
-                // the rest of the header stands beside it.
-                h.row().children([
-                  h.text("●").role(card.lightRole),
-                  h
-                    .button()
-                    .on("click", Message.Clicked({ project: card.project }))
-                    .children(card.project),
-                  h.text(`${card.tasks} task${card.tasks === 1 ? "" : "s"}`).role("muted"),
-                  ...(card.ram === "" ? [] : [h.text(card.ram).role("muted")]),
-                ]),
-                // The steps: each count in the colour of its tasks' state, the
-                // step's name beside it.
-                h
-                  .row()
-                  .children(
-                    card.steps.flatMap((step) => [
-                      h.text(String(step.count)).role(step.role),
-                      h.text(step.id).role("muted"),
-                    ]),
-                  ),
-                // The project's terminals, what needs the operator, and the cpu
-                // it takes: one row, as the herdr floor's card has. A terminal
-                // chip wears the muted colour: the reading says how much it
-                // holds, not what it is doing.
-                h
-                  .row()
-                  .children([
-                    ...card.hands.flatMap((hand) => [
-                      h.text(hand.address).role("muted"),
-                      ...(hand.ram === "" ? [] : [h.text(hand.ram).role("muted")]),
-                    ]),
-                    ...(card.needsYou > 0
-                      ? [h.text(`${card.needsYou} need you`).role("status_blocked")]
-                      : []),
-                    ...(card.stuck > 0
-                      ? [h.text(`${card.stuck} stuck`).role("status_blocked")]
-                      : []),
-                    ...(card.cpu === "" ? [] : [h.text(card.cpu).role("muted")]),
-                  ]),
-              )
-              .gap(4),
-          ),
+              .button()
+              .on("click", Message.Clicked({ project: card.project }))
+              .children(card.project),
+            h.text(`${card.tasks} task${card.tasks === 1 ? "" : "s"}`).role("muted"),
+            ...(card.ram === "" ? [] : [h.text(card.ram).role("muted")]),
+          ]),
+          // The steps: each count in the colour of its tasks' state, the
+          // step's name beside it.
+          h
+            .row()
+            .children(
+              card.steps.flatMap((step) => [
+                h.text(String(step.count)).role(step.role),
+                h.text(step.id).role("muted"),
+              ]),
+            ),
+          // The project's terminals, what needs the operator, and the cpu it
+          // takes: one row, as the herdr floor's card has. A terminal chip
+          // wears the muted colour: the reading says how much it holds, not
+          // what it is doing.
+          h
+            .row()
+            .children([
+              ...card.hands.flatMap((hand) => [
+                h.text(hand.address).role("muted"),
+                ...(hand.ram === "" ? [] : [h.text(hand.ram).role("muted")]),
+              ]),
+              ...(card.needsYou > 0
+                ? [h.text(`${card.needsYou} need you`).role("status_blocked")]
+                : []),
+              ...(card.stuck > 0 ? [h.text(`${card.stuck} stuck`).role("status_blocked")] : []),
+              ...(card.cpu === "" ? [] : [h.text(card.cpu).role("muted")]),
+            ]),
         )
-        .gap(4),
+        .gap(4);
+    },
   });
+
+/**
+ * The slot a project's card stands in: the world's, at that project's place.
+ */
+export const slotOf = (project: string): `world.project:${string}` => `world.project:${project}`;
 
 export default definePlugin({
   id: "dashboard",
   inject: { factory: Factory },
+  /**
+   * One view per project, each in that project's world slot. A project that
+   * comes and goes takes its view with it, so the floor shows the projects
+   * that are there and no others.
+   */
   activate: (context, { factory }) =>
-    context.view(viewOf("dashboard", "hud.left", Dashboard(factory))).pipe(Effect.asVoid),
+    Effect.gen(function* () {
+      const scopes = new Map<string, Scope.Closeable>();
+      yield* Effect.forkScoped(
+        Effect.gen(function* () {
+          yield* Stream.runForEach(factory.pipe(Stream.catchCause(() => Stream.empty)), (view) =>
+            Effect.gen(function* () {
+              const wanted = new Set(projectsOf(view));
+              // A project that is gone takes its card with it.
+              for (const [project, scope] of scopes) {
+                if (!wanted.has(project)) {
+                  yield* Scope.close(scope, Exit.void);
+                  scopes.delete(project);
+                }
+              }
+              for (const project of wanted) {
+                if (scopes.has(project)) continue;
+                const scope = Scope.makeUnsafe();
+                scopes.set(project, scope);
+                yield* context
+                  .view(
+                    viewOf(
+                      `dashboard/${project}`,
+                      slotOf(project),
+                      ProjectCardView(project, factory),
+                    ),
+                  )
+                  .pipe(Scope.provide(scope));
+              }
+            }),
+          );
+        }),
+      );
+    }),
 });

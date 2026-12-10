@@ -215,6 +215,15 @@ or that needs the operator wherever the camera is, is fixed on screen.
 - **World slots** are pinned to a project or a terminal card and move with
   the camera. They come second, with input and zoom level of detail for text.
 
+A slot is named in the `Opened` frame. A HUD slot names one of the five.
+A world slot is `world.project:<name>`, and stands at that project's place on
+the floor: the canvas puts the view in the world, under the camera, at the
+project's box, and moves it when the box moves. Two views of one project share
+the one place, and a closed view leaves no empty place behind. A view in a
+world slot follows the project, so a card about a project belongs there and
+not in a HUD panel: a panel shows the same card whatever the camera is over,
+which is the fleet's view, not the project's.
+
 ## Canvas Commands
 
 The plugin host offers Commands that act on the client that drew the view:
@@ -258,10 +267,10 @@ task in `hud.right`: title, id, step, time in step, a button for each row action
 and the task's log. Its actions are the contract's `TaskAction`, sent over the
 plugin host's own connection to serve (the `TaskActions` service of
 `foreman-client`), and `card.test.ts` checks each encodes to the JSON the herdr
-floor's action chips send. The card is a HUD view because a world slot (a view
-that moves with the camera, beside the dot) is not built. Hovering a dot shows
-its title, id, step and time in step; that tooltip is core, because no plugin
-element follows the pointer over the floor.
+floor's action chips send. The card is a HUD view because it follows the
+selection, which is the operator's choice of what to read wherever the camera
+is. Hovering a dot shows its title, id, step and time in step; that tooltip is
+core, because no plugin element follows the pointer over the floor.
 
 ### The canvas's floor and camera
 
