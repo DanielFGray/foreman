@@ -15,13 +15,21 @@
       "type": "string"
      },
      "slot": {
-      "type": "string",
-      "enum": [
-       "hud.left",
-       "hud.right",
-       "hud.top",
-       "hud.bottom",
-       "hud.overlay"
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "hud.left",
+         "hud.right",
+         "hud.top",
+         "hud.bottom",
+         "hud.overlay"
+        ]
+       },
+       {
+        "type": "string",
+        "pattern": "^world\\.project:[\\s\\S]*?$"
+       }
       ]
      }
     },

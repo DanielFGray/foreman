@@ -25,8 +25,29 @@ export const ViewId = S.String;
  */
 export const NodeId = S.Int;
 
-/** Where a view's container goes. HUD slots are fixed on screen. */
-export const Slot = S.Literals(["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]);
+/** The prefix of a world slot that names a project. */
+export const WORLD_PROJECT = "world.project:";
+
+/**
+ * Where a view's container goes.
+ *
+ * A HUD slot is fixed on screen. A world slot is pinned to a place in the
+ * world and moves with the camera: `world.project:<name>` stands at that
+ * project's place on the floor.
+ *
+ * The canvas epic's rule decides which: anything about one project or
+ * terminal is drawn in the world at that place; anything about the whole
+ * fleet is fixed on screen.
+ */
+export const Slot = S.Union([
+  S.Literals(["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]),
+  S.TemplateLiteral([S.Literal(WORLD_PROJECT), S.String]),
+]);
+export type Slot = typeof Slot.Type;
+
+/** The project a world slot is pinned to, or null for a HUD slot. */
+export const projectOfSlot = (slot: string): string | null =>
+  slot.startsWith(WORLD_PROJECT) ? slot.slice(WORLD_PROJECT.length) : null;
 
 /** One Host call of the effect/ui renderer, as the client applies it. */
 export const Op = S.Union([
