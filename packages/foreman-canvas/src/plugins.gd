@@ -316,12 +316,14 @@ func _make_slot(name: String) -> Control:
 	var slot: Control
 	match name:
 		"hud.left":
-			slot = _scrolling(VBoxContainer.new())
+			var list := VBoxContainer.new()
+			slot = _scrolling(list)
 			slot.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 		"hud.right":
-			slot = _scrolling(VBoxContainer.new())
+			var list := VBoxContainer.new()
+			list.alignment = BoxContainer.ALIGNMENT_BEGIN
+			slot = _scrolling(list)
 			slot.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-			slot.alignment = BoxContainer.ALIGNMENT_BEGIN
 		"hud.top":
 			slot = HBoxContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
