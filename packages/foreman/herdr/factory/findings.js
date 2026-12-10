@@ -100,7 +100,7 @@ const powerFindings = (power) => {
     if (top !== undefined) hogs.push(hog("task", top.task, top.project, top.pss));
     else if (line !== undefined) hogs.push(hog("line", line.project, line.project, line.pss));
   }
-  return [...hogs, ...bigLeftovers(power).map((one) => ({ kind: "leftover", ...one }))];
+  return [...hogs, ...bigLeftovers(power).map((one) => ({ ...one, kind: "leftover" }))];
 };
 
 export const findingText = (finding) => {

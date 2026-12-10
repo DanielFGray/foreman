@@ -59,6 +59,9 @@ export type PowerTask = typeof PowerTask.Type;
  * A process in no live terminal's tree whose folder is a project checkout or
  * a foreman worktree: the work left running after its terminal ended.
  */
+export const LeftoverKind = S.Literals(["heavy", "orphan", "running"]);
+export type LeftoverKind = typeof LeftoverKind.Type;
+
 export const PowerLeftover = S.Struct({
   pid: S.Int,
   name: S.String,
@@ -67,6 +70,12 @@ export const PowerLeftover = S.Struct({
   project: S.NullOr(S.String),
   /** The task whose worktree the folder is, or null for a project's own checkout. */
   task: S.NullOr(S.String),
+  /**
+   * `orphan`: its folder was removed, so ending it is safe. `heavy`: a heavy
+   * run or its child, which ends by itself. `running`: anything else (a
+   * service, the plugin host); only its owner can say it is done.
+   */
+  kind: LeftoverKind,
   /** When the process started, or null when the machine's boot time is unknown. */
   since: S.NullOr(S.Finite),
 });

@@ -353,6 +353,14 @@
             }
            ]
           },
+          "kind": {
+           "type": "string",
+           "enum": [
+            "heavy",
+            "orphan",
+            "running"
+           ]
+          },
           "since": {
            "anyOf": [
             {
@@ -371,6 +379,7 @@
           "pss",
           "project",
           "task",
+          "kind",
           "since"
          ],
          "additionalProperties": true

@@ -19,6 +19,7 @@ import { Paths, worktreeIn } from "../paths.ts";
 import { Fleet, labelFor } from "../fleet.ts";
 import { failedTasks, isUnread, landedColumn, waiting } from "./fleet-state.ts";
 import { Machine } from "../machine.ts";
+import { heavyReading } from "../heavy-queue.ts";
 import { modeOf } from "../policy.ts";
 import { Refused, RegistryError } from "../errors.ts";
 import {
@@ -386,12 +387,17 @@ export const makeReading = Effect.gen(function* () {
       // would otherwise read as a leftover.
       const terminals = yield* fleet.terminals.pipe(Effect.option);
       const availableMemory = yield* machine.available;
+      // The runs that hold a heavy slot: their trees are leftovers no one should end.
+      const heavyRuns = (yield* heavyReading(current.policy.heavy.slots)).running.map(
+        (holder) => holder.pid,
+      );
       const power = Option.isNone(terminals)
         ? Option.none()
-        : yield* machine.power(terminals.value, {
-            projects: current.projects,
-            checkouts: paths.checkouts,
-          });
+        : yield* machine.power(
+            terminals.value,
+            { projects: current.projects, checkouts: paths.checkouts },
+            heavyRuns,
+          );
 
       return {
         ...current,

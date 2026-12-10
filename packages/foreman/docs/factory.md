@@ -65,8 +65,11 @@ reading.
   (the checkout, task worktree or verify checkout that holds its folder), so the
   view gives a total for each project, each token and each terminal chip.
   **Leftovers** are processes in no live terminal's tree whose folder is a
-  project checkout or a foreman worktree, with their size, project, task and
-  age; they count in their project's and task's totals. **Machine** gives the
+  project checkout or a foreman worktree, with their size, project, task, age
+  and kind: `orphan` (its folder was removed, so ending it is safe), `heavy` (a
+  heavy run that holds a slot, or a child of one: it ends by itself) or
+  `running` (anything else, such as a service or the plugin host: only its
+  owner can say it is done); they count in their project's and task's totals. **Machine** gives the
   total RAM (with `availableMemory` beside it), the memory pressure averages
   (`some` and `full` over 10 s, the brownout signal), the load average, and
   the share of all cores busy since the previous reading (`cpu`, from the

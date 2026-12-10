@@ -111,6 +111,7 @@ export const POWER = {
       pss: 3500 * MiB,
       project: "foreman",
       task: "ts-9f01aa",
+      kind: "orphan",
       since: POWER_NOW - 2 * 3_600_000,
     },
   ],
