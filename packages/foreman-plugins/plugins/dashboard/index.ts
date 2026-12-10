@@ -20,6 +20,21 @@ import { PanTo, viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
 import { type Card, cardOf, LIGHT_ROLE, STATE_ROLE } from "./card.ts";
 
+/**
+ * One terminal of a project, as a chip on its card.
+ *
+ * The chip says what the power reading knows: the address, the RAM it holds
+ * and the cpu it takes. A terminal's state and name live in the herdr pane,
+ * which the reading does not carry, so the chip does not claim them.
+ */
+export const Hand = Schema.Struct({
+  address: Schema.String,
+  task: Schema.NullOr(Schema.String),
+  ram: Schema.String,
+  cpu: Schema.String,
+});
+export type Hand = typeof Hand.Type;
+
 /** The card of a project, as the panel shows it. */
 export const ProjectCard = Schema.Struct({
   project: Schema.String,
@@ -39,6 +54,12 @@ export const ProjectCard = Schema.Struct({
   /** "3 need you", "2 stuck", or empty when nothing needs the operator. */
   needsYou: Schema.Int,
   stuck: Schema.Int,
+  /** The RAM the project holds, in words ("1.2G"), or empty. */
+  ram: Schema.String,
+  /** The share of the machine's cpu the project takes ("12% cpu"), or empty. */
+  cpu: Schema.String,
+  /** The project's terminals, as chips. */
+  hands: Schema.Array(Hand),
 });
 export type ProjectCard = typeof ProjectCard.Type;
 
@@ -49,7 +70,7 @@ export type ProjectCard = typeof ProjectCard.Type;
  */
 export const cardsOf = (view: FactoryView): ReadonlyArray<ProjectCard> =>
   view.boxes.map((box) => {
-    const card: Card = cardOf(box, null);
+    const card: Card = cardOf(box, null, view.power);
     return {
       project: card.project,
       light: card.light,
@@ -63,6 +84,9 @@ export const cardsOf = (view: FactoryView): ReadonlyArray<ProjectCard> =>
       })),
       needsYou: card.attention.needsYou,
       stuck: card.attention.stuck,
+      ram: card.ram,
+      cpu: card.cpu,
+      hands: card.hands,
     };
   });
 
@@ -104,18 +128,19 @@ export const Dashboard = (factory: Stream.Stream<FactoryView>) =>
             h
               .panel()
               .children(
-                // The header: the light, the project's name, its task count.
-                // The name is a button: a click flies the camera to the project.
-                // A button holds text, not elements, so the light and the count
-                // stand beside it.
-                h.row().children(
+                // The header: the light, the project's name, its task count and
+                // the RAM it holds. The name is a button: a click flies the
+                // camera to the project. A button holds text, not elements, so
+                // the rest of the header stands beside it.
+                h.row().children([
                   h.text("●").role(card.lightRole),
                   h
                     .button()
                     .on("click", Message.Clicked({ project: card.project }))
                     .children(card.project),
                   h.text(`${card.tasks} task${card.tasks === 1 ? "" : "s"}`).role("muted"),
-                ),
+                  ...(card.ram === "" ? [] : [h.text(card.ram).role("muted")]),
+                ]),
                 // The steps: each count in the colour of its tasks' state, the
                 // step's name beside it.
                 h
@@ -126,16 +151,24 @@ export const Dashboard = (factory: Stream.Stream<FactoryView>) =>
                       h.text(step.id).role("muted"),
                     ]),
                   ),
-                // What needs the operator, if anything does.
+                // The project's terminals, what needs the operator, and the cpu
+                // it takes: one row, as the herdr floor's card has. A terminal
+                // chip wears the muted colour: the reading says how much it
+                // holds, not what it is doing.
                 h
                   .row()
                   .children([
+                    ...card.hands.flatMap((hand) => [
+                      h.text(hand.address).role("muted"),
+                      ...(hand.ram === "" ? [] : [h.text(hand.ram).role("muted")]),
+                    ]),
                     ...(card.needsYou > 0
                       ? [h.text(`${card.needsYou} need you`).role("status_blocked")]
                       : []),
                     ...(card.stuck > 0
                       ? [h.text(`${card.stuck} stuck`).role("status_blocked")]
                       : []),
+                    ...(card.cpu === "" ? [] : [h.text(card.cpu).role("muted")]),
                   ]),
               )
               .gap(4),

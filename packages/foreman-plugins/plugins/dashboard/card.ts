@@ -7,6 +7,7 @@
  * read them without a canvas or a connection.
  */
 import type { FactoryBox, FactoryToken } from "foreman/factory-view";
+import type { Power } from "foreman/power-view";
 
 /** A project's status light, as a machine on a factory floor shows one. */
 export type Light = "alert" | "unbuilt" | "working" | "waiting" | "idle";
@@ -58,6 +59,25 @@ export interface Attention {
   readonly stuck: number;
 }
 
+/**
+ * One terminal of a project, as a chip on its card.
+ *
+ * The chip says only what the power reading knows: which terminal it is, how
+ * much it holds, and whether an agent of a task stands in it. A terminal's
+ * name and state come from the herdr pane, which the reading does not carry,
+ * so the chip does not claim them.
+ */
+export interface Hand {
+  /** The hc address of the terminal. */
+  readonly address: string;
+  /** The task whose agent it is, or null when a person stands in it. */
+  readonly task: string | null;
+  /** The RAM it holds, in words ("340M"), or empty when it holds none. */
+  readonly ram: string;
+  /** The share of the machine's cpu it takes, in words ("12%"), or empty. */
+  readonly cpu: string;
+}
+
 /** One project, as the dashboard shows it. */
 export interface Card {
   readonly project: string;
@@ -67,6 +87,12 @@ export interface Card {
   /** The steps that hold tasks, in drawing order, blocked first. */
   readonly steps: ReadonlyArray<Step>;
   readonly attention: Attention;
+  /** The RAM the project holds, in words ("1.2G"), or empty when there is none. */
+  readonly ram: string;
+  /** The share of the machine's cpu the project takes, in words ("12%"), or empty. */
+  readonly cpu: string;
+  /** The project's terminals, as chips. */
+  readonly hands: ReadonlyArray<Hand>;
 }
 
 /**
@@ -159,18 +185,67 @@ export const beltOf = (
 
 /**
  * The card of a project. `blockIds` are the ids of the blocks of its drawing,
- * in drawing order, or null when the project has no drawing yet.
+ * in drawing order, or null when the project has no drawing yet. `power` is the
+ * reading of what the project holds, or null when there is none.
  */
-export const cardOf = (box: FactoryBox, blockIds: ReadonlyArray<string> | null): Card => {
+export const cardOf = (
+  box: FactoryBox,
+  blockIds: ReadonlyArray<string> | null,
+  power: Power | null = null,
+): Card => {
   const needsYou = box.tokens.filter((token) => token.lane === "needs-you").length;
   const stuck = box.stopped.length + (box.unreachable === null ? 0 : 1);
+  const line = power?.projects.find((one) => one.project === box.project);
   return {
     project: box.project,
     light: lightOf(box.tokens, needsYou + stuck, blockIds !== null && blockIds.length === 0),
     tasks: box.tokens.length,
     steps: beltOf(box.tokens, blockIds),
     attention: { needsYou, stuck },
+    ram: line === undefined ? "" : formatBytes(line.pss),
+    cpu: line === undefined || line.cpu === null ? "" : `${Math.round(line.cpu)}% cpu`,
+    hands: handsOf(power, box.project),
   };
+};
+
+/** The RAM a number of bytes is, in words: "340M", "1.2G". */
+export const formatBytes = (bytes: number): string => {
+  const mib = bytes / (1024 * 1024);
+  if (mib >= 1024) return `${(mib / 1024).toFixed(1)}G`;
+  if (mib >= 1) return `${Math.round(mib)}M`;
+  return `${Math.round(bytes / 1024)}K`;
+};
+
+/** How long a number of milliseconds is, in words: "3m", "1h", "" for none. */
+export const formatAge = (ms: number | null): string => {
+  if (ms === null) return "";
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+};
+
+/**
+ * The terminals of a project, as chips.
+ *
+ * The power reading knows which project holds a terminal and how much it
+ * holds. It does not know a terminal's name or its state: the herdr pane
+ * knows those, and the reading does not carry them. So the chip says the
+ * address and the size, and nothing more.
+ */
+export const handsOf = (power: Power | null, project: string): ReadonlyArray<Hand> => {
+  if (power === null) return [];
+  return power.terminals
+    .filter((terminal) => terminal.project === project)
+    .map((terminal) => ({
+      address: terminal.address,
+      task: terminal.task,
+      ram: terminal.pss > 0 ? formatBytes(terminal.pss) : "",
+      cpu: terminal.cpu === null ? "" : `${Math.round(terminal.cpu)}%`,
+    }));
 };
 
 /** The line the dashboard shows for a card: its name, its light, its steps. */

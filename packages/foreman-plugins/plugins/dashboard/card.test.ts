@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { FactoryBox, FactoryToken } from "foreman/factory-view";
-import { beltOf, cardOf, lightOf, summaryOf } from "./card.ts";
+import { beltOf, cardOf, formatAge, formatBytes, lightOf, summaryOf } from "./card.ts";
 
 const token = (over: Partial<FactoryToken> = {}): FactoryToken => ({
   key: "ts-1",
@@ -30,6 +30,116 @@ const box = (over: Partial<FactoryBox> = {}): FactoryBox => ({
   tokens: [],
   starved: [],
   ...over,
+});
+
+describe("formatBytes", () => {
+  test("a number of bytes in words", () => {
+    expect(formatBytes(340 * 1024 * 1024)).toBe("340M");
+    expect(formatBytes(1.2 * 1024 * 1024 * 1024)).toBe("1.2G");
+    expect(formatBytes(20 * 1024)).toBe("20K");
+  });
+});
+
+describe("formatAge", () => {
+  test("how long in words", () => {
+    expect(formatAge(30_000)).toBe("30s");
+    expect(formatAge(3 * 60_000)).toBe("3m");
+    expect(formatAge(2 * 3_600_000)).toBe("2h");
+    expect(formatAge(null)).toBe("");
+  });
+});
+
+describe("the card's power", () => {
+  test("a project with no reading has no RAM, no cpu and no chips", () => {
+    const card = cardOf(box(), null);
+    expect(card.ram).toBe("");
+    expect(card.cpu).toBe("");
+    expect(card.hands).toEqual([]);
+  });
+
+  test("the reading gives the project its RAM and its cpu", () => {
+    const card = cardOf(box(), null, {
+      machine: {
+        total: 1,
+        available: 1,
+        pressure: { some: 0, full: 0 },
+        load: [0, 0, 0],
+        cpu: 0,
+      },
+      terminals: [],
+      projects: [{ project: "demo", pss: 340 * 1024 * 1024, cpu: 12 }],
+      tasks: [],
+      leftovers: [],
+      history: [],
+      kills: null,
+    } as never);
+    expect(card.ram).toBe("340M");
+    expect(card.cpu).toBe("12% cpu");
+  });
+
+  test("the reading gives the project its terminals", () => {
+    const card = cardOf(box(), null, {
+      machine: {
+        total: 1,
+        available: 1,
+        pressure: { some: 0, full: 0 },
+        load: [0, 0, 0],
+        cpu: 0,
+      },
+      terminals: [
+        {
+          address: "t1",
+          task: "ts-1",
+          project: "demo",
+          pss: 20 * 1024 * 1024,
+          cpu: 3,
+          processes: 1,
+          top: [],
+        },
+        { address: "t2", task: null, project: "other", pss: 1, cpu: null, processes: 1, top: [] },
+      ],
+      projects: [],
+      tasks: [],
+      leftovers: [],
+      history: [],
+      kills: null,
+    } as never);
+    expect(card.hands.map((hand) => hand.address)).toEqual(["t1"]);
+    expect(card.hands[0]?.ram).toBe("20M");
+    expect(card.hands[0]?.cpu).toBe("3%");
+    expect(card.hands[0]?.task).toBe("ts-1");
+  });
+
+  test("a chip claims no state it cannot know", () => {
+    // The reading says how much a terminal holds, not what it is doing. A
+    // chip that coloured itself "working" because it holds RAM would lie.
+    const card = cardOf(box(), null, {
+      machine: {
+        total: 1,
+        available: 1,
+        pressure: { some: 0, full: 0 },
+        load: [0, 0, 0],
+        cpu: 0,
+      },
+      terminals: [
+        {
+          address: "t1",
+          task: null,
+          project: "demo",
+          pss: 20 * 1024 * 1024,
+          cpu: null,
+          processes: 1,
+          top: [],
+        },
+      ],
+      projects: [],
+      tasks: [],
+      leftovers: [],
+      history: [],
+      kills: null,
+    } as never);
+    expect(card.hands[0]).toEqual({ address: "t1", task: null, ram: "20M", cpu: "" });
+  });
 });
 
 describe("lightOf", () => {
