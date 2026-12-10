@@ -121,6 +121,7 @@ not a fork build.
   exactly; cell widths are not proportional to heights, so the frame is drawn
   around the text it shows (`Card.frame_size`), not at the layout's width.
   Zooms beyond the smallest and largest font's keep the zoom they have.
+- **Attention.** `src/attention.gd` (pure) and `src/attention_layer.gd` (the node) show what needs the operator. A terminal's state is the program's own report (hc's `status`); a project's is its most urgent terminal's, blocked > done > working > idle (`error` ranks with blocked). A card that needs you (blocked, error, or a `done` the operator has not seen) gets a frame in its state's colour, and its project gets a dot, a count and an outline. hc counts a `turn` each time a status leaves `working`, and herdr-app keeps the last turn the operator saw in the terminal's `herdr.seen` label; a `done` above it is unseen, and a seen one reads as `idle`, as in herdr-app. The canvas writes the label (`hc label <t> herdr.seen=<turn>`) when the operator types into a card or arrives at it with J. The kept plugin `agent-attention` (`packages/foreman-plugins/plugins/agent-attention`) raises a desktop notification and a sound when a terminal becomes blocked or done, and lists what needs you in the right HUD slot, oldest first, one row per card that flies to it. J cycles through every card that needs you and every task with a Factory alert whose agent has no card that does, oldest first (a card's time is hc's `status_ms`; an alert has none, so it counts from when the canvas first saw it), flying to each. S settles the hovered card away (it keeps running, off the floor) until it needs the operator, then it comes back; the settled set is kept in `user://layout.json`. The marks, the seen label, settling and J are core code: the plugin vocabulary has no element that draws on a card or project, hides a card or binds a key.
 - **Theme.** `src/theme.gd` holds every colour as a named role: the card and
   floor roles, the 16 ANSI colours with foreground, background and cursor, and
   the semantic roles (status, token state, block kind, typing, close) that name
@@ -152,6 +153,8 @@ not a fork build.
 | Shift+Esc, click elsewhere     | stop typing                             |
 | double-click a card            | fly to it                               |
 | double-click the floor, F, Esc | see everything                          |
+| J                              | fly to the next card or task that needs you, oldest first; wraps |
+| S, shift+S                     | settle the hovered card away; bring every settled card back |
 | C                              | CRT look                                |
 | + / - / 1                      | zoom in, out, 100%                      |
 | ctrl+= / ctrl+- / ctrl+0       | font size up, down, reset: the cards resize, the camera stays |

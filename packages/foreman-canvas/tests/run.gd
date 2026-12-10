@@ -9,6 +9,7 @@ const JsonSchema := preload("res://src/json_schema.gd")
 const Contract := preload("res://src/contract.gd")
 const PluginView := preload("res://src/plugin_view.gd")
 const Colours := preload("res://src/theme.gd")
+const Attention := preload("res://src/attention.gd")
 
 var failures := 0
 var count := 0
@@ -31,6 +32,7 @@ func _init() -> void:
 	plugin_tests()
 	plugin_vocabulary_tests()
 	theme_tests()
+	attention_tests()
 	print("%d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -339,7 +341,7 @@ func theme_tests() -> void:
 		check("role %s (used by %s) is in the theme" % [name, wanted[name]], Colours.has(name))
 	for prefix in families:
 		check("%s has a fallback" % prefix, Colours.has(prefix + "other"))
-	for status in ["working", "blocked", "idle", "done"]:
+	for status in ["working", "blocked", "idle", "done", "error"]:
 		check("status %s has a colour" % status, Colours.has("status_" + status))
 	for state in ["blocked", "waiting", "running", "ended", "parked", "gone", "idle", "landed"]:
 		check("token state %s has a colour" % state, Colours.has("token_" + state))
@@ -539,3 +541,99 @@ func snap_tests(grid: Vector2i) -> void:
 	check("font steps over a font of the same cell height", Lod.step_font(57, 1) == 59 and Lod.step_font(58, -1) == 56)
 	check("font stops at the top", Lod.step_font(Lod.FONT_MAX, 1) == Lod.FONT_MAX)
 	check("font stops at the bottom", Lod.step_font(Lod.FONT_MIN, -1) == Lod.FONT_MIN)
+
+
+func term(address: String, state: String, turn := 0, seen = null, status_ms := 0, project := "p") -> Dictionary:
+	var labels := { "where": project + " / 1" }
+	if seen != null:
+		labels["herdr.seen"] = str(seen)
+	var record := { "address": address, "labels": labels, "turn": turn, "status_ms": status_ms, "created_ms": 1 }
+	if state != "":
+		record["status"] = { "state": state }
+	return record
+
+
+func terms(list: Array) -> Dictionary:
+	var out := {}
+	for record in list:
+		out[record["address"]] = record
+	return out
+
+
+func ids_of(items: Array) -> Array:
+	return items.map(func(i): return i["id"])
+
+
+## Priority, seen, the cycle's order and the alerts, on plain readings.
+func attention_tests() -> void:
+	# blocked > done > working > idle, and a program with no status is below all.
+	check("blocked outranks done", Attention.rank("blocked") > Attention.rank("done"))
+	check("done outranks working", Attention.rank("done") > Attention.rank("working"))
+	check("working outranks idle", Attention.rank("working") > Attention.rank("idle"))
+	check("idle outranks no status", Attention.rank("idle") > Attention.rank(""))
+	check("error is as urgent as blocked", Attention.rank("error") == Attention.rank("blocked"))
+	check("strongest picks blocked", Attention.strongest(["idle", "blocked", "done", "working"]) == "blocked")
+	check("strongest of done and working is done", Attention.strongest(["working", "done"]) == "done")
+	check("strongest of nothing is empty", Attention.strongest([]) == "")
+
+	# herdr.seen: a turn above the label is unseen; a done that was seen is idle.
+	check("done above seen is unseen", Attention.state_of(term("t1", "done", 5, 4)) == "done")
+	check("done at seen is idle", Attention.state_of(term("t1", "done", 5, 5)) == "idle")
+	check("no label counts as seen 0", Attention.is_unseen(term("t1", "done", 1)))
+	check("blocked needs the operator even when seen", Attention.needs_operator(term("t1", "blocked", 5, 5)))
+	check("a seen done needs nobody", not Attention.needs_operator(term("t1", "done", 5, 5)))
+	check("working needs nobody", not Attention.needs_operator(term("t1", "working", 5, 0)))
+	check("a plain shell needs nobody", not Attention.needs_operator(term("t1", "")))
+	check("a string status works too", Attention.state_of({ "status": "blocked" }) == "blocked")
+	check("a non-numeric label reads as 0", Attention.seen_turn({ "labels": { "herdr.seen": "x" } }) == 0)
+
+	# A project's state is its most urgent terminal's.
+	var fleet := terms([
+		term("t1", "idle", 0, null, 0, "a"), term("t2", "working", 0, null, 0, "a"),
+		term("t3", "done", 3, 1, 0, "b"), term("t4", "blocked", 1, 0, 0, "b"),
+		term("t5", "done", 3, 3, 0, "c"), term("t6", "", 0, null, 0, "d"),
+	])
+	var projects := Attention.project_states(fleet)
+	check("project a is working", projects["a"]["state"] == "working" and projects["a"]["needs"] == 0, projects["a"])
+	check("project b is blocked, two need you", projects["b"]["state"] == "blocked" and projects["b"]["needs"] == 2, projects["b"])
+	check("project c's seen done is idle", projects["c"]["state"] == "idle", projects["c"])
+	check("a project with no reports has no state", not projects.has("d"))
+
+	# The cycle: oldest first across cards and tokens, wrapping, and a cursor
+	# whose item was answered still orders the next one.
+	var factory := {
+		"alerts": [
+			{ "scope": "task", "key": "ts-1", "project": "a" },
+			{ "scope": "task", "key": "ts-2", "project": "b" },
+			{ "scope": "line", "key": null, "project": "a" },
+		],
+		"boxes": [{ "project": "b", "tokens": [{ "key": "ts-2", "terminal": "t4" }, { "key": "ts-1", "terminal": null }] }],
+	}
+	var items := Attention.queue(fleet, factory, { "ts-1": 150 })
+	# t3 (unseen done) and t4 (blocked) began at 0; ts-2 is t4's own card; ts-1
+	# has no terminal and was first seen at 150.
+	check("queue lists cards and a free token, oldest first", ids_of(items) == ["t3", "t4", "token:ts-1"], ids_of(items))
+	var timed := terms([term("t1", "blocked", 0, null, 300), term("t2", "done", 2, 0, 100), term("t3", "blocked", 0, null, 200)])
+	var order := Attention.queue(timed, { "alerts": [{ "scope": "task", "key": "k", "project": "a" }], "boxes": [] }, { "k": 250 })
+	check("queue is ordered by when each began", ids_of(order) == ["t2", "t3", "token:k", "t1"], ids_of(order))
+	var first = Attention.next_in(order, null)
+	check("the first jump is the oldest", first["id"] == "t2")
+	var second = Attention.next_in(order, first)
+	check("the next jump is the next oldest", second["id"] == "t3")
+	var wrapped = Attention.next_in(order, order[3])
+	check("the cycle wraps to the oldest", wrapped["id"] == "t2")
+	var answered = Attention.next_in(order.slice(2), first)
+	check("a cursor that left the queue still orders", answered["id"] == "token:k", answered)
+	check("an empty queue has no next", Attention.next_in([], null) == null)
+	check("a cursor past the end wraps", Attention.next_in(order, { "id": "zz", "since": 9999 })["id"] == "t2")
+
+	# Settling: a settled card that needs nobody is not shown; it returns, and is forgotten, when it does.
+	var quiet := term("t1", "working")
+	var settled := { Terminals.key_of(quiet): true, "t9@1": true }
+	check("a settled terminal is not shown", not Attention.shown(terms([quiet]), settled).has("t1"))
+	check("an unsettled one is", Attention.shown(terms([term("t2", "working")]), settled).has("t2"))
+	var waiting := term("t1", "blocked", 0, null, 1)
+	check("a settled terminal that needs you is shown", Attention.shown(terms([waiting]), settled).has("t1"))
+	check("it is dropped from the settled set", not Attention.unsettled(settled, terms([waiting])).has(Terminals.key_of(waiting)))
+	check("a settled quiet one stays settled", Attention.unsettled(settled, terms([quiet])).has(Terminals.key_of(quiet)))
+	check("a settled one hc forgot is dropped", not Attention.unsettled(settled, terms([quiet])).has("t9@1"))

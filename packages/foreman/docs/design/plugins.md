@@ -321,6 +321,15 @@ bare harness (the kinds `foreman ladder --json` names) in a project as a plain
 hc terminal, in the project's herdr-app tab, then attaches its card. It does not
 dispatch a task, so it needs no policy grant.
 
+The `agent-attention` plugin follows `hc events` itself. It raises a desktop
+notification and a sound when a terminal becomes blocked or finishes a turn the
+operator has not seen (hc's `turn` above the terminal's `herdr.seen` label), and
+lists the terminals that wait, oldest first, with a row that issues
+`FocusTerminal`. The canvas keeps the marks on cards and lots, hiding a settled
+card and the J key, because the vocabulary has no element that draws on a card or
+binds a key. Both sides read "needs the operator" from the same two hc fields; a
+change to that rule changes `attention.ts` and `attention.gd`.
+
 ## What stays in the canvas core
 
 Camera, input routing, the patch applier, the slot containers, and the mod

@@ -24,6 +24,7 @@ const Terminals := preload("res://src/terminals.gd")
 const Layout := preload("res://src/layout.gd")
 const CRT := preload("res://src/crt.gdshader")
 const Fonts := preload("res://src/fonts.gd")
+const Attention := preload("res://src/attention.gd")
 const Colours := preload("res://src/theme.gd")
 
 signal released(address: String)
@@ -377,6 +378,9 @@ func _draw() -> void:
 		draw_string(font, Vector2(22, 30), what, HORIZONTAL_ALIGNMENT_LEFT, s.x - Layout.TITLE_H - 30, 22, Colours.role("text_bright"))
 	elif typing:
 		draw_string(font, Vector2(s.x * 0.35, 30), "typing · shift+esc to stop", HORIZONTAL_ALIGNMENT_CENTER, s.x * 0.3, 18, typing_colour)
+	if Attention.needs_operator(record):
+		# Blocked, or finished a turn nobody has looked at: a frame in the state's colour.
+		draw_rect(Rect2(Vector2(-8, -8), s + Vector2(16, 16)), Colours.pick("status_", Attention.state_of(record)), false, 10.0)
 	if typing:
 		draw_rect(Rect2(Vector2(-4, -4), s + Vector2(8, 8)), typing_colour, false, 6.0)
 	else:

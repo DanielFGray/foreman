@@ -60,6 +60,7 @@ const THEMES := {
 			"status_blocked": "red",
 			"status_idle": "bright_blue",
 			"status_done": "green",
+			"status_error": "bright_red",
 			"status_other": "bright_black",
 			"token_blocked": "red",
 			"token_waiting": "yellow",
