@@ -43,6 +43,17 @@ describe("factoryOf", () => {
     expect(factory.running).toBe(0);
   });
 
+  test("a placed token carries its changes summary, and a task with none carries null", () => {
+    const summary = { files: 2, added: 5, removed: 1, uncommitted: 1 };
+    const factory = factoryOf(
+      reading({ placements: [placement("ts-a", "app", {}), placement("ts-b", "app", {})] }),
+      [],
+      undefined,
+      new Map([["ts-a", summary]]),
+    );
+    expect(boxOf(factory, "app").tokens.map((token) => token.changes)).toEqual([summary, null]);
+  });
+
   test("a box lists the agent blocks of its project that are out of quota", () => {
     const factory = factoryOf(
       reading({

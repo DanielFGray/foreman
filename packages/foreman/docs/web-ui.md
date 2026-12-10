@@ -111,6 +111,21 @@ The procedures are of two kinds:
     in `ACTIONS_LIST` (`src/view-names.ts`). Its payload is the row key and a
     `RowAction`: `complete` takes a reason, `kill` an optional reason,
     `intervene` how to resume and an optional rung, and the others nothing;
+  - `TaskChanges { id }` and `TaskDiff { id, path }` (`src/task-changes.ts`):
+    what a task has changed wherever it works. `TaskChanges` replies
+    `{ id, project, workspace, directory, base, files, summary }`: the files
+    from the task's base (`Repository.base`, or a direct task's first author
+    run's base) to its working tree, committed and uncommitted together, one
+    row per file `{ path, added, removed, state }` (counts are null for a binary
+    file; `state` is `uncommitted` when the working tree differs from the last
+    commit in that path). `workspace` is `worktree`, `branch` (the checkout has
+    the task's branch out) or `direct` (the checkout, for a task whose route has
+    no branch); a branch no checkout has out shows its commits alone, with a
+    null `directory`. `summary` is `{ files, added, removed, uncommitted }`, and
+    is also each Factory token's `changes` (null for a task with no placement
+    or whose changes cannot be read). `TaskDiff` replies one listed file's diff,
+    cut at 256 KiB. Git is asked through `Repository` with no lock and no write
+    under `.git`.
   - `Production { range, launcher, project }`: the production tab's
     `ProductionView` (`src/production-view.ts`), described below.
 
