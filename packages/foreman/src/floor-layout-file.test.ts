@@ -40,7 +40,10 @@ describe("editCanvas", () => {
   test("sets places, forgets those given null, and keeps the rest and the floor's cards", () => {
     const before = {
       cards: { a: { x: 0, y: 0 } },
-      canvas: { projects: { p: { x: 1, y: 1 } }, terminals: { "t@1": { x: 5, y: 5 }, "u@2": { x: 6, y: 6 } } },
+      canvas: {
+        projects: { p: { x: 1, y: 1 } },
+        terminals: { "t@1": { x: 5, y: 5 }, "u@2": { x: 6, y: 6 } },
+      },
     };
     expect(
       editCanvas(before, {
