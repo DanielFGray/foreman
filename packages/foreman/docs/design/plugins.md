@@ -129,7 +129,7 @@ events, with pure `init`, `update` and `view`. Commands run its side effects.
 own vocabulary, Host and Commands, under one component model with `Html`.
 
 - **The vocabulary** is foreman's own, small and closed: `stack`, `row`,
-  `text`, `button`, `input`, `list`, `panel` and `terminal` (an hc terminal's
+  `text`, `button`, `input`, `textarea`, `select`, `list`, `panel` and `terminal` (an hc terminal's
   card). It is declared with `View.Vocabulary` and `Component.withElements`,
   as `@effect/ui-opentui` declares OpenTUI's. Its layout rules are simple
   enough for Godot Containers. The tree holds no Godot types, so a web client

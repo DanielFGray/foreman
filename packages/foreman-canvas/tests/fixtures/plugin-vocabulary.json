@@ -146,6 +146,69 @@
     "before": null
    },
    {
+    "_tag": "Create",
+    "id": 9,
+    "tag": "textarea"
+   },
+   {
+    "_tag": "Prop",
+    "id": 9,
+    "name": "value",
+    "value": ""
+   },
+   {
+    "_tag": "Prop",
+    "id": 9,
+    "name": "placeholder",
+    "value": "notes"
+   },
+   {
+    "_tag": "Listen",
+    "id": 9,
+    "events": [
+     "change"
+    ]
+   },
+   {
+    "_tag": "Insert",
+    "parent": 1,
+    "id": 9,
+    "before": null
+   },
+   {
+    "_tag": "Create",
+    "id": 10,
+    "tag": "select"
+   },
+   {
+    "_tag": "Prop",
+    "id": 10,
+    "name": "options",
+    "value": [
+     "term-1",
+     "term-2"
+    ]
+   },
+   {
+    "_tag": "Prop",
+    "id": 10,
+    "name": "selected",
+    "value": null
+   },
+   {
+    "_tag": "Listen",
+    "id": 10,
+    "events": [
+     "select"
+    ]
+   },
+   {
+    "_tag": "Insert",
+    "parent": 1,
+    "id": 10,
+    "before": null
+   },
+   {
     "_tag": "Prop",
     "id": 1,
     "name": "title",
@@ -213,6 +276,27 @@
    {
     "_tag": "Prop",
     "id": 5,
+    "name": "selected",
+    "value": 1
+   },
+   {
+    "_tag": "Prop",
+    "id": 9,
+    "name": "value",
+    "value": "two\nlines"
+   },
+   {
+    "_tag": "Prop",
+    "id": 10,
+    "name": "options",
+    "value": [
+     "term-1",
+     "term-2"
+    ]
+   },
+   {
+    "_tag": "Prop",
+    "id": 10,
     "name": "selected",
     "value": 1
    }

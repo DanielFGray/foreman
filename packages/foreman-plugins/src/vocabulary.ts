@@ -5,7 +5,7 @@
  * OpenTUI's: builders, a `Vocabulary` value, and a `component` constructor.
  *
  * `stack`, `row` and `panel` are containers that hold only elements; `text`
- * and `button` hold text; `input`, `list` and `terminal` hold nothing. Props
+ * and `button` hold text; `input`, `textarea`, `select`, `list` and `terminal` hold nothing. Props
  * are JSON data: `props` gives each one its Schema, and `events` gives each
  * event's payload its Schema. The WireHost encodes and decodes with them.
  */
@@ -16,7 +16,7 @@ import * as View from "effect/ui/View";
 
 export const layoutTags = ["stack", "row", "panel"] as const;
 export const textParents = ["text", "button"] as const;
-export const leafTags = ["input", "list", "terminal"] as const;
+export const leafTags = ["input", "textarea", "select", "list", "terminal"] as const;
 export type TagName =
   | (typeof layoutTags)[number]
   | (typeof textParents)[number]
@@ -31,6 +31,10 @@ export const props = {
   text: {},
   button: { disabled: S.Boolean },
   input: { value: S.String, placeholder: S.String, disabled: S.Boolean },
+  /** Several lines of text: the same props as `input`. */
+  textarea: { value: S.String, placeholder: S.String, disabled: S.Boolean },
+  /** A drop-down: `options` are the labels; `selected` is an index, or null for none. */
+  select: { options: S.Array(S.String), selected: S.NullOr(S.Int), disabled: S.Boolean },
   /** `items` are the rows' labels; `selected` is a row's index, or null for none. */
   list: { items: S.Array(S.String), selected: S.NullOr(S.Int) },
   /** An hc terminal's card, by the terminal's address. */
@@ -42,6 +46,10 @@ export const events = {
   button: { click: S.Struct({}) },
   /** `change` fires on each edit; `submit` on Enter. Both carry the whole text. */
   input: { change: S.Struct({ value: S.String }), submit: S.Struct({ value: S.String }) },
+  /** `change` fires on each edit and carries the whole text; Enter adds a line. */
+  textarea: { change: S.Struct({ value: S.String }) },
+  /** `select` carries the index of the option the operator chose. */
+  select: { select: S.Struct({ index: S.Int }) },
   /** `select` carries the index of the row the operator chose. */
   list: { select: S.Struct({ index: S.Int }) },
 } as const satisfies Partial<Record<TagName, Record<string, S.Top>>>;
@@ -52,6 +60,12 @@ export interface ButtonEvents {
 export interface InputEvents {
   readonly change: typeof events.input.change.Type;
   readonly submit: typeof events.input.submit.Type;
+}
+export interface TextAreaEvents {
+  readonly change: typeof events.textarea.change.Type;
+}
+export interface SelectEvents {
+  readonly select: typeof events.select.select.Type;
 }
 export interface ListEvents {
   readonly select: typeof events.list.select.Type;
@@ -154,6 +168,38 @@ export class InputElement<
   }
 }
 
+/** `textarea`: several lines of editable text, with `input`'s props. */
+export class TextAreaElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends InputElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: TextAreaElement<Msg, R | this["~Add"], E, Node, Tag>;
+}
+
+/** `select`: a drop-down of labelled options, one of them chosen. */
+export class SelectElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends LeafElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: SelectElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  options(options: ReadonlyArray<string>): this {
+    return this.prop("options", options);
+  }
+  selected(index: number | null): this {
+    return this.prop("selected", index);
+  }
+  disabled(disabled: boolean): this {
+    return this.prop("disabled", disabled);
+  }
+}
+
 /** `list`: rows of labels, one of them selected. */
 export class ListElement<
   out Msg,
@@ -213,6 +259,10 @@ export type Tags<Msg> = {
   readonly text: View.Shorthand<TextElement<Msg, never, {}, unknown, "text">>;
   readonly button: View.Shorthand<TextElement<Msg, never, ButtonEvents, unknown, "button">>;
   readonly input: View.Shorthand<InputElement<Msg, never, InputEvents, unknown, "input">>;
+  readonly textarea: View.Shorthand<
+    TextAreaElement<Msg, never, TextAreaEvents, unknown, "textarea">
+  >;
+  readonly select: View.Shorthand<SelectElement<Msg, never, SelectEvents, unknown, "select">>;
   readonly list: View.Shorthand<ListElement<Msg, never, ListEvents, unknown, "list">>;
   readonly terminal: View.Shorthand<TerminalElement<Msg, never, {}, unknown, "terminal">>;
 };
@@ -230,6 +280,8 @@ export const tags: Readonly<Record<string, View.ElementBuilder<any, any, any, an
   text: View.shorthand(new TextElement("text")),
   button: View.shorthand(new TextElement("button")),
   input: View.shorthand(new InputElement("input")),
+  textarea: View.shorthand(new TextAreaElement("textarea")),
+  select: View.shorthand(new SelectElement("select")),
   list: View.shorthand(new ListElement("list")),
   terminal: View.shorthand(new TerminalElement("terminal")),
 };

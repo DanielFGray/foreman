@@ -33,6 +33,8 @@ const TAGS := {
 	"button": { "make": "_make_button", "props": ["disabled"] },
 	"panel": { "make": "_make_panel", "props": ["gap", "title"] },
 	"input": { "make": "_make_input", "props": ["value", "placeholder", "disabled"] },
+	"textarea": { "make": "_make_textarea", "props": ["value", "placeholder", "disabled"] },
+	"select": { "make": "_make_select", "props": ["options", "selected", "disabled"] },
 	"list": { "make": "_make_list", "props": ["items", "selected"] },
 	"terminal": { "make": "_make_terminal", "props": ["address"] },
 }
@@ -158,24 +160,42 @@ func _prop(id: int, name: String, value) -> void:
 		"disabled":
 			if n.control is LineEdit:
 				(n.control as LineEdit).editable = value != true
+			elif n.control is TextEdit:
+				(n.control as TextEdit).editable = value != true
 			else:
 				(n.control as Button).disabled = value == true
 		"value":
-			var edit := n.control as LineEdit
 			var text: String = value if value != null else ""
 			# The operator's own edit comes back as this prop: leave it, so the caret stays.
-			if edit.text != text:
-				edit.text = text
-				edit.caret_column = text.length()
+			if n.control is TextEdit:
+				var area := n.control as TextEdit
+				if area.text != text:
+					area.text = text
+					area.set_caret_line(area.get_line_count() - 1)
+			else:
+				var edit := n.control as LineEdit
+				if edit.text != text:
+					edit.text = text
+					edit.caret_column = text.length()
 		"placeholder":
-			(n.control as LineEdit).placeholder_text = value if value != null else ""
+			var hint: String = value if value != null else ""
+			if n.control is TextEdit:
+				(n.control as TextEdit).placeholder_text = hint
+			else:
+				(n.control as LineEdit).placeholder_text = hint
+		"options":
+			_set_options(n.control as OptionButton, value if value != null else [])
 		"items":
 			_set_items(n.control as ItemList, value if value != null else [])
 		"selected":
-			var list := n.control as ItemList
-			list.deselect_all()
-			if value != null and int(value) >= 0 and int(value) < list.item_count:
-				list.select(int(value))
+			if n.control is OptionButton:
+				var drop := n.control as OptionButton
+				drop.select(int(value) if value != null and int(value) >= 0 and int(value) < drop.item_count else -1)
+			else:
+				var list := n.control as ItemList
+				list.deselect_all()
+				if value != null and int(value) >= 0 and int(value) < list.item_count:
+					list.select(int(value))
 		"address":
 			n.card.address = value if value != null else ""
 			_sync_card(n)
@@ -307,6 +327,21 @@ func _make_input(n: PNode, _spec: Dictionary) -> Control:
 	return edit
 
 
+## Several lines of text. `change` carries the whole text; Enter adds a line.
+func _make_textarea(n: PNode, _spec: Dictionary) -> Control:
+	var area := TextEdit.new()
+	area.custom_minimum_size = Vector2(160, 72)
+	area.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	area.text_changed.connect(func(): _fire(area.text, n, "change", "value"))
+	return area
+
+
+func _make_select(n: PNode, _spec: Dictionary) -> Control:
+	var drop := OptionButton.new()
+	drop.item_selected.connect(_fire.bind(n, "select", "index"))
+	return drop
+
+
 func _make_list(n: PNode, _spec: Dictionary) -> Control:
 	var list := ItemList.new()
 	list.auto_height = true
@@ -326,6 +361,13 @@ func _make_terminal(n: PNode, _spec: Dictionary) -> Control:
 	# The card's frame changes as its record and screen come and go.
 	n.card.draw.connect(_fit_slot.bind(n))
 	return slot
+
+
+func _set_options(drop: OptionButton, options: Array) -> void:
+	drop.clear()
+	for label in options:
+		drop.add_item(str(label))
+	drop.select(-1)
 
 
 func _set_items(list: ItemList, items: Array) -> void:

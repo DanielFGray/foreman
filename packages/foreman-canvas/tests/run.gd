@@ -225,6 +225,13 @@ func contract_tests() -> void:
 ## A tree of Controls as text: each Label or Button with its text, each
 ## container with its children.
 func shape(c: Node) -> String:
+	if c is OptionButton:
+		var options := []
+		for i in c.item_count:
+			options.append(c.get_item_text(i) + ("*" if c.selected == i else ""))
+		return "OptionButton(%s)" % ",".join(options)
+	if c is TextEdit:
+		return "TextEdit(%s|%s)" % [c.text, c.placeholder_text]
 	if c is Label or c is Button:
 		return "%s(%s)" % [c.get_class(), c.text]
 	if c is LineEdit:
@@ -363,8 +370,8 @@ func plugin_tests() -> void:
 		{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
 		{ "_tag": "Insert", "parent": 1, "id": 3, "before": 2 },
 		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
-		{ "_tag": "Create", "id": 7, "tag": "marquee" },
-		{ "_tag": "Insert", "parent": 0, "id": 7, "before": null },
+		{ "_tag": "Create", "id": 9, "tag": "marquee" },
+		{ "_tag": "Insert", "parent": 0, "id": 9, "before": null },
 		{ "_tag": "Insert", "parent": 0, "id": 4, "before": 1 },
 	])
 	check("text children join in order; before puts a node ahead", shape(tree.root) == "PanelContainer[VBoxContainer[VBoxContainer[],HBoxContainer[Label(),Label(ab)],Label(unknown element <marquee>)]]", shape(tree.root))
@@ -401,11 +408,13 @@ func plugin_vocabulary_tests() -> void:
 	view.set_terminals({ "term-1": { "address": "term-1", "cols": 80, "rows": 24, "cwd": "/w/demo" } })
 	view.apply(frames[1]["ops"])
 	var drawn := shape(view.root)
-	check("the first patch draws every tag", drawn == "PanelContainer[VBoxContainer[PanelContainer[VBoxContainer[Label(story),VBoxContainer[Label(draft: ),LineEdit(|an address),ItemList(term-1,term-2),Control[Card],Button(pan)]]]]]", drawn)
+	check("the first patch draws every tag", drawn == "PanelContainer[VBoxContainer[PanelContainer[VBoxContainer[Label(story),VBoxContainer[Label(draft: ),LineEdit(|an address),ItemList(term-1,term-2),Control[Card],Button(pan),TextEdit(|notes),OptionButton(term-1,term-2)]]]]]", drawn)
 
 	var edit := find_of(view.root, LineEdit) as LineEdit
 	var list := find_of(view.root, ItemList) as ItemList
 	var terminal := find_card(view.root)
+	var area := find_of(view.root, TextEdit) as TextEdit
+	var drop := find_of(view.root, OptionButton) as OptionButton
 	check("the terminal element holds a card for its address", terminal != null and terminal.address == "term-1" and terminal.record["cwd"] == "/w/demo")
 	check("the card's frame sizes its slot", terminal != null and terminal.get_parent().custom_minimum_size == terminal.frame_size() and terminal.frame_size().x > 0.0)
 
@@ -420,6 +429,15 @@ func plugin_vocabulary_tests() -> void:
 	list.select(1)
 	list.item_selected.emit(1)
 	check("input and list events carry their payloads", events == [[4, "change", { "value": "term-2" }], [4, "submit", { "value": "term-2" }], [5, "select", { "index": 1 }]], events)
+	view.apply([{ "_tag": "Listen", "id": 9, "events": ["change"] }, { "_tag": "Listen", "id": 10, "events": ["select"] }])
+	events.clear()
+	area.text = "two\nlines"
+	area.text_changed.emit()
+	drop.select(1)
+	drop.item_selected.emit(1)
+	check("textarea and select events carry their payloads", events == [[9, "change", { "value": "two\nlines" }], [10, "select", { "index": 1 }]], events)
+	view.apply([{ "_tag": "Prop", "id": 9, "name": "value", "value": "set" }, { "_tag": "Prop", "id": 10, "name": "selected", "value": null }])
+	check("a prop moves the textarea and clears the select, and neither is an event", area.text == "set" and drop.selected == -1 and events.size() == 2, events)
 
 	# The plugin's own props change the controls and are not the operator.
 	events.clear()
