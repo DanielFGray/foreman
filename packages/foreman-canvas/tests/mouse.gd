@@ -27,9 +27,11 @@ func _init() -> void:
 	var reported := OS.get_user_data_dir().path_join("reported.txt")
 	DirAccess.remove_absolute(reported)
 	# Rows of "row N" fill the screen and scroll the rows above it into the
-	# card's Terminal, after the card has attached: it keeps only what scrolls
-	# off while it is attached (older history stays in hc).
-	var history := start("canvas-mouse-history-%d" % pid, "sleep 6; seq -f 'row %g' 1 300; sleep 60")
+	# card's Terminal, which keeps only what scrolls off while it is attached
+	# (older history stays in hc). So the rows wait for a line typed into the
+	# card: a key reaches the program only through the attach, so the rows
+	# always scroll through an attached Terminal, however slow the attach.
+	var history := start("canvas-mouse-history-%d" % pid, "stty -echo; read go; seq -f 'row %g' 1 300; sleep 60")
 	# Raw mode, mouse reporting on (press and release, SGR coordinates); the
 	# first nine bytes read are one press report.
 	var tracking := start("canvas-mouse-tracking-%d" % pid,
@@ -65,9 +67,11 @@ func history_card(address: String) -> void:
 	var card = await focus(address)
 	await click(card, Vector2(0.5, 0.5))
 	check("a click starts typing", canvas.typing_card == address and card.typing, canvas.typing_card)
-	# Typing re-attaches, which starts a fresh Terminal: wait for the rows to
-	# scroll through it.
-	await create_timer(7.0).timeout
+	# Typing re-attaches, which starts a fresh Terminal. Enter releases the
+	# rows through that attach; wait until they have drawn and settled.
+	var blank := screen_hash(card)
+	enter()
+	check("the rows scroll through the attached card", await settled(card, blank, 30.0))
 
 	# Selecting: drag along one row, copy with Ctrl+Shift+C.
 	DisplayServer.clipboard_set("")
@@ -164,6 +168,31 @@ func screen_hash(card) -> int:
 
 func push(event: InputEvent) -> void:
 	root.push_input(event)
+
+
+func enter() -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = KEY_ENTER
+		e.physical_keycode = KEY_ENTER
+		e.pressed = down
+		push(e)
+
+
+## Whether the card's screen moved off `from` and then held still for 30
+## frames, within `limit` seconds.
+func settled(card, from: int, limit: float) -> bool:
+	var end := Time.get_ticks_msec() + int(limit * 1000.0)
+	var last := from
+	var still := 0
+	while Time.get_ticks_msec() < end:
+		await process_frame
+		var now := screen_hash(card)
+		still = still + 1 if now == last else 0
+		last = now
+		if now != from and still >= 30:
+			return true
+	return false
 
 
 func chord(code: Key) -> void:
