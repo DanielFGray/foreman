@@ -44,7 +44,8 @@ Run `foreman <command> --help` for the options.
 | `foreman exit <id> <exit> [notes\|-]`                                                                           | Names the exit that ends the agent's run, with the notes the next agent reads in `foreman show`; `-` reads stdin                                           |
 | `foreman dispatch <id> [--rung R]`                                                                              | Starts a queued task's author now, when a slot is free                                                                                                     |
 | `foreman wait <id> [--role R]`                                                                                  | Blocks until the task's agents (or one role) stop working, then prints its status                                                                          |
-| `foreman watch <id> --json [--interval N]`                                                                      | Prints one JSON line at start and after each state change; exits when the task is returned, canceled or done                                               |
+| `foreman wait <id> --settled`                                                                                   | Blocks until the task leaves the pipeline (landed, back in the queue, canceled), then prints how and why; wakes on task store writes, not a timer          |
+| `foreman watch <id> --json [--interval N]`                                                                      | Prints one JSON line at start and after each state change; exits when the task leaves the pipeline (done, canceled, or back in the queue)                  |
 | `foreman wait --asks`                                                                                           | Blocks until a new step waits for your approval, then prints its task and the approve command                                                              |
 | `foreman approve <id>`                                                                                          | Lets the step that task waits on run once, for that task alone                                                                                             |
 | `foreman say <id> [--role R] <text>`                                                                            | Sends a message to a task's live agent                                                                                                                     |
@@ -90,7 +91,8 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
 ## Use
 
 - Pick work with `foreman queue`, start it with `foreman dispatch`, and run
-  `foreman wait` in the background. The ladder chooses the model, so you do
+  `foreman wait` in the background; `foreman wait <id> --settled` returns when
+  the task lands or comes back, so you never poll `tasks show` in a loop. The ladder chooses the model, so you do
   not choose launch flags.
 - File and start new work in one command, with the brief on stdin:
 
