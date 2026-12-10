@@ -231,9 +231,9 @@ export class Records extends Context.Service<Records>()("Records", {
             if (row.park !== undefined) yield* runs.park(task, row.park);
             if (row.open !== undefined) yield* runs.openRun(row.open);
             if (row.land !== undefined) yield* runs.landAuthorRun(task, row.land === "answered");
+            for (const line of row.feed) yield* runs.recordEvent({ ...line, task, project });
             if (row.move === "complete") yield* tracker.complete(task);
             if (row.move === "claim") yield* tracker.claim(task);
-            for (const line of row.feed) yield* runs.recordEvent({ ...line, task, project });
             if (row.move === "reopen") yield* tracker.reopen(task);
           }),
         ),

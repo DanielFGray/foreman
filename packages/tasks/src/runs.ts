@@ -341,13 +341,12 @@ const ChargeRow = S.Struct({
 const ParkRow = S.Struct({ task: S.String, reason: S.String });
 
 /** A fleet event as written: the feed's `kind`, the task it is about, and one line. */
-export const NewFleetEvent = S.Struct({
-  kind: S.String,
-  task: S.String,
-  project: S.String,
-  text: S.String,
-});
-export type NewFleetEvent = typeof NewFleetEvent.Type;
+export interface NewFleetEvent {
+  readonly kind: string;
+  readonly task: string;
+  readonly project: string;
+  readonly text: string;
+}
 
 /** A fleet event as stored, with the id that orders it and when it was written. */
 export interface FleetEventRecord extends NewFleetEvent {

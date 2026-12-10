@@ -30,7 +30,10 @@ readings leaves nothing to send.
 Each pipeline step decides its events with its row: `feedOf` in
 `src/run-step.ts` reads the `RunEvent` and the row `stepOf` made, and the row
 carries the result as `feed`. `Records.write` appends the lines in the row's
-transaction, so an event exists exactly when the writes it reports do.
+transaction, before the row's tracker move, so for a tasks project an event
+exists exactly when the writes it reports do. A GitHub or Linear move shares no
+transaction with the records: when it fails after the records commit, the next
+tick writes the step again, and its event with it.
 `Records.park`, the one park outside the joint table (a park block, or a block
 with no rung left), appends its `parked` event the same way. Each event names
 the task's project as the caller holds it, so a GitHub or Linear task, which
