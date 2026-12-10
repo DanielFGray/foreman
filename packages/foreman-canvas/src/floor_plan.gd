@@ -11,6 +11,7 @@ const PER_ROW := 4
 const PROJECT_HEADER := 150.0
 const PROJECT_MARGIN := 60.0      # how far a project's drawn plate reaches past its box
 const MIN_BOX_W := 600.0
+const MIN_BOX_H := 450.0         # room for a region with no card to hold its tower
 const TIDY_SIZE := Vector2(380, 120)
 const PROJECT_GAP := 320.0
 
@@ -35,13 +36,15 @@ const Terminals := preload("res://src/terminals.gd")
 ##
 ## `sizes` holds each card's size (`sizes_of`).
 ##
+## `also` names projects that have no terminal but still get a region.
+##
 ## `belt` is one project's line ({ project, size, cards: {address: offset} },
-## from FactoryWorld.card_places): it fills the top of that project's box,
+## from Line.card_places): it fills the top of that project's box,
 ## each of its cards stands at its offset there whatever its terminal's
 ## project, and the project's other cards flow below.
 ## Returns { cards: {address: Rect2}, projects: [{ name, rect, origin }],
 ## project_of: {address: name} }.
-static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belt := {}, headers := {}) -> Dictionary:
+static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belt := {}, headers := {}, also := []) -> Dictionary:
 	var on_belt: Dictionary = belt.get("cards", {})
 	var pinned: Dictionary = spots.get("projects", {})
 	var offsets: Dictionary = spots.get("terminals", {})
@@ -56,6 +59,11 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 			by_project[project] = []
 		by_project[project].append(address)
 
+	# A project with no terminal still has its region, so the floor holds every
+	# project the factory knows.
+	for name in also:
+		if not by_project.has(name):
+			by_project[name] = []
 	var names := by_project.keys()
 	names.sort()
 	var built := {}
@@ -292,7 +300,7 @@ static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, te
 		rects.append(Rect2(Vector2(0, header), belt_size))
 	var content := bounds(rects)
 	# The header sits above the topmost card; a box is never narrower than its name.
-	var box := Rect2(content.position - Vector2(0, header), Vector2(maxf(content.size.x, MIN_BOX_W), content.size.y + header))
+	var box := Rect2(content.position - Vector2(0, header), Vector2(maxf(content.size.x, MIN_BOX_W), maxf(content.size.y + header, MIN_BOX_H)))
 	return { "places": places, "box": box }
 
 
@@ -486,3 +494,99 @@ static func bounds(rects: Array) -> Rect2:
 	for r in rects:
 		out = out.merge(r)
 	return out
+
+
+# --- sub-agents under their parent ---------------------------------------------
+#
+# `hc run` records the terminal that started another as its `parent`. A
+# terminal whose parent is on the floor stands in a column under that parent,
+# in the parent's project, and the project's flow gives the parent the room for
+# the whole column. `arrange` places only the roots; `arrange_family` sizes
+# their slots, and then stands the sub-agents under the places it returned, so
+# a parent that is moved carries its column.
+#
+# A terminal is a root, and not a sub-agent, when it is pinned (herdr-app lists
+# a pinned sub-agent on its own too), when it or its parent is on the
+# production line, when its parent is absent or settled away, when the
+# operator placed it, and when following parents would loop.
+
+const INDENT := 80.0       # how far a sub-agent stands right of its parent
+const KID_GAP := 30.0      # between a card and the sub-agent below it
+
+
+## Splits `terminals` into { roots: {address: record}, kids: {root: [address]},
+## root_of: {sub-agent: root} }. A root's sub-agents are all its descendants, in
+## the order of a depth-first walk by `Terminals.before`. `on_belt` is the
+## production line's cards; `spots` is `FloorPlan`'s places.
+static func split_family(terminals: Dictionary, on_belt := {}, spots := no_spots()) -> Dictionary:
+	var parent_of := {}
+	for address in terminals:
+		var record: Dictionary = terminals[address]
+		var parent := Terminals.parent_of(record)
+		if parent == "" or not terminals.has(parent) or on_belt.has(address) or on_belt.has(parent) \
+				or Terminals.is_pinned(record) or spots["terminals"].has(Terminals.key_of(record)):
+			continue
+		parent_of[address] = parent
+	var root_of := {}
+	var children := {}
+	for address in parent_of:
+		var at: String = address
+		for _step in terminals.size():
+			if not parent_of.has(at):
+				break
+			at = parent_of[at]
+		# A loop never reaches a root; its members stand alone.
+		if parent_of.has(at):
+			continue
+		root_of[address] = at
+		children.get_or_add(parent_of[address], []).append(address)
+	var roots := {}
+	var kids := {}
+	for address in terminals:
+		if root_of.has(address):
+			continue
+		roots[address] = terminals[address]
+		var walked := []
+		_walk(address, children, terminals, walked)
+		if not walked.is_empty():
+			kids[address] = walked
+	return { "roots": roots, "kids": kids, "root_of": root_of }
+
+
+static func _walk(address: String, children: Dictionary, terminals: Dictionary, out: Array) -> void:
+	var list: Array = children.get(address, []).duplicate()
+	list.sort_custom(func(a, b): return Terminals.before(terminals[a], terminals[b]))
+	for kid in list:
+		out.append(kid)
+		_walk(kid, children, terminals, out)
+
+
+## The size of each root's slot in the flow: its card, and the column of its
+## sub-agents below. Other cards keep their size.
+static func slot_sizes(sizes: Dictionary, kids: Dictionary) -> Dictionary:
+	var out := sizes.duplicate()
+	for root in kids:
+		var slot: Vector2 = sizes[root]
+		for kid in kids[root]:
+			slot = Vector2(maxf(slot.x, INDENT + sizes[kid].x), slot.y + KID_GAP + sizes[kid].y)
+		out[root] = slot
+	return out
+
+
+## `arrange` for terminals with sub-agents: the same answer, with each
+## sub-agent's card under its root's and in the root's project, and `root_of`
+## naming each sub-agent's root.
+static func arrange_family(terminals: Dictionary, sizes: Dictionary, spots := no_spots(), aspect := 1.6, belt := {}, headers := {}, also := []) -> Dictionary:
+	var family := split_family(terminals, belt.get("cards", {}), spots)
+	var placed := arrange(family["roots"], slot_sizes(sizes, family["kids"]), spots, aspect, belt, headers, also)
+	var cards: Dictionary = placed["cards"]
+	for root in family["kids"]:
+		var at: Rect2 = cards[root]
+		cards[root] = Rect2(at.position, sizes[root])
+		var y: float = at.position.y + sizes[root].y
+		for kid in family["kids"][root]:
+			cards[kid] = Rect2(Vector2(at.position.x + INDENT, y + KID_GAP), sizes[kid])
+			y += KID_GAP + sizes[kid].y
+			placed["project_of"][kid] = placed["project_of"][root]
+	placed["root_of"] = family["root_of"]
+	return placed

@@ -18,7 +18,7 @@ extends SceneTree
 
 const Terminals := preload("res://src/terminals.gd")
 const FloorPlan := preload("res://src/floor_plan.gd")
-const FactoryWorld := preload("res://src/factory_world.gd")
+const Line := preload("res://src/line.gd")
 
 var failures := 0
 var count := 0
@@ -125,7 +125,7 @@ func check_reading(factory: Dictionary, shown: Dictionary) -> void:
 			box = one
 	canvas.belt.finish_move()
 	var origin: Vector2 = canvas.belt.position
-	var s := FactoryWorld.SCALE
+	var s := Line.SCALE
 	var by_terminal := {}
 	for token in box["tokens"]:
 		var block = _block(drawing, token["node"])

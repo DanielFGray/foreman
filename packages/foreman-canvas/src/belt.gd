@@ -1,5 +1,5 @@
 ## A project's pipeline drawn on the canvas as a production line: its blocks
-## and wires where foreman laid them out (scaled by FactoryWorld.SCALE), its
+## and wires where foreman laid them out (scaled by Line.SCALE), its
 ## tasks as tokens in one MultiMesh, and a leader from each block down to the
 ## cards of the agents working there.
 ##
@@ -7,7 +7,7 @@
 ## over MOVE seconds, so a task visibly travels from block to block.
 extends Node2D
 
-const FactoryWorld := preload("res://src/factory_world.gd")
+const Line := preload("res://src/line.gd")
 const Fonts := preload("res://src/fonts.gd")
 const Colours := preload("res://src/theme.gd")
 
@@ -44,7 +44,7 @@ func show_reading(next_drawing: Dictionary, places: Dictionary, next_leaders: Ar
 	var keys := places.keys()
 	var from := {}
 	for key in keys:
-		from[key] = token_position(key) if _index.has(key) else places[key]["at"] * FactoryWorld.SCALE
+		from[key] = token_position(key) if _index.has(key) else places[key]["at"] * Line.SCALE
 	var multimesh := _mesh.multimesh
 	multimesh.instance_count = keys.size()
 	_index = {}
@@ -53,8 +53,8 @@ func show_reading(next_drawing: Dictionary, places: Dictionary, next_leaders: Ar
 	for i in keys.size():
 		var key = keys[i]
 		_index[key] = i
-		_to[key] = places[key]["at"] * FactoryWorld.SCALE
-		_side[key] = places[key]["side"] * FactoryWorld.SCALE
+		_to[key] = places[key]["at"] * Line.SCALE
+		_side[key] = places[key]["side"] * Line.SCALE
 		multimesh.set_instance_color(i, Colours.pick("token_", places[key]["state"]))
 	_from = from
 	_moved = 0.0
@@ -71,7 +71,7 @@ func token_position(key: String) -> Vector2:
 
 
 ## Each token as drawn now: { key: { at, side } }, relative to the belt, for
-## `FactoryWorld.token_at`. A token that is still travelling is where it is
+## `Line.token_at`. A token that is still travelling is where it is
 ## drawn, not where it is going.
 func drawn_tokens() -> Dictionary:
 	var out := {}
@@ -93,7 +93,7 @@ func finish_move() -> void:
 func size() -> Vector2:
 	if drawing.is_empty():
 		return Vector2.ZERO
-	return Vector2(drawing["width"], drawing["height"]) * FactoryWorld.SCALE
+	return Vector2(drawing["width"], drawing["height"]) * Line.SCALE
 
 
 func _process(delta: float) -> void:
@@ -114,7 +114,7 @@ func _place_tokens(t: float) -> void:
 func _draw() -> void:
 	if drawing.is_empty():
 		return
-	var s := FactoryWorld.SCALE
+	var s := Line.SCALE
 	var font := Fonts.ui()
 	for wire in drawing["wires"]:
 		var points := PackedVector2Array()
@@ -123,7 +123,7 @@ func _draw() -> void:
 		var colour := Colours.role("wire") if not wire["back"] else Color(Colours.role("wire"), 0.5)
 		draw_polyline(points, colour, 3.0 * s * 0.5, false)
 	for block in drawing["blocks"]:
-		var r := Rect2(FactoryWorld.rect_of(block).position * s, FactoryWorld.rect_of(block).size * s)
+		var r := Rect2(Line.rect_of(block).position * s, Line.rect_of(block).size * s)
 		draw_rect(r, Colours.pick("block_", block["kind"]))
 		draw_rect(r, Colours.role("block_edge"), false, 6.0)
 		draw_string(font, r.position + Vector2(24, -24), block["id"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x * 2.0, 72, Colours.role("label"))

@@ -54,7 +54,7 @@ static func rect_of(block: Dictionary) -> Rect2:
 	return Rect2(block["x"], block["y"], block["w"], block["h"])
 
 
-## Where each token stands, in drawing pixels: { key: { at, side, state } }.
+## Where each token stands, in drawing pixels: { key: { at, side, state, block } }.
 ## A block's tokens share its rect in a grid of equal cells, shrinking below
 ## TOKEN when there are too many to fit, so every token stays inside the block
 ## foreman placed it at. A token at no block (blocked, landed, or a node this
@@ -79,13 +79,13 @@ static func token_places(box: Dictionary, drawing: Dictionary) -> Dictionary:
 		var side := minf(TOKEN, minf(cell.x, cell.y) * 0.8)
 		for i in n:
 			var at := rect.position + Vector2((i % cols + 0.5) * cell.x, (i / cols + 0.5) * cell.y)
-			out[tokens[i]["key"]] = { "at": at, "side": side, "state": tokens[i]["state"] }
+			out[tokens[i]["key"]] = { "at": at, "side": side, "state": tokens[i]["state"], "block": id }
 	return out
 
 
 ## The token whose square holds `point`, '' when none does. `drawn` is
 ## { key: { at: Vector2, side: float } }: each token's centre and side, as drawn
-## (`Belt.drawn_tokens`), in the space `point` is in. `slack` grows every
+## (`Stage.drawn_tokens`), in the space `point` is in. `slack` grows every
 ## square on each side, so a dot too small to aim at can still be hit. Where
 ## squares overlap, the token whose centre is nearest wins.
 static func token_at(drawn: Dictionary, point: Vector2, slack := 0.0) -> String:

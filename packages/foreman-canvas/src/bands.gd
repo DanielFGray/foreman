@@ -1,6 +1,12 @@
-## Level of detail: which cards run a live terminal, and at what resolution.
-## Pure.
+## Zoom bands and level of detail. Pure.
 ##
+## The camera's zoom puts the floor in one of four bands: overview and floor
+## (isometric), live (flat, terminals run), and 1:1 (flat, at a font's snap
+## zoom). The floor's tilt is one number from the zoom, so a live card is never
+## skewed: it is 1 where the floor is isometric, falls to 0 across the top of
+## the floor band, and is 0 from LIVE_ZOOM up.
+##
+## Which cards run a live terminal, and at what resolution:
 ## Each live card costs one `hc attach` process and one render target, so only
 ## cards on screen whose text could be read go live, nearest the centre first,
 ## at most MAX_LIVE. Readability is the height of one cell on screen, the same
@@ -10,6 +16,16 @@
 extends RefCounted
 
 const Cell := preload("res://src/cell.gd")
+
+## Zoom bounds of the bands. The terminals go live at LIVE_ZOOM with a 20 px
+## world cell (START_CELL_PX), the same zoom the floor is flat from.
+const OVERVIEW_BELOW := 0.136
+const LIVE_ZOOM := 0.25
+const TILT_FULL_BELOW := 0.2
+const OVERVIEW := "overview"
+const FLOOR := "floor"
+const LIVE := "live"
+const EXACT := "1:1"
 
 const MAX_LIVE := 12
 const START_CELL_PX := 5.0
@@ -112,3 +128,27 @@ static func step_font(font: int, dir: int) -> int:
 static func _long_side(grid: Vector2i, font: int) -> float:
 	var px := Cell.term_px(grid, font)
 	return maxf(px.x, px.y)
+
+
+## The band `zoom` is in; `snapped` is whether the zoom rests at a font's snap
+## zoom, which is what makes a live view 1:1.
+static func band_of(zoom: float, snapped := false) -> String:
+	if zoom < OVERVIEW_BELOW:
+		return OVERVIEW
+	if zoom < LIVE_ZOOM:
+		return FLOOR
+	return EXACT if snapped else LIVE
+
+
+## How far the floor is tilted at `zoom`: 1 isometric, 0 flat top-down, and
+## between them while the camera eases in across the top of the floor band.
+static func tilt(zoom: float) -> float:
+	return 1.0 - smoothstep(TILT_FULL_BELOW, LIVE_ZOOM, zoom)
+
+
+## The transform from floor coordinates to the flat plane the camera looks at:
+## the floor turned a quarter of a right angle and squashed to half its height
+## (the usual 2:1 isometric diamond) in proportion to `tilt`. Identity at 0, so
+## a flat view is the plain top-down floor.
+static func floor_transform(tilt_amount: float) -> Transform2D:
+	return Transform2D(0.0, Vector2(1.0, 1.0 - 0.5 * tilt_amount), 0.0, Vector2.ZERO) * Transform2D(tilt_amount * PI * 0.25, Vector2.ZERO)

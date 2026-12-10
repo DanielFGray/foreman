@@ -39,14 +39,13 @@ extends Node2D
 const Terminals := preload("res://src/terminals.gd")
 const Cell := preload("res://src/cell.gd")
 const FloorPlan := preload("res://src/floor_plan.gd")
-const Family := preload("res://src/family.gd")
 const ScreenLink := preload("res://src/screen_link.gd")
 const Keymap := preload("res://src/keymap.gd")
 const Bands := preload("res://src/bands.gd")
 const Fonts := preload("res://src/fonts.gd")
 const Colours := preload("res://src/theme.gd")
 const CardScript := preload("res://src/card.gd")
-const FactoryWorld := preload("res://src/factory_world.gd")
+const Line := preload("res://src/line.gd")
 const VIEW_FILE := "user://layout.json"
 const SETTINGS_FILE := "user://settings.json"
 const GRIP_PX := 18.0         # the corner grip's least size on screen
@@ -119,7 +118,7 @@ var task_groups := []      # [{ task, project, anchor }] from FloorPlan.task_gro
 var factory := {}          # the latest Factory value
 var project := ""          # whose line the belt draws
 var drawing := {}          # that project's latest DrawingView
-var belt_line := {}        # what the belt shows, from FactoryWorld
+var belt_line := {}        # what the belt shows, from Line
 var factory_note := ""
 var _wanted := ""          # --project=<name>
 var _awaited := ""         # address of a terminal a plugin attached before the floor had it
@@ -270,7 +269,7 @@ func _on_settled_changed() -> void:
 func _on_factory(value: Dictionary) -> void:
 	factory = value
 	attention.observe_factory(value)
-	var next := FactoryWorld.project_of(value, _wanted)
+	var next := Line.project_of(value, _wanted)
 	if next != project:
 		if _pipeline_stream != "":
 			ui.stop(_pipeline_stream)
@@ -293,10 +292,10 @@ func _on_pipeline(shown: Dictionary) -> void:
 func _line_of(terminals: Dictionary) -> Dictionary:
 	if factory.is_empty() or drawing.is_empty():
 		return {}
-	var box = FactoryWorld.box_of(factory, project)
+	var box = Line.box_of(factory, project)
 	if box == null:
 		return {}
-	var placed := FactoryWorld.card_places(box, drawing, Cell.sizes_of(terminals, font_size, held))
+	var placed := Line.card_places(box, drawing, Cell.sizes_of(terminals, font_size, held))
 	var offsets := {}
 	for address in placed["cards"]:
 		offsets[address] = placed["cards"][address]["at"]
@@ -306,7 +305,7 @@ func _line_of(terminals: Dictionary) -> Dictionary:
 		"cards": offsets,
 		"blocks": placed["cards"],
 		"leaders": placed["leaders"],
-		"tokens": FactoryWorld.token_places(box, drawing),
+		"tokens": Line.token_places(box, drawing),
 	}
 
 
@@ -317,7 +316,7 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	var screen := get_viewport_rect().size
 	belt_line = _line_of(terminals)
 	var headers: Dictionary = plugins.world_headers()
-	var placed := Family.arrange(terminals, Cell.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line, headers)
+	var placed := FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line, headers)
 	places = placed["cards"]
 	project_boxes = placed["projects"]
 	project_of = placed["project_of"]
@@ -1047,7 +1046,7 @@ func _pan_by(screen_delta: Vector2) -> void:
 func _dot_at(at: Vector2) -> String:
 	if belt_line.is_empty() or not belt.visible:
 		return ""
-	return FactoryWorld.token_at(belt.drawn_tokens(), belt.to_local(at), DOT_SLACK_PX / zoom)
+	return Line.token_at(belt.drawn_tokens(), belt.to_local(at), DOT_SLACK_PX / zoom)
 
 
 ## A press on a pipeline dot selects its task (the plugins' task card opens on
@@ -1065,10 +1064,10 @@ func _click_dot(at: Vector2) -> bool:
 ## core code because no plugin element follows the pointer over the floor.
 func _show_tip(screen_at: Vector2, card_hit: String) -> void:
 	var key := _dot_at(screen_to_world(screen_at)) if card_hit == "" else ""
-	var token = FactoryWorld.token_of(FactoryWorld.box_of(factory, project), key) if key != "" else null
+	var token = Line.token_of(Line.box_of(factory, project), key) if key != "" else null
 	_tip.visible = token != null
 	if token != null:
-		_tip.text = FactoryWorld.tooltip_text(token, Time.get_unix_time_from_system())
+		_tip.text = Line.tooltip_text(token, Time.get_unix_time_from_system())
 		_tip.position = screen_at + TIP_OFFSET
 
 
@@ -1217,7 +1216,7 @@ func _placed_rects() -> Array:
 	var out := []
 	var terminals: Dictionary = attention.without_settled(feed.terminals)
 	var screen := get_viewport_rect().size
-	var placed := Family.arrange(terminals, Cell.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line)
+	var placed := FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line)
 	for box in placed["projects"]:
 		if not spots["projects"].has(box["name"]):
 			continue
@@ -1430,7 +1429,7 @@ func _save_view() -> void:
 # --- heads-up display ------------------------------------------------------
 
 func line_tokens() -> int:
-	var box = FactoryWorld.box_of(factory, project)
+	var box = Line.box_of(factory, project)
 	return 0 if box == null else box["tokens"].size()
 
 
