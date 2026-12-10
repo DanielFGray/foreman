@@ -36,10 +36,11 @@ func show_floor(next: Dictionary) -> void:
 func _draw() -> void:
 	var font := Fonts.ui()
 	var z := maxf(zoom, 0.001)
+	var plate_edges := PackedVector2Array()
 	for box in boxes:
 		var r: Rect2 = box["rect"].grow(FloorPlan.PROJECT_MARGIN)
 		draw_rect(r, Colours.role("project_fill"))
-		draw_rect(r, Colours.role("project_edge"), false, 4.0)
+		_outline(plate_edges, r)
 		var entry: Dictionary = states.get(box["name"], {})
 		if not entry.is_empty():
 			var colour := Colours.pick("status_", entry["state"])
@@ -53,6 +54,7 @@ func _draw() -> void:
 			draw_rect(button, Colours.role("plate"))
 			draw_rect(button, Colours.role("project_edge"), false, 4.0)
 			draw_string(font, button.position + Vector2(40, 90), "Tidy", HORIZONTAL_ALIGNMENT_LEFT, button.size.x - 80, 80, Colours.role("text"))
+	_lines(plate_edges, Colours.role("project_edge"), 4.0)
 	for belt in belts:
 		_draw_belt(belt)
 	if not drawing.is_empty():
@@ -67,19 +69,44 @@ func _draw() -> void:
 ## larger; the stacks on the blocks stand on top (`tower.gd`).
 func _draw_line() -> void:
 	var s := Line.SCALE
+	# Wires and outlines are batched into one command per colour and width.
+	var front := PackedVector2Array()
+	var back := PackedVector2Array()
 	for wire in drawing["wires"]:
-		var points := PackedVector2Array()
+		var into := back if wire["back"] else front
+		var prev := Vector2.INF
 		for p in wire["points"]:
-			points.append(line_origin + Vector2(p[0], p[1]) * s)
-		var colour := Colours.role("wire") if not wire["back"] else Color(Colours.role("wire"), 0.5)
-		draw_polyline(points, colour, 3.0 * s * 0.5, false)
+			var at := line_origin + Vector2(p[0], p[1]) * s
+			if prev != Vector2.INF:
+				into.append(prev)
+				into.append(at)
+			prev = at
+	_lines(front, Colours.role("wire"), 3.0 * s * 0.5)
+	_lines(back, Color(Colours.role("wire"), 0.5), 3.0 * s * 0.5)
+	var edges := PackedVector2Array()
 	for block in drawing["blocks"]:
 		var r := Line.rect_of(block)
 		var rect := Rect2(line_origin + r.position * s, r.size * s)
 		draw_rect(rect, Colours.pick("block_", block["kind"]))
-		draw_rect(rect, Colours.role("block_edge"), false, 6.0)
+		_outline(edges, rect)
+	_lines(edges, Colours.role("block_edge"), 6.0)
 	for leader in leaders:
 		draw_line(line_origin + leader["from"], line_origin + leader["to"], Color(Colours.role("leader"), 0.6), 8.0)
+
+
+## `draw_multiline` that accepts no segments.
+func _lines(points: PackedVector2Array, colour: Color, width: float) -> void:
+	if not points.is_empty():
+		draw_multiline(points, colour, width)
+
+
+## Appends the four sides of `rect` as segments.
+static func _outline(into: PackedVector2Array, rect: Rect2) -> void:
+	var a := rect.position
+	var b := Vector2(rect.end.x, rect.position.y)
+	var c := rect.end
+	var d := Vector2(rect.position.x, rect.end.y)
+	into.append_array([a, b, b, c, c, d, d, a])
 
 
 func _draw_belt(belt: Dictionary) -> void:
