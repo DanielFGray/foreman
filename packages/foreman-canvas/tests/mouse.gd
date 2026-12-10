@@ -151,12 +151,12 @@ func focus(address: String):
 func cell_point(card, col: int, row: int) -> Vector2:
 	var texel: Vector2 = (Vector2(Cell.TERM_PAD, Cell.TERM_PAD) + (Vector2(col, row) + Vector2(0.5, 0.5)) * Cell.cell_px(card._font))
 	var world: Vector2 = card.position + card._sprite.position + texel * card._sprite.scale
-	return (world - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	return canvas.world_to_screen(world)
 
 
 func click(card, fraction: Vector2) -> void:
 	var world: Vector2 = card.position + card.frame_size() * fraction
-	var at: Vector2 = (world - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	var at: Vector2 = canvas.world_to_screen(world)
 	push(button(at, true))
 	push(button(at, false))
 	await frames(60)

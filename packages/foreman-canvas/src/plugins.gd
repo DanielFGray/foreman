@@ -74,6 +74,10 @@ var _lists := {}
 ## The world a world slot's views stand in: a node in world space, under the
 ## camera. The canvas sets it; without it a world slot has nowhere to go.
 var world: Node2D
+## Maps a floor point to the flat plane `world` lies in: a world view stands
+## upright on the screen, so its place follows the floor under any tilt, and
+## its shape does not.
+var to_flat := func(point: Vector2) -> Vector2: return point
 ## The container each world's views go in, by project name.
 var _worlds := {}
 ## The world's project boxes, name -> the world rectangle it stands in.
@@ -286,7 +290,7 @@ func _place_world(project: String) -> void:
 	var holder: Node2D = _worlds[project]
 	if _world_boxes.has(project):
 		var box: Rect2 = _world_boxes[project]
-		holder.position = box.position + Vector2(FloorPlan.PROJECT_HEADER_X, FloorPlan.PROJECT_HEADER_Y)
+		holder.position = to_flat.call(box.position + Vector2(FloorPlan.PROJECT_HEADER_X, FloorPlan.PROJECT_HEADER_Y))
 
 
 func _close(id: String) -> void:
@@ -364,6 +368,7 @@ func _update_world_detail(zoom: float) -> void:
 		return
 	for project in _worlds:
 		_worlds[project].scale = Vector2.ONE / zoom
+		_place_world(project)
 
 
 func _send_floor() -> void:

@@ -36,7 +36,6 @@ const P_CARD := 30
 ## - live: address -> true for a card that draws its own title
 ## - selected: the selected card's address, "" for none
 ## - groups: `FloorPlan.task_groups`
-## - needs: project -> how many factory tasks need the operator
 ## Returns { towers, belts, labels }.
 static func build(model: Dictionary) -> Dictionary:
 	var states := Attention.project_states(model["terminals"])
@@ -48,23 +47,21 @@ static func build(model: Dictionary) -> Dictionary:
 		regions[box["name"]] = box["rect"]
 		var name: String = box["name"]
 		var entry: Dictionary = states.get(name, {})
-		var needs: int = int(entry.get("needs", 0)) + int(model["needs"].get(name, 0))
-		if needs > 0:
-			entry = { "state": "blocked", "needs": needs }
+		var needs: int = int(entry.get("needs", 0))
 		var fbox = Line.box_of(factory, name) if not factory.is_empty() else null
 		var rect: Rect2 = box["rect"]
 		towers.append({
 			"id": "project:" + name, "kind": "project", "project": name,
 			"rect": Rect2(Vector2(rect.end.x - TOWER_INSET.x - TOWER_SIDE, rect.position.y + TOWER_INSET.y), Vector2(TOWER_SIDE, TOWER_SIDE)),
 			"height": Heights.tower(entry, fbox),
-			"state": entry.get("state", "idle"), "needs": needs, "tokens": [],
+			"state": Heights.state_of(entry, fbox), "needs": needs, "tokens": [],
 		})
 		if needs > 0:
-			labels.append({ "id": "mark:" + name, "text": str(needs), "at": Vector2(rect.end.x, rect.position.y), "dy": -6.0, "px": 14.0, "priority": P_NEEDS, "kind": "mark" })
-		labels.append({ "id": "name:" + name, "text": name, "at": Vector2(rect.get_center().x, rect.position.y), "dy": 0.0, "px": 15.0, "priority": P_PROJECT, "kind": "project" })
+			labels.append({ "id": "mark:" + name, "text": str(needs), "area": rect, "dy": -6.0, "px": 14.0, "priority": P_NEEDS, "kind": "mark" })
+		labels.append({ "id": "name:" + name, "text": name, "area": rect, "dy": 0.0, "px": 15.0, "priority": P_PROJECT, "kind": "project" })
 		var stats := stats_text(fbox)
 		if stats != "":
-			labels.append({ "id": "stats:" + name, "text": stats, "at": Vector2(rect.get_center().x, rect.position.y), "dy": 18.0, "px": 12.0, "priority": P_STATS, "kind": "stats" })
+			labels.append({ "id": "stats:" + name, "text": stats, "area": rect, "dy": 18.0, "px": 12.0, "priority": P_STATS, "kind": "stats" })
 	var line: Dictionary = model["line"]
 	if not line.is_empty():
 		towers.append_array(_block_towers(model, line))
@@ -89,7 +86,8 @@ static func stats_text(fbox: Variant) -> String:
 		return ""
 	var lanes := {}
 	for token in fbox["tokens"]:
-		lanes[token["lane"]] = lanes.get(token["lane"], 0) + 1
+		var lane: String = token.get("lane", "")
+		lanes[lane] = lanes.get(lane, 0) + 1
 	var parts := []
 	for pair in [["queue", "queued"], ["authoring", "writing"], ["review", "in review"], ["blocked", "blocked"], ["needs-you", "need you"]]:
 		if lanes.get(pair[0], 0) > 0:

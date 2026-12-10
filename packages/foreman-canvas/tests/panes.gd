@@ -186,7 +186,7 @@ func grid_of(record: Dictionary) -> Vector2i:
 
 
 func to_screen(p: Vector2) -> Vector2:
-	return (p - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	return canvas.world_to_screen(p)
 
 
 func click(at: Vector2, down: bool) -> InputEventMouseButton:

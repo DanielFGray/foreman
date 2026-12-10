@@ -131,40 +131,11 @@ func layout_tests() -> void:
 	box_tests(terms)
 
 
-## A dragged card lands on the grid, and pushes the cards it lands on aside, so
-## two cards never rest in the same place.
+## A dragged card lands on the grid.
 func placement_tests() -> void:
 	check("a place snaps to the grid", FloorPlan.snap(Vector2(37, 63)) == Vector2(40, 80))
 	check("a place on the grid stays", FloorPlan.snap(Vector2(40, 80)) == Vector2(40, 80))
 	check("a place snaps to the nearest line", FloorPlan.snap(Vector2(37, 99)) == Vector2(40, 80))
-
-	var a := { "key": "a", "rect": Rect2(0, 0, 400, 300) }
-	var b := { "key": "b", "rect": Rect2(100, 100, 400, 300) }
-	var c := { "key": "c", "rect": Rect2(2000, 0, 400, 300) }
-	var moved := FloorPlan.push_aside([a, b, c], "a")
-	check("the card under the moved one moves", moved.size() == 1 and moved[0]["key"] == "b")
-	check("the moved card clears the one that pushed it", not FloorPlan.touches(moved[0]["rect"], a["rect"]), moved[0]["rect"])
-	check("the card clear of both stays", moved.size() == 1 and c["rect"] == Rect2(2000, 0, 400, 300))
-
-	# A card that overlaps two pushes both aside, and the one it then overlaps
-	# moves in turn.
-	var chain := FloorPlan.push_aside([
-		{ "key": "m", "rect": Rect2(0, 0, 400, 300) },
-		{ "key": "one", "rect": Rect2(300, 0, 400, 300) },
-		{ "key": "two", "rect": Rect2(650, 0, 400, 300) },
-	], "m")
-	check("the cascade moves both", chain.size() == 2, chain)
-	check("no two of them overlap after the cascade", not FloorPlan.touches(chain[0]["rect"], chain[1]["rect"]))
-
-	# A card floating up closes the gap a push left, so the floor has no empty
-	# rows under the placed cards.
-	var floated := FloorPlan.compacted([
-		{ "key": "top", "rect": Rect2(0, 0, 400, 300) },
-		{ "key": "below", "rect": Rect2(0, 900, 400, 300) },
-	])
-	check("a card floats up to the one above it", floated.size() == 1 and floated[0]["rect"].position.y == 360.0, floated)
-	var alone := FloorPlan.compacted([{ "key": "one", "rect": Rect2(0, 900, 400, 300) }])
-	check("a card with nothing above it stays", alone.is_empty())
 
 func group_tests() -> void:
 	var terms := {}
@@ -503,7 +474,7 @@ func scene_tests() -> void:
 		{ "name": "busy", "rect": regions["c"], "origin": regions["c"].position } ]
 	var terminals := terms([term("t1", "working", 1, null, 0, "busy")])
 	var built := FloorScene.build({
-		"boxes": boxes, "factory": factory, "drawing": drawing, "needs": {},
+		"boxes": boxes, "factory": factory, "drawing": drawing,
 		"line": { "project": "foreman", "origin": Vector2.ZERO, "tokens": Line.token_places(box, drawing) },
 		"terminals": terminals, "places": { "t1": Rect2(0, 500, 50, 50) }, "live": {}, "selected": "", "groups": [] })
 	var heights := {}

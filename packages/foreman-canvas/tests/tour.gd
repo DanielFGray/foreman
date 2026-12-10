@@ -3,8 +3,12 @@
 ## streams have spoken, each token stands inside the block foreman placed
 ## it at (its `node`, matched by block id or a composite's `covers`), a token
 ## at no block is not drawn, and each agent card on the line is the terminal
-## a token at that block names, under that block. Then it tours the result in
-## screenshots for a reader to check by eye.
+## a token at that block names, under that block. Then it tours the result at
+## each band (overview, floor, live, 1:1), at 1920x1080, and saves a screenshot
+## of each. At every band no two drawn labels intersect; the floor is
+## isometric at the first two bands and flat at the last two; foreman's queue
+## is the tallest stack; a project with work stands higher than an idle one;
+## and each `Factory.links` entry has one belt.
 ##
 ## The canvas runs whole, with its UI client unconnected: each recorded value
 ## goes in as the Chunk the server would send, through the client's own
@@ -12,13 +16,15 @@
 ## Pipeline stream gets the latest recorded value of its project when the
 ## canvas opens it, as the server pushes one at once.
 ##
-## Run under a display (token places are read back from the rendered MultiMesh):
+## Run under a display of at least 1920x1080 (the tokens are read back from the
+## towers that draw them):
 ##   xvfb-run godot --path . --script res://tests/tour.gd -- <recording.jsonl> [<screenshot dir>]
 extends SceneTree
 
 const Terminals := preload("res://src/terminals.gd")
 const FloorPlan := preload("res://src/floor_plan.gd")
 const Line := preload("res://src/line.gd")
+const Bands := preload("res://src/bands.gd")
 
 var failures := 0
 var count := 0
@@ -46,7 +52,7 @@ func _init() -> void:
 		printerr("usage: tour.gd -- <recording.jsonl> [<screenshot dir>]")
 		quit(2)
 		return
-	root.size = Vector2i(1600, 1000)
+	root.size = Vector2i(1920, 1080)
 	canvas = load("res://src/canvas.tscn").instantiate()
 	stub = Node.new()
 	stub.set_script(_stub_feed())
@@ -109,7 +115,8 @@ func _send(id: String, value) -> void:
 		await process_frame
 
 
-## The checks for one reading. The expected block comes from the recording
+## The checks for one reading, with the camera flat, where a token's flat place is its floor place.
+## The expected block comes from the recording
 ## alone: the token's `node` and the drawing's blocks.
 func check_reading(factory: Dictionary, shown: Dictionary) -> void:
 	var project: String = canvas.project
@@ -123,13 +130,14 @@ func check_reading(factory: Dictionary, shown: Dictionary) -> void:
 	for one in factory["boxes"]:
 		if one["project"] == project:
 			box = one
-	canvas.belt.finish_move()
-	var origin: Vector2 = canvas.belt.position
+	look(0.5, canvas.pos)
+	var origin: Vector2 = canvas.belt_line.get("origin", Vector2.ZERO)
+	var drawn_all: Dictionary = canvas.drawn_tokens()
 	var s := Line.SCALE
 	var by_terminal := {}
 	for token in box["tokens"]:
 		var block = _block(drawing, token["node"])
-		var drawn: Vector2 = canvas.belt.token_position(token["key"])
+		var drawn: Vector2 = drawn_all[token["key"]]["at"] if drawn_all.has(token["key"]) else Vector2.INF
 		if token["node"] == null:
 			tokens_off += 1
 			check("token at no block is not drawn", drawn == Vector2.INF, token["key"])
@@ -139,7 +147,7 @@ func check_reading(factory: Dictionary, shown: Dictionary) -> void:
 			continue
 		tokens_on_blocks += 1
 		var rect := _scaled(block, s)
-		check("token inside its block", drawn != Vector2.INF and rect.has_point(drawn),
+		check("token inside its block", drawn != Vector2.INF and rect.has_point(drawn - origin),
 			"%s at %s, block %s %s" % [token["key"], drawn, block["id"], rect])
 		if token["terminal"] != null:
 			by_terminal[token["terminal"]] = block
@@ -159,7 +167,7 @@ func check_reading(factory: Dictionary, shown: Dictionary) -> void:
 		check("card %s stands below the drawing" % terminal,
 			card_rect.position.y >= origin.y + float(drawing["height"]) * s, card_rect)
 		var leader_ok := false
-		for leader in canvas.belt.leaders:
+		for leader in canvas.belt_line["leaders"]:
 			if leader["block"] == block["id"] and _scaled(block, s).grow(1.0).has_point(leader["from"]):
 				leader_ok = leader["to"].y <= card_rect.position.y - origin.y + 1.0
 		check("a leader joins card %s to its block" % terminal, leader_ok)
@@ -201,25 +209,101 @@ static func _scaled(block: Dictionary, s: float) -> Rect2:
 	return Rect2(Vector2(block["x"], block["y"]) * s, Vector2(block["w"], block["h"]) * s)
 
 
+## The four bands, each with a zoom inside it.
+func bands() -> Array:
+	return [[Bands.OVERVIEW, 0.1], [Bands.FLOOR, 0.17], [Bands.LIVE, 0.3], [Bands.EXACT, canvas._snapped_zoom(1.0)]]
+
+
+## Looks at the project's line from each band: what each band must show, and a
+## screenshot to look at by eye.
 func tour(out: String) -> void:
 	DirAccess.make_dir_recursive_absolute(out)
-	canvas.fit(canvas._all_bounds(), true)
-	await frames(30)
-	shot(out, "1-all")
+	var factory: Dictionary = canvas.factory
+	check_stands(factory)
+	var centre := Vector2.ZERO
 	for box in canvas.project_boxes:
 		if box["name"] == canvas.project:
-			canvas.fit(box["rect"], true)
-	await frames(60)
-	shot(out, "2-line")
-	var line: Dictionary = canvas.belt_line.get("blocks", {})
-	if not line.is_empty():
-		canvas.fit(canvas.places[line.keys()[0]], true)
+			centre = box["rect"].get_center()
+	var cards: Dictionary = canvas.belt_line.get("blocks", {})
+	var at_card: Vector2 = centre if cards.is_empty() else canvas.places[cards.keys()[0]].get_center()
+	for one in bands():
+		look(one[1], centre if one[0] in [Bands.OVERVIEW, Bands.FLOOR] else at_card)
+		await frames(20)
+		var band: String = one[0]
+		var snapped: bool = band == Bands.EXACT
+		check("%s: the zoom is in the band" % band, Bands.band_of(canvas.zoom, snapped) == band, canvas.zoom)
+		if band in [Bands.OVERVIEW, Bands.FLOOR]:
+			check("%s: the floor is isometric" % band, canvas.tilt == 1.0 and canvas.world.transform != Transform2D.IDENTITY, canvas.tilt)
+		else:
+			check("%s: the floor is flat" % band, canvas.tilt == 0.0 and canvas.world.transform == Transform2D.IDENTITY, canvas.tilt)
+		check_labels(band)
+		shot(out, "%d-%s" % [bands().find(one) + 1, band.replace(":", "to")])
+	if not canvas.belt_line.get("blocks", {}).is_empty():
+		canvas.fit(canvas.places[canvas.belt_line["blocks"].keys()[0]], true)
 		await frames(90)
-		shot(out, "3-card")
+		shot(out, "5-card")
+
+
+## The tallest stack is foreman's queue; a project with work stands above an
+## idle one; every link has one belt.
+func check_stands(factory: Dictionary) -> void:
+	var towers: Array = canvas._scene["towers"]
+	var tallest := {}
+	for tower in towers:
+		if tallest.is_empty() or tower["height"] > tallest["height"]:
+			tallest = tower
+	check("the tallest stack is the queue of the project with the longest one", tallest.get("kind") == "block" and tallest.get("project") == "foreman" and tallest.get("block_kind") == "source", tallest.get("id"))
+	var working := 0.0
+	var idle := INF
+	for tower in towers:
+		if tower["kind"] != "project":
+			continue
+		if tower["state"] in ["working", "blocked"]:
+			working = maxf(working, tower["height"])
+		elif tower["state"] == "idle":
+			idle = minf(idle, tower["height"])
+	check("a project with work stands higher than an idle one", idle == INF or working > idle, [working, idle])
+	var regions := {}
+	for box in canvas.project_boxes:
+		regions[box["name"]] = true
+	var drawn := 0
+	for link in factory["links"]:
+		if not (regions.has(link["from"]) and regions.has(link["to"]) and link["from"] != link["to"]):
+			continue
+		drawn += 1
+		var belts: Array = canvas._scene["belts"].filter(func(b): return b["from"] == link["from"] and b["to"] == link["to"])
+		check("link %s waits for %s has one belt" % [link["from"], link["to"]], belts.size() == 1, belts.size())
+	check("the recording has links to draw", drawn > 0)
+	check("there is no belt but for a link", canvas._scene["belts"].size() == drawn, [canvas._scene["belts"].size(), drawn])
+
+
+## No two labels on screen touch.
+func check_labels(band: String) -> void:
+	var drawn: Array = canvas.labels.drawn
+	check("%s: labels are drawn" % band, not drawn.is_empty())
+	var clashes := 0
+	for i in drawn.size():
+		for j in range(i + 1, drawn.size()):
+			if drawn[i]["rect"].intersects(drawn[j]["rect"]):
+				clashes += 1
+				printerr("clash at %s: %s %s / %s %s" % [band, drawn[i]["text"], drawn[i]["rect"], drawn[j]["text"], drawn[j]["rect"]])
+	check("%s: no two labels intersect" % band, clashes == 0, clashes)
+	var stats := drawn.filter(func(l): return l["kind"] == "stats").map(func(l): return l["id"])
+	check("%s: a project's stats row is drawn once" % band, stats.size() == len(Array(stats).filter(func(id): return stats.count(id) == 1)))
 
 
 func shot(out: String, name: String) -> void:
 	root.get_texture().get_image().save_png(out.path_join(name + ".png"))
+
+
+## Puts the camera at `zoom` over floor point `at`, at once.
+func look(zoom: float, at: Vector2) -> void:
+	canvas.zoom = zoom
+	canvas.goal_zoom = zoom
+	canvas.pos = at
+	canvas.goal_pos = at
+	canvas.anchor = null
+	canvas.rest_camera()
 
 
 func frames(n: int) -> void:

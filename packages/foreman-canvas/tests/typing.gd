@@ -53,7 +53,7 @@ func _init() -> void:
 	await frames(60)
 	check("card is live", card.is_live())
 
-	var screen_point: Vector2 = (card.position + card.size() * 0.5 - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	var screen_point: Vector2 = canvas.world_to_screen(card.position + card.size() * 0.5)
 	root.push_input(_click(screen_point, true))
 	root.push_input(_click(screen_point, false))
 	await frames(90)

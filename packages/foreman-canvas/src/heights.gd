@@ -21,17 +21,21 @@ static func stack(count: int) -> float:
 	return STACK_UNIT * log(1.0 + count) / log(2.0)
 
 
-## The height of a project's tower. `entry` is `Attention.project_states`'s row
-## for the project ({} when no terminal belongs to it); `box` is the project's
+## The state a project shows: `entry` is `Attention.project_states`'s row for
+## the project ({} when no terminal belongs to it); `box` is the project's
 ## Factory box (null when it has none), whose running tasks count as work.
-static func tower(entry: Dictionary, box: Variant) -> float:
+static func state_of(entry: Dictionary, box: Variant) -> String:
 	var state: String = entry.get("state", "idle")
 	if state == "idle" and box != null:
 		for token in box["tokens"]:
 			if token["state"] == "running":
-				state = "working"
-				break
-	return TOWER.get(state, TOWER["idle"])
+				return "working"
+	return state
+
+
+## The height of a project's tower, for the state `state_of` gives.
+static func tower(entry: Dictionary, box: Variant) -> float:
+	return TOWER.get(state_of(entry, box), TOWER["idle"])
 
 
 ## How much of a height shows at `tilt` (0 flat top-down, 1 isometric): a flat

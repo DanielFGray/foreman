@@ -83,7 +83,7 @@ func _draw_line() -> void:
 
 
 func _draw_belt(belt: Dictionary) -> void:
-	var colour := Color(Colours.role("token_landed"), 0.7)
+	var colour := Color(Colours.role("token_landed"), 0.5)
 	var from: Vector2 = belt["start"]
 	var to: Vector2 = belt["end"]
 	var dir := (to - from).normalized()

@@ -409,13 +409,17 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, s), Colours.role("background"))
 	draw_rect(Rect2(0, 0, s.x, Cell.TITLE_H), Colours.role("surface") if not _hover else Colours.role("raised"))
 	draw_rect(Rect2(0, 0, 8, Cell.TITLE_H), accent)
-	draw_string(font, Vector2(22, 30), Terminals.title_of(record), HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.6, 22, Colours.role("text"))
-	var right := "%s  %s  %s" % [Terminals.program_of(record), status, address]
-	if Terminals.is_pinned(record):
-		right = "pinned  " + right
-	if Terminals.parent_of(record) != "":
-		right = "of %s  %s" % [Terminals.parent_of(record), right]
-	draw_string(font, Vector2(s.x * 0.6, 30), right.strip_edges(), HORIZONTAL_ALIGNMENT_RIGHT, s.x * 0.4 - 16, 18, Colours.role("muted"))
+	# A card that is not live is a few pixels tall on screen: its name is the
+	# canvas's label placer's, which keeps text from drawing over text.
+	var words := is_live()
+	if words:
+		draw_string(font, Vector2(22, 30), Terminals.title_of(record), HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.6, 22, Colours.role("text"))
+		var right := "%s  %s  %s" % [Terminals.program_of(record), status, address]
+		if Terminals.is_pinned(record):
+			right = "pinned  " + right
+		if Terminals.parent_of(record) != "":
+			right = "of %s  %s" % [Terminals.parent_of(record), right]
+		draw_string(font, Vector2(s.x * 0.6, 30), right.strip_edges(), HORIZONTAL_ALIGNMENT_RIGHT, s.x * 0.4 - 16, 18, Colours.role("muted"))
 	if is_armed() or closing:
 		draw_rect(Rect2(0, 0, s.x, Cell.TITLE_H), close_colour.darkened(0.45))
 		var what := "closing…" if closing else "click × again to close %s" % Terminals.program_of(record)
@@ -444,16 +448,10 @@ func _draw() -> void:
 	if preview != Vector2i.ZERO:
 		var p := Cell.card_size(preview, font_size)
 		draw_rect(Rect2(Vector2.ZERO, p), typing_colour, false, 4.0)
-		draw_string(font, p - Vector2(320, 24), "%d × %d" % [preview.x, preview.y], HORIZONTAL_ALIGNMENT_RIGHT, 300, 28, typing_colour)
-	if not badge.is_empty() and Colours.has(badge.get("role", "")):
+		if words:
+			draw_string(font, p - Vector2(320, 24), "%d × %d" % [preview.x, preview.y], HORIZONTAL_ALIGNMENT_RIGHT, 300, 28, typing_colour)
+	if words and not badge.is_empty() and Colours.has(badge.get("role", "")):
 		_draw_badge(font, s)
-	if not is_live():
-		var body := Rect2(0, Cell.TITLE_H, s.x, s.y - Cell.TITLE_H)
-		var label := Terminals.program_of(record)
-		if label == "":
-			label = address
-		var px := clampi(int(body.size.y / 5.0), 24, 260)
-		draw_string(font, Vector2(0, body.get_center().y + px * 0.35), label, HORIZONTAL_ALIGNMENT_CENTER, s.x, px, accent.darkened(0.15))
 
 
 ## The plugin's figure above the card's right end, and its tip over it while hovered.

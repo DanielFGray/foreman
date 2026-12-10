@@ -40,9 +40,8 @@ func _init() -> void:
 	stub.changed.emit(stub.terminals)
 	canvas._on_factory(_factory())
 	canvas._on_pipeline({ "drawing": _drawing() })
-	await until("the line is drawn", func(): return canvas.belt.token_keys().size() == 2 and canvas.belt.visible)
-	canvas.belt.finish_move()
-	canvas.fit(Rect2(canvas.belt.position, canvas.belt.size()), true)
+	await until("the line is drawn", func(): return canvas.drawn_tokens().size() == 2)
+	canvas.fit(Rect2(canvas.belt_line["origin"], canvas.belt_line["size"]), true)
 	canvas.rest_camera()
 	await process_frame
 
@@ -109,8 +108,7 @@ func until(what: String, ready: Callable) -> void:
 
 ## Where the dot of task `key` is on screen.
 func dot_on_screen(key: String) -> Vector2:
-	var world: Vector2 = canvas.belt.to_global(canvas.belt.token_position(key))
-	return (world - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	return canvas.flat_to_screen(canvas.drawn_tokens()[key]["at"])
 
 
 func _drawing() -> Dictionary:

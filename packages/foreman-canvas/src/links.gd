@@ -6,8 +6,8 @@
 ## to `from`'s, as wide as the number of waits.
 extends RefCounted
 
-const WIDTH_BASE := 30.0
-const WIDTH_PER_WAIT := 20.0
+const WIDTH_BASE := 12.0
+const WIDTH_PER_WAIT := 6.0
 
 
 ## One belt per link whose two regions are on the floor: { from, to, count,

@@ -1,6 +1,6 @@
 ## Every piece of text the floor draws, placed on screen by priority.
 ##
-## Each label has an anchor on the floor and a size in screen pixels. They are
+## Each label has an anchor on the floor (a point, or the region it names) and a size in screen pixels. They are
 ## placed highest priority first, and a label whose rectangle would touch one
 ## already placed is dropped, so text never draws over text at any band. The
 ## rectangles of the placed labels are `drawn`: what the screen shows, and what
@@ -29,13 +29,29 @@ func place(items: Array, to_screen: Callable, view: Rect2, hidden := {}) -> void
 		if hidden.has(item["id"]) or item["text"] == "":
 			continue
 		var size := font.get_string_size(item["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(item["px"]))
-		var anchor: Vector2 = to_screen.call(item["at"]) + Vector2(0, item["dy"])
+		var anchor := Vector2.INF
+		if item.has("area"):
+			# A region's name stays over the part of the region that is on screen.
+			var seen := _screen_box(item["area"], to_screen).intersection(view)
+			if seen.size.x <= 0.0 or seen.size.y <= 0.0:
+				continue
+			anchor = Vector2(seen.get_center().x, seen.position.y) + Vector2(0, item["dy"])
+		else:
+			anchor = to_screen.call(item["at"]) + Vector2(0, item["dy"])
 		var centred: bool = item["kind"] in ["project", "stats"]
 		var rect := Rect2(Vector2(anchor.x - (size.x * 0.5 if centred else 0.0), anchor.y), Vector2(size.x, item["px"] * 1.3)).grow(PAD)
 		if not view.encloses(rect) or _touches(rect):
 			continue
 		drawn.append({ "id": item["id"], "text": item["text"], "rect": rect, "px": item["px"], "priority": item["priority"], "kind": item["kind"] })
 	queue_redraw()
+
+
+## The screen rectangle that holds a floor rectangle's four corners.
+func _screen_box(area: Rect2, to_screen: Callable) -> Rect2:
+	var box := Rect2(to_screen.call(area.position), Vector2.ZERO)
+	for corner in [Vector2(area.end.x, area.position.y), area.end, Vector2(area.position.x, area.end.y)]:
+		box = box.expand(to_screen.call(corner))
+	return box
 
 
 func _touches(rect: Rect2) -> bool:

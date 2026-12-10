@@ -133,13 +133,13 @@ func hc_get(name: String) -> Dictionary:
 
 
 func to_screen(p: Vector2) -> Vector2:
-	return (p - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	return canvas.world_to_screen(p)
 
 
 ## The screen point over the middle of a terminal cell (as tests/mouse.gd does).
 func cell_point(card, col: int, row: int) -> Vector2:
 	var texel: Vector2 = (Vector2(Cell.TERM_PAD, Cell.TERM_PAD) + (Vector2(col, row) + Vector2(0.5, 0.5)) * Cell.cell_px(card._font))
-	return (card.position + card._sprite.position + texel * card._sprite.scale - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	return canvas.world_to_screen(card.position + card._sprite.position + texel * card._sprite.scale)
 
 
 func push(event: InputEvent) -> void:
