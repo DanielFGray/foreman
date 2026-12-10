@@ -30,6 +30,7 @@ func _init() -> void:
 	parse_tests()
 	fold_tests()
 	layout_tests()
+	region_tests()
 	placement_tests()
 	group_tests()
 	neighbour_tests()
@@ -262,6 +263,86 @@ func box_tests(terms: Dictionary) -> void:
 	check("a FloorLayout value fits the schema", JsonSchema.check(layout, Contract.schema_of("FloorLayout")) == "")
 	check("its places are the canvas's spots", FloorPlan.spots_of(layout) == { "projects": { "alpha": Vector2(4, 6) }, "terminals": { a0_key: Vector2(-1, 2) } })
 	check("a value with no canvas has no spots", FloorPlan.spots_of({ "cards": {} }) == FloorPlan.no_spots())
+
+
+## Regions never intersect: a pinned region is an obstacle the flow steps past,
+## and a drag offers only free positions.
+func region_tests() -> void:
+	# The saved floor pins two projects where the flow would start; three more
+	# arrive unpinned. Flowing from the origin without testing the pinned
+	# regions put four pairs on top of each other.
+	var terms := {}
+	for name in ["advent", "build", "dotfiles", "stompbox", "tavern"]:
+		for i in 3:
+			var address := "%s%d" % [name, i]
+			terms[address] = { "address": address, "created_ms": 5, "cols": 80, "rows": 24, "cwd": "/w/" + name }
+	var sizes := Cell.sizes_of(terms, 14)
+	var spots := { "projects": { "advent": Vector2(3000, 0), "build": Vector2(-200, -100) }, "terminals": {} }
+	var placed := FloorPlan.arrange(terms, sizes, spots)
+	check("a project spot stands where it was put", placed["projects"][0]["origin"] == Vector2(3000, 0), placed["projects"][0])
+	check("the fixture has no intersecting regions", _intersecting(placed["projects"]) == 0, _intersecting(placed["projects"]))
+	var flow_start := Rect2(Vector2.ZERO, Vector2(10, 10))
+	check("a pinned region lies where the flow starts", placed["projects"][1]["rect"].intersects(flow_start), placed["projects"][1]["rect"])
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var worst := 0
+	for round in 300:
+		var many := {}
+		var count_of := rng.randi_range(2, 9)
+		for p in count_of:
+			for i in rng.randi_range(1, 6):
+				var address := "p%d_%d" % [p, i]
+				many[address] = { "address": address, "created_ms": 5, "cols": rng.randi_range(40, 160), "rows": rng.randi_range(10, 50), "cwd": "/w/p%d" % p }
+		var many_sizes := Cell.sizes_of(many, 14)
+		# Pinned regions are placed by the same rule a drag uses, so they do
+		# not overlap each other; the rest flow.
+		var random_spots := { "projects": {}, "terminals": {} }
+		var obstacles: Array[Rect2] = []
+		for p in count_of:
+			if rng.randf() < 0.5:
+				continue
+			var name := "p%d" % p
+			var alone := FloorPlan.arrange(_only(many, name), many_sizes)
+			var size: Vector2 = alone["projects"][0]["rect"].size
+			var offset: Vector2 = alone["projects"][0]["rect"].position - alone["projects"][0]["origin"]
+			var at := FloorPlan.nearest_free(size, Vector2(rng.randf_range(-800, 4000), rng.randf_range(-800, 3000)), obstacles)
+			obstacles.append(Rect2(at, size))
+			random_spots["projects"][name] = at - offset
+		var arranged := FloorPlan.arrange(many, many_sizes, random_spots)
+		worst = maxi(worst, _intersecting(arranged["projects"]))
+	check("random pinned and flowed sets give no intersecting regions", worst == 0, worst)
+
+	# A drag offers only free positions, and previews the nearest.
+	var walls: Array[Rect2] = [Rect2(0, 0, 1000, 800), Rect2(1300, 0, 1000, 800)]
+	var size := Vector2(600, 400)
+	var offered := FloorPlan.free_spots(size, Vector2(500, 300), walls)
+	var all_free := not offered.is_empty()
+	for at in offered:
+		for wall in walls:
+			all_free = all_free and not Rect2(at, size).intersects(wall)
+	check("every offered position clears every region", all_free)
+	var drop := FloorPlan.nearest_free(size, Vector2(500, 300), walls)
+	check("a drop on a region lands at the nearest free position", not Rect2(drop, size).intersects(walls[0]) and offered.all(func(at): return at.distance_squared_to(Vector2(500, 300)) >= drop.distance_squared_to(Vector2(500, 300)) - 0.001), drop)
+	check("a drop on free floor stays", FloorPlan.nearest_free(size, Vector2(5000, 5000), walls) == Vector2(5000, 5000))
+
+
+func _only(terms: Dictionary, project: String) -> Dictionary:
+	var out := {}
+	for address in terms:
+		if Terminals.project_of(terms[address]) == project:
+			out[address] = terms[address]
+	return out
+
+
+## How many pairs of regions in `projects` (arrange's list) intersect.
+func _intersecting(projects: Array) -> int:
+	var n := 0
+	for i in projects.size():
+		for j in range(i + 1, projects.size()):
+			if projects[i]["rect"].intersects(projects[j]["rect"]):
+				n += 1
+	return n
 
 
 func lod_tests() -> void:

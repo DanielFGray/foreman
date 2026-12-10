@@ -70,6 +70,12 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 			area += padded.x * padded.y
 	var wrap := sqrt(area * aspect)
 
+	# Pinned regions are obstacles: every region a flowed one could land on is
+	# in `taken` before the flow starts, and each flowed region joins it.
+	var taken: Array[Rect2] = []
+	for project in names:
+		if pinned.has(project):
+			taken.append(Rect2(pinned[project] + built[project].box.position, built[project].box.size))
 	var cards := {}
 	var projects := []
 	var cursor := Vector2.ZERO
@@ -81,16 +87,81 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 		if pinned.has(project):
 			origin = pinned[project]
 		else:
-			if cursor.x > 0.0 and cursor.x + box.size.x > wrap:
-				cursor = Vector2(0, cursor.y + row_h + PROJECT_GAP)
-				row_h = 0.0
-			origin = cursor - box.position
-			cursor.x += box.size.x + PROJECT_GAP
+			var found := _first_free(box.size, cursor, row_h, wrap, taken)
+			cursor = found["cursor"]
+			row_h = found["row_h"]
+			origin = found["at"] - box.position
+			taken.append(Rect2(found["at"], box.size))
+			cursor.x = found["at"].x + box.size.x + PROJECT_GAP
 			row_h = maxf(row_h, box.size.y)
 		for address in built_box.places:
 			cards[address] = Rect2(origin + built_box.places[address], sizes[address])
 		projects.append({ "name": project, "rect": Rect2(origin + box.position, box.size), "origin": origin })
 	return { "cards": cards, "projects": projects, "project_of": project_of }
+
+
+
+## Where a flowed region of `size` goes: scanning from `cursor` along its row,
+## wrapping at `wrap`, the first place whose plate clears every rect in
+## `taken`. Returns { at, cursor, row_h }: `cursor` and `row_h` are the scan's
+## state at `at`, so the next region carries on from it.
+static func _first_free(size: Vector2, cursor: Vector2, row_h: float, wrap: float, taken: Array[Rect2]) -> Dictionary:
+	# Each step moves right past one rect or down a row, and there are finitely
+	# many rects, so the scan ends; the cap guards a bug here freezing the floor.
+	for _step in 100000:
+		if cursor.x > 0.0 and cursor.x + size.x > wrap:
+			cursor = Vector2(0, cursor.y + row_h + PROJECT_GAP)
+			row_h = 0.0
+		var blocker = _blocking(Rect2(cursor, size), taken)
+		if blocker == null:
+			return { "at": cursor, "cursor": cursor, "row_h": row_h }
+		var past: Rect2 = blocker
+		row_h = maxf(row_h, past.end.y - cursor.y)
+		cursor.x = past.end.x + PROJECT_GAP
+		if cursor.x + size.x > wrap:
+			cursor = Vector2(0, cursor.y + maxf(row_h, 1.0) + PROJECT_GAP)
+			row_h = 0.0
+	return { "at": cursor, "cursor": cursor, "row_h": row_h }
+
+
+## The first rect of `taken` whose plate `region`'s plate touches, or null.
+static func _blocking(region: Rect2, taken: Array[Rect2]):
+	for other in taken:
+		if region.grow(PROJECT_MARGIN).intersects(other.grow(PROJECT_MARGIN)):
+			return other
+	return null
+
+
+## Every position where a region of `size` clears all of `obstacles`, among the
+## ones a drag can reach: the wanted position, and the positions that touch an
+## obstacle's edge (one plate gap away) in either axis. Pure candidates, in no
+## order; a region at any of them intersects nothing.
+static func free_spots(size: Vector2, want: Vector2, obstacles: Array[Rect2]) -> Array[Vector2]:
+	var gap := PROJECT_MARGIN * 2.0
+	var xs: Array[float] = [want.x]
+	var ys: Array[float] = [want.y]
+	for o in obstacles:
+		xs.append_array([o.position.x - size.x - gap, o.end.x + gap])
+		ys.append_array([o.position.y - size.y - gap, o.end.y + gap])
+	var out: Array[Vector2] = []
+	for x in xs:
+		for y in ys:
+			var at := Vector2(x, y)
+			if _blocking(Rect2(at, size), obstacles) == null:
+				out.append(at)
+	return out
+
+
+## The free spot nearest `want`: what a region drag previews and drops at.
+static func nearest_free(size: Vector2, want: Vector2, obstacles: Array[Rect2]) -> Vector2:
+	var best := want
+	var best_cost := INF
+	for at in free_spots(size, want, obstacles):
+		var cost := at.distance_squared_to(want)
+		if cost < best_cost:
+			best = at
+			best_cost = cost
+	return best
 
 
 ## The order a project's cards flow in (`Terminals.before`).
