@@ -272,6 +272,14 @@ export const AgentRole = Schema.Literals(["author", "review"]);
 export type AgentRole = Schema.Schema.Type<typeof AgentRole>;
 
 /**
+ * The environment variable that names an agent's role to the commands it runs.
+ * A task can have one open run per role at once (a reviewer reads while the
+ * author's pane waits for a correction), so a command that acts on "the task's
+ * open run" needs the caller's role to pick the right one.
+ */
+export const ROLE_ENV = "FOREMAN_ROLE";
+
+/**
  * A task's workspace, as the multiplexer currently sees it.
  *
  * Carries no role. The task store records author and active-reviewer labels;

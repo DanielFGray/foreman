@@ -29,7 +29,7 @@ import {
   rowFor,
 } from "./actions.ts";
 import { Dispatcher, type FleetState, freeSlots, notAuthored } from "./dispatcher/index.ts";
-import { Fleet, terminalOf, untilNotWorking } from "./fleet.ts";
+import { AgentRole, Fleet, ROLE_ENV, terminalOf, untilNotWorking } from "./fleet.ts";
 import { roundsOf } from "./lap.ts";
 import { callerReference, REF, Records } from "./records.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
@@ -634,13 +634,20 @@ const exitNotes = Argument.String("notes").pipe(
 const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (args) =>
   Effect.gen(function* () {
     const text = Option.isSome(args.notes) ? (yield* prose(args.notes.value)).trim() : "";
+    // An agent's role comes from its environment; a person's shell has none,
+    // and names an exit on whichever agent run is open.
+    const fromEnv = process.env[ROLE_ENV];
+    const role = Schema.is(AgentRole)(fromEnv) ? fromEnv : undefined;
     const named = yield* (yield* Dispatcher).exit(
       args.id,
       args.name,
       text === "" ? Option.none() : Option.some(text),
+      role,
     );
     if (named._tag === "NoRun") {
-      return yield* new Refused({ detail: `${args.id} has no open agent run to name an exit on` });
+      return yield* new Refused({
+        detail: `${args.id} has no open ${role ?? "agent"} run to name an exit on`,
+      });
     }
     if (named._tag === "Undeclared") {
       return yield* new Refused({

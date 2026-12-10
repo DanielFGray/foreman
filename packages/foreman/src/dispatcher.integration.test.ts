@@ -865,9 +865,9 @@ const tick = (world: World) =>
   );
 
 /** Runs `foreman exit` for the agent of the task's open run. */
-const exit = (world: World, id: string, name: string) =>
+const exit = (world: World, id: string, name: string, role?: AgentRole) =>
   Effect.runPromise(
-    Dispatcher.use((dispatcher) => dispatcher.exit(id, name, Option.none())).pipe(
+    Dispatcher.use((dispatcher) => dispatcher.exit(id, name, Option.none(), role)).pipe(
       Effect.provide(layerFor(world)),
     ),
   );
@@ -2958,6 +2958,57 @@ describe("a route's workspace blocks", () => {
     expect(world.writes.indexOf("repository.catchUp")).toBeLessThan(
       world.writes.indexOf("repository.setup"),
     );
+  });
+
+  test("an author naming an exit after a correction round leaves the review run open, and the approval after it lands with no new author", async () => {
+    const task = item("ts-round-open", "open", []);
+    const world = new World(task);
+    const pane = (role: "author" | "review", state: WorkerState) => {
+      const current = world.workers.get(task.id)!;
+      const roles = new Map(current.roles).set(role, { state, since: undefined });
+      world.workers.set(task.id, { ...current, roles });
+    };
+
+    await tick(world);
+    onBranch(world, task.id)();
+    await exit(world, task.id, "done");
+    settled(world, task.id, "author");
+    await tick(world);
+    await tick(world);
+    expect(world.spawned.at(-1)).toEqual([task.id, "review"]);
+
+    // The reviewer sends one round: the author's pane works, commits, and goes idle.
+    pane("author", "working");
+    await tick(world);
+    world.branches.set(`foreman/${task.id}`, {
+      ...world.branches.get(`foreman/${task.id}`)!,
+      tip: "c2",
+    });
+    pane("author", "settled");
+    // The author answers the round by naming an exit; its run closed at its
+    // first one, so the reviewer's open run is not its to end.
+    expect(await exit(world, task.id, "returned", "author")).toEqual({ _tag: "NoRun" });
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    const reviews = () => world.tasks.get(task.id)?.runs.filter((run) => run.role === "review");
+    expect(reviews()?.map((run) => run.open)).toEqual([true]);
+    expect(world.tasks.get(task.id)?.charges).toEqual([]);
+    expect(authorRuns(world, task.id)).toHaveLength(1);
+    expect(world.spawned).toEqual([
+      [task.id, "author"],
+      [task.id, "review"],
+    ]);
+
+    await exit(world, task.id, "approved", "review");
+    pane("review", "settled");
+    await tick(world);
+    await tick(world);
+
+    expect(world.merged).toEqual(["c2"]);
+    expect(world.tasks.get(task.id)?.status).toBe("done");
+    expect(authorRuns(world, task.id)).toHaveLength(1);
   });
 
   test("a landing whose completion failed after its records is completed by the next landing", async () => {

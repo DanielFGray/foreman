@@ -4,6 +4,7 @@ import { Config, Effect, Layer, Option, Schema as S, Stream } from "effect";
 import {
   type AgentRole,
   AgentRole as AgentRoleSchema,
+  ROLE_ENV,
   type AttachOptions,
   type CloseOptions,
   Fleet,
@@ -322,7 +323,9 @@ export function hcFleetOver() {
             const place = yield* placement(worker.task, worker.repository ?? worker.directory);
             const started = yield* call(Started, "spawn", "terminal.run", {
               argv: launch.argv,
-              env: launch.env,
+              // The agent names its role to `foreman exit`, so an exit lands on
+              // its own run and never on another role's open run in the task.
+              env: { ...launch.env, [ROLE_ENV]: options.role },
               cwd: worker.directory,
               // A worker belongs to the fleet, not to whichever terminal foreman
               // was started from: ending foreman must not end its agents.

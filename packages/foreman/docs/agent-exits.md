@@ -82,7 +82,11 @@ it fixes, so the round does not move the task. The limit is `MAX_ROUNDS` in
 1. **One exit per run.** An agent names exactly one exit, with `foreman exit
 <task> <name>`, or none. A second `foreman exit` in the same run takes the
    place of the first. A name the block does not declare is refused, and the refusal lists the
-   declared names.
+   declared names. The exit ends the open run of the caller's own role: the
+   spawn sets `FOREMAN_ROLE` in the agent's environment, and `foreman exit`
+   refuses when the task's open run belongs to the other role. So an author
+   answering a correction round cannot end the reviewer's run. A caller with no
+   `FOREMAN_ROLE` (a person's shell) names the exit on the open agent run.
 2. **An exit records the commit it was named on.** `foreman exit` reads the
    task's tip by its route (the branch tip, or the checkout's HEAD on a direct
    route). It writes the exit, the commit and any charged rung in one
