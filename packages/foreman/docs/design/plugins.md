@@ -121,6 +121,14 @@ modes. `hold(task)` names the mode it would override (read with the dispatcher's
 `off` step dispatches. The
 board builds a one-shot Dispatcher per call, as the UI server's row actions do.
 
+The `foreman-ladder` plugin provides `LadderEditor`, the ladder board (`src/ladder-board.ts`),
+in the same way over the task store. It reads what `foreman ladder --json` prints and writes
+through the exported verbs of `foreman ladder` and `foreman reviewers`; the two edits those
+commands leave to `ladder edit` (drop a rung, swap two levels) go through `writeRows`, the
+write `ladder edit` applies. Every write validates the whole ladder, so a refusal reaches the
+panel with the verb's own words. The `ladder-editor` plugin draws it, and opens from a button
+and from a palette command.
+
 An action that changes foreman (pause, set a policy mode, file a task, send keys to a
 terminal) leaves the boundary of what the host can undo (§6.1). Unloading the
 plugin that sent it does not revert it.
