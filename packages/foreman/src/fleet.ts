@@ -273,9 +273,10 @@ export type AgentRole = Schema.Schema.Type<typeof AgentRole>;
 
 /**
  * The environment variable that names an agent's role to the commands it runs.
- * A task can have one open run per role at once (a reviewer reads while the
- * author's pane waits for a correction), so a command that acts on "the task's
- * open run" needs the caller's role to pick the right one.
+ * Both of a task's agents can be live at once (a reviewer reads while the
+ * author's pane answers a correction), and the task's open run is the
+ * reviewer's, so a command that acts on "the task's open run" needs the
+ * caller's role to tell whether that run is the caller's own.
  */
 export const ROLE_ENV = "FOREMAN_ROLE";
 
