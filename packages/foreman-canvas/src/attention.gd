@@ -159,29 +159,6 @@ static func _before(a: Dictionary, b: Dictionary) -> bool:
 	return String(a["id"]) < String(b["id"])
 
 
-## What `noted` becomes, and which terminals to alert about, after a reading.
-## `noted` maps an address to the key of the thing that needs the operator
-## (a block at its `status_ms`, a done at its turn); null before the first
-## reading, which only sets the baseline so a restart does not ring for what
-## already waited. A terminal alerts once per key and again after it stops
-## needing the operator. Returns { noted, raised: [{ address, kind, record }] }
-## where kind is "blocked" (also for error) or "done".
-static func arrivals(noted: Variant, terminals: Dictionary) -> Dictionary:
-	var next := {}
-	var raised := []
-	for address in terminals:
-		var record: Dictionary = terminals[address]
-		if not needs_operator(record):
-			continue
-		var state := state_of(record)
-		var kind := "done" if state == "done" else "blocked"
-		var key := "%s@%d" % [kind, int(record.get("status_ms", 0)) if kind == "blocked" else turn_of(record)]
-		next[address] = key
-		if noted != null and noted.get(address) != key:
-			raised.append({ "address": address, "kind": kind, "record": record })
-	return { "noted": next, "raised": raised }
-
-
 ## The terminals to draw: all of them except those the operator settled that do
 ## not need the operator. `settled` maps `Terminals.key_of` to true.
 static func shown(terminals: Dictionary, settled: Dictionary) -> Dictionary:

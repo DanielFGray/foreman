@@ -583,21 +583,6 @@ func attention_tests() -> void:
 	check("an empty queue has no next", Attention.next_in([], null) == null)
 	check("a cursor past the end wraps", Attention.next_in(order, { "id": "zz", "since": 9999 })["id"] == "t2")
 
-	# Alerts: the first reading is a baseline; then each arrival once.
-	var base := Attention.arrivals(null, timed)
-	check("the first reading raises nothing", base["raised"].is_empty() and base["noted"].size() == 3)
-	var same := Attention.arrivals(base["noted"], timed)
-	check("an unchanged reading raises nothing", same["raised"].is_empty())
-	var more := terms([term("t1", "blocked", 0, null, 300), term("t2", "done", 2, 0, 100), term("t3", "blocked", 0, null, 200), term("t4", "done", 1, 0, 400)])
-	var arrived := Attention.arrivals(base["noted"], more)
-	check("a new done raises once", arrived["raised"].size() == 1 and arrived["raised"][0]["address"] == "t4" and arrived["raised"][0]["kind"] == "done", arrived["raised"])
-	var again := terms([term("t1", "blocked", 0, null, 301), term("t2", "done", 2, 2, 100), term("t3", "blocked", 0, null, 200)])
-	var renewed := Attention.arrivals(base["noted"], again)
-	check("a block that restarted raises again", renewed["raised"].size() == 1 and renewed["raised"][0]["address"] == "t1", renewed["raised"])
-	check("a seen done leaves the noted set", not renewed["noted"].has("t2"))
-	var errored := Attention.arrivals(base["noted"], terms([term("t9", "error", 0, null, 5)]))
-	check("an error raises as blocked", errored["raised"][0]["kind"] == "blocked")
-
 	# Settling: a settled card that needs nobody is not shown; it returns, and is forgotten, when it does.
 	var quiet := term("t1", "working")
 	var settled := { Terminals.key_of(quiet): true, "t9@1": true }

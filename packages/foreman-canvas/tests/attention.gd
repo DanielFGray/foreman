@@ -1,6 +1,5 @@
 ## Agent attention through the canvas, end to end, on real hc terminals that
-## report their own state (OSC 7501): status colours per terminal and project,
-## alerts for blocked and done, the `herdr.seen` label, settling a card away,
+## report their own state (OSC 7501): status marks per terminal and project, the `herdr.seen` label, settling a card away,
 ## and the J cycle. hc's real events, narrowed to this test's terminals, feed
 ## the canvas. Needs a display, hc, python3 and godotty (scripts/test runs it
 ## when they are there).
@@ -16,7 +15,6 @@ var count := 0
 var canvas
 var stub
 var mine := []
-var notes := []
 var tag := str(OS.get_process_id())
 var control_dir := ""
 
@@ -70,8 +68,6 @@ func _init() -> void:
 	root.add_child(canvas)
 	await process_frame
 	var attention = canvas.attention
-	# The notifier would reach the desktop's notification daemon.
-	attention.notifier = func(title: String, body: String): notes.append([title, body])
 	var feed: Node = HcFeed.new()
 	feed.changed.connect(_forward)
 	root.add_child(feed)
@@ -84,14 +80,11 @@ func _init() -> void:
 	report(b1, "state=working")
 	await until(func(): return Attention.state_of(canvas.cards[a1].record) == "working" and Attention.state_of(canvas.cards[b1].record) == "working", 6.0)
 	await frames(3)
-	check("working raises nothing", notes.is_empty() and attention.last_sound == "", [notes, attention.last_sound])
 	check("the project shows working", attention._states.get("att-alpha", {}).get("state") == "working", attention._states)
 
 	# Blocked: an alert, a tone, and the project takes the stronger state.
 	report(a2, "state=blocked:kind=permission")
-	await until(func(): return not notes.is_empty(), 6.0)
-	check("blocked raises one notification", notes.size() == 1 and "needs you" in notes[0][0], notes)
-	check("blocked sounds its tone", attention.last_sound == "blocked", attention.last_sound)
+	await until(func(): return Attention.needs_operator(canvas.cards[a2].record), 6.0)
 	await frames(3)
 	var alpha: Dictionary = attention._states.get("att-alpha", {})
 	check("blocked outranks working in the project", alpha.get("state") == "blocked" and alpha.get("needs") == 1, alpha)
@@ -103,9 +96,7 @@ func _init() -> void:
 	# Done: a turn the operator has not seen.
 	await create_timer(0.3).timeout
 	report(b1, "state=done")
-	await until(func(): return notes.size() == 2, 6.0)
-	check("done raises a second notification", notes.size() == 2 and "finished" in notes[1][0], notes)
-	check("done sounds its tone", attention.last_sound == "done", attention.last_sound)
+	await until(func(): return Attention.needs_operator(canvas.cards[b1].record), 6.0)
 	await frames(3)
 	var beta: Dictionary = attention._states.get("att-beta", {})
 	check("done is the beta project's state", beta.get("state") == "done" and beta.get("needs") == 1, beta)
@@ -135,14 +126,13 @@ func _init() -> void:
 	root.push_input(key(KEY_J))
 	await frames(2)
 	check("J wraps to what still waits", attention._cursor["id"] == a2, attention._cursor)
-	check("a seen done raised no second alert", notes.size() == 2, notes)
 
 	# Typing into an unseen done also marks it seen.
 	report(b1, "state=working")
 	await until(func(): return Attention.state_of(canvas.cards[b1].record) == "working", 6.0)
 	report(b1, "state=done")
 	await until(func(): return Attention.needs_operator(canvas.cards[b1].record), 6.0)
-	check("a new done is unseen again and alerts", notes.size() == 3, notes)
+	check("a new done is unseen again", Attention.is_unseen(canvas.cards[b1].record))
 	var next_turn := Attention.turn_of(canvas.cards[b1].record)
 	canvas.type_into(b1)
 	await until(func(): return str(hc_get(b1).get("labels", {}).get("herdr.seen", "")) == str(next_turn), 6.0)
@@ -163,11 +153,9 @@ func _init() -> void:
 	check("the HUD counts it", attention.summary().contains("1 settled"), attention.summary())
 	check("the settled set is saved in the canvas file", read_saved().get("settled", {}).size() == 1, read_saved())
 	check("the other cards stay", canvas.cards.has(a2) and canvas.cards.has(b1))
-	var before := notes.size()
 	report(a1, "state=blocked")
 	await until(func(): return canvas.cards.has(a1), 6.0)
 	check("a settled terminal comes back when it needs you", canvas.cards.has(a1))
-	check("and alerts", notes.size() == before + 1, notes)
 	check("it is no longer settled, in memory or in the file", attention.settled.is_empty() and read_saved().get("settled", {}).is_empty(), read_saved())
 
 	# Shift+S brings every settled card back.

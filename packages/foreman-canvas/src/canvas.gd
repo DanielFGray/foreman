@@ -188,12 +188,12 @@ func _on_factory(value: Dictionary) -> void:
 		if next != "":
 			_pipeline_stream = ui.stream("Pipeline", { "project": next, "flow": "across" }, _on_pipeline,
 				func(why): factory_note = "Pipeline: " + why)
-	_relayout(attention.shown())
+	_relayout(feed.terminals)
 
 
 func _on_pipeline(shown: Dictionary) -> void:
 	drawing = shown["drawing"]
-	_relayout(attention.shown())
+	_relayout(feed.terminals)
 
 
 ## The belt's contents for the latest readings, or {} until both streams have
@@ -221,6 +221,7 @@ func _line_of(terminals: Dictionary) -> Dictionary:
 ## Moves every card to its place. A new card appears there; one that already
 ## stood somewhere slides, so a terminal joining a lot visibly makes room.
 func _relayout(terminals: Dictionary, fresh := {}) -> void:
+	terminals = attention.without_settled(terminals)
 	var screen := get_viewport_rect().size
 	belt_line = _line_of(terminals)
 	var placed := Layout.arrange(terminals, Layout.sizes_of(terminals, font_size, held), moved, screen.x / screen.y, belt_line)
@@ -452,7 +453,7 @@ func set_font_size(font: int) -> void:
 	_save_settings()
 	for address in cards:
 		cards[address].font_size = font_size
-	_relayout(attention.shown())
+	_relayout(feed.terminals)
 
 
 ## The most cols x rows a terminal may have: what fits the window at the
@@ -662,7 +663,7 @@ func _on_key(event: InputEventKey) -> void:
 		KEY_R:
 			moved = {}
 			_save_view()
-			_relayout(attention.shown())
+			_relayout(feed.terminals)
 		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
 			_zoom_at(1.25, get_viewport_rect().size * 0.5)
 		KEY_MINUS, KEY_KP_SUBTRACT:
@@ -734,7 +735,7 @@ func _finish_resize() -> void:
 	held[Terminals.key_of(card.record)] = grid
 	card.held = grid
 	_save_view()
-	_relayout(attention.shown())
+	_relayout(feed.terminals)
 
 
 ## Another client sized the terminal after the card did; the card follows
