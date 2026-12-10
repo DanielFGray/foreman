@@ -503,7 +503,7 @@ describe("quota view and accounts", () => {
 
   test("an unreadable account is a quota-view row that attention passes over", () => {
     const broken = provider(
-      { provider: "claude", plan: undefined, allowances: [] },
+      { provider: "anthropic", plan: undefined, allowances: [] },
       ["claude"],
       "oauth token expired — run claude once",
     );

@@ -48,7 +48,6 @@ export class Quota extends Context.Service<Quota>()("Quota", {
 
     const probe = (provider: string): Effect.Effect<Usage, QuotaError> =>
       Match.value(provider).pipe(
-        Match.when("claude", () => claude(provider)),
         Match.when("anthropic", () => claude(provider)),
         Match.when("cursor", () => cursor(provider)),
         Match.when("openai", () => codex(provider)),

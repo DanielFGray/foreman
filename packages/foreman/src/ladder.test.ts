@@ -242,8 +242,8 @@ describe("providerOf", () => {
     // The claude binary is always signed into the claude.ai account, however
     // it picks its model, so the harness names the account where the model
     // does not.
-    expect(providerOf(rung("top", { harness: "claude" }))).toBe("claude");
-    expect(providerOf(rung("sonnet", { harness: "claude", model: "sonnet" }))).toBe("claude");
+    expect(providerOf(rung("top", { harness: "claude" }))).toBe("anthropic");
+    expect(providerOf(rung("sonnet", { harness: "claude", model: "sonnet" }))).toBe("anthropic");
   });
 
   test("names no account for a model with no provider on the front", () => {
@@ -256,7 +256,7 @@ describe("providerOf", () => {
 
 describe("providersOf", () => {
   test("names each account once, however many rungs draw on it", () => {
-    expect(providersOf(ladder)).toEqual(["opencode", "claude"]);
+    expect(providersOf(ladder)).toEqual(["opencode", "anthropic"]);
   });
 
   test("leaves out an account only a retired rung spends", () => {
@@ -294,7 +294,7 @@ describe("rungsOn", () => {
     // The point of the whole reading: one exhausted account takes out every
     // rung behind it, so climbing within it buys nothing.
     expect(rungsOn(ladder, "opencode")).toEqual(["cheap", "middle"]);
-    expect(rungsOn(ladder, "claude")).toEqual(["top"]);
+    expect(rungsOn(ladder, "anthropic")).toEqual(["top"]);
   });
 
   test("leaves out a rung the account's percentage does not describe", () => {

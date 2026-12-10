@@ -323,8 +323,8 @@ export const ladderProblem = (ladder: Ladder): string | undefined => {
  * opencode names a model `<provider>/<model>`, so for every seat that names one
  * the account is already written down and stating it again would let the two
  * drift. The claude harness is the one settled default — the `claude` binary
- * is always signed into the claude.ai account, however it picks its model —
- * so a seat on it spends `claude` even when it names no model. Any other seat
+ * is always signed into an Anthropic account, however it picks its model — so
+ * a seat on it spends `anthropic` even when it names no model. Any other seat
  * that names no model, or names one without a provider on the front, has to be
  * told; until it is, foreman cannot know whether that seat has room left.
  */
@@ -334,7 +334,7 @@ export const providerOf = (seat: Seat): string | undefined => {
     const [provider, ...rest] = seat.model.split("/");
     if (rest.length > 0 && provider !== undefined && provider.length > 0) return provider;
   }
-  return seat.harness === "claude" ? "claude" : undefined;
+  return seat.harness === "claude" ? "anthropic" : undefined;
 };
 
 /**

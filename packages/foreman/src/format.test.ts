@@ -51,7 +51,7 @@ describe("quotaJson", () => {
           "plus",
         ),
       },
-      { _tag: "unreadable", provider: "claude", detail: "oauth token expired" },
+      { _tag: "unreadable", provider: "anthropic", detail: "oauth token expired" },
     ];
     const report = JSON.parse(quotaJson(["mystery"], readings, (provider) => [provider]));
 
@@ -71,7 +71,7 @@ describe("quotaJson", () => {
     ]);
 
     expect(report.providers[1]).toEqual({
-      provider: "claude",
+      provider: "anthropic",
       unreadable: "oauth token expired",
     });
   });

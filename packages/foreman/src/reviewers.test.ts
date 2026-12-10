@@ -149,7 +149,7 @@ describe("providersOf with reviewers", () => {
         unmetered: false,
       },
     ];
-    expect(providersOf(ladder, [sol])).toEqual(["claude", "openai"]);
+    expect(providersOf(ladder, [sol])).toEqual(["anthropic", "openai"]);
   });
 });
 

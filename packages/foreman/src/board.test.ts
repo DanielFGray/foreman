@@ -195,7 +195,7 @@ describe("the task board", () => {
     const published = board([], {
       providers: [
         {
-          provider: "claude",
+          provider: "anthropic",
           plan: "max",
           allowances: [
             { window: "5h", usedPercent: 40, resetsAt: new Date("2026-11-03T12:00:00Z") },
@@ -210,7 +210,7 @@ describe("the task board", () => {
     });
     expect(published.accounts).toEqual([
       {
-        provider: "claude",
+        provider: "anthropic",
         plan: "max",
         unreadable: null,
         windows: [
