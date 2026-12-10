@@ -30,6 +30,8 @@ import { Repository } from "./repository.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
 import { UiContract } from "./ui-contract.ts";
 import type { HudView } from "./hud-view.ts";
+import type { FleetEvent } from "./fleet-events.ts";
+import { Runs } from "tasks";
 import { GRAPH_STATUSES } from "./pipeline-graph-view.ts";
 import { blockedTasks } from "./factory.ts";
 import type { TaskState } from "tasks/item";
@@ -953,6 +955,49 @@ describe("Pipeline and Queue streams", () => {
       }).pipe(Effect.scoped),
     );
     expect(Array.isArray(second)).toBe(true);
+  });
+});
+
+describe("Events stream", () => {
+  const runtime = suiteRuntime();
+
+  test("replays the recorded events at once, then sends each new one once", async () => {
+    const [first, second] = await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        const readings = yield* ReadingsRef;
+        const runs = yield* Runs;
+        const run = {
+          project: "p",
+          task: "ts-1",
+          slice: "a slice",
+          kind: "pi",
+          pool: "Pool",
+          model: "m1",
+          rung: "cheap",
+          node: "author",
+          work: "build" as const,
+        };
+        const id = yield* runs.openRun(run);
+        const values = yield* Queue.make<FleetEvent>();
+        yield* client.Events().pipe(
+          Stream.runForEach((value) => Queue.offer(values, value)),
+          Effect.forkScoped,
+        );
+        const first = yield* Queue.take(values).pipe(Effect.timeout("5 seconds"));
+        // A reading that changes no record sends nothing; the next value is the close.
+        yield* SubscriptionRef.set(readings, publishedOf(EMPTY_FLEET, Option.none()));
+        yield* runs.closeRun(id, { ending: "done" });
+        yield* SubscriptionRef.set(
+          readings,
+          publishedOf(EMPTY_FLEET, Option.some({ state: "paused" as const })),
+        );
+        const second = yield* Queue.take(values).pipe(Effect.timeout("5 seconds"));
+        return [first, second] as const;
+      }).pipe(Effect.scoped),
+    );
+    expect(first).toMatchObject({ kind: "dispatched", subject: { task: "ts-1", project: "p" } });
+    expect(second).toMatchObject({ kind: "returned", subject: { task: "ts-1" } });
   });
 });
 

@@ -85,6 +85,8 @@ import { canvasPlace, floorPlace, readFloorLayout } from "./floor-layout-file.ts
 import { taskEvidence } from "./task-evidence.ts";
 import { changeSummaries, taskChanges, taskDiff } from "./task-changes.ts";
 import { heavyReading } from "./heavy-queue.ts";
+import { EVENT_REPLAY, fleetEventsOf } from "./fleet-events.ts";
+import { Runs } from "tasks";
 import { type Published } from "./published-schema.ts";
 import { UiContract } from "./ui-contract.ts";
 
@@ -212,6 +214,7 @@ export const uiHandlersLayer = UiContract.toLayer(
   Effect.gen(function* () {
     const readings = yield* ReadingsRef;
     const catalog = yield* ModelCatalog;
+    const runs = yield* Runs;
     return UiContract.of({
       Readings: () => SubscriptionRef.changes(readings),
       Factory: () =>
@@ -234,6 +237,30 @@ export const uiHandlersLayer = UiContract.toLayer(
           Stream.map(hudOf),
           Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
         ),
+      Events: () =>
+        Stream.suspend(() => {
+          // What this client has been sent, so each event goes out once.
+          const sent = new Set<string>();
+          return SubscriptionRef.changes(readings).pipe(
+            Stream.mapEffect((reading) => {
+              const terminals = new Map(
+                reading.placements.flatMap((placement) =>
+                  placement.terminal === null ? [] : [[placement.key, placement.terminal] as const],
+                ),
+              );
+              return infraAsDefects(
+                Effect.all([runs.eventRuns(EVENT_REPLAY), runs.recentParks(EVENT_REPLAY)]),
+              ).pipe(
+                Effect.map(([records, parks]) =>
+                  fleetEventsOf(records, parks, (task) => terminals.get(task) ?? null),
+                ),
+              );
+            }),
+            Stream.map((events) => events.filter((event) => !sent.has(event.id))),
+            Stream.flattenIterable,
+            Stream.tap((event) => Effect.sync(() => sent.add(event.id))),
+          );
+        }),
       Doctor: () =>
         SubscriptionRef.changes(readings).pipe(
           Stream.mapEffect(() => infraAsDefects(doctorNow)),

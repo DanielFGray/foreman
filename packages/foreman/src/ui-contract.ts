@@ -46,6 +46,7 @@ import { AgentHistoryView, DEFAULT_HISTORY_TURNS } from "./agent-history-view.ts
 import { Check } from "./doctor.ts";
 import { FactoryView } from "./factory-view.ts";
 import { HudView } from "./hud-view.ts";
+import { FleetEvent } from "./fleet-events.ts";
 import { TaskEvidenceView } from "./task-evidence-view.ts";
 import { TaskChangesView, TaskDiffView } from "./task-changes-view.ts";
 import { CanvasEdit, FloorLayout, PlacedCard } from "./floor-layout.ts";
@@ -71,6 +72,15 @@ export const Factory = Rpc.make("Factory", {
  */
 export const Hud = Rpc.make("Hud", {
   success: HudView,
+  stream: true,
+});
+
+/**
+ * What happened in the fleet (`docs/design/events.md`): the newest events at
+ * once, oldest first, then each new one as it is recorded.
+ */
+export const Events = Rpc.make("Events", {
+  success: FleetEvent,
   stream: true,
 });
 
@@ -379,6 +389,7 @@ export const UiContract = RpcGroup.make(
   Readings,
   Factory,
   Hud,
+  Events,
   Doctor,
   AgentHistory,
   FloorLayoutStream,
