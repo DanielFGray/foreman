@@ -731,7 +731,7 @@ const waitForAsks = (interval: number) =>
 const settledFlag = Flag.Boolean("settled").pipe(
   Flag.withDefault(false),
   Flag.withDescription(
-    "Wait for the task to leave the pipeline (landed, back in the queue, or canceled), instead of its agents",
+    "Wait for the task to be dispatched, if queued, and then to leave the pipeline (landed, back in the queue, or canceled), instead of its agents",
   ),
 );
 
@@ -797,7 +797,8 @@ const wait = Command.make(
 );
 
 /**
- * Blocks until the task leaves the pipeline, then prints how: its status, the
+ * Blocks until the task leaves the pipeline, waiting through the queue first
+ * when it is not dispatched yet, then prints how: its status, the
  * last exit taken, and the last thing foreman logged on it, which says why a
  * landing failed.
  */
@@ -806,11 +807,19 @@ const waitSettled = (taskId: string, interval: number) =>
     Effect.gen(function* () {
       const nextWrite = yield* storeWrites(interval);
       let last: ReturnType<typeof watchLine> | undefined;
+      let dispatched = false;
       yield* followChanges({
         next: nextWrite,
         read: () => watchReading(taskId),
         key: (line) => line.status,
-        ended: watchEnded,
+        // A task still waiting in the queue has not entered the pipeline, so
+        // the wait goes on until it is dispatched and then leaves.
+        ended: (line) => {
+          dispatched ||= line.status === "in_progress";
+          return (
+            line.status === "done" || line.status === "canceled" || (dispatched && watchEnded(line))
+          );
+        },
         print: (line) => Effect.sync(() => void (last = line)),
       });
       if (last === undefined) return;
