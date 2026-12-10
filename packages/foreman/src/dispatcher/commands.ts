@@ -342,8 +342,13 @@ export const makeCommands = Effect.gen(function* () {
      * the status alone — the task stays `in_progress` and placement reads the
      * step from the exit. The notes are stored on the run and replace any the
      * run's earlier exit carried.
+     *
+     * An agent names its role, and its exit lands only on the open run of that
+     * role: while a reviewer's run is open, the author's pane answering a
+     * correction round has no run of its own, and an exit it names must not
+     * end the reviewer's.
      */
-    exit: (id: string, name: string, notes: Option.Option<string>) =>
+    exit: (id: string, name: string, notes: Option.Option<string>, role?: AgentRole) =>
       commanded(
         Effect.gen(function* () {
           const task = yield* records.show(id);
@@ -353,7 +358,9 @@ export const makeCommands = Effect.gen(function* () {
             task.project,
           );
           const open = openAgentOf(pipeline, task);
-          if (open === undefined) return { _tag: "NoRun" } as const;
+          if (open === undefined || (role !== undefined && role !== open.run.role)) {
+            return { _tag: "NoRun" } as const;
+          }
           const { block } = open;
           const exit = block.exits.find((candidate) => candidate.name === name);
           if (exit === undefined) {
