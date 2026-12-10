@@ -106,14 +106,16 @@ export const Dashboard = (factory: Stream.Stream<FactoryView>) =>
               .children(
                 // The header: the light, the project's name, its task count.
                 // The name is a button: a click flies the camera to the project.
-                h
-                  .button()
-                  .on("click", Message.Clicked({ project: card.project }))
-                  .children(
-                    h.text("●").role(card.lightRole),
-                    h.text(card.project),
-                    h.text(`${card.tasks} task${card.tasks === 1 ? "" : "s"}`).role("muted"),
-                  ),
+                // A button holds text, not elements, so the light and the count
+                // stand beside it.
+                h.row().children(
+                  h.text("●").role(card.lightRole),
+                  h
+                    .button()
+                    .on("click", Message.Clicked({ project: card.project }))
+                    .children(card.project),
+                  h.text(`${card.tasks} task${card.tasks === 1 ? "" : "s"}`).role("muted"),
+                ),
                 // The steps: each count in the colour of its tasks' state, the
                 // step's name beside it.
                 h
