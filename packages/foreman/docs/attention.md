@@ -67,8 +67,8 @@ The failure ends the stream and becomes one failed reading (`readingsOf`).
   source's name and message.
 
 The other sources are unaffected. The caller keeps the latest reading per
-source and passes them all to `merge` each time one changes, so the order never
-depends on which source answered first.
+source and passes them all to `merge` each time one changes. `merge` orders
+items by the rules above and returns problems in the order of the readings.
 
 ## Not in this design
 
