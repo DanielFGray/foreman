@@ -444,7 +444,6 @@ describe("tasks CLI shape", () => {
   });
 });
 
-console.error("REG");
 describe("tasks start, done and cancel label the hc terminal", () => {
   const { run, created } = cli();
   const bin = mkdtempSync(join(tmpdir(), "tasks-hc-"));
