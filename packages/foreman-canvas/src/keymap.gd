@@ -3,8 +3,9 @@
 ## One action table (`TABLE`: name, default keys, description) holds every key
 ## the canvas answers. The matching below, the command card and the palette
 ## (both read `published`), the file the operator edits and a settings panel to
-## come all read it, so no key is described twice. Plugin `key` elements add actions of their own beside it
-## (`build`'s `extra`), so the operator rebinds those the same way.
+## come all read it, so no key is described twice. Plugin `key` elements add
+## actions of their own beside it (`build`'s `extra`), so the operator rebinds
+## those the same way.
 ##
 ## A binding is a chord (`f`, `ctrl+=` written `ctrl+equal`, `shift+escape`) or
 ## the prefix token and a chord (`<prefix> f`). The prefix is itself the action
@@ -45,7 +46,8 @@ const MODIFIER_KEYS := [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_CAPSLOCK, KE
 
 ## When an action applies, for a command card or palette that lists what the
 ## selection can do: `always`, `card` (a card is selected or hovered), `task`
-## (a task is selected) or `typing` (a card has the keyboard).
+## (a task is selected), `typing` (a card has the keyboard) or `mouse` (a
+## gesture of `GESTURES`: listed, and run by no name).
 const APPLIES := ["always", "card", "task", "typing", "mouse"]
 
 ## Every canvas action in the order the help lists them. `typing` actions work
