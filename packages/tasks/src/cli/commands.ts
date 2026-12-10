@@ -155,14 +155,14 @@ const move = (name: TaskEvent, past: string, description: string) =>
       const tasks = yield* Tasks;
       yield* tasks.send(id, name);
       yield* Console.log(`${past} ${id}`);
-      if (name === "start") {
-        const started = yield* tasks.get(id);
-        if (Option.isSome(started)) {
-          yield* labelTerminal([`task=${id}`, `project=${started.value.project}`]);
-        }
-      } else if (name === "done") {
-        yield* labelTerminal(["task="]);
-      }
+      yield* labelTerminal(
+        name === "start"
+          ? tasks.get(id).pipe(
+              Effect.flatMap(Effect.fromOption),
+              Effect.map((task) => [`task=${id}`, `project=${task.project}`]),
+            )
+          : Effect.succeed(["task="]),
+      );
     }),
   ).pipe(Command.withDescription(description));
 
@@ -201,7 +201,7 @@ const cancel = Command.make(
         ? Option.some(yield* prose(picked.reason.value))
         : Option.none<string>();
       yield* tasks.cancelAll(picked.ids, why);
-      yield* labelTerminal(["task="]);
+      yield* labelTerminal(Effect.succeed(["task="]));
       for (const id of picked.ids) {
         yield* Console.log(
           Option.match(why, {
