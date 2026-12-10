@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 /**
  * Check: the command card and the minimap, served by a real plugin host, are
- * laid out inside the default 1600x1000 window and clickable. Starts a plugin
- * host with the two plugins on a free port, writes a keys.json that rebinds
- * `crt` to `x`, and runs `tests/hud.gd` under a virtual display against it;
- * the check fails when a control is out of the window or a click does nothing.
+ * laid out inside the window and clickable, at the default 1600x1000 and at a
+ * narrower 1280x1000. Starts a plugin host with the two plugins on a free port,
+ * writes a keys.json that rebinds `crt` to the prefix then `x`, and runs
+ * `tests/hud.gd` under a virtual display against it at each size; the check
+ * fails when a control is out of the window or a click does nothing.
  *
  * Usage: bun tools/hud-check.ts  (needs godot and xvfb-run; skips without them)
  */
@@ -23,10 +24,18 @@ if (!Bun.which("godot") || !Bun.which("xvfb-run")) {
   process.exit(0);
 }
 
+/** The window sizes the card must fit: the default, and a narrower one. */
+const SIZES = [
+  [1600, 1000],
+  [1280, 1000],
+] as const;
 const port = 17000 + Math.floor(Math.random() * 2000);
 const data = await mkdtemp(join(tmpdir(), "hud-check-"));
 await mkdir(join(data, "config", "foreman"), { recursive: true });
-await writeFile(join(data, "config", "foreman", "keys.json"), JSON.stringify({ crt: "x" }));
+await writeFile(
+  join(data, "config", "foreman", "keys.json"),
+  JSON.stringify({ crt: "<prefix> x" }),
+);
 
 const program = Effect.gen(function* () {
   const host = yield* makePluginHost;
@@ -35,15 +44,37 @@ const program = Effect.gen(function* () {
   yield* Effect.forkScoped(Layer.launch(pluginServer(host, port)));
   yield* Effect.sleep("500 millis");
   return yield* Effect.promise(async () => {
-    const run = Bun.spawn(
-      [
-        "xvfb-run", "-a", "-s", "-screen 0 1600x1000x24",
-        "godot", "--rendering-driver", "opengl3", "--path", here, "--script", "res://tests/hud.gd",
-        "--", "--url=", `--plugins-url=ws://127.0.0.1:${port}/rpc`,
-      ],
-      { env: { ...process.env, XDG_DATA_HOME: data, XDG_CONFIG_HOME: join(data, "config") }, stdout: "inherit", stderr: "inherit" },
-    );
-    return await run.exited;
+    let failed = 0;
+    for (const [width, height] of SIZES) {
+      const run = Bun.spawn(
+        [
+          "xvfb-run",
+          "-a",
+          "-s",
+          `-screen 0 ${width}x${height}x24`,
+          "godot",
+          "--rendering-driver",
+          "opengl3",
+          "--path",
+          here,
+          "--script",
+          "res://tests/hud.gd",
+          "--resolution",
+          `${width}x${height}`,
+          "--",
+          "--url=",
+          `--plugins-url=ws://127.0.0.1:${port}/rpc`,
+          `--size=${width}x${height}`,
+        ],
+        {
+          env: { ...process.env, XDG_DATA_HOME: data, XDG_CONFIG_HOME: join(data, "config") },
+          stdout: "inherit",
+          stderr: "inherit",
+        },
+      );
+      if ((await run.exited) !== 0) failed = 1;
+    }
+    return failed;
   });
 }).pipe(Effect.scoped);
 
