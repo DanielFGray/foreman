@@ -122,6 +122,16 @@ func is_live() -> bool:
 	return _terminal != null
 
 
+## True once the card shows its 1:1 font for a camera of `zoom_total` screen
+## pixels per world unit: the last `present` was for that zoom, settled, at the
+## live Terminal's font, and no second Terminal is still being built. A
+## `present` for an earlier camera, or one whose font is still being swapped
+## in, is not this state.
+func is_crisp(zoom_total: float) -> bool:
+	return is_live() and _next.is_empty() and not _view.is_empty() and _view["settled"] \
+		and _view["font"] == _font and is_equal_approx(_view["zoom"], zoom_total)
+
+
 func set_record(next: Dictionary) -> void:
 	var before := Terminals.grid_of(record)
 	record = next
