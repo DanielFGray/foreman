@@ -1,0 +1,137 @@
+import { describe, expect, test } from "bun:test";
+import { Effect, Exit, Option, Scope, Stream } from "effect";
+import type { FactoryToken, FactoryView } from "foreman/factory-view";
+import type { CanvasCommand, Op } from "../../src/contract.ts";
+import { viewFor } from "../../src/views.ts";
+import { makeWireHost } from "../../src/wire-host.ts";
+import { Dashboard } from "./index.ts";
+
+const token = (over: Partial<FactoryToken> = {}): FactoryToken => ({
+  key: "ts-1",
+  label: "Fix the belt",
+  project: "demo",
+  parent: null,
+  lane: "queue",
+  state: "waiting",
+  node: null,
+  via: null,
+  waitsFor: [],
+  actions: [],
+  url: null,
+  terminal: null,
+  startedAt: null,
+  changes: null,
+  ...over,
+});
+
+const boxOf = (project: string, tokens: ReadonlyArray<FactoryToken>) => ({
+  project,
+  column: 0,
+  row: 0,
+  directory: `/work/${project}`,
+  stopped: [],
+  unreachable: null,
+  tokens: [...tokens],
+  starved: [],
+});
+
+const reading = (boxes: ReadonlyArray<ReturnType<typeof boxOf>>): FactoryView => ({
+  observedAt: null,
+  dispatcher: null,
+  paused: false,
+  slots: 1,
+  running: 0,
+  availableMemory: null,
+  power: null,
+  lanes: [],
+  boxes: [...boxes],
+  links: [],
+  alerts: [],
+  meters: [],
+  heavy: { slots: 1, running: [], waiting: [], commands: [] },
+});
+
+/** The dashboard, mounted on a wire host, and the commands it sent. */
+const mounted = async (view: FactoryView) => {
+  const ops: Array<Op> = [];
+  const commands: Array<CanvasCommand> = [];
+  const wire = makeWireHost((patch) => ops.push(...patch));
+  const scope = Scope.makeUnsafe();
+  await Effect.runPromise(
+    viewFor("dashboard", "hud.left", () => Dashboard(Stream.make(view)))
+      .mount(wire, {
+        command: (command) => Effect.sync(() => void commands.push(command)),
+        focus: Stream.make(Option.none<string>()),
+        selection: Stream.make(Option.none<never>()),
+        floor: Stream.empty,
+        camera: Stream.empty,
+      })
+      .pipe(Effect.provideService(Scope.Scope, scope)),
+  );
+  const texts = () =>
+    ops.flatMap((op) => (op._tag === "Text" || op._tag === "SetText" ? op.text.split("\n") : []));
+  /** The button whose text names `label`, or undefined. */
+  const buttonId = (label: string) => {
+    const tags = new Map<number, string>();
+    const text = new Map<number, string>();
+    const parent = new Map<number, number>();
+    for (const op of ops) {
+      if (op._tag === "Create") tags.set(op.id, op.tag);
+      if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
+      if (op._tag === "Insert") parent.set(op.id, op.parent);
+      if (op._tag === "Remove") text.delete(op.id);
+    }
+    for (const [id, shown] of text) {
+      const owner = parent.get(id);
+      if (shown.includes(label) && owner !== undefined && tags.get(owner) === "button")
+        return owner;
+    }
+    return undefined;
+  };
+  const until = async (check: () => boolean) => {
+    for (let waited = 0; waited < 5000 && !check(); waited += 25) {
+      await Effect.runPromise(Effect.sleep("25 millis"));
+    }
+    expect(check()).toBe(true);
+  };
+  const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
+  return { wire, texts, buttonId, until, commands, close };
+};
+
+describe("the dashboard", () => {
+  test("it shows a card per project, with its tasks and steps", async () => {
+    const card = await mounted(
+      reading([
+        boxOf("alpha", [
+          token({ key: "a", lane: "queue" }),
+          token({ key: "b", lane: "authoring" }),
+        ]),
+        boxOf("bravo", [token({ key: "c", project: "bravo" })]),
+      ]),
+    );
+    await card.until(() => card.texts().some((line) => line.includes("projects: 2")));
+    expect(card.texts().join("\n")).toContain("alpha");
+    expect(card.texts().join("\n")).toContain("bravo");
+    expect(card.texts().join("\n")).toContain("2 tasks");
+    await card.close();
+  });
+
+  test("a card says the light of its project", async () => {
+    const card = await mounted(
+      reading([boxOf("alpha", [token({ key: "a", lane: "needs-you", state: "waiting" })])]),
+    );
+    await card.until(() => card.texts().some((line) => line.includes("alpha")));
+    expect(card.texts().join("\n")).toContain("alert");
+    await card.close();
+  });
+
+  test("a click on a project flies the camera to it", async () => {
+    const card = await mounted(reading([boxOf("alpha", [])]));
+    await card.until(() => card.buttonId("alpha") !== undefined);
+    const button = card.buttonId("alpha") ?? -1;
+    card.wire.event(button, "click", {});
+    await card.until(() => card.commands.length === 1);
+    expect(card.commands).toEqual([{ _tag: "PanTo", project: "alpha" }]);
+    await card.close();
+  });
+});
