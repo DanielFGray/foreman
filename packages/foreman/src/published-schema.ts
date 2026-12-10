@@ -12,7 +12,7 @@ import { VIEWS } from "./view-names.ts";
 
 /**
  * Bumped whenever a field a reader relies on changes meaning or goes away.
- * The herdr-app Foreman pane (`herdr/foreman/main.js`) checks it.
+ * The herdr-app Foreman pane (`packages/foreman-herdr/foreman/main.js`) checks it.
  */
 export const PUBLISHED_VERSION = 9;
 

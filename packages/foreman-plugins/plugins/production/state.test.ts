@@ -4,8 +4,8 @@ import {
   LAUNCHERS as FLOOR_LAUNCHERS,
   MEASURES as FLOOR_MEASURES,
   RANGES as FLOOR_RANGES,
-} from "foreman/chart-rules";
-import { PRODUCTION } from "foreman/production-fixture";
+} from "foreman-herdr/chart-rules";
+import { PRODUCTION } from "foreman-herdr/production-fixture";
 import { ProductionView } from "foreman/production-view";
 import {
   GRAPH_H,

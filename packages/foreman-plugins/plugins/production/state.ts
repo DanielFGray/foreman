@@ -1,8 +1,8 @@
 /**
  * What the production plugin draws, as plain values. The rules (which rows
  * the lists hold, their numbers, the graph's scale and series, the colour a row
- * keeps, the detail lines) are the herdr floor's own (`herdr/factory/chart.js`,
- * imported through `foreman/chart-rules`), so the floor and the canvas show
+ * keeps, the detail lines) are the herdr floor's own (`packages/foreman-herdr/factory/chart.js`,
+ * imported through `foreman-herdr/chart-rules`), so the floor and the canvas show
  * the same figures. This file maps their answers to the canvas's colour roles
  * and to shapes.
  */
@@ -17,7 +17,7 @@ import {
   productionRows,
   seriesPoints,
   timeLabel,
-} from "foreman/chart-rules";
+} from "foreman-herdr/chart-rules";
 import type { ProductionView } from "foreman/production-view";
 import type { Shape } from "../../src/vocabulary.ts";
 

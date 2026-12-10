@@ -9,7 +9,7 @@
  *
  * A click on a project flies the camera to it (`PanTo`), as the herdr floor's
  * card does. The rules that make the card are in `./card.ts`, the same ones
- * the herdr floor uses (herdr/factory/card.js).
+ * the herdr floor uses (packages/foreman-herdr/factory/card.js).
  *
  * The card is in a world slot, not a HUD slot: the canvas epic's rule says
  * anything about one project is drawn in the world at that place, and

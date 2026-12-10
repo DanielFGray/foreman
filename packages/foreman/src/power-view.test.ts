@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Schema as S } from "effect";
-import { POWER } from "../herdr/factory/power-fixture.js";
+import { POWER } from "foreman-herdr/power-fixture";
 import { Power } from "./power-view.ts";
 
 describe("the mod's power fixture", () => {

@@ -8,7 +8,7 @@
  *
  * Every rule (the thresholds, the sizes' text, the ranking, the pressure
  * states, the command that ends a leftover) is the herdr floor's own, shared
- * through `foreman/power-rules`. Ending a leftover is the operator's click, as
+ * through `foreman-herdr/power-rules`. Ending a leftover is the operator's click, as
  * on the floor: the first click arms the button, the second runs the command.
  * The command signals a pid only while it still carries the name it was read
  * with.
@@ -18,7 +18,7 @@ import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
-import { killCommand } from "foreman/power-rules";
+import { killCommand } from "foreman-herdr/power-rules";
 import { Power } from "foreman/power-view";
 import { Factory } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";

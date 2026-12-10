@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Schema as S } from "effect";
-import { HEAVY } from "../herdr/factory/heavy-fixture.js";
+import { HEAVY } from "foreman-herdr/heavy-fixture";
 import { recentHeavyRuns, recordHeavyRun } from "./heavy-records.ts";
 import { HeavyView } from "./heavy-view.ts";
 import { Policy } from "./policy.ts";

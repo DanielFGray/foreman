@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Deferred, Effect, Schema, Scope, SubscriptionRef } from "effect";
-import { PRODUCTION } from "foreman/production-fixture";
+import { PRODUCTION } from "foreman-herdr/production-fixture";
 import { ProductionView, type ProductionQuery } from "foreman/production-view";
 import type { Op } from "../../src/contract.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";

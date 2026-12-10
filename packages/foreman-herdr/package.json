@@ -1,0 +1,21 @@
+{
+  "name": "foreman-herdr",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./power-rules": "./factory/power.js",
+    "./chart-rules": "./factory/chart.js",
+    "./actions": "./factory/actions.js",
+    "./power-fixture": "./factory/power-fixture.js",
+    "./production-fixture": "./factory/production-fixture.js",
+    "./heavy-fixture": "./factory/heavy-fixture.js"
+  },
+  "scripts": {
+    "test": "bun test",
+    "lint": "oxlint -c foreman/.oxlintrc.json --ignore-pattern 'factory/usage/**' foreman factory",
+    "install-mods": "./scripts/install-mods"
+  },
+  "devDependencies": {
+    "oxlint": "1.90.0"
+  }
+}

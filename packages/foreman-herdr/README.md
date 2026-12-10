@@ -101,11 +101,12 @@ together.
 
 ## Install
 
-1. Link the mod into the app's home, so it stays versioned with the schema:
+1. Link the mods into the app's home (`$HERDR_APP_HOME/mods`, default
+   `~/.config/herdr-app/mods`), so they stay versioned with the schema. Safe to
+   re-run:
 
    ```sh
-   # from packages/foreman in your clone
-   ln -s "$PWD/herdr/foreman" ~/.config/herdr-app/mods/foreman
+   packages/foreman-herdr/scripts/install-mods
    ```
 
 2. Open it beside the focused pane, and zoom the pane to give it the whole tab:

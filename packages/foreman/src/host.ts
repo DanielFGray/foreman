@@ -232,7 +232,7 @@ const codeMovedFrom = (
  */
 const SERVED = [
   ":/",
-  `:(exclude)${fileURLToPath(new URL("../herdr", import.meta.url))}`,
+  `:(exclude)${fileURLToPath(new URL("../../foreman-herdr", import.meta.url))}`,
   ":(exclude,glob)**/*.md",
 ];
 

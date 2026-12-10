@@ -22,6 +22,7 @@
     "@effect/platform-bun": "4.2.0",
     "effect": "4.2.0",
     "foreman": "workspace:*",
+    "foreman-herdr": "workspace:*",
     "tasks": "workspace:*"
   },
   "devDependencies": {

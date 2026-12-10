@@ -1,7 +1,7 @@
 /**
  * The dashboard's cards: one per project, from foreman's factory reading.
  *
- * The rules are the herdr floor's (herdr/factory/card.js): a status light, the
+ * The rules are the herdr floor's (packages/foreman-herdr/factory/card.js): a status light, the
  * task count, a belt of task counts per step, the counts of what needs the
  * operator, and the RAM the project holds. They are here, pure, so a test can
  * read them without a canvas or a connection.

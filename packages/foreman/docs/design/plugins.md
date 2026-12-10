@@ -356,8 +356,8 @@ grade it stay in TypeScript and the canvas only draws the answer.
 A mod cannot load TypeScript or foreman's modules, so a rule that both the
 herdr floor and a plugin need (`power.js`'s thresholds and sizes, `chart.js`'s
 scales and folds) stays in the floor's folder as plain JavaScript with its
-tests, and the plugin imports it through `foreman/power-rules` and
-`foreman/chart-rules`. The canvas holds no copy.
+tests, and the plugin imports it through `foreman-herdr/power-rules` and
+`foreman-herdr/chart-rules`. The canvas holds no copy.
 
 ### Input focus
 

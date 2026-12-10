@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Check: the canvas's plugin client sends the same request JSON as the herdr
- * floor's `herdr/factory/rpc.js` for the plugin contract's `Views` stream and
+ * floor's `packages/foreman-herdr/factory/rpc.js` for the plugin contract's `Views` stream and
  * `Event` call, against one fake plugin host, and each `Event` payload is one
  * the contract's own Schema accepts.
  *
@@ -30,7 +30,7 @@ import { Actions, Camera, Event, Floor, Focus, Selection } from "foreman-plugins
 import { fake, QUIET, server, url, type Frame, type Session } from "./wire-kit.ts";
 
 const here = new URL("..", import.meta.url).pathname;
-const rpcJs = new URL("../../foreman/herdr/factory/rpc.js", import.meta.url).pathname;
+const rpcJs = new URL("../../foreman-herdr/factory/rpc.js", import.meta.url).pathname;
 const fixture = (name: string): Promise<any[]> =>
   Bun.file(new URL(`../tests/fixtures/${name}`, import.meta.url)).json();
 

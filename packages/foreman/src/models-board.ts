@@ -20,7 +20,7 @@
  * refusal part way leaves it disabled; a drop that registers a candidate does
  * so first, so a refusal after leaves a registered model in Available.
  *
- * `herdr/foreman/models-board.js` holds the same rules for the pane until the
+ * `packages/foreman-herdr/foreman/models-board.js` holds the same rules for the pane until the
  * pane retires.
  */
 import { Schema as S } from "effect";

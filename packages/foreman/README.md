@@ -749,13 +749,13 @@ reaching it through DNS rebinding.
 
 Two clients use it:
 
-- **The factory floor**, a herdr-app mod in `herdr/factory/`: every
+- **The factory floor**, a herdr-app mod in `packages/foreman-herdr/factory/`: every
   project as a summary card (its pipeline and editing open in a window), live,
   with the fleet controls, the quota meters
-  and what needs you. Ctrl+wheel zooms it. Link the folder into herdr-app's mods folder and put it in a layout:
+  and what needs you. Ctrl+wheel zooms it. Install the mods into herdr-app's mods folder and put it in a layout:
 
   ```bash
-  ln -s "$PWD/herdr/factory" ~/.config/herdr-app/mods/factory
+  packages/foreman-herdr/scripts/install-mods
   ```
 
   A layout block shows it with `"content": { "mod": "factory" }`; the `url`
