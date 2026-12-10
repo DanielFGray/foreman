@@ -33,6 +33,9 @@ signal attach(address: String)
 ## A plugin asked for the camera over a point of the world.
 signal pan_to_point(x: float, y: float)
 
+## The figures plugins put on cards changed: address -> { text, role, tip }.
+signal badges_changed(badges: Dictionary)
+
 ## "" while the host is live; else why it is not, for the HUD.
 var note := "plugins: connecting"
 
@@ -130,6 +133,7 @@ func _open(id: String, slot: String) -> void:
 	var view := PluginView.new(id, slot)
 	view.set_terminals(_terminals)
 	view.event.connect(_send_event)
+	view.badges_changed.connect(_tell_badges)
 	views[id] = view
 	_slots[slot].add_child(view.root)
 
@@ -141,7 +145,18 @@ func _close(id: String) -> void:
 	views.erase(id)
 	if view.root.get_parent() != null:
 		view.root.get_parent().remove_child(view.root)
+	var had_badges: bool = not view.badges().is_empty()
 	view.close()
+	if had_badges:
+		_tell_badges()
+
+
+## Every view's card figures, merged; the latest view to name an address wins.
+func _tell_badges() -> void:
+	var all := {}
+	for view in views.values():
+		all.merge(view.badges())
+	badges_changed.emit(all)
 
 
 ## What the floor shows: each project's box, and each card with the project it

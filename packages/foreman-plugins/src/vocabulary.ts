@@ -6,8 +6,8 @@
  *
  * `stack`, `row` and `panel` are containers that hold only elements; `text`
  * and `button` hold text; `input`, `textarea`, `select`, `list`, `terminal`,
- * `shapes` and `key` hold nothing. `shapes` draws rectangles and answers
- * presses; `key` draws nothing and binds a key chord. Props
+ * `shapes`, `key` and `badge` hold nothing. `shapes` draws rectangles, lines
+ * and text, and answers presses; `badge` puts a figure on a terminal's card; `key` draws nothing and binds a key chord. Props
  * are JSON data: `props` gives each one its Schema, and `events` gives each
  * event's payload its Schema. The WireHost encodes and decodes with them.
  */
@@ -26,6 +26,7 @@ export const leafTags = [
   "terminal",
   "shapes",
   "key",
+  "badge",
 ] as const;
 export type TagName =
   | (typeof layoutTags)[number]
@@ -59,6 +60,29 @@ export const Shape = S.Union([
     h: S.Finite,
     fill: S.optionalKey(S.String),
     stroke: S.optionalKey(S.String),
+  }),
+  /**
+   * A line through `points` (`[x, y]` pairs, in the element's units), drawn in
+   * the `stroke` role, `width` screen pixels wide (1 by default). A series
+   * with fewer than two points draws nothing.
+   */
+  S.TaggedStruct("Polyline", {
+    points: S.Array(S.Tuple([S.Finite, S.Finite])),
+    stroke: S.String,
+    width: S.optionalKey(S.Finite),
+  }),
+  /**
+   * One line of text. `x` and `y` are the top of the text's box, at its left
+   * end, its middle or its right end (`align`, left by default). `size` is in
+   * the element's units (12 by default); it is drawn in the `fill` role.
+   */
+  S.TaggedStruct("Text", {
+    x: S.Finite,
+    y: S.Finite,
+    text: S.String,
+    fill: S.String,
+    size: S.optionalKey(S.Finite),
+    align: S.optionalKey(S.Literals(["left", "center", "right"])),
   }),
 ]);
 export type Shape = typeof Shape.Type;
@@ -94,6 +118,12 @@ export const props = {
   shapes: { width: S.Finite, height: S.Finite, shapes: S.Array(Shape) },
   /** A key binding: it draws nothing, and exists while the element does. */
   key: { chord: Chord },
+  /**
+   * A figure on a terminal's card: `text` in the colour role `role`, and `tip`
+   * (lines of text) shown while the pointer is over the card. It draws
+   * nothing in the view, and the card shows it while the element exists.
+   */
+  badge: { address: S.String, text: S.String, role: S.String, tip: S.String },
 } as const satisfies Record<TagName, Record<string, S.Top>>;
 
 /** The payload of each event a tag answers, one Schema per event. */
@@ -333,6 +363,34 @@ export class KeyElement<
   }
 }
 
+/** `badge`: a figure on a terminal's card; it draws nothing in the view. */
+export class BadgeElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends LeafElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: BadgeElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  /** The terminal whose card shows it, by hc address. */
+  address(address: string): this {
+    return this.prop("address", address);
+  }
+  /** The figure itself, a few characters. */
+  text(text: string): this {
+    return this.prop("text", text);
+  }
+  /** The colour role of the figure. */
+  role(role: string): this {
+    return this.prop("role", role);
+  }
+  /** What a hover shows: lines of text. */
+  tip(tip: string): this {
+    return this.prop("tip", tip);
+  }
+}
+
 /** `text` and `button`: containers of text. */
 export class TextElement<
   out Msg,
@@ -382,6 +440,7 @@ export type Tags<Msg> = {
   readonly terminal: View.Shorthand<TerminalElement<Msg, never, {}, unknown, "terminal">>;
   readonly shapes: View.Shorthand<ShapesElement<Msg, never, ShapesEvents, unknown, "shapes">>;
   readonly key: View.Shorthand<KeyElement<Msg, never, KeyEvents, unknown, "key">>;
+  readonly badge: View.Shorthand<BadgeElement<Msg, never, {}, unknown, "badge">>;
 };
 
 export interface ShapesEvents {
@@ -410,6 +469,7 @@ export const tags: Readonly<Record<string, View.ElementBuilder<any, any, any, an
   terminal: View.shorthand(new TerminalElement("terminal")),
   shapes: View.shorthand(new ShapesElement("shapes")),
   key: View.shorthand(new KeyElement("key")),
+  badge: View.shorthand(new BadgeElement("badge")),
 };
 
 export const name = "foreman";

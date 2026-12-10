@@ -142,7 +142,7 @@ own vocabulary, Host and Commands, under one component model with `Html`.
 
 - **The vocabulary** is foreman's own, small and closed: `stack`, `row`,
   `text`, `button`, `input`, `textarea`, `select`, `list`, `panel`, `terminal` (an hc terminal's
-  card), `shapes` (a drawing of rectangles) and `key` (a key binding). It is declared with `View.Vocabulary` and `Component.withElements`,
+  card), `shapes` (a drawing of rectangles, lines and text), `key` (a key binding) and `badge` (a figure on a terminal card). It is declared with `View.Vocabulary` and `Component.withElements`,
   as `@effect/ui-opentui` declares OpenTUI's. Its layout rules are simple
   enough for Godot Containers. The tree holds no Godot types, so a web client
   can draw the same vocabulary later.
@@ -253,11 +253,33 @@ Ctrl, Alt or Meta, and not for a letter.
 ### Drawing
 
 The `shapes` element has a size (`width`, `height`, in its own units) and a list
-of shapes. The one shape today is `Rect` (position, size, and a `fill` and a
-`stroke` that are colour roles of the canvas's theme; a role the theme lacks
-draws nothing). The element is that big on screen, and sends `press` with the
-mouse position in its own units, from its top-left corner. Its event is not
-`click`, which belongs to `button`.
+of shapes, each drawn in the order given:
+
+- `Rect`: position, size, and a `fill` and a `stroke` that are colour roles of
+  the canvas's theme (a role the theme lacks draws nothing).
+- `Polyline`: `points` (`[x, y]` pairs), a `stroke` role and a `width` in
+  screen pixels. Fewer than two points draw nothing.
+- `Text`: one line at `x`, `y` (the top of its box; `align` says whether `x` is
+  its left end, middle or right end), a `fill` role and a `size` in units.
+
+The element is that big on screen, and sends `press` with the mouse position in
+its own units, from its top-left corner. Its event is not `click`, which
+belongs to `button`.
+
+A `badge` element (`address`, `text`, `role`, `tip`) puts a figure on the card
+of the terminal at `address`: the card draws `text` above its frame in the
+colour `role`, and `tip` (lines of text) over the figure while the pointer is
+over the card. It draws nothing in the view, and the figure goes when the element
+does. The `power` plugin shows each terminal's RAM this way, so the rules that
+grade it stay in TypeScript and the canvas only draws the answer.
+
+### Rules shared with the herdr floor
+
+A mod cannot load TypeScript or foreman's modules, so a rule that both the
+herdr floor and a plugin need (`power.js`'s thresholds and sizes, `chart.js`'s
+scales and folds) stays in the floor's folder as plain JavaScript with its
+tests, and the plugin imports it through `foreman/power-rules` and
+`foreman/chart-rules`. The canvas holds no copy.
 
 ### Input focus
 
