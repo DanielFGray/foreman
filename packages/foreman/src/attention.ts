@@ -23,6 +23,10 @@ interface ItemBase {
   /** When the item began, ms since the epoch. Older items rank first within a group. */
   readonly since: number;
   readonly project?: string;
+  /** The task the item concerns, when it concerns one, whatever `open` points at. */
+  readonly task?: string;
+  /** The terminal the item concerns, when it concerns one, whatever `open` points at. */
+  readonly terminal?: string;
   readonly open: OpenTarget;
 }
 
@@ -31,11 +35,16 @@ export type AttentionItem =
   | (ItemBase & { readonly kind: Exclude<AttentionKind, "question"> })
   | (ItemBase & { readonly kind: "question"; readonly priority: 1 | 2 | 3 });
 
+/** How a source fails: one line for the operator. Any `Error` fits. */
+export interface AttentionFailure {
+  readonly message: string;
+}
+
 /** A source: the whole current list each time it changes. A failure ends the stream. */
-export interface AttentionSource<E = unknown> {
+export interface AttentionSource {
   /** Names the source in its failure problem. */
   readonly name: string;
-  readonly items: Stream.Stream<ReadonlyArray<AttentionItem>, E>;
+  readonly items: Stream.Stream<ReadonlyArray<AttentionItem>, AttentionFailure>;
 }
 
 /** The latest state of one source: its list, or the failure that replaced it. */
@@ -52,8 +61,11 @@ export interface Problem {
   readonly message: string;
 }
 
+/** A merged item names its source, so a key that two sources share still identifies one item. */
+export type MergedItem = AttentionItem & { readonly source: string };
+
 export interface Attention {
-  readonly items: ReadonlyArray<AttentionItem>;
+  readonly items: ReadonlyArray<MergedItem>;
   /** One per failed source. A failed source's items are absent from `items`. */
   readonly problems: ReadonlyArray<Problem>;
 }
@@ -67,13 +79,15 @@ const GROUP: Record<AttentionKind, number> = {
   proposals: 3,
 };
 
-const order = (a: AttentionItem, b: AttentionItem): number => {
+const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+const order = (a: MergedItem, b: MergedItem): number => {
   const group = GROUP[a.kind] - GROUP[b.kind];
   if (group !== 0) return group;
   if (a.kind === "question" && b.kind === "question" && a.priority !== b.priority) {
     return a.priority - b.priority;
   }
-  return a.since - b.since || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+  return a.since - b.since || compare(a.source, b.source) || compare(a.key, b.key);
 };
 
 /**
@@ -82,7 +96,11 @@ const order = (a: AttentionItem, b: AttentionItem): number => {
  */
 export const merge = (readings: ReadonlyArray<Reading>): Attention => ({
   items: readings
-    .flatMap((reading) => (reading._tag === "Items" ? reading.items : []))
+    .flatMap((reading) =>
+      reading._tag === "Items"
+        ? reading.items.map((item): MergedItem => ({ ...item, source: reading.source }))
+        : [],
+    )
     .toSorted(order),
   problems: readings.flatMap((reading) =>
     reading._tag === "Failed" ? [{ source: reading.source, message: reading.message }] : [],
@@ -94,10 +112,10 @@ export const merge = (readings: ReadonlyArray<Reading>): Attention => ({
  * the stream's last element, so the consumer keeps that reading as the
  * source's latest.
  */
-export const readingsOf = <E>(source: AttentionSource<E>): Stream.Stream<Reading> =>
+export const readingsOf = (source: AttentionSource): Stream.Stream<Reading> =>
   source.items.pipe(
     Stream.map((items): Reading => ({ _tag: "Items", source: source.name, items })),
     Stream.catch((error): Stream.Stream<Reading> =>
-      Stream.make({ _tag: "Failed", source: source.name, message: String(error) }),
+      Stream.make({ _tag: "Failed", source: source.name, message: error.message }),
     ),
   );

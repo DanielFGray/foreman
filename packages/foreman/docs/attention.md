@@ -25,11 +25,18 @@ An `AttentionItem` has these fields:
 | `reason`   | string                                         | One line for the operator.                                           |
 | `since`    | number                                         | When the item began, ms since the epoch.                             |
 | `project?` | string                                         | The project the item belongs to, when it belongs to one.             |
+| `task?`    | string                                         | The task the item concerns, whatever `open` points at.               |
+| `terminal?`| string                                         | The terminal the item concerns, whatever `open` points at.           |
 | `open`     | `terminal`, `task` or `url` target            | Where the operator goes to act. Each carries only its own address.  |
 | `priority` | `1`, `2` or `3`                               | Questions only. 1 is the most urgent, as in the tasks store.         |
 
-`open` is a tagged union, so a task's id is not also stored as a separate
-`task` field, and a `url` target has an `href` to hold.
+`open` is where the operator goes, a tagged union because a `url` target has an
+`href` to hold. `task` and `terminal` say what the item is about, and may differ
+from `open`: a blocked terminal that works on a task opens the terminal and
+still carries the task's id.
+
+`merge` returns each item with the `source` that gave it, so two sources that
+use the same `key` stay distinct.
 
 ## The order
 
@@ -40,13 +47,14 @@ An `AttentionItem` has these fields:
 2. Within a question's group, lower `priority` first.
 3. Then older `since` first. This ranks blocked and error oldest first, and gates
    oldest first.
-4. Then `key`, so the same readings always give the same list.
+4. Then `source`, then `key`, so the same readings always give the same list.
 
 ## Sources and failure
 
 A source is `{ name, items }`, where `items` is a stream of its whole current
-list. Each element replaces the source's previous list. A stream error ends the
-source with one failed reading (`readingsOf`).
+list. Each element replaces the source's previous list. A source fails with an `AttentionFailure`, which holds one line of
+text (`message`; any `Error` fits). The failure ends the stream and becomes
+one failed reading (`readingsOf`).
 
 `merge` takes the latest reading of each source:
 

@@ -62,6 +62,29 @@ describe("merge order", () => {
     expect(merged.map((i) => i.key)).toEqual(["a", "b"]);
   });
 
+  test("equal items from two sources keep their order whichever source comes first", () => {
+    const a = items("a", item("same", "gate", 5));
+    const b = items("b", item("same", "gate", 5));
+    const merged = merge([b, a]).items;
+    expect(merged.map((i) => i.source)).toEqual(["a", "b"]);
+    expect(merged).toEqual(merge([a, b]).items);
+  });
+
+  test("an item opening a terminal still carries its task", () => {
+    const blocked: AttentionItem = {
+      key: "k",
+      kind: "blocked",
+      since: 1,
+      reason: "waits",
+      task: "ts-9",
+      terminal: "t1",
+      open: { _tag: "terminal", address: "t1" },
+    };
+    const [out] = merge([items("hc", blocked)]).items;
+    expect(out?.task).toBe("ts-9");
+    expect(out?.open).toEqual({ _tag: "terminal", address: "t1" });
+  });
+
   test("sources merge into one list whatever order they arrive in", () => {
     const first = items("x", item("x1", "gate", 2));
     const second = items("y", item("y1", "blocked", 9));
@@ -87,10 +110,10 @@ describe("a failing source", () => {
 
 describe("readingsOf", () => {
   test("a source's list becomes a reading; a stream failure becomes one failed reading", async () => {
-    const source: AttentionSource<string> = {
+    const source: AttentionSource = {
       name: "tracker",
       items: Stream.make([item("k", "blocked", 1)], [item("k2", "gate", 2)]).pipe(
-        Stream.concat(Stream.fail("boom")),
+        Stream.concat(Stream.fail({ message: "boom" })),
       ),
     };
     const readings = await Effect.runPromise(readingsOf(source).pipe(Stream.runCollect));
