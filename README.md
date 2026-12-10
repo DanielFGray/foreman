@@ -84,7 +84,8 @@ foreman policy tracker linear --team ENG --linear-project Web # a Linear project
 
 | Folder | What it holds |
 | --- | --- |
-| [`packages/foreman`](packages/foreman) | The dispatcher, its command line, and the Foreman pane (`packages/foreman-herdr/foreman`). |
+| [`packages/foreman`](packages/foreman) | The dispatcher and its command line. |
+| [`packages/foreman-herdr`](packages/foreman-herdr) | The herdr-app mods: the factory floor and the Foreman pane. |
 | [`packages/tasks`](packages/tasks) | `tasks`, the command line of the local task store. |
 
 ## Running it
