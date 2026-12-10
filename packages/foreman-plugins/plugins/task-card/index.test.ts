@@ -21,6 +21,7 @@ const token = (actions: ReadonlyArray<string>): FactoryToken => ({
   url: null,
   terminal: "t1",
   startedAt: new Date(Date.now() - 125_000).toISOString(),
+  changes: null,
 });
 
 const reading = (tokens: ReadonlyArray<FactoryToken>): FactoryView => ({
