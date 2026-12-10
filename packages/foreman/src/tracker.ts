@@ -7,7 +7,7 @@ import {
   type ListFilterInput,
   type LogEntry,
   type Status,
-  type TaskEvent,
+  TaskEvent,
 } from "tasks";
 import { checkoutRepos, githubTracker } from "./github-tracker.ts";
 import { Github } from "./github.ts";
@@ -159,12 +159,11 @@ export const EDITABLE_FIELDS = [
   "priority",
   "labels",
 ] as const;
-export const MOVES = ["open", "start", "done", "cancel", "propose", "draft"] as const;
 
 /** The fields a project's tasks can be changed in, and the status moves they take. */
 export const Support = S.Struct({
   fields: S.Array(S.Literals(EDITABLE_FIELDS)),
-  moves: S.Array(S.Literals(MOVES)),
+  moves: S.Array(TaskEvent),
 });
 export type Support = typeof Support.Type;
 
