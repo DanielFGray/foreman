@@ -107,6 +107,13 @@ export const ladderDisable = (input: { readonly rung: string }) =>
   changeRow(input.rung, (row) => ({ ...row, enabled: false })).pipe(Effect.as(input.rung));
 
 /**
+ * Turn a rung's author role on or off without retiring it: it keeps its level
+ * and rank, so the failures naming it still position the work above it.
+ */
+export const ladderAuthor = (input: { readonly rung: string; readonly on: boolean }) =>
+  changeRow(input.rung, (row) => ({ ...row, author: input.on })).pipe(Effect.as(input.rung));
+
+/**
  * Set the thinking level a rung starts at. `Option.none` clears it so the
  * harness's own default applies.
  */
@@ -389,8 +396,7 @@ const author = Command.make("author", { rung, switch: switch_ }, (args) =>
         detail: `switch is on or off, not ${args.switch}`,
       });
     }
-    const on = args.switch === "on";
-    yield* changeRow(args.rung, (row) => ({ ...row, author: on }));
+    yield* ladderAuthor({ rung: args.rung, on: args.switch === "on" });
     yield* Console.log(`${args.rung}: author ${args.switch}`);
   }),
 ).pipe(

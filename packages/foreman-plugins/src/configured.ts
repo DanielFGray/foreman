@@ -7,6 +7,7 @@
  */
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { foremanClient } from "./foreman-client.ts";
+import { foremanLadder } from "./foreman-ladder.ts";
 import { foremanTracker } from "./foreman-tracker.ts";
 import { PluginModule, type PluginDefinition, type PluginHost } from "./plugin-host.ts";
 
@@ -47,16 +48,18 @@ const definitionOf = (
 ): Effect.Effect<PluginDefinition<any>, string> =>
   name === "foreman-tracker"
     ? Effect.succeed(foremanTracker())
-    : name === "foreman-client"
-      ? Effect.succeed(foremanClient({ url: serveUrl }))
-      : Effect.tryPromise({
-          try: () => import(`../plugins/${name}/index.ts`),
-          catch: (cause) =>
-            `no kept plugin '${name}': ${cause instanceof Error ? cause.message : String(cause)}`,
-        }).pipe(
-          Effect.flatMap((loaded) => Schema.decodeUnknownEffect(PluginModule)(loaded)),
-          Effect.map((module) => module.default),
-          Effect.mapError((error) =>
-            typeof error === "string" ? error : `'${name}' is not a plugin module`,
-          ),
-        );
+    : name === "foreman-ladder"
+      ? Effect.succeed(foremanLadder())
+      : name === "foreman-client"
+        ? Effect.succeed(foremanClient({ url: serveUrl }))
+        : Effect.tryPromise({
+            try: () => import(`../plugins/${name}/index.ts`),
+            catch: (cause) =>
+              `no kept plugin '${name}': ${cause instanceof Error ? cause.message : String(cause)}`,
+          }).pipe(
+            Effect.flatMap((loaded) => Schema.decodeUnknownEffect(PluginModule)(loaded)),
+            Effect.map((module) => module.default),
+            Effect.mapError((error) =>
+              typeof error === "string" ? error : `'${name}' is not a plugin module`,
+            ),
+          );

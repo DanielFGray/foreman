@@ -34,6 +34,7 @@
     "./harness": "./src/harness.ts",
     "./host": "./src/host.ts",
     "./task-board": "./src/task-board.ts",
+    "./ladder-board": "./src/ladder-board.ts",
     "./fleet": "./src/fleet.ts",
     "./idle-fleet": "./src/idle-fleet.ts",
     "./hc": "./src/hc.ts",
