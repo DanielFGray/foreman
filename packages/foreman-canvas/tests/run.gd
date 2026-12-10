@@ -576,6 +576,11 @@ func plugin_tests() -> void:
 	var button := find_button(clicking.root)
 	button.pressed.emit()
 	check("a click is an Event on the button's node", events == [["spike/counter#1", 4, "click", {}]], events)
+	# A button is a clickable label, not a box: it has no chrome of its own, so
+	# a card of them does not look like a row of buttons.
+	var normal := button.get_theme_stylebox("normal") as StyleBoxFlat
+	check("a button has no background", normal != null and normal.bg_color == Colours.role("clear"), normal)
+	check("a button has no border", normal != null and normal.get_border_width_all() == 0, normal)
 	clicking.apply([{ "_tag": "Listen", "id": 4, "events": [] }])
 	button.pressed.emit()
 	check("a node that stopped listening sends nothing", events.size() == 1, events)

@@ -36,6 +36,8 @@ const THEMES := {
 			"muted": "#8b92a5",
 			"label": "#aab2c5",
 			"shadow": "#00000059",
+			# Nothing at all: a clickable label with no chrome of its own.
+			"clear": "#00000000",
 			# The floor and the project boxes on it.
 			"floor": "#121317",
 			"grid_dot": "#333740",

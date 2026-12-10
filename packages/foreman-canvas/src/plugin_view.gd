@@ -439,7 +439,31 @@ func _make_button(n: PNode, _spec: Dictionary) -> Control:
 	n.shows_text = true
 	var button := Button.new()
 	button.pressed.connect(func(): _fire(null, n, "click"))
+	# A button is a clickable label, not a box: it reads as text until the
+	# pointer is over it, so a card of them does not look like a row of
+	# buttons.
+	_flat(button, "normal")
+	_flat(button, "hover")
+	_flat(button, "pressed")
+	_flat(button, "focus")
+	_flat(button, "disabled")
+	button.add_theme_color_override("font_color", Colours.role("text"))
+	button.add_theme_color_override("font_hover_color", Colours.role("text_bright"))
+	button.add_theme_color_override("font_pressed_color", Colours.role("text_bright"))
 	return button
+
+
+## A button's style in one state: no chrome, so a clickable label looks like
+## text.
+func _flat(button: Button, state: String) -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Colours.role("clear")
+	style.set_border_width_all(0)
+	style.content_margin_left = 0
+	style.content_margin_right = 0
+	style.content_margin_top = 0
+	style.content_margin_bottom = 0
+	button.add_theme_stylebox_override(state, style)
 
 
 ## A framed container with a heading (hidden while it is empty) above its children.
