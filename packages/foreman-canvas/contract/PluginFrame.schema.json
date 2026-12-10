@@ -359,6 +359,90 @@
          "y"
         ],
         "additionalProperties": true
+       },
+       {
+        "type": "object",
+        "properties": {
+         "_tag": {
+          "type": "string",
+          "enum": [
+           "Select"
+          ]
+         },
+         "selection": {
+          "anyOf": [
+           {
+            "type": "object",
+            "properties": {
+             "_tag": {
+              "type": "string",
+              "enum": [
+               "Card"
+              ]
+             },
+             "address": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "_tag",
+             "address"
+            ],
+            "additionalProperties": true
+           },
+           {
+            "type": "object",
+            "properties": {
+             "_tag": {
+              "type": "string",
+              "enum": [
+               "Task"
+              ]
+             },
+             "id": {
+              "type": "string"
+             },
+             "project": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "_tag",
+             "id",
+             "project"
+            ],
+            "additionalProperties": true
+           },
+           {
+            "type": "object",
+            "properties": {
+             "_tag": {
+              "type": "string",
+              "enum": [
+               "Project"
+              ]
+             },
+             "name": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "_tag",
+             "name"
+            ],
+            "additionalProperties": true
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "required": [
+         "_tag",
+         "selection"
+        ],
+        "additionalProperties": true
        }
       ]
      }

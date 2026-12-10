@@ -33,6 +33,10 @@ signal attach(address: String)
 ## A plugin asked for the camera over a point of the world.
 signal pan_to_point(x: float, y: float)
 
+## A plugin asked for this selection (a contract `Selectable`: a Dictionary
+## with `_tag` Card, Task or Project), or {} to clear it.
+signal select(selection: Dictionary)
+
 ## "" while the host is live; else why it is not, for the HUD.
 var note := "plugins: connecting"
 
@@ -46,6 +50,9 @@ var _terminals := {}
 var _focus := ""
 ## Whether the host has the current focus: a lost connection forgets it.
 var _focus_sent := false
+## The selection the canvas last gave ({} for none), and whether the host has it.
+var _selection := {}
+var _selection_sent := false
 ## The floor and camera the host last got, as the payloads, and the latest the
 ## canvas gave. The floor goes when it changes; the camera when it changes and
 ## CAMERA_EVERY has passed. A lost connection forgets what the host has.
@@ -112,6 +119,8 @@ func apply(frame: Dictionary) -> void:
 					attach.emit(command["address"])
 				"PanToPoint":
 					pan_to_point.emit(command["x"], command["y"])
+				"Select":
+					select.emit(command["selection"] if command["selection"] != null else {})
 
 
 ## The hc terminals the floor shows, address -> record: what a view's
@@ -201,6 +210,22 @@ func _send_focus() -> void:
 	_focus_sent = client.send_call("Focus", { "project": _focus if _focus != "" else null })
 
 
+## What the canvas has selected, as a contract `Selectable` ({} for nothing).
+## The host keeps the latest per connection, so it is sent when it changes and
+## again when the connection is live again.
+func set_selection(selection: Dictionary) -> void:
+	if selection == _selection:
+		return
+	_selection = selection
+	_send_selection()
+
+
+func _send_selection() -> void:
+	if client == null:
+		return
+	_selection_sent = client.send_call("Selection", { "selection": _selection if not _selection.is_empty() else null })
+
+
 func _send_event(view: String, node: int, name: String, payload: Dictionary) -> void:
 	if client != null:
 		client.send_call("Event", { "view": view, "node": node, "event": name, "payload": payload })
@@ -210,10 +235,13 @@ func _on_state(text: String) -> void:
 	note = "" if text == "live" else "plugins: " + text
 	if text == "live" and _focus != "" and not _focus_sent:
 		_send_focus()
+	if text == "live" and not _selection.is_empty() and not _selection_sent:
+		_send_selection()
 	if text == "live" and not _floor.is_empty():
 		_send_floor()
 	if text != "live":
 		_focus_sent = false
+		_selection_sent = false
 		_floor_sent = {}
 		_camera_sent = {}
 		for id in views.keys():

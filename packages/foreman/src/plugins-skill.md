@@ -125,6 +125,12 @@ const Hello = component({
   flies to a terminal's card, or waits for a terminal the canvas does not show
   yet and flies there when it appears (no keyboard).
 - `PanToPoint({ x, y })` moves the camera over a world point (same zoom).
+- `Select({ selection })` makes `selection` the client's one selection, or clears it
+  when null. A selection is `{ _tag: "Card", address }`, `{ _tag: "Task", id, project }`
+  or `{ _tag: "Project", name }`. The canvas refuses a card or project it does not have.
+  `canvas.selection` is a `Stream<Option<Selectable>>` of what the client has selected
+  (the current value first): the operator's click on a pipeline dot or arrow key, or a
+  `Select`. Read `plugins/task-card/index.ts` for a view that follows it.
 - `viewFor(name, slot, (canvas) => component)` makes the component for the client
   that shows it. `canvas.focus` is a `Stream<Option<string>>` of the project the
   client's camera rests on (the latest value first), for a view that follows the

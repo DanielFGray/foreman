@@ -54,6 +54,18 @@ export type Op = typeof Op.Type;
 export const Rect = S.Struct({ x: S.Finite, y: S.Finite, w: S.Finite, h: S.Finite });
 export type Rect = typeof Rect.Type;
 
+/**
+ * What the operator has selected on the canvas: a terminal's card (its hc
+ * address), a task (its id and project) or a project (its name). The canvas
+ * keeps one selection at a time; nothing selected is null where it is sent.
+ */
+export const Selectable = S.Union([
+  S.TaggedStruct("Card", { address: S.String }),
+  S.TaggedStruct("Task", { id: S.String, project: S.String }),
+  S.TaggedStruct("Project", { name: S.String }),
+]);
+export type Selectable = typeof Selectable.Type;
+
 /** What a plugin may ask of the client that drew its view. */
 export const CanvasCommand = S.Union([
   /** Fly the camera to a project's place on the canvas. */
@@ -68,6 +80,13 @@ export const CanvasCommand = S.Union([
   S.TaggedStruct("Attach", { address: S.String }),
   /** Move the camera so a point of the world, `x` and `y`, is at the middle of the screen. The zoom stays. */
   S.TaggedStruct("PanToPoint", { x: S.Finite, y: S.Finite }),
+  /**
+   * Make `selection` the client's selection, or clear it when null. A card
+   * that is not on the floor cannot be selected; the client then keeps the
+   * selection it has. The client answers with a `Selection` call, so the host
+   * learns the selection from the client alone.
+   */
+  S.TaggedStruct("Select", { selection: S.NullOr(Selectable) }),
 ]);
 export type CanvasCommand = typeof CanvasCommand.Type;
 
@@ -111,6 +130,17 @@ export const Focus = Rpc.make("Focus", {
 });
 
 /**
+ * What the client has selected, or null for nothing. The client sends it when
+ * its selection changes (the operator's click or arrow key, or a plugin's
+ * `Select` Command), and again when it reconnects; the host keeps the latest
+ * per connection for the views that connection shows (`CanvasSink.selection`).
+ */
+export const Selection = Rpc.make("Selection", {
+  payload: { selection: S.NullOr(Selectable) },
+  success: S.Void,
+});
+
+/**
  * One project's box on the client's floor: its name, and its rectangle in
  * world units (the box that wraps its cards).
  */
@@ -146,4 +176,4 @@ export const Camera = Rpc.make("Camera", {
 });
 
 /** `Status` is answered from the host's memory; `foreman plugins status` asks it (`foreman/plugin-status`). */
-export const PluginContract = RpcGroup.make(Views, Event, Focus, Floor, Camera, Status);
+export const PluginContract = RpcGroup.make(Views, Event, Focus, Selection, Floor, Camera, Status);

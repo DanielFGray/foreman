@@ -83,6 +83,59 @@ static func token_places(box: Dictionary, drawing: Dictionary) -> Dictionary:
 	return out
 
 
+## The token whose square holds `point`, '' when none does. `drawn` is
+## { key: { at: Vector2, side: float } }: each token's centre and side, as drawn
+## (`Belt.drawn_tokens`), in the space `point` is in. `slack` grows every
+## square on each side, so a dot too small to aim at can still be hit. Where
+## squares overlap, the token whose centre is nearest wins.
+static func token_at(drawn: Dictionary, point: Vector2, slack := 0.0) -> String:
+	var best := ""
+	var best_distance := INF
+	var keys := drawn.keys()
+	keys.sort()
+	for key in keys:
+		var at: Vector2 = drawn[key]["at"]
+		var half: float = drawn[key]["side"] * 0.5 + slack
+		if absf(point.x - at.x) > half or absf(point.y - at.y) > half:
+			continue
+		var distance := point.distance_squared_to(at)
+		if distance < best_distance:
+			best = key
+			best_distance = distance
+	return best
+
+
+## The token `key` of the box, or null when the box has none.
+static func token_of(box: Dictionary, key: String) -> Variant:
+	for token in box["tokens"]:
+		if token["key"] == key:
+			return token
+	return null
+
+
+## What a token says when hovered: its title, then its id, step and the time
+## it has spent in the step. `now` is Unix seconds.
+static func tooltip_text(token: Dictionary, now: float) -> String:
+	return "%s\n%s · step %s · %s" % [token["label"], token["key"], token["node"] if token["node"] != null else "-", elapsed_text(token["startedAt"], now)]
+
+
+## How long since `started_at` (an ISO instant, or null): `45s`, `12m`, `3h 5m`,
+## `2d 4h`. The same words as the task card's (`plugins/task-card/card.ts`).
+static func elapsed_text(started_at, now: float) -> String:
+	if started_at == null:
+		return "not started"
+	var seconds := maxi(0, int(now - Time.get_unix_time_from_datetime_string(started_at)))
+	var minutes := seconds / 60
+	var hours := minutes / 60
+	if seconds < 60:
+		return "%ds" % seconds
+	if minutes < 60:
+		return "%dm" % minutes
+	if hours < 24:
+		return "%dh %dm" % [hours, minutes % 60]
+	return "%dd %dh" % [hours / 24, hours % 24]
+
+
 ## Where the card of each token's agent stands, in world units from the
 ## line's top-left: { terminal: { at: Vector2, block: id } }, and the leader
 ## from each block with cards to the top of its cards. Cards stand in a group

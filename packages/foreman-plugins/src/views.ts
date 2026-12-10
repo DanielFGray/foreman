@@ -8,7 +8,14 @@ import * as Scope from "effect/Scope";
 import * as Command from "effect/ui/Command";
 import type * as Component from "effect/ui/Component";
 import * as Renderer from "effect/ui/Renderer";
-import type { CanvasCommand, Floor as FloorCall, Rect, Slot as SlotSchema } from "./contract.ts";
+import { Selectable as SelectableSchema } from "./contract.ts";
+import type {
+  CanvasCommand,
+  Floor as FloorCall,
+  Rect,
+  Selectable,
+  Slot as SlotSchema,
+} from "./contract.ts";
 import type { Elements } from "./vocabulary.ts";
 import type { WireHost } from "./wire-host.ts";
 
@@ -33,6 +40,12 @@ export interface CanvasSink {
    * said. It is per client, like the view.
    */
   readonly focus: Stream.Stream<Option.Option<string>>;
+  /**
+   * What the client has selected: the current selection first, then each
+   * change. None while nothing is selected, or the client has not said. It is
+   * per client, like the view; `Select` changes it.
+   */
+  readonly selection: Stream.Stream<Option.Option<Selectable>>;
   /**
    * The projects' boxes and the cards on the client's floor: the current
    * layout first, then each change. Empty until the client says.
@@ -75,8 +88,17 @@ export class PanToPoint extends Command.Service<PanToPoint>()("foreman/PanToPoin
   args: { x: Schema.Finite, y: Schema.Finite },
 }) {}
 
+/**
+ * The Select Command: make a card, a task or a project the client's
+ * selection, or clear it with null. The client reports the result back as its
+ * selection (`CanvasSink.selection`).
+ */
+export class Select extends Command.Service<Select>()("foreman/Select", {
+  args: { selection: Schema.NullOr(SelectableSchema) },
+}) {}
+
 /** The Commands a view may issue. */
-export type ViewCommands = PanTo | FocusTerminal | Attach | PanToPoint;
+export type ViewCommands = PanTo | FocusTerminal | Attach | PanToPoint | Select;
 
 export interface ViewSpec {
   readonly name: string;
@@ -88,6 +110,7 @@ export interface ViewSpec {
 /** A canvas that says nothing of its camera or floor. */
 export const NO_CANVAS = {
   focus: Stream.make(Option.none<string>()),
+  selection: Stream.make(Option.none<Selectable>()),
   floor: Stream.succeed<FloorView>({ projects: [], cards: [] }),
   camera: Stream.make(Option.none<CameraView>()),
 } satisfies Omit<CanvasSink, "command">;
@@ -121,6 +144,7 @@ export const viewFor = (
           ),
           Attach.toLayer(({ address }) => canvas.command({ _tag: "Attach", address })),
           PanToPoint.toLayer(({ x, y }) => canvas.command({ _tag: "PanToPoint", x, y })),
+          Select.toLayer(({ selection }) => canvas.command({ _tag: "Select", selection })),
         ),
       ),
     ),

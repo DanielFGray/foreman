@@ -26,6 +26,7 @@ import {
   FocusTerminal,
   PanTo,
   PanToPoint,
+  Select,
   viewFor,
   type FloorView,
 } from "../../src/views.ts";
@@ -119,6 +120,7 @@ export const Palette = (sources: {
                   FocusTerminal: ({ address }) => $.run(FocusTerminal.make({ address })),
                   Attach: ({ address }) => $.run(Attach.make({ address })),
                   PanToPoint: ({ x, y }) => $.run(PanToPoint.make({ x, y })),
+                  Select: ({ selection }) => $.run(Select.make({ selection })),
                 }),
               ),
         Commands: ({ entries }) => $.evolve({ commands: entries }),

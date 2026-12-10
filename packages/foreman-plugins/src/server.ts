@@ -14,6 +14,7 @@ import { RpcServer } from "effect/rpc";
 import { layerUiSerialization } from "foreman/ui-serialization";
 import { type Frame, PluginContract } from "./contract.ts";
 import type { PluginHost, RegisteredView } from "./plugin-host.ts";
+import type { Selectable } from "./contract.ts";
 import type { CameraView, FloorView } from "./views.ts";
 import { makeWireHost, type WireHost } from "./wire-host.ts";
 
@@ -23,12 +24,14 @@ export const PLUGIN_RPC_PATH = "/rpc" as const;
 /** What one canvas client has said of itself; each is the latest value. */
 interface ClientState {
   readonly focus: SubscriptionRef.SubscriptionRef<Option.Option<string>>;
+  readonly selection: SubscriptionRef.SubscriptionRef<Option.Option<Selectable>>;
   readonly floor: SubscriptionRef.SubscriptionRef<FloorView>;
   readonly camera: SubscriptionRef.SubscriptionRef<Option.Option<CameraView>>;
 }
 
 const makeClientState = Effect.all({
   focus: SubscriptionRef.make(Option.none<string>()),
+  selection: SubscriptionRef.make(Option.none<Selectable>()),
   floor: SubscriptionRef.make<FloorView>({ projects: [], cards: [] }),
   camera: SubscriptionRef.make(Option.none<CameraView>()),
 });
@@ -42,7 +45,7 @@ export const pluginHandlers = (host: PluginHost) =>
       const open = new Map<string, WireHost>();
       let minted = 0;
       // What each connection's client has said of its camera and floor, by the RPC
-      // server's client id. Focus, Floor and Camera are calls apart from Views, so
+      // server's client id. Focus, Selection, Floor and Camera are calls apart from Views, so
       // either side may reach a connection first.
       const clients = new Map<number, ClientState>();
       const stateOf = (client: number) =>
@@ -82,6 +85,7 @@ export const pluginHandlers = (host: PluginHost) =>
                   .mount(wire, {
                     command: (command) => Effect.sync(() => send({ _tag: "Command", command })),
                     focus: SubscriptionRef.changes(state.focus),
+                    selection: SubscriptionRef.changes(state.selection),
                     floor: SubscriptionRef.changes(state.floor),
                     camera: SubscriptionRef.changes(state.camera),
                   })
@@ -114,6 +118,12 @@ export const pluginHandlers = (host: PluginHost) =>
           stateOf(client.id).pipe(
             Effect.flatMap((state) =>
               SubscriptionRef.set(state.focus, Option.fromNullishOr(project)),
+            ),
+          ),
+        Selection: ({ selection }, { client }) =>
+          stateOf(client.id).pipe(
+            Effect.flatMap((state) =>
+              SubscriptionRef.set(state.selection, Option.fromNullishOr(selection)),
             ),
           ),
         Floor: (floor, { client }) =>

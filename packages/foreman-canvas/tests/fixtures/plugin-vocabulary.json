@@ -250,6 +250,17 @@
   }
  },
  {
+  "_tag": "Command",
+  "command": {
+   "_tag": "Select",
+   "selection": {
+    "_tag": "Task",
+    "id": "ts-1",
+    "project": "demo"
+   }
+  }
+ },
+ {
   "_tag": "Patch",
   "view": "spike/vocabulary#1",
   "ops": [

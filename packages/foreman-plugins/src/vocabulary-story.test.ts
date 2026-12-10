@@ -81,6 +81,7 @@ describe("the vocabulary's Story", () => {
       { _tag: "FocusTerminal", address: "term-2" },
       { _tag: "Attach", address: "term-2" },
       { _tag: "PanTo", project: "demo" },
+      { _tag: "Select", selection: { _tag: "Task", id: "ts-1", project: "demo" } },
     ]);
 
     const props = frames.flatMap((frame) =>

@@ -7,12 +7,12 @@
  * - typing in the input echoes into the text;
  * - Enter in the input issues `FocusTerminal` for the address typed;
  * - choosing a row of the list issues `Attach` for that row's address;
- * - the button issues `PanTo`;
+ * - the button issues `PanTo`, then `Select` for a task;
  * - typing in the textarea and choosing in the select move the Model.
  */
 import { Schema } from "effect";
 import * as UiSchema from "effect/ui/UiSchema";
-import { FocusTerminal, Attach, PanTo } from "./views.ts";
+import { FocusTerminal, Attach, PanTo, Select } from "./views.ts";
 import { component } from "./vocabulary.ts";
 
 export const addresses = ["term-1", "term-2"] as const;
@@ -45,7 +45,10 @@ export const Story = component({
       Submitted: ({ value }) => $.run(FocusTerminal.make({ address: value })),
       Selected: ({ index }) =>
         $.evolve({ picked: index }).run(Attach.make({ address: addresses[index] ?? "" })),
-      Panned: () => $.run(PanTo.make({ project: "demo" })),
+      Panned: () =>
+        $.run(PanTo.make({ project: "demo" })).run(
+          Select.make({ selection: { _tag: "Task", id: "ts-1", project: "demo" } }),
+        ),
       Noted: ({ value }) => $.evolve({ notes: value }),
       Chose: ({ index }) => $.evolve({ chosen: index }),
     }),
