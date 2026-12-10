@@ -11,6 +11,30 @@ import type { FactoryBox, FactoryToken } from "foreman/factory-view";
 /** A project's status light, as a machine on a factory floor shows one. */
 export type Light = "alert" | "unbuilt" | "working" | "waiting" | "idle";
 
+/** The states of a task, in the order the herdr floor names them. The first
+ * state a step has decides the colour of its count. */
+export const STATE_ORDER = [
+  "blocked",
+  "running",
+  "waiting",
+  "parked",
+  "ended",
+  "idle",
+  "gone",
+] as const;
+
+/** The colour role of a task's state, in the canvas's theme. */
+export const STATE_ROLE: Readonly<Record<string, string>> = {
+  blocked: "token_blocked",
+  running: "token_running",
+  waiting: "token_waiting",
+  parked: "token_parked",
+  ended: "token_ended",
+  idle: "token_idle",
+  gone: "token_gone",
+  landed: "token_landed",
+};
+
 /** One step of a project's belt: the tasks at it, and what state they are in. */
 export interface Step {
   /** The block's id, or "blocked" for the tasks waiting on others. */
@@ -20,6 +44,10 @@ export interface Step {
   readonly states: Readonly<Record<string, number>>;
   /** The first task at this step, so a click can select it. */
   readonly first: string | null;
+  /** The state whose colour the count wears: the first in STATE_ORDER the step has. */
+  readonly lead: string | null;
+  /** Whether the step holds more tasks than one, so its count stands out. */
+  readonly hot: boolean;
 }
 
 /** What a project needs the operator for. */
@@ -56,6 +84,24 @@ export const lightOf = (
   if (tokens.some((token) => token.state === "running")) return "working";
   if (tokens.some((token) => token.state === "waiting")) return "waiting";
   return "idle";
+};
+
+/** The colour role a light wears, in the canvas's theme. */
+export const LIGHT_ROLE: Readonly<Record<Light, string>> = {
+  alert: "status_blocked",
+  working: "status_working",
+  waiting: "status_idle",
+  idle: "muted",
+  unbuilt: "muted",
+};
+
+/** What a light means, in words, for a reader who cannot see its colour. */
+export const LIGHT_TEXT: Readonly<Record<Light, string>> = {
+  alert: "Something here needs you.",
+  working: "An agent is working.",
+  waiting: "Tasks are waiting: for a slot, an approval, or the next step.",
+  idle: "Nothing to do.",
+  unbuilt: "No pipeline yet: this project takes no task.",
 };
 
 /**
@@ -99,7 +145,15 @@ export const beltOf = (
     .map(([id, here]) => {
       const states: Record<string, number> = {};
       for (const token of here) states[token.state] = (states[token.state] ?? 0) + 1;
-      return { id, count: here.length, states, first: here[0]?.key ?? null };
+      const lead = STATE_ORDER.find((state) => states[state]! > 0) ?? null;
+      return {
+        id,
+        count: here.length,
+        states,
+        first: here[0]?.key ?? null,
+        lead,
+        hot: here.length > 1,
+      };
     });
 };
 

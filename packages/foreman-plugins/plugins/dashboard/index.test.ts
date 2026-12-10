@@ -82,9 +82,12 @@ const mounted = async (view: FactoryView) => {
       if (op._tag === "Remove") text.delete(op.id);
     }
     for (const [id, shown] of text) {
-      const owner = parent.get(id);
-      if (shown.includes(label) && owner !== undefined && tags.get(owner) === "button")
-        return owner;
+      if (!shown.includes(label)) continue;
+      // The text may sit inside another element (a text inside a button), so
+      // the button is the nearest ancestor that is one.
+      let owner = parent.get(id);
+      while (owner !== undefined && tags.get(owner) !== "button") owner = parent.get(owner);
+      if (owner !== undefined) return owner;
     }
     return undefined;
   };
@@ -94,8 +97,32 @@ const mounted = async (view: FactoryView) => {
     }
     expect(check()).toBe(true);
   };
+  /** The colour role of the count before the step named `label`. */
+  const roleOf = (label: string) => {
+    const text = new Map<number, string>();
+    const parent = new Map<number, number>();
+    const roles = new Map<number, string>();
+    for (const op of ops) {
+      if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
+      if (op._tag === "Insert") parent.set(op.id, op.parent);
+      if (op._tag === "Prop" && op.name === "role") roles.set(op.id, op.value as string);
+    }
+    // The element whose text is the step's name, and the one before it in the
+    // same row: the count.
+    let name: number | undefined;
+    for (const [id, shown] of text) {
+      if (shown === label) name = parent.get(id);
+    }
+    if (name === undefined) return undefined;
+    const row = parent.get(name);
+    if (row === undefined) return undefined;
+    const before = [...parent.keys()].filter((id) => parent.get(id) === row && id < name);
+    const count = before[before.length - 1];
+    if (count === undefined) return undefined;
+    return roles.get(count);
+  };
   const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
-  return { wire, texts, buttonId, until, commands, close };
+  return { wire, texts, buttonId, roleOf, until, commands, close };
 };
 
 describe("the dashboard", () => {
@@ -116,12 +143,29 @@ describe("the dashboard", () => {
     await card.close();
   });
 
-  test("a card says the light of its project", async () => {
+  test("a card says what needs the operator", async () => {
     const card = await mounted(
       reading([boxOf("alpha", [token({ key: "a", lane: "needs-you", state: "waiting" })])]),
     );
     await card.until(() => card.texts().some((line) => line.includes("alpha")));
-    expect(card.texts().join("\n")).toContain("alert");
+    expect(card.texts().join("\n")).toContain("1 need you");
+    await card.close();
+  });
+
+  test("a step's count wears the colour of its tasks' state", async () => {
+    const card = await mounted(
+      reading([
+        boxOf("alpha", [
+          token({ key: "a", lane: "queue", state: "waiting" }),
+          token({ key: "b", lane: "authoring", state: "running", node: "author" }),
+        ]),
+      ]),
+    );
+    await card.until(() => card.texts().some((line) => line.includes("alpha")));
+    // The waiting task's step wears the waiting colour, the running task's
+    // step the running colour.
+    expect(card.roleOf("queued")).toBe("token_waiting");
+    expect(card.roleOf("author")).toBe("token_running");
     await card.close();
   });
 

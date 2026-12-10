@@ -57,6 +57,9 @@ var views := {}
 ## The `ui_client.gd` this talks through. The canvas scene wires it.
 var client: Node
 var _slots := {}
+## The container each slot's views go in: the slot itself for the slots that
+## hold one row, and the list inside the scroll for the ones that scroll.
+var _lists := {}
 var _keys_seen := []
 var _terminals := {}
 var _focus := ""
@@ -83,6 +86,7 @@ func _ready() -> void:
 		var slot := _make_slot(name)
 		layer.add_child(slot)
 		_slots[name] = slot
+		_lists[name] = _list_of(slot)
 
 
 func _process(delta: float) -> void:
@@ -179,7 +183,7 @@ func _open(id: String, slot: String) -> void:
 	view.patched.connect(_keys_maybe_changed)
 	view.route = func(event): return route_input.is_valid() and route_input.call(event)
 	views[id] = view
-	_slots[slot].add_child(view.root)
+	_lists[slot].add_child(view.root)
 
 
 func _close(id: String) -> void:
@@ -305,19 +309,25 @@ func _on_end(why: String) -> void:
 
 
 ## A fixed-on-screen container for one slot's views.
+##
+## The edge slots that hold lists scroll: a project list is as long as the
+## operator's projects, and a list that runs off the screen cannot be read.
 func _make_slot(name: String) -> Control:
 	var slot: Control
 	match name:
 		"hud.left":
-			slot = VBoxContainer.new()
+			slot = _scrolling(VBoxContainer.new())
 			slot.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 		"hud.right":
-			slot = VBoxContainer.new()
+			slot = _scrolling(VBoxContainer.new())
 			slot.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
 			slot.alignment = BoxContainer.ALIGNMENT_BEGIN
 		"hud.top":
 			slot = HBoxContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+			# The top edge is one bar: the plugins' part on the left, the
+			# canvas's own status on the right (its label is anchored there).
+			slot.anchor_right = 0.55
 		"hud.bottom":
 			slot = HBoxContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -325,4 +335,27 @@ func _make_slot(name: String) -> Control:
 			slot = CenterContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return slot
+
+
+## A scrolling container for a list of views: the list is as long as it is, and
+## the container keeps it on the screen.
+func _scrolling(list: VBoxContainer) -> Control:
+	var scroll := ScrollContainer.new()
+	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	# The scroll takes the pointer over the list; the floor under it still pans
+	# where no list covers it.
+	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	return scroll
+
+
+## The container a slot's views go in: the list inside the scroll, where the
+## slot scrolls, and the slot itself where it does not.
+func _list_of(slot: Control) -> Control:
+	if slot is ScrollContainer:
+		return (slot as ScrollContainer).get_child(0)
 	return slot

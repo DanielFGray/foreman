@@ -93,7 +93,8 @@ export const props = {
   row: { gap: S.Finite },
   /** A titled, framed container. */
   panel: { title: S.String, gap: S.Finite },
-  text: {},
+  /** Text, in the colour role `role` when the plugin names one. */
+  text: { role: S.String },
   button: { disabled: S.Boolean },
   input: {
     value: S.String,
@@ -400,6 +401,15 @@ export class TextElement<
   out Tag extends string = string,
 > extends View.ElementBuilder<Msg, R, E, Node, Tag> {
   declare readonly "~With"?: TextElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  /**
+   * The colour role of the text, in the canvas's theme (`text`, `label`,
+   * `muted`, `token_running`, ...). Without one the text wears the theme's
+   * ordinary text colour.
+   */
+  role(role: string): this {
+    return this.prop("role", role);
+  }
 
   children<This, const C extends ReadonlyArray<View.Input<Msg, unknown>>>(
     this: This,

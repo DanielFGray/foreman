@@ -18,32 +18,53 @@ import { Factory } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { PanTo, viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
-import { type Card, cardOf, summaryOf } from "./card.ts";
+import { type Card, cardOf, LIGHT_ROLE, STATE_ROLE } from "./card.ts";
 
 /** The card of a project, as the panel shows it. */
 export const ProjectCard = Schema.Struct({
   project: Schema.String,
   light: Schema.String,
-  text: Schema.String,
+  /** The light's colour role, in the canvas's theme. */
+  lightRole: Schema.String,
+  tasks: Schema.Int,
+  /** One step: its count, its name, and the colour role the count wears. */
+  steps: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      count: Schema.Int,
+      role: Schema.String,
+      first: Schema.NullOr(Schema.String),
+    }),
+  ),
+  /** "3 need you", "2 stuck", or empty when nothing needs the operator. */
+  needsYou: Schema.Int,
+  stuck: Schema.Int,
 });
 export type ProjectCard = typeof ProjectCard.Type;
 
 /**
- * The cards of every project in a reading, in foreman's order. A project with
- * no tasks is left out: the floor draws an idle project as a tile, and the
- * dashboard is about the work.
+ * The cards of every project in a reading. A project with no tasks is left
+ * out: the floor draws an idle project as a tile, and the dashboard is about
+ * the work.
  */
 export const cardsOf = (view: FactoryView): ReadonlyArray<ProjectCard> =>
-  view.boxes
-    .map((box) => {
-      const card: Card = cardOf(box, null);
-      return {
-        project: card.project,
-        light: card.light,
-        text: summaryOf(card),
-      };
-    })
-    .filter((card) => card.project.length > 0);
+  view.boxes.map((box) => {
+    const card: Card = cardOf(box, null);
+    return {
+      project: card.project,
+      light: card.light,
+      lightRole: LIGHT_ROLE[card.light],
+      tasks: card.tasks,
+      steps: card.steps.map((step) => ({
+        id: step.id,
+        count: step.count,
+        role: step.lead === null ? "muted" : (STATE_ROLE[step.lead] ?? "muted"),
+        first: step.first,
+      })),
+      needsYou: card.attention.needsYou,
+      stuck: card.attention.stuck,
+    };
+  });
 
 const Message = UiSchema.TaggedEnum({
   Updated: { cards: Schema.Array(ProjectCard) },
@@ -81,9 +102,41 @@ export const Dashboard = (factory: Stream.Stream<FactoryView>) =>
           h.text(`projects: ${model.cards.length}`),
           model.cards.map((card) =>
             h
-              .button()
-              .on("click", Message.Clicked({ project: card.project }))
-              .children(`${card.light} · ${card.project}: ${card.text}`),
+              .panel()
+              .children(
+                // The header: the light, the project's name, its task count.
+                // The name is a button: a click flies the camera to the project.
+                h
+                  .button()
+                  .on("click", Message.Clicked({ project: card.project }))
+                  .children(
+                    h.text("●").role(card.lightRole),
+                    h.text(card.project),
+                    h.text(`${card.tasks} task${card.tasks === 1 ? "" : "s"}`).role("muted"),
+                  ),
+                // The steps: each count in the colour of its tasks' state, the
+                // step's name beside it.
+                h
+                  .row()
+                  .children(
+                    card.steps.flatMap((step) => [
+                      h.text(String(step.count)).role(step.role),
+                      h.text(step.id).role("muted"),
+                    ]),
+                  ),
+                // What needs the operator, if anything does.
+                h
+                  .row()
+                  .children([
+                    ...(card.needsYou > 0
+                      ? [h.text(`${card.needsYou} need you`).role("status_blocked")]
+                      : []),
+                    ...(card.stuck > 0
+                      ? [h.text(`${card.stuck} stuck`).role("status_blocked")]
+                      : []),
+                  ]),
+              )
+              .gap(4),
           ),
         )
         .gap(4),

@@ -44,7 +44,7 @@ signal patched
 const TAGS := {
 	"stack": { "make": "_make_box", "vertical": true, "props": ["gap"] },
 	"row": { "make": "_make_box", "vertical": false, "props": ["gap"] },
-	"text": { "make": "_make_label", "props": [] },
+	"text": { "make": "_make_label", "props": ["role"] },
 	"button": { "make": "_make_button", "props": ["disabled"] },
 	"panel": { "make": "_make_panel", "props": ["gap", "title"] },
 	"input": { "make": "_make_input", "props": ["value", "placeholder", "disabled", "autofocus"] },
@@ -256,6 +256,18 @@ func _prop(id: int, name: String, value) -> void:
 		"title":
 			n.title.text = value if value != null else ""
 			n.title.visible = n.title.text != ""
+		"role":
+			# The colour role of the text. A role the theme lacks leaves the
+			# text as it was, so a plugin naming one does not blank a card. A
+			# badge's role names its figure's colour, and is not the text's.
+			if n.tag == "text":
+				var role := str(value) if value != null else ""
+				if role != "":
+					var colour = _role_colour(role)
+					if colour != null:
+						n.control.add_theme_color_override("font_color", colour)
+			else:
+				n.badge["role"] = value if value != null else ""
 		"disabled":
 			if n.control is LineEdit:
 				(n.control as LineEdit).editable = value != true
