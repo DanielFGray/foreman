@@ -154,6 +154,12 @@ own vocabulary, Host and Commands, under one component model with `Html`.
   as `@effect/ui-opentui` declares OpenTUI's. Its layout rules are simple
   enough for Godot Containers. The tree holds no Godot types, so a web client
   can draw the same vocabulary later.
+  - **A `text` may name a colour role** (`role`), and the canvas colours it
+    with it: the theme's roles, so a card's figure wears the colour of the
+    state it stands for. A role the theme lacks leaves the text as it was, so
+    a plugin naming one does not blank a card. A `button` holds text, not
+    elements, so a row of figures and a clickable label are siblings, not
+    parent and child.
 - **The WireHost** implements `effect/ui`'s `Host<Node>`. The Host API is
   synchronous and asks for `parentOf` and `nextOf`. So the WireHost keeps a
   copy of the node tree, with an id for each node. It queues one operation per
