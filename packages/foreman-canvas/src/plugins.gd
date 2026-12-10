@@ -15,7 +15,7 @@ extends Node
 const PluginView := preload("res://src/plugin_view.gd")
 const Keymap := preload("res://src/keymap.gd")
 const Terminals := preload("res://src/terminals.gd")
-const Layout := preload("res://src/layout.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
 
 ## The camera is sent at most this often, in seconds, while it moves.
 const CAMERA_EVERY := 0.1
@@ -273,7 +273,7 @@ func world_headers() -> Dictionary:
 			var tall_world := tall
 			if _zoom > 0.0:
 				tall_world = tall / _zoom
-			headers[project] = tall_world + Layout.PROJECT_HEADER_Y * 2.0
+			headers[project] = tall_world + FloorPlan.PROJECT_HEADER_Y * 2.0
 	return headers
 
 
@@ -286,7 +286,7 @@ func _place_world(project: String) -> void:
 	var holder: Node2D = _worlds[project]
 	if _world_boxes.has(project):
 		var box: Rect2 = _world_boxes[project]
-		holder.position = box.position + Vector2(Layout.PROJECT_HEADER_X, Layout.PROJECT_HEADER_Y)
+		holder.position = box.position + Vector2(FloorPlan.PROJECT_HEADER_X, FloorPlan.PROJECT_HEADER_Y)
 
 
 func _close(id: String) -> void:

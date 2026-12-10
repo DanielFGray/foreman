@@ -4,7 +4,7 @@
 ## hc and godotty (scripts/test runs it when all three are there).
 extends SceneTree
 
-const Layout := preload("res://src/layout.gd")
+
 
 var failures := 0
 var count := 0

@@ -25,7 +25,7 @@
 ## the camera stays. New and resized terminals are capped at what fits the
 ## window at that size. Once the camera has been still for SNAP_AFTER it eases
 ## to the nearest zoom at which some font's cells are exactly the world cells
-## on screen (`Lod.snap_zoom`), where each card draws its text 1:1 and its
+## on screen (`Bands.snap_zoom`), where each card draws its text 1:1 and its
 ## frame wraps it.
 ##
 ## The busiest project's box (or the one `--project=<name>` names) shows its
@@ -37,11 +37,12 @@
 extends Node2D
 
 const Terminals := preload("res://src/terminals.gd")
-const Layout := preload("res://src/layout.gd")
+const Cell := preload("res://src/cell.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
 const Family := preload("res://src/family.gd")
-const Peek := preload("res://src/peek.gd")
+const ScreenLink := preload("res://src/screen_link.gd")
 const Keymap := preload("res://src/keymap.gd")
-const Lod := preload("res://src/lod.gd")
+const Bands := preload("res://src/bands.gd")
 const Fonts := preload("res://src/fonts.gd")
 const Colours := preload("res://src/theme.gd")
 const CardScript := preload("res://src/card.gd")
@@ -76,16 +77,16 @@ const TIP_OFFSET := Vector2(16, 18)   # where a dot's tooltip stands from the po
 @onready var attention: Node2D = $World/Attention
 
 var cards := {}            # address -> card node
-var places := {}           # address -> Rect2, from Layout.arrange
+var places := {}           # address -> Rect2, from FloorPlan.arrange
 var project_boxes := []    # [{ name, rect, origin }]
 var project_of := {}       # address -> the project whose box holds the card
-var spots := Layout.no_spots()   # the operator's places, from foreman's FloorLayout
+var spots := FloorPlan.no_spots()   # the operator's places, from foreman's FloorLayout
 var _spots_seen := false   # the FloorLayout stream has answered
 var held := {}             # Terminals.key_of -> Vector2i, grids the operator resized terminals to
 var crt := false
 ## The world font size: a terminal's cells are that font's cells against the
-## floor (Layout). Ctrl+= / Ctrl+- / Ctrl+0 change it.
-var font_size := Layout.FONT_SIZE
+## floor (FloorPlan). Ctrl+= / Ctrl+- / Ctrl+0 change it.
+var font_size := Cell.FONT_SIZE
 var feed_note := ""
 ## Reads a terminal's screen for a peek: (address) -> text. Replaceable.
 var peek_reader := Callable(self, "_hc_read")
@@ -113,7 +114,7 @@ var selection := {}
 var selected: String:
 	get:
 		return selection["address"] if selection.get("_tag") == "Card" else ""
-var task_groups := []      # [{ task, project, anchor }] from Layout.task_groups
+var task_groups := []      # [{ task, project, anchor }] from FloorPlan.task_groups
 
 var factory := {}          # the latest Factory value
 var project := ""          # whose line the belt draws
@@ -295,7 +296,7 @@ func _line_of(terminals: Dictionary) -> Dictionary:
 	var box = FactoryWorld.box_of(factory, project)
 	if box == null:
 		return {}
-	var placed := FactoryWorld.card_places(box, drawing, Layout.sizes_of(terminals, font_size, held))
+	var placed := FactoryWorld.card_places(box, drawing, Cell.sizes_of(terminals, font_size, held))
 	var offsets := {}
 	for address in placed["cards"]:
 		offsets[address] = placed["cards"][address]["at"]
@@ -316,11 +317,11 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	var screen := get_viewport_rect().size
 	belt_line = _line_of(terminals)
 	var headers: Dictionary = plugins.world_headers()
-	var placed := Family.arrange(terminals, Layout.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line, headers)
+	var placed := Family.arrange(terminals, Cell.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line, headers)
 	places = placed["cards"]
 	project_boxes = placed["projects"]
 	project_of = placed["project_of"]
-	task_groups = Layout.task_groups(terminals, placed, spots, belt_line)
+	task_groups = FloorPlan.task_groups(terminals, placed, spots, belt_line)
 	var root_of: Dictionary = placed["root_of"]
 	belt.visible = not belt_line.is_empty()
 	if not belt_line.is_empty():
@@ -360,15 +361,15 @@ func _draw_projects() -> void:
 	var font := Fonts.ui()
 	var named: Array = plugins.world_projects()
 	for box in project_boxes:
-		var r: Rect2 = box["rect"].grow(Layout.PROJECT_MARGIN)
+		var r: Rect2 = box["rect"].grow(FloorPlan.PROJECT_MARGIN)
 		project_layer.draw_rect(r, Colours.role("project_fill"))
 		project_layer.draw_rect(r, Colours.role("project_edge"), false, 4.0)
 		# A project with a world view has no name of its own drawn: the view
 		# stands in the header band and carries the name.
 		if not _names_float() and not named.has(box["name"]):
-			project_layer.draw_string(font, r.position + Vector2(60, 150), box["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 120 - Layout.TIDY_SIZE.x, 110, Colours.role("label"))
+			project_layer.draw_string(font, r.position + Vector2(60, 150), box["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 120 - FloorPlan.TIDY_SIZE.x, 110, Colours.role("label"))
 		if _is_placed(box["name"]):
-			var button := Layout.tidy_rect(box["rect"])
+			var button := FloorPlan.tidy_rect(box["rect"])
 			project_layer.draw_rect(button, Colours.role("plate"))
 			project_layer.draw_rect(button, Colours.role("project_edge"), false, 4.0)
 			project_layer.draw_string(font, button.position + Vector2(40, 90), "Tidy", HORIZONTAL_ALIGNMENT_LEFT, button.size.x - 80, 80, Colours.role("text"))
@@ -427,7 +428,7 @@ func fit(rect: Rect2, now := false) -> void:
 func pan_to_project(name: String) -> bool:
 	for box in project_boxes:
 		if box["name"] == name:
-			fit(box["rect"].grow(Layout.PROJECT_MARGIN))
+			fit(box["rect"].grow(FloorPlan.PROJECT_MARGIN))
 			return true
 	return false
 
@@ -482,15 +483,15 @@ func apply_selection(wanted: Dictionary) -> bool:
 	return true
 
 
-## An arrow key: selects the card nearest in direction `dir` (`Layout.neighbour`)
+## An arrow key: selects the card nearest in direction `dir` (`FloorPlan.neighbour`)
 ## and flies to it. With nothing selected, selects the card nearest the middle
 ## of the view instead.
 func select_toward(dir: Vector2) -> void:
 	var next := ""
 	if places.has(selected):
-		next = Layout.neighbour(places, project_of, selected, dir)
+		next = FloorPlan.neighbour(places, project_of, selected, dir)
 	else:
-		next = Layout.nearest(places, view_rect().get_center())
+		next = FloorPlan.nearest(places, view_rect().get_center())
 	if next != "":
 		select(next)
 		fly_to_card(next)
@@ -577,7 +578,7 @@ func rest_camera() -> void:
 
 
 func _snapped_zoom(at: float) -> float:
-	return Lod.snap_zoom(at, font_size, _screen_scale(), MIN_ZOOM, MAX_ZOOM)
+	return Bands.snap_zoom(at, font_size, _screen_scale(), MIN_ZOOM, MAX_ZOOM)
 
 
 ## The camera position that puts `world_point` under `screen_point` at `z`.
@@ -605,7 +606,7 @@ func _all_bounds() -> Rect2:
 		rects.append(box["rect"])
 	for address in cards:
 		rects.append(Rect2(cards[address].position, cards[address].size()))
-	return Layout.bounds(rects).grow(200)
+	return FloorPlan.bounds(rects).grow(200)
 
 
 # --- font size -------------------------------------------------------------
@@ -633,7 +634,7 @@ func set_font_size(font: int) -> void:
 ## font size, under a title bar, so it reads without panning. At the zoom
 ## where the world font is drawn 1:1 a world unit is a screen pixel.
 func _grid_cap() -> Vector2i:
-	return Layout.fit_grid(get_viewport_rect().size * _screen_scale(), font_size, Layout.TITLE_H)
+	return Cell.fit_grid(get_viewport_rect().size * _screen_scale(), font_size, Cell.TITLE_H)
 
 
 # --- level of detail -------------------------------------------------------
@@ -646,7 +647,7 @@ func _update_lod() -> void:
 		rects[address] = Rect2(card.position, card.size())
 		if card.is_live():
 			live[address] = true
-	var want := Lod.live_set(rects, view_rect(), zoom, live, Layout.cell_px(font_size).y)
+	var want := Bands.live_set(rects, view_rect(), zoom, live, Cell.cell_px(font_size).y)
 	# The card being typed into stays live wherever the camera goes.
 	if typing_card != "" and not typing_card in want:
 		want.append(typing_card)
@@ -656,7 +657,7 @@ func _update_lod() -> void:
 	for address in cards:
 		var card: Node2D = cards[address]
 		if address in want:
-			var pick := Lod.render_font(Layout.cell_px(font_size) * zoom * screen_scale, card.grid())
+			var pick := Bands.render_font(Cell.cell_px(font_size) * zoom * screen_scale, card.grid())
 			# A new font builds a second Terminal, so wait for the zoom to
 			# settle before changing it on a card that is already live.
 			if not card.is_live() or settled:
@@ -676,7 +677,7 @@ func _update_lod() -> void:
 ## standing there has a taller band, so the view does not lie over the cards.
 func _header_of(project: String) -> float:
 	var headers: Dictionary = plugins.world_headers()
-	return maxf(Layout.PROJECT_HEADER, headers.get(project, 0.0))
+	return maxf(FloorPlan.PROJECT_HEADER, headers.get(project, 0.0))
 
 
 # --- input -----------------------------------------------------------------
@@ -766,7 +767,7 @@ func _exit_tree() -> void:
 
 
 func _peeked(from: String, cell: Vector2i, text: String) -> void:
-	peek(Peek.address_at(text, cell.x, cell.y, feed.terminals, from))
+	peek(ScreenLink.address_at(text, cell.x, cell.y, feed.terminals, from))
 
 
 ## Flies to a live terminal's card; a settled one comes back first. False for
@@ -858,7 +859,7 @@ func _on_button(event: InputEventMouseButton) -> void:
 			if event.double_click:
 				fit(Rect2(cards[hit].position, cards[hit].size()) if hit != "" else _all_bounds())
 				return
-			if hit != "" and at.y - cards[hit].position.y <= Layout.TITLE_H:
+			if hit != "" and at.y - cards[hit].position.y <= Cell.TITLE_H:
 				_begin_move(hit, at)
 				world.move_child(cards[hit], -1)
 				if hit != typing_card:
@@ -877,7 +878,7 @@ func _on_button(event: InputEventMouseButton) -> void:
 func _on_motion(event: InputEventMouseMotion) -> void:
 	if _resizing != "":
 		var card: Node2D = cards[_resizing]
-		card.preview = Layout.grid_for(screen_to_world(event.position) - card.position - Vector2(0, Layout.TITLE_H), font_size, _grid_cap())
+		card.preview = Cell.grid_for(screen_to_world(event.position) - card.position - Vector2(0, Cell.TITLE_H), font_size, _grid_cap())
 	elif _moving != "" or _dragging != "":
 		_move_to(screen_to_world(event.position))
 	elif _panning:
@@ -993,11 +994,11 @@ func _run_action(action: String, card: String) -> void:
 		"zoom_100":
 			_zoom_at(1.0 / goal_zoom, get_viewport_rect().size * 0.5)
 		"font_larger":
-			set_font_size(Lod.step_font(font_size, 1))
+			set_font_size(Bands.step_font(font_size, 1))
 		"font_smaller":
-			set_font_size(Lod.step_font(font_size, -1))
+			set_font_size(Bands.step_font(font_size, -1))
 		"font_reset":
-			set_font_size(Layout.FONT_SIZE)
+			set_font_size(Cell.FONT_SIZE)
 		_:
 			plugins.fire_action(action)
 
@@ -1110,7 +1111,7 @@ func _begin_move(address: String, at: Vector2) -> void:
 ## A press on a project's header: its Tidy button, or the start of a drag.
 func _header_press(name: String, at: Vector2) -> void:
 	var box := _box_of(name)
-	if _is_placed(name) and Layout.tidy_rect(box["rect"]).has_point(at):
+	if _is_placed(name) and FloorPlan.tidy_rect(box["rect"]).has_point(at):
 		tidy(name)
 		return
 	_moving = name
@@ -1140,7 +1141,7 @@ func _finish_move() -> void:
 		if _dragging != "":
 			keys.append(Terminals.key_of(cards[_dragging].record))
 		_settle_drag()
-		var edit := Layout.place_payload(spots, [_move_project], keys)
+		var edit := FloorPlan.place_payload(spots, [_move_project], keys)
 		_dragging = ""
 		_moving = ""
 		_move_started = false
@@ -1163,13 +1164,13 @@ func _settle_drag() -> void:
 	if moved_key == "":
 		return
 	# The dragged thing lands on the grid.
-	_set_origin(moved_key, Layout.snap(_moved_origin()))
+	_set_origin(moved_key, FloorPlan.snap(_moved_origin()))
 	if not spots["projects"].has(moved_key):
 		# A card dragged out of its project: it stands where it was put.
 		return
 	# What it landed on is pushed aside. The rects are the ones the spots make
 	# now, so each step sees the last step's result.
-	var pushed := Layout.push_aside(_placed_boxes(), moved_key)
+	var pushed := FloorPlan.push_aside(_placed_boxes(), moved_key)
 	for one in pushed:
 		_set_origin(one["key"], one["rect"].position)
 	# Only what the push moved floats up: the floor closes the gap the push
@@ -1179,7 +1180,7 @@ func _settle_drag() -> void:
 	moved[moved_key] = true
 	for one in pushed:
 		moved[one["key"]] = true
-	for one in Layout.compacted(_placed_boxes()):
+	for one in FloorPlan.compacted(_placed_boxes()):
 		if moved.has(one["key"]):
 			_set_origin(one["key"], one["rect"].position)
 
@@ -1216,7 +1217,7 @@ func _placed_rects() -> Array:
 	var out := []
 	var terminals: Dictionary = attention.without_settled(feed.terminals)
 	var screen := get_viewport_rect().size
-	var placed := Family.arrange(terminals, Layout.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line)
+	var placed := Family.arrange(terminals, Cell.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line)
 	for box in placed["projects"]:
 		if not spots["projects"].has(box["name"]):
 			continue
@@ -1269,7 +1270,7 @@ func tidy(name := "") -> void:
 	for address in cards:
 		if name != "" and project_of.get(address) == name:
 			keys.append(Terminals.key_of(cards[address].record))
-	_edit_places(Layout.forget_payload(spots, name, keys))
+	_edit_places(FloorPlan.forget_payload(spots, name, keys))
 
 
 ## Applies a CanvasPlace payload here and sends it to foreman, which keeps
@@ -1277,7 +1278,7 @@ func tidy(name := "") -> void:
 func _edit_places(payload: Dictionary) -> void:
 	if payload["projects"].is_empty() and payload["terminals"].is_empty():
 		return
-	Layout.apply(spots, payload)
+	FloorPlan.apply(spots, payload)
 	ui.send_call("CanvasPlace", payload)
 	_relayout(feed.terminals)
 
@@ -1287,7 +1288,7 @@ func _edit_places(payload: Dictionary) -> void:
 func _on_layout(value: Dictionary) -> void:
 	if _move_started:
 		return
-	spots = Layout.spots_of(value)
+	spots = FloorPlan.spots_of(value)
 	_spots_seen = true
 	_forget_stale(feed.terminals)
 	_relayout(feed.terminals)
@@ -1328,7 +1329,7 @@ func _is_placed(name: String) -> bool:
 ## The project whose header is under a world point, or "".
 func _project_header_at(at: Vector2) -> String:
 	for i in range(project_boxes.size() - 1, -1, -1):
-		if Layout.header_rect(project_boxes[i]["rect"]).has_point(at):
+		if FloorPlan.header_rect(project_boxes[i]["rect"]).has_point(at):
 			return project_boxes[i]["name"]
 	return ""
 
@@ -1406,7 +1407,7 @@ func _load_settings() -> void:
 		return
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_FILE))
 	if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("font_size")) in [TYPE_INT, TYPE_FLOAT]:
-		font_size = clampi(int(parsed["font_size"]), Lod.FONT_MIN, Lod.FONT_MAX)
+		font_size = clampi(int(parsed["font_size"]), Bands.FONT_MIN, Bands.FONT_MAX)
 
 
 func _save_settings() -> void:
@@ -1472,5 +1473,5 @@ func _update_hud() -> void:
 	for error in keys_errors:
 		line = "%s\n" % error + line
 	if Time.get_ticks_msec() < _font_note_until:
-		line = "font size %d  ·  %s larger  ·  %s smaller  ·  %s back to %d\n" % [font_size, first_key("font_larger"), first_key("font_smaller"), first_key("font_reset"), Layout.FONT_SIZE] + line
+		line = "font size %d  ·  %s larger  ·  %s smaller  ·  %s back to %d\n" % [font_size, first_key("font_larger"), first_key("font_smaller"), first_key("font_reset"), Cell.FONT_SIZE] + line
 	hud.text = line

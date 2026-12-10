@@ -26,7 +26,7 @@ extends RefCounted
 
 const Colours := preload("res://src/theme.gd")
 const CardScript := preload("res://src/card.gd")
-const Layout := preload("res://src/layout.gd")
+
 const Fonts := preload("res://src/fonts.gd")
 
 ## Emitted when the set of card figures this view names changed.

@@ -3,7 +3,7 @@
 ## `hc run` records the terminal that started another as its `parent`. A
 ## terminal whose parent is on the floor stands in a column under that parent,
 ## in the parent's project, and the project's flow gives the parent the room
-## for the whole column. `Layout.arrange` places only the roots; this module
+## for the whole column. `FloorPlan.arrange` places only the roots; this module
 ## sizes their slots, and then stands the sub-agents under the places it
 ## returned, so a parent that is moved carries its column.
 ##
@@ -14,7 +14,7 @@
 extends RefCounted
 
 const Terminals := preload("res://src/terminals.gd")
-const Layout := preload("res://src/layout.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
 
 const INDENT := 80.0       # how far a sub-agent stands right of its parent
 const KID_GAP := 30.0      # between a card and the sub-agent below it
@@ -23,8 +23,8 @@ const KID_GAP := 30.0      # between a card and the sub-agent below it
 ## Splits `terminals` into { roots: {address: record}, kids: {root: [address]},
 ## root_of: {sub-agent: root} }. A root's sub-agents are all its descendants, in
 ## the order of a depth-first walk by `Terminals.before`. `on_belt` is the
-## production line's cards; `spots` is `Layout`'s places.
-static func split(terminals: Dictionary, on_belt := {}, spots := Layout.no_spots()) -> Dictionary:
+## production line's cards; `spots` is `FloorPlan`'s places.
+static func split(terminals: Dictionary, on_belt := {}, spots := FloorPlan.no_spots()) -> Dictionary:
 	var parent_of := {}
 	for address in terminals:
 		var record: Dictionary = terminals[address]
@@ -79,12 +79,12 @@ static func slot_sizes(sizes: Dictionary, kids: Dictionary) -> Dictionary:
 	return out
 
 
-## `Layout.arrange` for terminals with sub-agents: the same answer, with each
+## `FloorPlan.arrange` for terminals with sub-agents: the same answer, with each
 ## sub-agent's card under its root's and in the root's project, and `root_of`
 ## naming each sub-agent's root.
-static func arrange(terminals: Dictionary, sizes: Dictionary, spots := Layout.no_spots(), aspect := 1.6, belt := {}, headers := {}) -> Dictionary:
+static func arrange(terminals: Dictionary, sizes: Dictionary, spots := FloorPlan.no_spots(), aspect := 1.6, belt := {}, headers := {}) -> Dictionary:
 	var family := split(terminals, belt.get("cards", {}), spots)
-	var placed := Layout.arrange(family["roots"], slot_sizes(sizes, family["kids"]), spots, aspect, belt, headers)
+	var placed := FloorPlan.arrange(family["roots"], slot_sizes(sizes, family["kids"]), spots, aspect, belt, headers)
 	var cards: Dictionary = placed["cards"]
 	for root in family["kids"]:
 		var at: Rect2 = cards[root]

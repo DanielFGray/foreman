@@ -2,8 +2,9 @@
 extends SceneTree
 
 const Terminals := preload("res://src/terminals.gd")
-const Layout := preload("res://src/layout.gd")
-const Lod := preload("res://src/lod.gd")
+const Cell := preload("res://src/cell.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
+const Bands := preload("res://src/bands.gd")
 const FactoryWorld := preload("res://src/factory_world.gd")
 const JsonSchema := preload("res://src/json_schema.gd")
 const Contract := preload("res://src/contract.gd")
@@ -11,7 +12,7 @@ const PluginView := preload("res://src/plugin_view.gd")
 const Colours := preload("res://src/theme.gd")
 const Attention := preload("res://src/attention.gd")
 const Family := preload("res://src/family.gd")
-const Peek := preload("res://src/peek.gd")
+const ScreenLink := preload("res://src/screen_link.gd")
 const Keymap := preload("res://src/keymap.gd")
 
 var failures := 0
@@ -92,13 +93,13 @@ func fold_tests() -> void:
 
 
 func layout_tests() -> void:
-	check("term size", Layout.term_size(Vector2i(110, 29), 14) == Vector2(1000, 590))
-	check("a larger font makes a larger world cell", Layout.term_size(Vector2i(110, 29), 20) == Vector2(110 * 12 + 10, 29 * 27 + 10))
+	check("term size", Cell.term_size(Vector2i(110, 29), 14) == Vector2(1000, 590))
+	check("a larger font makes a larger world cell", Cell.term_size(Vector2i(110, 29), 20) == Vector2(110 * 12 + 10, 29 * 27 + 10))
 	var terms := {}
 	for i in 5:
 		terms["a%d" % i] = { "address": "a%d" % i, "created_ms": 5, "cols": 80, "rows": 24, "cwd": "/w/alpha" }
 	terms["b0"] = { "address": "b0", "created_ms": 5, "cols": 80, "rows": 24, "cwd": "/w/beta" }
-	var placed := Layout.arrange(terms, Layout.sizes_of(terms, 14))
+	var placed := FloorPlan.arrange(terms, Cell.sizes_of(terms, 14))
 	var cards: Dictionary = placed["cards"]
 	check("every card placed", cards.size() == 6)
 	check("two projects in name order", placed["projects"].map(func(b): return b["name"]) == ["alpha", "beta"])
@@ -111,53 +112,53 @@ func layout_tests() -> void:
 	check("no overlaps", not overlap)
 	check("fifth card wraps", cards["a4"].position.y > cards["a0"].position.y and cards["a4"].position.x == cards["a0"].position.x)
 	check("a project box holds its cards", placed["projects"][0]["rect"].encloses(cards["a3"]))
-	var held := Layout.arrange(terms, Layout.sizes_of(terms, 14, { Terminals.key_of(terms["a0"]): Vector2i(40, 10) }))
-	check("a hold sizes only its own card", held["cards"]["a1"].size == Layout.card_size(Vector2i(80, 24), 14), held["cards"]["a1"])
-	var stale := Layout.sizes_of(terms, 14, { "a0@1": Vector2i(40, 10) })
-	check("a hold on an earlier terminal at the address is ignored", stale["a0"] == Layout.card_size(Terminals.grid_of(terms["a0"]), 14), stale["a0"])
-	check("a held grid sizes its card", held["cards"]["a0"].size == Layout.card_size(Vector2i(40, 10), 14), held["cards"]["a0"])
-	check("a larger font sizes every card larger", Layout.sizes_of(terms, 20)["a1"].x > Layout.sizes_of(terms, 14)["a1"].x and Layout.sizes_of(terms, 20)["a1"].y > Layout.sizes_of(terms, 14)["a1"].y)
-	check("grid_for inverts term_size", Layout.grid_for(Layout.term_size(Vector2i(132, 41), 14), 14) == Vector2i(132, 41))
-	check("grid_for inverts term_size at another font", Layout.grid_for(Layout.term_size(Vector2i(132, 41), 20), 20) == Vector2i(132, 41))
-	check("grid_for rounds down", Layout.grid_for(Layout.term_size(Vector2i(132, 41), 14) + Vector2(8, 19), 14) == Vector2i(132, 41))
-	check("grid_for has a floor", Layout.grid_for(Vector2(5, 5), 14) == Layout.MIN_GRID)
-	check("grid_for has a ceiling", Layout.grid_for(Vector2(1e6, 1e6), 14) == Layout.MAX_GRID)
+	var held := FloorPlan.arrange(terms, Cell.sizes_of(terms, 14, { Terminals.key_of(terms["a0"]): Vector2i(40, 10) }))
+	check("a hold sizes only its own card", held["cards"]["a1"].size == Cell.card_size(Vector2i(80, 24), 14), held["cards"]["a1"])
+	var stale := Cell.sizes_of(terms, 14, { "a0@1": Vector2i(40, 10) })
+	check("a hold on an earlier terminal at the address is ignored", stale["a0"] == Cell.card_size(Terminals.grid_of(terms["a0"]), 14), stale["a0"])
+	check("a held grid sizes its card", held["cards"]["a0"].size == Cell.card_size(Vector2i(40, 10), 14), held["cards"]["a0"])
+	check("a larger font sizes every card larger", Cell.sizes_of(terms, 20)["a1"].x > Cell.sizes_of(terms, 14)["a1"].x and Cell.sizes_of(terms, 20)["a1"].y > Cell.sizes_of(terms, 14)["a1"].y)
+	check("grid_for inverts term_size", Cell.grid_for(Cell.term_size(Vector2i(132, 41), 14), 14) == Vector2i(132, 41))
+	check("grid_for inverts term_size at another font", Cell.grid_for(Cell.term_size(Vector2i(132, 41), 20), 20) == Vector2i(132, 41))
+	check("grid_for rounds down", Cell.grid_for(Cell.term_size(Vector2i(132, 41), 14) + Vector2(8, 19), 14) == Vector2i(132, 41))
+	check("grid_for has a floor", Cell.grid_for(Vector2(5, 5), 14) == Cell.MIN_GRID)
+	check("grid_for has a ceiling", Cell.grid_for(Vector2(1e6, 1e6), 14) == Cell.MAX_GRID)
 	box_tests(terms)
 
 
 ## A dragged card lands on the grid, and pushes the cards it lands on aside, so
 ## two cards never rest in the same place.
 func placement_tests() -> void:
-	check("a place snaps to the grid", Layout.snap(Vector2(37, 63)) == Vector2(40, 80))
-	check("a place on the grid stays", Layout.snap(Vector2(40, 80)) == Vector2(40, 80))
-	check("a place snaps to the nearest line", Layout.snap(Vector2(37, 99)) == Vector2(40, 80))
+	check("a place snaps to the grid", FloorPlan.snap(Vector2(37, 63)) == Vector2(40, 80))
+	check("a place on the grid stays", FloorPlan.snap(Vector2(40, 80)) == Vector2(40, 80))
+	check("a place snaps to the nearest line", FloorPlan.snap(Vector2(37, 99)) == Vector2(40, 80))
 
 	var a := { "key": "a", "rect": Rect2(0, 0, 400, 300) }
 	var b := { "key": "b", "rect": Rect2(100, 100, 400, 300) }
 	var c := { "key": "c", "rect": Rect2(2000, 0, 400, 300) }
-	var moved := Layout.push_aside([a, b, c], "a")
+	var moved := FloorPlan.push_aside([a, b, c], "a")
 	check("the card under the moved one moves", moved.size() == 1 and moved[0]["key"] == "b")
-	check("the moved card clears the one that pushed it", not Layout.touches(moved[0]["rect"], a["rect"]), moved[0]["rect"])
+	check("the moved card clears the one that pushed it", not FloorPlan.touches(moved[0]["rect"], a["rect"]), moved[0]["rect"])
 	check("the card clear of both stays", moved.size() == 1 and c["rect"] == Rect2(2000, 0, 400, 300))
 
 	# A card that overlaps two pushes both aside, and the one it then overlaps
 	# moves in turn.
-	var chain := Layout.push_aside([
+	var chain := FloorPlan.push_aside([
 		{ "key": "m", "rect": Rect2(0, 0, 400, 300) },
 		{ "key": "one", "rect": Rect2(300, 0, 400, 300) },
 		{ "key": "two", "rect": Rect2(650, 0, 400, 300) },
 	], "m")
 	check("the cascade moves both", chain.size() == 2, chain)
-	check("no two of them overlap after the cascade", not Layout.touches(chain[0]["rect"], chain[1]["rect"]))
+	check("no two of them overlap after the cascade", not FloorPlan.touches(chain[0]["rect"], chain[1]["rect"]))
 
 	# A card floating up closes the gap a push left, so the floor has no empty
 	# rows under the placed cards.
-	var floated := Layout.compacted([
+	var floated := FloorPlan.compacted([
 		{ "key": "top", "rect": Rect2(0, 0, 400, 300) },
 		{ "key": "below", "rect": Rect2(0, 900, 400, 300) },
 	])
 	check("a card floats up to the one above it", floated.size() == 1 and floated[0]["rect"].position.y == 360.0, floated)
-	var alone := Layout.compacted([{ "key": "one", "rect": Rect2(0, 900, 400, 300) }])
+	var alone := FloorPlan.compacted([{ "key": "one", "rect": Rect2(0, 900, 400, 300) }])
 	check("a card with nothing above it stays", alone.is_empty())
 
 func group_tests() -> void:
@@ -172,32 +173,32 @@ func group_tests() -> void:
 	add.call("w1", "c author", { "fm.task": "ts-1" })
 	add.call("solo", "m", { "fm.task": "ts-9" })
 	add.call("r1", "a review", { "fm.task": "ts-1", "fm.role": "review" })
-	var order := Layout.flow_order(terms.keys(), terms)
+	var order := FloorPlan.flow_order(terms.keys(), terms)
 	check("loose terminals lead, then each task together, author before review", order == ["sh", "w1", "r1", "w2", "r2", "solo"], order)
-	var sizes := Layout.sizes_of(terms, 14)
-	var placed := Layout.arrange(terms, sizes)
+	var sizes := Cell.sizes_of(terms, 14)
+	var placed := FloorPlan.arrange(terms, sizes)
 	var cards: Dictionary = placed["cards"]
 	check("the reviewer stands right after its author", cards["r1"].position.x > cards["w1"].position.x and cards["r1"].position.y == cards["w1"].position.y)
-	var groups := Layout.task_groups(terms, placed)
+	var groups := FloorPlan.task_groups(terms, placed)
 	var names := groups.map(func(g): return g["task"])
 	names.sort()
 	check("a task with two agents is a group, a lone one is not", names == ["ts-1", "ts-2"], names)
 	var one: Dictionary = groups.filter(func(g): return g["task"] == "ts-1")[0]
 	check("the group's anchor spans its first row's cards", one["anchor"].encloses(cards["w1"]) and one["anchor"].encloses(cards["r1"]) and one["project"] == "alpha", one)
 	# A card the operator dragged leaves its group and keeps its place.
-	var spots := Layout.no_spots()
+	var spots := FloorPlan.no_spots()
 	spots["terminals"][Terminals.key_of(terms["r1"])] = Vector2(-900, -700)
-	var dragged := Layout.arrange(terms, sizes, spots)
+	var dragged := FloorPlan.arrange(terms, sizes, spots)
 	check("a dragged agent stands at its place", dragged["cards"]["r1"].position == dragged["projects"][0]["origin"] + Vector2(-900, -700))
-	check("a dragged agent is not in a group", Layout.task_groups(terms, dragged, spots).all(func(g): return g["task"] != "ts-1"))
+	check("a dragged agent is not in a group", FloorPlan.task_groups(terms, dragged, spots).all(func(g): return g["task"] != "ts-1"))
 	# A pinned terminal leads even a task's agents; a sub-agent of a task's
 	# author stands in its parent's column, outside the task's group.
 	add.call("pin", "z pinned", { Terminals.PIN_LABEL: "1" })
 	add.call("kid", "a helper", { "fm.task": "ts-1", "fm.role": "author" })
 	terms["kid"]["parent"] = "w1"
-	check("a pinned terminal leads the row", Layout.flow_order(terms.keys(), terms)[0] == "pin")
-	var family := Family.arrange(terms, Layout.sizes_of(terms, 14))
-	var task_one: Array = Layout.task_groups(terms, family).filter(func(g): return g["task"] == "ts-1")
+	check("a pinned terminal leads the row", FloorPlan.flow_order(terms.keys(), terms)[0] == "pin")
+	var family := Family.arrange(terms, Cell.sizes_of(terms, 14))
+	var task_one: Array = FloorPlan.task_groups(terms, family).filter(func(g): return g["task"] == "ts-1")
 	check("a sub-agent stands under its parent, outside its task's group",
 		family["cards"]["kid"].position.y > family["cards"]["w1"].end.y and task_one.size() == 1 and not task_one[0]["anchor"].intersects(family["cards"]["kid"]), task_one)
 
@@ -207,60 +208,60 @@ func neighbour_tests() -> void:
 	var at := func(x: float, y: float): return Rect2(x, y, 100, 100)
 	var places := { "a": at.call(0, 0), "b": at.call(200, 0), "c": at.call(0, 200), "far": at.call(1000, 0), "d": at.call(220, 400) }
 	var project := { "a": "p", "b": "p", "c": "p", "far": "q", "d": "p" }
-	check("right goes to the nearest card to the right", Layout.neighbour(places, project, "a", Vector2.RIGHT) == "b")
-	check("down goes to the card below", Layout.neighbour(places, project, "a", Vector2.DOWN) == "c")
-	check("a card in line beats a nearer one off to the side", Layout.neighbour({ "a": at.call(0, 0), "near": at.call(150, 300), "inline": at.call(600, 0) }, { "a": "p", "near": "p", "inline": "p" }, "a", Vector2.RIGHT) == "inline")
-	check("left of a lone project's card goes to another project's card", Layout.neighbour(places, project, "far", Vector2.LEFT) == "b")
-	check("its own project is searched first", Layout.neighbour({ "a": at.call(0, 0), "b": at.call(300, 0), "q": at.call(150, 0) }, { "a": "p", "b": "p", "q": "q" }, "a", Vector2.RIGHT) == "b")
-	check("no card that way is no choice", Layout.neighbour(places, project, "a", Vector2.UP) == "")
-	check("an unknown card is no choice", Layout.neighbour(places, project, "x", Vector2.UP) == "")
-	check("nearest to a point", Layout.nearest(places, Vector2(190, 10)) == "b")
-	check("no cards, no nearest", Layout.nearest({}, Vector2.ZERO) == "")
+	check("right goes to the nearest card to the right", FloorPlan.neighbour(places, project, "a", Vector2.RIGHT) == "b")
+	check("down goes to the card below", FloorPlan.neighbour(places, project, "a", Vector2.DOWN) == "c")
+	check("a card in line beats a nearer one off to the side", FloorPlan.neighbour({ "a": at.call(0, 0), "near": at.call(150, 300), "inline": at.call(600, 0) }, { "a": "p", "near": "p", "inline": "p" }, "a", Vector2.RIGHT) == "inline")
+	check("left of a lone project's card goes to another project's card", FloorPlan.neighbour(places, project, "far", Vector2.LEFT) == "b")
+	check("its own project is searched first", FloorPlan.neighbour({ "a": at.call(0, 0), "b": at.call(300, 0), "q": at.call(150, 0) }, { "a": "p", "b": "p", "q": "q" }, "a", Vector2.RIGHT) == "b")
+	check("no card that way is no choice", FloorPlan.neighbour(places, project, "a", Vector2.UP) == "")
+	check("an unknown card is no choice", FloorPlan.neighbour(places, project, "x", Vector2.UP) == "")
+	check("nearest to a point", FloorPlan.nearest(places, Vector2(190, 10)) == "b")
+	check("no cards, no nearest", FloorPlan.nearest({}, Vector2.ZERO) == "")
 
 
 ## The project box wraps its cards wherever they stand, a project with a spot
 ## leaves the flow, and a spot is a place in foreman's FloorLayout.
 func box_tests(terms: Dictionary) -> void:
-	var sizes := Layout.sizes_of(terms, 14)
-	var flowed := Layout.arrange(terms, sizes)
+	var sizes := Cell.sizes_of(terms, 14)
+	var flowed := FloorPlan.arrange(terms, sizes)
 	var alpha_box: Rect2 = flowed["projects"][0]["rect"]
 	var beta_box: Rect2 = flowed["projects"][1]["rect"]
 	check("project boxes do not overlap", not alpha_box.intersects(beta_box))
-	check("a box starts with its header above the first row", flowed["cards"]["a0"].position.y == alpha_box.position.y + Layout.PROJECT_HEADER)
+	check("a box starts with its header above the first row", flowed["cards"]["a0"].position.y == alpha_box.position.y + FloorPlan.PROJECT_HEADER)
 
 	var a0_key := Terminals.key_of(terms["a0"])
-	var out := Layout.no_spots()
+	var out := FloorPlan.no_spots()
 	out["terminals"][a0_key] = Vector2(-900, -700)
-	var dragged := Layout.arrange(terms, sizes, { "projects": { "alpha": flowed["projects"][0]["origin"] }, "terminals": out["terminals"] })
+	var dragged := FloorPlan.arrange(terms, sizes, { "projects": { "alpha": flowed["projects"][0]["origin"] }, "terminals": out["terminals"] })
 	var box: Rect2 = dragged["projects"][0]["rect"]
 	var every := true
 	for a in ["a0", "a1", "a2", "a3", "a4"]:
 		every = every and box.encloses(dragged["cards"][a])
 	check("a card dragged out of its project is still in the box", every, box)
 	check("the dragged card stands at its offset from the origin", dragged["cards"]["a0"].position == flowed["projects"][0]["origin"] + Vector2(-900, -700), dragged["cards"]["a0"])
-	check("the header is above the topmost card", is_equal_approx(box.position.y, dragged["cards"]["a0"].position.y - Layout.PROJECT_HEADER), box)
+	check("the header is above the topmost card", is_equal_approx(box.position.y, dragged["cards"]["a0"].position.y - FloorPlan.PROJECT_HEADER), box)
 	check("the other cards of the project keep their places", dragged["cards"]["a1"] == flowed["cards"]["a1"], dragged["cards"]["a1"])
 
-	var moved := Layout.arrange(terms, sizes, { "projects": { "alpha": Vector2(7000, 5000) }, "terminals": {} })
+	var moved := FloorPlan.arrange(terms, sizes, { "projects": { "alpha": Vector2(7000, 5000) }, "terminals": {} })
 	check("a project with a spot has its origin there", moved["projects"][0]["origin"] == Vector2(7000, 5000), moved["projects"][0])
 	check("its cards go with it", moved["cards"]["a2"].position == Vector2(7000, 5000) + (flowed["cards"]["a2"].position - flowed["projects"][0]["origin"]))
 	check("a project that left the flow is not waited for", moved["projects"][1]["rect"].position == Vector2.ZERO, moved["projects"][1]["rect"])
 
-	var edit := Layout.forget_payload({ "projects": { "alpha": Vector2.ONE, "beta": Vector2.ONE }, "terminals": { a0_key: Vector2.ONE, "b0@5": Vector2.ONE } }, "alpha", [a0_key])
+	var edit := FloorPlan.forget_payload({ "projects": { "alpha": Vector2.ONE, "beta": Vector2.ONE }, "terminals": { a0_key: Vector2.ONE, "b0@5": Vector2.ONE } }, "alpha", [a0_key])
 	check("forgetting a project forgets it and its cards, not the others", edit == { "projects": { "alpha": null }, "terminals": { a0_key: null } }, edit)
-	var all := Layout.forget_payload({ "projects": { "alpha": Vector2.ONE }, "terminals": { a0_key: Vector2.ONE, "b0@5": Vector2.ONE } })
+	var all := FloorPlan.forget_payload({ "projects": { "alpha": Vector2.ONE }, "terminals": { a0_key: Vector2.ONE, "b0@5": Vector2.ONE } })
 	check("forgetting all names every spot", all["projects"].keys() == ["alpha"] and all["terminals"].size() == 2, all)
 	var kept := { "projects": { "alpha": Vector2(3.4, 5.6) }, "terminals": { a0_key: Vector2(-2.5, 8.0) } }
-	var payload := Layout.place_payload(kept, ["alpha"], [a0_key])
+	var payload := FloorPlan.place_payload(kept, ["alpha"], [a0_key])
 	check("a place goes out in whole numbers", payload == { "projects": { "alpha": { "x": 3, "y": 6 } }, "terminals": { a0_key: { "x": -3, "y": 8 } } }, payload)
 	check("a place payload fits the CanvasPlace schema", JsonSchema.check(payload, Contract.schema_of("CanvasPlace")) == "")
 	check("so does a forget", JsonSchema.check(edit, Contract.schema_of("CanvasPlace")) == "")
-	Layout.apply(kept, edit)
+	FloorPlan.apply(kept, edit)
 	check("applying a forget erases the places", kept["projects"].is_empty() and kept["terminals"].is_empty(), kept)
 	var layout := { "cards": {}, "canvas": { "projects": { "alpha": { "x": 4, "y": 6 } }, "terminals": { a0_key: { "x": -1, "y": 2 } } } }
 	check("a FloorLayout value fits the schema", JsonSchema.check(layout, Contract.schema_of("FloorLayout")) == "")
-	check("its places are the canvas's spots", Layout.spots_of(layout) == { "projects": { "alpha": Vector2(4, 6) }, "terminals": { a0_key: Vector2(-1, 2) } })
-	check("a value with no canvas has no spots", Layout.spots_of({ "cards": {} }) == Layout.no_spots())
+	check("its places are the canvas's spots", FloorPlan.spots_of(layout) == { "projects": { "alpha": Vector2(4, 6) }, "terminals": { a0_key: Vector2(-1, 2) } })
+	check("a value with no canvas has no spots", FloorPlan.spots_of({ "cards": {} }) == FloorPlan.no_spots())
 
 
 func lod_tests() -> void:
@@ -269,48 +270,48 @@ func lod_tests() -> void:
 	for i in 20:
 		cards["c%d" % i] = Rect2(Vector2(i * 1000, 0), Vector2(900, 600))
 	var view := Rect2(Vector2(0, 0), Vector2(20000, 1000))
-	check("unreadable at far zoom", Lod.live_set(cards, view, 0.1, {}, cell).is_empty())
+	check("unreadable at far zoom", Bands.live_set(cards, view, 0.1, {}, cell).is_empty())
 	var tall := { "t": Rect2(0, 0, 1800, 2400) }
-	check("a tall card is no more readable", Lod.live_set(tall, Rect2(0, 0, 5000, 5000), 0.1, {}, cell).is_empty())
-	var live := Lod.live_set(cards, view, 0.5, {}, cell)
-	check("capped", live.size() == Lod.MAX_LIVE, live.size())
+	check("a tall card is no more readable", Bands.live_set(tall, Rect2(0, 0, 5000, 5000), 0.1, {}, cell).is_empty())
+	var live := Bands.live_set(cards, view, 0.5, {}, cell)
+	check("capped", live.size() == Bands.MAX_LIVE, live.size())
 	check("nearest centre first", live[0] in ["c9", "c10"], live)
 	var one := { "x": Rect2(0, 0, 900, 600) }
-	check("between keep and start stays dark", Lod.live_set(one, Rect2(0, 0, 1000, 1000), 0.2, {}, cell).is_empty())
-	check("live card kept above keep size", Lod.live_set(one, Rect2(0, 0, 1000, 1000), 0.2, { "x": true }, cell) == ["x"])
-	check("off screen dark", Lod.live_set({ "x": Rect2(5000, 0, 900, 600) }, Rect2(0, 0, 1000, 1000), 1.0, {}, cell).is_empty())
+	check("between keep and start stays dark", Bands.live_set(one, Rect2(0, 0, 1000, 1000), 0.2, {}, cell).is_empty())
+	check("live card kept above keep size", Bands.live_set(one, Rect2(0, 0, 1000, 1000), 0.2, { "x": true }, cell) == ["x"])
+	check("off screen dark", Bands.live_set({ "x": Rect2(5000, 0, 900, 600) }, Rect2(0, 0, 1000, 1000), 1.0, {}, cell).is_empty())
 	render_font_tests()
 
 
 func render_font_tests() -> void:
 	var grid := Vector2i(100, 30)
-	var world := Layout.cell_px(Layout.FONT_SIZE)
-	check("a Terminal's pixels are its cells and padding", Layout.term_px(grid, 14) == Vector2(100 * 9 + 8, 30 * 20 + 8))
-	check("a cell of the layout's size renders at the layout font", Lod.render_font(world, grid) == { "font": 14, "scale": 1.0 })
-	check("a smaller cell renders at a smaller font", Lod.render_font(world * 0.7, grid) == { "font": 10, "scale": 1.0 }, Lod.render_font(world * 0.7, grid))
-	check("a larger cell renders at a larger font", Lod.render_font(world * 1.3, grid) == { "font": 19, "scale": 1.0 }, Lod.render_font(world * 1.3, grid))
+	var world := Cell.cell_px(Cell.FONT_SIZE)
+	check("a Terminal's pixels are its cells and padding", Cell.term_px(grid, 14) == Vector2(100 * 9 + 8, 30 * 20 + 8))
+	check("a cell of the layout's size renders at the layout font", Bands.render_font(world, grid) == { "font": 14, "scale": 1.0 })
+	check("a smaller cell renders at a smaller font", Bands.render_font(world * 0.7, grid) == { "font": 10, "scale": 1.0 }, Bands.render_font(world * 0.7, grid))
+	check("a larger cell renders at a larger font", Bands.render_font(world * 1.3, grid) == { "font": 19, "scale": 1.0 }, Bands.render_font(world * 1.3, grid))
 	var worst := 0.0
 	for i in 200:
 		var target: Vector2 = world * (0.45 + i * 0.012)
-		var pick := Lod.render_font(target, grid)
-		var cell := Layout.cell_px(pick["font"])
+		var pick := Bands.render_font(target, grid)
+		var cell := Cell.cell_px(pick["font"])
 		check("a font fits its cell height at %s" % target, cell.y <= target.y and pick["scale"] == 1.0, pick)
-		var next := Layout.fonts().find(pick["font"]) + 1
-		if next < Layout.fonts().size():
-			check("no taller font fits at %s" % target, Layout.cell_px(Layout.fonts()[next]).y > target.y, pick)
+		var next := Cell.fonts().find(pick["font"]) + 1
+		if next < Cell.fonts().size():
+			check("no taller font fits at %s" % target, Cell.cell_px(Cell.fonts()[next]).y > target.y, pick)
 		worst = maxf(worst, 1.0 - cell.y / target.y)
 	check("a cell is filled to within a font step", worst < 0.2, worst)
-	var below := Lod.render_font(Vector2(2, 4), grid)
-	check("below the smallest font its render shrinks", below["font"] == Layout.fonts()[0] and below["scale"] < 1.0, below)
-	var above := Lod.render_font(Vector2(100, 200), Vector2i(20, 5))
-	check("above the largest font its render grows", above["font"] == Layout.fonts()[-1] and above["scale"] > 1.0, above)
-	var big := Lod.render_font(world * 3.0, Layout.MAX_GRID)
-	check("a huge grid stays within the texture limit", Layout.term_px(Layout.MAX_GRID, big["font"]).x * big["scale"] <= Lod.MAX_TEXTURE + 0.01, big)
+	var below := Bands.render_font(Vector2(2, 4), grid)
+	check("below the smallest font its render shrinks", below["font"] == Cell.fonts()[0] and below["scale"] < 1.0, below)
+	var above := Bands.render_font(Vector2(100, 200), Vector2i(20, 5))
+	check("above the largest font its render grows", above["font"] == Cell.fonts()[-1] and above["scale"] > 1.0, above)
+	var big := Bands.render_font(world * 3.0, Cell.MAX_GRID)
+	check("a huge grid stays within the texture limit", Cell.term_px(Cell.MAX_GRID, big["font"]).x * big["scale"] <= Bands.MAX_TEXTURE + 0.01, big)
 	snap_tests(grid)
-	check("a window's fit at the font size", Layout.fit_grid(Vector2(1608, 1008), 14, 100.0) == Vector2i(177, 45), Layout.fit_grid(Vector2(1608, 1008), 14, 100.0))
-	check("a tiny window still gets the least grid", Layout.fit_grid(Vector2(50, 50), 14, 10.0) == Layout.MIN_GRID)
-	check("a corner drag is capped", Layout.grid_for(Vector2(1e6, 1e6), 14, Vector2i(100, 40)) == Vector2i(100, 40))
-	check("a cap does not go below the least grid", Layout.grid_for(Vector2(1e6, 1e6), 14, Vector2i(1, 1)) == Layout.MIN_GRID)
+	check("a window's fit at the font size", Cell.fit_grid(Vector2(1608, 1008), 14, 100.0) == Vector2i(177, 45), Cell.fit_grid(Vector2(1608, 1008), 14, 100.0))
+	check("a tiny window still gets the least grid", Cell.fit_grid(Vector2(50, 50), 14, 10.0) == Cell.MIN_GRID)
+	check("a corner drag is capped", Cell.grid_for(Vector2(1e6, 1e6), 14, Vector2i(100, 40)) == Vector2i(100, 40))
+	check("a cap does not go below the least grid", Cell.grid_for(Vector2(1e6, 1e6), 14, Vector2i(1, 1)) == Cell.MIN_GRID)
 
 
 func token(key: String, node, terminal = null) -> Dictionary:
@@ -355,7 +356,7 @@ func factory_world_tests() -> void:
 		for j in range(i + 1, rects.size()):
 			overlap = overlap or rects[i].intersects(rects[j])
 	check("cards do not overlap", not overlap)
-	check("the line holds its cards", Rect2(Vector2.ZERO, placed["size"]).encloses(Layout.bounds(rects)))
+	check("the line holds its cards", Rect2(Vector2.ZERO, placed["size"]).encloses(FloorPlan.bounds(rects)))
 	check("busiest project", FactoryWorld.project_of({ "boxes": [{ "project": "a", "tokens": [1] }, { "project": "b", "tokens": [1, 2] }] }) == "b")
 	check("named project wins", FactoryWorld.project_of({ "boxes": [{ "project": "a", "tokens": [1] }, { "project": "b", "tokens": [1, 2] }] }, "a") == "a")
 
@@ -886,26 +887,26 @@ func find_card(c: Node) -> Node2D:
 ## The zooms at which a font's cell is the world cell, on screen exactly.
 func snap_tests(grid: Vector2i) -> void:
 	for world_font in [10, 14, 20, 33]:
-		for font in range(Lod.FONT_MIN, Lod.FONT_MAX + 1):
+		for font in range(Bands.FONT_MIN, Bands.FONT_MAX + 1):
 			for content_scale in [1.0, 1.5, 2.0]:
-				var at: float = Lod.zoom_for_font(font, world_font, content_scale)
-				var cell: Vector2 = Layout.cell_px(world_font) * at * content_scale
-				var pick := Lod.render_font(cell, grid)
-				check("font %d at world font %d, scale %s: its cell height is the screen cell's" % [font, world_font, content_scale], Layout.cell_px(pick["font"]).y == Layout.cell_px(font).y and pick["scale"] == 1.0, pick)
-				check("a snap zoom stays", is_equal_approx(Lod.snap_zoom(at, world_font, content_scale, 0.0, 100.0), at))
-	check("the zoom of the world font is 1", Lod.zoom_for_font(14, 14, 1.0) == 1.0)
-	check("the content scale takes its share of the zoom", Lod.zoom_for_font(14, 14, 2.0) == 0.5)
-	check("a bigger world font needs less zoom", Lod.zoom_for_font(14, 20, 1.0) < 1.0)
-	var near := Lod.zoom_for_font(20, 14, 1.0)
-	check("a zoom just off a font's snaps to it", is_equal_approx(Lod.snap_zoom(near * 1.004, 14, 1.0, 0.02, 4.0), near))
-	check("snapping takes the nearer of two fonts", Lod.snap_zoom(Lod.zoom_for_font(20, 14, 1.0) * 1.02, 14, 1.0, 0.02, 4.0) == Lod.zoom_for_font(20, 14, 1.0) or Lod.snap_zoom(Lod.zoom_for_font(20, 14, 1.0) * 1.02, 14, 1.0, 0.02, 4.0) == Lod.zoom_for_font(21, 14, 1.0))
-	check("below the smallest font's zoom nothing snaps", Lod.snap_zoom(0.1, 14, 1.0, 0.02, 4.0) == 0.1)
-	check("above the largest allowed zoom nothing snaps", Lod.snap_zoom(3.9, 14, 1.0, 0.02, 2.0) == 3.9)
-	check("snap zooms outside the camera's range are not offered", Lod.snap_zoom(3.97, 8, 1.0, 0.02, 4.0) <= 4.0)
-	check("font steps up", Lod.step_font(14, 1) == 15)
-	check("font steps over a font of the same cell height", Lod.step_font(57, 1) == 59 and Lod.step_font(58, -1) == 56)
-	check("font stops at the top", Lod.step_font(Lod.FONT_MAX, 1) == Lod.FONT_MAX)
-	check("font stops at the bottom", Lod.step_font(Lod.FONT_MIN, -1) == Lod.FONT_MIN)
+				var at: float = Bands.zoom_for_font(font, world_font, content_scale)
+				var cell: Vector2 = Cell.cell_px(world_font) * at * content_scale
+				var pick := Bands.render_font(cell, grid)
+				check("font %d at world font %d, scale %s: its cell height is the screen cell's" % [font, world_font, content_scale], Cell.cell_px(pick["font"]).y == Cell.cell_px(font).y and pick["scale"] == 1.0, pick)
+				check("a snap zoom stays", is_equal_approx(Bands.snap_zoom(at, world_font, content_scale, 0.0, 100.0), at))
+	check("the zoom of the world font is 1", Bands.zoom_for_font(14, 14, 1.0) == 1.0)
+	check("the content scale takes its share of the zoom", Bands.zoom_for_font(14, 14, 2.0) == 0.5)
+	check("a bigger world font needs less zoom", Bands.zoom_for_font(14, 20, 1.0) < 1.0)
+	var near := Bands.zoom_for_font(20, 14, 1.0)
+	check("a zoom just off a font's snaps to it", is_equal_approx(Bands.snap_zoom(near * 1.004, 14, 1.0, 0.02, 4.0), near))
+	check("snapping takes the nearer of two fonts", Bands.snap_zoom(Bands.zoom_for_font(20, 14, 1.0) * 1.02, 14, 1.0, 0.02, 4.0) == Bands.zoom_for_font(20, 14, 1.0) or Bands.snap_zoom(Bands.zoom_for_font(20, 14, 1.0) * 1.02, 14, 1.0, 0.02, 4.0) == Bands.zoom_for_font(21, 14, 1.0))
+	check("below the smallest font's zoom nothing snaps", Bands.snap_zoom(0.1, 14, 1.0, 0.02, 4.0) == 0.1)
+	check("above the largest allowed zoom nothing snaps", Bands.snap_zoom(3.9, 14, 1.0, 0.02, 2.0) == 3.9)
+	check("snap zooms outside the camera's range are not offered", Bands.snap_zoom(3.97, 8, 1.0, 0.02, 4.0) <= 4.0)
+	check("font steps up", Bands.step_font(14, 1) == 15)
+	check("font steps over a font of the same cell height", Bands.step_font(57, 1) == 59 and Bands.step_font(58, -1) == 56)
+	check("font stops at the top", Bands.step_font(Bands.FONT_MAX, 1) == Bands.FONT_MAX)
+	check("font stops at the bottom", Bands.step_font(Bands.FONT_MIN, -1) == Bands.FONT_MIN)
 
 
 func term(address: String, state: String, turn := 0, seen = null, status_ms := 0, project := "p") -> Dictionary:
@@ -1036,12 +1037,12 @@ func family_tests() -> void:
 	check("a pinned sub-agent stands alone", family["roots"].has("t6"))
 	var loop := terms([kid("t1", "t2"), kid("t2", "t1")])
 	check("a loop of parents leaves both standing", Family.split(loop)["roots"].size() == 2)
-	var placed_spot := Layout.no_spots()
+	var placed_spot := FloorPlan.no_spots()
 	placed_spot["terminals"][Terminals.key_of(all["t4"])] = Vector2.ZERO
 	check("a placed sub-agent stands alone", Family.split(all, {}, placed_spot)["roots"].has("t4"))
 	check("a sub-agent of a belt card stands alone", Family.split(all, { "t1": Vector2.ZERO })["roots"].has("t2"))
 
-	var sizes := Layout.sizes_of(all, 14)
+	var sizes := Cell.sizes_of(all, 14)
 	var placed := Family.arrange(all, sizes)
 	var cards: Dictionary = placed["cards"]
 	check("every card is placed", cards.size() == 6, cards.keys())
@@ -1058,12 +1059,12 @@ func family_tests() -> void:
 	check("a sub-agent is in its parent's project", placed["project_of"]["t2"] == placed["project_of"]["t1"])
 	var box: Rect2 = placed["projects"][0]["rect"]
 	check("the box wraps the column", box.encloses(cards["t4"]), [box, cards["t4"]])
-	var moved := Layout.no_spots()
+	var moved := FloorPlan.no_spots()
 	moved["terminals"][Terminals.key_of(all["t1"])] = Vector2(5000, 5000)
 	var carried: Dictionary = Family.arrange(all, sizes, moved)["cards"]
 	check("a moved parent carries its column", carried["t2"].position - carried["t1"].position == cards["t2"].position - cards["t1"].position)
-	var plain := Layout.arrange(terms([term("t1", ""), term("t2", "")]), { "t1": Vector2(10, 10), "t2": Vector2(10, 10) })
-	check("pinned leads the row", Layout.arrange(terms([term("t1", ""), pinned_term("t2")]), { "t1": Vector2(10, 10), "t2": Vector2(10, 10) })["cards"]["t2"].position.x < plain["cards"]["t1"].position.x + 1)
+	var plain := FloorPlan.arrange(terms([term("t1", ""), term("t2", "")]), { "t1": Vector2(10, 10), "t2": Vector2(10, 10) })
+	check("pinned leads the row", FloorPlan.arrange(terms([term("t1", ""), pinned_term("t2")]), { "t1": Vector2(10, 10), "t2": Vector2(10, 10) })["cards"]["t2"].position.x < plain["cards"]["t1"].position.x + 1)
 
 
 func pinned_term(address: String) -> Dictionary:
@@ -1075,15 +1076,15 @@ func pinned_term(address: String) -> Dictionary:
 func peek_tests() -> void:
 	var live := { "t7": true, "t1b": true, "box/t3": true }
 	var screen := "started t7 and\n  see t1b, t99 or box/t3.\nfoo/t7 t7x"
-	check("an address under the cell", Peek.address_at(screen, 8, 0, live, "t1") == "t7")
-	check("either end of the word", Peek.address_at(screen, 8, 0, live, "t1") == "t7" and Peek.address_at(screen, 9, 0, live, "t1") == "t7" and Peek.address_at(screen, 10, 0, live, "t1") == "")
-	check("an alphanumeric address", Peek.address_at(screen, 7, 1, live, "t1") == "t1b")
-	check("an address that is gone is no link", Peek.address_at(screen, 13, 1, live, "t1") == "")
-	check("a machine's address", Peek.address_at(screen, 22, 1, live, "t1") == "box/t3")
-	check("a bare address is on the showing terminal's machine", Peek.address_at("t3", 0, 0, live, "box/t1") == "box/t3")
-	check("a path is no address", Peek.address_at(screen, 5, 2, live, "t1") == "")
-	check("a longer word is no address", Peek.address_at(screen, 12, 2, live, "t1") == "")
-	check("off the text", Peek.address_at(screen, 0, 9, live, "t1") == "" and Peek.address_at(screen, 0, -1, live, "t1") == "")
+	check("an address under the cell", ScreenLink.address_at(screen, 8, 0, live, "t1") == "t7")
+	check("either end of the word", ScreenLink.address_at(screen, 8, 0, live, "t1") == "t7" and ScreenLink.address_at(screen, 9, 0, live, "t1") == "t7" and ScreenLink.address_at(screen, 10, 0, live, "t1") == "")
+	check("an alphanumeric address", ScreenLink.address_at(screen, 7, 1, live, "t1") == "t1b")
+	check("an address that is gone is no link", ScreenLink.address_at(screen, 13, 1, live, "t1") == "")
+	check("a machine's address", ScreenLink.address_at(screen, 22, 1, live, "t1") == "box/t3")
+	check("a bare address is on the showing terminal's machine", ScreenLink.address_at("t3", 0, 0, live, "box/t1") == "box/t3")
+	check("a path is no address", ScreenLink.address_at(screen, 5, 2, live, "t1") == "")
+	check("a longer word is no address", ScreenLink.address_at(screen, 12, 2, live, "t1") == "")
+	check("off the text", ScreenLink.address_at(screen, 0, 9, live, "t1") == "" and ScreenLink.address_at(screen, 0, -1, live, "t1") == "")
 
 
 ## A key press for the keymap: `chord` as the keymap writes it.

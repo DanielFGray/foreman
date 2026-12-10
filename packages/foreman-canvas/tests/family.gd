@@ -7,7 +7,7 @@
 extends SceneTree
 
 const Terminals := preload("res://src/terminals.gd")
-const Layout := preload("res://src/layout.gd")
+const Cell := preload("res://src/cell.gd")
 const Family := preload("res://src/family.gd")
 const HcFeed := preload("res://src/hc_feed.gd")
 
@@ -139,7 +139,7 @@ func to_screen(p: Vector2) -> Vector2:
 
 ## The screen point over the middle of a terminal cell (as tests/mouse.gd does).
 func cell_point(card, col: int, row: int) -> Vector2:
-	var texel: Vector2 = (Vector2(Layout.TERM_PAD, Layout.TERM_PAD) + (Vector2(col, row) + Vector2(0.5, 0.5)) * Layout.cell_px(card._font))
+	var texel: Vector2 = (Vector2(Cell.TERM_PAD, Cell.TERM_PAD) + (Vector2(col, row) + Vector2(0.5, 0.5)) * Cell.cell_px(card._font))
 	return (card.position + card._sprite.position + texel * card._sprite.scale - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
 
 

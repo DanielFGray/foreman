@@ -4,7 +4,8 @@
 ## (its Ui node has no url), so a drag's places stay in `canvas.spots`.
 extends SceneTree
 
-const Layout := preload("res://src/layout.gd")
+const Cell := preload("res://src/cell.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
 const Keymap := preload("res://src/keymap.gd")
 
 var failures := 0
@@ -85,7 +86,7 @@ func _init() -> void:
 	canvas.fit(canvas._all_bounds(), true)
 	await settle()
 	var card = canvas.cards["s0"]
-	var title_screen: Vector2 = world_to_screen(card.position + Vector2(200, Layout.TITLE_H * 0.5))
+	var title_screen: Vector2 = world_to_screen(card.position + Vector2(200, Cell.TITLE_H * 0.5))
 	var before: Vector2 = card.position
 	send(button(title_screen, true))
 	send(motion(title_screen + Vector2(120, 80), Vector2(120, 80)))
@@ -103,11 +104,11 @@ func _init() -> void:
 	# Drag the card far up and left of its project: the box grows to wrap it, and
 	# the other cards stay where they are.
 	var others_before: Vector2 = canvas.cards["s1"].position
-	drag(world_to_screen(card.position + Vector2(200, Layout.TITLE_H * 0.5)), Vector2(-700, -500))
+	drag(world_to_screen(card.position + Vector2(200, Cell.TITLE_H * 0.5)), Vector2(-700, -500))
 	await settle()
 	var box: Rect2 = canvas.project_boxes[0]["rect"]
 	check("the box wraps a card dragged out of it", box.encloses(Rect2(card.position, card.size())), [box, card.position])
-	check("the box's header is above the topmost card", box.position.y <= card.position.y - Layout.PROJECT_HEADER + 0.5, [box, card.position])
+	check("the box's header is above the topmost card", box.position.y <= card.position.y - FloorPlan.PROJECT_HEADER + 0.5, [box, card.position])
 	check("the other cards do not move with it", canvas.cards["s1"].position == others_before, canvas.cards["s1"].position)
 	var boxes_hold_all := true
 	for address in canvas.cards:
@@ -135,17 +136,17 @@ func _init() -> void:
 	check("the dragged box lands on the grid", canvas.spots["projects"]["demo"] == canvas.spots["projects"]["demo"].round(), canvas.spots)
 
 	# Tidy: the button in the header forgets the places and the cards flow again.
-	var tidy_at: Vector2 = world_to_screen(Layout.tidy_rect(canvas.project_boxes[0]["rect"]).get_center())
+	var tidy_at: Vector2 = world_to_screen(FloorPlan.tidy_rect(canvas.project_boxes[0]["rect"]).get_center())
 	send(button(tidy_at, true))
 	send(button(tidy_at, false))
 	await settle()
 	check("the Tidy button forgets the project's places", canvas.spots["projects"].is_empty() and canvas.spots["terminals"].is_empty(), canvas.spots)
-	var flowed: Dictionary = Layout.arrange(canvas.feed.terminals, Layout.sizes_of(canvas.feed.terminals, canvas.font_size))["cards"]
+	var flowed: Dictionary = FloorPlan.arrange(canvas.feed.terminals, Cell.sizes_of(canvas.feed.terminals, canvas.font_size))["cards"]
 	check("Tidy puts the cards back in rows", canvas.cards["s0"].position == flowed["s0"].position and canvas.cards["s2"].position == flowed["s2"].position, canvas.cards["s0"].position)
 	check("a tidy project shows no Tidy button", not canvas._is_placed("demo"))
 
 	# T tidies every project.
-	drag(world_to_screen(canvas.cards["s0"].position + Vector2(200, Layout.TITLE_H * 0.5)), Vector2(90, 90))
+	drag(world_to_screen(canvas.cards["s0"].position + Vector2(200, Cell.TITLE_H * 0.5)), Vector2(90, 90))
 	await settle()
 	check("a drag places the project again", canvas._is_placed("demo"))
 	var t := InputEventKey.new()
@@ -156,7 +157,7 @@ func _init() -> void:
 	check("T tidies every project", canvas.spots["projects"].is_empty() and canvas.spots["terminals"].is_empty(), canvas.spots)
 
 	# A click on a title bar that does not move places nothing.
-	var click_at: Vector2 = world_to_screen(canvas.cards["s1"].position + Vector2(200, Layout.TITLE_H * 0.5))
+	var click_at: Vector2 = world_to_screen(canvas.cards["s1"].position + Vector2(200, Cell.TITLE_H * 0.5))
 	send(button(click_at, true))
 	send(button(click_at, false))
 	await settle()
@@ -364,7 +365,7 @@ func keymap_tests() -> void:
 	tap(KEY_EQUAL, true)
 	check("the font keys work while a card types", canvas.font_size > font and canvas.typing_card == "s1", canvas.font_size)
 	tap(KEY_0, true)
-	check("and Ctrl+0 resets it", canvas.font_size == Layout.FONT_SIZE)
+	check("and Ctrl+0 resets it", canvas.font_size == Cell.FONT_SIZE)
 	tap(KEY_ESCAPE, false, true)
 	check("Shift+Esc stops typing", canvas.typing_card == "")
 

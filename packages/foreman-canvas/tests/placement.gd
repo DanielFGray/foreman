@@ -6,7 +6,7 @@
 ## (scripts/test provides both).
 extends SceneTree
 
-const Layout := preload("res://src/layout.gd")
+
 
 var failures := 0
 var count := 0

@@ -20,7 +20,7 @@
 extends SceneTree
 
 const FactoryWorld := preload("res://src/factory_world.gd")
-const Layout := preload("res://src/layout.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
 
 ## What each bench terminal prints, by `--workload=`: `flood` 200 lines a
 ## second, `stream` 5 (about an agent writing its answer), `idle` none.
@@ -87,13 +87,13 @@ func _init() -> void:
 	var rects := []
 	for address in canvas.belt_line.get("cards", {}):
 		rects.append(canvas.places[address])
-	canvas.fit(Layout.bounds(rects).grow(100), true)
+	canvas.fit(FloorPlan.bounds(rects).grow(100), true)
 	while live() < CARDS and Time.get_ticks_msec() - t0 < 30000:
 		await process_frame
 	var live_cards := live()
 	if live_cards < CARDS:
 		print("godotty loaded: %s, zoom %.3f, view %s, window %s, cards %s" % [ClassDB.class_exists("Terminal"), canvas.zoom,
-			canvas.view_rect(), canvas.get_viewport_rect().size, Layout.bounds(rects)])
+			canvas.view_rect(), canvas.get_viewport_rect().size, FloorPlan.bounds(rects)])
 	print("project %s, workload %s: %d tokens, %d cards on the line, %d live" % [
 		project, workload, FactoryWorld.box_of(busiest, project)["tokens"].size(), canvas.belt_line.get("cards", {}).size(), live_cards])
 

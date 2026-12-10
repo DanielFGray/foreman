@@ -17,7 +17,7 @@
 extends SceneTree
 
 const Terminals := preload("res://src/terminals.gd")
-const Layout := preload("res://src/layout.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
 const FactoryWorld := preload("res://src/factory_world.gd")
 
 var failures := 0
@@ -177,7 +177,7 @@ func check_live_cards() -> void:
 	var rects := []
 	for terminal in on_line:
 		rects.append(canvas.places[terminal])
-	canvas.fit(Layout.bounds(rects), true)
+	canvas.fit(FloorPlan.bounds(rects), true)
 	await frames(60)
 	for terminal in on_line:
 		var card = canvas.cards[terminal]

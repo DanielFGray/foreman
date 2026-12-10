@@ -9,7 +9,7 @@
 ## does not restart observers every frame.
 extends RefCounted
 
-const Layout := preload("res://src/layout.gd")
+const Cell := preload("res://src/cell.gd")
 
 const MAX_LIVE := 12
 const START_CELL_PX := 5.0
@@ -18,7 +18,7 @@ const MAX_TEXTURE := 4096.0
 ## A zoom that is a font's snap zoom is a float; this much under a cell still
 ## holds it.
 const FIT_SLACK := 0.001
-## The font sizes the operator can pick (Ctrl+= and Ctrl+-); Layout.FONT_SIZE
+## The font sizes the operator can pick (Ctrl+= and Ctrl+-); Cell.FONT_SIZE
 ## is where Ctrl+0 returns.
 const FONT_MIN := 8
 const FONT_MAX := 60
@@ -54,14 +54,14 @@ static func live_set(cards: Dictionary, view: Rect2, zoom: float, live: Dictiona
 ## draw the nearest font at to fill the cell (below the smallest font's cell,
 ## or above the largest's).
 static func render_font(cell: Vector2, grid: Vector2i) -> Dictionary:
-	var fonts := Layout.fonts()
+	var fonts := Cell.fonts()
 	var best := 0
 	for font in fonts:
-		if Layout.cell_px(font).y > cell.y + FIT_SLACK or _long_side(grid, font) > MAX_TEXTURE:
+		if Cell.cell_px(font).y > cell.y + FIT_SLACK or _long_side(grid, font) > MAX_TEXTURE:
 			break
 		best = font
 	var edge: int = fonts[0] if best == 0 else best
-	var c := Layout.cell_px(edge)
+	var c := Cell.cell_px(edge)
 	var fill := cell.y / c.y
 	if best == 0:
 		return { "font": edge, "scale": minf(fill, MAX_TEXTURE / _long_side(grid, edge)) }
@@ -73,7 +73,7 @@ static func render_font(cell: Vector2, grid: Vector2i) -> Dictionary:
 ## canvas unit: a zoom at which `font` draws one texel per screen pixel and its
 ## rows fill the card's rows exactly.
 static func zoom_for_font(font: int, world_font: int, content_scale: float) -> float:
-	return Layout.cell_px(font).y / Layout.cell_px(world_font).y / content_scale
+	return Cell.cell_px(font).y / Cell.cell_px(world_font).y / content_scale
 
 
 ## The zoom a settled camera eases to: the nearest (in ratio) of the zooms at
@@ -85,7 +85,7 @@ static func snap_zoom(zoom: float, world_font: int, content_scale: float, lo: fl
 	var gap := INF
 	var first := INF
 	var last := 0.0
-	for font in Layout.fonts():
+	for font in Cell.fonts():
 		var at := zoom_for_font(font, world_font, content_scale)
 		if at < lo or at > hi:
 			continue
@@ -104,11 +104,11 @@ static func snap_zoom(zoom: float, world_font: int, content_scale: float, lo: fl
 ## taller, since a font's size to the eye is its cell height.
 static func step_font(font: int, dir: int) -> int:
 	var next := clampi(font + dir, FONT_MIN, FONT_MAX)
-	while next != font and next > FONT_MIN and next < FONT_MAX and Layout.cell_px(next).y == Layout.cell_px(font).y:
+	while next != font and next > FONT_MIN and next < FONT_MAX and Cell.cell_px(next).y == Cell.cell_px(font).y:
 		next += dir
 	return next
 
 
 static func _long_side(grid: Vector2i, font: int) -> float:
-	var px := Layout.term_px(grid, font)
+	var px := Cell.term_px(grid, font)
 	return maxf(px.x, px.y)
