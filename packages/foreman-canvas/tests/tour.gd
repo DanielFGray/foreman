@@ -329,7 +329,10 @@ func check_labels(band: String) -> void:
 	check("%s: no two world views are drawn over each other" % band, stacked == 0, stacked)
 	if band in [Bands.OVERVIEW, Bands.FLOOR]:
 		# A plugin's world view, when placed, carries the project's name.
-		check("%s: the project's name is drawn" % band, drawn.any(func(l): return l["id"] in ["name:" + canvas.project, "view:" + canvas.project]), drawn.map(func(l): return l["id"]))
+		# Unless the HUD stands over where the name goes: text never draws over text.
+		var header: Rect2 = canvas.labels.screen_box(FloorPlan.header_rect(canvas._box_of(canvas.project)["rect"]), canvas.world_to_screen)
+		var under: bool = canvas._hud_boxes().any(func(b): return b.intersects(header))
+		check("%s: the project's name is drawn" % band, under or drawn.any(func(l): return l["id"] in ["name:" + canvas.project, "view:" + canvas.project]), drawn.map(func(l): return l["id"]))
 	var stats := drawn.filter(func(l): return l["kind"] == "stats").map(func(l): return l["id"])
 	check("%s: a project's stats row is drawn once" % band, stats.size() == len(Array(stats).filter(func(id): return stats.count(id) == 1)))
 
