@@ -25,7 +25,7 @@ import { policyPath, updatePolicy } from "./policy-file.ts";
 import { projectRemove } from "./project-command.ts";
 import { Dispatcher, type DecisionCause } from "./dispatcher/index.ts";
 import { performCancel, performIntervene, performRequeueFresh, rowFor } from "./actions.ts";
-import type { ColumnRow } from "./view.ts";
+import { rowsForView, type ColumnRow } from "./view.ts";
 import type { Action } from "./view-names.ts";
 import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
 import { FleetError, PathsError, RepositoryError } from "./errors.ts";
@@ -3965,6 +3965,32 @@ describe("a drawn pipeline", () => {
 
     expect(world.spawned).toEqual([["ts-renamed", "review"]]);
     expect((await readingOf(world)).decisions).toEqual([]);
+  });
+
+  test("a returned review held at a climb gate that is off is no vanished author", async () => {
+    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, climb: "off" } });
+    const world = new World({
+      ...item("ts-held", "in_progress", [], "test", [
+        authorDone("cheap", "c1"),
+        reviewRun("dear", { ending: "returned", commit: "c1", open: false }),
+      ]),
+      charges: [charged("cheap")],
+    });
+    world.workers.set("ts-held", worker("ts-held", "author", "gone"));
+    world.branches.set("foreman/ts-held", {
+      branch: "foreman/ts-held",
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    const reading = await readingOf(world);
+
+    expect(reading.decisions).toEqual([]);
+    expect(reading.working.map((row) => row.task.id)).toEqual(["ts-held"]);
+    expect(rowsForView("working", reading).map((row) => row.detail)).toEqual([
+      expect.stringContaining("held at climb"),
+    ]);
   });
 
   test("a task whose last exit the drawing lost is a decision, not placed from its source", async () => {

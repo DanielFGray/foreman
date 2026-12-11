@@ -185,6 +185,14 @@ export const dispatchFrom = (
     ),
   );
   const claimedActive = active(claimed).filter(({ task }) => !gone.has(task.id));
+  // A claim the drawing places at a waiting block (a gate that is off or
+  // asks, between two agents) has no worker by design: nothing vanished, the
+  // task waits for the step its gate holds.
+  const waiting = new Set(
+    placed.flatMap(({ task, placement }) =>
+      placement._tag === "At" && placement.state === "waiting" ? [task.id] : [],
+    ),
+  );
   const reviewingActive = active(reviewing);
   const exitGone = active(claimed).flatMap((row): ReadonlyArray<Active> => {
     const reason = gone.get(row.task.id);
@@ -288,9 +296,11 @@ export const dispatchFrom = (
     // have no row here yet are read back in `interpret`.
     // A returned task's kept workspace is that decision, not an orphaned one.
     decisions: [
-      ...decisionsOf(claimedActive, reviewingActive, owned).filter(
-        ({ task }) => !returnedIds.has(task.id),
-      ),
+      ...decisionsOf(
+        claimedActive.filter(({ task }) => !waiting.has(task.id)),
+        reviewingActive,
+        owned,
+      ).filter(({ task }) => !returnedIds.has(task.id)),
       ...exitGone,
       ...returned,
     ].filter((decision) => !failedIds.has(decision.task.id)),
