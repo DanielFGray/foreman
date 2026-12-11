@@ -1,0 +1,163 @@
+{
+ "dialect": "draft-2020-12",
+ "schema": {
+  "type": "array",
+  "items": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "project": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string",
+     "enum": [
+      "task",
+      "epic"
+     ]
+    },
+    "title": {
+     "type": "string"
+    },
+    "status": {
+     "type": "string",
+     "enum": [
+      "proposed",
+      "draft",
+      "open",
+      "in_progress",
+      "blocked",
+      "done",
+      "canceled"
+     ]
+    },
+    "priority": {
+     "type": "integer",
+     "minimum": -9007199254740991,
+     "maximum": 9007199254740991
+    },
+    "labels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "epic": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "children": {
+     "type": "object",
+     "properties": {
+      "proposed": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      },
+      "draft": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      },
+      "open": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      },
+      "in_progress": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      },
+      "blocked": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      },
+      "done": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      },
+      "canceled": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      }
+     },
+     "required": [
+      "proposed",
+      "draft",
+      "open",
+      "in_progress",
+      "blocked",
+      "done",
+      "canceled"
+     ],
+     "additionalProperties": true
+    },
+    "blockedBy": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "blocks": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "dispatch": {
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "position": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "score": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "position",
+        "score"
+       ],
+       "additionalProperties": true
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "id",
+    "project",
+    "type",
+    "title",
+    "status",
+    "priority",
+    "labels",
+    "epic",
+    "children",
+    "blockedBy",
+    "blocks",
+    "dispatch"
+   ],
+   "additionalProperties": true
+  }
+ },
+ "definitions": {}
+}

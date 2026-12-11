@@ -1,6 +1,8 @@
-import { rank } from "tasks";
+import { rankWithScores } from "tasks";
 import { authorFor, type Ladder } from "./ladder.ts";
 import { failuresOf, isOnboarding, needsYou, type EpicProgress, type Item } from "./records.ts";
+
+type RankedItem = Item & { readonly score: number };
 
 /**
  * The global queue: the configured projects' ready work, in the order the task
@@ -12,9 +14,9 @@ export const interleave = (
   now = new Date(),
   epicFractionOf: (task: Item) => number = () => 0,
   chosen: ReadonlyArray<string> = [],
-): ReadonlyArray<Item> => {
+): ReadonlyArray<RankedItem> => {
   const configured = new Set(projects);
-  return rank(
+  return rankWithScores(
     tasks.filter((task) => configured.has(task.project)),
     now,
     epicFractionOf,
@@ -22,7 +24,7 @@ export const interleave = (
       const place = chosen.indexOf(task.id);
       return place < 0 ? undefined : place;
     },
-  );
+  ).map(({ item, score }) => ({ ...item, score }));
 };
 
 /**
@@ -50,7 +52,7 @@ export const queueFrom = (reading: {
   /** The operator's own order (`policy.next`): these go first, in this order. */
   readonly next?: ReadonlyArray<string>;
   readonly now: Date;
-}): { readonly queue: ReadonlyArray<Item>; readonly yours: ReadonlyArray<Item> } => {
+}): { readonly queue: ReadonlyArray<RankedItem>; readonly yours: ReadonlyArray<Item> } => {
   const parked = (task: Item) =>
     needsYou(task) || authorFor(reading.ladder, failuresOf(task))._tag === "Yours";
   const fractions = new Map(

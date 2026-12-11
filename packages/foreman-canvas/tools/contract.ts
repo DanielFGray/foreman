@@ -14,11 +14,11 @@
  */
 import { Option, Schema as S } from "effect";
 import { RpcSchema } from "effect/rpc";
-import { CanvasPlace, Factory, FloorLayoutStream, Pipeline } from "foreman/ui-contract";
+import { CanvasPlace, Factory, FloorLayoutStream, Pipeline, TaskGraph } from "foreman/ui-contract";
 import { Actions, Camera, Event, Floor, Focus, Selection, Views } from "foreman-plugins/contract";
 
 /** The streams the canvas reads, by the schema file each decodes against. */
-export const STREAMS = { Factory, FloorLayout: FloorLayoutStream, Pipeline, PluginFrame: Views } as const;
+export const STREAMS = { Factory, FloorLayout: FloorLayoutStream, Pipeline, TaskGraph, PluginFrame: Views } as const;
 
 /** The calls the canvas makes, by schema file: the schema is of the call's payload. */
 export const CALLS = { CanvasPlace, PluginEvent: Event, PluginFocus: Focus, PluginSelection: Selection, PluginFloor: Floor, PluginCamera: Camera, PluginActions: Actions } as const;
