@@ -305,9 +305,34 @@ func check_labels(band: String) -> void:
 				clashes += 1
 				printerr("clash at %s: %s %s / %s %s" % [band, drawn[i]["id"], drawn[i]["rect"], drawn[j]["id"], drawn[j]["rect"]])
 	check("%s: no two labels intersect" % band, clashes == 0, clashes)
+	# Text the placer does not place is still text: the HUD's, and every plugin
+	# world view's root (two views of one project at one spot are two roots the
+	# placer sees as one merged rectangle).
+	var under_hud := 0
+	for hud_box in canvas._hud_boxes():
+		for label in drawn:
+			if label["rect"].intersects(hud_box):
+				under_hud += 1
+				printerr("label under the HUD at %s: %s %s / %s" % [band, label["id"], label["rect"], hud_box])
+	check("%s: no label stands on the HUD's text" % band, under_hud == 0, under_hud)
+	var roots := []
+	var holders: Dictionary = canvas.plugins.world_views()
+	for project in holders:
+		for child in holders[project].get_children():
+			if child is Control and child.visible and holders[project].visible:
+				roots.append(Rect2(canvas.flat_to_screen(holders[project].position) + child.position, child.size))
+	var stacked := 0
+	for i in roots.size():
+		for j in range(i + 1, roots.size()):
+			if roots[i].intersects(roots[j]):
+				stacked += 1
+	check("%s: no two world views are drawn over each other" % band, stacked == 0, stacked)
 	if band in [Bands.OVERVIEW, Bands.FLOOR]:
 		# A plugin's world view, when placed, carries the project's name.
-		check("%s: the project's name is drawn" % band, drawn.any(func(l): return l["id"] in ["name:" + canvas.project, "view:" + canvas.project]), drawn.map(func(l): return l["id"]))
+		# Unless the HUD stands over where the name goes: text never draws over text.
+		var header: Rect2 = canvas.labels.screen_box(FloorPlan.header_rect(canvas._box_of(canvas.project)["rect"]), canvas.world_to_screen)
+		var under: bool = canvas._hud_boxes().any(func(b): return b.intersects(header))
+		check("%s: the project's name is drawn" % band, under or drawn.any(func(l): return l["id"] in ["name:" + canvas.project, "view:" + canvas.project]), drawn.map(func(l): return l["id"]))
 	var stats := drawn.filter(func(l): return l["kind"] == "stats").map(func(l): return l["id"])
 	check("%s: a project's stats row is drawn once" % band, stats.size() == len(Array(stats).filter(func(id): return stats.count(id) == 1)))
 

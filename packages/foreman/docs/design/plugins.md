@@ -537,7 +537,13 @@ two-click end button that runs the floor's own guarded `kill` command on the
 plugin host's machine, and what each line, task and terminal holds), and a
 `badge` per terminal card. The `production` plugin (`plugins/production`) is the
 floor's production tab as an overlay, over the `Production` call that
-`foreman-client` provides as a service; Alt+P or the palette shows it.
+`foreman-client` provides as a service; Alt+P or the palette shows it. The
+`top-bar` plugin (`plugins/top-bar`) is the fleet in `hud.top` beside the power
+meter: the dispatcher's state, a pause or resume button, running agents against
+slots with a button to take one away or add one, a meter per provider's quota,
+and the heavy queue. Its rules are the herdr floor's (`foreman-herdr/chrome-rules`).
+The buttons send the policy verbs through the `Fleet` service of `foreman-client`,
+only on the operator's click.
 
 ## Where this differs from amux's design
 

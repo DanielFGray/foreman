@@ -6,6 +6,7 @@
     "./power-rules": "./factory/power.js",
     "./chart-rules": "./factory/chart.js",
     "./actions": "./factory/actions.js",
+    "./chrome-rules": "./factory/chrome.js",
     "./power-fixture": "./factory/power-fixture.js",
     "./production-fixture": "./factory/production-fixture.js",
     "./heavy-fixture": "./factory/heavy-fixture.js"
