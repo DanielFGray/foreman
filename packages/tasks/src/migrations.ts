@@ -237,6 +237,21 @@ export const MIGRATIONS = Migrator.fromRecord({
     const sql = yield* SqlClient;
     yield* sql.unsafe(FLEET_EVENTS);
   }),
+  // A heavy run names the tree it ran on, so a later run of the same command on the same tree can reuse a green one; `reused` marks a row that is such a reuse and ran nothing.
+  "0016_heavy_run_tree": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const columns = yield* sql.unsafe<{ name: string }>(
+      `SELECT name FROM pragma_table_info('heavy_runs')`,
+    );
+    const names = new Set(columns.map((column) => column.name));
+    if (!names.has("tree")) yield* sql.unsafe(`ALTER TABLE heavy_runs ADD COLUMN tree TEXT`);
+    if (!names.has("reused")) {
+      yield* sql.unsafe(`ALTER TABLE heavy_runs ADD COLUMN reused INTEGER NOT NULL DEFAULT 0`);
+    }
+    yield* sql.unsafe(
+      `CREATE INDEX IF NOT EXISTS idx_heavy_runs_tree ON heavy_runs(tree, command, ended_at)`,
+    );
+  }),
 });
 
 /**

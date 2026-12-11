@@ -54,7 +54,7 @@ Run `foreman <command> --help` for the options.
 | `foreman prompt author\|review <id>`                                                                            | Prints the prompt foreman sends that role                                                                                                                          |
 | `foreman quota`                                                                                                 | Prints what each account has left                                                                                                                                  |
 | `foreman policy <subcommand>`                                                                                   | Prints or changes what the dispatcher may do without you                                                                                                           |
-| `foreman heavy [--label T] -- <command...>`                                                                     | Runs a heavy command (a gate, a full test suite, a large build) when the machine has a slot; waits in line otherwise. Exits with the command's status              |
+| `foreman heavy [--label T] [--force] -- <command...>`                                                           | Runs a heavy command (a gate, a full test suite, a large build) when the machine has a slot; waits in line otherwise. Exits with the command's status              |
 | `foreman ladder [edit\|enable\|disable\|suggest]`                                                               | Prints, checks (`drift`, `size`), advises (`suggest`), or edits the model ladder                                                                                   |
 | `foreman pipeline <subcommand>`                                                                                 | Reads, checks and edits each project's pipeline and its draft                                                                                                      |
 | `foreman composite edit\|save\|discard\|show <name>`                                                            | Edits a composite definition as a draft of its own; save checks every project that uses it                                                                         |
@@ -142,6 +142,9 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
   can be killed for lack of it. `foreman heavy` runs the command at once when
   a slot is free, and otherwise waits in line and prints who runs ahead of
   you. It exits with the command's own status. A heavy call inside a command
-  that already holds a slot runs at once. A targeted run (one test file, one
+  that already holds a slot runs at once. A command whose last run on this
+  exact tree (uncommitted edits included) passed does not run again: it prints
+  when and where it passed and exits 0. `--force` repeats it, for a suspected
+  flake. A targeted run (one test file, one
   package) does not need it. The operator sets the slot count with
   `foreman policy heavy-slots <n>`; you do not.

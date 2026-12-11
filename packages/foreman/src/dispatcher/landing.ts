@@ -7,6 +7,7 @@ import { type CommandNode, type DoneNode, type LandNode, QUEUE } from "../pipeli
 import { Paths, verifyIn } from "../paths.ts";
 import { readCommandKinds } from "../command-kinds-file.ts";
 import { readPolicy } from "../policy-file.ts";
+import { reuseGreen, reuseMessage } from "../heavy-reuse.ts";
 import { recordHeavyRun } from "../heavy-records.ts";
 import { runtimeDir, withHeavySlot } from "../heavy-queue.ts";
 import { store } from "tasks";
@@ -282,6 +283,19 @@ export const makeLanding = Effect.gen(function* () {
         verifyIn(paths.checkouts, project.name),
         `Merge ${labelFor(task.id)}: ${task.title}`,
         how,
+        (proving) =>
+          project.verify === undefined
+            ? Effect.succeed(false)
+            : reuseGreen({ argv: [project.verify], cwd: proving, label: `${task.id} land` }).pipe(
+                Effect.provide(store),
+                Effect.tap((reused) =>
+                  reused === undefined
+                    ? Effect.void
+                    : Effect.logInfo(`${task.id}: ${reuseMessage(reused)}`),
+                ),
+                Effect.map((reused) => reused !== undefined),
+                Effect.orElseSucceed(() => false),
+              ),
       );
       // The approval is a run that names the commit it read, so a later tick
       // lands from it with no pane at all — and a project can stay dirty for hours.

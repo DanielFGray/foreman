@@ -20,7 +20,6 @@ import {
   slotFile,
   slotOrder,
   stopgapLine,
-  taskOfBranch,
   ticketName,
   turnOf,
   viewOf,
@@ -32,7 +31,7 @@ import {
 } from "./heavy.ts";
 import type { HeavyView } from "./heavy-view.ts";
 import { recentHeavyRuns } from "./heavy-records.ts";
-import { projectOf } from "./projects.ts";
+import { gitFacts, treeOf } from "./heavy-reuse.ts";
 
 /** Set in the environment of a command that holds a slot: a heavy call inside it runs at once. */
 export const HELD_ENV = "FOREMAN_HEAVY_HELD";
@@ -43,6 +42,10 @@ const POLL = Duration.millis(200);
 const SAMPLE = Duration.millis(250);
 /** `flock -E`: the exit status that means the lock was busy, so any other failure is not read as a wait. */
 const BUSY = 75;
+
+/** Whether this process runs inside a command that holds a slot. */
+export const heavyHeld = (): boolean =>
+  process.env[HELD_ENV] !== undefined || process.env[STOPGAP_HELD_ENV] !== undefined;
 
 /** The directory the lock files live in. */
 export const runtimeDir = () => process.env["XDG_RUNTIME_DIR"] ?? "/tmp";
@@ -140,7 +143,7 @@ export const withHeavySlot = <A, E>(
   body: (launch: Launch) => Effect.Effect<A, E>,
   exitOf: (result: A) => number,
 ): Effect.Effect<A, E | HeavyError> =>
-  process.env[HELD_ENV] !== undefined || process.env[STOPGAP_HELD_ENV] !== undefined
+  heavyHeld()
     ? body({ env: {}, wrap: (argv) => argv })
     : Effect.scoped(
         Effect.gen(function* () {
@@ -173,6 +176,8 @@ export const withHeavySlot = <A, E>(
           );
           const exitCode = yield* Ref.make(130);
           const facts = gitFacts(request.cwd);
+          // Taken when the command starts, after any wait: this is the tree it runs on.
+          const tree = treeOf(request.cwd) ?? null;
           const finish = Effect.gen(function* () {
             yield* Fiber.interrupt(sampler);
             const final = scoped ? readPeak(peakFile(process.getuid?.() ?? 0, unit)) : undefined;
@@ -191,6 +196,7 @@ export const withHeavySlot = <A, E>(
                   task: facts.task,
                   argv: request.argv,
                   label: request.label,
+                  tree,
                 }),
               )
               .pipe(
@@ -353,19 +359,6 @@ const samplePeak = (uid: number, unit: string, peak: Ref.Ref<number | null>) =>
       yield* Effect.sleep(SAMPLE);
     }
   });
-
-/** The project and the task a working directory belongs to, from git. */
-const gitFacts = (cwd: string) => {
-  const git = (...args: string[]) => {
-    const done = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "ignore" });
-    return done.exitCode === 0 ? done.stdout.toString().trim() : undefined;
-  };
-  const common = git("rev-parse", "--path-format=absolute", "--git-common-dir");
-  return {
-    project: common === undefined ? null : projectOf(common),
-    task: taskOfBranch(git("symbolic-ref", "--short", "-q", "HEAD")),
-  };
-};
 
 /**
  * Runs `argv` with the terminal's stdio and returns its exit status, as a

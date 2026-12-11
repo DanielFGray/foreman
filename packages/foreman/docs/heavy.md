@@ -82,12 +82,35 @@ An interrupt ends the command with SIGTERM.
 
 Every run that holds a slot writes one row to `heavy_runs` in the task store's
 database, which foreman uses for its other records: start and end, exit status,
-wall and waiting minutes, peak bytes (null with no scope), working directory,
+wall and waiting minutes, peak bytes (null with no scope), the tree it ran on,
+whether it is a reuse (below), working directory,
 the project (the checkout holding the directory), the task (when the directory
 is a foreman task's worktree), the command and the label. A failed write is
 logged and never changes the command's exit status. Unlike the runs, charges and
 parks, a heavy run belongs to no task unless it ran in one's worktree, so its
 `task` is optional.
+
+## Reusing a green run
+
+A run is not repeated on a tree it already passed on. Before it takes a ticket,
+`foreman heavy` builds the **tree** of its working directory: git's tree hash of
+the committed files with uncommitted and untracked edits applied (ignored files
+left out), made through a temporary index so the checkout's own index is never
+written. Each run records that tree. When the last real run of the same command
+on the same tree, in a checkout of the same repository, exited 0, the new run
+prints when and where it passed, records a row with `reused = 1`, and exits 0
+without waiting for a slot. A red last run always runs again, so a flaky pass
+cannot hide a later failure. `--force` runs the command anyway. A nested call
+(inside a held slot) never reuses.
+
+`./scripts/verify` and `scripts/verify` count as one command. The landing's
+verify asks the same question of the merged tree in the proving ground: when
+the trunk has not moved, that tree equals the branch's, so a branch whose
+author ran verify on it lands without a second run. The flake retry and the
+baseline run apply only to a run that happened, never to a reuse.
+
+A reuse row ran nothing: `recentHeavyRuns`, and so the floor's estimates,
+read only rows with `reused = 0`.
 
 ## What the floor reads
 
