@@ -270,23 +270,21 @@ func region_tests() -> void:
 				var address := "p%d_%d" % [p, i]
 				many[address] = { "address": address, "created_ms": 5, "cols": rng.randi_range(40, 160), "rows": rng.randi_range(10, 50), "cwd": "/w/p%d" % p }
 		var many_sizes := Cell.sizes_of(many, 14)
-		# Pinned regions are placed by the same rule a drag uses, so they do
-		# not overlap each other; the rest flow.
+		# Pinned anywhere, on top of each other too, and cards dragged out of
+		# their regions; the rest flow.
 		var random_spots := { "projects": {}, "terminals": {} }
-		var obstacles: Array[Rect2] = []
 		for p in count_of:
 			if rng.randf() < 0.5:
 				continue
-			var name := "p%d" % p
-			var alone := FloorPlan.arrange(_only(many, name), many_sizes)
-			var size: Vector2 = alone["projects"][0]["rect"].size
-			var offset: Vector2 = alone["projects"][0]["rect"].position - alone["projects"][0]["origin"]
-			var at := FloorPlan.nearest_free(size, Vector2(rng.randf_range(-800, 4000), rng.randf_range(-800, 3000)), obstacles)
-			obstacles.append(Rect2(at, size))
-			random_spots["projects"][name] = at - offset
+			random_spots["projects"]["p%d" % p] = Vector2(rng.randi_range(-2, 8), rng.randi_range(-2, 6)) * 500.0
+		for address in many:
+			if rng.randf() < 0.2:
+				random_spots["terminals"][Terminals.key_of(many[address])] = Vector2(rng.randf_range(-3000, 3000), rng.randf_range(-3000, 3000))
 		var arranged := FloorPlan.arrange(many, many_sizes, random_spots)
 		worst = maxi(worst, _intersecting(arranged["projects"]))
 	check("random pinned and flowed sets give no intersecting regions", worst == 0, worst)
+
+	pinned_neighbour_tests()
 
 	# A drag offers only free positions, and previews the nearest.
 	var walls: Array[Rect2] = [Rect2(0, 0, 1000, 800), Rect2(1300, 0, 1000, 800)]
@@ -302,12 +300,39 @@ func region_tests() -> void:
 	check("a drop on free floor stays", FloorPlan.nearest_free(size, Vector2(5000, 5000), walls) == Vector2(5000, 5000))
 
 
-func _only(terms: Dictionary, project: String) -> Dictionary:
-	var out := {}
-	for address in terms:
-		if Terminals.project_of(terms[address]) == project:
-			out[address] = terms[address]
-	return out
+## Two regions pinned side by side, and what the operator or the fleet does
+## next: a card of one dragged onto the other, the one growing into the other,
+## both pinned on one spot. The region first in name order keeps its spot and
+## the other stands at the free place nearest its own.
+func pinned_neighbour_tests() -> void:
+	var terms := {}
+	for name in ["alpha", "beta"]:
+		for i in 2:
+			var address := "%s%d" % [name, i]
+			terms[address] = { "address": address, "created_ms": 5, "cols": 80, "rows": 24, "cwd": "/w/" + name }
+	var sizes := Cell.sizes_of(terms, 14)
+	var alone := FloorPlan.arrange(terms, sizes)
+	var alpha_w: float = alone["projects"][0]["rect"].size.x
+	var beta_at := Vector2(alpha_w + FloorPlan.PROJECT_MARGIN * 2.0 + 40.0, 0)
+	var side_by_side := { "projects": { "alpha": Vector2.ZERO, "beta": beta_at }, "terminals": {} }
+	var apart := FloorPlan.arrange(terms, sizes, side_by_side)
+	check("pinned side by side, both stand at their spots", apart["projects"][0]["origin"] == Vector2.ZERO and apart["projects"][1]["origin"] == beta_at, apart["projects"])
+
+	var dragged := side_by_side.duplicate(true)
+	dragged["terminals"][Terminals.key_of(terms["alpha0"])] = beta_at + Vector2(100, 200)
+	var onto := FloorPlan.arrange(terms, sizes, dragged)
+	check("a card dragged onto a pinned neighbour leaves no intersecting regions", _intersecting(onto["projects"]) == 0, onto["projects"])
+	check("the region first in name order keeps its spot", onto["projects"][0]["origin"] == Vector2.ZERO, onto["projects"][0])
+
+	var grown := terms.duplicate(true)
+	for i in range(2, 6):
+		grown["alpha%d" % i] = { "address": "alpha%d" % i, "created_ms": 5, "cols": 80, "rows": 24, "cwd": "/w/alpha" }
+	var grew := FloorPlan.arrange(grown, Cell.sizes_of(grown, 14), side_by_side)
+	check("a pinned region that grows into its neighbour leaves no intersecting regions", _intersecting(grew["projects"]) == 0, grew["projects"])
+	check("the neighbour leaves its spot for a free place", grew["projects"][1]["origin"] != beta_at, grew["projects"][1])
+
+	var one_spot := FloorPlan.arrange(terms, sizes, { "projects": { "alpha": Vector2(400, 400), "beta": Vector2(400, 400) }, "terminals": {} })
+	check("two regions pinned on one spot do not intersect", _intersecting(one_spot["projects"]) == 0, one_spot["projects"])
 
 
 ## How many pairs of regions in `projects` (arrange's list) intersect.

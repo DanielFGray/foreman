@@ -1,9 +1,12 @@
 ## Where each region and card stands on the floor. Pure.
 ##
-## A region is one project's box. Regions never intersect: a pinned region (the
-## operator put it there) is an obstacle, and an unpinned one flows into the
-## first free place past every pinned and placed region. Inside a region, cards
-## flow PER_ROW to a row, or stand at the operator's offsets.
+## A region is one project's box. Regions never intersect. Pinned regions (the
+## operator put them there) claim their spots first, in name order: one whose
+## spot a region before it already holds, because a region grew or two were
+## pinned on one spot, stands at the free place nearest its spot. Unpinned
+## regions then flow into the first free place past every placed region.
+## Inside a region, cards flow PER_ROW to a row, or stand at the operator's
+## offsets.
 extends RefCounted
 
 const GAP := 60.0
@@ -78,12 +81,17 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 			area += padded.x * padded.y
 	var wrap := sqrt(area * aspect)
 
-	# Pinned regions are obstacles: every region a flowed one could land on is
-	# in `taken` before the flow starts, and each flowed region joins it.
+	# Pinned regions claim their spots before the flow starts, so every region
+	# a flowed one could land on is in `taken`; each flowed region joins it.
 	var taken: Array[Rect2] = []
+	var origins := {}
 	for project in names:
 		if pinned.has(project):
-			taken.append(Rect2(pinned[project] + built[project].box.position, built[project].box.size))
+			var box: Rect2 = built[project].box
+			var want: Vector2 = pinned[project] + box.position
+			var at := nearest_free(box.size, want, taken)
+			origins[project] = pinned[project] if at == want else at - box.position
+			taken.append(Rect2(at, box.size))
 	var cards := {}
 	var projects := []
 	var cursor := Vector2.ZERO
@@ -93,7 +101,7 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 		var box: Rect2 = built_box.box
 		var origin: Vector2
 		if pinned.has(project):
-			origin = pinned[project]
+			origin = origins[project]
 		else:
 			var found := _first_free(box.size, cursor, row_h, wrap, taken)
 			cursor = found["cursor"]
@@ -141,16 +149,18 @@ static func _blocking(region: Rect2, taken: Array[Rect2]):
 
 
 ## Every position where a region of `size` clears all of `obstacles`, among the
-## ones a drag can reach: the wanted position, and the positions that touch an
-## obstacle's edge (one plate gap away) in either axis. Pure candidates, in no
-## order; a region at any of them intersects nothing.
+## ones a drag can reach: the wanted position, and the grid lines nearest an
+## obstacle's edge (at least one plate gap away) in either axis. Pure
+## candidates, in no order; a region at any of them intersects nothing. One
+## always exists: left of the leftmost obstacle is clear of all of them.
 static func free_spots(size: Vector2, want: Vector2, obstacles: Array[Rect2]) -> Array[Vector2]:
 	var gap := PROJECT_MARGIN * 2.0
 	var xs: Array[float] = [want.x]
 	var ys: Array[float] = [want.y]
 	for o in obstacles:
-		xs.append_array([o.position.x - size.x - gap, o.end.x + gap])
-		ys.append_array([o.position.y - size.y - gap, o.end.y + gap])
+		# Rounded away from the obstacle, so the grid line is still clear of it.
+		xs.append_array([floorf((o.position.x - size.x - gap) / GRID) * GRID, ceilf((o.end.x + gap) / GRID) * GRID])
+		ys.append_array([floorf((o.position.y - size.y - gap) / GRID) * GRID, ceilf((o.end.y + gap) / GRID) * GRID])
 	var out: Array[Vector2] = []
 	for x in xs:
 		for y in ys:

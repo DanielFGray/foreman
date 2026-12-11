@@ -91,14 +91,18 @@ not a fork build.
   puts it, so its title bar moves the project. With no foreman, a drag lasts
   until the canvas connects and foreman's layout replaces it.
 - **Nothing stands on top of anything else.** Project regions never
-  intersect. A project the operator placed is an obstacle; a project that is
-  not placed flows into the first free place (`FloorPlan.arrange`). A region
-  drag offers only free places: the region stands at the grid place nearest the
-  hand that clears every other region, so it previews where it will land, and
-  drops there (`FloorPlan.nearest_free`); nothing else is pushed. These rules
-  are pure. A terminal card's place is an offset inside its project, so a card
-  dragged out of its project stands where the operator put it; the regions are
-  what stand apart on the floor.
+  intersect. Placed projects claim their places first, in name order; one
+  whose place an earlier one holds (it grew into it, or both were placed on
+  one spot) stands at the free place nearest its own. A project that is not
+  placed then flows into the first free place (`FloorPlan.arrange`). A drag
+  offers only free places, so it previews where it will land and drops there:
+  a region stands on the grid at the place nearest the hand that clears every
+  other region (`FloorPlan.nearest_free`), and a card stands at the grid place
+  nearest the hand where its region, grown to wrap it, still clears every
+  other region; with none near, the card stays where it last stood. Nothing
+  else is pushed. A terminal card's place is an offset inside its project, so
+  a card dragged out of its project stands where the operator put it, and its
+  region wraps it.
 
 - **One feed.** `hc events --json` gives a snapshot of every live terminal and
   then an event per change (`src/hc_feed.gd`). `src/terminals.gd` folds those

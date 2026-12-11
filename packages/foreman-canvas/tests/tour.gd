@@ -253,17 +253,31 @@ func check_stands(factory: Dictionary) -> void:
 	for tower in towers:
 		if tallest.is_empty() or tower["height"] > tallest["height"]:
 			tallest = tower
-	check("the tallest stack is the queue of the project with the longest one", tallest.get("kind") == "block" and tallest.get("project") == "foreman" and tallest.get("block_kind") == "source", tallest.get("id"))
-	var working := 0.0
-	var idle := INF
+	# The busiest block of the line the canvas draws, counted from the Factory
+	# and the drawing, not from what the canvas made of them.
+	var at_block := {}
+	for token in Line.box_of(factory, canvas.project)["tokens"]:
+		var block = Line.block_of(canvas.drawing, token["node"])
+		if block != null:
+			at_block[block["id"]] = at_block.get(block["id"], 0) + 1
+	var busiest := ""
+	for id in at_block:
+		if busiest == "" or at_block[id] > at_block[busiest]:
+			busiest = id
+	check("the line has tokens on its blocks", busiest != "", canvas.project)
+	check("the tallest stack is the block with the most work (%s %s, %d tokens)" % [canvas.project, busiest, at_block.get(busiest, 0)],
+		tallest.get("kind") == "block" and tallest.get("project") == canvas.project and tallest.get("block") == busiest, tallest.get("id"))
+	var working := []
+	var idle := []
 	for tower in towers:
 		if tower["kind"] != "project":
 			continue
 		if tower["state"] in ["working", "blocked"]:
-			working = maxf(working, tower["height"])
+			working.append(tower["height"])
 		elif tower["state"] == "idle":
-			idle = minf(idle, tower["height"])
-	check("a project with work stands higher than an idle one", idle == INF or working > idle, [working, idle])
+			idle.append(tower["height"])
+	check("the recording has a working or needs-you project and an idle one", not working.is_empty() and not idle.is_empty(), [working.size(), idle.size()])
+	check("every project with work stands higher than every idle one", not working.is_empty() and not idle.is_empty() and working.min() > idle.max(), [working, idle])
 	var regions := {}
 	for box in canvas.project_boxes:
 		regions[box["name"]] = true

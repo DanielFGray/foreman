@@ -339,10 +339,8 @@ func _line_of(terminals: Dictionary) -> Dictionary:
 ## stood somewhere slides, so a terminal joining a project visibly makes room.
 func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	terminals = attention.without_settled(terminals)
-	var screen := get_viewport_rect().size
 	belt_line = _line_of(terminals)
-	var headers: Dictionary = plugins.world_headers()
-	var placed := FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line, headers, _known_projects())
+	var placed := _arranged(terminals, spots)
 	places = placed["cards"]
 	project_boxes = placed["projects"]
 	project_of = placed["project_of"]
@@ -362,6 +360,13 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 			create_tween().tween_property(card, "position", to, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	plugins.set_floor(project_boxes, places, project_of, terminals)
 	_show_floor(terminals)
+
+
+## `FloorPlan.arrange_family` for `terminals` (the settled ones already left
+## out) with the operator's places `with`, for this window and the latest line.
+func _arranged(terminals: Dictionary, with: Dictionary) -> Dictionary:
+	var screen := get_viewport_rect().size
+	return FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, held), with, screen.x / screen.y, belt_line, plugins.world_headers(), _known_projects())
 
 
 ## Gives the floor shader and the HUD their colours from the theme.
@@ -1278,7 +1283,8 @@ func _move_to(at: Vector2) -> void:
 	if _moving != "":
 		spots["projects"][name] = _free_origin(name, at - _drag_offset)
 	else:
-		spots["terminals"][Terminals.key_of(cards[_dragging].record)] = at - _drag_offset - spots["projects"][name]
+		var key := Terminals.key_of(cards[_dragging].record)
+		spots["terminals"][key] = _free_card_offset(key, FloorPlan.snap(at - _drag_offset) - spots["projects"][name])
 	_move_started = true
 	_relayout(feed.terminals)
 
@@ -1289,7 +1295,6 @@ func _finish_move() -> void:
 		var keys := []
 		if _dragging != "":
 			keys.append(Terminals.key_of(cards[_dragging].record))
-		_settle_drag()
 		var edit := FloorPlan.place_payload(spots, [_move_project], keys)
 		_dragging = ""
 		_moving = ""
@@ -1306,63 +1311,59 @@ func _finish_move() -> void:
 	_move_started = false
 
 
-## The drag ended. A region already stands at the free place it was offered
-## (`_free_origin`); a card dragged out of its project lands on the grid.
-func _settle_drag() -> void:
-	if _moving != "":
-		return
-	var moved_key := _moved_key()
-	if moved_key != "":
-		_set_origin(moved_key, FloorPlan.snap(_moved_origin()))
-
-
-## The key of the thing the operator just moved: its project, or the terminal
-## card it dragged.
-func _moved_key() -> String:
-	if _moving != "":
-		return _moving
-	if _dragging != "":
-		return Terminals.key_of(cards[_dragging].record)
-	return ""
-
-
-## Where the moved thing stands now: a project's origin, or a card's place.
-func _moved_origin() -> Vector2:
-	if _moving != "":
-		return spots["projects"].get(_moving, Vector2.ZERO)
-	if _dragging != "":
-		var key := Terminals.key_of(cards[_dragging].record)
-		var project: String = project_of.get(_dragging, "")
-		return spots["projects"].get(project, Vector2.ZERO) + spots["terminals"].get(key, Vector2.ZERO)
-	return Vector2.ZERO
-
-
-## Where a region's origin goes when the hand holds it at `want`: the grid
-## place nearest the hand that clears every other region, so a drag only ever
-## offers a free place and the region previews it as it moves.
+## Where a region's origin goes when the hand holds it at `want`: the place
+## nearest the hand, with the box on the grid, that clears every other region,
+## so a drag only ever offers a free place and the region previews it as it
+## moves.
 func _free_origin(name: String, want: Vector2) -> Vector2:
 	var box := _box_of(name)
 	var offset: Vector2 = box["rect"].position - Vector2(box["origin"])
+	return FloorPlan.nearest_free(box["rect"].size, FloorPlan.snap(want + offset), _other_regions(name)) - offset
+
+
+## Where a dragged card's offset goes when the hand holds it at offset `want`
+## (on the grid): the place nearest it at which the card's region, grown to
+## wrap the card, still clears every other region. A card drag offers only free
+## places, as a region drag does; with none near the hand the card stays where
+## it last stood, which was free.
+func _free_card_offset(key: String, want: Vector2) -> Vector2:
+	var name := _move_project
+	var origin: Vector2 = spots["projects"][name]
+	var size: Vector2 = cards[_dragging].size()
+	# A card's region wraps the header above it, so the card keeps a header's
+	# height of room above it from the regions it nears.
 	var others: Array[Rect2] = []
-	for other in project_boxes:
-		if other["name"] != name:
-			others.append(other["rect"])
-	return FloorPlan.nearest_free(box["rect"].size, FloorPlan.snap(want) + offset, others) - offset
+	for rect in _other_regions(name):
+		others.append(rect.grow_individual(0, 0, 0, FloorPlan.PROJECT_HEADER))
+	var candidates := FloorPlan.free_spots(size, origin + want, others).map(func(at): return at - origin)
+	candidates.sort_custom(func(a, b): return a.distance_squared_to(want) < b.distance_squared_to(want))
+	var before := _pinned_origins(project_boxes)
+	var shown: Dictionary = attention.without_settled(feed.terminals)
+	var trial := spots.duplicate(true)
+	for offset in candidates:
+		trial["terminals"][key] = offset
+		if _pinned_origins(_arranged(shown, trial)["projects"]) == before:
+			return offset
+	return spots["terminals"].get(key, want)
 
 
-## Moves a project or a terminal card to `at`. A terminal's place is an offset
-## from its project's origin, so the project's origin is added.
-func _set_origin(key: String, at: Vector2) -> void:
-	if spots["projects"].has(key):
-		spots["projects"][key] = at
-		return
-	if not spots["terminals"].has(key):
-		return
-	for address in cards:
-		if Terminals.key_of(cards[address].record) == key:
-			var project: String = project_of.get(address, "")
-			spots["terminals"][key] = at - spots["projects"].get(project, Vector2.ZERO)
-			return
+## Every region's rect but `name`'s.
+func _other_regions(name: String) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for box in project_boxes:
+		if box["name"] != name:
+			out.append(box["rect"])
+	return out
+
+
+## The origin of each pinned region in `boxes` (arrange's list): a card drag
+## that would move any of them pushes into a neighbour.
+func _pinned_origins(boxes: Array) -> Dictionary:
+	var out := {}
+	for box in boxes:
+		if spots["projects"].has(box["name"]):
+			out[box["name"]] = box["origin"]
+	return out
 
 
 ## Forgets the places the operator gave `name`'s box and cards, or, with no
