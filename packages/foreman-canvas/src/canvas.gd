@@ -462,7 +462,8 @@ func _world_view_items() -> Array:
 		var content := Rect2()
 		for child in holder.get_children():
 			var control := child as Control
-			if control != null:
+			# A view with nothing to show hides its own root (plugin_view.gd).
+			if control != null and control.visible:
 				content = control.get_rect() if content.size == Vector2.ZERO else content.merge(control.get_rect())
 		if content.size == Vector2.ZERO:
 			continue

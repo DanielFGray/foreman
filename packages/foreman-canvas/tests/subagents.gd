@@ -103,7 +103,7 @@ func _init() -> void:
 		OS.execute("hc", PackedStringArray(["kill", address]))
 		OS.execute("hc", PackedStringArray(["rm", address]))
 	OS.execute("rm", PackedStringArray(["-rf", dir]))
-	print("family: %d checks, %d failed" % [count, failures])
+	print("subagents: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 
 

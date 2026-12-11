@@ -54,6 +54,12 @@ func _init() -> void:
 
 	# A plugin opens a view in the world's slot of that project.
 	canvas.plugins.apply({ "_tag": "Opened", "view": "card/alpha#1", "slot": "world.project:alpha" })
+	canvas.plugins.apply({ "_tag": "Patch", "view": "card/alpha#1", "ops": [
+		{ "_tag": "Create", "id": 1, "tag": "text" },
+		{ "_tag": "Text", "id": 2, "text": "alpha · 2 terminals" },
+		{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	] })
 	await settle()
 
 	var world: Node2D = canvas.plugins.world
@@ -163,6 +169,17 @@ func crowded_views(terminals: Dictionary) -> void:
 				clashes += 1
 	check("no view or label touches another", clashes == 0, clashes)
 	check("a shown view's project draws no name or stats of its own", shown.all(func(n): return not drawn.any(func(d): return d["id"] in ["name:" + n, "stats:" + n])), drawn.map(func(d): return d["id"]))
+	# A view with nothing to show hides its own root, and takes no place.
+	canvas.plugins.apply({ "_tag": "Opened", "view": "keys/alpha#1", "slot": "world.project:echo" })
+	canvas.plugins.apply({ "_tag": "Patch", "view": "keys/alpha#1", "ops": [
+		{ "_tag": "Create", "id": 1, "tag": "key" },
+		{ "_tag": "Prop", "id": 1, "name": "chord", "value": "ctrl+k" },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	] })
+	await settle()
+	check("a hidden view takes no place among the labels", not canvas._world_view_items().any(func(v): return v["id"] == "view:echo"), canvas._world_view_items().map(func(v): return v["id"]))
+	canvas.plugins.apply({ "_tag": "Closed", "view": "keys/alpha#1" })
+
 	# Only a placed view stands in for its project's name: one the placer
 	# drops (here, off the screen) leaves the name to be placed like any label.
 	var name_label: Dictionary = canvas._scene["labels"].filter(func(l): return l["id"] == "name:alpha")[0]

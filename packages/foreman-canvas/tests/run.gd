@@ -14,6 +14,8 @@ const Attention := preload("res://src/attention.gd")
 const ScreenLink := preload("res://src/screen_link.gd")
 const Keymap := preload("res://src/keymap.gd")
 const Heights := preload("res://src/heights.gd")
+const Tower := preload("res://src/tower.gd")
+const Towers := preload("res://src/towers.gd")
 const Links := preload("res://src/links.gd")
 const FloorScene := preload("res://src/floor_scene.gd")
 
@@ -40,6 +42,7 @@ func _init() -> void:
 	band_tests()
 	line_tests()
 	scene_tests()
+	tower_tests()
 	contract_tests()
 	plugin_tests()
 	plugin_vocabulary_tests()
@@ -520,6 +523,45 @@ func scene_tests() -> void:
 
 ## Which dot is under the pointer, what a dot's tooltip says, and the one
 ## selection the canvas shares with the plugin host.
+## Every tower is drawn as one mesh: each shape's walls, top, outlines and
+## tokens, the towers painted back to front so a nearer one covers the rest.
+func tower_tests() -> void:
+	var xf := Bands.floor_transform(1.0)
+	var stack := func(id: String, at: Vector2, tokens: int) -> Dictionary:
+		var dots := []
+		for i in tokens:
+			dots.append({ "key": "%s-%d" % [id, i], "at": at + Vector2(20 + i * 20, 20), "side": 10.0, "state": "waiting" })
+		return { "id": id, "kind": "block", "block_kind": "source", "rect": Rect2(at, Vector2(100, 100)), "height": Heights.stack(tokens), "tokens": dots }
+	var shape := Tower.new()
+	shape.show_tower(stack.call("near", Vector2(0, 1000), 2), xf, 1.0)
+	var vertices := PackedVector2Array()
+	var colours := PackedColorArray()
+	shape.append_to(vertices, colours)
+	# 4 walls, the top, 20 outline segments (each wall's four sides, then the
+	# top's) and 2 tokens, two triangles each.
+	check("a stack is its walls, top, outlines and tokens as triangles", vertices.size() == (4 + 1 + 20 + 2) * 6 and colours.size() == vertices.size(), vertices.size())
+	var flat := Tower.new()
+	flat.show_tower({ "id": "p", "kind": "project", "state": "idle", "rect": Rect2(0, 0, 300, 300), "height": Heights.TOWER["idle"], "tokens": [] }, Bands.floor_transform(0.0), 0.0)
+	var none := PackedVector2Array()
+	flat.append_to(none, PackedColorArray())
+	check("a project's tower on a flat floor draws nothing", none.is_empty() and not flat.visible, none.size())
+
+	var towers := Towers.new()
+	towers.show_towers([stack.call("near", Vector2(0, 1000), 2), stack.call("far", Vector2(0, 0), 1)], xf, 1.0)
+	var near: Tower = towers.tower("near")
+	var far: Tower = towers.tower("far")
+	check("a tower nearer the viewer stands lower on the screen", near.position.y > far.position.y, [near.position, far.position])
+	var painted: PackedVector2Array = towers._mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var far_count := (4 + 1 + 20 + 1) * 6
+	check("all towers are one mesh", painted.size() == far_count + vertices.size(), painted.size())
+	var first := painted[0]
+	var last := painted[painted.size() - 1]
+	check("the farther tower is painted first and the nearer last", first.distance_to(far.position) < first.distance_to(near.position) and last.distance_to(near.position) < last.distance_to(far.position), [first, last])
+	towers.show_towers([stack.call("far", Vector2(0, 0), 1)], xf, 1.0)
+	check("a tower that went is no longer drawn", towers.tower("near") == null and towers._mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() == far_count)
+	towers.free()
+
+
 func selection_tests() -> void:
 	var drawn := {
 		"a": { "at": Vector2(100, 100), "side": 40.0 },
