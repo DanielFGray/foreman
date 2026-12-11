@@ -2360,7 +2360,7 @@ describe("a step set to ask", () => {
     expect(world.tasks.get(task.id)?.status).toBe("done");
   });
 
-  test("an author ask lists at most the free slots and starts nothing", async () => {
+  test("an author ask lists at most the policy's slots and starts nothing", async () => {
     usePolicy({ slots: 1, default: { ...off, author: "ask" } });
     const world = new World(item("ts-a", "open", []), item("ts-b", "open", []));
 
