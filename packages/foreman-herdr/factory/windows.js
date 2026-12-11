@@ -50,7 +50,7 @@ export const routeOf = (placement, { task, agent }) => {
 };
 
 
-// The folder name the install guide links this mod under (docs/factory.md);
+// The folder name the install guide links this mod under (packages/foreman/docs/factory.md);
 // the title bar inside each window is this mod with `part: "window"`.
 const MOD = "factory";
 

@@ -1,4 +1,4 @@
-// A client of foreman's UI contract (`src/ui-contract.ts`) over the UI
+// A client of foreman's UI contract (`packages/foreman/src/ui-contract.ts`) over the UI
 // server's WebSocket, speaking Effect RPC's JSON messages by hand: a mod
 // cannot load foreman's modules, so it cannot use Effect's own client.
 //

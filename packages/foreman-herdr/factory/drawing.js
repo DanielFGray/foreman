@@ -1,5 +1,5 @@
 // One project's production line: its pipeline as foreman lays it out
-// (`DrawingView` in `src/pipeline-view.ts`: blocks and wire routes in pixels),
+// (`DrawingView` in `packages/foreman/src/pipeline-view.ts`: blocks and wire routes in pixels),
 // with the project's tokens at the blocks they stand at. Tokens with no block
 // (blocked and landed tasks, or a block the drawing lacks) stand in a strip
 // above it, blocked first. A waiting token stands on the wire it arrived by,

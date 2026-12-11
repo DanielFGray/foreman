@@ -1,5 +1,5 @@
 // The "Getting started" card's content, from foreman's `Doctor` checks
-// (`src/doctor.ts`). Only fleet-level checks count: a check about one project
+// (`packages/foreman/src/doctor.ts`). Only fleet-level checks count: a check about one project
 // (it names its `project`) is left to that project's card, whose hollow light
 // says it has no pipeline.
 

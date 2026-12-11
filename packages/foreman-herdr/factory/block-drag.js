@@ -4,7 +4,7 @@
 //
 // This module uses no herdr-app globals, so `bun test` runs it.
 
-// The grid blocks snap to: `PAD` in `src/pipeline-layout.ts`, the margin the
+// The grid blocks snap to: `PAD` in `packages/foreman/src/pipeline-layout.ts`, the margin the
 // belt layout leaves round a drawing, so a snapped block stands on its lines.
 export const GRID = 12;
 

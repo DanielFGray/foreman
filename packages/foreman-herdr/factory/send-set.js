@@ -3,7 +3,7 @@
 // the Send through and Clear buttons offer. Pure, so `bun test` runs it;
 // `tasks-window.js` draws it and sends the RPCs.
 //
-// `graph` is a `GraphView` (`src/pipeline-graph-view.ts`): each item's
+// `graph` is a `GraphView` (`packages/foreman/src/pipeline-graph-view.ts`): each item's
 // `waitsFor` lists the unfinished items it waits for, shown or not, `modes`
 // lists each gated step's effective mode for the item with the scope that
 // decided it, and `heldSteps` are the gated steps the policy holds at project

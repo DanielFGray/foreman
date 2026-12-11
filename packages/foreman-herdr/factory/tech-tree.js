@@ -2,7 +2,7 @@
 // lines join them, which epics frame them and what state each node is in.
 // `tasks-window.js` draws it; `bun test` runs this.
 //
-// `graph` is a `GraphView` (`src/pipeline-graph-view.ts`): its items have a
+// `graph` is a `GraphView` (`packages/foreman/src/pipeline-graph-view.ts`): its items have a
 // server-placed `column` and `row`, `waitsFor` (the unfinished items each
 // waits for) and `modes`; its edges join two shown items.
 

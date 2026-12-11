@@ -1,5 +1,5 @@
 // The factory floor: every project's work as foreman's `Factory` stream
-// describes it (`src/factory.ts`), drawn live as one summary card per project
+// describes it (`packages/foreman/src/factory.ts`), drawn live as one summary card per project
 // (`card-view.js`). Ctrl+wheel or a pinch zooms the floor. A project's pipeline,
 // with a dot per task at the block it stands at, and its editing happen in the
 // project's own window (`pipeline-window.js`).
