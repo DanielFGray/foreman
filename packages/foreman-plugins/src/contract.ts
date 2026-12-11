@@ -91,6 +91,8 @@ export type Selectable = typeof Selectable.Type;
 
 /** What a plugin may ask of the client that drew its view. */
 export const CanvasCommand = S.Union([
+  /** Select the task and fly to its dot or its project box. */
+  S.TaggedStruct("PanToTask", { project: S.String, id: S.String }),
   /** Fly the camera to a project's place on the canvas. */
   S.TaggedStruct("PanTo", { project: S.String }),
   /** Fly the camera to a terminal's card, by its hc address, and give it the keyboard. */

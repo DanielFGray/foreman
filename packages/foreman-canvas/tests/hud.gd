@@ -123,7 +123,47 @@ func run() -> void:
 			await settle_layout()
 			check("the window narrowed", Vector2(root.size) == size, root.size)
 			laid_out("after the window narrowed")
+		if button("hide keys"):
+			click(button("hide keys"))
+			await wait_for(func(): return button("?"))
+			await settle_layout()
+	await tree_check()
 	finish()
+
+
+func tree_button(title: String):
+	for control in controls(canvas.plugins):
+		if control is Button and control.text == title:
+			return control
+	return null
+
+
+func tree_check() -> void:
+	var trigger = await wait_for(func(): return tree_button("Tech tree"))
+	check("tree launcher", trigger != null)
+	if not trigger:
+		return
+	check("launcher inside window", window().encloses(trigger.get_global_rect()), trigger.get_global_rect())
+	click(trigger)
+	for title in ["Priority", "Epic lanes", "Dock", "Float"]:
+		var target = await wait_for(func(): return tree_button(title))
+		check("tree action " + title, target != null)
+		if not target:
+			return
+		await settle_layout()
+		var parent = canvas.plugins._lists["hud.right" if title == "Float" else "hud.overlay"]
+		check("tree slot " + title, parent.is_ancestor_of(target))
+		check("tree visible " + title, window().encloses(target.get_global_rect()))
+		var dropdowns := controls(parent).filter(func(c): return c is OptionButton)
+		check("filters keep their labels as options load", dropdowns.size() == 6 and dropdowns.all(func(c): return c.selected == 0))
+		var folder := OS.get_environment("TREE_SCREENSHOTS")
+		if folder != "" and title in ["Priority", "Epic lanes"]:
+			await RenderingServer.frame_post_draw
+			var path := folder.path_join("lanes.png" if title == "Priority" else "priority.png")
+			check("save " + path, root.get_texture().get_image().save_png(path) == OK)
+		click(target)
+	var dock = await wait_for(func(): return tree_button("Dock"))
+	check("returns to overlay", dock != null and canvas.plugins._lists["hud.overlay"].is_ancestor_of(dock))
 
 
 func finish() -> void:

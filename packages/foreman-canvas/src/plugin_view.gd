@@ -47,9 +47,9 @@ const TAGS := {
 	"flow": { "make": "_make_flow", "props": ["gap"] },
 	"text": { "make": "_make_label", "props": ["role"] },
 	"button": { "make": "_make_button", "props": ["disabled"] },
-	"panel": { "make": "_make_panel", "props": ["gap", "title"] },
+	"panel": { "make": "_make_panel", "props": ["gap", "title", "floating"] },
 	"input": { "make": "_make_input", "props": ["value", "placeholder", "disabled", "autofocus"] },
-	"textarea": { "make": "_make_textarea", "props": ["value", "placeholder", "disabled", "autofocus"] },
+	"textarea": { "make": "_make_textarea", "props": ["width", "height", "value", "placeholder", "disabled", "autofocus"] },
 	"select": { "make": "_make_select", "props": ["options", "selected", "disabled"] },
 	"list": { "make": "_make_list", "props": ["items", "selected"] },
 	"terminal": { "make": "_make_terminal", "props": ["address"] },
@@ -93,7 +93,8 @@ class PNode:
 	var listens: Array = []
 	## Whether the control's text is its text children, joined.
 	var shows_text := false
-	## A `panel`'s heading; a `terminal`'s card.
+	var selected := -1
+	var floating := false
 	var title: Label
 	var card: Node2D
 	## A `shapes` element's drawing, and the units it is drawn in.
@@ -158,6 +159,10 @@ func _collect_badges(n: PNode, found: Dictionary) -> void:
 		found[n.badge["address"]] = { "text": n.badge.get("text", ""), "role": n.badge.get("role", ""), "tip": n.badge.get("tip", "") }
 	for child in n.children:
 		_collect_badges(child, found)
+
+
+func floating() -> bool:
+	return _nodes[0].children.any(func(child): return child.floating)
 
 
 func _apply_ops(ops: Array) -> void:
@@ -266,6 +271,8 @@ func _prop(id: int, name: String, value) -> void:
 				n.body.add_theme_constant_override("v_separation", gap)
 			else:
 				n.body.add_theme_constant_override("separation", gap)
+		"floating":
+			n.floating = value == true
 		"title":
 			n.title.text = value if value != null else ""
 			n.title.visible = n.title.text != ""
@@ -308,13 +315,14 @@ func _prop(id: int, name: String, value) -> void:
 			else:
 				(n.control as LineEdit).placeholder_text = hint
 		"options":
-			_set_options(n.control as OptionButton, value if value != null else [])
+			_set_options(n, value if value != null else [])
 		"items":
 			_set_items(n.control as ItemList, value if value != null else [])
 		"selected":
 			if n.control is OptionButton:
 				var drop := n.control as OptionButton
-				drop.select(int(value) if value != null and int(value) >= 0 and int(value) < drop.item_count else -1)
+				n.selected = int(value) if value != null else -1
+				drop.select(n.selected if n.selected >= 0 and n.selected < drop.item_count else -1)
 			else:
 				var list := n.control as ItemList
 				list.deselect_all()
@@ -523,7 +531,8 @@ func _make_input(n: PNode, _spec: Dictionary) -> Control:
 ## Several lines of text. `change` carries the whole text; Enter adds a line.
 func _make_textarea(n: PNode, _spec: Dictionary) -> Control:
 	var area := TextEdit.new()
-	area.custom_minimum_size = Vector2(160, 72)
+	n.units = Vector2(160, 72)
+	area.custom_minimum_size = n.units
 	area.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	area.gui_input.connect(_key_from_input.bind(area))
 	area.text_changed.connect(func(): _fire(area.text, n, "change", "value"))
@@ -559,8 +568,22 @@ func _make_terminal(n: PNode, _spec: Dictionary) -> Control:
 
 ## A rectangle drawing. Its `shapes` are in `units`; the drawing is as big as
 ## the control is, so a press reports where it is in the same units.
+class Drawing extends Control:
+	var node: PNode
+
+	func _get_tooltip(at: Vector2) -> String:
+		var point := at * node.units / size
+		for i in range(node.shapes.size() - 1, -1, -1):
+			var shape: Dictionary = node.shapes[i]
+			if shape.has("tip") and Rect2(shape.x, shape.y, shape.w, shape.h).has_point(point):
+				return shape.tip
+		return ""
+
+
 func _make_shapes(n: PNode, _spec: Dictionary) -> Control:
-	var area := Control.new()
+	var area := Drawing.new()
+	area.node = n
+	area.clip_contents = true
 	area.custom_minimum_size = n.units
 	area.draw.connect(_draw_shapes.bind(n, area))
 	area.gui_input.connect(_press_shapes.bind(n, area))
@@ -633,11 +656,13 @@ func _press_shapes(input: InputEvent, n: PNode, area: Control) -> void:
 	event.emit(view, n.id, "press", { "x": at.x, "y": at.y })
 
 
-func _set_options(drop: OptionButton, options: Array) -> void:
+## A patch may replace options without resending an unchanged selection.
+func _set_options(n: PNode, options: Array) -> void:
+	var drop := n.control as OptionButton
 	drop.clear()
 	for label in options:
 		drop.add_item(str(label))
-	drop.select(-1)
+	drop.select(n.selected if n.selected >= 0 and n.selected < drop.item_count else -1)
 
 
 func _set_items(list: ItemList, items: Array) -> void:

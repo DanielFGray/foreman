@@ -26,6 +26,7 @@ import {
   FocusTerminal,
   PanTo,
   PanToPoint,
+  PanToTask,
   RunAction,
   Select,
   viewFor,
@@ -50,7 +51,7 @@ const Message = UiSchema.TaggedEnum({
   Submitted: {},
   Chose: { index: Schema.Int },
   /** A command ran; it may ask the canvas for something. */
-  Ran: { then: Schema.NullOr(CanvasCommand) },
+  Ran: { command: Schema.NullOr(CanvasCommand) },
   Commands: { entries: Schema.Array(Entry) },
   Actions: { entries: Schema.Array(Entry) },
   /** The client's selection: a keymap action chosen here acts on it. */
@@ -69,7 +70,7 @@ export const Palette = (sources: {
   readonly run: (key: string) => Effect.Effect<Option.Option<CanvasCommand>>;
 }) => {
   const Run = Command.make("RunCommand", { args: { key: Schema.String } }, ({ key }) =>
-    sources.run(key).pipe(Effect.map((then) => Message.Ran({ then: Option.getOrNull(then) }))),
+    sources.run(key).pipe(Effect.map((then) => Message.Ran({ command: Option.getOrNull(then) }))),
   );
 
   const feed = <A>(stream: Stream.Stream<A>, make: (value: A) => typeof Message.Type) =>
@@ -134,14 +135,15 @@ export const Palette = (sources: {
           const picked = shown()[index];
           return picked === undefined ? $.model : choose(picked.action);
         },
-        Ran: ({ then }) =>
-          then === null
+        Ran: ({ command }) =>
+          command === null
             ? $.model
-            : Match.value(then).pipe(
+            : Match.value(command).pipe(
                 Match.tagsExhaustive({
                   PanTo: ({ project }) => $.run(PanTo.make({ project })),
                   FocusTerminal: ({ address }) => $.run(FocusTerminal.make({ address })),
                   Attach: ({ address }) => $.run(Attach.make({ address })),
+                  PanToTask: ({ id, project }) => $.run(PanToTask.make({ id, project })),
                   PanToPoint: ({ x, y }) => $.run(PanToPoint.make({ x, y })),
                   Select: ({ selection }) => $.run(Select.make({ selection })),
                   RunAction: ({ name, selection }) => $.run(RunAction.make({ name, selection })),

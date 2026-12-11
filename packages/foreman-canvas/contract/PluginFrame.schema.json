@@ -294,6 +294,29 @@
          "_tag": {
           "type": "string",
           "enum": [
+           "PanToTask"
+          ]
+         },
+         "project": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "_tag",
+         "project",
+         "id"
+        ],
+        "additionalProperties": true
+       },
+       {
+        "type": "object",
+        "properties": {
+         "_tag": {
+          "type": "string",
+          "enum": [
            "PanTo"
           ]
          },

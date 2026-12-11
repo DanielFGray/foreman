@@ -183,6 +183,7 @@ func _ready() -> void:
 	ui.stream("Factory", null, _on_factory, func(why): factory_note = "Factory: " + why)
 	ui.stream("FloorLayout", null, _on_layout, func(why): factory_note = "FloorLayout: " + why)
 	plugins.pan_to.connect(pan_to_project)
+	plugins.pan_to_task.connect(pan_to_task)
 	plugins.focus_terminal.connect(focus_terminal)
 	plugins.attach.connect(attach_terminal)
 	plugins.pan_to_point.connect(pan_to_point)
@@ -524,6 +525,16 @@ func pan_to_project(name: String) -> bool:
 			fit(box["rect"].grow(FloorPlan.PROJECT_MARGIN))
 			return true
 	return false
+
+
+## Only the displayed pipeline has dots. Other tasks belong to their project box.
+func pan_to_task(name: String, id: String) -> void:
+	apply_selection({ "_tag": "Task", "project": name, "id": id })
+	var point := token_world_position(id)
+	if name == project and point.is_finite():
+		fit(Rect2(point, Vector2.ZERO).grow(500.0))
+	else:
+		pan_to_project(name)
 
 
 ## The project whose box holds `point`, "" when it is on none.

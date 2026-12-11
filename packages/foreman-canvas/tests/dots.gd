@@ -86,6 +86,9 @@ func _init() -> void:
 	canvas.plugins.apply({ "_tag": "Command", "command": { "_tag": "Select", "selection": null } })
 	check("null clears the selection", canvas.selection.is_empty() and sent.back() == { "selection": null }, sent.back())
 
+	canvas.plugins.apply({ "_tag": "Command", "command": { "_tag": "PanToTask", "project": "demo", "id": "ts-2" } })
+	check("a plugin flies to the task and selects it", canvas.goal_pos == canvas.token_world_position("ts-2") and canvas.selection.get("id") == "ts-2")
+
 	# A card that goes away takes its selection with it.
 	canvas.select("s1")
 	stub.terminals = {}
