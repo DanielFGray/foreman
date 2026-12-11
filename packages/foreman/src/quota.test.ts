@@ -3,6 +3,7 @@ import { Duration, Effect, Exit, Fiber, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import {
   boundedBy,
+  claudeUsageFrom,
   exhausted,
   freeAt,
   breakOf,
@@ -269,5 +270,40 @@ describe("pace", () => {
     const hot = { onBreak, rungs: ["a"], reviewers: ["ra"] };
     const cool = { onBreak: undefined, rungs: ["b"], reviewers: ["rb"] };
     expect(pacedSeats([hot, cool])).toEqual({ author: new Set(["a"]), review: new Set(["ra"]) });
+  });
+});
+
+describe("claudeUsageFrom", () => {
+  const read = (status: number, body: unknown) =>
+    Effect.runPromise(Effect.exit(claudeUsageFrom("anthropic", "max", status, body)));
+
+  test("a reply with windows reads as the account's allowances", async () => {
+    const exit = await read(200, {
+      five_hour: { utilization: 32, resets_at: "2036-01-01T00:00:00Z" },
+      seven_day: { utilization: 12, resets_at: null },
+    });
+    expect(Exit.isSuccess(exit) && exit.value.allowances.map((one) => one.window)).toEqual([
+      "five_hour",
+      "seven_day",
+    ]);
+  });
+
+  test("a reply with no window is a transient failure, not room", async () => {
+    for (const body of [{}, { five_hour: null, seven_day: null }, { error: "overloaded" }]) {
+      const exit = await read(200, body);
+      expect(Exit.isFailure(exit) && String(exit.cause)).toContain("no windows");
+    }
+  });
+
+  test("an error status is a transient failure that names the status", async () => {
+    const exit = await read(429, { five_hour: { utilization: 1 } });
+    expect(Exit.isFailure(exit) && String(exit.cause)).toContain("answered 429");
+  });
+
+  test("an expired token is permanent", async () => {
+    const failure = await Effect.runPromise(
+      Effect.flip(claudeUsageFrom("anthropic", "max", 401, {})),
+    );
+    expect(failure).toMatchObject({ _tag: "QuotaError", permanent: true });
   });
 });
