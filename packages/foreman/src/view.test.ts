@@ -98,7 +98,7 @@ const provider = (
   rungs: ReadonlyArray<string> = [],
   unreadable: string | undefined = undefined,
   reviewers: ReadonlyArray<string> = [],
-): Provider => ({ ...usage, rungs, reviewers, unreadable, overPace: false });
+): Provider => ({ ...usage, rungs, reviewers, unreadable, onBreak: undefined });
 
 // A real description is several paragraphs, and the pane wraps and scrolls
 // rather than truncating, so the assertion is that every line survives.
@@ -490,6 +490,24 @@ describe("quota view and accounts", () => {
     };
     const row = rowsForView("attention", reading).find((each) => each.column === "quota");
     expect(row?.detail).toContain("stops: sonnet, reviewer sonnet");
+  });
+
+  test("an account on break says until when and which windows put it there", () => {
+    const until = new Date(Date.now() + 6 * 3_600_000);
+    const onBreak = {
+      until,
+      windows: [{ window: "seven_day", usedPercent: 12.4, elapsedPercent: 5.5, until }],
+    };
+    const resting: FleetState = {
+      ...state,
+      providers: [{ ...provider(spare, ["plus"]), onBreak }],
+    };
+    const [row] = rowsForView("quota", resting);
+    expect(row?.label).toBe("on break  openai [plus]");
+    expect(row?.detail).toContain("on break until");
+    expect(row?.detail).toContain("seven_day 12% used, 5% elapsed");
+    // It interrupts: attention carries it as it carries a spent account.
+    expect(rowsForView("attention", resting).some((each) => each.column === "quota")).toBe(true);
   });
 
   test("the quota view lists every account, healthy and spent", () => {

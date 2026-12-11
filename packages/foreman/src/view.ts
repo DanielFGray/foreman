@@ -14,7 +14,7 @@ import type {
 import { reviewedBy } from "./lap.ts";
 import { blockOf } from "./pipeline.ts";
 import { exhausted, type Allowance } from "./quota.ts";
-import { idleLabel, resetsLabel, usedLabel } from "./format.ts";
+import { breakLabel, idleLabel, resetsLabel, usedLabel } from "./format.ts";
 import type { Worker } from "./fleet.ts";
 import { diagnosticIntent, failuresOf, needsYou, type EpicProgress, type Item } from "./records.ts";
 
@@ -292,10 +292,14 @@ const rowsFor = (column: ColumnName, state: FleetState): ReadonlyArray<ColumnRow
     Match.when("unreviewed", () => state.unreviewed.map(unreviewedRow)),
     Match.when("stale", () => state.stale.map(staleRow)),
     Match.when("orphans", () => state.orphans.map(orphanRow)),
-    // Only the spent accounts. One with room left is the ordinary case rather
+    // Only the spent accounts and those on break. One with room left is the ordinary case rather
     // than news, and a permanent row per provider would push the work that
     // needs a person down the column.
-    Match.when("quota", () => state.providers.filter(exhausted).map(quotaRow)),
+    Match.when("quota", () =>
+      state.providers
+        .filter((provider) => exhausted(provider) || provider.onBreak !== undefined)
+        .map(quotaRow),
+    ),
     Match.exhaustive,
   );
 
@@ -310,7 +314,7 @@ const rowsFor = (column: ColumnName, state: FleetState): ReadonlyArray<ColumnRow
  */
 export const rowsForView = (view: ViewName, state: FleetState): ReadonlyArray<ColumnRow> => {
   // The quota view is every account behind the ladder; the quota column inside
-  // attention is only the spent subset, which is the part that interrupts.
+  // attention is only the spent and on-break subset, which is the part that interrupts.
   if (view === "quota") return state.providers.map(quotaRow);
   if (view !== "attention") return rowsFor(view, state);
   return [
@@ -620,7 +624,13 @@ const heldRow = (held: Held): ColumnRow => ({
 const quotaRow = (provider: Provider): ColumnRow => {
   const name = `${provider.provider}${provider.plan === undefined ? "" : ` [${provider.plan}]`}`;
   const news =
-    provider.unreadable !== undefined ? "unreadable" : exhausted(provider) ? "out of quota" : "";
+    provider.unreadable !== undefined
+      ? "unreadable"
+      : exhausted(provider)
+        ? "out of quota"
+        : provider.onBreak !== undefined
+          ? "on break"
+          : "";
   // A reviewer may share a rung's name, so it is named as one.
   const seats = [...provider.rungs, ...provider.reviewers.map((name) => `reviewer ${name}`)];
   const stopped = exhausted(provider) && seats.length > 0 ? `  ·  stops: ${seats.join(", ")}` : "";
@@ -629,7 +639,10 @@ const quotaRow = (provider: Provider): ColumnRow => {
     key: provider.provider,
     label: news.length > 0 ? `${news}  ${name}` : name,
     detail:
-      provider.unreadable ?? `${provider.allowances.map(windowLabel).join("  ·  ")}${stopped}`,
+      provider.unreadable ??
+      `${provider.allowances.map(windowLabel).join("  ·  ")}${stopped}${
+        provider.onBreak === undefined ? "" : `  ·  ${breakLabel(provider.onBreak)}`
+      }`,
     task: undefined,
     ready: undefined,
     worker: undefined,

@@ -1,4 +1,5 @@
 import { DateTime, Match } from "effect";
+import { clockLabel } from "../format.ts";
 import type { BlockSeat } from "../agent-rung.ts";
 import type { AgentRole, Worker } from "../fleet.ts";
 import type { SendBack } from "../lap.ts";
@@ -10,7 +11,7 @@ import type { PullRequestReading } from "../pull-request-landing.ts";
 import type { EpicProgress, Item } from "../records.ts";
 import type { ProjectHoldReason } from "../repository.ts";
 import type { AgentNode, CommandNode, DoneNode, LandNode, Placement } from "../pipeline.ts";
-import type { Usage } from "../quota.ts";
+import type { Break, Usage } from "../quota.ts";
 import type { Power } from "../power-view.ts";
 
 /** Everything the dashboard draws, and everything the loop decided from. */
@@ -221,8 +222,8 @@ export interface Provider extends Usage {
   /** The reviewers this account stops when spent (`seatsOn`). */
   readonly reviewers: ReadonlyArray<string>;
   readonly unreadable: string | undefined;
-  /** Whether a window of this account is on pace to run out before it resets (`overPace`), judged at the reading. */
-  readonly overPace: boolean;
+  /** Set when the account's spend is ahead of its clock (`breakOf`), judged at the reading: until when, and why. */
+  readonly onBreak: Break | undefined;
 }
 
 /**
@@ -245,6 +246,8 @@ export type Authored =
       readonly _tag: "NoSeat";
       readonly seat: Exclude<BlockSeat["_tag"], "Dispatch">;
       readonly model: string;
+      /** When the earliest account holding this block's seats comes off its break, if one does. */
+      readonly breakEnd?: Date | undefined;
     }
   /** The task's project is not registered, or its checkout is missing. */
   | { readonly _tag: "Unmanaged"; readonly project: string };
@@ -269,18 +272,42 @@ export const notAuthored = (authored: Exclude<Authored, { readonly _tag: "Starte
     NoAuthorBlock: ({ project }) =>
       `the task's route in ${project}'s pipeline has no author block ahead of it`,
     UnknownRung: ({ rung, rungs }) => `no dispatchable rung ${rung}; rungs: ${rungs.join(", ")}`,
-    NoSeat: ({ seat, model }) => noSeat("author", model, seat),
+    NoSeat: ({ seat, model, breakEnd }) => noSeat("author", model, seat, breakEnd),
     Unmanaged: ({ project }) => `${project} is not a registered project`,
   });
+
+/**
+ * When the earliest account that supplies a seat of `model` comes off its
+ * break; for the `ladder` and `reviewers` rules, any account on break. Nothing
+ * when no such account is on break.
+ */
+export const breakEndFor = (
+  providers: ReadonlyArray<Provider>,
+  model: string,
+): Date | undefined => {
+  const ends = providers.flatMap((provider) =>
+    provider.onBreak !== undefined &&
+    (model === "ladder" ||
+      model === "reviewers" ||
+      provider.rungs.includes(model) ||
+      provider.reviewers.includes(model))
+      ? [provider.onBreak.until.getTime()]
+      : [],
+  );
+  return ends.length === 0 ? undefined : new Date(Math.min(...ends));
+};
 
 /** Why an agent block found no seat for a task. */
 export const noSeat = (
   role: AgentRole,
   model: string,
   seat: Exclude<BlockSeat["_tag"], "Dispatch">,
+  breakEnd?: Date,
 ): string =>
   seat === "Waiting"
-    ? `no account with room for ${model}`
+    ? breakEnd === undefined
+      ? `no account with room for ${model}`
+      : `the account of ${model} is on break until ${clockLabel(breakEnd)}`
     : `no ${role === "author" ? "rung" : "reviewer"} of ${model} is left that has not failed it`;
 
 /** A task and the workspace running it, if the multiplexer still has one. */

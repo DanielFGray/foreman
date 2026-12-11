@@ -46,9 +46,9 @@ export type BlockSeat<A extends Seat = Seat> =
  * `walled` names the seats on a spent account. `drawn` names the accounts this
  * tick already dispatched an author on, so one tick spreads its authors.
  * `lastStarts` is each seat's latest start, so the rungs of a level, and the
- * reviewers, take turns. `paced` names the seats on an account on pace to run
- * out before its window resets: passed over while another seat can take the
- * block, used when none can.
+ * reviewers, take turns. `paced` names the seats on an account on break: an
+ * author seat on it starts no new work, and a reviewer on it is passed over
+ * while another reviewer can read, and used when none can.
  */
 export const seatAt = (
   seats: Seats,
@@ -95,7 +95,11 @@ const rungAt = (
   // The operator can enable a rung or switch its author role on again, so a
   // pin to a rung that cannot take the block waits, as it does for a spent
   // account.
-  return rung !== undefined && isEnabled(rung) && mayAuthor(rung) && !walled.has(rung.name)
+  return rung !== undefined &&
+    isEnabled(rung) &&
+    mayAuthor(rung) &&
+    !walled.has(rung.name) &&
+    !paced.has(rung.name)
     ? { _tag: "Dispatch", seat: rung }
     : { _tag: "Waiting" };
 };

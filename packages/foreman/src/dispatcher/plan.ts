@@ -187,8 +187,8 @@ export const planFrom = (
  * A task waiting at an agent block runs on the seat that block takes: a rung
  * for an author, a reviewer for a review. The dispatch resolves the seat the same way from the same reading, so the plan
  * cannot pass over a task the dispatch would have found an agent for, nor the
- * reverse. A rung on a spent account (`walled`) holds the task back
- * (`outOfQuota`); a block with no rung left for it parks it, as a park block
+ * reverse. A rung on a spent account (`walled`) or on a break (`paced`) holds the
+ * task back (`outOfQuota`); a block with no rung left for it parks it, as a park block
  * does. A parked task is in neither `queue` nor `review`.
  */
 export const candidatesFrom = (reading: {
@@ -201,7 +201,7 @@ export const candidatesFrom = (reading: {
   readonly pipelines: ReadonlyMap<string, ProjectPipeline>;
   readonly seats: Seats;
   readonly walled: PerRole<ReadonlySet<string>>;
-  /** The seats on an over-pace account: passed over while another seat can take the task. */
+  /** The seats on an account on break: an author there waits, a reviewer is passed over while another can read. */
   readonly paced: PerRole<ReadonlySet<string>>;
   readonly held: ReadonlyArray<Held>;
 }) => {

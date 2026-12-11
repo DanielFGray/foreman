@@ -35,7 +35,7 @@ import {
   providersOf,
   rungsOn,
 } from "./ladder.ts";
-import { overPace, pacedSeats, Quota, QuotaError, type Usage, walledSeats } from "./quota.ts";
+import { breakOf, pacedSeats, Quota, QuotaError, type Usage, walledSeats } from "./quota.ts";
 import { Registry } from "./registry.ts";
 import { RegistryError } from "./errors.ts";
 import { seed } from "./scratch-store.ts";
@@ -305,7 +305,7 @@ const dispatched = (
             ...found,
             rungs: rungsOn(ladder, provider),
             reviewers: [],
-            overPace: overPace(found, NOW),
+            onBreak: breakOf(found, NOW),
           },
         ];
   });
@@ -419,6 +419,7 @@ describe("ladder suggest picks as dispatch does", () => {
     expect(dispatched(ladder, ["promo"], readings, starts)).toEqual({
       _tag: "Waiting",
       walled: ["top"],
+      onBreak: [],
     });
     const report = suggested(ladder, ["promo"], readings, starts);
     expect(report.recommendation).toEqual(Option.none());
@@ -454,7 +455,7 @@ describe("ladder suggest prefers an on-pace account as dispatch does", () => {
   // `hot` started longer ago, so without pace it would take the turn.
   const starts: LastStarts = new Map([["cool", new Date("2026-10-02T00:00:00Z")]]);
 
-  test("passes over the over-pace account, as dispatch does", () => {
+  test("passes over the account on break, as dispatch does", () => {
     const readings = new Map([
       ["acct-hot", day("acct-hot", 80)],
       ["acct-cool", day("acct-cool", 20)],
@@ -465,13 +466,15 @@ describe("ladder suggest prefers an on-pace account as dispatch does", () => {
     expect(Option.map(report.recommendation, (c) => c.rung)).toEqual(Option.some("cool"));
   });
 
-  test("still recommends the over-pace rung when it is the only one with room", () => {
+  test("recommends nothing when every rung with room is on break, as dispatch waits", () => {
     const readings = new Map([
       ["acct-hot", day("acct-hot", 80)],
-      ["acct-cool", day("acct-cool", 100)],
+      ["acct-cool", day("acct-cool", 60)],
     ]);
+    expect(dispatched(ladder, [], readings, starts)._tag).toBe("Waiting");
     const report = suggested(ladder, [], readings, starts);
-    expect(Option.map(report.recommendation, (c) => c.rung)).toEqual(Option.some("hot"));
+    expect(report.recommendation).toEqual(Option.none());
+    expect(report.selectionRule).toContain("on break");
   });
 });
 

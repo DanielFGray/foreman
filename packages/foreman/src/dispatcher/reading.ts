@@ -1,6 +1,6 @@
 import { DateTime, Effect, Fiber, Option, Ref, SubscriptionRef } from "effect";
 import { Registry } from "../registry.ts";
-import { overPace, Quota } from "../quota.ts";
+import { breakOf, Quota } from "../quota.ts";
 import {
   dispatchable as dispatchableRungs,
   ladderProblem,
@@ -217,7 +217,7 @@ export const makeReading = Effect.gen(function* () {
         (provider) =>
           quota.usage(provider).pipe(
             Effect.map((usage): Provider => ({
-              overPace: overPace(usage, now),
+              onBreak: breakOf(usage, now),
               provider,
               plan: usage.plan,
               allowances: usage.allowances,
@@ -241,7 +241,7 @@ export const makeReading = Effect.gen(function* () {
                   rungs: rungsOn(seats.ladder, provider),
                   reviewers: seatsOn(seats.reviewers, provider),
                   unreadable: error.detail,
-                  overPace: false,
+                  onBreak: undefined,
                 }),
               ),
             ),
