@@ -172,11 +172,14 @@ not a fork build.
   that is not live shows its program's name in its status colour.
 - **Font size.** A terminal's cell against the floor is the cell of the font
   size (`Cell.cell_px`): Ctrl+= and Ctrl+- step the size, Ctrl+0 returns it
-  to 14, and every card grows or shrinks beside the project boxes and the belt
-  at the same zoom while the camera stays. The HUD shows the size, and the keys
-  for a few seconds after it changes. It is kept in `user://settings.json`. A
-  corner drag is capped at the grid that fits the window at the font size. A
-  terminal the canvas did not size keeps its grid.
+  to 14. Each card keeps its size and takes the grid that fits it at the new
+  font (`Cell.grid_for`), so a larger font shows fewer columns and rows; the
+  card holds that grid like a corner drag does, so the program inside reflows.
+  The size a card keeps is that of its first change, so stepping up and back
+  returns its grid. A corner drag, a close, or another client sizing the
+  terminal ends the keep. The HUD shows the size, and the keys for a few
+  seconds after it changes. It is kept in `user://settings.json`. A corner drag
+  is capped at the grid that fits the window at the font size.
 - **Snap and hug.** Once the camera has been still for a moment it eases (about
   the middle of the window) to the nearest zoom at which some font's cell
   height is the world cell's height on screen exactly (`Bands.snap_zoom`). There
@@ -232,7 +235,7 @@ Keys below are the defaults of the keymap; `keys.json` rebinds any of them.
 | ctrl+click an hc address in a card's screen | fly to that terminal's card |
 | C                              | CRT look                                |
 | + / - / 1                      | zoom in, out, 100%                      |
-| ctrl+= / ctrl+- / ctrl+0       | font size up, down, reset: the cards resize, the camera stays |
+| ctrl+= / ctrl+- / ctrl+0       | font size up, down, reset: each card keeps its size and changes its rows and columns, the camera stays |
 
 A terminal that changes size sends a `size` event. Its card then rebuilds at
 the new grid.
