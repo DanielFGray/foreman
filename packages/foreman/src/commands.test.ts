@@ -6,6 +6,7 @@ import {
   notQueued,
   fileTask,
   followChanges,
+  watchEnded,
   type Dispatching,
   type Filing,
 } from "./commands.ts";
@@ -292,7 +293,7 @@ describe("foreman watch", () => {
     const printed: Array<string> = [];
     await Effect.runPromise(
       followChanges({
-        interval: 0,
+        next: Effect.void,
         read: () => Effect.sync(() => states.shift() ?? "returned"),
         key: (state) => state,
         ended: (state) => state === "returned",
@@ -300,6 +301,12 @@ describe("foreman watch", () => {
       }),
     );
     expect(printed).toEqual(["author", "review", "returned"]);
+  });
+
+  test("a landing that fails verification ends the watch: the task is open again, its last exit approved", () => {
+    expect(watchEnded({ status: "open", returnedToQueue: false })).toBe(true);
+    expect(watchEnded({ status: "in_progress", returnedToQueue: false })).toBe(false);
+    expect(watchEnded({ status: "in_progress", returnedToQueue: true })).toBe(true);
   });
 });
 

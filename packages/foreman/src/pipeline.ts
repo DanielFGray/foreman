@@ -312,6 +312,10 @@ export type Pipeline = typeof Pipeline.Type;
 export const Position = S.Struct({ x: S.Finite, y: S.Finite });
 export type Position = typeof Position.Type;
 
+/** The side of a block its exits leave from; its inputs take whichever side faces the wire. */
+export const Facing = S.Literals(["right", "down", "left", "up"]);
+export type Facing = typeof Facing.Type;
+
 /**
  * The pipeline as the operator drew it, with composite instances still in
  * place. The pipelines file, drafts and definition `blocks` hold drawings;
@@ -321,16 +325,25 @@ export type Position = typeof Position.Type;
  * entry is placed by the belt layout, so a file written before positions
  * existed, and a block an edit just added, still draw. Positions are drawing
  * state only: nothing that reads the graph looks at them.
+ *
+ * `facings` is the side the operator turned a block to face, by id. A block
+ * with no entry faces the blocks its wires lead to (`pipeline-layout.ts`),
+ * so most drawings store none; it is drawing state only, like a position.
  */
 export const Drawing = S.Struct({
   nodes: S.Array(DrawnNode),
   positions: S.optional(S.Record(S.String, Position)),
+  facings: S.optional(S.Record(S.String, Facing)),
 });
 export type Drawing = typeof Drawing.Type;
 
 /** The positions a drawing stores, or none when it stores none. */
 export const positionsOf = (drawing: Drawing): Readonly<Record<string, Position>> =>
   drawing.positions ?? {};
+
+/** The facings a drawing stores, or none when it stores none. */
+export const facingsOf = (drawing: Drawing): Readonly<Record<string, Facing>> =>
+  drawing.facings ?? {};
 
 /**
  * An exit a task's run named: the block that named it, the exit's id, its

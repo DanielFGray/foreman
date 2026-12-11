@@ -232,6 +232,11 @@ export const MIGRATIONS = Migrator.fromRecord({
     const sql = yield* SqlClient;
     for (const statement of HEAVY_RUNS) yield* sql.unsafe(statement);
   }),
+  // What happened in the fleet, one row per event, for a feed that lists it.
+  "0015_fleet_events": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    yield* sql.unsafe(FLEET_EVENTS);
+  }),
 });
 
 /**
@@ -329,6 +334,22 @@ const HEAVY_RUNS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_heavy_runs_command ON heavy_runs(command, ended_at)`,
 ];
+
+/**
+ * `fleet_events`: one row per thing that happened to a task in the fleet,
+ * written in the transaction of the records it reports and never changed.
+ * The id orders the rows: two written in one second share an `at`. `kind` is
+ * the feed's word for it and `text` one line. Not keyed by the task's tracker
+ * row, so a task in any tracker has its events.
+ */
+const FLEET_EVENTS = `CREATE TABLE IF NOT EXISTS fleet_events (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    at      TEXT NOT NULL DEFAULT (datetime('now')),
+    kind    TEXT NOT NULL,
+    task    TEXT NOT NULL,
+    project TEXT NOT NULL,
+    text    TEXT NOT NULL
+  )`;
 
 export const MIGRATIONS_TABLE = "tasks_migrations";
 

@@ -8,9 +8,26 @@ epic.
 
 ## Goal
 
-The canvas (`packages/foreman-canvas`) replaces herdr-app with a small core.
-Every other feature is a plugin. A user, or an agent in one of the canvas's
-own terminals, writes a plugin, and it appears on the canvas while they work.
+foreman has two front ends of equal standing: the Godot canvas
+(`packages/foreman-canvas`) and a herdr-app layout (`packages/foreman-herdr`,
+which grows from the herdr mods). Each has a small core. Every other feature
+is a plugin, written once and drawn by both. A user, or an agent in one of the
+front end's own terminals, writes a plugin, and it appears while they work.
+
+- **One vocabulary, two renderers.** A tag lands in both renderers or in
+  neither, and a test compares each renderer's tags with the vocabulary.
+- **The renderer interprets, the view does not ask.** A view never learns
+  which app draws it. A tag whose meaning differs between the apps is drawn
+  each app's way: a `terminal` is a card on the canvas and opens or focuses
+  the real pane in herdr.
+- **Slots map to herdr places.** `hud.left`, `hud.right`, `hud.top` and
+  `hud.bottom` dock on that edge of the herdr window; `hud.overlay` is a herdr
+  overlay.
+- **The floor becomes a view.** Its tags name things (region, block, token,
+  belt, card), and the shared TypeScript view computes their positions. The
+  canvas draws them in perspective; herdr draws them flat, beside the
+  terminals, in place of its sidebar. Until that work lands, the canvas floor
+  is core GDScript and herdr keeps its factory mod.
 
 The design takes its plugin ideas from amux (a terminal multiplexer that
 foreman's author built before hc), and its rendering from `effect/ui`.
@@ -152,8 +169,8 @@ own vocabulary, Host and Commands, under one component model with `Html`.
   `flow` (a row that wraps to the width the canvas gives it), `text`, `button`, `input`, `textarea`, `select`, `list`, `panel`, `terminal` (an hc terminal's
   card), `shapes` (a drawing of rectangles, lines and text), `key` (a key binding) and `badge` (a figure on a terminal card). It is declared with `View.Vocabulary` and `Component.withElements`,
   as `@effect/ui-opentui` declares OpenTUI's. Its layout rules are simple
-  enough for Godot Containers. The tree holds no Godot types, so a web client
-  can draw the same vocabulary later.
+  enough for Godot Containers and for herdr's gpui elements. The tree holds
+  no Godot or herdr types, so both front ends draw the same vocabulary.
   - **A `text` may name a colour role** (`role`), and the canvas colours it
     with it: the theme's roles, so a card's figure wears the colour of the
     state it stands for. A role the theme lacks leaves the text as it was, so
@@ -196,7 +213,7 @@ An element may carry a Mount, for example `foreman.Belt`, together with plain
 children as its fallback. The WireHost's `runsMounts` function sends the
 Mount's `name` and its `args` (encoded with the Mount's `argsSchema`) to the
 client. A canvas with a mod for that name draws it natively and hides the
-fallback. A canvas without one, or a future web client, draws the fallback.
+fallback. A canvas without one, or the herdr renderer, draws the fallback.
 A native drawing reports back through the Mount's `send`, so a 3D object can
 emit events.
 

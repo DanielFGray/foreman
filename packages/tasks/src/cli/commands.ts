@@ -11,6 +11,7 @@ import {
 } from "tasks";
 import { PRIME } from "./prime.ts";
 import { detail, detailJson, json, lines } from "./render.ts";
+import { labelTerminal } from "./terminal-label.ts";
 import { prose } from "./text.ts";
 
 /**
@@ -154,6 +155,17 @@ const move = (name: TaskEvent, past: string, description: string) =>
       const tasks = yield* Tasks;
       yield* tasks.send(id, name);
       yield* Console.log(`${past} ${id}`);
+      // Only start, done and cancel say what this terminal works on.
+      if (name === "start") {
+        yield* labelTerminal(
+          tasks.get(id).pipe(
+            Effect.flatMap(Effect.fromOption),
+            Effect.map((task) => [`task=${id}`, `project=${task.project}`]),
+          ),
+        );
+      } else if (name === "done") {
+        yield* labelTerminal(Effect.succeed(["task="]));
+      }
     }),
   ).pipe(Command.withDescription(description));
 
@@ -192,6 +204,7 @@ const cancel = Command.make(
         ? Option.some(yield* prose(picked.reason.value))
         : Option.none<string>();
       yield* tasks.cancelAll(picked.ids, why);
+      yield* labelTerminal(Effect.succeed(["task="]));
       for (const id of picked.ids) {
         yield* Console.log(
           Option.match(why, {

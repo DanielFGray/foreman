@@ -1,12 +1,23 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { Effect, Layer, ManagedRuntime, Stdio, Stream } from "effect";
+import { ConfigProvider, Effect, Layer, ManagedRuntime, Stdio, Stream } from "effect";
 import { Command } from "effect/cli";
 import { Runs } from "../runs.ts";
 import { tasksCommand } from "./commands.ts";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+/**
+ * The terminal id the commands see. Every command reads its environment from a
+ * provider built here, never from the invoking terminal, so no test labels the
+ * real `hc` terminal it runs in.
+ */
+let terminalId: string | undefined;
+const testEnvironment = () =>
+  ConfigProvider.layer(
+    ConfigProvider.fromEnv({ env: terminalId === undefined ? {} : { HC_TERMINAL_ID: terminalId } }),
+  );
 
 /** A store file that does not exist yet: `tasks` makes it by running the migrations. */
 const scratch = (() => {
@@ -31,7 +42,9 @@ const cli = () => {
   afterAll(() => runtime.dispose());
 
   const runCommand = (args: ReadonlyArray<string>, stdin?: string) => {
-    const command = Command.runWith(tasksCommand, { version: "test" })(args);
+    const command = Command.runWith(tasksCommand, { version: "test" })(args).pipe(
+      Effect.provide(testEnvironment()),
+    );
     return stdin === undefined
       ? command
       : command.pipe(
@@ -428,5 +441,78 @@ describe("tasks CLI shape", () => {
     expect(shown).toContain("Questions (open decisions):");
     expect(shown).toContain(question);
     expect(shown).not.toContain("Ready");
+  });
+});
+
+describe("tasks start, done and cancel label the hc terminal", () => {
+  const { run, created } = cli();
+  const bin = mkdtempSync(join(tmpdir(), "tasks-hc-"));
+  const calls = join(bin, "calls");
+  afterAll(() => rmSync(bin, { recursive: true, force: true }));
+
+  /** Runs `body` with a fake `hc` first on PATH that appends its arguments to `calls`. */
+  const withFakeHc = async (
+    script: string,
+    terminal: string | undefined,
+    body: () => Promise<void>,
+  ) => {
+    const savedPath = process.env["PATH"];
+    await Bun.write(join(bin, "hc"), `#!/bin/sh\necho "$@" >> '${calls}'\n${script}\n`);
+    chmodSync(join(bin, "hc"), 0o755);
+    rmSync(calls, { force: true });
+    process.env["PATH"] = `${bin}:${savedPath}`;
+    terminalId = terminal;
+    try {
+      await body();
+    } finally {
+      process.env["PATH"] = savedPath;
+      terminalId = undefined;
+    }
+  };
+  const recorded = async () =>
+    (await Bun.file(calls).exists()) ? (await Bun.file(calls).text()).trim().split("\n") : [];
+
+  test("start sets task and project; done and cancel remove task", async () => {
+    const a = await created("Label a", "-p", "proj");
+    const b = await created("Label b", "-p", "proj");
+    await withFakeHc("", "t7", async () => {
+      await run(["start", a]);
+      await run(["done", a]);
+      await run(["start", b]);
+      await run(["cancel", b]);
+      expect(await recorded()).toEqual([
+        `label t7 task=${a} project=proj`,
+        "label t7 task=",
+        `label t7 task=${b} project=proj`,
+        "label t7 task=",
+      ]);
+    });
+  });
+
+  test("open, propose and draft leave the terminal label alone", async () => {
+    const id = await created("Label e", "-p", "proj");
+    await withFakeHc("", "t7", async () => {
+      await run(["propose", id]);
+      await run(["open", id]);
+      await run(["draft", id]);
+      expect(await recorded()).toEqual([]);
+    });
+  });
+
+  test("a failing hc does not fail the status change", async () => {
+    const id = await created("Label c", "-p", "proj");
+    await withFakeHc("exit 3", "t7", async () => {
+      expect(await run(["start", id])).toBe(`Started ${id}`);
+      expect(await recorded()).toEqual([`label t7 task=${id} project=proj`]);
+      expect(await run(["show", id])).toContain("Status:      in_progress");
+    });
+  });
+
+  test("outside hc, start prints as before and runs no hc", async () => {
+    const id = await created("Label d", "-p", "proj");
+    await withFakeHc("", undefined, async () => {
+      expect(await run(["start", id])).toBe(`Started ${id}`);
+      expect(await recorded()).toEqual([]);
+    });
   });
 });

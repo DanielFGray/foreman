@@ -6,7 +6,9 @@ import {
   Effect,
   type Layer,
   Option,
+  Queue,
   Schema,
+  Stream,
   SubscriptionRef,
 } from "effect";
 import {
@@ -52,6 +54,7 @@ import { prose, type RunRecord } from "tasks";
 import { Refused } from "./errors.ts";
 import { taskShow } from "./store-commands.ts";
 import { QUEUE } from "./pipeline.ts";
+import { storeSignals } from "./signals.ts";
 
 /**
  * The lifecycle as one-shot commands.
@@ -665,9 +668,28 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
 );
 
 const interval = Flag.Int("interval").pipe(
-  Flag.withDescription("Seconds between readings, for --asks or watch"),
-  Flag.withDefault(10),
+  Flag.withDescription(
+    "Most seconds between readings when the task store reports no write, for --asks, --settled or watch",
+  ),
+  Flag.withDefault(60),
 );
+
+/**
+ * Starts watching the task store and returns the wait for its next write.
+ * A read follows each write instead of a fixed timer, so a caller learns of a
+ * change as soon as foreman records it. Writes during a read collapse into
+ * one wake. `seconds` bounds each wait, because a write can change nothing
+ * the caller reads, and a store watch that fails to start sends no signal.
+ */
+const storeWrites = (seconds: number) =>
+  Effect.gen(function* () {
+    const writes = yield* Queue.sliding<void>(1);
+    yield* storeSignals.pipe(
+      Stream.runForEach(() => Queue.offer(writes, undefined)),
+      Effect.forkScoped,
+    );
+    return Queue.take(writes).pipe(Effect.timeoutOption(Duration.seconds(seconds)), Effect.asVoid);
+  });
 
 const waitRole = Flag.Literals("role", ["author", "review"] as const).pipe(
   Flag.withDescription("Wait for this agent only; a reviewer waiting on its author needs this"),
@@ -685,6 +707,7 @@ const waitRole = Flag.Literals("role", ["author", "review"] as const).pipe(
 const waitForAsks = (interval: number) =>
   Effect.gen(function* () {
     const dispatcher = yield* Dispatcher;
+    const nextWrite = yield* storeWrites(interval);
     const reading = Effect.gen(function* () {
       yield* dispatcher.read;
       return (yield* SubscriptionRef.get(dispatcher.state)).asks;
@@ -693,7 +716,7 @@ const waitForAsks = (interval: number) =>
       `${ask.task.id} ${ask.step}`;
     const before = new Set((yield* reading).map(key));
     while (true) {
-      yield* Effect.sleep(Duration.seconds(interval));
+      yield* nextWrite;
       const fresh = (yield* reading).filter((ask) => !before.has(key(ask)));
       if (fresh.length === 0) continue;
       for (const ask of fresh) {
@@ -704,6 +727,13 @@ const waitForAsks = (interval: number) =>
       return;
     }
   });
+
+const settledFlag = Flag.Boolean("settled").pipe(
+  Flag.withDefault(false),
+  Flag.withDescription(
+    "Wait for the task to be dispatched, if queued, and then to leave the pipeline (landed, back in the queue, or canceled), instead of its agents",
+  ),
+);
 
 const asksFlag = Flag.Boolean("asks").pipe(
   Flag.withDefault(false),
@@ -719,19 +749,29 @@ const optionalId = Argument.String("id").pipe(
 
 const wait = Command.make(
   "wait",
-  { id: optionalId, interval, role: waitRole, asks: asksFlag },
+  { id: optionalId, interval, role: waitRole, asks: asksFlag, settled: settledFlag },
   (args) =>
     Effect.gen(function* () {
       if (args.asks) {
-        if (Option.isSome(args.id)) {
-          return yield* new Refused({ detail: "--asks waits for any task, so it takes no id" });
+        if (Option.isSome(args.id) || args.settled) {
+          return yield* new Refused({
+            detail: "--asks waits for any task, so it takes no id and no --settled",
+          });
         }
-        return yield* waitForAsks(args.interval);
+        return yield* Effect.scoped(waitForAsks(args.interval));
       }
       if (Option.isNone(args.id)) {
         return yield* new Refused({ detail: "wait needs a task id, or --asks" });
       }
       const taskId = args.id.value;
+      if (args.settled) {
+        if (Option.isSome(args.role)) {
+          return yield* new Refused({
+            detail: "--settled waits for the task, not one agent, so it takes no --role",
+          });
+        }
+        return yield* waitSettled(taskId, args.interval);
+      }
       const fleet = yield* Fleet;
       const records = yield* Records;
       const working = fleet.roster.pipe(
@@ -752,9 +792,49 @@ const wait = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    "Wait until a task's agents stop working, then print its status; --asks waits for a step to need approval",
+    "Wait until a task's agents stop working, then print its status; --settled waits for it to leave the pipeline; --asks waits for a step to need approval",
   ),
 );
+
+/**
+ * Blocks until the task leaves the pipeline, waiting through the queue first
+ * when it is not dispatched yet, then prints how: its status, the
+ * last exit taken, and the last thing foreman logged on it, which says why a
+ * landing failed.
+ */
+const waitSettled = (taskId: string, interval: number) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const nextWrite = yield* storeWrites(interval);
+      let last: ReturnType<typeof watchLine> | undefined;
+      let dispatched = false;
+      yield* followChanges({
+        next: nextWrite,
+        read: () => watchReading(taskId),
+        key: (line) => line.status,
+        // A task still waiting in the queue has not entered the pipeline, so
+        // the wait goes on until it is dispatched and then leaves.
+        ended: (line) => {
+          dispatched ||= line.status === "in_progress";
+          return (
+            line.status === "done" || line.status === "canceled" || (dispatched && watchEnded(line))
+          );
+        },
+        print: (line) => Effect.sync(() => void (last = line)),
+      });
+      if (last === undefined) return;
+      const exit = last.lastExit === null ? "" : `, last exit ${last.lastExit}`;
+      yield* Console.log(`${taskId}: ${last.status}${exit}`);
+      const { task } = yield* taskShow({ id: taskId });
+      // foreman's own log line says why the task left; a failed landing appends
+      // the whole verification log to it, so only its first line is printed.
+      const said = task.logs.findLast((log) => log.message.startsWith("foreman:"));
+      if (said !== undefined) {
+        yield* Console.log(said.message.split("\n", 1)[0]);
+        yield* Console.log(`tasks show ${taskId} has the rest`);
+      }
+    }),
+  );
 
 /** One caller-facing reading of a task, including the dispatcher facts a client needs to follow it. */
 const watchLine = (
@@ -805,13 +885,18 @@ const watchLine = (
   };
 };
 
-/** A row ends the stream when the task has left active work or has returned to its caller. */
-const watchEnded = (line: ReturnType<typeof watchLine>): boolean =>
-  line.status === "done" || line.status === "canceled" || line.returnedToQueue;
+/**
+ * A row ends the stream when the task is out of the pipeline: done, canceled,
+ * or back in the queue. A landing that fails verification puts the task back
+ * at open without an exit to the queue, so the status decides, not the exit.
+ */
+export const watchEnded = (
+  line: Pick<ReturnType<typeof watchLine>, "status" | "returnedToQueue">,
+): boolean => line.status !== "in_progress" || line.returnedToQueue;
 
-/** Polls the task projection and prints only a new state, stopping on its terminal row. */
-export const followChanges = <A, E, R, E2, R2>(input: {
-  readonly interval: number;
+/** Reads the task projection again, and prints only a new state, stopping on its terminal row. */
+export const followChanges = <A, E, R, E2, R2, E3, R3>(input: {
+  readonly next: Effect.Effect<void, E3, R3>;
   readonly read: () => Effect.Effect<A, E, R>;
   readonly key: (state: A) => string;
   readonly ended: (state: A) => boolean;
@@ -827,32 +912,40 @@ export const followChanges = <A, E, R, E2, R2>(input: {
         previous = key;
       }
       if (input.ended(current)) return;
-      yield* Effect.sleep(Duration.seconds(input.interval));
+      yield* input.next;
     }
+  });
+
+/** One reading of a task as `watch` prints it. */
+const watchReading = (taskId: string) =>
+  Effect.gen(function* () {
+    const dispatcher = yield* Dispatcher;
+    yield* dispatcher.read;
+    const state = yield* SubscriptionRef.get(dispatcher.state);
+    const { task, step, history } = yield* taskShow({ id: taskId });
+    return watchLine(
+      task,
+      state,
+      step,
+      history,
+      new Date(yield* Clock.currentTimeMillis).toISOString(),
+    );
   });
 
 const watch = Command.make("watch", { id, json, interval }, (args) =>
   args.json
-    ? followChanges({
-        interval: args.interval,
-        read: () =>
-          Effect.gen(function* () {
-            const dispatcher = yield* Dispatcher;
-            yield* dispatcher.read;
-            const state = yield* SubscriptionRef.get(dispatcher.state);
-            const { task, step, history } = yield* taskShow({ id: args.id });
-            return watchLine(
-              task,
-              state,
-              step,
-              history,
-              new Date(yield* Clock.currentTimeMillis).toISOString(),
-            );
-          }),
-        key: (line) => JSON.stringify({ ...line, timestamp: undefined }),
-        ended: watchEnded,
-        print: (line) => Console.log(JSON.stringify(line)),
-      })
+    ? Effect.scoped(
+        Effect.gen(function* () {
+          const nextWrite = yield* storeWrites(args.interval);
+          yield* followChanges({
+            next: nextWrite,
+            read: () => watchReading(args.id),
+            key: (line) => JSON.stringify({ ...line, timestamp: undefined }),
+            ended: watchEnded,
+            print: (line) => Console.log(JSON.stringify(line)),
+          });
+        }),
+      )
     : Effect.fail(new Refused({ detail: "watch requires --json" })),
 ).pipe(
   Command.withDescription(

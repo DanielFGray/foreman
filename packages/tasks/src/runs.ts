@@ -340,6 +340,29 @@ const ChargeRow = S.Struct({
 });
 const ParkRow = S.Struct({ task: S.String, reason: S.String });
 
+/** A fleet event as written: the feed's `kind`, the task it is about, and one line. */
+export interface NewFleetEvent {
+  readonly kind: string;
+  readonly task: string;
+  readonly project: string;
+  readonly text: string;
+}
+
+/** A fleet event as stored, with the id that orders it and when it was written. */
+export interface FleetEventRecord extends NewFleetEvent {
+  readonly id: number;
+  readonly at: Date;
+}
+
+const FleetEventRow = S.Struct({
+  id: S.Int,
+  at: S.String,
+  kind: S.String,
+  task: S.String,
+  project: S.String,
+  text: S.String,
+});
+
 /** Decodes the rows a query answered; a row the schema refuses is a defect. */
 const rowsOf =
   <A, I>(schema: S.Codec<A, I>) =>
@@ -662,6 +685,28 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         return new Map(rows.map((row) => [row.task, row.reason])) as ReadonlyMap<string, string>;
       });
 
+    /** Appends a fleet event; the store stamps its id and time. */
+    const recordEvent = (event: NewFleetEvent) =>
+      sql`INSERT INTO fleet_events (kind, task, project, text)
+        VALUES (${event.kind}, ${event.task}, ${event.project}, ${event.text})`.pipe(Effect.asVoid);
+
+    /** Decodes event rows; a time the store did not write is a defect. */
+    const eventsOf = Effect.flatMap(rowsOf(FleetEventRow));
+    const stamped = (
+      rows: ReadonlyArray<typeof FleetEventRow.Type>,
+    ): ReadonlyArray<FleetEventRecord> =>
+      rows.map((row) => ({ ...row, at: Option.getOrThrow(parseStored(row.at)) }));
+
+    /** The newest `limit` fleet events, oldest first. */
+    const newestEvents = (limit: number) =>
+      sql`SELECT * FROM (SELECT id, at, kind, task, project, text FROM fleet_events
+          ORDER BY id DESC LIMIT ${limit}) ORDER BY id`.pipe(eventsOf, Effect.map(stamped));
+
+    /** Every fleet event written after the one with id `id`, oldest first. */
+    const eventsAfter = (id: number) =>
+      sql`SELECT id, at, kind, task, project, text FROM fleet_events
+          WHERE id > ${id} ORDER BY id`.pipe(eventsOf, Effect.map(stamped));
+
     /**
      * Writes a hand run and its defects as one transaction, so a run never
      * exists without the defects its review recorded. Answers the run's id.
@@ -700,6 +745,9 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       runsOf,
       recordsOf,
       closedSince,
+      recordEvent,
+      newestEvents,
+      eventsAfter,
       lastStarts,
       closeOpenRuns,
       deleteOpenRunOf,

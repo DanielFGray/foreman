@@ -209,7 +209,7 @@ describe("the readers against a scratch store", () => {
     const started = (event: RunEvent) =>
       run((records) =>
         records.write(
-          id,
+          { id, project: "foreman" },
           stepOf({ id, labels: [], runs: [], charges: [] }, event, {
             ladder: [
               {
