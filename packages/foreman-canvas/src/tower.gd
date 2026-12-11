@@ -40,8 +40,10 @@ func show_tower(next: Dictionary, xf: Transform2D, tilt: float) -> void:
 		for c in [Vector2(-half, -half), Vector2(half, -half), Vector2(half, half), Vector2(-half, half)]:
 			corners.append(xf.basis_xform(c))
 		_dots[token["key"]] = { "at": xf * token["at"] - centre, "side": token["side"], "state": token["state"], "corners": corners }
-	_build()
-	queue_redraw()
+	# A hidden tower is rebuilt when the tilt shows it again.
+	if visible:
+		_build()
+		queue_redraw()
 
 
 ## Whether flat point `point` is on the shape: its footprint or the walls

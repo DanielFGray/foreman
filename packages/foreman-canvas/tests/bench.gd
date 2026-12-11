@@ -11,8 +11,10 @@
 ## readings arriving and tokens moving.
 ##
 ## Vsync is off, so a frame takes as long as it needs. Prints the GPU, p50,
-## p99 and the worst frame. Exits 1 when p99 reaches BUDGET_MS or when fewer
-## than 12 cards went live.
+## p99 and the worst frame, and the mean draw calls and primitives a frame
+## takes: counts that do not vary with the load other programs put on the
+## machine. Exits 1 when p99 reaches BUDGET_MS or when fewer than 12 cards
+## went live.
 ##
 ## Run on a real GPU, in a 1920×1080 window (scripts/bench starts a headless
 ## weston of that size for it):
@@ -110,6 +112,8 @@ func _init() -> void:
 	var process_ms := 0.0
 	var render_cpu_ms := 0.0
 	var render_gpu_ms := 0.0
+	var draw_calls := 0.0
+	var primitives := 0.0
 	var readings := 0
 	while true:
 		await process_frame
@@ -120,6 +124,8 @@ func _init() -> void:
 			process_ms += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
 			render_cpu_ms += RenderingServer.get_frame_setup_time_cpu() + RenderingServer.viewport_get_measured_render_time_cpu(root.get_viewport_rid())
 			render_gpu_ms += RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid())
+			draw_calls += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+			primitives += Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
 		last = now
 		if elapsed >= next_reading:
 			flip = not flip
@@ -137,8 +143,8 @@ func _init() -> void:
 			over += 1
 	print("%d frames over %.0f s, %d readings: p50 %.2f ms, p99 %.2f ms, worst %.2f ms, %d frames at or over %.1f ms" % [
 		times.size(), MEASURE, readings, p50, p99, times[-1], over, BUDGET_MS])
-	print("mean per frame: process %.2f ms, render CPU %.2f ms, render GPU %.2f ms (root viewport)" % [
-		process_ms / times.size(), render_cpu_ms / times.size(), render_gpu_ms / times.size()])
+	print("mean per frame: process %.2f ms, render CPU %.2f ms, render GPU %.2f ms (root viewport), %.0f draw calls, %.0f primitives" % [
+		process_ms / times.size(), render_cpu_ms / times.size(), render_gpu_ms / times.size(), draw_calls / times.size(), primitives / times.size()])
 	var ok := p99 < BUDGET_MS and live_cards >= CARDS
 	finish(0 if ok else 1, "" if ok else "p99 %.2f ms, %d live cards" % [p99, live_cards])
 
