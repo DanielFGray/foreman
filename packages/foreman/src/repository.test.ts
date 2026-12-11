@@ -1617,3 +1617,60 @@ describe("Repository.commitsSince", () => {
     await rm(root, { recursive: true, force: true });
   });
 });
+
+describe("detached worktrees", () => {
+  let repo: string;
+  let folder: string;
+  const g = (cwd: string, ...args: Array<string>) => Bun.$`git -C ${cwd} ${args}`.quiet();
+
+  beforeEach(async () => {
+    repo = await mkdtemp(join(tmpdir(), "foreman-detached-"));
+    folder = `${repo}.trees`;
+    await mkdir(folder);
+    await g(repo, "init", "-q", "-b", "main");
+    await g(repo, "config", "user.email", "foreman@test");
+    await g(repo, "config", "user.name", "foreman");
+    await writeFile(join(repo, "a.txt"), "a\n");
+    await g(repo, "add", "a.txt");
+    await g(repo, "commit", "-qm", "initial");
+  });
+  afterEach(() =>
+    Promise.all([repo, folder].map((path) => rm(path, { recursive: true, force: true }))),
+  );
+
+  const stray = () => run((repository) => repository.detachedWorktrees(repo, folder));
+  const removeIfSpent = (path: string) => run((repository) => repository.removeIfSpent(repo, path));
+
+  test("lists a worktree with no branch under the folder, and none elsewhere", async () => {
+    const tree = join(folder, "ts-done");
+    await g(repo, "worktree", "add", "--detach", tree);
+    await g(repo, "worktree", "add", "-b", "foreman/ts-live", join(folder, "ts-live"));
+    await g(repo, "worktree", "add", "--detach", `${repo}.elsewhere`);
+
+    expect(await stray()).toEqual([tree]);
+    await rm(`${repo}.elsewhere`, { recursive: true, force: true });
+  });
+
+  test("removes a clean detached worktree whose commit a branch holds", async () => {
+    const tree = join(folder, "ts-done");
+    await g(repo, "worktree", "add", "--detach", tree);
+
+    expect(await removeIfSpent(tree)).toBe(true);
+    expect(await stray()).toEqual([]);
+  });
+
+  test("keeps a worktree with uncommitted work, and one whose commit no branch holds", async () => {
+    const dirty = join(folder, "ts-dirty");
+    await g(repo, "worktree", "add", "--detach", dirty);
+    await writeFile(join(dirty, "notes.txt"), "unsaved\n");
+    const lonely = join(folder, "ts-lonely");
+    await g(repo, "worktree", "add", "--detach", lonely);
+    await writeFile(join(lonely, "b.txt"), "b\n");
+    await g(lonely, "add", "b.txt");
+    await g(lonely, "commit", "-qm", "only here");
+
+    expect(await removeIfSpent(dirty)).toBe(false);
+    expect(await removeIfSpent(lonely)).toBe(false);
+    expect((await stray()).toSorted()).toEqual([dirty, lonely]);
+  });
+});

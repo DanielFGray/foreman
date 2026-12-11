@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { BunServices } from "@effect/platform-bun";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   Console,
   Duration,
@@ -29,7 +29,7 @@ import { rowsForView, type ColumnRow } from "./view.ts";
 import type { Action } from "./view-names.ts";
 import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
 import { FleetError, PathsError, RepositoryError } from "./errors.ts";
-import { directoryFor, Paths, resolve } from "./paths.ts";
+import { directoryFor, Paths, resolve, worktreeIn } from "./paths.ts";
 import { Settings } from "./config.ts";
 import { hcSignals, Signals } from "./signals.ts";
 import {
@@ -196,6 +196,9 @@ class World {
   /** Checkouts that are no longer on disk. */
   readonly absent = new Set<string>();
   readonly removed: string[] = [];
+  /** Detached worktrees the fake checkout lists, and the ones the sweep removed. */
+  readonly detached: string[] = [];
+  readonly removedDetached: string[] = [];
   readonly notifications: string[] = [];
   readonly logs: Array<[string, string]> = [];
   /** The ref each landing merged, in order: the approved commit, never a branch name. */
@@ -638,6 +641,12 @@ class World {
       }),
     // Worktrees are the fleet adapter's concern; the world's fleet is faked whole.
     worktrees: () => Effect.die("unused"),
+    detachedWorktrees: () => Effect.succeed([...this.detached]),
+    removeIfSpent: (_directory: string, path: string) =>
+      this.write("repository.removeIfSpent", () => {
+        this.removedDetached.push(path);
+        return true;
+      }),
     addWorktree: () => Effect.die("unused"),
     removeWorktree: () => Effect.die("unused"),
     restoreBranch: () => Effect.die("unused"),
@@ -1046,6 +1055,19 @@ describe("Dispatcher tick", () => {
     expect(world.branches.has("foreman/ts-swept")).toBe(false);
     expect(world.branches.has("foreman/ts-kept")).toBe(true);
     expect(world.removed).toEqual(["foreman/ts-swept"]);
+  });
+
+  test("removes the detached worktree of a closed task and keeps a live task's", async () => {
+    const folder = dirname(worktreeIn(resolve().checkouts, "test", "any"));
+    const world = new World(
+      item("ts-closed", "done", []),
+      item("ts-live", "in_progress", [], "test", [authorDone("cheap")]),
+    );
+    world.detached.push(`${folder}/ts-closed`, `${folder}/ts-live`);
+
+    await tick(world);
+
+    expect(world.removedDetached).toEqual([`${folder}/ts-closed`]);
   });
 
   test("keeps a merged branch whose task the store reports live, though no list holds it", async () => {

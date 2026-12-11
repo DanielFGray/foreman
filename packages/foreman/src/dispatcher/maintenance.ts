@@ -1,8 +1,10 @@
+import { dirname } from "node:path";
 import { DateTime, Effect, Option } from "effect";
 import { Settings } from "../config.ts";
 import { type Schedule, schedulesOf } from "../policy.ts";
 import { Prompts } from "../prompt.ts";
 import { Records, scheduleLabel } from "../records.ts";
+import { Paths, worktreeIn } from "../paths.ts";
 import { Repository } from "../repository.ts";
 import { Tracker } from "../tracker.ts";
 import { authoredBy, reviewedBy } from "../lap.ts";
@@ -25,6 +27,7 @@ export const makeMaintenance = Effect.gen(function* () {
   const tracker = yield* Tracker;
   const repository = yield* Repository;
   const prompts = yield* Prompts;
+  const paths = yield* Paths;
   const { teardown } = yield* makeWorkspaces;
 
   /**
@@ -58,8 +61,42 @@ export const makeMaintenance = Effect.gen(function* () {
       ),
     );
 
+  /**
+   * Removes the worktrees of closed tasks that no branch names: one left
+   * detached has no ref for the branch sweep to find it by, so its folder
+   * under the checkouts directory is the only handle.
+   */
+  const tidyDetached = (project: Interpretation["projects"][number]) =>
+    Effect.gen(function* () {
+      const folder = dirname(worktreeIn(paths.checkouts, project.name, "any"));
+      const stray = yield* repository.detachedWorktrees(project.directory, folder);
+      yield* Effect.forEach(
+        stray,
+        (path) =>
+          closedNow(path.slice(folder.length + 1)).pipe(
+            Effect.flatMap((closed) =>
+              closed ? repository.removeIfSpent(project.directory, path) : Effect.succeed(false),
+            ),
+            Effect.flatMap((removed) =>
+              removed
+                ? Effect.logInfo(`removed detached worktree ${path} in ${project.name}`)
+                : Effect.void,
+            ),
+            Effect.catch((error) =>
+              Effect.logWarning(`removing worktree ${path} in ${project.name} failed: ${error}`),
+            ),
+          ),
+        { discard: true },
+      );
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning(`reading worktrees of ${project.name} failed: ${error}`),
+      ),
+    );
+
   const tidy = (current: Interpretation) =>
     Effect.gen(function* () {
+      yield* Effect.forEach(current.projects, tidyDetached, { discard: true });
       yield* Effect.forEach(
         current.prunable,
         (entry) =>
