@@ -519,6 +519,68 @@ const ClaudeUsage = S.Struct({
   extra_usage: S.optional(S.NullOr(ClaudeWindow)),
 });
 
+const claudeAllowance = (
+  window: string,
+  minutes: number | undefined,
+  limit: S.Schema.Type<typeof ClaudeWindow> | null | undefined,
+): ReadonlyArray<Allowance> =>
+  limit === undefined || limit === null || typeof limit.utilization !== "number"
+    ? []
+    : [
+        {
+          window,
+          minutes,
+          usedPercent: limit.utilization,
+          resetsAt:
+            limit.resets_at === undefined || limit.resets_at === null
+              ? undefined
+              : new Date(limit.resets_at),
+        },
+      ];
+
+/**
+ * Reads the usage endpoint's answer. Every field of the reply is optional, so
+ * an error body or a reshaped reply decodes cleanly with no windows in it; an
+ * empty list would then read as room, so a reply that carries no window is a
+ * transient failure instead.
+ */
+export const claudeUsageFrom = (
+  provider: string,
+  plan: string | undefined,
+  status: number,
+  body: unknown,
+): Effect.Effect<Usage, QuotaError | S.SchemaError> =>
+  Effect.gen(function* () {
+    if (status === 401) {
+      return yield* new QuotaError({
+        provider,
+        detail: "claude oauth token expired — run claude once to refresh it",
+        permanent: true,
+      });
+    }
+    if (status < 200 || status >= 300) {
+      return yield* new QuotaError({
+        provider,
+        detail: `the usage endpoint answered ${status}`,
+        permanent: false,
+      });
+    }
+    const usage = yield* S.decodeUnknownEffect(ClaudeUsage)(body);
+    const allowances = [
+      claudeAllowance("five_hour", 300, usage.five_hour),
+      claudeAllowance("seven_day", 10080, usage.seven_day),
+      claudeAllowance("extra_usage (credits)", undefined, usage.extra_usage),
+    ].flat();
+    if (allowances.length === 0) {
+      return yield* new QuotaError({
+        provider,
+        detail: "the usage endpoint answered with no windows",
+        permanent: false,
+      });
+    }
+    return { provider, plan, allowances } satisfies Usage;
+  });
+
 /**
  * Claude states a plan's remaining allowance only to a signed-in client, and
  * the signed-in client is `claude` itself.
@@ -536,25 +598,6 @@ const claudeProbe = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const fs = yield* FileSystem.FileSystem;
 
-  const allowanceOf = (
-    window: string,
-    minutes: number | undefined,
-    limit: S.Schema.Type<typeof ClaudeWindow> | null | undefined,
-  ): ReadonlyArray<Allowance> =>
-    limit === undefined || limit === null || typeof limit.utilization !== "number"
-      ? []
-      : [
-          {
-            window,
-            minutes,
-            usedPercent: limit.utilization,
-            resetsAt:
-              limit.resets_at === undefined || limit.resets_at === null
-                ? undefined
-                : new Date(limit.resets_at),
-          },
-        ];
-
   return (provider: string): Effect.Effect<Usage, QuotaError> =>
     Effect.gen(function* () {
       const home = process.env["HOME"] ?? "";
@@ -568,23 +611,12 @@ const claudeProbe = Effect.gen(function* () {
           HttpClientRequest.setHeader("User-Agent", "claude-cli/2.1.0 (external, cli)"),
         ),
       );
-      if (response.status === 401) {
-        return yield* new QuotaError({
-          provider,
-          detail: "claude oauth token expired — run claude once to refresh it",
-          permanent: true,
-        });
-      }
-      const usage = yield* S.decodeUnknownEffect(ClaudeUsage)(yield* response.json);
-      return {
+      return yield* claudeUsageFrom(
         provider,
-        plan: decoded.claudeAiOauth.subscriptionType ?? undefined,
-        allowances: [
-          allowanceOf("five_hour", 300, usage.five_hour),
-          allowanceOf("seven_day", 10080, usage.seven_day),
-          allowanceOf("extra_usage (credits)", undefined, usage.extra_usage),
-        ].flat(),
-      } satisfies Usage;
+        decoded.claudeAiOauth.subscriptionType ?? undefined,
+        response.status,
+        yield* response.json,
+      );
     }).pipe(Effect.mapError((cause) => asQuotaError(provider, cause)));
 });
 

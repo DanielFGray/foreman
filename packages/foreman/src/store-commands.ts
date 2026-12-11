@@ -5,6 +5,8 @@ import { notesLines, RunSummary, summarizeRuns } from "./run-summary.ts";
 import { callerReference, Records } from "./records.ts";
 import { recordCommand } from "./runs-record.ts";
 import { Tracker } from "./tracker.ts";
+import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
+import { setNext } from "./policy.ts";
 import { PublishedRow } from "./published-schema.ts";
 import { breakNotes, queueOf, queueRowsOf } from "./host.ts";
 import { Refused } from "./errors.ts";
@@ -46,6 +48,24 @@ const project = Flag.String("project").pipe(
 export const taskQueue = (input: { readonly project: Option.Option<string> }) =>
   queueOf(input.project);
 
+const nextIds = Argument.String("id").pipe(
+  Argument.withDescription("A task id; none clears the operator's order"),
+  Argument.atLeast(0),
+);
+
+/** Sets the operator's order, which the queue takes before its own ranking. */
+const queueNext = Command.make("next", { ids: nextIds }, ({ ids }) =>
+  updatePolicy(policyPath(), (policy) => setNext(policy, ids)).pipe(
+    Effect.flatMap((policy) =>
+      Console.log(policy.next.length === 0 ? "operator order cleared" : policy.next.join("\n")),
+    ),
+  ),
+).pipe(
+  Command.withDescription(
+    "Put these tasks first in the queue, in this order; the dispatcher drops each once it starts or closes",
+  ),
+);
+
 /** The queue in the order the fleet would dispatch it. */
 export const queueCommand = Command.make("queue", { json, project }, (args) =>
   Effect.gen(function* () {
@@ -63,11 +83,19 @@ export const queueCommand = Command.make("queue", { json, project }, (args) =>
       }
     }
     if (queue.length === 0) return yield* Console.log("queue empty");
+    // The operator's order leads the queue (`queueFrom`), so the lines that
+    // start with it are the ones it names.
+    const { policy } = yield* readPolicy(policyPath());
+    const chosen = queue.filter((task) => policy.next.includes(task.id)).length;
+    if (chosen > 0) yield* Console.log(`operator order: first ${chosen}`);
     for (const task of queue) {
       yield* Console.log(`${task.id} [${task.project}] p${task.priority} ${task.title}`);
     }
   }),
-).pipe(Command.withDescription("Print the ready queue in the order the fleet would dispatch it"));
+).pipe(
+  Command.withDescription("Print the ready queue in the order the fleet would dispatch it"),
+  Command.withSubcommands([queueNext]),
+);
 
 const id = Argument.String("id").pipe(Argument.withDescription("A task id"));
 

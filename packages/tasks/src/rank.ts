@@ -8,6 +8,9 @@
  * backlog states priority in three coarse bands, so age alone would otherwise
  * decide nearly everything, and age is only the order work was filed in.
  *
+ * A task the operator chose scores below every other, by its place in their
+ * list: the operator's order is a term of the score, not a second sort.
+ *
  * Tasks whose scores lie within half a band of the best remaining one are taken
  * round-robin by project, so one project with a long backlog does not starve the
  * others.
@@ -25,6 +28,13 @@ const DEFECT_CREDIT = AGING_PER_DAY * (AGING_CAP_DAYS + 1);
 /** The same ceiling as a defect, so no second constant has to be justified. */
 const EPIC_CLOSE_CREDIT = DEFECT_CREDIT;
 
+/**
+ * Beyond any score the other terms can reach, so an operator's choice leads.
+ * Consecutive choices differ by more than `ROTATION_WINDOW`, so each is its own
+ * rotation window and the operator's order holds across projects.
+ */
+const CHOSEN_CREDIT = 1000;
+
 export interface Rankable {
   readonly priority: number;
   readonly project: string;
@@ -34,16 +44,19 @@ export interface Rankable {
 
 /**
  * Ranks `items`, best first. `epicDone` is the fraction of each item's epic that
- * is done, 0 for an item under no epic. The sort is stable, so the caller's
+ * is done, 0 for an item under no epic. `chosenAt` is an item's place in the
+ * operator's own order, 0 first, or undefined when the operator did not choose
+ * it; chosen items go first, in that order. The sort is stable, so the caller's
  * order decides exact ties.
  */
 export const rank = <A extends Rankable>(
   items: ReadonlyArray<A>,
   now: Date,
   epicDone: (item: A) => number = () => 0,
+  chosenAt: (item: A) => number | undefined = () => undefined,
 ): ReadonlyArray<A> => {
   const scored = items
-    .map((item) => ({ item, score: scoreOf(item, now, epicDone(item)) }))
+    .map((item) => ({ item, score: scoreOf(item, now, epicDone(item), chosenAt(item)) }))
     .sort((left, right) => left.score - right.score);
   const picked: Array<A> = [];
   for (let start = 0; start < scored.length;) {
@@ -78,7 +91,13 @@ export const rank = <A extends Rankable>(
  * a quarter of the ceiling, a 90% epic nine tenths. Linear growth would let a
  * half-finished epic outrank unrelated priority-1 work.
  */
-export const scoreOf = (item: Rankable, now: Date, epicDone: number): number => {
+export const scoreOf = (
+  item: Rankable,
+  now: Date,
+  epicDone: number,
+  chosenAt: number | undefined = undefined,
+): number => {
+  if (chosenAt !== undefined) return chosenAt - CHOSEN_CREDIT;
   const ageDays = Math.max(0, now.getTime() - item.createdAt.getTime()) / DAY_MS;
   return (
     item.priority -

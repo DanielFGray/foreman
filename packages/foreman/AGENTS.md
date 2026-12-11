@@ -63,7 +63,9 @@ the pipelines file (`src/pipeline-file.ts`), the drafts file beside it
 Schemas and pure rules in `src/command-kinds.ts`) and the instructions files in
 `prompts/` beside them (`src/prompt.ts`) are the only durable things foreman
 holds, because nothing in the world records the operator's intention. The
-policy holds `paused`, `slots`, a default for each spending step
+policy holds `paused`, `slots`, `next` (task ids the queue takes first, in
+the operator's order, set with `foreman queue next`; the dispatcher drops an id
+once its task starts, closes or is gone), a default for each spending step
 (`author`, `climb`, `review`, `publish`, `land`)
 (`on` runs it, `ask` holds it for one approval per task, `off` does nothing),
 and `scopes`: a mode for any step on one epic or task, and `projects`: a
@@ -516,6 +518,10 @@ deliberately exceeds it — a backlog states priority in three coarse bands, so
 nearly everything lands in one band where age alone decides, and age is the
 order work was filed, not what it is.
 
+A task listed in the policy's `next` takes a credit past every other term, one
+rotation window apart, so the operator's order leads and the project rotation
+cannot reorder it.
+
 New rules belong in that score, not beside it. A second sort key ahead of it
 would have to restate what the score already says about priority and age, and the
 project rotation reads the score to decide which tasks are close enough to
@@ -570,9 +576,10 @@ which stays true however the ladder is edited afterwards.
 - **A park is the one durable way into the operator's column.** Only foreman
   writes one, when a block parks a task or no reviewer is left. Everything else
   there is derived, so it clears itself when a rung is added or an account
-  resets. `descend` takes back the park first and then the charges, one level
-  per call, which is how the operator's column is left without an answer
-  action. Work that is not ready for an agent is a `draft`, not a park.
+  resets. `descend` takes back the park, and in the same call the charges at
+  the highest charged level when those would still leave the task in the
+  operator's column; after that it takes back one level per call. That is how
+  the operator's column is left without an answer action. Work that is not ready for an agent is a `draft`, not a park.
 - **Every label foreman reads is `<kind>:<value>`** (`size:N`,
   `diagnosing:<intent>`). Rung names contain hyphens, so only a separator no
   name holds can be split without guessing. `kindOf` and `valueOf` in

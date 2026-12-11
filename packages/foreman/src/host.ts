@@ -130,16 +130,13 @@ export const queueOf = (project: Option.Option<string>) =>
   Effect.gen(function* () {
     const records = yield* Records;
     const paths = yield* Paths;
-    const projects = yield* Option.match(project, {
-      onSome: (name) => Effect.succeed([name]),
+    const { policy } = yield* readPolicy(paths.policy);
+    const projects = Option.match(project, {
+      onSome: (name) => [name],
       onNone: () =>
-        readPolicy(paths.policy).pipe(
-          Effect.map(({ policy }) =>
-            projectSet(policy)
-              .filter((registered) => !registered.removing)
-              .map(({ name }) => name),
-          ),
-        ),
+        projectSet(policy)
+          .filter((registered) => !registered.removing)
+          .map(({ name }) => name),
     });
     const ready = yield* records.ready(project);
     const epics = yield* records.epicsOver(ready);
@@ -149,6 +146,7 @@ export const queueOf = (project: Option.Option<string>) =>
       projects,
       epics,
       failed: new Set(),
+      next: policy.next,
       now: new Date(),
     });
     return { queue, epics };

@@ -6,7 +6,14 @@ import { Paths } from "../paths.ts";
 import { Records } from "../records.ts";
 import { Signals } from "../signals.ts";
 import { burstWait, gapWait } from "./pacing.ts";
-import { closedScopeIds, dropClosedScopes, modeOf, unregisterProjects } from "../policy.ts";
+import {
+  closedScopeIds,
+  dropClosedScopes,
+  dropNext,
+  modeOf,
+  spentNextIds,
+  unregisterProjects,
+} from "../policy.ts";
 import { drainedOf } from "./drain.ts";
 import { makeCommands } from "./commands.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -113,6 +120,12 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
           if (closed.length > 0) {
             yield* writePolicy((policy) => dropClosedScopes(policy, new Set(closed)));
           }
+        }
+        // The operator's order drops each task as it starts or closes, for the
+        // same reason, and on the same single write path.
+        if (current.policy.next.length > 0) {
+          const spent = yield* spentNextIds(current.policy, records.lookup);
+          if (spent.length > 0) yield* writePolicy((policy) => dropNext(policy, new Set(spent)));
         }
         // A draining project with nothing left under way loses its registration.
         const drained = drainedOf(current);

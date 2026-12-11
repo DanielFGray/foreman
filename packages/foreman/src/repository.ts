@@ -1274,6 +1274,42 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         gitOutput(directory, "worktree", "list", "--porcelain").pipe(Effect.map(worktreesOf)),
 
       /**
+       * The linked worktrees under `folder` with no branch out, which no
+       * branch sweep can reach: nothing names them but their path.
+       */
+      detachedWorktrees: (directory: string, folder: string) =>
+        gitOutput(directory, "worktree", "list", "--porcelain").pipe(
+          Effect.map((listed) =>
+            worktreesOf(listed)
+              .slice(1)
+              .filter(
+                (worktree) =>
+                  worktree.branch === undefined &&
+                  !worktree.prunable &&
+                  worktree.path.startsWith(`${folder}/`),
+              )
+              .map((worktree) => worktree.path),
+          ),
+        ),
+
+      /**
+       * Removes a detached worktree, and says whether it went. It stays when
+       * it holds uncommitted or untracked work (the non-forced remove
+       * refuses), or when its HEAD is on no branch: those commits would be
+       * reachable from nothing but the reflog. A refusal is an answer, never
+       * an error.
+       */
+      removeIfSpent: (directory: string, path: string) =>
+        Effect.gen(function* () {
+          const head = yield* git(path, "rev-parse", "HEAD");
+          if (head.exitCode !== 0) return false;
+          const held = yield* git(directory, "branch", "--all", "--contains", head.stdout.trim());
+          if (held.exitCode !== 0 || held.stdout.trim() === "") return false;
+          const removed = yield* git(directory, "worktree", "remove", path);
+          return removed.exitCode === 0;
+        }),
+
+      /**
        * Makes a task's worktree at `path` with `branch` out, cutting the
        * branch when it does not exist yet from the tip of its target: `onto`,
        * the branch its route lands on, else the branch the checkout has out.

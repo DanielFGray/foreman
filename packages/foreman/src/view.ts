@@ -419,6 +419,12 @@ const activeRow = (
 ): ColumnRow => {
   const placement = state.placed.find((entry) => entry.task.id === task.id)?.placement;
   const step = placement === undefined ? undefined : blockOf(placement);
+  // A claim between two agents waits at the gates before the next one; the
+  // step a gate holds is what explains why no agent is running.
+  const held =
+    placement?._tag === "At" && placement.state === "waiting"
+      ? placement.gates.map((gate) => gate.step)
+      : [];
   return {
     column,
     key: task.id,
@@ -427,7 +433,11 @@ const activeRow = (
     // With no worker to watch, how long the task has been still is the one
     // sign of whether anybody is on it.
     detail: joined([
-      step === undefined ? undefined : `at ${step}`,
+      held.length > 0
+        ? `held at ${held.join(", ")}`
+        : step === undefined
+          ? undefined
+          : `at ${step}`,
       worker === undefined ? idleOf(task, state) : undefined,
     ]),
     task,

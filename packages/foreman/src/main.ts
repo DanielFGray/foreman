@@ -163,7 +163,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(modelsCommand, Registry.layer),
     Command.provide(reviewersCommand, Registry.layer),
     Command.provide(statsCommand, storeServices),
-    Command.provide(queueCommand, Layer.merge(storeServices, Quota.Default)),
+    Command.provide(queueCommand, Layer.mergeAll(storeServices, Quota.Default, HcFleet)),
     Command.provide(showCommand, storeServices),
     Command.provide(logCommand, storeServices),
     Command.provide(blocksCommand, storeServices),

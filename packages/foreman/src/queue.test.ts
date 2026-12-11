@@ -190,6 +190,26 @@ describe("queueFrom", () => {
     expect(split.yours).toEqual([]);
   });
 
+  test("the operator's order goes first, whatever the scores and projects", () => {
+    // Nine tasks of two projects at priority 1, and a priority-3 chore of each
+    // project that the operator chose: the chore leads, in the operator's order.
+    const crowd = Array.from({ length: 9 }, (_, index) =>
+      task(`urgent-${index}`, index % 2 === 0 ? "a" : "b", 1, now, ["bug"]),
+    );
+    const split = queueFrom({
+      ...reading([...crowd, task("chore-a", "a", 3), task("chore-b", "b", 3)]),
+      projects: ["a", "b"],
+      next: ["chore-b", "chore-a"],
+    });
+    expect(ids(split.queue).slice(0, 2)).toEqual(["chore-b", "chore-a"]);
+    expect(split.queue).toHaveLength(11);
+  });
+
+  test("an id in the operator's order that is not ready is passed over", () => {
+    const split = queueFrom({ ...reading([task("ok", "a", 1)]), next: ["gone", "ok"] });
+    expect(ids(split.queue)).toEqual(["ok"]);
+  });
+
   test("leaves out projects that take no new work", () => {
     const split = queueFrom(
       reading([task("elsewhere", "b", 1), { ...task("asked", "b", 1), parked: "asked" }]),

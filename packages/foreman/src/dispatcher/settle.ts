@@ -274,7 +274,9 @@ export const makeSettle = Effect.gen(function* () {
             placement?._tag === "At" &&
             placement.state === "waiting"
           ) &&
-          worker.state !== "working"
+          // A canceled task's agent has no work left to finish: the operator
+          // ended the task, so a live pane is torn down with its workspace.
+          (worker.state !== "working" || task.status === "canceled")
         );
       }),
       ({ task, worker, kind }) =>

@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { BunServices } from "@effect/platform-bun";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   Console,
   Duration,
@@ -25,11 +25,11 @@ import { policyPath, updatePolicy } from "./policy-file.ts";
 import { projectRemove } from "./project-command.ts";
 import { Dispatcher, type DecisionCause } from "./dispatcher/index.ts";
 import { performCancel, performIntervene, performRequeueFresh, rowFor } from "./actions.ts";
-import type { ColumnRow } from "./view.ts";
+import { rowsForView, type ColumnRow } from "./view.ts";
 import type { Action } from "./view-names.ts";
 import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
 import { FleetError, PathsError, RepositoryError } from "./errors.ts";
-import { directoryFor, Paths, resolve } from "./paths.ts";
+import { directoryFor, Paths, resolve, worktreeIn } from "./paths.ts";
 import { Settings } from "./config.ts";
 import { hcSignals, Signals } from "./signals.ts";
 import {
@@ -60,7 +60,7 @@ import {
 import type { Ending, NewRunInput, Role, RunRecord } from "tasks";
 import { authoredBy, reviewFailedBy } from "./lap.ts";
 import { authorRun, authorDone, charged, reviewRun, stoppedRun, withRuns } from "./task-fixture.ts";
-import type { Ladder } from "./ladder.ts";
+import { authorFor, type Ladder } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
 import { pipelineCommand } from "./pipeline-command.ts";
 import { type AgentNode, type Pipeline, type PipelineNode, place } from "./pipeline.ts";
@@ -196,6 +196,9 @@ class World {
   /** Checkouts that are no longer on disk. */
   readonly absent = new Set<string>();
   readonly removed: string[] = [];
+  /** Detached worktrees the fake checkout lists, and the ones the sweep removed. */
+  readonly detached: string[] = [];
+  readonly removedDetached: string[] = [];
   readonly notifications: string[] = [];
   readonly logs: Array<[string, string]> = [];
   /** The ref each landing merged, in order: the approved commit, never a branch name. */
@@ -638,6 +641,12 @@ class World {
       }),
     // Worktrees are the fleet adapter's concern; the world's fleet is faked whole.
     worktrees: () => Effect.die("unused"),
+    detachedWorktrees: () => Effect.succeed([...this.detached]),
+    removeIfSpent: (_directory: string, path: string) =>
+      this.write("repository.removeIfSpent", () => {
+        this.removedDetached.push(path);
+        return true;
+      }),
     addWorktree: () => Effect.die("unused"),
     removeWorktree: () => Effect.die("unused"),
     restoreBranch: () => Effect.die("unused"),
@@ -1046,6 +1055,19 @@ describe("Dispatcher tick", () => {
     expect(world.branches.has("foreman/ts-swept")).toBe(false);
     expect(world.branches.has("foreman/ts-kept")).toBe(true);
     expect(world.removed).toEqual(["foreman/ts-swept"]);
+  });
+
+  test("removes the detached worktree of a closed task and keeps a live task's", async () => {
+    const folder = dirname(worktreeIn(resolve().checkouts, "test", "any"));
+    const world = new World(
+      item("ts-closed", "done", []),
+      item("ts-live", "in_progress", [], "test", [authorDone("cheap")]),
+    );
+    world.detached.push(`${folder}/ts-closed`, `${folder}/ts-live`);
+
+    await tick(world);
+
+    expect(world.removedDetached).toEqual([`${folder}/ts-closed`]);
   });
 
   test("keeps a merged branch whose task the store reports live, though no list holds it", async () => {
@@ -1869,6 +1891,19 @@ describe("a fleet that is not running", () => {
     await tick(world);
 
     expect(JSON.parse(policyText()).scopes).toEqual({ "ts-queued": { author: "on" } });
+  });
+
+  test("a running tick drops a task from the operator's order once it is gone or started", async () => {
+    usePolicy({
+      slots: 5,
+      default: { author: "off", climb: "off", review: "off", land: "on" } as const,
+      next: ["ts-nowhere", "ts-queued"],
+    });
+    const world = busy();
+
+    await tick(world);
+
+    expect(JSON.parse(policyText()).next).toEqual(["ts-queued"]);
   });
 
   test("a project whose tracker does not answer takes no step and orphans no worker", async () => {
@@ -3683,6 +3718,17 @@ describe("a route's workspace blocks", () => {
 
     expect(world.closed).toEqual([task.id]);
   });
+
+  test("a canceled task's live agent is ended and its workspace closed", async () => {
+    draw(BRANCH_ONLY);
+    const task = item("ts-cancel-live", "canceled", [], "test", [authorRun("cheap")]);
+    const world = new World(task);
+    world.workers.set(task.id, worker(task.id, "author", "working"));
+
+    await tick(world);
+
+    expect(world.closed).toEqual([task.id]);
+  });
 });
 
 describe("a reviewer that stops without naming an exit, and one that names returned", () => {
@@ -3965,6 +4011,32 @@ describe("a drawn pipeline", () => {
 
     expect(world.spawned).toEqual([["ts-renamed", "review"]]);
     expect((await readingOf(world)).decisions).toEqual([]);
+  });
+
+  test("a returned review held at a climb gate that is off is no vanished author", async () => {
+    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, climb: "off" } });
+    const world = new World({
+      ...item("ts-held", "in_progress", [], "test", [
+        authorDone("cheap", "c1"),
+        reviewRun("dear", { ending: "returned", commit: "c1", open: false }),
+      ]),
+      charges: [charged("cheap")],
+    });
+    world.workers.set("ts-held", worker("ts-held", "author", "gone"));
+    world.branches.set("foreman/ts-held", {
+      branch: "foreman/ts-held",
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    const reading = await readingOf(world);
+
+    expect(reading.decisions).toEqual([]);
+    expect(reading.working.map((row) => row.task.id)).toEqual(["ts-held"]);
+    expect(rowsForView("working", reading).map((row) => row.detail)).toEqual([
+      expect.stringContaining("held at climb"),
+    ]);
   });
 
   test("a task whose last exit the drawing lost is a decision, not placed from its source", async () => {
@@ -4999,6 +5071,24 @@ describe("ladder levels", () => {
     );
 
     expect([...world.tasks.values()].map(failuresOf)).toEqual([["low"]]);
+  });
+
+  test("descend on a parked task whose charges exhaust the ladder leaves it dispatchable", async () => {
+    const task = {
+      ...item("ts-yours", "open", []),
+      parked: "reviewer stopped without a verdict",
+      charges: [charged("low"), charged("one"), charged("high")],
+    };
+    const world = new World(task);
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) => dispatcher.descend(task)).pipe(
+        Effect.provide(layerFor(world)),
+      ),
+    );
+
+    const left = world.tasks.get("ts-yours")!;
+    expect(left.parked).toBeUndefined();
+    expect(authorFor(LEVELS, failuresOf(left))._tag).toBe("Dispatch");
   });
 });
 
