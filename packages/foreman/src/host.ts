@@ -24,7 +24,7 @@ import { Paths } from "./paths.ts";
 import { publishedOf, publishedQueue } from "./published.ts";
 import { readPolicy } from "./policy-file.ts";
 import { Machine } from "./machine.ts";
-import { breakLabel } from "./view.ts";
+import { breakLabel } from "./format.ts";
 import { breakOf, pacedSeats, Quota, walledSeats } from "./quota.ts";
 import { authorFor, providersOf, rungsOn } from "./ladder.ts";
 import { queueFrom } from "./queue.ts";

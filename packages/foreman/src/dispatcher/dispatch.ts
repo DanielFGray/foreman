@@ -14,7 +14,7 @@ import { Tracker } from "../tracker.ts";
 import { instrumentRun, runFor, spawnAs } from "./agents.ts";
 import type { Dispatchable } from "./dispatch-plan.ts";
 import { DispatcherState, makeFailures } from "./state.ts";
-import { type Authored, noAuthorBlock, noSeat, type Park } from "./model.ts";
+import { type Authored, breakEndFor, noAuthorBlock, noSeat, type Park } from "./model.ts";
 import { runningPipeline } from "./placement.ts";
 import { makeRunActions } from "./run-actions.ts";
 import { makePolicyModule } from "./policy.ts";
@@ -138,7 +138,7 @@ export const makeDispatch = Effect.gen(function* () {
     );
     if (choice._tag !== "Dispatch") {
       yield* Effect.logInfo(
-        `${block.role} of ${task.id} at ${block.id} deferred: ${noSeat(block.role, block.model, choice._tag)}`,
+        `${block.role} of ${task.id} at ${block.id} deferred: ${noSeat(block.role, block.model, choice._tag, block.role === "author" ? breakEndFor(providers, block.model) : undefined)}`,
       );
     }
     return choice;
@@ -201,7 +201,13 @@ export const makeDispatch = Effect.gen(function* () {
     // has them, so only it spreads.
     const choice = yield* seatFor(task, block, seats, drawn, started);
     if (choice._tag !== "Dispatch") {
-      return { _tag: "NoSeat", seat: choice._tag, model: block.model } satisfies Authored;
+      const { providers } = yield* SubscriptionRef.get(state);
+      return {
+        _tag: "NoSeat",
+        seat: choice._tag,
+        model: block.model,
+        breakEnd: breakEndFor(providers, block.model),
+      } satisfies Authored;
     }
     return yield* authorAt(task, choice.seat, block, seats);
   });

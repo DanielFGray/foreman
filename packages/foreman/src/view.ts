@@ -13,8 +13,8 @@ import type {
 } from "./dispatcher/index.ts";
 import { reviewedBy } from "./lap.ts";
 import { blockOf } from "./pipeline.ts";
-import { exhausted, type Allowance, type Break } from "./quota.ts";
-import { clockLabel, idleLabel, resetsLabel, usedLabel } from "./format.ts";
+import { exhausted, type Allowance } from "./quota.ts";
+import { breakLabel, idleLabel, resetsLabel, usedLabel } from "./format.ts";
 import type { Worker } from "./fleet.ts";
 import { diagnosticIntent, failuresOf, needsYou, type EpicProgress, type Item } from "./records.ts";
 
@@ -658,15 +658,6 @@ const quotaRow = (provider: Provider): ColumnRow => {
     committed: false,
   };
 };
-
-/** Why no author starts on an account: when the break ends and the windows that put it there. */
-export const breakLabel = (onBreak: Break, now: Date = new Date()): string =>
-  `on break until ${clockLabel(onBreak.until, now)}: ${onBreak.windows
-    .map(
-      (over) =>
-        `${over.window} ${usedLabel(over.usedPercent)} used, ${usedLabel(over.elapsedPercent)} elapsed`,
-    )
-    .join(", ")}`;
 
 const windowLabel = (allowance: Allowance): string =>
   `${allowance.window} ${usedLabel(allowance.usedPercent)}${
