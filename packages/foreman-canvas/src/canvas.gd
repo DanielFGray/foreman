@@ -93,7 +93,6 @@ var project_of := {}       # address -> the project whose box holds the card
 var spots := FloorPlan.no_spots()   # the operator's places, from foreman's FloorLayout
 var _spots_seen := false   # the FloorLayout stream has answered
 var held := {}             # Terminals.key_of -> Vector2i, grids the operator resized terminals to
-var _kept := {}            # Terminals.key_of -> Vector2, the world size a card keeps through font changes
 var crt := false
 ## The world font size: a terminal's cells are that font's cells against the
 ## floor (FloorPlan). Ctrl+= / Ctrl+- / Ctrl+0 change it.
@@ -424,7 +423,7 @@ func _stand_towers() -> void:
 func _place_labels() -> void:
 	if _scene.is_empty():
 		return
-	var obstacles := _live_boxes() + _hud_boxes()
+	var obstacles := _live_boxes()
 	var views := _world_view_items()
 	var key := [pos, zoom, _scene["labels"].size(), _selected_label(), obstacles, views]
 	if key == _labelled:
@@ -444,18 +443,6 @@ func _live_boxes() -> Array:
 		var card: Node2D = cards[address]
 		if card.is_live():
 			boxes.append(labels.screen_box(Rect2(card.position, card.frame_size()), world_to_screen))
-	return boxes
-
-
-## The screen rectangles of the HUD's own text: the status label (right
-## aligned, so its text ends at the label's right edge) and the plugins' views
-## on the screen's edges. Floor labels stand clear of them.
-func _hud_boxes() -> Array:
-	var boxes: Array = plugins.hud_rects()
-	if hud.visible and hud.text != "":
-		var text := hud.get_minimum_size()
-		var rect := hud.get_global_rect()
-		boxes.append(Rect2(Vector2(rect.end.x - text.x, rect.position.y), text))
 	return boxes
 
 
@@ -755,35 +742,16 @@ func _screen_scale() -> float:
 	return get_viewport().get_final_transform().get_scale().x
 
 
-## Sets the world font size. Each card keeps its size and takes the grid that
-## fits it at the new font, and its terminal is resized to that grid, as a
-## corner drag does. A card's size is kept from the first change, so stepping
-## the font up and back returns the card to the grid it had instead of
-## losing a cell each time. The camera stays where it is.
+## Sets the world font size and lays the cards out again at it. The camera
+## stays where it is.
 func set_font_size(font: int) -> void:
 	_font_note_until = Time.get_ticks_msec() + int(FONT_NOTE_S * 1000.0)
 	if font == font_size:
 		return
-	for address in cards:
-		var key: String = Terminals.key_of(cards[address].record)
-		if not _kept.has(key):
-			_kept[key] = cards[address].size()
 	font_size = font
 	_save_settings()
 	for address in cards:
-		var card: Node2D = cards[address]
-		var key: String = Terminals.key_of(card.record)
-		card.font_size = font_size
-		# No window cap: the card keeps the size it has, even one the canvas
-		# did not size (a terminal larger than the window fits at its own grid).
-		var grid := Cell.grid_for(_kept[key] - Vector2(0, Cell.TITLE_H), font_size)
-		if grid == Terminals.grid_of(card.record):
-			held.erase(key)
-			card.held = Vector2i.ZERO
-		else:
-			held[key] = grid
-			card.held = grid
-	_save_view()
+		cards[address].font_size = font_size
 	_relayout(feed.terminals)
 
 
@@ -1486,7 +1454,6 @@ func _finish_resize() -> void:
 	if grid == Vector2i.ZERO or grid == card.grid():
 		return
 	held[Terminals.key_of(card.record)] = grid
-	_kept.erase(Terminals.key_of(card.record))
 	card.held = grid
 	_save_view()
 	_relayout(feed.terminals)
@@ -1496,7 +1463,6 @@ func _finish_resize() -> void:
 ## it. This runs inside `_on_terminals`, whose relayout places the card.
 func _on_released(address: String) -> void:
 	held.erase(Terminals.key_of(cards[address].record))
-	_kept.erase(Terminals.key_of(cards[address].record))
 	_save_view()
 
 
@@ -1517,7 +1483,6 @@ func close_card(address: String) -> void:
 	if address == typing_card:
 		type_into("")
 	held.erase(Terminals.key_of(card.record))
-	_kept.erase(Terminals.key_of(card.record))
 	_save_view()
 	_edit_places({ "projects": {}, "terminals": { Terminals.key_of(card.record): null } })
 	OS.create_process("sh", PackedStringArray(["-c", "hc kill \"$1\"; hc rm \"$1\"", "sh", address]))

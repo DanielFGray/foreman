@@ -4,7 +4,6 @@
 ## (its Ui node has no url), so a drag's places stay in `canvas.spots`.
 extends SceneTree
 
-const Bands := preload("res://src/bands.gd")
 const Cell := preload("res://src/cell.gd")
 const FloorPlan := preload("res://src/floor_plan.gd")
 const Keymap := preload("res://src/keymap.gd")
@@ -369,26 +368,6 @@ func keymap_tests() -> void:
 	check("and Ctrl+0 resets it", canvas.font_size == Cell.FONT_SIZE)
 	tap(KEY_ESCAPE, false, true)
 	check("Shift+Esc stops typing", canvas.typing_card == "")
-
-	# A font change keeps each card's size and changes its rows and columns,
-	# and the terminal is asked for the new grid (the card holds it).
-	var card = canvas.cards["s0"]
-	var size_before: Vector2 = card.size()
-	var grid_before: Vector2i = card.grid()
-	canvas.set_font_size(Cell.FONT_SIZE + 6)
-	await settle()
-	check("a larger font fits fewer columns and rows", card.grid().x < grid_before.x and card.grid().y < grid_before.y, [card.grid(), grid_before])
-	check("a larger font keeps the card within its size", card.size().x <= size_before.x and card.size().y <= size_before.y, [card.size(), size_before])
-	check("the card holds the new grid, so the terminal is resized to it", card.held == card.grid(), [card.held, card.grid()])
-	canvas.set_font_size(Cell.FONT_SIZE)
-	await settle()
-	check("the font back again returns the card's size", card.size() == size_before and card.grid() == grid_before, [card.size(), card.grid()])
-	check("and the terminal's own grid is no longer held", card.held == Vector2i.ZERO, card.held)
-	canvas.set_font_size(Bands.FONT_MAX)
-	await settle()
-	check("at the largest font no card is larger than it was", canvas.cards.values().all(func(c): return c.size().x <= size_before.x and c.size().y <= size_before.y), card.size())
-	canvas.set_font_size(Cell.FONT_SIZE)
-	await settle()
 
 	# A plugin's chord is rebindable: keys.json named it before the view opened.
 	var fired := []
