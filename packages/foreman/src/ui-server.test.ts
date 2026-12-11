@@ -28,6 +28,8 @@ import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { Records } from "./records.ts";
 import { Repository } from "./repository.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
+import { stepModesFor, DEFAULT_POLICY } from "./policy.ts";
+import { taskQueue } from "./store-commands.ts";
 import { UiContract } from "./ui-contract.ts";
 import type { HudView } from "./hud-view.ts";
 import { EVENT_REPLAY, type FleetEvent } from "./fleet-events.ts";
@@ -817,9 +819,9 @@ describe("Origin and Host checks", () => {
  * Runs `stream` until its second value. The write runs after the first value
  * and a short wait, so the file watches are attached before the change lands.
  */
-const secondValueAfter = <A, E, R>(
+const secondValueAfter = <A, E, R, WriteError>(
   stream: Stream.Stream<A, E, R>,
-  write: Effect.Effect<unknown, unknown, never>,
+  write: Effect.Effect<unknown, WriteError, never>,
 ) =>
   Effect.gen(function* () {
     const values = yield* Queue.make<A>();
@@ -1022,6 +1024,73 @@ describe("Pipeline and Queue streams", () => {
       }).pipe(Effect.scoped),
     );
     expect(second.draft).not.toBeNull();
+  });
+
+  test("TaskGraph keeps fleet ranks, direct neighbors and completed work across readings", async () => {
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        const readings = yield* ReadingsRef;
+        const tracker = yield* Tracker;
+        yield* seed(`
+        INSERT INTO items (id,project,type,title,status,priority,created_at) VALUES
+          ('ts-top','actp','task','First','open',1,'2020-01-01 00:00:00'),
+          ('ts-low','actp','task','Later','open',3,'2020-01-01 00:00:00'),
+          ('ts-tail','third','task','Tail','open',2,'2020-01-01 00:00:00');
+        INSERT INTO deps (item_id,depends_on) VALUES
+          ('ts-a','ts-top'), ('ts-tail','ts-a');
+      `);
+        const reading = {
+          ...publishedOf(EMPTY_FLEET, Option.none()),
+          projects: ["actp", "graphp", "third"].map((name) => ({
+            name,
+            directory: checkout,
+            heldSteps: [],
+            tracker: "tasks" as const,
+            repo: null,
+            unreachable: null,
+            steps: stepModesFor(DEFAULT_POLICY, name),
+          })),
+        };
+        yield* SubscriptionRef.set(readings, reading);
+        const graph = (projects: string[]) =>
+          client.TaskGraph({ projects }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+        const all = yield* graph([]);
+        expect(all.find((t) => t.id === "ts-a")).toMatchObject({
+          epic: "ep-g",
+          blockedBy: ["ts-top"],
+          dispatch: null,
+        });
+        expect(all.find((t) => t.id === "ep-g")?.children.open).toBe(1);
+        expect(all.find((t) => t.id === "ts-d")).toMatchObject({
+          status: "done",
+          blocks: ["ts-b"],
+        });
+        const scoped = yield* graph(["actp"]);
+        expect(scoped.filter((t) => t.project !== "actp").map((t) => t.id)).toEqual(["ts-a"]);
+        expect(scoped.find((t) => t.id === "ts-top")?.blocks).toEqual(["ts-a"]);
+        expect(scoped.find((t) => t.id === "ts-a")?.blocks).toEqual([]);
+        const several = yield* graph(["third", "graphp"]);
+        expect(several.filter((t) => t.project === "actp").map((t) => t.id)).toEqual(["ts-top"]);
+        expect(several.find((t) => t.id === "ts-tail")?.blockedBy).toEqual(["ts-a"]);
+        const { queue } = yield* taskQueue({ project: Option.none() });
+        const ranked = queue
+          .map(({ id, score }, index) => ({ id, dispatch: { position: index + 1, score } }))
+          .filter(({ id }) => id === "ts-top" || id === "ts-low");
+        expect(ranked.map((t) => t.id)).toEqual(["ts-top", "ts-low"]);
+        for (const { id, dispatch } of ranked) {
+          expect(scoped.find((t) => t.id === id)?.dispatch).toEqual(dispatch);
+        }
+        const changed = yield* secondValueAfter(
+          client.TaskGraph({ projects: ["actp"] }),
+          tracker.claim("ts-top").pipe(Effect.andThen(SubscriptionRef.set(readings, reading))),
+        );
+        expect(changed.find((t) => t.id === "ts-top")).toMatchObject({
+          status: "in_progress",
+          dispatch: null,
+        });
+      }).pipe(Effect.scoped),
+    );
   });
 
   test("Queue sends again when a reading changes", async () => {

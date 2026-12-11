@@ -54,19 +54,24 @@ export const rank = <A extends Rankable>(
   now: Date,
   epicDone: (item: A) => number = () => 0,
   chosenAt: (item: A) => number | undefined = () => undefined,
-): ReadonlyArray<A> => {
+): ReadonlyArray<A> => rankWithScores(items, now, epicDone, chosenAt).map(({ item }) => item);
+
+/** Keep the score paired with the item through project rotation for queue displays. */
+export const rankWithScores = <A extends Rankable>(
+  items: ReadonlyArray<A>,
+  now: Date,
+  epicDone: (item: A) => number,
+  chosenAt: (item: A) => number | undefined,
+) => {
   const scored = items
     .map((item) => ({ item, score: scoreOf(item, now, epicDone(item), chosenAt(item)) }))
     .sort((left, right) => left.score - right.score);
-  const picked: Array<A> = [];
+  const picked: typeof scored = [];
   for (let start = 0; start < scored.length;) {
     const bound = scored[start]!.score + ROTATION_WINDOW;
     let end = start;
     while (end < scored.length && scored[end]!.score <= bound) end++;
-    const byProject = new Map<string, Array<A>>();
-    for (const { item } of scored.slice(start, end)) {
-      byProject.set(item.project, [...(byProject.get(item.project) ?? []), item]);
-    }
+    const byProject = Map.groupBy(scored.slice(start, end), ({ item }) => item.project);
     const queues = [...byProject.values()];
     while (queues.some((queue) => queue.length > 0)) {
       for (const queue of queues) {
@@ -91,12 +96,7 @@ export const rank = <A extends Rankable>(
  * a quarter of the ceiling, a 90% epic nine tenths. Linear growth would let a
  * half-finished epic outrank unrelated priority-1 work.
  */
-export const scoreOf = (
-  item: Rankable,
-  now: Date,
-  epicDone: number,
-  chosenAt: number | undefined = undefined,
-): number => {
+export const scoreOf = (item: Rankable, now: Date, epicDone: number, chosenAt?: number): number => {
   if (chosenAt !== undefined) return chosenAt - CHOSEN_CREDIT;
   const ageDays = Math.max(0, now.getTime() - item.createdAt.getTime()) / DAY_MS;
   return (

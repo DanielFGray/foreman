@@ -37,6 +37,7 @@ import {
   compositeSave,
   compositeShow,
 } from "./composite-command.ts";
+import { taskGraph } from "./task-graph.ts";
 import { queueRowsOf } from "./host.ts";
 import {
   pipelineDiscard,
@@ -217,6 +218,11 @@ export const uiHandlersLayer = UiContract.toLayer(
     const records = yield* Records;
     return UiContract.of({
       Readings: () => SubscriptionRef.changes(readings),
+      TaskGraph: ({ projects }) =>
+        SubscriptionRef.changes(readings).pipe(
+          Stream.mapEffect((reading) => infraAsDefects(taskGraph(reading.projects, projects))),
+          Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+        ),
       Factory: () =>
         SubscriptionRef.changes(readings).pipe(
           Stream.mapEffect((reading) =>

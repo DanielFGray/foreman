@@ -45,6 +45,7 @@ import { Published, PublishedRow } from "./published-schema.ts";
 import { AgentHistoryView, DEFAULT_HISTORY_TURNS } from "./agent-history-view.ts";
 import { Check } from "./doctor.ts";
 import { FactoryView } from "./factory-view.ts";
+import { TaskGraphNode } from "./task-graph-view.ts";
 import { HudView } from "./hud-view.ts";
 import { FleetEvent } from "./fleet-events.ts";
 import { TaskEvidenceView } from "./task-evidence-view.ts";
@@ -57,6 +58,14 @@ const flowField = Flow.pipe(S.withDecodingDefault(Effect.succeed("across" as con
 /** Streams that push a value at once and again at each change. */
 export const Readings = Rpc.make("Readings", {
   success: Published,
+  stream: true,
+});
+
+/** Empty projects selects all. A scope includes direct neighbors across project boundaries. */
+export const TaskGraph = Rpc.make("TaskGraph", {
+  payload: { projects: S.Array(S.String) },
+  success: S.Array(TaskGraphNode),
+  error: S.Union([RecordsError, TrackerError]),
   stream: true,
 });
 
@@ -389,6 +398,7 @@ export const CompositePrompt = Rpc.make("CompositePrompt", {
 /** The contract the page and the UI server share. */
 export const UiContract = RpcGroup.make(
   Readings,
+  TaskGraph,
   Factory,
   Hud,
   Events,
