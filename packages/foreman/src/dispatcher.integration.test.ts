@@ -60,7 +60,7 @@ import {
 import type { Ending, NewRunInput, Role, RunRecord } from "tasks";
 import { authoredBy, reviewFailedBy } from "./lap.ts";
 import { authorRun, authorDone, charged, reviewRun, stoppedRun, withRuns } from "./task-fixture.ts";
-import type { Ladder } from "./ladder.ts";
+import { authorFor, type Ladder } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
 import { pipelineCommand } from "./pipeline-command.ts";
 import { type AgentNode, type Pipeline, type PipelineNode, place } from "./pipeline.ts";
@@ -4999,6 +4999,24 @@ describe("ladder levels", () => {
     );
 
     expect([...world.tasks.values()].map(failuresOf)).toEqual([["low"]]);
+  });
+
+  test("descend on a parked task whose charges exhaust the ladder leaves it dispatchable", async () => {
+    const task = {
+      ...item("ts-yours", "open", []),
+      parked: "reviewer stopped without a verdict",
+      charges: [charged("low"), charged("one"), charged("high")],
+    };
+    const world = new World(task);
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) => dispatcher.descend(task)).pipe(
+        Effect.provide(layerFor(world)),
+      ),
+    );
+
+    const left = world.tasks.get("ts-yours")!;
+    expect(left.parked).toBeUndefined();
+    expect(authorFor(LEVELS, failuresOf(left))._tag).toBe("Dispatch");
   });
 });
 

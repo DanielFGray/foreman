@@ -3,7 +3,7 @@ import { Settings } from "../config.ts";
 import { Fleet, type Worker } from "../fleet.ts";
 import { failuresOf, needsYou, type Item, Records } from "../records.ts";
 import { type RunEvent, type RunStep, stepOf } from "../run-step.ts";
-import { highestFailure, levelOf } from "../ladder.ts";
+import { authorFor, highestFailure, levelOf } from "../ladder.ts";
 import { type Pipeline } from "../pipeline.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents } from "./agents.ts";
@@ -135,32 +135,41 @@ export const makeRunActions = Effect.gen(function* () {
     });
 
   /**
-   * Takes back the highest failure recorded against a task, at the operator's
-   * word.
+   * Takes back what keeps a task out of the queue, at the operator's word.
    *
    * The mirror of `climb`, and the correction for every way a rung gets
    * failed without deserving it — a bug, an OOM, an operator killing a run.
-   * One level per press: it clears every failure at the highest failed level,
-   * unwriting exactly the charges foreman itself would have written, so the
-   * floor drops one level. With nothing recorded there is nothing to take
-   * back: the task is already at the bottom of the ladder.
+   * A park is removed first. A task also stays the operator's while its
+   * charges fail every rung, so when the ladder still reads exhausted after
+   * the park is gone, the same call forgives the charges at the highest failed
+   * level: the task is dispatchable when it returns. Without a park, one level
+   * per call: it clears every failure at the highest failed level, unwriting
+   * exactly the charges foreman itself would have written, so the floor drops
+   * one level. With nothing recorded there is nothing to take back.
    */
   const descend = (task: Climbing) =>
     Effect.gen(function* () {
-      // A parked task stands above the top level, so the step down from it is
-      // out of the operator's column and onto the strongest models — which is
-      // where the failures it already carries put it. Removing the park is
-      // that step; the failures are the next one.
-      if (needsYou(task)) return yield* records.unpark(task.id);
-      const failures = failuresOf(task);
       const { ladder } = yield* seatsNow;
+      const failures = failuresOf(task);
+      const unparked = needsYou(task);
+      if (unparked) yield* records.unpark(task.id);
+      if (unparked && authorFor(ladder, failures)._tag !== "Yours") {
+        return yield* tracker.log(task.id, `foreman: descend took back the park on ${task.id}.`);
+      }
       const highest = highestFailure(ladder, failures);
-      if (highest === undefined) return;
+      if (highest === undefined) {
+        if (unparked)
+          yield* tracker.log(task.id, `foreman: descend took back the park on ${task.id}.`);
+        return;
+      }
       const level = levelOf(ladder, highest);
-      yield* Effect.forEach(
-        failures.filter((failure) => levelOf(ladder, failure) === level),
-        (failure) => records.clearFailure(task.id, failure),
-        { discard: true },
+      const forgiven = failures.filter((failure) => levelOf(ladder, failure) === level);
+      yield* Effect.forEach(forgiven, (failure) => records.clearFailure(task.id, failure), {
+        discard: true,
+      });
+      yield* tracker.log(
+        task.id,
+        `foreman: descend took back ${unparked ? "the park and " : ""}the charges on ${forgiven.join(", ")} (level ${level}) from ${task.id}.`,
       );
     });
 
