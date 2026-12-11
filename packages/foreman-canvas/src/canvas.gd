@@ -770,12 +770,13 @@ func set_font_size(font: int) -> void:
 			_kept[key] = cards[address].size()
 	font_size = font
 	_save_settings()
-	var cap := _grid_cap()
 	for address in cards:
 		var card: Node2D = cards[address]
 		var key: String = Terminals.key_of(card.record)
 		card.font_size = font_size
-		var grid := Cell.grid_for(_kept[key] - Vector2(0, Cell.TITLE_H), font_size, cap)
+		# No window cap: the card keeps the size it has, even one the canvas
+		# did not size (a terminal larger than the window fits at its own grid).
+		var grid := Cell.grid_for(_kept[key] - Vector2(0, Cell.TITLE_H), font_size)
 		if grid == Terminals.grid_of(card.record):
 			held.erase(key)
 			card.held = Vector2i.ZERO
