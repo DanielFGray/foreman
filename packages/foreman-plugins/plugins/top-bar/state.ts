@@ -16,8 +16,7 @@ export const slotsText = (view: FactoryView): string => slotsChip(view).text;
 
 /** One provider's meter: "claude 5h 42% · 7d 12%", or why it cannot be read. */
 export const meterText = (meter: FactoryMeter): string => {
-  if (meter.unreadable !== null)
-    return `${meter.provider}: ${meter.unreadable}`;
+  if (meter.unreadable !== null) return `${meter.provider}: ${meter.unreadable}`;
   if (meter.windows.length === 0) return `${meter.provider}: no usage`;
   return `${meter.provider} ${meter.windows
     .map((one) => `${one.window} ${Math.round(one.usedPercent)}%`)
@@ -28,15 +27,11 @@ export const meterText = (meter: FactoryMeter): string => {
 export const heavyText = (view: FactoryView): string => {
   const heavy = view.heavy;
   const base = `heavy ${heavy.running.length}/${heavy.slots}`;
-  return heavy.waiting.length === 0
-    ? base
-    : `${base} · ${heavy.waiting.length} waiting`;
+  return heavy.waiting.length === 0 ? base : `${base} · ${heavy.waiting.length} waiting`;
 };
 
 /** The heavy queue's runs, for the hover: what holds a slot, then who waits. */
 export const heavyTip = (view: FactoryView): ReadonlyArray<string> => [
-  ...view.heavy.running.map(
-    (run) => `slot ${run.slot}: ${run.label ?? run.command}`,
-  ),
+  ...view.heavy.running.map((run) => `slot ${run.slot}: ${run.label ?? run.command}`),
   ...view.heavy.waiting.map((run) => `waiting: ${run.label ?? run.command}`),
 ];
