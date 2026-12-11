@@ -1330,6 +1330,43 @@ describe("Dispatcher tick", () => {
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
   });
 
+  test("a held landing says why in the reading, and says nothing once it lands", async () => {
+    const task = item("ts-stuck", "in_progress", [], "test", [
+      authorDone("cheap"),
+      reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+    ]);
+    const world = new World(task);
+    world.branches.set(`foreman/${task.id}`, {
+      branch: `foreman/${task.id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    // The reading is taken before the landing step, so each shows the last tick's attempt.
+    const { held, status, landed } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        world.landing = {
+          _tag: "Held",
+          detail: "untracked working tree files would be overwritten by merge",
+        } satisfies Landing;
+        yield* dispatcher.tick;
+        yield* dispatcher.tick;
+        const held = yield* SubscriptionRef.get(dispatcher.state);
+        world.landing = { _tag: "Merged", verified: false };
+        yield* dispatcher.tick;
+        const status = world.tasks.get(task.id)?.status;
+        yield* dispatcher.tick;
+        return { held, status, landed: yield* SubscriptionRef.get(dispatcher.state) };
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+
+    expect(held.landingHolds.get(task.id)).toContain("would be overwritten by merge");
+    expect(status).toBe("done");
+    expect(landed.landingHolds.has(task.id)).toBe(false);
+  });
+
   test("a landing merges the approved commit and closes the lap's runs", async () => {
     // The landing takes the task's terminals down, so no later settle sees
     // them: the runs must be closed here or never.

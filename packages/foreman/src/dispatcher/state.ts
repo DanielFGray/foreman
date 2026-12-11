@@ -20,6 +20,12 @@ export interface DispatcherStateShape {
   readonly fleet: SubscriptionRef.SubscriptionRef<FleetState>;
   /** How a dispatch attempt failed, remembered across ticks. */
   readonly dispatchFailures: Ref.Ref<ReadonlyMap<string, DispatchFailure>>;
+  /**
+   * Why each task at a landing did not land on its last attempt, by task id.
+   * A landing that is refused or held writes nothing to the world, so without
+   * this the reading would show only a task waiting.
+   */
+  readonly landingHolds: Ref.Ref<ReadonlyMap<string, string>>;
   /** Whether the accounts have been read at all yet. */
   readonly everProbed: Ref.Ref<boolean>;
   /** The queue that wakes the loop after a command. */
@@ -53,6 +59,7 @@ export const makeDispatcherState = Effect.gen(function* () {
   );
   const fleetState = yield* SubscriptionRef.make<FleetState>(EMPTY_FLEET);
   const dispatchFailures = yield* Ref.make<ReadonlyMap<string, DispatchFailure>>(new Map());
+  const landingHolds = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
   const everProbed = yield* Ref.make(false);
   const wake = yield* Queue.sliding<void>(1);
   const signedOut = yield* Ref.make(Option.none<string>());
@@ -60,6 +67,7 @@ export const makeDispatcherState = Effect.gen(function* () {
   return {
     fleet: fleetState,
     dispatchFailures,
+    landingHolds,
     everProbed,
     wake,
     signedOut,

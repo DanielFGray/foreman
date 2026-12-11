@@ -429,6 +429,7 @@ const activeRow = (
     detail: joined([
       step === undefined ? undefined : `at ${step}`,
       worker === undefined ? idleOf(task, state) : undefined,
+      holdOf(task, state),
     ]),
     task,
     ready: undefined,
@@ -516,6 +517,14 @@ const decisionWhy = (
   (task.status === "done" || task.status === "canceled" || task.status === "open"
     ? task.status
     : kind);
+
+/** Why a task at a landing did not land, in one line, when its last attempt said. */
+const holdOf = (task: Item, state: FleetState): string | undefined => {
+  const why = state.landingHolds.get(task.id);
+  if (why === undefined) return undefined;
+  const line = why.trim().replace(/\s+/g, " ");
+  return `landing held: ${line.length > 240 ? `${line.slice(0, 239)}…` : line}`;
+};
 
 const idleOf = (task: Item, state: FleetState): string | undefined =>
   state.observedAt === undefined

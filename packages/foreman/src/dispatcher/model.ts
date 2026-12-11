@@ -41,6 +41,8 @@ export interface FleetState {
   readonly decisions: ReadonlyArray<Active>;
   readonly committed: ReadonlySet<string>;
   readonly resumable: ReadonlySet<string>;
+  /** Why a task at a landing did not land on its last attempt, by task id. */
+  readonly landingHolds: ReadonlyMap<string, string>;
 
   /**
    * Branches holding commits the project never took, that no reviewer is
@@ -420,6 +422,7 @@ export const EMPTY_FLEET: FleetState = {
   decisions: [],
   committed: new Set(),
   resumable: new Set(),
+  landingHolds: new Map(),
   unreviewed: [],
   stale: [],
   orphans: [],

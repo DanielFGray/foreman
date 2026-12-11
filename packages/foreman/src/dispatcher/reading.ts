@@ -61,6 +61,7 @@ export const makeReading = Effect.gen(function* () {
   const repoAt = dispatcherState.repoAt;
   const everProbed = dispatcherState.everProbed;
   const dispatchFailures = dispatcherState.dispatchFailures;
+  const landingHolds = dispatcherState.landingHolds;
   const lastBlind = dispatcherState.lastBlind;
   const { publishPolicy } = yield* makePolicyModule;
   const { observe } = yield* makeWorld;
@@ -403,6 +404,7 @@ export const makeReading = Effect.gen(function* () {
       return {
         ...current,
         resumable,
+        landingHolds: yield* Ref.get(landingHolds),
         unreviewed,
         // Newest landing first: the column is history, and the task store returns it
         // grouped by project in config order rather than by when work landed.

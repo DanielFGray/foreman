@@ -116,6 +116,7 @@ const state: FleetState = {
   urls: new Map(),
   pullRequests: new Map(),
   merging: new Set(),
+  landingHolds: new Map(),
   providers: [],
   orphans: [],
   workers: [],
@@ -241,6 +242,24 @@ describe("a claim made outside foreman", () => {
       label: "outside foreman  task ts-h2",
       detail: "idle 5h",
     });
+  });
+});
+
+describe("a task whose landing is held", () => {
+  test("names the hold on its row, on one line and cut short", () => {
+    const claimed = { ...task("ts-r1", "in_progress", []), lastActivityAt: new Date() };
+    const reading = (why: string) => ({
+      ...state,
+      review: [active(claimed, undefined)],
+      landingHolds: new Map([["ts-r1", why]]),
+    });
+    const detail = (why: string) =>
+      rowsForView("review", reading(why)).find((each) => each.key === "ts-r1")?.detail;
+
+    expect(detail("error: untracked files\n\tfoo.gd.uid\nAborting")).toContain(
+      "landing held: error: untracked files foo.gd.uid Aborting",
+    );
+    expect(detail("x".repeat(500))?.length).toBeLessThan(300);
   });
 });
 
