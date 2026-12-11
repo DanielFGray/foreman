@@ -3705,6 +3705,17 @@ describe("a route's workspace blocks", () => {
 
     expect(world.closed).toEqual([task.id]);
   });
+
+  test("a canceled task's live agent is ended and its workspace closed", async () => {
+    draw(BRANCH_ONLY);
+    const task = item("ts-cancel-live", "canceled", [], "test", [authorRun("cheap")]);
+    const world = new World(task);
+    world.workers.set(task.id, worker(task.id, "author", "working"));
+
+    await tick(world);
+
+    expect(world.closed).toEqual([task.id]);
+  });
 });
 
 describe("a reviewer that stops without naming an exit, and one that names returned", () => {
