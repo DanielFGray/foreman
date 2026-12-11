@@ -14,6 +14,9 @@ import {
   closedScopeIds,
   DEFAULT_POLICY,
   dropClosedScopes,
+  dropNext,
+  setNext,
+  spentNextIds,
   markRemoving,
   modeForTask,
   modeOf,
@@ -574,5 +577,27 @@ describe("the project registry", () => {
       S.decodeUnknownSync(Policy)({ ...DEFAULT_POLICY, projects: { app: { tracker: "github" } } })
         .projects["app"],
     ).toEqual({ tracker: "github" });
+  });
+});
+
+describe("the operator's order", () => {
+  const lookup = (statuses: Record<string, string>) => (id: string) =>
+    Effect.succeed(
+      id in statuses ? Option.some({ status: statuses[id] } as Item) : Option.none<Item>(),
+    );
+
+  test("setNext keeps the order and drops repeats; no ids clears it", () => {
+    const set = setNext(DEFAULT_POLICY, ["ts-b", "ts-a", "ts-b"]);
+    expect(set.next).toEqual(["ts-b", "ts-a"]);
+    expect(setNext(set, []).next).toEqual([]);
+  });
+
+  test("an id is spent once its task started, closed or is gone", async () => {
+    const policy = setNext(DEFAULT_POLICY, ["open", "started", "done", "missing"]);
+    const spent = await Effect.runPromise(
+      spentNextIds(policy, lookup({ open: "open", started: "in_progress", done: "done" })),
+    );
+    expect(spent).toEqual(["started", "done", "missing"]);
+    expect(dropNext(policy, new Set(spent)).next).toEqual(["open"]);
   });
 });

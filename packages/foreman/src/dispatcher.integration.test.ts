@@ -1893,6 +1893,19 @@ describe("a fleet that is not running", () => {
     expect(JSON.parse(policyText()).scopes).toEqual({ "ts-queued": { author: "on" } });
   });
 
+  test("a running tick drops a task from the operator's order once it is gone or started", async () => {
+    usePolicy({
+      slots: 5,
+      default: { author: "off", climb: "off", review: "off", land: "on" } as const,
+      next: ["ts-nowhere", "ts-queued"],
+    });
+    const world = busy();
+
+    await tick(world);
+
+    expect(JSON.parse(policyText()).next).toEqual(["ts-queued"]);
+  });
+
   test("a project whose tracker does not answer takes no step and orphans no worker", async () => {
     usePolicy(everything);
     const world = busy();

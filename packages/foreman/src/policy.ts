@@ -198,6 +198,12 @@ export const Policy = S.Struct({
    * widen (`off` on an epic while the project is `on`).
    */
   scopes: S.Record(S.String, StepModes).pipe(S.withDecodingDefault(Effect.succeed({}))),
+  /**
+   * The operator's own order for the dispatch queue: task ids the queue takes
+   * first, in this order, ahead of its own ranking. The dispatcher drops an id
+   * once its task has started or closed.
+   */
+  next: S.Array(S.String).pipe(S.withDecodingDefault(Effect.succeed([]))),
   /** Per-project overrides of `default` and `paused`, keyed by project name. */
   projects: S.Record(S.String, ProjectPolicy).pipe(S.withDecodingDefault(Effect.succeed({}))),
 });
@@ -365,6 +371,29 @@ export const closedScopeIds = <E>(
 export const dropClosedScopes = (policy: Policy, closed: ReadonlySet<string>): Policy => ({
   ...policy,
   scopes: Object.fromEntries(Object.entries(policy.scopes).filter(([id]) => !closed.has(id))),
+});
+
+/** The task ids in `policy.next` that no longer wait: started, closed or gone. */
+export const spentNextIds = <E>(
+  policy: Policy,
+  lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
+): Effect.Effect<ReadonlyArray<string>, E> =>
+  Effect.forEach(policy.next, (id) =>
+    Effect.map(lookup(id), (item) =>
+      Option.isSome(item) && item.value.status === "open" ? [] : [id],
+    ),
+  ).pipe(Effect.map((rows) => rows.flat()));
+
+/** The policy with `ids` taken out of the operator's order. */
+export const dropNext = (policy: Policy, ids: ReadonlySet<string>): Policy => ({
+  ...policy,
+  next: policy.next.filter((id) => !ids.has(id)),
+});
+
+/** The policy with the operator's order set to `ids`, repeats dropped; none clears it. */
+export const setNext = (policy: Policy, ids: ReadonlyArray<string>): Policy => ({
+  ...policy,
+  next: [...new Set(ids)],
 });
 
 /** Sets one step's mode for one scope, a task or epic. */

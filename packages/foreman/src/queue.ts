@@ -11,12 +11,17 @@ export const interleave = (
   projects: ReadonlyArray<string>,
   now = new Date(),
   epicFractionOf: (task: Item) => number = () => 0,
+  chosen: ReadonlyArray<string> = [],
 ): ReadonlyArray<Item> => {
   const configured = new Set(projects);
   return rank(
     tasks.filter((task) => configured.has(task.project)),
     now,
     epicFractionOf,
+    (task) => {
+      const place = chosen.indexOf(task.id);
+      return place < 0 ? undefined : place;
+    },
   );
 };
 
@@ -42,6 +47,8 @@ export const queueFrom = (reading: {
   readonly projects: ReadonlyArray<string>;
   readonly epics: ReadonlyArray<EpicProgress>;
   readonly failed: ReadonlySet<string>;
+  /** The operator's own order (`policy.next`): these go first, in this order. */
+  readonly next?: ReadonlyArray<string>;
   readonly now: Date;
 }): { readonly queue: ReadonlyArray<Item>; readonly yours: ReadonlyArray<Item> } => {
   const parked = (task: Item) =>
@@ -60,6 +67,7 @@ export const queueFrom = (reading: {
       reading.projects,
       reading.now,
       (task) => fractions.get(task.id) ?? 0,
+      reading.next ?? [],
     ),
     yours: reading.ready.filter((task) => parked(task) && reading.projects.includes(task.project)),
   };

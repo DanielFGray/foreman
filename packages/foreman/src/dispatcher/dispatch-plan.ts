@@ -154,6 +154,7 @@ export const dispatchFrom = (
     projects: [...taking],
     epics,
     failed: failedIds,
+    next: policy.next,
     now: new Date(),
   });
 

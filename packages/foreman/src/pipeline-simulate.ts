@@ -389,6 +389,7 @@ const planOf = (sim: Sim) => {
     projects: [world.project],
     epics: world.epics,
     failed: new Set(),
+    next: [],
     now: world.now,
   });
   const active = (task: Item) => ({ task, worker: workerOf(sim, task), kind: undefined });
