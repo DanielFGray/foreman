@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
-import { POWER as FIXTURE } from "foreman/power-fixture";
+import { POWER as FIXTURE } from "foreman-herdr/power-fixture";
 import { Power } from "foreman/power-view";
 import { GRAPH_H, GRAPH_W, ROWS, cardFigures, graphShapes, meterText, panelRows } from "./state.ts";
 

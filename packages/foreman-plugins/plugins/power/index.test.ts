@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Scope, Stream, SubscriptionRef } from "effect";
 import type { FactoryView } from "foreman/factory-view";
-import { POWER } from "foreman/power-fixture";
+import { POWER } from "foreman-herdr/power-fixture";
 import type { Op } from "../../src/contract.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";

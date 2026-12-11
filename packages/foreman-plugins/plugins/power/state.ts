@@ -1,12 +1,12 @@
 /**
  * What the power plugin draws, as plain values. The rules that grade RAM (the
  * thresholds, the sizes' text, the ranking, the grid state) are the herdr
- * floor's own (`herdr/factory/power.js`, imported through `foreman/power-rules`),
+ * floor's own (`packages/foreman-herdr/factory/power.js`, imported through `foreman-herdr/power-rules`),
  * so the floor and the canvas never disagree; this file only maps their
  * answers to the canvas's colour roles and to shapes.
  */
-import { seriesPoints } from "foreman/chart-rules";
-import { levelName, meterOf, panelOf, powerBadges } from "foreman/power-rules";
+import { seriesPoints } from "foreman-herdr/chart-rules";
+import { levelName, meterOf, panelOf, powerBadges } from "foreman-herdr/power-rules";
 import type { Power } from "foreman/power-view";
 import type { Shape } from "../../src/vocabulary.ts";
 

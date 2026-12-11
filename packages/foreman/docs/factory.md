@@ -1,6 +1,6 @@
 # The factory floor
 
-The **factory floor** is a herdr-app mod (`herdr/factory/`) that shows every
+The **factory floor** is a herdr-app mod (`packages/foreman-herdr/factory/`) that shows every
 project's work live: each project is a summary card. A project's pipeline,
 with a dot per task at the block the task stands at, opens in a window of its
 own. The operator acts on the floor from there. It is a client of the UI contract (`docs/web-ui.md`): it
@@ -14,7 +14,7 @@ received.
   `foreman doctor` fails (the `Doctor` stream, `docs/web-ui.md`), and gone when
   they all pass. One block per failing check: the problem, its fix command with
   a copy button, and a resume button when the fleet is paused. A check about
-  one project is left to that project's card. `herdr/factory/setup.js` picks the lines.
+  one project is left to that project's card. `packages/foreman-herdr/factory/setup.js` picks the lines.
 
 - **box**: one project in the `Factory` view, with its tokens.
 - **summary card**: a fixed-width card for one project, the floor's only way to
@@ -105,7 +105,7 @@ reading.
   `blockStatsOf` and `clearsInHours` (`findings.js`); the power reading has no
   per-project history, so the card shows figures only.
   - _The header's icons_ carry a tooltip and an accessibility label each
-    (`iconButton` in `parts.js`; the Lucide icons are in `herdr/factory/icons`,
+    (`iconButton` in `parts.js`; the Lucide icons are in `packages/foreman-herdr/factory/icons`,
     see its `NOTICE`). The speech bubble is "say" (see Say below). The tree
     icon opens the project's Tasks window (see "The Tasks window"). The pencil
     opens the project's pipeline window (tasks and editing); for a project
@@ -115,7 +115,7 @@ reading.
     the plus.
   - The `Pipeline` streams stay open for every project, because the belt and
     the findings read the drawings.
-    `herdr/factory/floor.js` orders the cards (`floorOrder`); `bun test` runs it.
+    `packages/foreman-herdr/factory/floor.js` orders the cards (`floorOrder`); `bun test` runs it.
     A summary card is a retained nested view (`card-entity.js`), because herdr-app
     gives one render 50 ms and builds a nested view apart from its parent with a
     budget of its own. The floor holds one card per project and mounts it; it never
@@ -143,8 +143,8 @@ reading.
   above the drawing, blocked first. The gap between blocks is wide enough for
   four tokens (`MIN_GAP` in `src/pipeline-layout.ts`). A block's rate label
   still counts every waiting token at it, queued or not
-  (`herdr/factory/drawing.js`, `floor.js`).
-- **Every terminal shows on the floor** (`handsOf` in `herdr/factory/floor.js`).
+  (`packages/foreman-herdr/factory/drawing.js`, `floor.js`).
+- **Every terminal shows on the floor** (`handsOf` in `packages/foreman-herdr/factory/floor.js`).
   A herdr space belongs to the project whose checkout holds the space's folder
   (`FactoryBox.directory`; the deepest, when one holds another). The terminals
   of that space that are not a task's agent (shells, agents started by hand)
@@ -184,7 +184,7 @@ reading.
   "drain" (mode `drain`: no new work, the registration drops when none is
   left). A call that succeeds shows what it did and closes.
   `menu.js` holds the rules (`spaceMenu`, `refusedItems`, `doneText`).
-  (`herdr/factory/power.js` holds the rules, `power-panel.js` the drawing;
+  (`packages/foreman-herdr/factory/power.js` holds the rules, `power-panel.js` the drawing;
   `bun test` runs the rules). Sizes all go through `formatBytes` ("340M",
   "1.2G").
   - _Badges_: a figure on each card's header and hand-terminal chip,
@@ -210,7 +210,7 @@ reading.
     it was read with. Foreman never ends a leftover itself.
   - _Findings_ gain `hog` (a task or project holding 30% of the machine, or the
     top consumer while the grid is under pressure) and `leftover`; a click on
-    either opens the power tab. The icons are `herdr/factory/icons/*.svg`.
+    either opens the power tab. The icons are `packages/foreman-herdr/factory/icons/*.svg`.
 - **Terminals start and end on the floor.** A plus icon ("Start a shell or
   agent in this project") ends each card's terminal chip row, and sits in the
   header of each tile with a folder. A click opens a row of choices: `shell` and
@@ -246,8 +246,8 @@ reading.
   time in state. Up and Down move, Enter shows the pick as a click on its chip or
   token would (`routeOf`; a space is selected), Escape closes. While the field
   has text, everything the matches do not light is dimmed and the floor scrolls
-  to the best match's card. `herdr/factory/triage.js` holds the pure parts.
-- **Editing is in a window per project** (`herdr/factory/pipeline-window.js`).
+  to the best match's card. `packages/foreman-herdr/factory/triage.js` holds the pure parts.
+- **Editing is in a window per project** (`packages/foreman-herdr/factory/pipeline-window.js`).
   The pencil icon on a card opens that project's pipeline
   window: a floating window (`part: "pipeline"`, key `pipeline-<project>`, so
   opening it again brings the open one back in place and herdr remembers where
@@ -260,7 +260,7 @@ reading.
   discarded with the others. A
   click on a block selects it and an inspector column shows the block's
   settings, exits and instructions, and the tasks at it; the drawing shows a "+"
-  on each wire and the editor's prompt (`herdr/factory/editor.js`). Shift-click
+  on each wire and the editor's prompt (`packages/foreman-herdr/factory/editor.js`). Shift-click
   picks blocks for a composite, and a drag moves a block. Each change goes to
   the project's draft through `PipelineEdit`, and a draft shows save and
   discard. A composite opened from the pipeline is edited the same way through
@@ -319,7 +319,7 @@ reading.
   agent. herdr's shared value `factory.windows` lists the tasks with a window,
   so the windows open again after a restart. The title bar's `dock` closes the
   window and runs `agent.focus`, so the agent shows in the agent block or its
-  tab; `×` closes the window (`herdr/factory/windows.js`). A terminal has one
+  tab; `×` closes the window (`packages/foreman-herdr/factory/windows.js`). A terminal has one
   size, so while a window shows it the agent's own pane takes the window's
   size.
   A chip's window is bound to its terminal, not to a task: it is keyed
@@ -340,7 +340,7 @@ reading.
   strips ANSI escapes and cuts the lines.
 - **Each block shows its rate and its queue.** Under the production tab's
   range, a block shows the runs that closed at it per hour and the tokens
-  waiting at it (`blockStatsOf` in `herdr/factory/floor.js`). A composite
+  waiting at it (`blockStatsOf` in `packages/foreman-herdr/factory/floor.js`). A composite
   sums the blocks it covers. The bottleneck of a line is the agent or check
   block whose queue would take longest to clear at its rate, a queue at a
   block with no rate the longest. Gates and landings record no runs, so their
@@ -352,13 +352,13 @@ reading.
   sentence each ("verify in foreman takes 8 min (p90 14 min): 2.5 h over 12
   runs; 3 tasks wait"). The total is the measured time of the block's runs in
   the production tab's range (`RunTime.total`), so a check's total is the time
-  tasks spent waiting on it. `findingsOf` in `herdr/factory/findings.js` decides
+  tasks spent waiting on it. `findingsOf` in `packages/foreman-herdr/factory/findings.js` decides
   what is true (a check with a p50 of 5 min or more, a bottleneck with at
   least two tasks waiting, a rung that failed a quarter of five or more ended
   runs) and returns data; `findingText` only phrases it. A click on a finding
   about a block opens that project's pipeline window.
 - **The Tasks window.** The tree icon on a card opens the project's Tasks
-  window (`herdr/factory/tasks-window.js`), a tech tree of its open and
+  window (`packages/foreman-herdr/factory/tasks-window.js`), a tech tree of its open and
   in-progress tasks. The window is another copy of the mod with its own
   connection. It calls `PipelineGraph` for the tree and asks again whenever a
   task enters, leaves or moves on the project's `Factory` tokens
@@ -387,12 +387,12 @@ reading.
   click elsewhere on the node only picks it.
 - **Window sizes.** herdr-app has no resize for a floating window, and sizes
   one to its content when its spec names no size. So the pipeline and Tasks
-  windows carry their own size (`herdr/factory/resize.js`): the grip in the
+  windows carry their own size (`packages/foreman-herdr/factory/resize.js`): the grip in the
   bottom-right corner changes it, no smaller than 420 by 260, and the last
   size of each kind is kept in shared state (`factory.windowSizes`) for the
   next window of that kind.
 - **The production tab.** The top bar switches between the floor and the
-  production tab (`herdr/factory/production.js`, pure geometry in
+  production tab (`packages/foreman-herdr/factory/production.js`, pure geometry in
   `chart.js`). Tasks are the items, blocks the machines, and models spend
   tokens and money as fuel. Production rows are what each kind of step turned
   out over the range (authored, reviewed, checked, landed) and the waste
@@ -405,7 +405,7 @@ reading.
   holds the Schemas), and the mod only draws. The mod asks again on each
   filter change and every minute, on either page, because the block labels
   read the same answer.
-- **Requests go one at a time per draft** (`herdr/factory/requests.js`), in
+- **Requests go one at a time per draft** (`packages/foreman-herdr/factory/requests.js`), in
   the order the operator made them, so each edit acts on the drawing the one
   before it left. While one waits, only its answers move the drawing; a stream
   frame may have been read before or after the waiting edit. A refused edit
@@ -451,8 +451,8 @@ reading.
   tracker, a held project) puts a red "!" on the project's card header; a
   `task` or `floor` alert has no icon. The tooltip gives the reason, and a
   click opens the project's pipeline window. The side panel still lists every
-  alert with its actions (`alertMarksOf` in `herdr/factory/floor.js`).
-- **The window bar** (`part: "bar"`, `herdr/factory/chrome-bar.js`) replaces the
+  alert with its actions (`alertMarksOf` in `packages/foreman-herdr/factory/floor.js`).
+- **The window bar** (`part: "bar"`, `packages/foreman-herdr/factory/chrome-bar.js`) replaces the
   layout's title strip, tab row's panel toggles, sidebar footer buttons and clock.
   A mod element cannot be a window drag region, so the bar is its own block of
   the layout with `window_drag: true`, above the floor block; the gap between its
@@ -492,7 +492,7 @@ reading.
     stays hidden. A layout with no floor block has nothing to show, so the
     click does nothing there.
 - **Needs you** counts foreman's alerts and every herdr agent in state
-  `blocked` that is no token's agent (`needsYouOf` in `herdr/factory/floor.js`).
+  `blocked` that is no token's agent (`needsYouOf` in `packages/foreman-herdr/factory/floor.js`).
   The top bar shows it with the working and idle counts (`triageOf` in
   `triage.js`; a task's agent counts once, and `done` counts as idle), and the
   window bar shows the same count in every space. A click
@@ -511,7 +511,7 @@ reading.
 
 ## Connection
 
-`herdr/factory/rpc.js` writes Effect RPC's JSON messages by hand, because a
+`packages/foreman-herdr/factory/rpc.js` writes Effect RPC's JSON messages by hand, because a
 mod cannot load foreman's modules. It connects to `ws://127.0.0.1:7341/rpc`
 unless the layout's `url` prop names another, reconnects every 2 seconds, and
 sends each open stream's request again on each new socket. It writes one message at a

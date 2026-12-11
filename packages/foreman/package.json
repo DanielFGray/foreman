@@ -22,10 +22,6 @@
     "./factory-view": "./src/factory-view.ts",
     "./power-view": "./src/power-view.ts",
     "./production-view": "./src/production-view.ts",
-    "./power-rules": "./herdr/factory/power.js",
-    "./chart-rules": "./herdr/factory/chart.js",
-    "./power-fixture": "./herdr/factory/power-fixture.js",
-    "./production-fixture": "./herdr/factory/production-fixture.js",
     "./ui-server": "./src/ui-server.ts",
     "./pipeline-graph": "./src/pipeline-graph.ts",
     "./pipeline-graph-view": "./src/pipeline-graph-view.ts",
@@ -55,7 +51,7 @@
     "test": "run-s format:check lint typecheck test:unit",
     "test:unit": "bun test",
     "typecheck": "bunx tsc --noEmit",
-    "lint": "oxlint --type-aware src && oxlint -c herdr/foreman/.oxlintrc.json --ignore-pattern 'herdr/factory/usage/**' herdr/foreman herdr/factory",
+    "lint": "oxlint --type-aware src",
     "format": "oxfmt --write src",
     "format:check": "oxfmt --check src"
   },
@@ -68,6 +64,7 @@
   },
   "devDependencies": {
     "@effect/tsgo": "0.63.0",
+    "foreman-herdr": "workspace:*",
     "@types/bun": "^1.3.14",
     "oxfmt": "^0.63.0",
     "oxlint": "1.90.0",

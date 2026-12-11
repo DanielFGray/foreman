@@ -3,7 +3,7 @@
 The **web UI** is foreman's UI server and the clients of its contract.
 `foreman serve` runs the server, on this machine only. Two clients use it:
 
-- the **factory floor**, a herdr-app mod (`herdr/factory/`, see
+- the **factory floor**, a herdr-app mod (`packages/foreman-herdr/factory/`, see
   `docs/factory.md`), where the operator watches and drives the fleet;
 - the **status page**, a small web page (`packages/foreman-ui`): the fleet,
   the rows that need the operator with their actions, and one line per
@@ -12,13 +12,13 @@ The **web UI** is foreman's UI server and the clients of its contract.
 The operator's screen is herdr-app. The status page is for a browser away
 from it, such as a phone. The pipeline, models and composite editors that the
 web page held are gone from it; they return as herdr-app mods over the same
-contract. Until then the herdr-app Foreman pane (`herdr/foreman/`) edits
+contract. Until then the herdr-app Foreman pane (`packages/foreman-herdr/foreman/`) edits
 pipelines through the CLI, as before.
 
 ## Terms
 
 - **status page**: the browser program in `packages/foreman-ui`.
-- **factory floor**: the herdr-app mod in `herdr/factory/`.
+- **factory floor**: the herdr-app mod in `packages/foreman-herdr/factory/`.
 - **UI server**: the HTTP and WebSocket server inside `foreman serve` that
   serves the page and answers its calls.
 - **contract**: the `RpcGroup` that the clients and the UI server share. Each
@@ -35,7 +35,7 @@ pipelines through the CLI, as before.
 - **The status page is React 19.** It has one view and no router: the
   server sends it at every path that names no file.
 - **The factory floor speaks the wire format by hand.** A mod cannot load
-  foreman's modules, so `herdr/factory/rpc.js` writes Effect RPC's JSON
+  foreman's modules, so `packages/foreman-herdr/factory/rpc.js` writes Effect RPC's JSON
   messages itself: `Request`, an `Ack` per `Chunk`, and the `Exit` that ends a
   call or a stream. The Godot canvas (`packages/foreman-canvas`) sends the
   same messages from `src/ui_client.gd`.
@@ -102,7 +102,7 @@ The procedures are of two kinds:
   The read takes the end of the transcript only (256 KiB, growing to 16 MiB when
   those hold too few turns) and is cached by file and last write. The set of
   the other verbs is what the Foreman pane runs
-  (`rg 'foreman\(' herdr/foreman`). The editor verbs have no client until the
+  (`rg 'foreman\(' packages/foreman-herdr/foreman`). The editor verbs have no client until the
   herdr-app editors land; they stay, tested, for them:
   - pipeline: show, edit, save, discard, instructions, prompt, trace,
     simulate, graph;

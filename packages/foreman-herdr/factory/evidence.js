@@ -1,6 +1,6 @@
 // The accept card's data, as pure functions so `bun test` runs them: which
 // existing row actions a task's accept and send back are, and the lines a
-// `TaskEvidence` reading (`src/task-evidence-view.ts`) is shown as.
+// `TaskEvidence` reading (`packages/foreman/src/task-evidence-view.ts`) is shown as.
 import { choicesOf } from "./actions.js";
 
 // The row actions that let a task through its gate: `approve` allows the step a

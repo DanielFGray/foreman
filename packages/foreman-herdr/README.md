@@ -25,7 +25,7 @@ stop this project's pipeline.
 ## The views
 
 - **Pipeline** draws the `drawing` that `foreman pipeline show <project>
-  --json` prints (`src/pipeline-layout.ts`), with the tasks that stand at each
+  --json` prints (`packages/foreman/src/pipeline-layout.ts`), with the tasks that stand at each
   block (the dispatcher's placements in `state.json`). Each gate shows the mode
   its step has for this project, which `state.json` publishes in
   `projects[].steps`; a click sets the next mode with `foreman policy set
@@ -94,18 +94,19 @@ The pane reads the queue with `foreman queue --project <name> --json` every
 project, posts a notification. The pane never runs `tasks`.
 
 The pane's only persisted state is the Tasks mode. It reads the file that
-`src/published.ts` writes, and the schema there is the contract; a row from
+`packages/foreman/src/published.ts` writes, and the schema there is the contract; a row from
 `foreman queue --json` has the shape of a published row. `foreman serve`
 writes the file. Bump `PUBLISHED_VERSION` and `VERSION` in `foreman/main.js`
 together.
 
 ## Install
 
-1. Link the mod into the app's home, so it stays versioned with the schema:
+1. Link the mods into the app's home (`$HERDR_APP_HOME/mods`, default
+   `~/.config/herdr-app/mods`), so they stay versioned with the schema. Safe to
+   re-run:
 
    ```sh
-   # from packages/foreman in your clone
-   ln -s "$PWD/herdr/foreman" ~/.config/herdr-app/mods/foreman
+   packages/foreman-herdr/scripts/install-mods
    ```
 
 2. Open it beside the focused pane, and zoom the pane to give it the whole tab:

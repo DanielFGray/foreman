@@ -8,7 +8,7 @@
  * when a range, launcher or project filter changes, and every minute while it
  * is open. An answer to an older question than the latest is dropped, and a
  * failure keeps the last answer. Every rule (the rows, the numbers, the graph's
- * scale, the colours) is the floor's own, shared through `foreman/chart-rules`.
+ * scale, the colours) is the floor's own, shared through `foreman-herdr/chart-rules`.
  * Pick rows to draw their lines; the production and consumption sides each
  * have their own scale.
  */
@@ -16,7 +16,7 @@ import { Duration, Effect, Option, Schema, Stream, SubscriptionRef } from "effec
 import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
-import { INITIAL_PICKS, toggled } from "foreman/chart-rules";
+import { INITIAL_PICKS, toggled } from "foreman-herdr/chart-rules";
 import { ProductionQuery, ProductionView } from "foreman/production-view";
 import { Production, type AskProduction } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";

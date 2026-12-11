@@ -1,4 +1,4 @@
-// RAM as power: what the `power` reading (`src/power-view.ts`) says, as the
+// RAM as power: what the `power` reading (`packages/foreman/src/power-view.ts`) says, as the
 // small values the floor and the window bar draw (badges, the machine meter,
 // the power panel) and the rules that grade them. Pure, so `bun test` runs it.
 

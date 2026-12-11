@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Schema as S } from "effect";
-import { PRODUCTION } from "../herdr/factory/production-fixture.js";
+import { PRODUCTION } from "foreman-herdr/production-fixture";
 import { BUCKETS, ProductionView } from "./production-view.ts";
 
 describe("ProductionView", () => {

@@ -62,7 +62,7 @@ export const spaceRows = (ids, spaces, panes) =>
     ];
   });
 
-// The trackers a project can keep its tasks in (`TRACKERS` in `src/policy.ts`).
+// The trackers a project can keep its tasks in (`TRACKERS` in `packages/foreman/src/policy.ts`).
 export const TRACKERS = ["tasks", "github", "linear"];
 
 // The registry calls (`ProjectAdd`, `ProjectRemove`) an item makes: `act.do ===

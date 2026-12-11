@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Check: the canvas sends the same request JSON as the herdr floor's
- * `herdr/factory/rpc.js` for each action, against one fake UI server.
+ * `packages/foreman-herdr/factory/rpc.js` for each action, against one fake UI server.
  *
  * The server plays the same scenario to each client and logs every frame the
  * client sends:
@@ -24,7 +24,7 @@ import { STREAMS, wireSchema } from "./contract.ts";
 import { fake, QUIET, url, server, type Frame, type Session } from "./wire-kit.ts";
 
 const here = new URL("..", import.meta.url).pathname;
-const rpcJs = new URL("../../foreman/herdr/factory/rpc.js", import.meta.url).pathname;
+const rpcJs = new URL("../../foreman-herdr/factory/rpc.js", import.meta.url).pathname;
 
 // --- the values the server sends -------------------------------------------
 

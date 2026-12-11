@@ -1067,9 +1067,9 @@ knows what happened, whatever the workflow.
 
 ## Front ends
 
-The operator's screen is herdr-app. The factory floor (`herdr/factory/`,
+The operator's screen is herdr-app. The factory floor (`packages/foreman-herdr/factory/`,
 `docs/factory.md`) is a mod that is a client of the UI contract over the UI
-server's WebSocket; the Foreman pane (`herdr/foreman/`), described below, reads
+server's WebSocket; the Foreman pane (`packages/foreman-herdr/foreman/`), described below, reads
 `state.json` and runs `foreman` commands. `foreman serve` also serves a small
 status page (`packages/foreman-ui`) for a browser away from herdr-app. The UI
 server, the contract and the status page are in `docs/web-ui.md`.
@@ -1081,7 +1081,7 @@ not core GDScript.
 skill; `foreman plugins status` asks the plugin host's socket.
 
 `foreman serve` writes every reading to `state.json` (`src/published.ts`).
-The herdr-app Foreman pane (`herdr/foreman/main.js`) shows the project of the shown space. It
+The herdr-app Foreman pane (`packages/foreman-herdr/foreman/main.js`) shows the project of the shown space. It
 reads `state.json`, and reads the queue and a task's record through
 `foreman queue` and `foreman show` (`src/store-commands.ts`). Its Pipeline view
 draws the `drawing` that `foreman pipeline show --json` prints, laid out by
@@ -1100,7 +1100,7 @@ draft with the events a front end chose, from scratch on each call
 in memory, and after each event prints the placement, the route so far and the
 events the block offers next, so a front end shows what the dispatcher would do
 without a copy of its rules. The pane's simulate controls
-(`herdr/foreman/simulate.js`) call it after each choice and after each
+(`packages/foreman-herdr/foreman/simulate.js`) call it after each choice and after each
 change to the draft. `foreman pipeline simulate <project> --json` plays the
 project's ready and claimed tasks through its draft and through the pipeline it
 runs, on one seed, so the pane can compare the two and animate the draft
@@ -1113,7 +1113,7 @@ spaces ticks by the poll interval (the fleet ticks sooner when the task store or
 hc changes). Each frame holds only the tasks that moved, so the
 board at a frame is the fold of the frames up to it. Its `assumes` names every
 fact it does not read from the world. The pane's fleet controls
-(`herdr/foreman/fleet.js`) call it on demand and after each change to
+(`packages/foreman-herdr/foreman/fleet.js`) call it on demand and after each change to
 the draft, and draw the frames on the board up to a time the operator picks. Both act through
 `foreman <action> <id>` and `foreman policy`. Neither runs `tasks`. `state.json`
 is a view, not a memory: nothing in foreman reads it back.

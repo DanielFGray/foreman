@@ -1,5 +1,5 @@
-// A `HeavyView` (`src/heavy-view.ts`) for the floor's heavy machine tests and
-// its headless check. `src/heavy.test.ts` decodes it, so it keeps to the Schema.
+// A `HeavyView` (`packages/foreman/src/heavy-view.ts`) for the floor's heavy machine tests and
+// its headless check. `packages/foreman/src/heavy.test.ts` decodes it, so it keeps to the Schema.
 const GIB = 2 ** 30;
 
 export const HEAVY = {

@@ -1,5 +1,5 @@
 // A `ProductionView` for the production tab's tests and its headless check.
-// `src/production-view.test.ts` decodes it, so it keeps to the Schema.
+// `packages/foreman/src/production-view.test.ts` decodes it, so it keeps to the Schema.
 export const PRODUCTION = {
   query: {
     range: "24h",

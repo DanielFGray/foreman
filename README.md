@@ -84,7 +84,8 @@ foreman policy tracker linear --team ENG --linear-project Web # a Linear project
 
 | Folder | What it holds |
 | --- | --- |
-| [`packages/foreman`](packages/foreman) | The dispatcher, its command line, and the Foreman pane (`herdr/foreman`). |
+| [`packages/foreman`](packages/foreman) | The dispatcher and its command line. |
+| [`packages/foreman-herdr`](packages/foreman-herdr) | The herdr-app mods: the factory floor and the Foreman pane. |
 | [`packages/tasks`](packages/tasks) | `tasks`, the command line of the local task store. |
 
 ## Running it
@@ -126,8 +127,7 @@ systemd ignores a `Wants=` it cannot find, without an error.
 To add the pane to herdr-app:
 
 ```sh
-cd packages/foreman
-ln -s "$PWD/herdr/foreman" ~/.config/herdr-app/mods/foreman
+packages/foreman-herdr/scripts/install-mods   # links both mods into $HERDR_APP_HOME/mods
 herdr-app do pane.split '{"direction":"right","mod":"foreman"}'
 ```
 
@@ -142,7 +142,7 @@ The fleet starts nothing by itself until a policy allows it: see
 
 - [`packages/foreman/README.md`](packages/foreman/README.md): how the dispatcher
   works: ticks, the policy, workspaces, review, the ladder and the queue.
-- [`packages/foreman/herdr/README.md`](packages/foreman/herdr/README.md): each
+- [`packages/foreman-herdr/README.md`](packages/foreman-herdr/README.md): each
   view of the pane.
 - [`packages/foreman/docs/`](packages/foreman/docs): design records for the
   pipeline engine, agent exits, workspace blocks and issue trackers.

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Option, Schema } from "effect";
 import { ACTIONS_LIST, commandName } from "foreman/view-names";
 import { RowAction } from "foreman/ui-contract";
-import { choicesOf as herdrChoicesOf } from "../../../foreman/herdr/factory/actions.js";
+import { choicesOf as herdrChoicesOf } from "foreman-herdr/actions";
 import { choicesOf, elapsedText } from "./card.ts";
 
 const encode = Schema.encodeSync(RowAction);

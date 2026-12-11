@@ -1,7 +1,7 @@
 // A `Power` value for the power panel's tests and its headless check:
 // a 15 GiB host under pressure, five terminals, a 3.5 GiB `bun --watch` left
 // in a task worktree and a 5 GiB `tsc` in a task's verify run.
-// `src/power-view.test.ts` decodes it against the Schema and checks that its
+// `packages/foreman/src/power-view.test.ts` decodes it against the Schema and checks that its
 // totals add up, so it keeps to the Schema and to those sums.
 const MiB = 1024 ** 2;
 const GiB = 1024 ** 3;

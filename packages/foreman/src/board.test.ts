@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DateTime, Option, Schema as S } from "effect";
 import type { BoardColumn } from "./board-columns.ts";
 import { EMPTY_FLEET, placementIn, type FleetState } from "./dispatcher/index.ts";
-import { POWER } from "../herdr/factory/power-fixture.js";
+import { POWER } from "foreman-herdr/power-fixture";
 import { Policy } from "./policy.ts";
 import { Power } from "./power-view.ts";
 import { publishedOf } from "./published.ts";

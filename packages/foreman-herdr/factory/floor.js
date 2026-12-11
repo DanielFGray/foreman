@@ -1,5 +1,5 @@
 // What the factory floor shows, in order. Foreman decides the order
-// (`src/factory.ts`: each box's column and row by the projects' dependencies);
+// (`packages/foreman/src/factory.ts`: each box's column and row by the projects' dependencies);
 // this module only orders the cards, so `bun test` runs it.
 //
 // Each project is one summary card (`card.js`); busy projects come first, then
@@ -199,7 +199,7 @@ export const blockStatsOf = (drawing, tokens, blocks) => {
 };
 
 // A token is TOKEN px square at zoom 1, GAP px from the next; a wire between
-// two blocks holds BELT_MAX of them (`MIN_GAP` in `src/pipeline-layout.ts`).
+// two blocks holds BELT_MAX of them (`MIN_GAP` in `packages/foreman/src/pipeline-layout.ts`).
 export const TOKEN = 12;
 export const GAP = 3;
 export const BELT_MAX = 4;

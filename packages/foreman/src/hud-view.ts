@@ -19,7 +19,7 @@ export const HudView = S.Struct({
   /**
    * The hc terminals of the tasks' live agents. A herdr agent that waits on
    * the operator counts as needing them only when it is none of these, as on
-   * the floor (`needsYouOf` in `herdr/factory/floor.js`).
+   * the floor (`needsYouOf` in `packages/foreman-herdr/factory/floor.js`).
    */
   taskTerminals: S.Array(S.String),
   /** Bytes of free RAM, or null when unread. */

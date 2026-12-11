@@ -25,7 +25,7 @@ const decode = Schema.decodeUnknownOption(RowAction);
 
 /**
  * The buttons a token's action names (`foreman <action> <key>`) give. The
- * mapping is the herdr floor's (`herdr/factory/actions.js`), and
+ * mapping is the herdr floor's (`packages/foreman-herdr/factory/actions.js`), and
  * `card.test.ts` checks each action encodes to the JSON that file sends.
  * `intervene` is one button per way and names no rung, so foreman picks it.
  */

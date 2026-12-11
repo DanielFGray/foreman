@@ -1,6 +1,6 @@
 ## A client of foreman's UI contract over the UI server's WebSocket
 ## (`foreman serve`), speaking Effect RPC's JSON messages as the herdr floor's
-## `herdr/factory/rpc.js` does, so the server sees the same requests from both.
+## `packages/foreman-herdr/factory/rpc.js` does, so the server sees the same requests from both.
 ##
 ## The client sends `Request {id, tag, payload, headers}` and, after it has
 ## handed over the values of each `Chunk` of a stream, an `Ack` with that

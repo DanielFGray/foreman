@@ -1,6 +1,6 @@
 // Where a task stands on the Pipeline drawing. A task whose `stands` is an
 // expanded id inside a composite instance is drawn on that instance
-// (`docs/composite-blocks.md`). This module uses no herdr-app globals, so
+// (`packages/foreman/docs/composite-blocks.md`). This module uses no herdr-app globals, so
 // `bun test` runs it.
 
 /**
