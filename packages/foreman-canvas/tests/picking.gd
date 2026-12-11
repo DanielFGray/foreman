@@ -82,7 +82,7 @@ func at_band(band: String, zoom: float) -> void:
 		check("%s: a click on the header of %s selects the project" % [band, name], canvas.selection == { "_tag": "Project", "name": name }, [canvas.selection, spot])
 		canvas.set_selection({})
 	if isometric:
-		var tower: Node2D = canvas._towers["project:other"]
+		var tower = canvas.towers.tower("project:other")
 		var top: Vector2 = canvas.flat_to_screen(tower.position - Vector2(0, tower.lift() * 0.5))
 		click(top)
 		check("%s: a click on a project's tower selects the project" % band, canvas.selection == { "_tag": "Project", "name": "other" }, [canvas.selection, top])

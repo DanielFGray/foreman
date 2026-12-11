@@ -53,7 +53,8 @@ not a fork build.
   where it is read or typed into (`Bands.tilt`, `Bands.floor_transform`). The
   camera works in the flat plane the transform makes of the floor, and Godot
   inverts the transform for picking. What stands up from the floor is drawn in
-  the flat plane by `Tower` nodes, ordered by y-sort: a stack of tokens at each
+  the flat plane as one mesh (`src/towers.gd`), nearer towers painted over
+  farther ones, so it costs one draw call however many stand: a stack of tokens at each
   block (`120 * log2(1 + tokens)` high, so foreman's queue is the tallest
   thing on the floor), and a tower per project that is higher with more to do
   (idle, done, working, needs you; a running task counts as working). The

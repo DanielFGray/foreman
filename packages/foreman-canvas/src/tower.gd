@@ -1,26 +1,32 @@
 ## One extruded shape standing on the floor: a project's tower, or the stack at
-## a block, with the block's tokens on top. Drawn in the flat plane the camera
-## looks at, and ordered against its siblings by the parent's y-sort.
+## a block, with the block's tokens on top, in the flat plane the camera looks
+## at. It holds the shape's geometry; `towers.gd` draws every tower at once.
 ##
 ## The footprint is the floor rect through the floor transform; the height
 ## lifts it straight up on screen, by as much as the floor is tilted. A flat
 ## floor has no lift: the shape is its footprint, and the tokens lie on it.
-extends Node2D
+extends RefCounted
 
 const Colours := preload("res://src/theme.gd")
 const Heights := preload("res://src/heights.gd")
 
-## The floor_scene tower this node draws.
+## How wide an outline is, in flat-plane units.
+const EDGE_WIDTH := 1.5
+
+## The floor_scene tower this shape is.
 var data := {}
+## The footprint's centre in the flat plane: where the shape stands, and the
+## depth it is drawn at (a larger y is nearer the viewer).
+var position := Vector2.ZERO
+## A project's tower shows only on a tilted floor.
+var visible := true
 
 var _base := PackedVector2Array()   # footprint corners, relative to position
 var _lift := 0.0
 var _dots := {}                     # token key -> { at, side, state, corners }
-var _mesh: ArrayMesh                # walls, top and tokens
-var _edges := PackedVector2Array()  # outline segments, in pairs
 
 
-## Shows `next` (a `FloorScene` tower) under the floor transform `xf` at `tilt`.
+## Takes `next` (a `FloorScene` tower) under the floor transform `xf` at `tilt`.
 func show_tower(next: Dictionary, xf: Transform2D, tilt: float) -> void:
 	data = next
 	var rect: Rect2 = data["rect"]
@@ -40,10 +46,6 @@ func show_tower(next: Dictionary, xf: Transform2D, tilt: float) -> void:
 		for c in [Vector2(-half, -half), Vector2(half, -half), Vector2(half, half), Vector2(-half, half)]:
 			corners.append(xf.basis_xform(c))
 		_dots[token["key"]] = { "at": xf * token["at"] - centre, "side": token["side"], "state": token["state"], "corners": corners }
-	# A hidden tower is rebuilt when the tilt shows it again.
-	if visible:
-		_build()
-		queue_redraw()
 
 
 ## Whether flat point `point` is on the shape: its footprint or the walls
@@ -70,54 +72,53 @@ func lift() -> float:
 	return _lift
 
 
-func _draw() -> void:
-	if _mesh != null:
-		draw_mesh(_mesh, null)
-		draw_multiline(_edges, Colours.role("block_edge"), 1.5)
-
-
-## The walls, top and tokens as one coloured mesh and the outlines as one set
-## of line segments: a tower costs two draw commands whatever it holds.
-func _build() -> void:
-	_mesh = null
-	_edges = PackedVector2Array()
-	if _base.is_empty():
+## Appends the shape's triangles, in the flat plane, back to front: the walls
+## farthest from the viewer, the nearer walls, the top, the outlines, then the
+## tokens. Outlines are thin quads, so one mesh draws a whole tower and the
+## towers in front cover it.
+func append_to(vertices: PackedVector2Array, colours: PackedColorArray) -> void:
+	if not visible or _base.is_empty():
 		return
-	var vertices := PackedVector2Array()
-	var colours := PackedColorArray()
 	var top_colour := _top_colour()
+	var edge_colour := Colours.role("block_edge")
 	var up := Vector2(0, -_lift)
+	var base := _lifted(_base, 0.0)
+	for i in 4:
+		base[i] += position
+	var edges := PackedVector2Array()
 	if _lift > 0.5:
-		# Painter's order: the walls farthest from the viewer first.
 		var walls := [0, 1, 2, 3]
 		walls.sort_custom(func(a, b): return _mid(a).y < _mid(b).y)
 		for i in walls:
-			var a := _base[i]
-			var b := _base[(i + 1) % 4]
+			var a := base[i]
+			var b := base[(i + 1) % 4]
 			_quad(vertices, colours, [a, b, b + up, a + up], top_colour.darkened(0.45 if _mid(i).x < 0.0 else 0.3))
-			_edges.append_array([a, b, b, b + up, b + up, a + up, a + up, a])
-	var top := _lifted(_base, _lift)
+			edges.append_array([a, b, b, b + up, b + up, a + up, a + up, a])
+	var top := _lifted(base, _lift)
 	_quad(vertices, colours, top, top_colour)
 	for i in 4:
-		_edges.append_array([top[i], top[(i + 1) % 4]])
-	var tokens := vertices.size()
+		edges.append_array([top[i], top[(i + 1) % 4]])
+	for i in range(0, edges.size(), 2):
+		_segment(vertices, colours, edges[i], edges[i + 1], edge_colour)
 	for key in _dots:
 		var dot: Dictionary = _dots[key]
-		var colour := Colours.pick("token_", dot["state"])
 		var c: PackedVector2Array = dot["corners"]
-		_quad(vertices, colours, [dot["at"] + c[0] + up, dot["at"] + c[1] + up, dot["at"] + c[2] + up, dot["at"] + c[3] + up], colour)
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_COLOR] = colours
-	_mesh = ArrayMesh.new()
-	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var at: Vector2 = position + dot["at"] + up
+		_quad(vertices, colours, [at + c[0], at + c[1], at + c[2], at + c[3]], Colours.pick("token_", dot["state"]))
 
 
 static func _quad(vertices: PackedVector2Array, colours: PackedColorArray, corners: Array, colour: Color) -> void:
 	for i in [0, 1, 2, 0, 2, 3]:
 		vertices.append(corners[i])
 		colours.append(colour)
+
+
+## A line from `a` to `b`, EDGE_WIDTH wide, as the quad `draw_line` would make.
+static func _segment(vertices: PackedVector2Array, colours: PackedColorArray, a: Vector2, b: Vector2, colour: Color) -> void:
+	if a == b:
+		return
+	var side := (b - a).orthogonal().normalized() * (EDGE_WIDTH * 0.5)
+	_quad(vertices, colours, [a + side, b + side, b - side, a - side], colour)
 
 
 func _top_colour() -> Color:

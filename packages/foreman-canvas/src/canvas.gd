@@ -56,7 +56,6 @@ const Colours := preload("res://src/theme.gd")
 const CardScript := preload("res://src/card.gd")
 const Line := preload("res://src/line.gd")
 const Attention := preload("res://src/attention.gd")
-const Tower := preload("res://src/tower.gd")
 const FloorScene := preload("res://src/floor_scene.gd")
 const VIEW_FILE := "user://layout.json"
 const SETTINGS_FILE := "user://settings.json"
@@ -78,8 +77,8 @@ const TIP_OFFSET := Vector2(16, 18)   # where a dot's tooltip stands from the po
 @onready var floor_rect: ColorRect = $Floor/Rect
 ## Where cards and the floor's drawing stand: floor units, under the floor transform.
 @onready var world: Node2D = $Ground
-## What stands up from the floor, in the flat plane, ordered by y-sort.
-@onready var upright: Node2D = $Flat
+## What stands up from the floor: every tower, drawn in the flat plane.
+@onready var towers: Node2D = $Flat/Towers
 @onready var labels: Node2D = $LabelLayer/Labels
 @onready var hud: Label = $Hud/Label
 @onready var feed: Node = $Feed
@@ -162,7 +161,6 @@ var _still := 0.0          # how long the camera has stood still, in seconds
 var _badges := {}  # address -> a plugin's figure for that card
 var _font_note_until := 0  # msec ticks until which the HUD announces the font size
 var _tip: Label            # the hovered pipeline dot's tooltip
-var _towers := {}          # FloorScene tower id -> its Tower node
 var _scene := {}           # the latest FloorScene.build
 var _labelled := []        # what the label placer last saw: camera and scene, to place again on change
 ## The block the operator selected, "project:block"; "" for none. A block is not
@@ -414,20 +412,8 @@ func _show_floor(terminals: Dictionary) -> void:
 	_labelled = []
 
 
-## Makes a Tower node for each tower of the scene, and drops the ones that went.
 func _stand_towers() -> void:
-	var ids := {}
-	for data in _scene["towers"]:
-		ids[data["id"]] = true
-		if not _towers.has(data["id"]):
-			var tower: Node2D = Tower.new()
-			upright.add_child(tower)
-			_towers[data["id"]] = tower
-		_towers[data["id"]].show_tower(data, _xf, tilt)
-	for id in _towers.keys():
-		if not ids.has(id):
-			_towers[id].queue_free()
-			_towers.erase(id)
+	towers.show_towers(_scene["towers"], _xf, tilt)
 
 
 ## Lays the labels and the plugins' world views out again when the camera, the
@@ -693,9 +679,8 @@ func _set_tilt() -> void:
 	world.show_floor({ "tilt": tilt, "zoom": zoom })
 	if tilt != before:
 		# Towers stand in the flat plane, so a new tilt moves them.
-		for data in _scene.get("towers", []):
-			if _towers.has(data["id"]):
-				_towers[data["id"]].show_tower(data, _xf, tilt)
+		if _scene.has("towers"):
+			_stand_towers()
 		_labelled = []
 
 
@@ -1190,10 +1175,7 @@ func _dot_at(at: Vector2) -> String:
 
 ## Every token as drawn now, in the flat plane: { key: { at, side } }.
 func drawn_tokens() -> Dictionary:
-	var out := {}
-	for id in _towers:
-		out.merge(_towers[id].drawn_tokens())
-	return out
+	return towers.drawn_tokens()
 
 
 ## Where token `key` stands on the floor; Vector2.INF when it is not drawn.
@@ -1206,15 +1188,7 @@ func token_world_position(key: String) -> Vector2:
 ## The tower under screen point `at` of the given kind ("block" or "project"),
 ## its data, or {}. The nearest one to the viewer wins, as y-sort draws it.
 func tower_at(at: Vector2, kind: String) -> Dictionary:
-	var flat := screen_to_flat(at)
-	var best := {}
-	var best_y := -INF
-	for id in _towers:
-		var tower: Node2D = _towers[id]
-		if tower.data["kind"] == kind and tower.hit(flat) and tower.position.y > best_y:
-			best = tower.data
-			best_y = tower.position.y
-	return best
+	return towers.at(screen_to_flat(at), kind)
 
 
 ## A press on a stack of tokens: a dot selects its task (the plugins' task card

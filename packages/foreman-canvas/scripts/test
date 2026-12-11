@@ -7,7 +7,8 @@
 # terminals of their own, the placement of a dropped region (it lands on the
 # free place nearest the drop, and nothing else moves), picking at every band
 # through the isometric and the flat floor, and a world slot's view (it stands
-# at its project's place on the floor). The replay of a recording tours the
+# at its project's place on the floor, and is placed among the labels so
+# nothing drawn overlaps). The replay of a recording tours the
 # four bands at 1920x1080 and saves a screenshot of each to the folder in
 # TOUR_DIR (a scratch folder by default).
 set -euo pipefail
