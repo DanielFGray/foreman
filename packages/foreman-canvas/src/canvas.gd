@@ -423,7 +423,7 @@ func _stand_towers() -> void:
 func _place_labels() -> void:
 	if _scene.is_empty():
 		return
-	var obstacles := _live_boxes()
+	var obstacles := _live_boxes() + _hud_boxes()
 	var views := _world_view_items()
 	var key := [pos, zoom, _scene["labels"].size(), _selected_label(), obstacles, views]
 	if key == _labelled:
@@ -443,6 +443,18 @@ func _live_boxes() -> Array:
 		var card: Node2D = cards[address]
 		if card.is_live():
 			boxes.append(labels.screen_box(Rect2(card.position, card.frame_size()), world_to_screen))
+	return boxes
+
+
+## The screen rectangles of the HUD's own text: the status label (right
+## aligned, so its text ends at the label's right edge) and the plugins' views
+## on the screen's edges. Floor labels stand clear of them.
+func _hud_boxes() -> Array:
+	var boxes: Array = plugins.hud_rects()
+	if hud.visible and hud.text != "":
+		var text := hud.get_minimum_size()
+		var rect := hud.get_global_rect()
+		boxes.append(Rect2(Vector2(rect.end.x - text.x, rect.position.y), text))
 	return boxes
 
 

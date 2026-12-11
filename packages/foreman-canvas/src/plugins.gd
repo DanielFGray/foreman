@@ -270,6 +270,18 @@ func world_views() -> Dictionary:
 	return _worlds
 
 
+## The screen rectangles the views in the HUD slots take, which the floor's
+## text stands clear of.
+func hud_rects() -> Array:
+	var rects := []
+	for name in _lists:
+		for child in _lists[name].get_children():
+			var control := child as Control
+			if control != null and control.is_visible_in_tree():
+				rects.append(control.get_global_rect())
+	return rects
+
+
 ## How tall each project's header band must be, in world units, so the world
 ## view standing there does not lie over the project's cards. The view keeps
 ## its size on the screen, so the band it needs grows as the camera pulls
