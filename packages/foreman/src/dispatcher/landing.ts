@@ -222,17 +222,12 @@ export const makeLanding = Effect.gen(function* () {
         ),
       );
 
-  /** Says why a task's landing did not happen, until a later attempt lands or settles it. */
+  /**
+   * Says why a task's landing did not happen. The next reading keeps it only
+   * while the plan still lands the task.
+   */
   const holdLanding = (task: Item, why: string) =>
     Ref.update(dispatcherState.landingHolds, (current) => new Map(current).set(task.id, why));
-
-  const clearLandingHold = (task: Item) =>
-    Ref.update(dispatcherState.landingHolds, (current) => {
-      if (!current.has(task.id)) return current;
-      const next = new Map(current);
-      next.delete(task.id);
-      return next;
-    });
 
   const land = Effect.fn("foreman.land")(function* (
     task: Item,
@@ -326,9 +321,6 @@ export const makeLanding = Effect.gen(function* () {
         }
         return yield* stopAgents(worker);
       }
-
-      // Every verdict below settles the task, so no hold stands for it.
-      yield* clearLandingHold(task);
 
       // A conflict is not evidence about the model, so it does not climb.
       // Every author branches from the trunk's tip, so a branch whose tip

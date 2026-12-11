@@ -23,7 +23,8 @@ export interface DispatcherStateShape {
   /**
    * Why each task at a landing did not land on its last attempt, by task id.
    * A landing that is refused or held writes nothing to the world, so without
-   * this the reading would show only a task waiting.
+   * this the reading would show only a task waiting. Each reading keeps an
+   * entry only for a task its plan lands.
    */
   readonly landingHolds: Ref.Ref<ReadonlyMap<string, string>>;
   /** Whether the accounts have been read at all yet. */

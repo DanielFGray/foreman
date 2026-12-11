@@ -404,7 +404,13 @@ export const makeReading = Effect.gen(function* () {
       return {
         ...current,
         resumable,
-        landingHolds: yield* Ref.get(landingHolds),
+        // A hold says why a landing the plan takes did not happen, so a task
+        // that left the landing (a new commit, closed by hand, the gate turned
+        // off) takes its hold with it, and an approval later starts clean.
+        landingHolds: yield* Ref.updateAndGet(landingHolds, (holds) => {
+          const landing = new Set(current.lands.map(({ task }) => task.id));
+          return new Map([...holds].filter(([task]) => landing.has(task)));
+        }),
         unreviewed,
         // Newest landing first: the column is history, and the task store returns it
         // grouped by project in config order rather than by when work landed.
