@@ -6,7 +6,7 @@
 ## is one transform on the `$Ground` node, which holds the plates, the line, the
 ## belts and the cards, so Godot's own inverse picks through it. What stands up
 ## from the floor (a project's tower, a stack of tokens at a block) is drawn by
-## `tower.gd` in the flat plane of the screen, ordered by y-sort; text is placed
+## `towers.gd` in the flat plane of the screen, nearer over farther; text is placed
 ## by `labels.gd`. World points ("world") are floor units; "flat" points are what
 ## the transform makes of them, the plane the camera moves in.
 ##
@@ -1186,7 +1186,7 @@ func token_world_position(key: String) -> Vector2:
 
 
 ## The tower under screen point `at` of the given kind ("block" or "project"),
-## its data, or {}. The nearest one to the viewer wins, as y-sort draws it.
+## its data, or {}. The nearest one to the viewer wins, as it is drawn on top.
 func tower_at(at: Vector2, kind: String) -> Dictionary:
 	return towers.at(screen_to_flat(at), kind)
 
