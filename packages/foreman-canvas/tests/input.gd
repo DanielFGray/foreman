@@ -8,6 +8,7 @@ const Bands := preload("res://src/bands.gd")
 const Cell := preload("res://src/cell.gd")
 const FloorPlan := preload("res://src/floor_plan.gd")
 const Keymap := preload("res://src/keymap.gd")
+const Terminals := preload("res://src/terminals.gd")
 
 var failures := 0
 var count := 0
@@ -172,6 +173,30 @@ func _init() -> void:
 	canvas._on_layout({ "cards": {} })
 	await settle()
 	check("a FloorLayout value with no canvas places nothing", canvas.spots["projects"].is_empty())
+
+	# The strip's keys act on the selected card's column and save the strip.
+	var strip_before: Array = canvas.strips["demo"].duplicate(true)
+	var mover: String = strip_before[0][0]
+	canvas.select(mover)
+	tap(KEY_RIGHT, false, true)
+	await settle()
+	check("Shift+Right moves the selected card's column right", canvas.strips["demo"][1] == strip_before[0] and canvas.strips["demo"][0] == strip_before[1], canvas.strips)
+	check("and saves the strip", canvas.spots["strips"]["demo"].size() == strip_before.size(), canvas.spots)
+	check("its cards follow the strip", canvas.places[mover].position.x > canvas.places[strip_before[1][0]].position.x)
+	tap(KEY_COMMA)
+	await settle()
+	check("Comma takes a lone card into the column on its left", canvas.strips["demo"][0] == [strip_before[1][0], mover], canvas.strips)
+	tap(KEY_PERIOD)
+	await settle()
+	check("Period puts it out into a column of its own", canvas.strips["demo"][1] == [mover], canvas.strips)
+	tap(KEY_V)
+	await settle()
+	check("V floats it out of the strip", canvas.spots["terminals"].has(Terminals.key_of(canvas.cards[mover].record)) and not canvas.strips["demo"].any(func(c): return c.has(mover)), canvas.strips)
+	tap(KEY_V)
+	await settle()
+	check("V again puts it back in the strip", canvas.spots["terminals"].is_empty() and canvas.strips["demo"].any(func(c): return c.has(mover)), canvas.strips)
+	canvas._on_layout({ "cards": {} })
+	await settle()
 	canvas.fit(canvas._all_bounds(), true)
 	await settle()
 

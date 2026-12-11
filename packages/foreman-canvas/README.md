@@ -48,7 +48,7 @@ not a fork build.
   `terminal`; `src/ground.gd` draws the line's blocks and wires, and
   `src/tower.gd` stands each block's tokens on a stack above it. Every
   project's line is drawn to fit its region: as wide as the wider of its own
-  agent cards side by side and the rows its other cards make (at least a
+  agent cards side by side and its strip (at least a
   box's least width), at most `Line.SCALE` times
   foreman's pixels (`Line.fit_scale`), so a long pipeline does not make its
   region wider than its terminals. A block's id shows once the block is as
@@ -96,18 +96,19 @@ not a fork build.
   they are dragged, with its name in a header above the topmost. Dragging a
   card's title bar moves the card; dragging the project's header moves the
   project and its cards. Projects flow left to right and wrap to the window's
-  shape, and a project's cards flow four to a row. Where the operator placed a
+  shape. Inside a project, its cards stand in a strip (below).
+  Where the operator placed a
   project (its origin) or a card (its offset from that origin) is foreman's, in
   the `canvas` part of its `FloorLayout`: the canvas reads the `FloorLayout`
   stream and sends `CanvasPlace` when a drag ends, so the places survive a
   restart and follow the operator to another window, and the canvas keeps none
   on disk. A card's place is keyed by its address and creation time, so a
-  later terminal at the same address starts in its row; the canvas has foreman
-  forget the places of terminals that are gone. Dragging a card pins its
-  project where it stands, so the box does not follow the flow meanwhile, and
-  the card leaves an empty slot in its row. Tidy (the button in a placed
-  project's header, or T for every project) forgets the places, and the cards
-  and projects flow again. A card on the production line stands where the line
+  later terminal at the same address starts in the strip; the canvas has foreman
+  forget the places of terminals that are gone. Dragging a card floats it: it
+  leaves the strip, which closes up, and it pins its project where it stands,
+  so the box does not follow the flow meanwhile. Tidy (the button in a placed
+  project's header, or T for every project) forgets the places, so the floats
+  return to the strip and the projects flow again; the strip's order stays. A card on the production line stands where the line
   puts it, so its title bar moves the project. With no foreman, a drag lasts
   until the canvas connects and foreman's layout replaces it.
 - **Nothing stands on top of anything else.** Project regions never
@@ -132,10 +133,28 @@ not a fork build.
   card's screen restarts it as a plain `hc attach`, and keys go to that card
   only. Esc goes to the terminal; Shift+Esc, or a click anywhere else, goes
   back to watching. Typing never resizes: the card is the terminal's own grid.
+- **The strip.** A project's cards that stand on no line and float nowhere
+  stand in a strip of columns, left to right, as niri tiles windows
+  (`FloorPlan.strip_columns`). A column holds one or more roots, top to bottom,
+  each with its sub-agents under it. Every root starts in a column of its own
+  after the saved ones, in `FloorPlan.flow_order`. Shift+Left and Shift+Right
+  move the selected card's column; Comma and Period take a card that stands
+  alone into the column on that side, or put a card that shares its column out
+  into a column of its own on that side; V floats the selected card where it
+  stands, or puts a float back in the strip. Each strip action saves the
+  project's whole strip, as columns of terminal keys, in the `strips` of
+  foreman's `FloorLayout`; a key whose terminal is gone is skipped. On the
+  tilted floor each column of two or more cards is a deck
+  (`FloorPlan.arrange_family` with `deck`): its cards lie at the column's place,
+  each `DECK_STEP` past the one below; the top card is one that needs the
+  operator, else the latest active (`FloorPlan.deck_order`); a count stands at
+  the deck's corner, and only the top card's name shows. A region keeps its
+  flat size when the floor tilts, so regions do not move between the bands.
+  On the flat floor the column stacks again.
 - **A task's agents stand together.** Terminals that share an `fm.task` label
-  flow side by side in their project's box, the author (`fm.role` author, or
-  no role) before the reviewer, tasks in id order after the project's loose
-  terminals (`FloorPlan.flow_order`). A task with two or more agents gets its id
+  start side by side in their project's strip, the author (`fm.role` author,
+  or no role) before the reviewer, tasks in id order after the project's loose
+  terminals (`FloorPlan.flow_order`), until the operator moves their columns. A task with two or more agents gets its id
   drawn once over the first row of its cards (`FloorPlan.task_groups`). A card the
   operator dragged keeps its place and leaves the group.
 - **One selection.** The canvas keeps one selection, shared with the plugin host: a card (the arrow keys), a task (a click on a pipeline dot), a project (a plugin's `Select` Command), or nothing. It sends each change as a `Selection` call and again when the plugin host connects; a plugin reads it as `canvas.selection`. Hovering a dot shows its task's title, id, step and time in step; clicking it selects the task, and the `task-card` plugin (`packages/foreman-plugins/plugins/task-card`, in the bottom HUD slot, beside the minimap and the command card) shows its row actions and log. The dot under the pointer is `Line.token_at`, over the positions the towers draw now. The tooltip is core code: the plugin vocabulary has no element that follows the pointer over the floor; the card is a plugin in a HUD slot because world slots are not built.
@@ -202,8 +221,8 @@ not a fork build.
   around the text it shows (`Card.frame_size`), not at the layout's width.
   Zooms beyond the smallest and largest font's keep the zoom they have.
 - **Attention.** `src/attention.gd` (pure) and `src/attention_desk.gd` (the node) show what needs the operator. A terminal's state is the program's own report (hc's `status`); a project's is its most urgent terminal's, blocked > done > working > idle (`error` ranks with blocked). A card that needs you (blocked, error, or a `done` the operator has not seen) gets a frame in its state's colour, and its project gets a dot, a count and an outline. hc counts a `turn` each time a status leaves `working`, and herdr-app keeps the last turn the operator saw in the terminal's `herdr.seen` label; a `done` above it is unseen, and a seen one reads as `idle`, as in herdr-app. The canvas writes the label (`hc label <t> herdr.seen=<turn>`) when the operator types into a card or arrives at it with J. The kept plugin `agent-attention` (`packages/foreman-plugins/plugins/agent-attention`) raises a desktop notification and a sound when a terminal becomes blocked or done, and lists what needs you in the right HUD slot, oldest first, one row per card that flies to it. J cycles through every card that needs you and every task with a Factory alert whose agent has no card that does, oldest first (a card's time is hc's `status_ms`; an alert has none, so it counts from when the canvas first saw it), flying to each. S settles the hovered card away (the command card's button settles the card that was selected when it was pressed) (it keeps running, off the floor) until it needs the operator, then it comes back; the settled set is kept in `user://layout.json`. The marks, the seen label, settling and J are core code: the plugin vocabulary has no element that draws on a card or project, hides a card or binds a key.
-- **Sub-agents.** `hc run` records the terminal that started another as its `parent`. A terminal whose parent is on the floor stands in a column under it, indented, in the parent's project, and the project's flow gives the parent the room for the column (`FloorPlan.arrange_family`: it places the roots with `FloorPlan.arrange`, then stands the sub-agents under them, so moving a parent carries its column). A card says `of <parent>` in its title bar. A sub-agent stands alone as a root when it is pinned, when it or its parent is on the production line, when its parent is absent or settled, when the operator placed it (drag it out; Tidy brings it back), and when parents loop.
-- **Pin.** P pins the hovered card, or unpins it (the command card's button acts on the card that was selected when it was pressed). A pin is the `herdr.pinned` label on the terminal, the one herdr-app's `terminal.pin` writes (any non-empty value is a pin; hc reports it back), so both screens show the same pins and the canvas keeps none of its own; it lasts as long as the terminal. A pinned card leads its project's row, shows `pinned` in its title bar, stays on the floor when the operator settles (S does nothing to it), and stands alone when it is a sub-agent.
+- **Sub-agents.** `hc run` records the terminal that started another as its `parent`. A terminal whose parent is on the floor stands in its parent's strip column, under it, indented, in the parent's project, and the strip gives the parent the room for them (`FloorPlan.arrange_family`: it places the roots with `FloorPlan.arrange`, then stands the sub-agents under them, so moving a parent carries its column). A card says `of <parent>` in its title bar. A sub-agent stands alone as a root when it is pinned, when it or its parent is on the production line, when its parent is absent or settled, when the operator placed it (drag it out; Tidy brings it back), and when parents loop.
+- **Pin.** P pins the hovered card, or unpins it (the command card's button acts on the card that was selected when it was pressed). A pin is the `herdr.pinned` label on the terminal, the one herdr-app's `terminal.pin` writes (any non-empty value is a pin; hc reports it back), so both screens show the same pins and the canvas keeps none of its own; it lasts as long as the terminal. A pinned card starts at the front of its project's strip (the operator's strip order, once saved, wins), shows `pinned` in its title bar, stays on the floor when the operator settles (S does nothing to it), and stands alone when it is a sub-agent.
 - **Peek.** Ctrl+click an hc address in a live card's screen (`t7`, `t1b`, `machine/t7`, of a live terminal) and the camera flies to that terminal's card, as herdr-app's Ctrl+click opens a peek. A settled card comes back first. godotty gives no text of its screen, so the canvas reads it with `hc read --json` (off the main thread) and finds the address under the cell (`src/screen_link.gd`). A typing card's terminal still gets the click. A card scrolled into its history shows rows that `hc read`'s screen does not have, and a wide character shifts the columns after it, so a click there can miss. All three are core code: the plugin vocabulary has no world slot to stand a card in a column, no element that draws on a card or binds a key, and no pointer event on a terminal's screen.
 - **Theme.** `src/theme.gd` holds every colour as a named role: the card and
   floor roles, the 16 ANSI colours with foreground, background and cursor, and
@@ -231,7 +250,10 @@ Keys below are the defaults of the keymap; `keys.json` rebinds any of them.
 | drag empty floor, middle drag  | pan                                     |
 | drag a title bar               | move the card                           |
 | drag a project's header        | move the project and its cards          |
-| Tidy in a header, T            | forget the places: cards and projects flow again |
+| Tidy in a header, T            | forget the places: floats return to the strip, projects flow again |
+| shift+left / shift+right       | move the selected card's column along its strip |
+| , / .                          | take the selected card into the column on the left / right, or put it out into a column of its own |
+| V                              | float the selected card, or put a float back in its strip |
 | drag a card's corner           | resize the terminal                     |
 | × in a title bar               | close the terminal (twice for running work) |
 | click a live card's screen     | type into it                            |

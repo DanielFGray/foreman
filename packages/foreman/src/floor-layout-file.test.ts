@@ -43,20 +43,37 @@ describe("editCanvas", () => {
       canvas: {
         projects: { p: { x: 1, y: 1 } },
         terminals: { "t@1": { x: 5, y: 5 }, "u@2": { x: 6, y: 6 } },
+        strips: { p: [["u@2"]], r: [["w@4"]] },
       },
     };
     expect(
       editCanvas(before, {
         projects: { q: { x: 2, y: 2 } },
         terminals: { "t@1": null, "v@3": { x: 7, y: 7 } },
+        strips: { p: [["u@2", "x@5"], ["y@6"]], r: null },
       }),
     ).toEqual({
       cards: { a: { x: 0, y: 0 } },
       canvas: {
         projects: { p: { x: 1, y: 1 }, q: { x: 2, y: 2 } },
         terminals: { "u@2": { x: 6, y: 6 }, "v@3": { x: 7, y: 7 } },
+        strips: { p: [["u@2", "x@5"], ["y@6"]] },
       },
     });
+  });
+
+  test("a canvas layout written before strips decodes with none", async () => {
+    mkdirSync(join(folder, "nested"), { recursive: true });
+    writeFileSync(
+      file,
+      JSON.stringify({ cards: {}, canvas: { projects: { p: { x: 1, y: 2 } }, terminals: {} } }),
+    );
+    expect((await run(readFloorLayout)).canvas).toEqual({
+      projects: { p: { x: 1, y: 2 } },
+      terminals: {},
+      strips: {},
+    });
+    rmSync(file);
   });
 
   test("a file written before the canvas had places decodes with none", async () => {

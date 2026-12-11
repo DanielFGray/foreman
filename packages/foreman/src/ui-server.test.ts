@@ -370,7 +370,7 @@ describe("UiContract handlers", () => {
     );
     expect(JSON.parse(readFileSync(join(folder, "floor-layout.json"), "utf8"))).toEqual({
       cards: { graphp: { x: 40, y: 20 } },
-      canvas: { projects: {}, terminals: {} },
+      canvas: { projects: {}, terminals: {}, strips: {} },
     });
   });
 
@@ -383,10 +383,15 @@ describe("UiContract handlers", () => {
           terminals: { "a@1": { x: 1, y: 2 }, "b@2": { x: 3, y: 4 } },
         });
         expect(set.canvas.terminals).toEqual({ "a@1": { x: 1, y: 2 }, "b@2": { x: 3, y: 4 } });
-        const forgot = yield* client.CanvasPlace({ projects: {}, terminals: { "a@1": null } });
+        const forgot = yield* client.CanvasPlace({
+          projects: {},
+          terminals: { "a@1": null },
+          strips: { graphp: [["b@2"]] },
+        });
         expect(forgot.canvas).toEqual({
           projects: { graphp: { x: 10, y: 20 } },
           terminals: { "b@2": { x: 3, y: 4 } },
+          strips: { graphp: [["b@2"]] },
         });
         expect(forgot.cards).toEqual({ graphp: { x: 40, y: 20 } });
       }).pipe(Effect.scoped),

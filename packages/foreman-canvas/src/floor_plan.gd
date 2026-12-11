@@ -5,12 +5,11 @@
 ## spot a region before it already holds, because a region grew or two were
 ## pinned on one spot, stands at the free place nearest its spot. Unpinned
 ## regions then flow into the first free place past every placed region.
-## Inside a region, cards flow PER_ROW to a row, or stand at the operator's
+## Inside a region, cards stand in a strip of columns, or at the operator's
 ## offsets.
 extends RefCounted
 
 const GAP := 60.0
-const PER_ROW := 4
 const PROJECT_HEADER := 150.0
 const PROJECT_MARGIN := 60.0      # how far a project's drawn plate reaches past its box
 const MIN_BOX_W := 600.0
@@ -24,18 +23,20 @@ const PROJECT_HEADER_X := 60.0
 const PROJECT_HEADER_Y := 30.0
 
 const Terminals := preload("res://src/terminals.gd")
+const Attention := preload("res://src/attention.gd")
 
 
 ## Places every terminal: one project box per project, in name order flowing
 ## left to right and wrapping so the whole floor has about the shape `aspect`
-## (width / height) of the window; inside a project, cards in title order,
-## PER_ROW to a row (what Tidy returns to).
+## (width / height) of the window; inside a project, the strip: its cards in
+## columns left to right (`strip_columns`).
 ##
 ## `spots` is the operator's arrangement (`spots`): a project with a spot has
-## its origin there and no longer takes part in the flow, and a terminal with
-## a spot stands at that offset from its project's origin instead of in its
-## row. A project's box always wraps its cards (and its belt), wherever they
-## stand, with the header above the topmost.
+## its origin there and no longer takes part in the flow, a terminal with a
+## spot (a float) stands at that offset from its project's origin instead of
+## in the strip, and a project's saved strip orders its columns. A project's
+## box always wraps its cards (and its belt), wherever they stand, with the
+## header above the topmost.
 ##
 ## `sizes` holds each card's size (`sizes_of`).
 ##
@@ -46,11 +47,13 @@ const Terminals := preload("res://src/terminals.gd")
 ## project's box, each of its cards stands at its offset there whatever its
 ## terminal's project, and the project's other cards flow below.
 ## Returns { cards: {address: Rect2}, projects: [{ name, rect, origin }],
-## project_of: {address: name} }.
+## project_of: {address: name}, columns: {project: [[address]]} }: `columns`
+## is each project's strip.
 static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belts := {}, headers := {}, also := []) -> Dictionary:
 	var on_belt := belt_cards(belts)
 	var pinned: Dictionary = spots.get("projects", {})
 	var offsets: Dictionary = spots.get("terminals", {})
+	var strips: Dictionary = spots.get("strips", {})
 	var by_project := {}
 	for name in belts:
 		by_project[name] = []
@@ -74,7 +77,7 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 	for project in names:
 		var members: Array = by_project[project]
 		members = flow_order(members, terminals)
-		built[project] = _project_box(members, sizes, belts.get(project, {}), terminals, offsets, maxf(PROJECT_HEADER, headers.get(project, 0.0)))
+		built[project] = _project_box(members, sizes, belts.get(project, {}), terminals, offsets, maxf(PROJECT_HEADER, headers.get(project, 0.0)), strips.get(project, []))
 		if not pinned.has(project):
 			var padded: Vector2 = built[project].box.size + Vector2(PROJECT_GAP, PROJECT_GAP)
 			area += padded.x * padded.y
@@ -93,6 +96,7 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 			taken.append(Rect2(at, box.size))
 	var cards := {}
 	var projects := []
+	var columns := {}
 	var cursor := Vector2.ZERO
 	var row_h := 0.0
 	for project in names:
@@ -112,7 +116,8 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 		for address in built_box.places:
 			cards[address] = Rect2(origin + built_box.places[address], sizes[address])
 		projects.append({ "name": project, "rect": Rect2(origin + box.position, box.size), "origin": origin })
-	return { "cards": cards, "projects": projects, "project_of": project_of }
+		columns[project] = built_box.columns
+	return { "cards": cards, "projects": projects, "project_of": project_of, "columns": columns }
 
 
 
@@ -190,20 +195,18 @@ static func belt_cards(belts: Dictionary) -> Dictionary:
 	return out
 
 
-## How wide `members`' cards stand when they flow PER_ROW to a row: the width
-## of the widest row. A project's line is drawn this wide (`Line.fit_scale`),
-## so it fits the region its terminals make. 0 for no members.
-static func row_width(members: Array, sizes: Dictionary, terminals: Dictionary) -> float:
-	var widest := 0.0
-	var x := 0.0
-	var i := 0
-	for address in flow_order(members, terminals):
-		if i > 0 and i % PER_ROW == 0:
-			x = 0.0
-		x += (GAP if x > 0.0 else 0.0) + sizes[address].x
-		widest = maxf(widest, x)
-		i += 1
-	return widest
+## How wide `members`' strip stands (`strip_columns` with the project's
+## `saved` strip): each column as wide as its widest card, GAP apart. A
+## project's line is drawn this wide (`Line.fit_scale`), so it fits the region
+## its terminals make. 0 for no members.
+static func strip_width(members: Array, sizes: Dictionary, terminals: Dictionary, saved := []) -> float:
+	var width := 0.0
+	for column in strip_columns(members, terminals, saved):
+		var widest := 0.0
+		for address in column:
+			widest = maxf(widest, sizes[address].x)
+		width += (GAP if width > 0.0 else 0.0) + widest
+	return width
 
 
 ## The order a project's cards flow in (`Terminals.before`).
@@ -293,40 +296,39 @@ static func nearest(places: Dictionary, point: Vector2) -> String:
 	return found
 
 
-## Card offsets from one project's origin, and the box that wraps them, in the
-## same offsets. A belt's cards keep its offsets under the header; the rest
-## flow PER_ROW to a row below the belt; a terminal with a spot stands at its
-## offset and leaves its slot in the flow empty, so the others do not shift
-## while it is dragged.
+## Card offsets from one project's origin, the box that wraps them, in the
+## same offsets, and the project's strip. A belt's cards keep its offsets under
+## the header; a terminal with a spot (a float) stands at its offset; the rest
+## stand in the strip below the belt (`strip_columns` with the project's
+## `saved` strip), each column's cards top to bottom, GAP apart.
 ##
 ## `header` is how tall the project's header band is: the strip above its
 ## cards, where its name goes and where a world slot's view stands. It is
 ## taller when a view stands there, so the view does not lie over the cards.
-static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, terminals: Dictionary, offsets: Dictionary, header: float) -> Dictionary:
+static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, terminals: Dictionary, offsets: Dictionary, header: float, saved: Array) -> Dictionary:
 	var places := {}
 	var on_belt: Dictionary = belt.get("cards", {})
 	var belt_size: Vector2 = belt.get("size", Vector2.ZERO)
-	var x := 0.0
-	var y := header + (belt_size.y + GAP if not belt.is_empty() else 0.0)
-	var row_h := 0.0
-	var flowed := 0
-	for address in members:
-		if on_belt.has(address):
-			places[address] = Vector2(0, header) + on_belt[address]
-			continue
-		if flowed > 0 and flowed % PER_ROW == 0:
-			x = 0.0
-			y += row_h + GAP
-			row_h = 0.0
-		places[address] = Vector2(x, y)
-		x += sizes[address].x + GAP
-		row_h = maxf(row_h, sizes[address].y)
-		flowed += 1
-	# A terminal with a spot leaves a hole in the row it would have flowed into.
+	var top := header + (belt_size.y + GAP if not belt.is_empty() else 0.0)
+	var free := []
 	for address in members:
 		var spot = offsets.get(Terminals.key_of(terminals[address]))
-		if spot != null and not on_belt.has(address):
+		if on_belt.has(address):
+			places[address] = Vector2(0, header) + on_belt[address]
+		elif spot != null:
 			places[address] = spot
+		else:
+			free.append(address)
+	var columns := strip_columns(free, terminals, saved)
+	var x := 0.0
+	for column in columns:
+		var y := top
+		var widest := 0.0
+		for address in column:
+			places[address] = Vector2(x, y)
+			y += sizes[address].y + GAP
+			widest = maxf(widest, sizes[address].x)
+		x += widest + GAP
 	var rects := []
 	for address in places:
 		rects.append(Rect2(places[address], sizes[address]))
@@ -335,7 +337,7 @@ static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, te
 	var content := bounds(rects)
 	# The header sits above the topmost card; a box is never narrower than its name.
 	var box := Rect2(content.position - Vector2(0, header), Vector2(maxf(content.size.x, MIN_BOX_W), maxf(content.size.y + header, MIN_BOX_H)))
-	return { "places": places, "box": box }
+	return { "places": places, "box": box, "columns": columns }
 
 
 ## The header strip of a project's box: where its name is drawn and where a
@@ -353,13 +355,14 @@ static func tidy_rect(box: Rect2) -> Rect2:
 
 # --- the operator's arrangement ----------------------------------------------
 
-## `Spots` is { projects: {name: Vector2}, terminals: {key: Vector2} }, the
-## canvas's places in foreman's FloorLayout: a project's origin, and a
-## terminal's offset from its project's origin (key: Terminals.key_of). The
+## `Spots` is { projects: {name: Vector2}, terminals: {key: Vector2}, strips:
+## {project: [[key]]} }, the canvas's arrangement in foreman's FloorLayout: a
+## project's origin, a float's offset from its project's origin (key:
+## Terminals.key_of), and each project's strip as columns of terminal keys. The
 ## canvas keeps none of it on disk.
 
 static func no_spots() -> Dictionary:
-	return { "projects": {}, "terminals": {} }
+	return { "projects": {}, "terminals": {}, "strips": {} }
 
 
 ## The spots a FloorLayout value holds.
@@ -368,10 +371,11 @@ static func spots_of(layout: Dictionary) -> Dictionary:
 	var canvas = layout.get("canvas")
 	if typeof(canvas) != TYPE_DICTIONARY:
 		return out
-	for kind in out:
+	for kind in ["projects", "terminals"]:
 		for name in canvas.get(kind, {}):
 			var place: Dictionary = canvas[kind][name]
 			out[kind][name] = Vector2(place["x"], place["y"])
+	out["strips"] = canvas.get("strips", {}).duplicate(true)
 	return out
 
 
@@ -403,7 +407,8 @@ static func forget_payload(spots: Dictionary, project := "", keys := []) -> Dict
 	return out
 
 
-## `spots` with a CanvasPlace payload applied: places set, null ones forgotten.
+## `spots` with a CanvasPlace payload applied: places and strips set, null
+## ones forgotten.
 static func apply(spots: Dictionary, payload: Dictionary) -> void:
 	for kind in ["projects", "terminals"]:
 		for name in payload[kind]:
@@ -412,6 +417,12 @@ static func apply(spots: Dictionary, payload: Dictionary) -> void:
 				spots[kind].erase(name)
 			else:
 				spots[kind][name] = Vector2(place["x"], place["y"])
+	for project in payload.get("strips", {}):
+		var strip = payload["strips"][project]
+		if strip == null:
+			spots["strips"].erase(project)
+		else:
+			spots["strips"][project] = strip.duplicate(true)
 
 
 static func _place(at: Vector2) -> Dictionary:
@@ -519,7 +530,16 @@ static func slot_sizes(sizes: Dictionary, kids: Dictionary) -> Dictionary:
 ## `arrange` for terminals with sub-agents: the same answer, with each
 ## sub-agent's card under its root's and in the root's project, and `root_of`
 ## naming each sub-agent's root.
-static func arrange_family(terminals: Dictionary, sizes: Dictionary, spots := no_spots(), aspect := 1.6, belts := {}, headers := {}, also := []) -> Dictionary:
+##
+## With `deck`, for the tilted floor, each strip column of two or more cards
+## (its roots and their sub-agents) is a deck: its cards lie on top of each
+## other at the column's place, each DECK_STEP past the one below, in
+## `deck_order`. The regions keep their flat size, so a region does not move
+## when the floor tilts. `decks` lists them as { project, cards (bottom to
+## top), rect }. `stacked` is every card's place on the flat floor (the same
+## as `cards` without `deck`): flying to a card ends on the flat floor, where
+## a deck is a stack again.
+static func arrange_family(terminals: Dictionary, sizes: Dictionary, spots := no_spots(), aspect := 1.6, belts := {}, headers := {}, also := [], deck := false) -> Dictionary:
 	var family := split_family(terminals, belt_cards(belts), spots)
 	var placed := arrange(family["roots"], slot_sizes(sizes, family["kids"]), spots, aspect, belts, headers, also)
 	var cards: Dictionary = placed["cards"]
@@ -532,4 +552,124 @@ static func arrange_family(terminals: Dictionary, sizes: Dictionary, spots := no
 			y += KID_GAP + sizes[kid].y
 			placed["project_of"][kid] = placed["project_of"][root]
 	placed["root_of"] = family["root_of"]
+	placed["decks"] = []
+	placed["stacked"] = cards.duplicate()
+	if deck:
+		for project in placed["columns"]:
+			for column in placed["columns"][project]:
+				var members := []
+				for root in column:
+					members.append(root)
+					members.append_array(family["kids"].get(root, []))
+				if members.size() < 2:
+					continue
+				var order := deck_order(members, terminals)
+				var at: Vector2 = cards[column[0]].position
+				var rect := Rect2(at, sizes[order[0]])
+				for i in order.size():
+					cards[order[i]] = Rect2(at + DECK_STEP * i, sizes[order[i]])
+					rect = rect.merge(cards[order[i]])
+				placed["decks"].append({ "project": project, "cards": order, "rect": rect })
 	return placed
+
+
+# --- the strip -----------------------------------------------------------------
+#
+# A project's free terminals (no line card, no float) stand in a strip of
+# columns, left to right, as niri tiles windows. A column lists roots
+# (`split_family`); each root's sub-agents stand under it in the same column.
+# The operator's strip (spots.strips) is saved as terminal keys.
+
+## How far each card of a deck lies past the one below it.
+const DECK_STEP := Vector2(28, 28)
+
+
+## `members`' columns: the `saved` strip's columns first, each keeping only its
+## keys that name a member, then each member no column holds alone in a column
+## of its own, in `flow_order`. An empty column is dropped, and a key listed
+## twice stands in its first column only.
+static func strip_columns(members: Array, terminals: Dictionary, saved := []) -> Array:
+	var by_key := {}
+	for address in members:
+		by_key[Terminals.key_of(terminals[address])] = address
+	var used := {}
+	var out := []
+	for column in saved:
+		var kept := []
+		for key in column:
+			if by_key.has(key) and not used.has(key):
+				kept.append(by_key[key])
+				used[key] = true
+		if not kept.is_empty():
+			out.append(kept)
+	for address in flow_order(members, terminals):
+		if not used.has(Terminals.key_of(terminals[address])):
+			out.append([address])
+	return out
+
+
+## `cards` from the bottom of a deck to its top: a card that needs the operator
+## (`Attention.needs_operator`) lies above one that does not, and among equals
+## the latest activity (hc's `status_ms`) lies higher.
+static func deck_order(cards: Array, terminals: Dictionary) -> Array:
+	var out := cards.duplicate()
+	out.sort_custom(func(a, b):
+		var ra: Dictionary = terminals[a]
+		var rb: Dictionary = terminals[b]
+		var na := Attention.needs_operator(ra)
+		var nb := Attention.needs_operator(rb)
+		if na != nb:
+			return nb
+		var ma := Terminals.status_ms_of(ra)
+		var mb := Terminals.status_ms_of(rb)
+		if ma != mb:
+			return ma < mb
+		return a < b)
+	return out
+
+
+## `columns` (address lists) with the column holding `address` swapped with
+## the one `step` away (-1 left, 1 right); unchanged at the strip's end.
+static func move_column(columns: Array, address: String, step: int) -> Array:
+	var at := _column_at(columns, address)
+	var to := at + step
+	if at < 0 or to < 0 or to >= columns.size():
+		return columns
+	var out := columns.duplicate(true)
+	var held: Array = out[at]
+	out[at] = out[to]
+	out[to] = held
+	return out
+
+
+## niri's consume-or-expel toward `step` (-1 left, 1 right): `address` alone in
+## its column joins the foot of the column on that side; `address` sharing its
+## column leaves it for a new column of its own on that side. Unchanged when
+## a lone card has no column on that side.
+static func consume_or_expel(columns: Array, address: String, step: int) -> Array:
+	var at := _column_at(columns, address)
+	if at < 0:
+		return columns
+	var out := columns.duplicate(true)
+	if out[at].size() > 1:
+		out[at].erase(address)
+		out.insert(at + 1 if step > 0 else at, [address])
+		return out
+	var to := at + step
+	if to < 0 or to >= out.size():
+		return columns
+	out[to].append(address)
+	out.remove_at(at)
+	return out
+
+
+## `columns` as a saved strip: each address as its terminal's key.
+static func strip_keys(columns: Array, terminals: Dictionary) -> Array:
+	return columns.map(func(column): return column.map(func(address): return Terminals.key_of(terminals[address])))
+
+
+static func _column_at(columns: Array, address: String) -> int:
+	for i in columns.size():
+		if columns[i].has(address):
+			return i
+	return -1

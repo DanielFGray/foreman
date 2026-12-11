@@ -261,6 +261,28 @@ func tour(out: String) -> void:
 		canvas.fit(canvas.places[cards.keys()[0]], true)
 		await frames(90)
 		shot(out, "5-card")
+	await shoot_deck(out)
+
+
+## At the floor band, the recording's largest strip deck (a column of three or
+## more cards): its count is drawn, and a screenshot to look at by eye. A
+## recording whose terminals make no such column has none to show.
+func shoot_deck(out: String) -> void:
+	var floor_zoom: float = bands().filter(func(one): return one[0] == Bands.FLOOR)[0][1]
+	look(floor_zoom, canvas._box_of(toured()).get("rect", Rect2()).get_center())
+	await frames(20)
+	var largest := {}
+	for deck in canvas.decks:
+		if largest.is_empty() or deck["cards"].size() > largest["cards"].size():
+			largest = deck
+	if largest.is_empty() or largest["cards"].size() < 3:
+		print("no deck of three or more cards in this recording")
+		return
+	look(floor_zoom, largest["rect"].get_center())
+	await frames(20)
+	var top: String = largest["cards"][-1]
+	check("floor: a deck of %d cards shows its count" % largest["cards"].size(), canvas.labels.drawn.any(func(l): return l["id"] == "deck:" + top), top)
+	shot(out, "6-deck")
 
 
 ## The tallest stack is foreman's queue; a project with work stands above an

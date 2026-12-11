@@ -22,11 +22,22 @@ export type CardPlace = typeof CardPlace.Type;
  * A project's place is the origin of its box; a terminal's place is its card's
  * offset from its project's origin, keyed by the terminal's address and
  * creation time (`address@created_ms`), so a later terminal at the same
- * address does not inherit it.
+ * address does not inherit it. A terminal with a place is a float: it stands
+ * off its project's strip.
+ *
+ * A project's strip is its free terminals as columns, left to right: each
+ * column lists the keys of the terminals that stand in it, top to bottom (a
+ * terminal's sub-agents stand under it without being listed). A terminal in
+ * no column stands in a column of its own after the listed ones. A file
+ * written before the canvas had strips decodes with none.
  */
+export const StripColumns = S.Array(S.Array(S.String));
+export type StripColumns = typeof StripColumns.Type;
+
 export const CanvasLayout = S.Struct({
   projects: S.Record(S.String, CardPlace),
   terminals: S.Record(S.String, CardPlace),
+  strips: S.Record(S.String, StripColumns).pipe(S.withDecodingDefault(Effect.succeed({}))),
 });
 export type CanvasLayout = typeof CanvasLayout.Type;
 
@@ -37,7 +48,9 @@ export type CanvasLayout = typeof CanvasLayout.Type;
  */
 export const FloorLayout = S.Struct({
   cards: S.Record(S.String, CardPlace),
-  canvas: CanvasLayout.pipe(S.withDecodingDefault(Effect.succeed({ projects: {}, terminals: {} }))),
+  canvas: CanvasLayout.pipe(
+    S.withDecodingDefault(Effect.succeed({ projects: {}, terminals: {}, strips: {} })),
+  ),
 });
 export type FloorLayout = typeof FloorLayout.Type;
 
@@ -47,15 +60,20 @@ export type PlacedCard = typeof PlacedCard.Type;
 
 /**
  * The canvas's places to change: a place sets one, null forgets it. Each name
- * is a project, or a terminal's key.
+ * is a project, or a terminal's key. A strip, when the edit has any,
+ * replaces its project's whole strip; null forgets it.
  */
 export const CanvasEdit = S.Struct({
   projects: S.Record(S.String, S.NullOr(CardPlace)),
   terminals: S.Record(S.String, S.NullOr(CardPlace)),
+  strips: S.optionalKey(S.Record(S.String, S.NullOr(StripColumns))),
 });
 export type CanvasEdit = typeof CanvasEdit.Type;
 
-export const EMPTY_LAYOUT: FloorLayout = { cards: {}, canvas: { projects: {}, terminals: {} } };
+export const EMPTY_LAYOUT: FloorLayout = {
+  cards: {},
+  canvas: { projects: {}, terminals: {}, strips: {} },
+};
 
 /** The layout with each of `placed` set; the other cards keep their places. */
 export const placeCards = (
@@ -69,10 +87,10 @@ export const placeCards = (
   },
 });
 
-const edited = (
-  places: Readonly<Record<string, CardPlace>>,
-  edit: Readonly<Record<string, CardPlace | null>>,
-) => {
+const edited = <A>(
+  places: Readonly<Record<string, A>>,
+  edit: Readonly<Record<string, A | null>>,
+): Record<string, A> => {
   const next = { ...places };
   for (const [name, place] of Object.entries(edit)) {
     if (place === null) delete next[name];
@@ -87,5 +105,6 @@ export const editCanvas = (layout: FloorLayout, edit: CanvasEdit): FloorLayout =
   canvas: {
     projects: edited(layout.canvas.projects, edit.projects),
     terminals: edited(layout.canvas.terminals, edit.terminals),
+    strips: edited(layout.canvas.strips, edit.strips ?? {}),
   },
 });

@@ -51,10 +51,70 @@ func _init() -> void:
 	theme_tests()
 	attention_tests()
 	family_tests()
+	strip_tests()
 	peek_tests()
 	keymap_tests()
 	print("%d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
+
+
+## A project's free terminals stand in a strip of columns: a parent and its
+## sub-agents form one column, which is a stack on the flat floor and a deck on
+## the tilted one, and the operator's strip orders the columns.
+func strip_tests() -> void:
+	var all := terms([term("t1", "", 0, null, 30), kid("t2", "t1"), kid("t3", "t1"), term("t4", "", 0, null, 10)])
+	all["t2"]["status_ms"] = 50
+	all["t3"]["status_ms"] = 40
+	for address in ["t1", "t4"]:
+		all[address]["cols"] = 80
+		all[address]["rows"] = 24
+	var sizes := Cell.sizes_of(all, 14)
+	var flat := FloorPlan.arrange_family(all, sizes)
+	var cards: Dictionary = flat["cards"]
+	check("a parent and its two sub-agents form one column", flat["columns"]["p"] == [["t1"], ["t4"]] and flat["root_of"]["t2"] == "t1" and flat["root_of"]["t3"] == "t1", flat["columns"])
+	check("flat, the column's windows stack top to bottom", cards["t1"].end.y < cards["t2"].position.y and cards["t2"].end.y < cards["t3"].position.y and cards["t4"].position.x > cards["t2"].end.x, cards)
+	check("flat, nothing is a deck", flat["decks"].is_empty())
+	var tilted := FloorPlan.arrange_family(all, sizes, FloorPlan.no_spots(), 1.6, {}, {}, [], true)
+	check("tilted, the column is one deck of three cards", tilted["decks"].size() == 1 and tilted["decks"][0]["cards"].size() == 3, tilted["decks"])
+	var deck: Dictionary = tilted["decks"][0]
+	var bottom: Rect2 = tilted["cards"][deck["cards"][0]]
+	check("a deck lies at its column's place, each card a step past the one below", bottom.position == cards["t1"].position and tilted["cards"][deck["cards"][2]].position == bottom.position + FloorPlan.DECK_STEP * 2, deck)
+	check("tilted, a region keeps its flat size", tilted["projects"][0]["rect"] == flat["projects"][0]["rect"])
+	check("a lone card is no deck", tilted["cards"]["t4"] == cards["t4"])
+	check("with none needing the operator, the latest active card is on top", deck["cards"] == ["t1", "t3", "t2"], deck["cards"])
+	all["t3"]["status"] = { "state": "blocked" }
+	var needs := FloorPlan.deck_order(["t1", "t2", "t3"], all)
+	check("the card that needs the operator is on top", needs[-1] == "t3", needs)
+	var scene := FloorScene.build({ "boxes": tilted["projects"], "factory": {}, "lines": {}, "terminals": all, "places": tilted["cards"], "live": {}, "selected": "", "groups": [], "decks": tilted["decks"] })
+	var deck_labels: Array = scene["labels"].filter(func(l): return l["kind"] == "deck")
+	var card_labels: Array = scene["labels"].filter(func(l): return l["kind"] == "card").map(func(l): return l["id"])
+	check("a deck carries its count", deck_labels.size() == 1 and deck_labels[0]["text"] == "3", deck_labels)
+	check("only a deck's top card is named", card_labels.has("card:t2") and not card_labels.has("card:t1") and not card_labels.has("card:t3") and card_labels.has("card:t4"), card_labels)
+
+	var key1 := Terminals.key_of(all["t1"])
+	var key4 := Terminals.key_of(all["t4"])
+	var saved := FloorPlan.arrange_family(all, sizes, { "projects": {}, "terminals": {}, "strips": { "p": [[key4], ["gone@1"], [key1]] } })
+	check("a saved strip orders the columns and drops the gone", saved["columns"]["p"] == [["t4"], ["t1"]], saved["columns"])
+	check("so the saved first column stands first", saved["cards"]["t4"].position.x < saved["cards"]["t1"].position.x)
+	check("a terminal no column holds stands alone after the saved ones", FloorPlan.strip_columns(["t1", "t4"], all, [[key4]]) == [["t4"], ["t1"]])
+	var columns := [["a"], ["b", "c"], ["d"]]
+	check("a column moves left", FloorPlan.move_column(columns, "d", -1) == [["a"], ["d"], ["b", "c"]])
+	check("a column at the end stays", FloorPlan.move_column(columns, "a", -1) == columns)
+	check("a lone card is consumed into the column on its left", FloorPlan.consume_or_expel(columns, "d", -1) == [["a"], ["b", "c", "d"]])
+	check("a card sharing a column is expelled to its right", FloorPlan.consume_or_expel(columns, "b", 1) == [["a"], ["c"], ["b"], ["d"]])
+	check("a card sharing a column is expelled to its left", FloorPlan.consume_or_expel(columns, "c", -1) == [["a"], ["c"], ["b"], ["d"]])
+	check("a lone card at the end is not consumed", FloorPlan.consume_or_expel(columns, "a", -1) == columns)
+	check("a strip is saved as keys", FloorPlan.strip_keys([["t4"], ["t1"]], all) == [[key4], [key1]])
+	var edit := { "projects": {}, "terminals": {}, "strips": { "p": [[key4], [key1]] } }
+	check("a strip edit fits the CanvasPlace schema", JsonSchema.check(edit, Contract.schema_of("CanvasPlace")) == "")
+	var spots := FloorPlan.no_spots()
+	FloorPlan.apply(spots, edit)
+	check("applying a strip edit sets the strip", spots["strips"] == { "p": [[key4], [key1]] })
+	FloorPlan.apply(spots, { "projects": {}, "terminals": {}, "strips": { "p": null } })
+	check("a null strip forgets it", spots["strips"].is_empty())
+	var layout := { "cards": {}, "canvas": { "projects": {}, "terminals": {}, "strips": { "p": [[key1]] } } }
+	check("a FloorLayout with a strip fits the schema", JsonSchema.check(layout, Contract.schema_of("FloorLayout")) == "")
+	check("its strip is the canvas's", FloorPlan.spots_of(layout)["strips"] == { "p": [[key1]] })
 
 
 ## Every script compiles, including the ones only the running canvas loads.
@@ -118,7 +178,7 @@ func layout_tests() -> void:
 			if rects[i].intersects(rects[j]):
 				overlap = true
 	check("no overlaps", not overlap)
-	check("fifth card wraps", cards["a4"].position.y > cards["a0"].position.y and cards["a4"].position.x == cards["a0"].position.x)
+	check("the fifth card stands in the strip's fifth column", cards["a4"].position.y == cards["a0"].position.y and cards["a4"].position.x > cards["a3"].position.x)
 	check("a project box holds its cards", placed["projects"][0]["rect"].encloses(cards["a3"]))
 	var held := FloorPlan.arrange(terms, Cell.sizes_of(terms, 14, { Terminals.key_of(terms["a0"]): Vector2i(40, 10) }))
 	check("a hold sizes only its own card", held["cards"]["a1"].size == Cell.card_size(Vector2i(80, 24), 14), held["cards"]["a1"])
@@ -219,7 +279,7 @@ func box_tests(terms: Dictionary) -> void:
 	check("a card dragged out of its project is still in the box", every, box)
 	check("the dragged card stands at its offset from the origin", dragged["cards"]["a0"].position == flowed["projects"][0]["origin"] + Vector2(-900, -700), dragged["cards"]["a0"])
 	check("the header is above the topmost card", is_equal_approx(box.position.y, dragged["cards"]["a0"].position.y - FloorPlan.PROJECT_HEADER), box)
-	check("the other cards of the project keep their places", dragged["cards"]["a1"] == flowed["cards"]["a1"], dragged["cards"]["a1"])
+	check("the strip closes up behind a float", dragged["cards"]["a1"] == flowed["cards"]["a0"], dragged["cards"]["a1"])
 
 	var moved := FloorPlan.arrange(terms, sizes, { "projects": { "alpha": Vector2(7000, 5000) }, "terminals": {} })
 	check("a project with a spot has its origin there", moved["projects"][0]["origin"] == Vector2(7000, 5000), moved["projects"][0])
@@ -239,7 +299,7 @@ func box_tests(terms: Dictionary) -> void:
 	check("applying a forget erases the places", kept["projects"].is_empty() and kept["terminals"].is_empty(), kept)
 	var layout := { "cards": {}, "canvas": { "projects": { "alpha": { "x": 4, "y": 6 } }, "terminals": { a0_key: { "x": -1, "y": 2 } } } }
 	check("a FloorLayout value fits the schema", JsonSchema.check(layout, Contract.schema_of("FloorLayout")) == "")
-	check("its places are the canvas's spots", FloorPlan.spots_of(layout) == { "projects": { "alpha": Vector2(4, 6) }, "terminals": { a0_key: Vector2(-1, 2) } })
+	check("its places are the canvas's spots", FloorPlan.spots_of(layout) == { "projects": { "alpha": Vector2(4, 6) }, "terminals": { a0_key: Vector2(-1, 2) }, "strips": {} })
 	check("a value with no canvas has no spots", FloorPlan.spots_of({ "cards": {} }) == FloorPlan.no_spots())
 
 
@@ -469,7 +529,7 @@ func line_tests() -> void:
 	var small := Line.card_places(box, drawing, sizes, 2.0)
 	check("a smaller line's cards stand under its smaller drawing", small["cards"].values().all(func(c): return c["at"].y >= 100 * 2.0 and c["at"].y < 100 * Line.SCALE), small["cards"])
 	var widths := { "w1": Vector2(300, 10), "w2": Vector2(500, 10) }
-	check("a row of cards is as wide as its cards and the gap", FloorPlan.row_width(["w1", "w2"], widths, terms([term("w1", ""), term("w2", "")])) == 800 + FloorPlan.GAP)
+	check("a strip is as wide as its columns and the gap", FloorPlan.strip_width(["w1", "w2"], widths, terms([term("w1", ""), term("w2", "")])) == 800 + FloorPlan.GAP)
 
 
 ## Heights, belts and what stands on the floor: the data the world draws from.

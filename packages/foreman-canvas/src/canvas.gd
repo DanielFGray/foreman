@@ -90,6 +90,10 @@ var cards := {}            # address -> card node
 var places := {}           # address -> Rect2, from FloorPlan.arrange
 var project_boxes := []    # [{ name, rect, origin }]
 var project_of := {}       # address -> the project whose box holds the card
+var strips := {}           # project -> its strip's columns of root addresses (FloorPlan.arrange)
+var root_of := {}          # sub-agent address -> the root whose column it stands in
+var decks := []            # [{ project, cards, rect }]: the tilted floor's decks (FloorPlan.arrange_family)
+var stacked := {}          # address -> Rect2, each card's place on the flat floor (FloorPlan.arrange_family)
 var spots := FloorPlan.no_spots()   # the operator's places, from foreman's FloorLayout
 var _spots_seen := false   # the FloorLayout stream has answered
 var held := {}             # Terminals.key_of -> Vector2i, grids the operator resized terminals to
@@ -318,9 +322,9 @@ func _on_pipeline(name: String, shown: Dictionary) -> void:
 
 
 ## Each project's line for the latest readings (`_belt_of`), by project. A
-## line is as wide as the wider of its own agent cards side by side and the
-## rows its project's flowing cards make (the roots with their sub-agents'
-## columns, less the cards the operator placed and the cards of any line).
+## line is as wide as the wider of its own agent cards side by side and its
+## project's strip (the roots with their sub-agents' columns, less the floats
+## and the cards of any line).
 func _belts_of(terminals: Dictionary) -> Dictionary:
 	var out := {}
 	if factory.is_empty():
@@ -339,7 +343,7 @@ func _belts_of(terminals: Dictionary) -> Dictionary:
 		if not on_lines.has(address) and not spots["terminals"].has(Terminals.key_of(record)):
 			rows.get_or_add(Terminals.project_of(record), []).append(address)
 	for name in pipelines:
-		var belt := _belt_of(name, pipelines[name]["drawing"], sizes, FloorPlan.row_width(rows.get(name, []), slots, terminals))
+		var belt := _belt_of(name, pipelines[name]["drawing"], sizes, FloorPlan.strip_width(rows.get(name, []), slots, terminals, spots["strips"].get(name, [])))
 		if not belt.is_empty():
 			out[name] = belt
 	return out
@@ -379,8 +383,11 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	places = placed["cards"]
 	project_boxes = placed["projects"]
 	project_of = placed["project_of"]
+	strips = placed["columns"]
+	root_of = placed["root_of"]
+	decks = placed["decks"]
+	stacked = placed["stacked"]
 	task_groups = FloorPlan.task_groups(terminals, placed, spots, belts)
-	var root_of: Dictionary = placed["root_of"]
 	for box in project_boxes:
 		if belts.has(box["name"]):
 			belts[box["name"]]["origin"] = box["origin"] + Vector2(0, _header_of(box["name"]))
@@ -392,6 +399,10 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 			card.position = to
 		elif card.position != to:
 			create_tween().tween_property(card, "position", to, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	# A deck's top card is drawn last, so it covers the rest and takes a click.
+	for deck in decks:
+		for address in deck["cards"]:
+			world.move_child(cards[address], -1)
 	plugins.set_floor(project_boxes, places, project_of, terminals)
 	_show_floor(terminals)
 
@@ -400,7 +411,7 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 ## out) with the operator's places `with`, for this window and the latest lines.
 func _arranged(terminals: Dictionary, with: Dictionary) -> Dictionary:
 	var screen := get_viewport_rect().size
-	return FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, held), with, screen.x / screen.y, belts, plugins.world_headers(), _known_projects())
+	return FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, held), with, screen.x / screen.y, belts, plugins.world_headers(), _known_projects(), tilt > 0.0)
 
 
 ## Gives the floor shader and the HUD their colours from the theme.
@@ -434,6 +445,7 @@ func _show_floor(terminals: Dictionary) -> void:
 	_scene = FloorScene.build({
 		"boxes": project_boxes, "factory": factory, "needs": {}, "lines": belts,
 		"terminals": terminals, "places": places, "live": live, "selected": selected, "groups": task_groups,
+		"decks": decks,
 	})
 	var placed := {}
 	for box in project_boxes:
@@ -566,10 +578,12 @@ func _project_under(point: Vector2) -> String:
 
 
 ## Flies the camera to a terminal's card. False when the floor has no such card.
+## A card fills the window only on the flat floor, where a deck is a stack, so
+## the camera aims at the card's stacked place.
 func fly_to_card(address: String) -> bool:
-	if not places.has(address):
+	if not stacked.has(address):
 		return false
-	fit(places[address])
+	fit(stacked[address])
 	return true
 
 
@@ -722,7 +736,11 @@ func _set_tilt() -> void:
 	_xf_inv = _xf.affine_inverse()
 	world.transform = _xf
 	world.show_floor({ "tilt": tilt, "zoom": zoom })
-	if tilt != before:
+	if (tilt > 0.0) != (before > 0.0) and not cards.is_empty():
+		# A strip column is a deck on the tilted floor and a stack on the flat
+		# one; the cards change between the two at once, without a slide.
+		_relayout(feed.terminals, cards)
+	elif tilt != before:
 		# Towers stand in the flat plane, so a new tilt moves them.
 		if _scene.has("towers"):
 			_stand_towers()
@@ -1045,7 +1063,8 @@ func _on_button(event: InputEventMouseButton) -> void:
 			if hit != "":
 				select(hit)
 			if event.double_click:
-				fit(Rect2(cards[hit].position, cards[hit].size()) if hit != "" else _all_bounds())
+				if hit == "" or not fly_to_card(hit):
+					fit(_all_bounds())
 				return
 			if hit != "" and at.y - cards[hit].position.y <= Cell.TITLE_H:
 				_begin_move(hit, at)
@@ -1175,6 +1194,16 @@ func _run_action(action: String, card: String) -> void:
 			attention.toggle_settle(card)
 		"unsettle_all":
 			attention.unsettle_all()
+		"move_column_left":
+			_edit_strip(card, func(columns, root): return FloorPlan.move_column(columns, root, -1))
+		"move_column_right":
+			_edit_strip(card, func(columns, root): return FloorPlan.move_column(columns, root, 1))
+		"consume_left":
+			_edit_strip(card, func(columns, root): return FloorPlan.consume_or_expel(columns, root, -1))
+		"consume_right":
+			_edit_strip(card, func(columns, root): return FloorPlan.consume_or_expel(columns, root, 1))
+		"float":
+			toggle_float(card)
 		"zoom_in":
 			_zoom_at(1.25, get_viewport_rect().size * 0.5)
 		"zoom_out":
@@ -1457,11 +1486,42 @@ func tidy(name := "") -> void:
 ## Applies a CanvasPlace payload here and sends it to foreman, which keeps
 ## the places. Offline, the places last until the next FloorLayout value.
 func _edit_places(payload: Dictionary) -> void:
-	if payload["projects"].is_empty() and payload["terminals"].is_empty():
+	if payload["projects"].is_empty() and payload["terminals"].is_empty() and payload.get("strips", {}).is_empty():
 		return
 	FloorPlan.apply(spots, payload)
 	ui.send_call("CanvasPlace", payload)
 	_relayout(feed.terminals)
+
+
+## Changes the strip of the column `address` stands in (a sub-agent's root's
+## column) with `edit` (columns, root -> columns) and saves the whole strip.
+## A float and a line card stand in no strip, so nothing changes.
+func _edit_strip(address: String, edit: Callable) -> void:
+	var root: String = root_of.get(address, address)
+	var project: String = project_of.get(root, "")
+	var columns: Array = strips.get(project, [])
+	var changed: Array = edit.call(columns, root)
+	if changed == columns:
+		return
+	_edit_places({ "projects": {}, "terminals": {}, "strips": { project: FloorPlan.strip_keys(changed, feed.terminals) } })
+
+
+## Floats card `address` where it stands, or puts a float back into its
+## project's strip. A float's spot is an offset from its project's placed
+## origin, so floating places the project where it stands, as a drag does.
+func toggle_float(address: String) -> void:
+	if not cards.has(address) or FloorPlan.belt_cards(belts).has(address):
+		return
+	var key := Terminals.key_of(cards[address].record)
+	if spots["terminals"].has(key):
+		_edit_places({ "projects": {}, "terminals": { key: null } })
+		return
+	var project: String = project_of[address]
+	if not spots["projects"].has(project):
+		spots["projects"][project] = _box_of(project)["origin"]
+	spots["terminals"][key] = FloorPlan.snap(cards[address].position - spots["projects"][project])
+	_edit_places(FloorPlan.place_payload(spots, [project], [key]))
+	world.move_child(cards[address], -1)
 
 
 ## foreman's FloorLayout: the places of every client's drags. A drag in

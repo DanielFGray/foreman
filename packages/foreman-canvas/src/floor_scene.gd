@@ -20,6 +20,7 @@ const TOWER_INSET := Vector2(60.0, 30.0)
 ## Label priorities: a label that collides with a higher one is dropped.
 const P_NEEDS := 90
 const P_SELECTED := 80
+const P_DECK := 75
 const P_PROJECT := 70
 const P_STATS := 60
 const P_BLOCK := 50
@@ -37,6 +38,7 @@ const P_CARD := 30
 ## - live: address -> true for a card that draws its own title
 ## - selected: the selected card's address, "" for none
 ## - groups: `FloorPlan.task_groups`
+## - decks: `FloorPlan.arrange_family`'s decks (none on the flat floor)
 ## Returns { towers, belts, labels }.
 static func build(model: Dictionary) -> Dictionary:
 	var states := Attention.project_states(model["terminals"])
@@ -72,8 +74,16 @@ static func build(model: Dictionary) -> Dictionary:
 			labels.append({ "id": tower["id"], "text": tower["block"], "at": tower["rect"].position, "dy": -2.0, "px": 12.0, "priority": P_BLOCK, "kind": "block", "within": tower["rect"] })
 	for group in model["groups"]:
 		labels.append({ "id": "group:%s:%s" % [group["project"], group["task"]], "text": group["task"], "at": group["anchor"].position, "dy": -4.0, "px": 12.0, "priority": P_GROUP, "kind": "group" })
+	# A deck names its top card and counts its cards; the cards under it are hidden.
+	var under := {}
+	for deck in model.get("decks", []):
+		var top: String = deck["cards"][-1]
+		for address in deck["cards"]:
+			if address != top:
+				under[address] = true
+		labels.append({ "id": "deck:" + top, "text": "%d" % deck["cards"].size(), "at": deck["rect"].position + Vector2(deck["rect"].size.x, 0), "dy": -4.0, "px": 14.0, "priority": P_DECK, "kind": "deck" })
 	for address in model["places"]:
-		if model["live"].has(address):
+		if model["live"].has(address) or under.has(address):
 			continue
 		var hot: bool = Attention.needs_operator(model["terminals"].get(address, {}))
 		var priority := P_NEEDS if hot else (P_SELECTED if address == model["selected"] else P_CARD)
