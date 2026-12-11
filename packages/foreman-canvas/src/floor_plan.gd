@@ -41,22 +41,22 @@ const Terminals := preload("res://src/terminals.gd")
 ##
 ## `also` names projects that have no terminal but still get a region.
 ##
-## `belt` is one project's line ({ project, size, cards: {address: offset} },
-## from Line.card_places): it fills the top of that project's box,
-## each of its cards stands at its offset there whatever its terminal's
-## project, and the project's other cards flow below.
+## `belts` holds each project's line, by project name ({ size, cards:
+## {address: offset} }, from Line.card_places): a line fills the top of its
+## project's box, each of its cards stands at its offset there whatever its
+## terminal's project, and the project's other cards flow below.
 ## Returns { cards: {address: Rect2}, projects: [{ name, rect, origin }],
 ## project_of: {address: name} }.
-static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belt := {}, headers := {}, also := []) -> Dictionary:
-	var on_belt: Dictionary = belt.get("cards", {})
+static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belts := {}, headers := {}, also := []) -> Dictionary:
+	var on_belt := belt_cards(belts)
 	var pinned: Dictionary = spots.get("projects", {})
 	var offsets: Dictionary = spots.get("terminals", {})
 	var by_project := {}
-	if not belt.is_empty():
-		by_project[belt["project"]] = []
+	for name in belts:
+		by_project[name] = []
 	var project_of := {}
 	for address in terminals:
-		var project: String = belt["project"] if on_belt.has(address) else Terminals.project_of(terminals[address])
+		var project: String = on_belt[address] if on_belt.has(address) else Terminals.project_of(terminals[address])
 		project_of[address] = project
 		if not by_project.has(project):
 			by_project[project] = []
@@ -74,8 +74,7 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 	for project in names:
 		var members: Array = by_project[project]
 		members = flow_order(members, terminals)
-		var on_this_belt: Dictionary = belt if not belt.is_empty() and project == belt["project"] else {}
-		built[project] = _project_box(members, sizes, on_this_belt, terminals, offsets, maxf(PROJECT_HEADER, headers.get(project, 0.0)))
+		built[project] = _project_box(members, sizes, belts.get(project, {}), terminals, offsets, maxf(PROJECT_HEADER, headers.get(project, 0.0)))
 		if not pinned.has(project):
 			var padded: Vector2 = built[project].box.size + Vector2(PROJECT_GAP, PROJECT_GAP)
 			area += padded.x * padded.y
@@ -182,6 +181,31 @@ static func nearest_free(size: Vector2, want: Vector2, obstacles: Array[Rect2]) 
 	return best
 
 
+## Every line's cards, address -> the project whose line holds the card.
+static func belt_cards(belts: Dictionary) -> Dictionary:
+	var out := {}
+	for name in belts:
+		for address in belts[name].get("cards", {}):
+			out[address] = name
+	return out
+
+
+## How wide `members`' cards stand when they flow PER_ROW to a row: the width
+## of the widest row. A project's line is drawn this wide (`Line.fit_scale`),
+## so it fits the region its terminals make. 0 for no members.
+static func row_width(members: Array, sizes: Dictionary, terminals: Dictionary) -> float:
+	var widest := 0.0
+	var x := 0.0
+	var i := 0
+	for address in flow_order(members, terminals):
+		if i > 0 and i % PER_ROW == 0:
+			x = 0.0
+		x += (GAP if x > 0.0 else 0.0) + sizes[address].x
+		widest = maxf(widest, x)
+		i += 1
+	return widest
+
+
 ## The order a project's cards flow in (`Terminals.before`).
 static func flow_order(members: Array, terminals: Dictionary) -> Array:
 	var out := members.duplicate()
@@ -195,9 +219,9 @@ static func flow_order(members: Array, terminals: Dictionary) -> Array:
 ## drawn over it). A card the operator placed (a spot), the belt holds, or that
 ## stands in a sub-agent column (`root_of`) is not in the flow, so it is not in
 ## a group.
-static func task_groups(terminals: Dictionary, arranged: Dictionary, spots := {}, belt := {}) -> Array:
+static func task_groups(terminals: Dictionary, arranged: Dictionary, spots := {}, belts := {}) -> Array:
 	var offsets: Dictionary = spots.get("terminals", {})
-	var on_belt: Dictionary = belt.get("cards", {})
+	var on_belt := belt_cards(belts)
 	var column_of: Dictionary = arranged.get("root_of", {})
 	var by_key := {}
 	for address in flow_order(arranged["cards"].keys(), terminals):
@@ -495,9 +519,9 @@ static func slot_sizes(sizes: Dictionary, kids: Dictionary) -> Dictionary:
 ## `arrange` for terminals with sub-agents: the same answer, with each
 ## sub-agent's card under its root's and in the root's project, and `root_of`
 ## naming each sub-agent's root.
-static func arrange_family(terminals: Dictionary, sizes: Dictionary, spots := no_spots(), aspect := 1.6, belt := {}, headers := {}, also := []) -> Dictionary:
-	var family := split_family(terminals, belt.get("cards", {}), spots)
-	var placed := arrange(family["roots"], slot_sizes(sizes, family["kids"]), spots, aspect, belt, headers, also)
+static func arrange_family(terminals: Dictionary, sizes: Dictionary, spots := no_spots(), aspect := 1.6, belts := {}, headers := {}, also := []) -> Dictionary:
+	var family := split_family(terminals, belt_cards(belts), spots)
+	var placed := arrange(family["roots"], slot_sizes(sizes, family["kids"]), spots, aspect, belts, headers, also)
 	var cards: Dictionary = placed["cards"]
 	for root in family["kids"]:
 		var at: Rect2 = cards[root]

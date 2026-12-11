@@ -1,14 +1,15 @@
 ## Replays a recording (`tools/record.ts`) through the canvas and checks,
-## after every Factory value and every Pipeline value of the line once both
-## streams have spoken, each token stands inside the block foreman placed
-## it at (its `node`, matched by block id or a composite's `covers`), a token
+## after every Factory value and every Pipeline value, for every project's
+## line whose streams have both spoken, each token stands inside the block
+## foreman placed it at (its `node`, matched by block id or a composite's `covers`), a token
 ## at no block is not drawn, and each agent card on the line is the terminal
 ## a token at that block names, under that block. Then it tours the result at
 ## each band (overview, floor, live, 1:1), at 1920x1080, and saves a screenshot
 ## of each. At every band no two drawn labels intersect; the floor is
-## isometric at the first two bands and flat at the last two; foreman's queue
-## is the tallest stack; a project with work stands higher than an idle one;
-## and each `Factory.links` entry has one belt.
+## isometric at the first two bands and flat at the last two; the busiest
+## block of any line is the tallest stack; a project with work stands higher than an idle one;
+## and each `Factory.links` entry has one belt. The tour looks at the busiest
+## project's line.
 ##
 ## The canvas runs whole, with its UI client unconnected: each recorded value
 ## goes in as the Chunk the server would send, through the client's own
@@ -67,7 +68,7 @@ func _init() -> void:
 	check("the window is 1920x1080", Vector2i(canvas.get_viewport_rect().size) == Vector2i(1920, 1080), canvas.get_viewport_rect().size)
 
 	var latest_pipeline := {}
-	var served := ""   # the Pipeline stream id the canvas has been sent a value on
+	var served := {}   # project -> the Pipeline stream id the canvas has been sent a value on
 	var latest_factory := {}
 	var file := FileAccess.open(args[0], FileAccess.READ)
 	while not file.eof_reached():
@@ -80,22 +81,25 @@ func _init() -> void:
 				stub.terminals = Terminals.fold(stub.terminals, entry["line"])
 				stub.changed.emit(stub.terminals)
 			"pipeline":
-				latest_pipeline[entry["project"]] = entry["value"]
-				if entry["project"] == canvas.project and canvas._pipeline_stream != "":
-					served = canvas._pipeline_stream
-					await _send(served, entry["value"])
+				var name: String = entry["project"]
+				latest_pipeline[name] = entry["value"]
+				if canvas.pipelines.has(name):
+					served[name] = canvas.pipelines[name]["stream"]
+					await _send(served[name], entry["value"])
 					await process_frame
-					check_reading(latest_factory, entry["value"])
+					check_reading(latest_factory, name, entry["value"])
 			"factory":
 				await _send("1", entry["value"])
-				# The canvas opens a Pipeline stream when its project changes.
-				if canvas._pipeline_stream != served and latest_pipeline.has(canvas.project):
-					served = canvas._pipeline_stream
-					await _send(served, latest_pipeline[canvas.project])
+				# The canvas opens a Pipeline stream for each project that arrives.
+				for name in canvas.pipelines:
+					if served.get(name) != canvas.pipelines[name]["stream"] and latest_pipeline.has(name):
+						served[name] = canvas.pipelines[name]["stream"]
+						await _send(served[name], latest_pipeline[name])
 				await process_frame
 				latest_factory = entry["value"]
-				if latest_pipeline.has(canvas.project):
-					check_reading(latest_factory, latest_pipeline[canvas.project])
+				for name in canvas.pipelines:
+					if latest_pipeline.has(name):
+						check_reading(latest_factory, name, latest_pipeline[name])
 	check("checked at least one reading", readings > 0)
 	check("checked at least one agent card", cards_checked > 0, "no token named a terminal the hc capture holds")
 	await check_live_cards()
@@ -119,22 +123,28 @@ func _send(id: String, value) -> void:
 ## The checks for one reading, with the camera flat, where a token's flat place is its floor place.
 ## The expected block comes from the recording
 ## alone: the token's `node` and the drawing's blocks.
-func check_reading(factory: Dictionary, shown: Dictionary) -> void:
-	var project: String = canvas.project
+func check_reading(factory: Dictionary, project: String, shown: Dictionary) -> void:
 	if factory.is_empty():
 		return
 	readings += 1
 	check("reading decoded", canvas.factory == factory, canvas.factory_note)
-	check("drawing decoded", canvas.drawing == shown["drawing"], canvas.factory_note)
+	check("drawing of %s decoded" % project, canvas.pipelines[project]["drawing"] == shown["drawing"], canvas.factory_note)
 	var drawing: Dictionary = shown["drawing"]
 	var box := {}
 	for one in factory["boxes"]:
 		if one["project"] == project:
 			box = one
+	if box.is_empty():
+		return
 	look(0.5, canvas.pos)
-	var origin: Vector2 = canvas.belt_line.get("origin", Vector2.ZERO)
+	var line: Dictionary = canvas.belts.get(project, {})
+	check("%s's line is laid out" % project, not line.is_empty())
+	if line.is_empty():
+		return
+	var origin: Vector2 = line["origin"]
 	var drawn_all: Dictionary = canvas.drawn_tokens()
-	var s := Line.SCALE
+	var s: float = line["scale"]
+	check("%s's line fits its region" % project, s <= Line.SCALE and line["size"].x <= canvas._box_of(project)["rect"].size.x + 1.0, [s, line["size"], canvas._box_of(project)["rect"]])
 	var by_terminal := {}
 	for token in box["tokens"]:
 		var block = _block(drawing, token["node"])
@@ -153,7 +163,7 @@ func check_reading(factory: Dictionary, shown: Dictionary) -> void:
 		if token["terminal"] != null:
 			by_terminal[token["terminal"]] = block
 	# Every card on the line, in both directions.
-	var on_line: Dictionary = canvas.belt_line.get("blocks", {})
+	var on_line: Dictionary = line["blocks"]
 	for terminal in by_terminal:
 		if not stub.terminals.has(terminal):
 			continue
@@ -168,7 +178,7 @@ func check_reading(factory: Dictionary, shown: Dictionary) -> void:
 		check("card %s stands below the drawing" % terminal,
 			card_rect.position.y >= origin.y + float(drawing["height"]) * s, card_rect)
 		var leader_ok := false
-		for leader in canvas.belt_line["leaders"]:
+		for leader in line["leaders"]:
 			if leader["block"] == block["id"] and _scaled(block, s).grow(1.0).has_point(leader["from"]):
 				leader_ok = leader["to"].y <= card_rect.position.y - origin.y + 1.0
 		check("a leader joins card %s to its block" % terminal, leader_ok)
@@ -177,10 +187,10 @@ func check_reading(factory: Dictionary, shown: Dictionary) -> void:
 			"no token of %s names it" % project)
 
 
-## Zooms to the line's cards and checks that each card that goes live attaches
-## to the terminal its token names.
+## Zooms to the toured line's cards and checks that each card that goes live
+## attaches to the terminal its token names.
 func check_live_cards() -> void:
-	var on_line: Dictionary = canvas.belt_line.get("blocks", {})
+	var on_line: Dictionary = canvas.belts.get(toured(), {}).get("blocks", {})
 	if on_line.is_empty():
 		return
 	var rects := []
@@ -210,6 +220,16 @@ static func _scaled(block: Dictionary, s: float) -> Rect2:
 	return Rect2(Vector2(block["x"], block["y"]) * s, Vector2(block["w"], block["h"]) * s)
 
 
+## The project whose line the tour looks at: the one with the most tokens
+## among those the canvas draws a line for.
+func toured() -> String:
+	var best := ""
+	for box in canvas.factory.get("boxes", []):
+		if canvas.belts.has(box["project"]) and (best == "" or box["tokens"].size() > Line.box_of(canvas.factory, best)["tokens"].size()):
+			best = box["project"]
+	return best
+
+
 ## The four bands, each with a zoom inside it.
 func bands() -> Array:
 	return [[Bands.OVERVIEW, 0.1], [Bands.FLOOR, 0.17], [Bands.LIVE, 0.3], [Bands.EXACT, canvas._snapped_zoom(1.0)]]
@@ -221,11 +241,9 @@ func tour(out: String) -> void:
 	DirAccess.make_dir_recursive_absolute(out)
 	var factory: Dictionary = canvas.factory
 	check_stands(factory)
-	var centre := Vector2.ZERO
-	for box in canvas.project_boxes:
-		if box["name"] == canvas.project:
-			centre = box["rect"].get_center()
-	var cards: Dictionary = canvas.belt_line.get("blocks", {})
+	var project := toured()
+	var centre: Vector2 = canvas._box_of(project).get("rect", Rect2()).get_center()
+	var cards: Dictionary = canvas.belts.get(project, {}).get("blocks", {})
 	var at_card: Vector2 = centre if cards.is_empty() else canvas.places[cards.keys()[0]].get_center()
 	for one in bands():
 		look(one[1], centre if one[0] in [Bands.OVERVIEW, Bands.FLOOR] else at_card)
@@ -237,10 +255,10 @@ func tour(out: String) -> void:
 			check("%s: the floor is isometric" % band, canvas.tilt == 1.0 and canvas.world.transform != Transform2D.IDENTITY, canvas.tilt)
 		else:
 			check("%s: the floor is flat" % band, canvas.tilt == 0.0 and canvas.world.transform == Transform2D.IDENTITY, canvas.tilt)
-		check_labels(band)
+		check_labels(band, project)
 		shot(out, "%d-%s" % [bands().find(one) + 1, band.replace(":", "to")])
-	if not canvas.belt_line.get("blocks", {}).is_empty():
-		canvas.fit(canvas.places[canvas.belt_line["blocks"].keys()[0]], true)
+	if not cards.is_empty():
+		canvas.fit(canvas.places[cards.keys()[0]], true)
 		await frames(90)
 		shot(out, "5-card")
 
@@ -253,20 +271,22 @@ func check_stands(factory: Dictionary) -> void:
 	for tower in towers:
 		if tallest.is_empty() or tower["height"] > tallest["height"]:
 			tallest = tower
-	# The busiest block of the line the canvas draws, counted from the Factory
-	# and the drawing, not from what the canvas made of them.
+	# The busiest block of every line the canvas draws, counted from the
+	# Factory and the drawings, not from what the canvas made of them.
 	var at_block := {}
-	for token in Line.box_of(factory, canvas.project)["tokens"]:
-		var block = Line.block_of(canvas.drawing, token["node"])
-		if block != null:
-			at_block[block["id"]] = at_block.get(block["id"], 0) + 1
+	for project in canvas.belts:
+		for token in Line.box_of(factory, project)["tokens"]:
+			var block = Line.block_of(canvas.pipelines[project]["drawing"], token["node"])
+			if block != null:
+				var id := "block:%s:%s" % [project, block["id"]]
+				at_block[id] = at_block.get(id, 0) + 1
 	var busiest := ""
 	for id in at_block:
 		if busiest == "" or at_block[id] > at_block[busiest]:
 			busiest = id
-	check("the line has tokens on its blocks", busiest != "", canvas.project)
-	check("the tallest stack is the block with the most work (%s %s, %d tokens)" % [canvas.project, busiest, at_block.get(busiest, 0)],
-		tallest.get("kind") == "block" and tallest.get("project") == canvas.project and tallest.get("block") == busiest, tallest.get("id"))
+	check("the lines have tokens on their blocks", busiest != "", canvas.belts.keys())
+	check("the tallest stack is the block with the most work (%s, %d tokens)" % [busiest, at_block.get(busiest, 0)],
+		tallest.get("kind") == "block" and tallest.get("id") == busiest, tallest.get("id"))
 	var working := []
 	var idle := []
 	for tower in towers:
@@ -293,7 +313,7 @@ func check_stands(factory: Dictionary) -> void:
 
 
 ## No two labels on screen touch.
-func check_labels(band: String) -> void:
+func check_labels(band: String, project: String) -> void:
 	var drawn: Array = canvas.labels.drawn
 	# A live card covers its own text; labels stand around it.
 	var covered: bool = canvas.cards.values().any(func(c): return c.is_live())
@@ -317,9 +337,9 @@ func check_labels(band: String) -> void:
 	check("%s: no label stands on the HUD's text" % band, under_hud == 0, under_hud)
 	var roots := []
 	var holders: Dictionary = canvas.plugins.world_views()
-	for project in holders:
-		for child in canvas.plugins.world_list(holders[project]).get_children():
-			if child is Control and child.visible and holders[project].visible:
+	for owner in holders:
+		for child in canvas.plugins.world_list(holders[owner]).get_children():
+			if child is Control and child.visible and holders[owner].visible:
 				var xf: Transform2D = child.get_global_transform_with_canvas()
 				roots.append(Rect2(xf.origin, child.size * xf.get_scale()))
 	var stacked := 0
@@ -331,9 +351,9 @@ func check_labels(band: String) -> void:
 	if band in [Bands.OVERVIEW, Bands.FLOOR]:
 		# A plugin's world view, when placed, carries the project's name.
 		# Unless the HUD stands over where the name goes: text never draws over text.
-		var header: Rect2 = canvas.labels.screen_box(FloorPlan.header_rect(canvas._box_of(canvas.project)["rect"]), canvas.world_to_screen)
+		var header: Rect2 = canvas.labels.screen_box(FloorPlan.header_rect(canvas._box_of(project)["rect"]), canvas.world_to_screen)
 		var under: bool = canvas._hud_boxes().any(func(b): return b.intersects(header))
-		check("%s: the project's name is drawn" % band, under or drawn.any(func(l): return l["id"] in ["name:" + canvas.project, "view:" + canvas.project]), drawn.map(func(l): return l["id"]))
+		check("%s: the project's name is drawn" % band, under or drawn.any(func(l): return l["id"] in ["name:" + project, "view:" + project]), drawn.map(func(l): return l["id"]))
 	var stats := drawn.filter(func(l): return l["kind"] == "stats").map(func(l): return l["id"])
 	check("%s: a project's stats row is drawn once" % band, stats.size() == len(Array(stats).filter(func(id): return stats.count(id) == 1)))
 

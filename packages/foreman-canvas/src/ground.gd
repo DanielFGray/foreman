@@ -1,5 +1,6 @@
-## The floor itself: each project's plate, the line's blocks and wires, the
-## leaders to its agents' cards, and the belts between projects. Drawn in floor
+## The floor itself: each project's plate, each project's line (its blocks and
+## wires, and the leaders to its agents' cards), and the belts between
+## projects. Drawn in floor
 ## units, under the floor transform the canvas sets on this node, so a tilted
 ## floor is Godot's own transform and picking inverts through it.
 extends Node2D
@@ -17,9 +18,7 @@ const ARROW := 2.2             # an arrowhead is this many belt widths long
 var boxes := []        # [{ name, rect }]
 var states := {}       # project -> { state, needs }
 var belts := []        # Links.belts
-var drawing := {}      # the line's DrawingView, {} for none
-var line_origin := Vector2.ZERO
-var leaders := []
+var lines := []        # [{ drawing, origin, scale, leaders }], one per project with a line
 var groups := []       # FloorPlan.task_groups
 var placed := {}       # project -> true when the operator has placed something in it
 var named := []        # projects whose world view carries the name (no Tidy clash)
@@ -57,18 +56,20 @@ func _draw() -> void:
 	_lines(plate_edges, Colours.role("project_edge"), 4.0)
 	for belt in belts:
 		_draw_belt(belt)
-	if not drawing.is_empty():
-		_draw_line()
+	for line in lines:
+		_draw_line(line)
 	for group in groups:
 		var anchor: Rect2 = group["anchor"]
 		var top := anchor.position.y - 10.0
 		draw_line(Vector2(anchor.position.x, top), Vector2(anchor.end.x, top), Colours.role("label"), 4.0)
 
 
-## The line's wires and block plates, where foreman placed them, SCALE times
-## larger; the stacks on the blocks stand on top (`tower.gd`).
-func _draw_line() -> void:
-	var s := Line.SCALE
+## A line's wires and block plates, where foreman placed them, drawn at the
+## line's scale; the stacks on the blocks stand on top (`tower.gd`).
+func _draw_line(line: Dictionary) -> void:
+	var drawing: Dictionary = line["drawing"]
+	var line_origin: Vector2 = line["origin"]
+	var s: float = line["scale"]
 	# Wires and outlines are batched into one command per colour and width.
 	var front := PackedVector2Array()
 	var back := PackedVector2Array()
@@ -90,7 +91,7 @@ func _draw_line() -> void:
 		draw_rect(rect, Colours.pick("block_", block["kind"]))
 		_outline(edges, rect)
 	_lines(edges, Colours.role("block_edge"), 6.0)
-	for leader in leaders:
+	for leader in line["leaders"]:
 		draw_line(line_origin + leader["from"], line_origin + leader["to"], Color(Colours.role("leader"), 0.6), 8.0)
 
 

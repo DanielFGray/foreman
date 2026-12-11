@@ -447,7 +447,7 @@ func line_tests() -> void:
 	var sizes := { "t1": Vector2(1000, 800), "t2": Vector2(1000, 800), "t3": Vector2(1000, 800), "t9": Vector2(10, 10) }
 	var box := { "tokens": [token("a", "author", "t1"), token("b", "author", "t2"), token("c", "check", "t3"),
 		token("d", "queue", "absent"), token("e", null, "t9")] }
-	var placed := Line.card_places(box, drawing, sizes)
+	var placed := Line.card_places(box, drawing, sizes, Line.SCALE)
 	var cards: Dictionary = placed["cards"]
 	check("a card per token terminal the canvas has, at a drawn block", cards.keys().size() == 3 and not cards.has("t9"), cards.keys())
 	check("cards keep their token's block", cards["t1"]["block"] == "author" and cards["t3"]["block"] == "pair")
@@ -463,8 +463,13 @@ func line_tests() -> void:
 			overlap = overlap or rects[i].intersects(rects[j])
 	check("cards do not overlap", not overlap)
 	check("the line holds its cards", Rect2(Vector2.ZERO, placed["size"]).encloses(FloorPlan.bounds(rects)))
-	check("busiest project", Line.project_of({ "boxes": [{ "project": "a", "tokens": [1] }, { "project": "b", "tokens": [1, 2] }] }) == "b")
-	check("named project wins", Line.project_of({ "boxes": [{ "project": "a", "tokens": [1] }, { "project": "b", "tokens": [1, 2] }] }, "a") == "a")
+
+	check("a line in a wide region is drawn at full scale", Line.fit_scale(drawing, 1e6) == Line.SCALE)
+	check("a line in a narrow region is drawn as wide as the region", is_equal_approx(Line.fit_scale(drawing, 1000.0) * 400.0, 1000.0))
+	var small := Line.card_places(box, drawing, sizes, 2.0)
+	check("a smaller line's cards stand under its smaller drawing", small["cards"].values().all(func(c): return c["at"].y >= 100 * 2.0 and c["at"].y < 100 * Line.SCALE), small["cards"])
+	var widths := { "w1": Vector2(300, 10), "w2": Vector2(500, 10) }
+	check("a row of cards is as wide as its cards and the gap", FloorPlan.row_width(["w1", "w2"], widths, terms([term("w1", ""), term("w2", "")])) == 800 + FloorPlan.GAP)
 
 
 ## Heights, belts and what stands on the floor: the data the world draws from.
@@ -503,9 +508,11 @@ func scene_tests() -> void:
 		{ "name": "idle", "rect": regions["b"], "origin": regions["b"].position },
 		{ "name": "busy", "rect": regions["c"], "origin": regions["c"].position } ]
 	var terminals := terms([term("t1", "working", 1, null, 0, "busy")])
+	var idle_tokens := [token("i0", "author")]
 	var built := FloorScene.build({
-		"boxes": boxes, "factory": factory, "drawing": drawing,
-		"line": { "project": "foreman", "origin": Vector2.ZERO, "tokens": Line.token_places(box, drawing) },
+		"boxes": boxes, "factory": factory, "lines": {
+			"foreman": { "drawing": drawing, "origin": Vector2.ZERO, "scale": Line.SCALE, "tokens": Line.token_places(box, drawing) },
+			"idle": { "drawing": drawing, "origin": regions["b"].position, "scale": 0.25, "tokens": Line.token_places({ "tokens": idle_tokens }, drawing) } },
 		"terminals": terminals, "places": { "t1": Rect2(0, 500, 50, 50) }, "live": {}, "selected": "", "groups": [] })
 	var heights := {}
 	for tower in built["towers"]:
@@ -519,6 +526,11 @@ func scene_tests() -> void:
 		ids[label["id"]] = ids.get(label["id"], 0) + 1
 	check("a project's stats row is one label", ids.values().all(func(n): return n == 1) and texts.size() == 1, texts.size())
 	check("a block's tokens stand on its tower", built["towers"].any(func(t): return t["id"] == "block:foreman:queue" and t["tokens"].size() == 252))
+	var idle_author: Array = built["towers"].filter(func(t): return t["id"] == "block:idle:author")
+	check("every project's line stands on the floor", idle_author.size() == 1 and idle_author[0]["tokens"].size() == 1, idle_author.size())
+	check("a line stands at its own scale from its origin", idle_author[0]["rect"] == Rect2(regions["b"].position + Vector2(150, 10) * 0.25, Vector2(60, 60) * 0.25), idle_author[0]["rect"])
+	var block_label: Array = built["labels"].filter(func(l): return l["id"] == "block:idle:author")
+	check("a block's id shows within its block", block_label.size() == 1 and block_label[0]["within"] == idle_author[0]["rect"])
 
 
 ## Which dot is under the pointer, what a dot's tooltip says, and the one

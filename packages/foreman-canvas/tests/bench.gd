@@ -72,7 +72,7 @@ func _init() -> void:
 	if addresses.size() < CARDS:
 		finish(1, "started %d of %d bench terminals" % [addresses.size(), CARDS])
 		return
-	var project := Line.project_of(recorded["busiest"])
+	var project := busiest_project(recorded["busiest"])
 	var busiest := pointed(recorded["busiest"], project, recorded["drawings"][project], addresses)
 	var before := pointed(recorded["before"], project, recorded["drawings"][project], addresses)
 
@@ -81,13 +81,16 @@ func _init() -> void:
 	root.add_child(canvas)
 	await process_frame
 	await send("1", busiest)
-	await send(canvas._pipeline_stream, recorded["pipelines"][project])
+	# The canvas opens a Pipeline stream per project; each gets its latest value.
+	for name in canvas.pipelines:
+		if recorded["pipelines"].has(name):
+			await send(canvas.pipelines[name]["stream"], recorded["pipelines"][name])
 	# Wait for hc to report the bench terminals, then for their cards to go live.
 	var t0 := Time.get_ticks_msec()
-	while canvas.belt_line.get("cards", {}).size() < CARDS and Time.get_ticks_msec() - t0 < 15000:
+	while canvas.belts.get(project, {}).get("cards", {}).size() < CARDS and Time.get_ticks_msec() - t0 < 15000:
 		await process_frame
 	var rects := []
-	for address in canvas.belt_line.get("cards", {}):
+	for address in canvas.belts.get(project, {}).get("cards", {}):
 		rects.append(canvas.places[address])
 	canvas.fit(FloorPlan.bounds(rects).grow(100), true)
 	while live() < CARDS and Time.get_ticks_msec() - t0 < 30000:
@@ -97,7 +100,7 @@ func _init() -> void:
 		print("godotty loaded: %s, zoom %.3f, view %s, window %s, cards %s" % [ClassDB.class_exists("Terminal"), canvas.zoom,
 			canvas.view_rect(), canvas.get_viewport_rect().size, FloorPlan.bounds(rects)])
 	print("project %s, workload %s: %d tokens, %d cards on the line, %d live" % [
-		project, workload, Line.box_of(busiest, project)["tokens"].size(), canvas.belt_line.get("cards", {}).size(), live_cards])
+		project, workload, Line.box_of(busiest, project)["tokens"].size(), canvas.belts.get(project, {}).get("cards", {}).size(), live_cards])
 
 	# The messages are written before measuring: writing 400 KB of JSON is the
 	# server's work, not the canvas's.
@@ -166,13 +169,24 @@ func read(path: String) -> Dictionary:
 			out["drawings"][entry["project"]] = entry["value"]["drawing"]
 		elif entry["feed"] == "factory":
 			var value: Dictionary = entry["value"]
-			var tokens: int = Line.box_of(value, Line.project_of(value))["tokens"].size()
+			var tokens: int = Line.box_of(value, busiest_project(value))["tokens"].size()
 			if tokens > most:
 				most = tokens
 				out["busiest"] = value
 				out["before"] = previous if previous != null else value
 			previous = value
 	return out
+
+
+## The project of `factory`'s box with the most tokens.
+static func busiest_project(factory: Dictionary) -> String:
+	var best := ""
+	var most := -1
+	for box in factory["boxes"]:
+		if box["tokens"].size() > most:
+			best = box["project"]
+			most = box["tokens"].size()
+	return best
 
 
 ## `reading` with CARDS tokens of `project` pointed at the bench terminals:
@@ -224,9 +238,10 @@ func start_terminals() -> Array:
 	return out
 
 
+## How many cards on the lines are live.
 func live() -> int:
 	var n := 0
-	for address in canvas.belt_line.get("cards", {}):
+	for address in FloorPlan.belt_cards(canvas.belts):
 		if canvas.cards.has(address) and canvas.cards[address].is_live():
 			n += 1
 	return n

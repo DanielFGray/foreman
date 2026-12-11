@@ -4,11 +4,13 @@
 ##
 ## foreman places each block (the drawing's x, y, w, h) and each task (the
 ## token's `node`); this file only puts things inside or under those places.
-## The drawing is in foreman's pixels, which are about a tenth of a terminal
-## card's, so the line is drawn SCALE times larger: a block is then about as
-## wide as the card of the agent working at it.
+## The drawing is in foreman's pixels. Every project draws its own line, at
+## the scale that fits the line to its project's region (`fit_scale`), so a
+## long pipeline does not make its region wider than its terminals.
 extends RefCounted
 
+## The largest scale a line is drawn at: a block is then about as wide as the
+## card of the agent working at it. A short line in a wide region stops here.
 const SCALE := 8.0
 ## A token's side, in drawing pixels, when its block has room (the herdr
 ## floor's TOKEN).
@@ -18,18 +20,12 @@ const CARD_DROP := 400.0
 const CARD_GAP := 60.0
 
 
-## The project whose line the canvas draws: `wanted` when the Factory has a
-## box for it, else the box with the most tokens.
-static func project_of(factory: Dictionary, wanted := "") -> String:
-	var best := ""
-	var most := -1
-	for box in factory["boxes"]:
-		if box["project"] == wanted:
-			return wanted
-		if box["tokens"].size() > most:
-			best = box["project"]
-			most = box["tokens"].size()
-	return best
+## The scale that draws `drawing` `width` world units wide, at most SCALE.
+static func fit_scale(drawing: Dictionary, width: float) -> float:
+	var drawn := float(drawing["width"])
+	if drawn <= 0.0:
+		return SCALE
+	return minf(SCALE, width / drawn)
 
 
 static func box_of(factory: Dictionary, project: String) -> Variant:
@@ -137,47 +133,65 @@ static func elapsed_text(started_at, now: float) -> String:
 
 
 ## Where the card of each token's agent stands, in world units from the
-## line's top-left: { terminal: { at: Vector2, block: id } }, and the leader
-## from each block with cards to the top of its cards. Cards stand in a group
-## under their block, the group's middle under the block's middle, pushed
-## right only as far as it takes to clear the group before it. `sizes` holds
-## the card size of each terminal the canvas has; a token whose terminal is
-## not there, or whose block the drawing lacks, has no card.
+## line's top-left, with the drawing drawn `scale` times larger:
+## { terminal: { at: Vector2, block: id } }, and the leader from each block
+## with cards to the top of its cards. Cards stand in a group under their
+## block, the group's middle under the block's middle, pushed right only as
+## far as it takes to clear the group before it. `sizes` holds the card size
+## of each terminal the canvas has; a token whose terminal is not there, or
+## whose block the drawing lacks, has no card.
 ## Returns { cards, leaders: [{ block, from, to }], size }.
-static func card_places(box: Dictionary, drawing: Dictionary, sizes: Dictionary) -> Dictionary:
-	var groups := {}
-	for token in box["tokens"]:
-		var terminal = token["terminal"]
-		var block = block_of(drawing, token["node"])
-		if terminal == null or block == null or not sizes.has(terminal):
-			continue
-		if not groups.has(block["id"]):
-			groups[block["id"]] = { "block": block, "terminals": [] }
-		if terminal not in groups[block["id"]]["terminals"]:
-			groups[block["id"]]["terminals"].append(terminal)
-	var order := groups.keys()
-	order.sort_custom(func(a, b): return _mid_x(groups[a]["block"]) < _mid_x(groups[b]["block"]))
-	var top := float(drawing["height"]) * SCALE + CARD_DROP
+static func card_places(box: Dictionary, drawing: Dictionary, sizes: Dictionary, scale: float) -> Dictionary:
+	var top := float(drawing["height"]) * scale + CARD_DROP
 	var cards := {}
 	var leaders := []
 	var right := -INF
-	var size := Vector2(float(drawing["width"]), float(drawing["height"])) * SCALE
-	for id in order:
-		var members: Array = groups[id]["terminals"]
-		members.sort()
-		var grid := _grid(members, sizes)
-		var left := maxf(_mid_x(groups[id]["block"]) * SCALE - grid["size"].x * 0.5, right + CARD_GAP)
-		for terminal in members:
+	var size := Vector2(float(drawing["width"]), float(drawing["height"])) * scale
+	for group in _card_groups(box, drawing, sizes):
+		var id: String = group["block"]["id"]
+		var grid: Dictionary = group["grid"]
+		var left := maxf(_mid_x(group["block"]) * scale - grid["size"].x * 0.5, right + CARD_GAP)
+		for terminal in group["terminals"]:
 			cards[terminal] = { "at": Vector2(left, top) + grid["places"][terminal], "block": id }
-		var block_rect := rect_of(groups[id]["block"])
+		var block_rect := rect_of(group["block"])
 		leaders.append({
 			"block": id,
-			"from": Vector2(block_rect.get_center().x, block_rect.end.y) * SCALE,
+			"from": Vector2(block_rect.get_center().x, block_rect.end.y) * scale,
 			"to": Vector2(left + grid["size"].x * 0.5, top),
 		})
 		right = left + grid["size"].x
 		size = size.max(Vector2(right, top + grid["size"].y))
 	return { "cards": cards, "leaders": leaders, "size": size }
+
+
+## How wide the line's agent cards stand when their groups stand side by
+## side: the least width the line is drawn at, so its cards stay under it.
+static func cards_width(box: Dictionary, drawing: Dictionary, sizes: Dictionary) -> float:
+	var width := 0.0
+	for group in _card_groups(box, drawing, sizes):
+		width += (CARD_GAP if width > 0.0 else 0.0) + group["grid"]["size"].x
+	return width
+
+
+## The groups of agent cards, one per block with cards, in the order of their
+## blocks along the line: [{ block, terminals, grid }].
+static func _card_groups(box: Dictionary, drawing: Dictionary, sizes: Dictionary) -> Array:
+	var by_block := {}
+	for token in box["tokens"]:
+		var terminal = token["terminal"]
+		var block = block_of(drawing, token["node"])
+		if terminal == null or block == null or not sizes.has(terminal):
+			continue
+		if not by_block.has(block["id"]):
+			by_block[block["id"]] = { "block": block, "terminals": [] }
+		if terminal not in by_block[block["id"]]["terminals"]:
+			by_block[block["id"]]["terminals"].append(terminal)
+	var groups := by_block.values()
+	groups.sort_custom(func(a, b): return _mid_x(a["block"]) < _mid_x(b["block"]))
+	for group in groups:
+		group["terminals"].sort()
+		group["grid"] = _grid(group["terminals"], sizes)
+	return groups
 
 
 static func _mid_x(block: Dictionary) -> float:

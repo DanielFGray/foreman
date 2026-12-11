@@ -1,7 +1,7 @@
 # foreman canvas
 
 An infinite canvas of every live hc terminal, grouped into one box per
-project, with the busiest project's pipeline drawn as a production line:
+project, with each project's pipeline drawn as a production line:
 its tasks ride the line as tokens, and each task's agent card stands under the
 block it works at. Zoom out to see the whole machine, and zoom in to watch any
 terminal live. It is a client of foreman's UI contract, beside the herdr
@@ -10,7 +10,7 @@ factory floor. Built with Godot 4.7. Each terminal is drawn by
 engine.
 
 ```sh
-scripts/canvas [-- --project=<name>] [-- --url=ws://…/rpc]
+scripts/canvas [-- --url=ws://…/rpc]
 scripts/test          # pure tests, contract and wire checks, then display tests under xvfb-run
 scripts/bench <recording.jsonl> [--workload=flood|stream|idle]   # frame time on the GPU, in a headless weston
 tools/record.ts recordings/fleet.jsonl 15   # record the streams for the replay test
@@ -38,14 +38,23 @@ not a fork build.
 - **The contract.** `src/ui_client.gd` speaks Effect RPC's JSON over a
   WebSocket to `foreman serve`, sending the same messages as the herdr floor's
   `rpc.js` (`scripts/check-wire` compares them). It reads the `Factory` stream
-  and the `Pipeline` stream of one project, and decodes each value on a thread
+  and one `Pipeline` stream per Factory box (it stops a box's stream when the
+  box leaves), and decodes each value on a thread
   against `contract/*.schema.json`, which `tools/contract.ts` writes from
   foreman's own Schemas. The canvas keeps only each stream's latest value.
 - **The line.** foreman lays out the pipeline (each block's box) and places
   each task (its token's `node`). `src/line.gd` only puts tokens
   inside their block and agent cards under it, joined by the token's
-  `terminal`; `src/ground.gd` draws the line's blocks and wires `SCALE` times
-  larger, and `src/tower.gd` stands each block's tokens on a stack above it.
+  `terminal`; `src/ground.gd` draws the line's blocks and wires, and
+  `src/tower.gd` stands each block's tokens on a stack above it. Every
+  project's line is drawn to fit its region: as wide as the wider of its own
+  agent cards side by side and the rows its other cards make (at least a
+  box's least width), at most `Line.SCALE` times
+  foreman's pixels (`Line.fit_scale`), so a long pipeline does not make its
+  region wider than its terminals. A block's id shows once the block is as
+  wide on screen as the id, so a far line is its stacks alone and its ids
+  appear as the camera nears. A stack's height counts its tokens whatever the
+  line's scale, so heights compare work across projects.
 - **The floor is isometric, and flattens when you come close.** At the overview
   and floor zoom bands (below zoom 0.2) the floor is one isometric transform on
   the `Ground` node; it eases to flat, top-down, between zoom 0.2 and 0.25 (the

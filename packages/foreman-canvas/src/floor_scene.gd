@@ -29,9 +29,10 @@ const P_CARD := 30
 
 ## `model` holds:
 ## - boxes: arrange's [{ name, rect, origin }]
-## - factory, drawing: the latest readings ({} until they arrive)
-## - line: { project, origin, tokens } where the line's drawing stands and
-##   `Line.token_places` for it, or {}
+## - factory: the latest reading ({} until it arrives)
+## - lines: project -> { drawing, origin, scale, tokens }: where each
+##   project's line stands, the scale it is drawn at, its drawing and
+##   `Line.token_places` for it
 ## - terminals: address -> hc record the cards show; places: address -> Rect2
 ## - live: address -> true for a card that draws its own title
 ## - selected: the selected card's address, "" for none
@@ -62,12 +63,13 @@ static func build(model: Dictionary) -> Dictionary:
 		var stats := stats_text(fbox)
 		if stats != "":
 			labels.append({ "id": "stats:" + name, "text": stats, "area": rect, "dy": 18.0, "px": 12.0, "priority": P_STATS, "kind": "stats" })
-	var line: Dictionary = model["line"]
-	if not line.is_empty():
-		towers.append_array(_block_towers(model, line))
-		for tower in towers:
-			if tower["kind"] == "block":
-				labels.append({ "id": tower["id"], "text": tower["block"], "at": tower["rect"].position, "dy": -2.0, "px": 12.0, "priority": P_BLOCK, "kind": "block" })
+	for project in model["lines"]:
+		for tower in _block_towers(project, model["lines"][project]):
+			towers.append(tower)
+			# A block's id shows once the block is as wide on screen as the id:
+			# a line far off is its stacks alone, and its ids rise as the
+			# camera nears.
+			labels.append({ "id": tower["id"], "text": tower["block"], "at": tower["rect"].position, "dy": -2.0, "px": 12.0, "priority": P_BLOCK, "kind": "block", "within": tower["rect"] })
 	for group in model["groups"]:
 		labels.append({ "id": "group:%s:%s" % [group["project"], group["task"]], "text": group["task"], "at": group["anchor"].position, "dy": -4.0, "px": 12.0, "priority": P_GROUP, "kind": "group" })
 	for address in model["places"]:
@@ -95,10 +97,11 @@ static func stats_text(fbox: Variant) -> String:
 	return " · ".join(parts)
 
 
-## A stack on each block of the line that holds tokens, as towers whose tokens
-## stand on top.
-static func _block_towers(model: Dictionary, line: Dictionary) -> Array:
-	var drawing: Dictionary = model["drawing"]
+## A stack on each block of `project`'s line that holds tokens, as towers
+## whose tokens stand on top.
+static func _block_towers(project: String, line: Dictionary) -> Array:
+	var drawing: Dictionary = line["drawing"]
+	var scale: float = line["scale"]
 	var by_block := {}
 	for key in line["tokens"]:
 		var place: Dictionary = line["tokens"][key]
@@ -106,8 +109,8 @@ static func _block_towers(model: Dictionary, line: Dictionary) -> Array:
 			by_block[place["block"]] = []
 		by_block[place["block"]].append({
 			"key": key,
-			"at": line["origin"] + place["at"] * Line.SCALE,
-			"side": place["side"] * Line.SCALE,
+			"at": line["origin"] + place["at"] * scale,
+			"side": place["side"] * scale,
 			"state": place["state"],
 		})
 	var out := []
@@ -116,8 +119,8 @@ static func _block_towers(model: Dictionary, line: Dictionary) -> Array:
 			continue
 		var r := Line.rect_of(block)
 		out.append({
-			"id": "block:%s:%s" % [line["project"], block["id"]], "kind": "block", "project": line["project"], "block": block["id"], "block_kind": block["kind"],
-			"rect": Rect2(line["origin"] + r.position * Line.SCALE, r.size * Line.SCALE),
+			"id": "block:%s:%s" % [project, block["id"]], "kind": "block", "project": project, "block": block["id"], "block_kind": block["kind"],
+			"rect": Rect2(line["origin"] + r.position * scale, r.size * scale),
 			"height": Heights.stack(by_block[block["id"]].size()),
 			"state": "", "needs": 0, "tokens": by_block[block["id"]],
 		})
