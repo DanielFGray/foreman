@@ -97,10 +97,12 @@ describe("authorFor", () => {
     expect(authorFor(ladder, [], new Set(["cheap", "middle", "top"]))).toEqual({
       _tag: "Waiting",
       walled: ["cheap", "middle", "top"],
+      onBreak: [],
     });
     expect(authorFor(ladder, ["cheap", "middle"], new Set(["top"]))).toEqual({
       _tag: "Waiting",
       walled: ["top"],
+      onBreak: [],
     });
   });
 
@@ -318,7 +320,7 @@ describe("rungsOn", () => {
   });
 });
 
-describe("authorFor over-pace preference", () => {
+describe("authorFor break", () => {
   const peers = (): Ladder => [
     rung("a", { model: "acct-a/m", provider: "acct-a" }),
     rung("b", { model: "acct-b/m", provider: "acct-b" }),
@@ -328,25 +330,30 @@ describe("authorFor over-pace preference", () => {
     return choice._tag === "Dispatch" ? choice.rung.name : choice._tag;
   };
 
-  test("passes over an over-pace peer when an on-pace peer exists", () => {
+  test("passes over a peer on break when another peer is on pace", () => {
     expect(pick(peers(), ["a"])).toBe("b");
   });
 
-  test("still uses an over-pace peer when it is the only one", () => {
-    expect(pick(peers(), ["a", "b"])).toBe("a");
-    expect(pick(peers().slice(0, 1), ["a"])).toBe("a");
+  test("starts nothing when every peer is on break", () => {
+    expect(pick(peers(), ["a", "b"])).toBe("Waiting");
+    expect(pick(peers().slice(0, 1), ["a"])).toBe("Waiting");
+    expect(authorFor(peers(), [], new Set(), new Set(), new Map(), new Set(["a", "b"]))).toEqual({
+      _tag: "Waiting",
+      walled: [],
+      onBreak: ["a", "b"],
+    });
   });
 
-  test("never steps up a level to avoid an over-pace peer", () => {
+  test("never steps up a level to get round a break", () => {
     const ladder = [
       rung("low", { level: 0, model: "acct-a/m" }),
       rung("high", { level: 1, model: "acct-b/m" }),
     ];
-    expect(pick(ladder, ["low"])).toBe("low");
+    expect(pick(ladder, ["low"])).toBe("Waiting");
   });
 
-  test("a walled on-pace peer does not rescue an over-pace one into a wall", () => {
+  test("a walled on-pace peer does not rescue a peer on break", () => {
     const choice = authorFor(peers(), [], new Set(["b"]), new Set(), new Map(), new Set(["a"]));
-    expect(choice._tag === "Dispatch" && choice.rung.name).toBe("a");
+    expect(choice._tag).toBe("Waiting");
   });
 });

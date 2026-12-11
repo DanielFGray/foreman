@@ -1,5 +1,5 @@
 import { DateTime, Duration } from "effect";
-import { exhausted, freeAt, type Usage } from "./quota.ts";
+import { type Break, breakOf, exhausted, freeAt, type Usage } from "./quota.ts";
 
 /**
  * When a window's allowance resets, as "in 37m at 11:23 PM".
@@ -11,19 +11,30 @@ import { exhausted, freeAt, type Usage } from "./quota.ts";
  */
 export const resetsLabel = (at: Date, now: Date = new Date()): string => {
   const minutes = Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 60000));
+  return `in ${Duration.format(Duration.minutes(minutes))} at ${clockLabel(at, now)}`;
+};
+
+/** An instant in local time, "11:23 PM", with the date when it is not today. */
+export const clockLabel = (at: Date, now: Date = new Date()): string => {
   const sameDay =
     at.getFullYear() === now.getFullYear() &&
     at.getMonth() === now.getMonth() &&
     at.getDate() === now.getDate();
-  return `in ${Duration.format(Duration.minutes(minutes))} at ${DateTime.formatLocal(
-    DateTime.makeUnsafe(at),
-    {
-      ...(sameDay ? {} : { month: "short", day: "numeric" }),
-      hour: "numeric",
-      minute: "2-digit",
-    },
-  )}`;
+  return DateTime.formatLocal(DateTime.makeUnsafe(at), {
+    ...(sameDay ? {} : { month: "short", day: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
 };
+
+/** Why no author starts on an account: when the break ends and the windows that put it there. */
+export const breakLabel = (onBreak: Break, now: Date = new Date()): string =>
+  `on break until ${clockLabel(onBreak.until, now)}: ${onBreak.windows
+    .map(
+      (over) =>
+        `${over.window} ${usedLabel(over.usedPercent)} used, ${usedLabel(over.elapsedPercent)} elapsed`,
+    )
+    .join(", ")}`;
 
 /**
  * How long something has been still, coarsely: "40m", "5h", "4d".
@@ -75,6 +86,7 @@ export const quotaJson = (
               provider: reading.provider,
               plan: reading.usage.plan ?? null,
               exhausted: exhausted(reading.usage),
+              breakUntil: breakOf(reading.usage, new Date())?.until.toISOString() ?? null,
               rungs: rungsOf(reading.provider),
               freeAt: freeAt(reading.usage)?.toISOString() ?? null,
               allowances: reading.usage.allowances.map((allowance) => ({

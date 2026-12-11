@@ -4,7 +4,7 @@
 ## godotty (scripts/test runs it when they are there).
 extends SceneTree
 
-const Layout := preload("res://src/layout.gd")
+const Cell := preload("res://src/cell.gd")
 const Terminals := preload("res://src/terminals.gd")
 const HcFeed := preload("res://src/hc_feed.gd")
 
@@ -60,12 +60,12 @@ func _init() -> void:
 	for target in [Vector2i(100, 30), Vector2i(120, 36)]:
 		await drag_corner(card, target)
 		await until(func(): return grid_of(hc_get(idle)) == target, 5.0)
-		check("resize to %s holds" % target, card.held == target and card.size() == Layout.card_size(target, canvas.font_size), card.held)
+		check("resize to %s holds" % target, card.held == target and card.size() == Cell.card_size(target, canvas.font_size), card.held)
 		check("hc reports %s" % target, grid_of(hc_get(idle)) == target, grid_of(hc_get(idle)))
 	var saved = read_saved()
 	check("the hold is saved under the terminal's key", saved.get("held", {}).has(Terminals.key_of(card.record)), saved)
 
-	var body: Vector2 = to_screen(card.position + Vector2(40, Layout.TITLE_H + 40))
+	var body: Vector2 = to_screen(card.position + Vector2(40, Cell.TITLE_H + 40))
 	root.push_input(click(body, true))
 	root.push_input(click(body, false))
 	await create_timer(1.5).timeout
@@ -142,10 +142,10 @@ func _forward(all: Dictionary) -> void:
 
 
 func drag_corner(card, target: Vector2i) -> void:
-	canvas.fit(Rect2(card.position, Layout.card_size(Vector2i(130, 40), canvas.font_size)), true)
+	canvas.fit(Rect2(card.position, Cell.card_size(Vector2i(130, 40), canvas.font_size)), true)
 	await frames(30)
 	var corner: Vector2 = to_screen(card.position + card.size() - Vector2(6, 6))
-	var drop: Vector2 = to_screen(card.position + Vector2(0, Layout.TITLE_H) + Layout.term_size(target, canvas.font_size) + Vector2(4, 4))
+	var drop: Vector2 = to_screen(card.position + Vector2(0, Cell.TITLE_H) + Cell.term_size(target, canvas.font_size) + Vector2(4, 4))
 	root.push_input(click(corner, true))
 	root.push_input(motion(drop))
 	await frames(5)
@@ -186,7 +186,7 @@ func grid_of(record: Dictionary) -> Vector2i:
 
 
 func to_screen(p: Vector2) -> Vector2:
-	return (p - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	return canvas.world_to_screen(p)
 
 
 func click(at: Vector2, down: bool) -> InputEventMouseButton:

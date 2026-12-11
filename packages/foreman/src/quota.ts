@@ -112,46 +112,79 @@ export interface Usage {
 export const exhausted = (usage: Usage): boolean =>
   usage.allowances.some((allowance) => allowance.usedPercent >= 100);
 
-/** A window is judged on pace only once this fraction of it has elapsed: earlier, one burst reads as a trend. */
-export const PACE_MIN_ELAPSED = 0.1;
+/** The share of a window every account may spend at once, before its clock is asked: the first burst is free. */
+export const PACE_FLOOR_PERCENT = 10;
+
+/** One window that holds its account on break, with the numbers that put it there. */
+export interface BreakWindow {
+  readonly window: string;
+  readonly usedPercent: number;
+  /** How much of the window's length has passed, 0 to 100. */
+  readonly elapsedPercent: number;
+  /** When the clock has caught up with the spend: `start + usedPercent × length`. */
+  readonly until: Date;
+}
 
 /**
- * Whether a window is on pace to run out before it resets.
+ * Whether a window is over pace, and until when.
  *
- * With `L` the window's length, `r` its reset and `e = 1 - (r - now) / L` the
- * fraction elapsed (clamped to 0..1), the window is over pace when `e` has
- * reached `PACE_MIN_ELAPSED` and the projected use at reset, `usedPercent / e`,
- * exceeds 100%. A window with no known length or no reset time has no pace and
- * is not over it: unknown room stays room.
+ * With `L` the window's length, `s = resetsAt - L` its start and `e` the
+ * elapsed percent (clamped to 0..100), the window is over pace when
+ * `usedPercent > max(e, PACE_FLOOR_PERCENT)`. Its break lasts until the clock
+ * has caught up with the spend: `s + usedPercent × L`. Nothing configures the
+ * length of a break, so a burst sits out a short one and a fast week a long
+ * one. A window with no known length or no reset time has no pace: unknown
+ * room stays room.
  */
-export const windowOverPace = (allowance: Allowance, now: Date): boolean => {
-  const { minutes, resetsAt } = allowance;
-  if (minutes === undefined || minutes <= 0 || resetsAt === undefined) return false;
-  const remaining = (resetsAt.getTime() - now.getTime()) / (minutes * 60_000);
-  const elapsed = Math.min(1, Math.max(0, 1 - remaining));
-  return elapsed >= PACE_MIN_ELAPSED && allowance.usedPercent / elapsed > 100;
+export const windowBreak = (allowance: Allowance, now: Date): BreakWindow | undefined => {
+  const { minutes, resetsAt, usedPercent } = allowance;
+  if (minutes === undefined || minutes <= 0 || resetsAt === undefined) return undefined;
+  const length = minutes * 60_000;
+  const start = resetsAt.getTime() - length;
+  const elapsedPercent = Math.min(100, Math.max(0, ((now.getTime() - start) / length) * 100));
+  if (usedPercent <= Math.max(elapsedPercent, PACE_FLOOR_PERCENT)) return undefined;
+  return {
+    window: allowance.window,
+    usedPercent,
+    elapsedPercent,
+    until: new Date(start + (usedPercent / 100) * length),
+  };
+};
+
+/** An account whose spend is ahead of its clock: when it is back on pace, and the windows that say so. */
+export interface Break {
+  /** The latest end over the account's over-pace windows. */
+  readonly until: Date;
+  readonly windows: ReadonlyArray<BreakWindow>;
+}
+
+/**
+ * The account's break at `now`, or nothing when every window is on pace. An
+ * unreadable account has no windows, so it is never on break.
+ */
+export const breakOf = (usage: Usage, now: Date): Break | undefined => {
+  const windows = usage.allowances.flatMap((allowance) => windowBreak(allowance, now) ?? []);
+  if (windows.length === 0) return undefined;
+  return {
+    until: new Date(Math.max(...windows.map((over) => over.until.getTime()))),
+    windows,
+  };
 };
 
 /**
- * Whether any window of this account is on pace to run out before it resets.
- * An unreadable account has no windows, so it is never over pace.
- */
-export const overPace = (usage: Usage, now: Date): boolean =>
-  usage.allowances.some((allowance) => windowOverPace(allowance, now));
-
-/**
- * Every rung and every reviewer an over-pace account supplies, per role: the
- * seats dispatch passes over while another seat can take the task, and uses
- * when none can. A preference beside `walledSeats`, never a wall.
+ * Every rung and every reviewer an account on break supplies, per role. An
+ * author on this set starts no new work (`authorFor`); a reviewer on it is
+ * only passed over while another reviewer can read (`reviewerFor`), because a
+ * review finishes work already paid for.
  */
 export const pacedSeats = (
   providers: ReadonlyArray<{
-    readonly overPace: boolean;
+    readonly onBreak: Break | undefined;
     readonly rungs: ReadonlyArray<string>;
     readonly reviewers: ReadonlyArray<string>;
   }>,
 ): PerRole<ReadonlySet<string>> => {
-  const hot = providers.filter((provider) => provider.overPace);
+  const hot = providers.filter((provider) => provider.onBreak !== undefined);
   return {
     author: new Set(hot.flatMap((provider) => provider.rungs)),
     review: new Set(hot.flatMap((provider) => provider.reviewers)),

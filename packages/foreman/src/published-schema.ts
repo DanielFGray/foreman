@@ -185,6 +185,23 @@ export const Published = S.Struct({
       windows: S.Array(
         S.Struct({ window: S.String, usedPercent: S.Finite, resetsAt: S.NullOr(S.String) }),
       ),
+      /**
+       * Set while the account's spend is ahead of its clock: no new author work
+       * starts on it until `until` (ISO), and `windows` are the numbers that say so.
+       */
+      onBreak: S.NullOr(
+        S.Struct({
+          until: S.String,
+          windows: S.Array(
+            S.Struct({
+              window: S.String,
+              usedPercent: S.Finite,
+              elapsedPercent: S.Finite,
+              until: S.String,
+            }),
+          ),
+        }),
+      ),
       rungs: S.Array(S.String),
       reviewers: S.Array(S.String),
     }),

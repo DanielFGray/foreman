@@ -1,12 +1,16 @@
-## Two projects, and the operator drops one on the other: the one that was
-## there is pushed aside, so no two boxes rest in the same place. The dropped
-## one lands on the grid.
+## Two projects, and the operator drops one on the other: a region drag offers
+## only free places, so the dropped one lands on the grid at the free place
+## nearest the drop, and the one that was there stays where it was. Midway
+## through the drag the two never intersect. Then a card of one is dragged onto
+## the other: a card drag offers only places where its region stays clear, so
+## the regions never intersect and neither one moves.
 ##
 ## Needs a display (the drag is a real pointer event) and a scratch XDG folder
 ## (scripts/test provides both).
 extends SceneTree
 
-const Layout := preload("res://src/layout.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
+
 
 var failures := 0
 var count := 0
@@ -66,14 +70,36 @@ func _init() -> void:
 	# Drag alpha's header onto bravo's box.
 	var from := world_to_screen(alpha.position + Vector2(300, 60))
 	var to := world_to_screen(bravo.get_center())
-	drag(from, to - from)
+	send(button(from, true))
+	send(motion(to, to - from))
+	await settle()
+	check("the boxes do not intersect while the box is held over the other", not _box("alpha").intersects(_box("bravo")), [_box("alpha"), _box("bravo")])
+	send(button(to, false))
 	await settle()
 
 	var alpha_after := _box("alpha")
 	var bravo_after := _box("bravo")
-	check("the dropped box lands on the grid", alpha_after.position == alpha_after.position.round(), alpha_after.position)
-	check("the boxes do not overlap after the drop", not alpha_after.intersects(bravo_after), [alpha_after, bravo_after])
-	check("the box that was there moved", bravo_after.position != bravo.position, [bravo.position, bravo_after.position])
+	check("the dropped box does not land on the other", not alpha_after.intersects(bravo_after), [alpha_after, bravo_after])
+	check("the dropped box is not at the drop point, which is taken", not alpha_after.has_point(bravo_after.get_center()), [alpha_after, bravo_after])
+	check("the box that was there stays", bravo_after.position == bravo.position, [bravo.position, bravo_after.position])
+	check("the dropped box lands on the grid", alpha_after.position == FloorPlan.snap(alpha_after.position), alpha_after.position)
+
+	# Drag a card of bravo by its title bar onto alpha's middle.
+	var card: Rect2 = canvas.places["b0"]
+	var bravo_origin: Vector2 = canvas._origin_of("bravo")
+	var grab := world_to_screen(card.position + Vector2(40, 20))
+	var onto := world_to_screen(alpha_after.get_center())
+	send(button(grab, true))
+	send(motion(onto, onto - grab))
+	await settle()
+	check("the regions do not intersect while a card is held over the other", not _box("alpha").intersects(_box("bravo")), [_box("alpha"), _box("bravo")])
+	send(button(onto, false))
+	await settle()
+	check("the regions do not intersect after a card is dropped on the other", not _box("alpha").intersects(_box("bravo")), [_box("alpha"), _box("bravo")])
+	check("the region the card was dropped on stays", _box("alpha").position == alpha_after.position, [alpha_after.position, _box("alpha").position])
+	check("the dragged card's region keeps its place", canvas._origin_of("bravo") == bravo_origin, [bravo_origin, canvas._origin_of("bravo")])
+	check("the dragged card left where it was", canvas.places["b0"].position != card.position, canvas.places["b0"])
+	check("the dragged card stands in its own region", _box("bravo").encloses(canvas.places["b0"]), [_box("bravo"), canvas.places["b0"]])
 	print("%d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -86,7 +112,7 @@ func _box(name: String) -> Rect2:
 
 
 func world_to_screen(at: Vector2) -> Vector2:
-	return canvas.get_viewport_transform() * at
+	return canvas.world_to_screen(at)
 
 
 func drag(from: Vector2, by: Vector2) -> void:

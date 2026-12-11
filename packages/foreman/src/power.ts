@@ -8,6 +8,7 @@ import { Option, Schema as S } from "effect";
 import type {
   PowerKill,
   PowerLeftover,
+  LeftoverKind,
   PowerLevel,
   PowerLine,
   PowerSample,
@@ -259,10 +260,28 @@ export const attributePath = (cwd: string, places: Places): Attribution | null =
   return best === null ? null : { project: best.name, task: null };
 };
 
+/** A leftover as read, before its size and age are added. */
+export interface LeftoverFound {
+  readonly pid: number;
+  readonly cwd: string;
+  readonly project: string;
+  readonly task: string | null;
+  readonly kind: LeftoverKind;
+}
+
+/** The suffix the kernel adds to a `/proc/<pid>/cwd` link whose folder was removed. */
+const DELETED_SUFFIX = " (deleted)";
+
 /**
  * The processes in no terminal's tree whose folder is a project or a worktree.
  * `cwds` holds the folder of each process that was asked; `skip` holds the
- * reader's own tree, which is never a leftover.
+ * reader's own tree, which is never a leftover; `heavy` holds the pids of the
+ * heavy runs that hold a slot, whose trees are `heavy` leftovers.
+ *
+ * Each leftover has a kind that says whether ending it is safe: `heavy` (a
+ * heavy run or a child of one: it ends by itself), `orphan` (its folder was
+ * removed, so nothing can use it) or `running` (anything else: a service, the
+ * plugin host, a dev server; only its owner can say it is done).
  */
 export const leftoversOf = (
   table: ProcTable,
@@ -270,17 +289,22 @@ export const leftoversOf = (
   cwds: ReadonlyMap<number, string>,
   places: Places,
   skip: ReadonlySet<number>,
-): ReadonlyArray<{
-  readonly pid: number;
-  readonly cwd: string;
-  readonly project: string;
-  readonly task: string | null;
-}> =>
-  [...cwds].flatMap(([pid, cwd]) => {
+  heavy: ReadonlyArray<number> = [],
+): ReadonlyArray<LeftoverFound> => {
+  const heavyTree = ownersOf(
+    table,
+    heavy.map((pid) => ({ pid, id: "heavy" })),
+  );
+  return [...cwds].flatMap(([pid, link]) => {
     if (owners.has(pid) || skip.has(pid) || !table.has(pid)) return [];
+    const removed = link.endsWith(DELETED_SUFFIX);
+    const cwd = removed ? link.slice(0, -DELETED_SUFFIX.length) : link;
     const where = attributePath(cwd, places);
-    return where === null ? [] : [{ pid, cwd, ...where }];
+    if (where === null) return [];
+    const kind: LeftoverKind = heavyTree.has(pid) ? "heavy" : removed ? "orphan" : "running";
+    return [{ pid, cwd, ...where, kind }];
   });
+};
 
 // ---- CPU --------------------------------------------------------------------
 
@@ -325,12 +349,7 @@ export interface RollUpInput {
   readonly pss: ReadonlyMap<number, number>;
   /** Null when there is no earlier reading to measure against. */
   readonly cpu: ReadonlyMap<number, number> | null;
-  readonly leftovers: ReadonlyArray<{
-    readonly pid: number;
-    readonly cwd: string;
-    readonly project: string;
-    readonly task: string | null;
-  }>;
+  readonly leftovers: ReadonlyArray<LeftoverFound>;
   /** Boot time in epoch seconds, or null when unknown. */
   readonly btime: number | null;
   /** Clock ticks per second, the unit of `ProcRow.start`. */
@@ -385,6 +404,7 @@ export const rollUp = (
       pss: input.pss.get(found.pid) ?? 0,
       project: found.project,
       task: found.task,
+      kind: found.kind,
       since:
         input.btime === null
           ? null

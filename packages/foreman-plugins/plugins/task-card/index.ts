@@ -1,5 +1,5 @@
 /**
- * task-card: the card of the task the operator selected, in slot `hud.right`.
+ * task-card: the card of the task the operator selected, in slot `hud.bottom`, beside the minimap and the command card.
  * Clicking a pipeline dot on the canvas selects its task (`canvas.selection`),
  * and the card shows the task's title, id, step and time in step, a button for
  * each row action the task takes, and the task's log.
@@ -195,7 +195,7 @@ export default definePlugin({
   inject: { board: Tracker, actions: TaskActions, factory: Factory },
   activate: (context, { board, actions, factory }) =>
     context.view(
-      viewFor("task-card", "hud.right", (canvas) =>
+      viewFor("task-card", "hud.bottom", (canvas) =>
         TaskCard({ board, actions, factory, selection: canvas.selection }),
       ),
     ),

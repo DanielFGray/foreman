@@ -7,6 +7,8 @@ import {
   type Drawing as PipelineDrawing,
   type Landing,
   positionsOf,
+  facingsOf,
+  type Facing,
   type Pipeline,
   QUEUE,
   splitTarget,
@@ -53,6 +55,8 @@ export interface Layout {
   readonly rowTracks: ReadonlyArray<number>;
   readonly boxes: ReadonlyMap<string, Box>;
   readonly wires: ReadonlyArray<PlacedWire>;
+  /** The side each block's exits leave from; absent in a belt layout, where every block faces the flow. */
+  readonly facings?: ReadonlyMap<string, Facing>;
 }
 
 /**
@@ -77,6 +81,8 @@ export const drawingOf = (pipeline: PipelineDrawing, flow: Flow): DrawingView =>
               kind: node.kind,
               icon: KIND_ICON[node.kind],
               summary: summaryOf(node),
+              facing: layout.facings?.get(node.id) ?? (flow === "down" ? "down" : "right"),
+              ...(facingsOf(pipeline)[node.id] === undefined ? {} : { turned: true }),
               ...box,
             },
           ];
@@ -303,18 +309,28 @@ const waysOut = (node: DrawnNode): ReadonlyArray<WayOut> => {
 /**
  * A drawing the operator has put blocks in, laid out where they stand: each
  * block with a stored position at it, and each without one where its belt
- * put it. A wire leaves its exit's dot on the block's edge and enters the
- * target's input, turning once; one that runs back, or would run backwards,
- * takes a lane below (across) or beside (down) the blocks. Nothing here is
- * stored: the drawing follows from the positions, the blocks and their exits.
+ * put it. Each block faces a side, and its exits leave from that side: the
+ * side the operator turned it to, else the side toward the blocks its forward
+ * wires lead to, so a row that runs back the other way, as in an S, needs no
+ * extra step. A wire enters its target by the side that faces it, turning at
+ * most twice; one that runs back, or has no side facing it, takes a lane
+ * below (across) or beside (down) the blocks. Nothing here is stored but the
+ * positions and turns: the rest follows from the blocks and their exits.
  *
- * Nothing when the drawing stores no position, so every reader that should
- * keep the belt layout keeps it.
+ * Nothing when the drawing stores no position and no turn, so every reader
+ * that should keep the belt layout keeps it.
  */
 export const freeLayoutOf = (pipeline: PipelineDrawing, flow: Flow): Layout | undefined => {
   const positions = positionsOf(pipeline);
+  const turned = facingsOf(pipeline);
   // A stale entry for a block the drawing no longer has is no position at all.
-  if (!pipeline.nodes.some((node) => positions[node.id] !== undefined)) return undefined;
+  if (
+    !pipeline.nodes.some(
+      (node) => positions[node.id] !== undefined || turned[node.id] !== undefined,
+    )
+  ) {
+    return undefined;
+  }
   const down = flow === "down";
   const belt = beltOf(pipeline);
   const fallback = layoutOf(belt, flow);
@@ -326,17 +342,18 @@ export const freeLayoutOf = (pipeline: PipelineDrawing, flow: Flow): Layout | un
       return [[node.id, at === undefined ? box : { ...box, x: at.x, y: at.y }] as const];
     }),
   );
+  const facings = facingsIn(belt, boxes, turned, down ? "down" : "right");
   const exits = new Map(pipeline.nodes.map((node) => [node.id, waysOut(node)] as const));
   const exitPoint = (id: string, port: Port): Point | undefined => {
     const box = boxes.get(id);
     const ways = exits.get(id) ?? [];
     const at = ways.findIndex((way) => way.port === port);
     if (box === undefined || at < 0 || ways.length === 0) return undefined;
-    const across = (at + 1) / (ways.length + 1);
-    return down ? [box.x + box.w * across, box.y + box.h] : [box.x + box.w, box.y + box.h * across];
+    return onSide(box, facings.get(id) ?? "right", (at + 1) / (ways.length + 1));
   };
   const source = pipeline.nodes.find((node) => node.kind === "source");
-  const entryPoint = (id: string): Point | undefined => {
+  // The side a wire that runs back enters by, as the belt layout draws it.
+  const backEntry = (id: string): Point | undefined => {
     if (id === QUEUE) {
       const box = source === undefined ? undefined : boxes.get(source.id);
       return box === undefined
@@ -352,32 +369,32 @@ export const freeLayoutOf = (pipeline: PipelineDrawing, flow: Flow): Layout | un
         ? [box.x + box.w / 2, box.y]
         : [box.x, box.y + box.h / 2];
   };
-  const ahead = (out: Point, into: Point): boolean =>
-    down ? into[1] > out[1] + 8 : into[0] > out[0] + 8;
   const maxAcross = Math.max(
     PAD,
     ...[...boxes.values()].map((box) => (down ? box.x + box.w : box.y + box.h)),
   );
-  const route = (out: Point, into: Point, back: boolean, lane: number): ReadonlyArray<Point> => {
+  const backRoute = (
+    out: Point,
+    facing: Facing,
+    into: Point,
+    lane: number,
+  ): ReadonlyArray<Point> => {
     const laneAt = maxAcross + FREE_LANE_START + FREE_LANE_GAP * lane;
-    if (!back) {
-      return down
-        ? [out, [out[0], (out[1] + into[1]) / 2], [into[0], (out[1] + into[1]) / 2], into]
-        : [out, [(out[0] + into[0]) / 2, out[1]], [(out[0] + into[0]) / 2, into[1]], into];
-    }
+    const [dx, dy] = STEP[facing];
+    const clear: Point = [out[0] + dx * FREE_TURN, out[1] + dy * FREE_TURN];
     return down
       ? [
           out,
-          [out[0], out[1] + FREE_TURN],
-          [laneAt, out[1] + FREE_TURN],
+          clear,
+          [laneAt, clear[1]],
           [laneAt, into[1] - FREE_TURN],
           [into[0], into[1] - FREE_TURN],
           into,
         ]
       : [
           out,
-          [out[0] + FREE_TURN, out[1]],
-          [out[0] + FREE_TURN, laneAt],
+          clear,
+          [clear[0], laneAt],
           [Math.max(0, into[0] - FREE_TURN), laneAt],
           [Math.max(0, into[0] - FREE_TURN), into[1]],
           into,
@@ -387,10 +404,16 @@ export const freeLayoutOf = (pipeline: PipelineDrawing, flow: Flow): Layout | un
   const wires: Array<PlacedWire> = [];
   for (const wire of belt.wires) {
     const out = exitPoint(wire.from, wire.port);
-    const into = entryPoint(wire.to);
-    if (out === undefined || into === undefined) continue;
-    const back = wire.back || !ahead(out, into);
-    const points = dedupe(route(out, into, back, back ? backs++ : 0));
+    const facing = facings.get(wire.from) ?? "right";
+    const target = wire.to === QUEUE ? undefined : boxes.get(splitTarget(wire.to)[0]);
+    const ahead =
+      wire.back || out === undefined || target === undefined
+        ? undefined
+        : routeAhead(out, facing, target);
+    const into = ahead === undefined ? backEntry(wire.to) : undefined;
+    if (out === undefined || (ahead === undefined && into === undefined)) continue;
+    const back = ahead === undefined;
+    const points = dedupe(ahead ?? backRoute(out, facing, into!, backs++));
     const label = down ? middleOfLongest(points) : anchorOf(points).anchor;
     wires.push({
       wire: { ...wire, back },
@@ -403,7 +426,8 @@ export const freeLayoutOf = (pipeline: PipelineDrawing, flow: Flow): Layout | un
   for (const stub of belt.stubs) {
     const out = exitPoint(stub.from, stub.port);
     if (out === undefined) continue;
-    const end: Point = down ? [out[0], out[1] + FREE_STUB] : [out[0] + FREE_STUB, out[1]];
+    const [dx, dy] = STEP[facings.get(stub.from) ?? "right"];
+    const end: Point = [out[0] + dx * FREE_STUB, out[1] + dy * FREE_STUB];
     const points = [out, end];
     const middle: Point = [(out[0] + end[0]) / 2, (out[1] + end[1]) / 2];
     wires.push({
@@ -415,6 +439,7 @@ export const freeLayoutOf = (pipeline: PipelineDrawing, flow: Flow): Layout | un
     });
   }
   return {
+    facings,
     width: Math.max(
       PAD,
       ...[...boxes.values()].map((box) => box.x + box.w + PAD),
@@ -684,28 +709,127 @@ const gapDown = (belt: Belt, column: number, laneWires: ReadonlyArray<Wire>): nu
   return Math.max(MIN_GAP, LABEL_ROW + 16 + STAGGER * stagger);
 };
 
+/** One step out of a block's side, in drawing coordinates. */
+const STEP: Record<Facing, Point> = { right: [1, 0], down: [0, 1], left: [-1, 0], up: [0, -1] };
+
+/** How far past a block's edge a wire must start before it counts as ahead of it. */
+const AHEAD = 8;
+
+const centreOf = (box: Box): Point => [box.x + box.w / 2, box.y + box.h / 2];
+
+/** The point `along` (0 to 1) of the way down or across `box`'s side `facing`. */
+const onSide = (box: Box, facing: Facing, along: number): Point => {
+  switch (facing) {
+    case "right":
+      return [box.x + box.w, box.y + box.h * along];
+    case "left":
+      return [box.x, box.y + box.h * along];
+    case "down":
+      return [box.x + box.w * along, box.y + box.h];
+    case "up":
+      return [box.x + box.w * along, box.y];
+  }
+};
+
+/**
+ * The side each block faces: the one the operator turned it to, else the one
+ * toward the middle of the blocks its forward wires lead to, else `flow`'s.
+ * A wire that runs back (a review sending work to its author) does not turn
+ * its block, so a loop still reads as a line with a return under it.
+ */
+const facingsIn = (
+  belt: Belt,
+  boxes: ReadonlyMap<string, Box>,
+  turned: Readonly<Record<string, Facing>>,
+  flow: Facing,
+): ReadonlyMap<string, Facing> =>
+  new Map(
+    [...boxes].map(([id, box]) => {
+      const stored = turned[id];
+      if (stored !== undefined) return [id, stored] as const;
+      const [cx, cy] = centreOf(box);
+      let [sx, sy] = [0, 0];
+      for (const wire of belt.wires) {
+        if (wire.from !== id || wire.back || wire.to === QUEUE) continue;
+        const target = boxes.get(splitTarget(wire.to)[0]);
+        if (target === undefined) continue;
+        const [tx, ty] = centreOf(target);
+        sx += tx - cx;
+        sy += ty - cy;
+      }
+      if (sx === 0 && sy === 0) return [id, flow] as const;
+      // A tie goes to the flow's own axis.
+      const level = flow === "down" ? Math.abs(sx) > Math.abs(sy) : Math.abs(sx) >= Math.abs(sy);
+      const facing: Facing = level ? (sx > 0 ? "right" : "left") : sy > 0 ? "down" : "up";
+      return [id, facing] as const;
+    }),
+  );
+
+/**
+ * The route from an exit at `out`, leaving its block toward `facing`, into
+ * `target` by the side that faces it: straight on into the near side with
+ * one jog when the target lies ahead along the exit's axis, else round one
+ * corner into the target's top, bottom or flank when its middle lies ahead.
+ * Nothing when the target is behind the exit: that wire takes the back lane.
+ */
+const routeAhead = (out: Point, facing: Facing, target: Box): ReadonlyArray<Point> | undefined => {
+  const [dx, dy] = STEP[facing];
+  const level = dy === 0;
+  // In the exit's own axes: `a` runs the way the exit leaves, `b` across it.
+  const a = (point: Point) => (level ? point[0] * dx : point[1] * dy);
+  const point = (along: number, across: number): Point =>
+    level ? [along * dx, across] : [across, along * dy];
+  const [oa, ob] = [a(out), level ? out[1] : out[0]];
+  const nearA = level
+    ? dx > 0
+      ? target.x
+      : -(target.x + target.w)
+    : dy > 0
+      ? target.y
+      : -(target.y + target.h);
+  const [ca, cb] = level
+    ? [a(centreOf(target)), centreOf(target)[1]]
+    : [a(centreOf(target)), centreOf(target)[0]];
+  if (nearA > oa + AHEAD) {
+    const middle = (oa + nearA) / 2;
+    return [out, point(middle, ob), point(middle, cb), point(nearA, cb)];
+  }
+  if (ca <= oa + AHEAD) return undefined;
+  const [low, high] = level ? [target.y, target.y + target.h] : [target.x, target.x + target.w];
+  if (low > ob + AHEAD) return [out, point(ca, ob), point(ca, low)];
+  if (high < ob - AHEAD) return [out, point(ca, ob), point(ca, high)];
+  return undefined;
+};
+
 const dedupe = (points: ReadonlyArray<Point>): ReadonlyArray<Point> =>
   points.filter(
     (point, index) =>
       index === 0 || point[0] !== points[index - 1]![0] || point[1] !== points[index - 1]![1],
   );
 
-/** The label and "+" sit mid-stretch on the longest level stretch that is not the last, so two wires into one block keep apart. */
+/**
+ * The label and "+" sit mid-stretch on the longest level stretch that is not
+ * the last, so two wires into one block keep apart. Stretches that run right
+ * come first; a wire that only runs left (a row of an S drawn back the other
+ * way) uses those, and one with no level stretch takes the middle of its
+ * longest.
+ */
 const anchorOf = (
   points: ReadonlyArray<Point>,
 ): { readonly anchor: Point; readonly room: number } => {
-  const stretches = points.flatMap(
-    (point, index): ReadonlyArray<{ readonly from: Point; readonly to: Point }> => {
+  const level = (rightward: boolean) =>
+    points.flatMap((point, index): ReadonlyArray<{ readonly from: Point; readonly to: Point }> => {
       const next = points[index + 1];
-      return next !== undefined && next[1] === point[1] && next[0] > point[0]
-        ? [{ from: point, to: next }]
-        : [];
-    },
-  );
+      if (next === undefined || next[1] !== point[1]) return [];
+      if (rightward) return next[0] > point[0] ? [{ from: point, to: next }] : [];
+      return next[0] < point[0] ? [{ from: next, to: point }] : [];
+    });
+  const right = level(true);
+  const stretches = right.length > 0 ? right : level(false);
+  if (stretches.length === 0) return { anchor: middleOfLongest(points), room: 0 };
   const candidates = stretches.length > 1 ? stretches.slice(0, -1) : stretches;
-  const best = candidates.reduce(
-    (one, other) => (other.to[0] - other.from[0] > one.to[0] - one.from[0] ? other : one),
-    candidates[0] ?? { from: points[0]!, to: points[points.length - 1]! },
+  const best = candidates.reduce((one, other) =>
+    other.to[0] - other.from[0] > one.to[0] - one.from[0] ? other : one,
   );
   return {
     anchor: [(best.from[0] + best.to[0]) / 2, best.from[1]],
@@ -713,7 +837,6 @@ const anchorOf = (
   };
 };
 
-/** The middle of a route's longest segment, where a "+" has the most room. */
 const middleOfLongest = (points: ReadonlyArray<Point>): Point => {
   const length = (i: number) =>
     Math.abs(points[i + 1]![0] - points[i]![0]) + Math.abs(points[i + 1]![1] - points[i]![1]);

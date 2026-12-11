@@ -1,47 +1,20 @@
-## Where each card sits on the canvas, and how large it is. Pure.
+## Where each region and card stands on the floor. Pure.
 ##
-## A card's terminal area must hold exactly the hc terminal's grid: an
-## observer drawn at another size wraps or crops the screen hc sends it. The
-## godotty Terminal node derives its grid from its pixel size and font size,
-## so the size comes from godotty's cell metrics (`tests/probe.gd` measures
-## them against the godotty build scripts/build-godotty makes). The font size
-## is the operator's: a terminal's world cell is that font's cell, so a larger
-## font makes every card larger against the project boxes and the belt. A card
-## is rendered at whichever font size fits the screen (`Lod.render_font`), so
-## its terminal is `term_px` pixels.
+## A region is one project's box. Regions never intersect. Pinned regions (the
+## operator put them there) claim their spots first, in name order: one whose
+## spot a region before it already holds, because a region grew or two were
+## pinned on one spot, stands at the free place nearest its spot. Unpinned
+## regions then flow into the first free place past every placed region.
+## Inside a region, cards flow PER_ROW to a row, or stand at the operator's
+## offsets.
 extends RefCounted
-
-## Where Ctrl+0 returns the font size.
-const FONT_SIZE := 14
-const PAD := Vector2(10, 10)
-const TITLE_H := 44.0
-const MIN_GRID := Vector2i(20, 5)
-const MAX_GRID := Vector2i(400, 200)
-
-## godotty's cell, in pixels, at each font size it is asked to draw. The cell
-## is not linear in the font size (the font's metrics are rounded up), so the
-## table was measured: `tests/probe.gd` checks every row against the built
-## godotty. Its Terminal keeps TERM_PAD on each side of the cells.
-const CELLS := {
-	6: Vector2i(4, 9), 7: Vector2i(5, 11), 8: Vector2i(5, 12), 9: Vector2i(6, 13), 10: Vector2i(6, 14),
-	11: Vector2i(7, 16), 12: Vector2i(8, 17), 13: Vector2i(8, 18), 14: Vector2i(9, 20), 15: Vector2i(9, 21),
-	16: Vector2i(10, 22), 17: Vector2i(11, 24), 18: Vector2i(11, 25), 19: Vector2i(12, 26), 20: Vector2i(12, 27),
-	21: Vector2i(13, 29), 22: Vector2i(13, 30), 23: Vector2i(14, 31), 24: Vector2i(14, 33), 25: Vector2i(15, 34),
-	26: Vector2i(16, 35), 27: Vector2i(16, 37), 28: Vector2i(17, 38), 29: Vector2i(17, 39), 30: Vector2i(18, 40),
-	31: Vector2i(19, 42), 32: Vector2i(19, 43), 33: Vector2i(20, 44), 34: Vector2i(20, 46), 35: Vector2i(21, 47),
-	36: Vector2i(22, 48), 37: Vector2i(22, 50), 38: Vector2i(23, 51), 39: Vector2i(23, 52), 40: Vector2i(24, 53),
-	41: Vector2i(25, 55), 42: Vector2i(25, 56), 43: Vector2i(26, 57), 44: Vector2i(26, 59), 45: Vector2i(27, 60),
-	46: Vector2i(28, 61), 47: Vector2i(28, 63), 48: Vector2i(29, 64), 49: Vector2i(29, 65), 50: Vector2i(30, 66),
-	51: Vector2i(31, 69), 52: Vector2i(31, 70), 53: Vector2i(32, 71), 54: Vector2i(32, 73), 55: Vector2i(33, 74),
-	56: Vector2i(34, 75), 57: Vector2i(34, 78), 58: Vector2i(35, 78), 59: Vector2i(35, 79), 60: Vector2i(36, 80),
-}
-const TERM_PAD := 4.0
 
 const GAP := 60.0
 const PER_ROW := 4
 const PROJECT_HEADER := 150.0
 const PROJECT_MARGIN := 60.0      # how far a project's drawn plate reaches past its box
 const MIN_BOX_W := 600.0
+const MIN_BOX_H := 450.0         # room for a region with no card to hold its tower
 const TIDY_SIZE := Vector2(380, 120)
 const PROJECT_GAP := 320.0
 
@@ -53,68 +26,12 @@ const PROJECT_HEADER_Y := 30.0
 const Terminals := preload("res://src/terminals.gd")
 
 
-## The size in world units of a Terminal area that holds `grid` cells at the
-## world font size `font`.
-static func term_size(grid: Vector2i, font: int) -> Vector2:
-	return Vector2(grid) * cell_px(font) + PAD
-
-
-## The pixel size of a Terminal node at `font` that holds `grid` cells: the
-## texture a card renders. Its cells are exactly `grid`; term_size, the card's
-## size in world units, keeps a little more padding than the Terminal needs.
-static func term_px(grid: Vector2i, font: int) -> Vector2:
-	return Vector2(grid) * cell_px(font) + Vector2(TERM_PAD, TERM_PAD) * 2.0
-
-
-## godotty's cell at `font`, in pixels; at the world font, in world units.
-static func cell_px(font: int) -> Vector2:
-	return Vector2(CELLS[font])
-
-
-## The font sizes a card can render at, smallest first.
-static func fonts() -> Array:
-	var out := CELLS.keys()
-	out.sort()
-	return out
-
-
-## The largest grid whose Terminal at `font` fits in `window` pixels under a
-## title bar `title_px` tall, within MIN_GRID and MAX_GRID: what a terminal
-## may be at a font size, so it can be read without panning.
-static func fit_grid(window: Vector2, font: int, title_px: float) -> Vector2i:
-	var cells := ((window - Vector2(0, title_px) - Vector2(TERM_PAD, TERM_PAD) * 2.0) / cell_px(font)).floor()
-	return Vector2i(cells).clamp(MIN_GRID, MAX_GRID)
-
-
-static func card_size(grid: Vector2i, font: int) -> Vector2:
-	return term_size(grid, font) + Vector2(0, TITLE_H)
-
-
-## The largest grid whose Terminal area at world font `font` fits in `px`
-## world units, within MIN_GRID and `cap` (at most MAX_GRID): what a card's
-## corner drag asks for.
-static func grid_for(px: Vector2, font: int, cap := MAX_GRID) -> Vector2i:
-	var cells := ((px - PAD) / cell_px(font)).floor()
-	return Vector2i(cells).clamp(MIN_GRID, cap.max(MIN_GRID).min(MAX_GRID))
-
-
-## Each terminal's card size at world font `font`: the grid in `held`
-## (Terminals.key_of -> grid) when the canvas holds one for it, else the
-## terminal's own.
-static func sizes_of(terminals: Dictionary, font: int, held: Dictionary = {}) -> Dictionary:
-	var out := {}
-	for address in terminals:
-		var record: Dictionary = terminals[address]
-		out[address] = card_size(held.get(Terminals.key_of(record), Terminals.grid_of(record)), font)
-	return out
-
-
 ## Places every terminal: one project box per project, in name order flowing
 ## left to right and wrapping so the whole floor has about the shape `aspect`
 ## (width / height) of the window; inside a project, cards in title order,
 ## PER_ROW to a row (what Tidy returns to).
 ##
-## `spots` is the operator's arrangement (`Spots`): a project with a spot has
+## `spots` is the operator's arrangement (`spots`): a project with a spot has
 ## its origin there and no longer takes part in the flow, and a terminal with
 ## a spot stands at that offset from its project's origin instead of in its
 ## row. A project's box always wraps its cards (and its belt), wherever they
@@ -122,13 +39,15 @@ static func sizes_of(terminals: Dictionary, font: int, held: Dictionary = {}) ->
 ##
 ## `sizes` holds each card's size (`sizes_of`).
 ##
+## `also` names projects that have no terminal but still get a region.
+##
 ## `belt` is one project's line ({ project, size, cards: {address: offset} },
-## from FactoryWorld.card_places): it fills the top of that project's box,
+## from Line.card_places): it fills the top of that project's box,
 ## each of its cards stands at its offset there whatever its terminal's
 ## project, and the project's other cards flow below.
 ## Returns { cards: {address: Rect2}, projects: [{ name, rect, origin }],
 ## project_of: {address: name} }.
-static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belt := {}, headers := {}) -> Dictionary:
+static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belt := {}, headers := {}, also := []) -> Dictionary:
 	var on_belt: Dictionary = belt.get("cards", {})
 	var pinned: Dictionary = spots.get("projects", {})
 	var offsets: Dictionary = spots.get("terminals", {})
@@ -143,6 +62,11 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 			by_project[project] = []
 		by_project[project].append(address)
 
+	# A project with no terminal still has its region, so the floor holds every
+	# project the factory knows.
+	for name in also:
+		if not by_project.has(name):
+			by_project[name] = []
 	var names := by_project.keys()
 	names.sort()
 	var built := {}
@@ -157,6 +81,17 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 			area += padded.x * padded.y
 	var wrap := sqrt(area * aspect)
 
+	# Pinned regions claim their spots before the flow starts, so every region
+	# a flowed one could land on is in `taken`; each flowed region joins it.
+	var taken: Array[Rect2] = []
+	var origins := {}
+	for project in names:
+		if pinned.has(project):
+			var box: Rect2 = built[project].box
+			var want: Vector2 = pinned[project] + box.position
+			var at := nearest_free(box.size, want, taken)
+			origins[project] = pinned[project] if at == want else at - box.position
+			taken.append(Rect2(at, box.size))
 	var cards := {}
 	var projects := []
 	var cursor := Vector2.ZERO
@@ -166,18 +101,85 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 		var box: Rect2 = built_box.box
 		var origin: Vector2
 		if pinned.has(project):
-			origin = pinned[project]
+			origin = origins[project]
 		else:
-			if cursor.x > 0.0 and cursor.x + box.size.x > wrap:
-				cursor = Vector2(0, cursor.y + row_h + PROJECT_GAP)
-				row_h = 0.0
-			origin = cursor - box.position
-			cursor.x += box.size.x + PROJECT_GAP
+			var found := _first_free(box.size, cursor, row_h, wrap, taken)
+			cursor = found["cursor"]
+			row_h = found["row_h"]
+			origin = found["at"] - box.position
+			taken.append(Rect2(found["at"], box.size))
+			cursor.x = found["at"].x + box.size.x + PROJECT_GAP
 			row_h = maxf(row_h, box.size.y)
 		for address in built_box.places:
 			cards[address] = Rect2(origin + built_box.places[address], sizes[address])
 		projects.append({ "name": project, "rect": Rect2(origin + box.position, box.size), "origin": origin })
 	return { "cards": cards, "projects": projects, "project_of": project_of }
+
+
+
+## Where a flowed region of `size` goes: scanning from `cursor` along its row,
+## wrapping at `wrap`, the first place whose plate clears every rect in
+## `taken`. Returns { at, cursor, row_h }: `cursor` and `row_h` are the scan's
+## state at `at`, so the next region carries on from it.
+static func _first_free(size: Vector2, cursor: Vector2, row_h: float, wrap: float, taken: Array[Rect2]) -> Dictionary:
+	# Each step moves right past one rect or down a row, and there are finitely
+	# many rects, so the scan ends; the cap guards a bug here freezing the floor.
+	for _step in 100000:
+		if cursor.x > 0.0 and cursor.x + size.x > wrap:
+			cursor = Vector2(0, cursor.y + row_h + PROJECT_GAP)
+			row_h = 0.0
+		var blocker = _blocking(Rect2(cursor, size), taken)
+		if blocker == null:
+			return { "at": cursor, "cursor": cursor, "row_h": row_h }
+		var past: Rect2 = blocker
+		row_h = maxf(row_h, past.end.y - cursor.y)
+		cursor.x = past.end.x + PROJECT_GAP
+		if cursor.x + size.x > wrap:
+			cursor = Vector2(0, cursor.y + maxf(row_h, 1.0) + PROJECT_GAP)
+			row_h = 0.0
+	return { "at": cursor, "cursor": cursor, "row_h": row_h }
+
+
+## The first rect of `taken` whose plate `region`'s plate touches, or null.
+static func _blocking(region: Rect2, taken: Array[Rect2]):
+	for other in taken:
+		if region.grow(PROJECT_MARGIN).intersects(other.grow(PROJECT_MARGIN)):
+			return other
+	return null
+
+
+## Every position where a region of `size` clears all of `obstacles`, among the
+## ones a drag can reach: the wanted position, and the grid lines nearest an
+## obstacle's edge (at least one plate gap away) in either axis. Pure
+## candidates, in no order; a region at any of them intersects nothing. One
+## always exists: left of the leftmost obstacle is clear of all of them.
+static func free_spots(size: Vector2, want: Vector2, obstacles: Array[Rect2]) -> Array[Vector2]:
+	var gap := PROJECT_MARGIN * 2.0
+	var xs: Array[float] = [want.x]
+	var ys: Array[float] = [want.y]
+	for o in obstacles:
+		# Rounded away from the obstacle, so the grid line is still clear of it.
+		xs.append_array([floorf((o.position.x - size.x - gap) / GRID) * GRID, ceilf((o.end.x + gap) / GRID) * GRID])
+		ys.append_array([floorf((o.position.y - size.y - gap) / GRID) * GRID, ceilf((o.end.y + gap) / GRID) * GRID])
+	var out: Array[Vector2] = []
+	for x in xs:
+		for y in ys:
+			var at := Vector2(x, y)
+			if _blocking(Rect2(at, size), obstacles) == null:
+				out.append(at)
+	return out
+
+
+## The free spot nearest `want`: what a region drag previews and drops at.
+static func nearest_free(size: Vector2, want: Vector2, obstacles: Array[Rect2]) -> Vector2:
+	var best := want
+	var best_cost := INF
+	for at in free_spots(size, want, obstacles):
+		var cost := at.distance_squared_to(want)
+		if cost < best_cost:
+			best = at
+			best_cost = cost
+	return best
 
 
 ## The order a project's cards flow in (`Terminals.before`).
@@ -308,7 +310,7 @@ static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, te
 		rects.append(Rect2(Vector2(0, header), belt_size))
 	var content := bounds(rects)
 	# The header sits above the topmost card; a box is never narrower than its name.
-	var box := Rect2(content.position - Vector2(0, header), Vector2(maxf(content.size.x, MIN_BOX_W), content.size.y + header))
+	var box := Rect2(content.position - Vector2(0, header), Vector2(maxf(content.size.x, MIN_BOX_W), maxf(content.size.y + header, MIN_BOX_H)))
 	return { "places": places, "box": box }
 
 
@@ -398,100 +400,9 @@ static func _place(at: Vector2) -> Dictionary:
 ## line, so the operator can put one back where it was.
 const GRID := 40.0
 
-## The space two cards keep, in world units. A card that comes within this of
-## another pushes it aside.
-const PLACE_GAP := 60.0
-
-
 ## `at` on the grid: the nearest grid line, so a dragged card lands on one.
 static func snap(at: Vector2) -> Vector2:
 	return Vector2(snappedf(at.x, GRID), snappedf(at.y, GRID))
-
-
-## Whether two rects overlap or stand closer than PLACE_GAP.
-static func touches(a: Rect2, b: Rect2) -> bool:
-	return a.position.x < b.end.x + PLACE_GAP and b.position.x < a.end.x + PLACE_GAP \
-		and a.position.y < b.end.y + PLACE_GAP and b.position.y < a.end.y + PLACE_GAP
-
-
-## The rects `mover` overlaps (or comes within PLACE_GAP of), moved right or
-## down, whichever takes the shorter move, to the next grid line that clears
-## it. The rects they then overlap move in turn. Rectangles only move right
-## and down, so the cascade ends.
-##
-## `rects` is an array of { key: String, rect: Rect2 }; the answer is the
-## rectangles that moved, as { key: String, rect: Rect2 }, `mover` excluded.
-static func push_aside(rects: Array, mover: String) -> Array:
-	var now := {}
-	for one in rects:
-		now[one["key"]] = one["rect"]
-	if not now.has(mover):
-		return []
-	var moved := {}
-	var queue := [mover]
-	# Each step moves one rectangle by at least a grid step, so the cascade is
-	# finite; the cap guards against a bug here freezing the floor.
-	var steps := 0
-	while queue.size() > 0 and steps < 10000:
-		steps += 1
-		var pusher_key: String = queue.pop_front()
-		var pusher: Rect2 = now[pusher_key]
-		for key in now.keys():
-			# The card that moved does not push the card that pushed it, and a
-			# card never pushes itself.
-			if key == mover or key == pusher_key:
-				continue
-			var other: Rect2 = now[key]
-			if not touches(pusher, other):
-				continue
-			var right := snappedf(pusher.end.x + PLACE_GAP, GRID) - other.position.x
-			var down := snappedf(pusher.end.y + PLACE_GAP, GRID) - other.position.y
-			if right <= down:
-				other.position.x += right
-			else:
-				other.position.y += down
-			now[key] = other
-			moved[key] = other
-			queue.append(key)
-	var out := []
-	for key in moved.keys():
-		out.append({ "key": key, "rect": moved[key] })
-	return out
-
-
-## The rects floated up as far as they go: each, top to bottom, rises to
-## PLACE_GAP below the lowest rect above it that shares any of its width. A
-## rect with no rect above it keeps its place, so a card the operator put on
-## its own does not jump to the corner. A push only moves rects down, so
-## without this the floor fills with empty rows. The answer is the rectangles
-## that moved.
-static func compacted(rects: Array) -> Array:
-	# Top to bottom: a rect floats up to the one above it, so the ones above
-	# must be settled first.
-	var ordered := rects.duplicate()
-	ordered.sort_custom(func(a, b):
-		if is_equal_approx(a["rect"].position.y, b["rect"].position.y):
-			return a["rect"].position.x < b["rect"].position.x
-		return a["rect"].position.y < b["rect"].position.y)
-	var done := []
-	var moved := []
-	for one in ordered:
-		var r: Rect2 = one["rect"]
-		var y := r.position.y
-		var above_any := false
-		var below := 0.0
-		for above in done:
-			var a: Rect2 = above["rect"]
-			if a.position.x < r.end.x and r.position.x < a.end.x:
-				above_any = true
-				# The lowest rect above it: the card floats up to just below it.
-				below = maxf(below, a.end.y + PLACE_GAP)
-		if above_any:
-			y = below
-		done.append({ "key": one["key"], "rect": Rect2(r.position.x, y, r.size.x, r.size.y) })
-		if y != r.position.y:
-			moved.append({ "key": one["key"], "rect": Rect2(r.position.x, y, r.size.x, r.size.y) })
-	return moved
 
 
 ## The smallest rect holding every rect in `rects`, or an empty Rect2.
@@ -502,3 +413,99 @@ static func bounds(rects: Array) -> Rect2:
 	for r in rects:
 		out = out.merge(r)
 	return out
+
+
+# --- sub-agents under their parent ---------------------------------------------
+#
+# `hc run` records the terminal that started another as its `parent`. A
+# terminal whose parent is on the floor stands in a column under that parent,
+# in the parent's project, and the project's flow gives the parent the room for
+# the whole column. `arrange` places only the roots; `arrange_family` sizes
+# their slots, and then stands the sub-agents under the places it returned, so
+# a parent that is moved carries its column.
+#
+# A terminal is a root, and not a sub-agent, when it is pinned (herdr-app lists
+# a pinned sub-agent on its own too), when it or its parent is on the
+# production line, when its parent is absent or settled away, when the
+# operator placed it, and when following parents would loop.
+
+const INDENT := 80.0       # how far a sub-agent stands right of its parent
+const KID_GAP := 30.0      # between a card and the sub-agent below it
+
+
+## Splits `terminals` into { roots: {address: record}, kids: {root: [address]},
+## root_of: {sub-agent: root} }. A root's sub-agents are all its descendants, in
+## the order of a depth-first walk by `Terminals.before`. `on_belt` is the
+## production line's cards; `spots` is `FloorPlan`'s places.
+static func split_family(terminals: Dictionary, on_belt := {}, spots := no_spots()) -> Dictionary:
+	var parent_of := {}
+	for address in terminals:
+		var record: Dictionary = terminals[address]
+		var parent := Terminals.parent_of(record)
+		if parent == "" or not terminals.has(parent) or on_belt.has(address) or on_belt.has(parent) \
+				or Terminals.is_pinned(record) or spots["terminals"].has(Terminals.key_of(record)):
+			continue
+		parent_of[address] = parent
+	var root_of := {}
+	var children := {}
+	for address in parent_of:
+		var at: String = address
+		for _step in terminals.size():
+			if not parent_of.has(at):
+				break
+			at = parent_of[at]
+		# A loop never reaches a root; its members stand alone.
+		if parent_of.has(at):
+			continue
+		root_of[address] = at
+		children.get_or_add(parent_of[address], []).append(address)
+	var roots := {}
+	var kids := {}
+	for address in terminals:
+		if root_of.has(address):
+			continue
+		roots[address] = terminals[address]
+		var walked := []
+		_walk(address, children, terminals, walked)
+		if not walked.is_empty():
+			kids[address] = walked
+	return { "roots": roots, "kids": kids, "root_of": root_of }
+
+
+static func _walk(address: String, children: Dictionary, terminals: Dictionary, out: Array) -> void:
+	var list: Array = children.get(address, []).duplicate()
+	list.sort_custom(func(a, b): return Terminals.before(terminals[a], terminals[b]))
+	for kid in list:
+		out.append(kid)
+		_walk(kid, children, terminals, out)
+
+
+## The size of each root's slot in the flow: its card, and the column of its
+## sub-agents below. Other cards keep their size.
+static func slot_sizes(sizes: Dictionary, kids: Dictionary) -> Dictionary:
+	var out := sizes.duplicate()
+	for root in kids:
+		var slot: Vector2 = sizes[root]
+		for kid in kids[root]:
+			slot = Vector2(maxf(slot.x, INDENT + sizes[kid].x), slot.y + KID_GAP + sizes[kid].y)
+		out[root] = slot
+	return out
+
+
+## `arrange` for terminals with sub-agents: the same answer, with each
+## sub-agent's card under its root's and in the root's project, and `root_of`
+## naming each sub-agent's root.
+static func arrange_family(terminals: Dictionary, sizes: Dictionary, spots := no_spots(), aspect := 1.6, belt := {}, headers := {}, also := []) -> Dictionary:
+	var family := split_family(terminals, belt.get("cards", {}), spots)
+	var placed := arrange(family["roots"], slot_sizes(sizes, family["kids"]), spots, aspect, belt, headers, also)
+	var cards: Dictionary = placed["cards"]
+	for root in family["kids"]:
+		var at: Rect2 = cards[root]
+		cards[root] = Rect2(at.position, sizes[root])
+		var y: float = at.position.y + sizes[root].y
+		for kid in family["kids"][root]:
+			cards[kid] = Rect2(Vector2(at.position.x + INDENT, y + KID_GAP), sizes[kid])
+			y += KID_GAP + sizes[kid].y
+			placed["project_of"][kid] = placed["project_of"][root]
+	placed["root_of"] = family["root_of"]
+	return placed

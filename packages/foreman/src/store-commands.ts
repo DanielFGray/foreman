@@ -6,7 +6,7 @@ import { callerReference, Records } from "./records.ts";
 import { recordCommand } from "./runs-record.ts";
 import { Tracker } from "./tracker.ts";
 import { PublishedRow } from "./published-schema.ts";
-import { queueOf, queueRowsOf } from "./host.ts";
+import { breakNotes, queueOf, queueRowsOf } from "./host.ts";
 import { Refused } from "./errors.ts";
 import { blockOf, place } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
@@ -56,6 +56,12 @@ export const queueCommand = Command.make("queue", { json, project }, (args) =>
       );
     }
     const { queue } = yield* taskQueue({ project: args.project });
+    // A queue that holds tasks and starts none says why, before the list.
+    if (queue.length > 0) {
+      for (const note of yield* breakNotes.pipe(Effect.catch(() => Effect.succeed([])))) {
+        yield* Console.log(note);
+      }
+    }
     if (queue.length === 0) return yield* Console.log("queue empty");
     for (const task of queue) {
       yield* Console.log(`${task.id} [${task.project}] p${task.priority} ${task.title}`);

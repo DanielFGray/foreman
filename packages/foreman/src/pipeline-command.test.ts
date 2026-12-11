@@ -172,6 +172,20 @@ describe("drawing a draft", () => {
     expect(saved.nodes).toEqual(EXAMPLE_PIPELINES.checkout.nodes);
   });
 
+  test("turn stores the side a block faces, a move keeps it, and a turn with no side or a removal clears it", async () => {
+    await run("edit", "amux", change({ _tag: "Turn", id: "review", facing: "down" }));
+    await run("edit", "amux", change({ _tag: "Move", id: "review", x: 40, y: 40 }));
+    expect(draftOf().pipeline.facings).toEqual({ review: "down" });
+    await run("edit", "amux", change({ _tag: "Turn", id: "review" }));
+    expect(draftOf().pipeline.facings).toBeUndefined();
+    await run("edit", "amux", change({ _tag: "Turn", id: "climb", facing: "left" }));
+    await run("edit", "amux", change({ _tag: "Remove", id: "climb" }));
+    expect(draftOf().pipeline.facings).toBeUndefined();
+    expect(await refusal("edit", "amux", change({ _tag: "Turn", id: "nowhere" }))).toBe(
+      "the pipeline has no block nowhere",
+    );
+  });
+
   test("place puts a dragged-in block at the point it was dropped", async () => {
     await run(
       "edit",

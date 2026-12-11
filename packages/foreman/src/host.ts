@@ -8,7 +8,7 @@
  */
 import { ModelCatalog } from "./model-candidates.ts";
 import { BunServices } from "@effect/platform-bun";
-import { Context, Effect, Layer, Option } from "effect";
+import { Array as Arr, Context, Effect, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql";
 import { fileURLToPath } from "node:url";
 import { settingsLayer, Settings } from "./config.ts";
@@ -24,7 +24,9 @@ import { Paths } from "./paths.ts";
 import { publishedOf, publishedQueue } from "./published.ts";
 import { readPolicy } from "./policy-file.ts";
 import { Machine } from "./machine.ts";
-import { Quota } from "./quota.ts";
+import { breakLabel } from "./format.ts";
+import { breakOf, pacedSeats, Quota, walledSeats } from "./quota.ts";
+import { authorFor, providersOf, rungsOn } from "./ladder.ts";
 import { queueFrom } from "./queue.ts";
 import { Registry, readLadder } from "./registry.ts";
 import { Repository } from "./repository.ts";
@@ -151,6 +153,48 @@ export const queueOf = (project: Option.Option<string>) =>
     });
     return { queue, epics };
   });
+
+/**
+ * Why no author starts, when the break of an account holds the next one back:
+ * one line naming each account on break, its end and the windows behind it.
+ * Empty when nothing is held. An account foreman cannot read has no break.
+ *
+ * The same reading and the same `authorFor` as a tick, so the line and the
+ * tick agree. It reads the ladder alone, as `foreman queue` has no fleet.
+ */
+export const breakNotes = Effect.gen(function* () {
+  const ladder = yield* readLadder;
+  const quota = yield* Quota;
+  const now = new Date();
+  const accounts = yield* Effect.forEach(
+    providersOf(ladder),
+    (provider) =>
+      quota.usage(provider).pipe(
+        Effect.map((usage) => ({
+          ...usage,
+          rungs: rungsOn(ladder, provider),
+          reviewers: [],
+          onBreak: breakOf(usage, now),
+        })),
+        Effect.option,
+      ),
+    { concurrency: "unbounded" },
+  ).pipe(Effect.map(Arr.getSomes));
+  const next = authorFor(
+    ladder,
+    [],
+    walledSeats(accounts).author,
+    new Set(),
+    new Map(),
+    pacedSeats(accounts).author,
+  );
+  if (next._tag !== "Waiting" || next.onBreak.length === 0) return [];
+  return accounts.flatMap(({ provider, onBreak, rungs }) =>
+    onBreak !== undefined && rungs.some((rung) => next.onBreak.includes(rung))
+      ? [`no author starts: ${provider} ${breakLabel(onBreak, now)}`]
+      : [],
+  );
+});
 
 /** The queue as the rows `foreman queue --json` prints and the page draws. */
 export const queueRowsOf = (project: Option.Option<string>) =>

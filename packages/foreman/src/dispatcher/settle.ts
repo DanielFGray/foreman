@@ -19,7 +19,8 @@ import { awaitingLanding, endedAt, handoffExpired, isBusy, runningPipeline } fro
 import { makeDispatch } from "./dispatch.ts";
 import { makeLanding } from "./landing.ts";
 import { makePolicyModule } from "./policy.ts";
-import { type Interpretation } from "./model.ts";
+import { breakEndFor, type Interpretation } from "./model.ts";
+import { clockLabel } from "../format.ts";
 import { makeRunActions } from "./run-actions.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 
@@ -89,6 +90,7 @@ export const makeSettle = Effect.gen(function* () {
     wall: UsageWall,
     walled: PerRole<ReadonlySet<string>>,
     paced: PerRole<ReadonlySet<string>>,
+    breakEnd: Date | undefined,
     seats: Seats,
     pipeline: Pipeline | undefined,
   ) =>
@@ -121,7 +123,9 @@ export const makeSettle = Effect.gen(function* () {
         next._tag === "Dispatch"
           ? `the next author is ${next.rung.name}`
           : next._tag === "Waiting"
-            ? `no rung off ${wall.provider} has room, so the task waits in the queue`
+            ? next.onBreak.length > 0 && breakEnd !== undefined
+              ? `${next.onBreak.join(", ")} is on break until ${clockLabel(breakEnd)}, so the task waits in the queue`
+              : `no rung off ${wall.provider} has room, so the task waits in the queue`
             : `every rung off ${wall.provider} has already failed it, so it is the operator's`;
       yield* tracker.log(
         task.id,
@@ -145,6 +149,7 @@ export const makeSettle = Effect.gen(function* () {
     );
     const walledNow = walledSeats(current.providers);
     const pacedNow = pacedSeats(current.providers);
+    const breakEndNow = breakEndFor(current.providers, "ladder");
 
     // A stopped project's tasks stay as they are: its pipeline cannot say
     // which block they stand at, so no ending of theirs can be classified.
@@ -375,7 +380,16 @@ export const makeSettle = Effect.gen(function* () {
                     pipelineOf(task),
                   ),
                 onSome: (hit) =>
-                  handOffWall(task, worker, hit, walledNow, pacedNow, seats, pipelineOf(task)),
+                  handOffWall(
+                    task,
+                    worker,
+                    hit,
+                    walledNow,
+                    pacedNow,
+                    breakEndNow,
+                    seats,
+                    pipelineOf(task),
+                  ),
               }),
             ),
             Match.when("VanishedEmpty", () =>
@@ -463,7 +477,16 @@ export const makeSettle = Effect.gen(function* () {
                         ),
                       ),
                 onSome: (hit) =>
-                  handOffWall(task, worker, hit, walledNow, pacedNow, seats, pipelineOf(task)),
+                  handOffWall(
+                    task,
+                    worker,
+                    hit,
+                    walledNow,
+                    pacedNow,
+                    breakEndNow,
+                    seats,
+                    pipelineOf(task),
+                  ),
               }),
             ),
             Match.exhaustive,

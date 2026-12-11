@@ -32,7 +32,15 @@ import { FleetError, PathsError, RepositoryError } from "./errors.ts";
 import { directoryFor, Paths, resolve } from "./paths.ts";
 import { Settings } from "./config.ts";
 import { hcSignals, Signals } from "./signals.ts";
-import { attemptsOf, failuresOf, Records, walledBy, type Endings, type Item } from "./records.ts";
+import {
+  attemptsOf,
+  failuresOf,
+  Records,
+  walledBy,
+  type Endings,
+  type Item,
+  type Subject,
+} from "./records.ts";
 import { applyRow, NO_WRITES, openAgentOf, type Row } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
@@ -59,6 +67,7 @@ import { type AgentNode, type Pipeline, type PipelineNode, place } from "./pipel
 import { factsOf } from "./pipeline-facts.ts";
 import { traceOf, type TraceEvent } from "./pipeline-trace.ts";
 import { registryOf, scratchStore } from "./scratch-store.ts";
+import { breakNotes } from "./host.ts";
 import { fakeGh } from "./github-fixture.ts";
 import type { GhOptions, GhResult } from "./github.ts";
 import { scheduleLabel } from "./records.ts";
@@ -463,7 +472,7 @@ class World {
     ),
     // The rows the dispatcher writes are applied as the tracer applies them;
     // `run-step.test.ts` proves that agrees with the store.
-    write: (id: string, row: Row) =>
+    write: ({ id }: Subject, row: Row) =>
       row.move === "complete" && this.completeFails.delete(id)
         ? this.write("records.write", () => {
             const records = { ...row, move: undefined };
@@ -484,7 +493,7 @@ class World {
       this.write("records.endReview", () => this.closeRuns(id, { review: ending })),
     endRuns: (id: string, endings: { author?: Ending; review?: Ending }) =>
       this.write("records.endRuns", () => this.closeRuns(id, endings)),
-    abandon: (id: string, role: Role) =>
+    abandon: ({ id }: Subject, role: Role) =>
       this.write("records.abandon", () => {
         this.update(id, (task) => ({
           ...task,
@@ -492,7 +501,7 @@ class World {
           runs: task.runs.filter((run) => !(run.open && run.role === role)),
         }));
       }),
-    park: (id: string, reason: string, endings: Endings = {}) =>
+    park: ({ id }: Subject, reason: string, endings: Endings = {}) =>
       this.write("records.park", () => {
         this.closeRuns(id, {
           author: endings.author ?? "released",
@@ -555,6 +564,9 @@ class World {
     history: () => Effect.succeed([]),
     // Hand runs come from `foreman runs record`, never from the dispatcher.
     recordHandRun: () => Effect.die("the dispatcher does not record hand runs"),
+    // The dispatcher writes events through `write` and `park` and never reads them.
+    newestEvents: () => Effect.succeed([]),
+    eventsAfter: () => Effect.succeed([]),
     closedSince: (since: Date) =>
       Effect.sync(() =>
         this.closedRuns.filter((run) =>
@@ -2049,6 +2061,9 @@ describe("a spent account and the reviewers", () => {
 
   /** Two rungs on two accounts, so a wall on one leaves the other spendable. */
   const layerFor = (world: World, spent: ReadonlyArray<string>) =>
+    layerOn(world, quotaSpending(spent));
+
+  const layerOn = (world: World, quota: Layer.Layer<Quota>) =>
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
@@ -2068,7 +2083,7 @@ describe("a spent account and the reviewers", () => {
         Layer.succeed(Tracker, world.tracker),
         Layer.succeed(Repository, world.repository),
         world.github,
-        quotaSpending(spent),
+        quota,
         fakeMachine,
         prompts,
         BunServices.layer,
@@ -2235,6 +2250,154 @@ describe("a spent account and the reviewers", () => {
     expect(world.tasks.get("ts-broke")?.parked).toBeUndefined();
   });
 
+  describe("a break", () => {
+    const WEEK = 7 * 24 * 60 * 60_000;
+    const sinceStart = (used: number, elapsed: number) => ({ used, elapsed });
+
+    /**
+     * A Quota where every account (or each of `only`) has spent `used` percent of a week that is
+     * `elapsed` of the way through, judged against the clock the tick reads.
+     */
+    const weekAt = (
+      clock: () => number,
+      { used, elapsed }: { used: number; elapsed: number },
+      only?: ReadonlyArray<string>,
+    ) =>
+      Layer.succeed(Quota, {
+        usage: (provider: string) =>
+          Effect.succeed({
+            provider,
+            plan: undefined,
+            allowances:
+              only !== undefined && !only.includes(provider)
+                ? []
+                : [
+                    {
+                      window: "seven_day",
+                      usedPercent: used,
+                      minutes: WEEK / 60_000,
+                      resetsAt: new Date(clock() + WEEK * (1 - elapsed)),
+                    },
+                  ],
+          }),
+      });
+
+    /** One tick, then the reading it published. */
+    const tickOn = (world: World, quota: Layer.Layer<Quota>) => {
+      usePolicy({ ...ALLOWED, slots: 1 });
+      return Effect.runPromise(
+        Dispatcher.use((dispatcher) =>
+          dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+        ).pipe(Effect.provide(layerOn(world, quota))),
+      );
+    };
+
+    const approved = (id: string) => {
+      const task = item(id, "in_progress", [], "test", [
+        authorDone("cheap"),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]);
+      const world = new World(task);
+      world.branches.set(`foreman/${id}`, {
+        branch: `foreman/${id}`,
+        merged: false,
+        empty: false,
+        stale: undefined,
+        tip: "c1",
+      });
+      return world;
+    };
+
+    test("starts no author while every author seat is on break, and still lands an approved task", async () => {
+      // 12% of the week spent in the first 5.5% of it.
+      const world = approved("ts-lands");
+      world.tasks.set("ts-fresh", item("ts-fresh", "open", []));
+      const state = await tickOn(world, weekAt(Date.now, sinceStart(12, 0.055)));
+
+      expect(world.spawned).toEqual([]);
+      expect(world.tasks.get("ts-fresh")?.status).toBe("open");
+      expect(world.tasks.get("ts-lands")?.status).toBe("done");
+      expect(world.tasks.get("ts-fresh")?.charges).toEqual([]);
+      // The reading carries the break: it ends once 12% of the week has passed.
+      const ends = state.providers.map((provider) => provider.onBreak?.until.getTime());
+      expect(ends).toHaveLength(2);
+      for (const end of ends) {
+        expect(end).toBeGreaterThan(Date.now());
+        expect(end).toBeLessThan(Date.now() + WEEK * 0.07);
+      }
+    });
+
+    test("starts the author once the clock has caught up with the spend", async () => {
+      // The same account 13% of the way through: 12% used is on pace.
+      const world = new World(item("ts-after", "open", []));
+      const state = await tickOn(world, weekAt(Date.now, sinceStart(12, 0.13)));
+
+      expect(world.spawned).toEqual([["ts-after", "author"]]);
+      expect(state.providers.every((provider) => provider.onBreak === undefined)).toBe(true);
+    });
+
+    test("holds a window at 5% elapsed and 9% used off break, and puts it on break at 12% used", async () => {
+      const calm = new World(item("ts-calm", "open", []));
+      await tickOn(calm, weekAt(Date.now, sinceStart(9, 0.05)));
+      expect(calm.spawned).toEqual([["ts-calm", "author"]]);
+
+      const hot = new World(item("ts-hot", "open", []));
+      await tickOn(hot, weekAt(Date.now, sinceStart(12, 0.05)));
+      expect(hot.spawned).toEqual([]);
+    });
+
+    test("still reviews a task waiting at review while every account is on break", async () => {
+      const world = awaiting("ts-reads");
+      await tickOn(world, weekAt(Date.now, sinceStart(12, 0.055)));
+
+      expect(world.spawned).toEqual([["ts-reads", "review"]]);
+    });
+
+    describe("foreman queue's line", () => {
+      const notes = (quota: Layer.Layer<Quota>) =>
+        Effect.runPromise(
+          breakNotes.pipe(
+            Effect.provide(
+              Layer.merge(
+                quota,
+                registryOf(
+                  [
+                    testRung("cheap", { model: "openai/gpt" }),
+                    testRung("dear", { level: 1, model: "anthropic/claude" }),
+                  ],
+                  [],
+                ),
+              ),
+            ),
+          ),
+        );
+
+      test("names the account and the end when every lowest-level rung is on break", async () => {
+        const lines = await notes(weekAt(Date.now, sinceStart(12, 0.055), ["openai"]));
+
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("no author starts: openai on break until");
+        expect(lines[0]).toContain("seven_day 12% used, 5% elapsed");
+      });
+
+      test("prints nothing when the accounts are on pace", async () => {
+        expect(await notes(weekAt(Date.now, sinceStart(12, 0.5)))).toEqual([]);
+      });
+
+      test("prints nothing when only a dearer level is on break", async () => {
+        expect(await notes(weekAt(Date.now, sinceStart(12, 0.055), ["anthropic"]))).toEqual([]);
+      });
+    });
+
+    test("does not climb to a dearer level to get round a break", async () => {
+      const world = new World(item("ts-one", "open", []));
+      const quota = weekAt(Date.now, sinceStart(12, 0.055), ["openai"]);
+      await tickOn(world, quota);
+
+      expect(world.spawned).toEqual([]);
+    });
+  });
+
   test("dispatches nothing for a task every rung has failed", async () => {
     // The ladder is exhausted by evidence, which is the operator's column —
     // and unlike a wall, no reset clears it.
@@ -2349,7 +2512,7 @@ describe("a step set to ask", () => {
     expect(world.tasks.get(task.id)?.status).toBe("done");
   });
 
-  test("an author ask lists at most the free slots and starts nothing", async () => {
+  test("an author ask lists at most the policy's slots and starts nothing", async () => {
     usePolicy({ slots: 1, default: { ...off, author: "ask" } });
     const world = new World(item("ts-a", "open", []), item("ts-b", "open", []));
 
@@ -3190,7 +3353,7 @@ describe("a route's workspace blocks", () => {
       expect(world.spawned.map(([id]) => id)).not.toContain(second.id);
 
       await Effect.runPromise(
-        world.records.write(first.id, {
+        world.records.write(first, {
           ...NO_WRITES,
           move: "complete",
           close: { author: "released", review: "released" },
@@ -3371,7 +3534,7 @@ describe("a route's workspace blocks", () => {
     ]);
 
     await Effect.runPromise(
-      world.records.write(direct.id, {
+      world.records.write(direct, {
         ...NO_WRITES,
         move: "complete",
         close: { author: "released", review: "released" },

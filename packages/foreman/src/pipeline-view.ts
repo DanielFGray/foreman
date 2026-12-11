@@ -6,7 +6,14 @@
  * Browser-safe: this module imports pure schema modules only, never I/O.
  */
 import { Schema as S } from "effect";
-import { CompositeDefinition, Composites, LANDINGS, Drawing, WirePort } from "./pipeline.ts";
+import {
+  CompositeDefinition,
+  Composites,
+  LANDINGS,
+  Drawing,
+  Facing,
+  WirePort,
+} from "./pipeline.ts";
 import { STEPS } from "./policy.ts";
 import { CommandKinds } from "./command-kinds.ts";
 
@@ -41,6 +48,10 @@ export const BlockView = S.Struct({
   entries: S.optional(S.Array(S.Struct({ id: S.String, name: S.String, target: S.String }))),
   /** A composite instance's exits by the definition's names, including those with no wire. */
   exits: S.optional(S.Array(S.Struct({ id: S.String, name: S.String, to: S.optional(S.String) }))),
+  /** The side its exits leave from. */
+  facing: Facing,
+  /** Present when the operator turned it; else it faces the blocks its wires lead to. */
+  turned: S.optional(S.Literal(true)),
   x: S.Finite,
   y: S.Finite,
   w: S.Finite,

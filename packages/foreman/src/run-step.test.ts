@@ -16,6 +16,7 @@ import { notesLines } from "./run-summary.ts";
 import { applyRow, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
+import type { EventKind } from "./fleet-events.ts";
 
 // ProjectTracker reads the policy file; a path with no file is the default, every project on tasks.
 process.env["FOREMAN_POLICY"] = join(tmpdir(), "foreman-test-no-policy", "policy.json");
@@ -191,6 +192,59 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
   ],
 };
 
+/** The kinds of the events each scenario writes to the fleet's feed, in order. */
+const feeds: Record<keyof typeof scenarios, ReadonlyArray<EventKind>> = {
+  "approved and landed": ["dispatched", "decided", "dispatched", "decided", "landed"],
+  "returned with findings that fail the author": [
+    "dispatched",
+    "decided",
+    "dispatched",
+    "decided",
+    "returned",
+    "dispatched",
+  ],
+  "an operator sends an approved task back to its author": [
+    "dispatched",
+    "decided",
+    "dispatched",
+    "decided",
+    "decided",
+    "returned",
+    "dispatched",
+  ],
+  "stops spend the rung's attempts, then climb": [
+    "dispatched",
+    "returned",
+    "dispatched",
+    "returned",
+    "dispatched",
+    "returned",
+    "dispatched",
+  ],
+  "a stalled reviewer with no reviewer left parks": [
+    "dispatched",
+    "decided",
+    "dispatched",
+    "parked",
+  ],
+  "walls on both roles": ["dispatched", "wall", "dispatched", "decided", "dispatched", "wall"],
+  "checks pass, then fail back to the queue": [
+    "dispatched",
+    "decided",
+    "decided",
+    "decided",
+    "returned",
+  ],
+  "a requeued task closes its open run, and its exit stands": ["dispatched", "decided", "returned"],
+  "a landing that conflicts, breaks, and is climbed by hand": [
+    "dispatched",
+    "decided",
+    "returned",
+    "dispatched",
+    "returned",
+  ],
+};
+
 /**
  * The task as the step reads it, with each run id mapped to its place in the
  * task: the store numbers runs across every task, the fold within one. A run's
@@ -255,7 +309,7 @@ describe("applyRow agrees with the store", () => {
         const event = eventOf(id);
         const stored = await run((records) => records.show(id));
         const { row } = stepOf(stored, event, rules);
-        await run((records) => records.write(id, row));
+        await run((records) => records.write({ id, project: "foreman" }, row));
         if (row.move !== undefined) written.add(row.move);
         for (const [part, value] of Object.entries(row)) {
           if (
@@ -273,6 +327,10 @@ describe("applyRow agrees with the store", () => {
           ...view(await run((records) => records.show(id))),
         });
       }
+      const logged = await run((records) => records.newestEvents(1000));
+      const mine = logged.filter((event) => event.task === id);
+      expect(mine.map((event) => event.kind)).toEqual([...feeds[name]!]);
+      expect(mine.every((event) => event.project === "foreman")).toBe(true);
     });
   }
 
@@ -290,7 +348,9 @@ describe("applyRow agrees with the store", () => {
     ];
     for (const event of events) {
       const stored = await run((records) => records.show(id));
-      await run((records) => records.write(id, stepOf(stored, event, rules).row));
+      await run((records) =>
+        records.write({ id, project: "foreman" }, stepOf(stored, event, rules).row),
+      );
     }
     const gated = await run((records) => records.show(id));
     expect(sendBackOf(gated, rules.pipeline!)).toMatchObject({ node: "review" });
@@ -303,7 +363,7 @@ describe("applyRow agrees with the store", () => {
 
     const sent = stepOf(gated, sentBack(id, "c1", "the migration drops a column"), rules);
     expect(sent.row.charges).toEqual(["cheap"]);
-    await run((records) => records.write(id, sent.row));
+    await run((records) => records.write({ id, project: "foreman" }, sent.row));
 
     const sentTask = await run((records) => records.show(id));
     // The author's next step is where a reviewer's return leads: through the climb gate.
@@ -329,6 +389,7 @@ describe("applyRow agrees with the store", () => {
       "close",
       "complete",
       "exit",
+      "feed",
       "land",
       "open",
       "park",

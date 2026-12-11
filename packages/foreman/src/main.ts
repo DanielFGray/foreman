@@ -8,9 +8,9 @@ import { Runs, store } from "tasks";
 import { settingsLayer, Settings } from "./config.ts";
 import { Paths } from "./paths.ts";
 import { Registry, readLadder, readReviewers } from "./registry.ts";
-import { resetsLabel, quotaJson, usedLabel } from "./format.ts";
+import { breakLabel, resetsLabel, quotaJson, usedLabel } from "./format.ts";
 import { dispatchable, providerOf, providersOf, rungsOn } from "./ladder.ts";
-import { exhausted, freeAt, Quota } from "./quota.ts";
+import { breakOf, exhausted, freeAt, Quota } from "./quota.ts";
 import { VERSION } from "./telemetry.ts";
 import { doctorCommand } from "./doctor-command.ts";
 import { ladderCommand } from "./ladder-command.ts";
@@ -97,12 +97,13 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     for (const reading of readings) {
       if (reading._tag === "usage") {
         const resets = freeAt(reading.usage);
+        const onBreak = breakOf(reading.usage, new Date());
         const width = Math.max(...reading.usage.allowances.map((a) => a.window.length));
         yield* Console.log(
           [
             // The rungs are named only when the account stops them: that list
             // is what to move off it, and an account with room stops nothing.
-            `${reading.provider}${reading.usage.plan === undefined ? "" : ` [${reading.usage.plan}]`}  ${exhausted(reading.usage) ? `OUT OF QUOTA — resets ${resets === undefined ? "unknown" : resetsLabel(resets)}  stops ${rungsOf(reading.provider).join(", ")}` : "ok"}`,
+            `${reading.provider}${reading.usage.plan === undefined ? "" : ` [${reading.usage.plan}]`}  ${exhausted(reading.usage) ? `OUT OF QUOTA — resets ${resets === undefined ? "unknown" : resetsLabel(resets)}  stops ${rungsOf(reading.provider).join(", ")}` : onBreak === undefined ? "ok" : breakLabel(onBreak)}`,
             ...reading.usage.allowances.map(
               (allowance) =>
                 `    ${allowance.window.padEnd(width)}  ${usedLabel(allowance.usedPercent).padStart(4)} used   resets ${allowance.resetsAt === undefined ? "unknown" : resetsLabel(allowance.resetsAt)}`,
@@ -162,7 +163,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(modelsCommand, Registry.layer),
     Command.provide(reviewersCommand, Registry.layer),
     Command.provide(statsCommand, storeServices),
-    Command.provide(queueCommand, storeServices),
+    Command.provide(queueCommand, Layer.merge(storeServices, Quota.Default)),
     Command.provide(showCommand, storeServices),
     Command.provide(logCommand, storeServices),
     Command.provide(blocksCommand, storeServices),

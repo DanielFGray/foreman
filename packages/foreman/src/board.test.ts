@@ -204,7 +204,7 @@ describe("the task board", () => {
           rungs: ["opus"],
           reviewers: ["opus-high"],
           unreadable: undefined,
-          overPace: false,
+          onBreak: undefined,
         },
       ],
     });
@@ -217,6 +217,7 @@ describe("the task board", () => {
           { window: "5h", usedPercent: 40, resetsAt: "2026-11-03T12:00:00.000Z" },
           { window: "weekly", usedPercent: 7, resetsAt: null },
         ],
+        onBreak: null,
         rungs: ["opus"],
         reviewers: ["opus-high"],
       },

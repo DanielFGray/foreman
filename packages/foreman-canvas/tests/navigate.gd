@@ -107,7 +107,7 @@ func press(code: Key, ctrl := false, shift := false) -> void:
 
 
 func world_to_screen(p: Vector2) -> Vector2:
-	return (p - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	return canvas.world_to_screen(p)
 
 
 func send(e: InputEvent) -> void:

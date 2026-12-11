@@ -270,6 +270,81 @@ describe("a drawing the operator positioned", () => {
   });
 });
 
+describe("an S drawing", () => {
+  // The checkout example in two rows: left to right up to the author, then
+  // down, then right to left back under it.
+  const snake = {
+    ...EXAMPLE_PIPELINES.checkout,
+    positions: {
+      queue: { x: 0, y: 0 },
+      branch: { x: 160, y: 8 },
+      retry: { x: 320, y: 0 },
+      start: { x: 480, y: 0 },
+      climb: { x: 480, y: 120 },
+      author: { x: 680, y: 0 },
+      "review-gate": { x: 680, y: 300 },
+      review: { x: 440, y: 290 },
+      "land-gate": { x: 220, y: 300 },
+      land: { x: 40, y: 292 },
+    },
+  };
+  const drawing = drawingOf(snake, "across");
+  const block = (id: string) => drawing.blocks.find((one) => one.id === id)!;
+  const wire = (from: string, port: string | number) =>
+    drawing.wires.find((one) => one.from === from && one.port === port)!;
+
+  it("runs the second row right to left with no back wire, each exit facing the block it leads to", () => {
+    expect(drawing.wires.filter((one) => one.back).map((one) => `${one.from} ${one.port}`)).toEqual(
+      ["review exit:returned"],
+    );
+    expect(
+      ["queue", "author", "review-gate", "review", "land-gate"].map((id) => block(id).facing),
+    ).toEqual(["right", "down", "left", "left", "left"]);
+  });
+
+  it("enters each block by the side that faces the wire", () => {
+    const author = block("author");
+    const reviewGate = block("review-gate");
+    const down = wire("author", "exit:done");
+    expect(down.points[0]![1]).toBe(author.y + author.h);
+    expect(down.points.at(-1)).toEqual([reviewGate.x + reviewGate.w / 2, reviewGate.y]);
+    const review = block("review");
+    expect(wire("review-gate", "next").points.at(-1)).toEqual([
+      review.x + review.w,
+      review.y + review.h / 2,
+    ]);
+  });
+
+  it("labels a wire that runs only left on its own stretch, not off its ends", () => {
+    const approved = wire("review", "exit:approved");
+    const landGate = block("land-gate");
+    const review = block("review");
+    expect(approved.anchor[0]).toBeGreaterThan(landGate.x + landGate.w);
+    expect(approved.anchor[0]).toBeLessThan(review.x);
+  });
+
+  it("a turned block's exits leave from the side it was turned to, whatever its wires", () => {
+    const turned = drawingOf({ ...snake, facings: { author: "up" } }, "across");
+    const author = turned.blocks.find((one) => one.id === "author")!;
+    expect([author.facing, author.turned]).toEqual(["up", true]);
+    const done = turned.wires.find((one) => one.from === "author" && one.port === "exit:done")!;
+    expect(done.points[0]![1]).toBe(author.y);
+    expect(block("author").turned).toBeUndefined();
+  });
+
+  it("a turn alone, with no position, lays the belt's blocks out where the belt put them", () => {
+    const belt = drawingOf(EXAMPLE_PIPELINES.checkout, "across");
+    const turned = drawingOf(
+      { ...EXAMPLE_PIPELINES.checkout, facings: { review: "down" } },
+      "across",
+    );
+    expect(turned.blocks.map(({ id, x, y }) => [id, x, y])).toEqual(
+      belt.blocks.map(({ id, x, y }) => [id, x, y]),
+    );
+    expect(turned.blocks.find((one) => one.id === "review")!.facing).toBe("down");
+  });
+});
+
 describe("a block's size", () => {
   const blockOf = (pipeline: typeof EXAMPLE_PIPELINES.worktree, id: string) =>
     drawingOf(pipeline, "down").blocks.find((block) => block.id === id)!;

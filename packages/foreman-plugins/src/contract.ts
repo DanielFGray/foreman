@@ -33,7 +33,9 @@ export const WORLD_PROJECT = "world.project:";
  *
  * A HUD slot is fixed on screen. A world slot is pinned to a place in the
  * world and moves with the camera: `world.project:<name>` stands at that
- * project's place on the floor.
+ * project's place on the floor. The canvas places world views as it places
+ * its labels, so text never overlaps: a view that does not fit on screen
+ * beside what was placed before it is hidden until it fits.
  *
  * The canvas epic's rule decides which: anything about one project or
  * terminal is drawn in the world at that place; anything about the whole

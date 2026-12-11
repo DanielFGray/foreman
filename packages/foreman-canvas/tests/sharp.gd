@@ -129,7 +129,7 @@ func _check_margin(z: float, card, frame_colour: Color) -> void:
 	await frames(5)
 	var shot := root.get_texture().get_image()
 	var rect := _screen_rect(card)
-	var cell := Layout.cell_px(card._font) * root.get_final_transform().get_scale().x
+	var cell := Cell.cell_px(card._font) * root.get_final_transform().get_scale().x
 	var below := 0
 	var x := int(rect.end.x) - 30
 	for y in range(ceili(rect.end.y), shot.get_height()):
@@ -159,11 +159,11 @@ func _look_at(card, z: float) -> void:
 	canvas.zoom = z
 	canvas.goal_zoom = z
 	var screen: Vector2 = canvas.get_viewport_rect().size
-	canvas.pos = card.position + Vector2(0, Layout.TITLE_H) + screen * 0.4 / z
+	canvas.pos = card.position + Vector2(0, Cell.TITLE_H) + screen * 0.4 / z
 	canvas.goal_pos = canvas.pos
 
 
-const Layout := preload("res://src/layout.gd")
+const Cell := preload("res://src/cell.gd")
 const Colours := preload("res://src/theme.gd")
 
 

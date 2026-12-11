@@ -42,13 +42,39 @@ not a fork build.
   against `contract/*.schema.json`, which `tools/contract.ts` writes from
   foreman's own Schemas. The canvas keeps only each stream's latest value.
 - **The line.** foreman lays out the pipeline (each block's box) and places
-  each task (its token's `node`). `src/factory_world.gd` only puts tokens
+  each task (its token's `node`). `src/line.gd` only puts tokens
   inside their block and agent cards under it, joined by the token's
-  `terminal`; `src/belt.gd` draws the line `SCALE` times larger and moves the
-  tokens, one MultiMesh, between readings.
+  `terminal`; `src/ground.gd` draws the line's blocks and wires `SCALE` times
+  larger, and `src/tower.gd` stands each block's tokens on a stack above it.
+- **The floor is isometric, and flattens when you come close.** At the overview
+  and floor zoom bands (below zoom 0.2) the floor is one isometric transform on
+  the `Ground` node; it eases to flat, top-down, between zoom 0.2 and 0.25 (the
+  live band) and stays flat for live and 1:1, so a terminal is never skewed
+  where it is read or typed into (`Bands.tilt`, `Bands.floor_transform`). The
+  camera works in the flat plane the transform makes of the floor, and Godot
+  inverts the transform for picking. What stands up from the floor is drawn in
+  the flat plane as one mesh (`src/towers.gd`), nearer towers painted over
+  farther ones, so it costs one draw call however many stand: a stack of tokens at each
+  block (`120 * log2(1 + tokens)` high, so foreman's queue is the tallest
+  thing on the floor), and a tower per project that is higher with more to do
+  (idle, done, working, needs you; a running task counts as working). The
+  heights are `src/heights.gd`; `src/floor_scene.gd` is the data every tower,
+  belt and label is drawn from. Heights show only as far as the floor is tilted.
+- **Belts between projects.** `Factory.links` (`{from, to, count}`: `from`
+  waits for `to`) are belts on the floor from the producing region to the
+  waiting one, as wide as the number of waits (`src/links.gd`).
+- **Text never draws over text.** Names, stats rows, block ids, task ids and the
+  names of cards that are not live are placed by `src/labels.gd` in screen
+  pixels, highest priority first; a label that would touch one already placed
+  is dropped. A project's stats row is one label. A plugin's world view (a
+  `world.project:<name>` slot, such as the dashboard's project card) is placed
+  by the same rule, at a priority just above its project's name: a placed view
+  stands in for that project's name and stats labels, and a view that would
+  touch something placed before it is hidden until a later placement fits it,
+  so far out the floor shows as many project cards as fit without overlap.
 
 - **Plugins.** A second socket, `--plugins-url=` (default `ws://127.0.0.1:7342/rpc`), runs the same client against the plugin host. Its `Views` stream feeds `src/plugins.gd`, which keeps one node tree per view (`src/plugin_view.gd`) as Controls in a fixed HUD slot, sends the operator's events (click, input and textarea change, input submit, list and select choice) back as `Event` calls, and runs the plugin's Commands: `PanTo` flies the camera to a project, `FocusTerminal` to a terminal's card with the keyboard on it, `Attach` to a card, waiting for a terminal the floor does not show yet. A `terminal` element in a view holds a card (`src/card.gd`) for its address, fed by the canvas's terminals. With no host listening the canvas runs as before and says so. `scripts/check-wire` compares the plugin requests with rpc.js.
-- **The HUD's edges.** The screen's edges belong to the plugins: the left and the right hold lists, the top and the bottom hold panels. The canvas's own status is the bar along the top, on the right; the `hud.top` slot takes the left of the top edge. The left and right slots scroll, because a list is as long as the operator's projects. A `text` may name a colour role (`role`), and the canvas colours it with it, so a card's figure wears the colour of the state it stands for; a role the theme lacks leaves the text as it was. A `button` holds text, not elements, so a row of figures and a clickable label are siblings.
+- **The HUD's edges.** The screen's edges belong to the plugins: the left and the right hold lists, the top and the bottom hold panels. Layout: the top bar is the resource bar with the canvas's status on its right; the left stack is `needs-you` above `open-terminal` and the task list (a slot's views stand in the order of their ids); the right edge is the alert feed and the open panels (ladder, power); the bottom edge is the minimap, the selection (`task-card`) and the command card. Per-project facts stand on the floor, at the project or the token; list rows only name and fly; actions are only on the command card. The canvas's own status is the bar along the top, on the right; the `hud.top` slot takes the left of the top edge. The left and right slots scroll, because a list is as long as the operator's projects. A `text` may name a colour role (`role`), and the canvas colours it with it, so a card's figure wears the colour of the state it stands for; a role the theme lacks leaves the text as it was. A `button` holds text, not elements, so a row of figures and a clickable label are siblings.
 
 - **Opening a terminal.** The kept plugin `open-terminal` (`packages/foreman-plugins/plugins/open-terminal`, listed in `plugins.json`) puts a panel in the left HUD slot: choose a project (the camera flies to it), then a shell or a harness. It runs `hc run --bg --no-parent` in the project's folder as a plain terminal, so it is no foreman dispatch and carries no `fm.*` label, and it labels the terminal with the `herdr.space` and `herdr.tab` of the project's first local terminal that has them, so herdr-app shows it beside the others; a project with no such terminal gets new ids. Then it issues `Attach`, and the canvas flies to the card once the terminal appears. It is a plugin, not core, because it needs only the vocabulary and the Commands the canvas already has. The harness list is the distinct `harness` kinds of `foreman ladder --json`, read once when the plugin activates (the plugin host runs where foreman does, so the canvas holds no list of its own; the contract's `Factory` stream carries no harness names); a foreman that does not answer leaves the shell alone. A kind starts bare, with the harness's own model: `foreman reviewers --json` would add a model, but only for reviewer seats.
 
@@ -70,17 +96,19 @@ not a fork build.
   and projects flow again. A card on the production line stands where the line
   puts it, so its title bar moves the project. With no foreman, a drag lasts
   until the canvas connects and foreman's layout replaces it.
-- **Nothing stands on top of anything else.** A project the operator drops
-  lands on the grid (40 world units), and what it lands on is pushed aside, so
-  two project boxes never rest in the same place: the one that was there
-  moves right or down, whichever takes the shorter move, to the next grid line
-  that clears it, and the boxes it then overlaps move in turn. What the push
-  moved down floats up again, so the floor keeps no empty rows under it; a
-  project the operator did not touch keeps its place, and the cards in it with
-  it. The rules are in `src/layout.gd` (`snap`, `push_aside`, `compacted`), the
-  same ones the herdr floor uses, and they are pure. A terminal card's place
-  is an offset inside its project, so a card dragged out of its project stands
-  where the operator put it; the boxes are what stand apart on the floor.
+- **Nothing stands on top of anything else.** Project regions never
+  intersect. Placed projects claim their places first, in name order; one
+  whose place an earlier one holds (it grew into it, or both were placed on
+  one spot) stands at the free place nearest its own. A project that is not
+  placed then flows into the first free place (`FloorPlan.arrange`). A drag
+  offers only free places, so it previews where it will land and drops there:
+  a region stands on the grid at the place nearest the hand that clears every
+  other region (`FloorPlan.nearest_free`), and a card stands at the grid place
+  nearest the hand where its region, grown to wrap it, still clears every
+  other region; with none near, the card stays where it last stood. Nothing
+  else is pushed. A terminal card's place is an offset inside its project, so
+  a card dragged out of its project stands where the operator put it, and its
+  region wraps it.
 
 - **One feed.** `hc events --json` gives a snapshot of every live terminal and
   then an event per change (`src/hc_feed.gd`). `src/terminals.gd` folds those
@@ -93,12 +121,12 @@ not a fork build.
 - **A task's agents stand together.** Terminals that share an `fm.task` label
   flow side by side in their project's box, the author (`fm.role` author, or
   no role) before the reviewer, tasks in id order after the project's loose
-  terminals (`Layout.flow_order`). A task with two or more agents gets its id
-  drawn once over the first row of its cards (`Layout.task_groups`). A card the
+  terminals (`FloorPlan.flow_order`). A task with two or more agents gets its id
+  drawn once over the first row of its cards (`FloorPlan.task_groups`). A card the
   operator dragged keeps its place and leaves the group.
-- **One selection.** The canvas keeps one selection, shared with the plugin host: a card (the arrow keys), a task (a click on a pipeline dot), a project (a plugin's `Select` Command), or nothing. It sends each change as a `Selection` call and again when the plugin host connects; a plugin reads it as `canvas.selection`. Hovering a dot shows its task's title, id, step and time in step; clicking it selects the task, and the `task-card` plugin (`packages/foreman-plugins/plugins/task-card`, in the right HUD slot) shows its row actions and log. The dot under the pointer is `FactoryWorld.token_at`, over the positions the belt draws now. The tooltip is core code: the plugin vocabulary has no element that follows the pointer over the floor; the card is a plugin in a HUD slot because world slots are not built.
+- **One selection.** The canvas keeps one selection, shared with the plugin host: a card (the arrow keys), a task (a click on a pipeline dot), a project (a plugin's `Select` Command), or nothing. It sends each change as a `Selection` call and again when the plugin host connects; a plugin reads it as `canvas.selection`. Hovering a dot shows its task's title, id, step and time in step; clicking it selects the task, and the `task-card` plugin (`packages/foreman-plugins/plugins/task-card`, in the bottom HUD slot, beside the minimap and the command card) shows its row actions and log. The dot under the pointer is `Line.token_at`, over the positions the towers draw now. The tooltip is core code: the plugin vocabulary has no element that follows the pointer over the floor; the card is a plugin in a HUD slot because world slots are not built.
 - **Keys move between cards.** The arrow keys, when nobody is typing, select
-  the nearest card in that direction and fly to it (`Layout.neighbour`: the
+  the nearest card in that direction and fly to it (`FloorPlan.neighbour`: the
   card's own project first, then any; a card in line beats a nearer one off to
   the side). With no selection the first arrow selects the card nearest the
   middle of the view. Enter types into the selected card. While typing every
@@ -130,20 +158,20 @@ not a fork build.
   three seconds.
 - **Exact grids.** An observer drawn at another size wraps or crops the screen
   hc sends it. So each card is exactly the terminal's `cols × rows` in godotty
-  cells (`src/layout.gd`), and `tests/probe.gd` checks those metrics against
+  cells (`src/cell.gd`), and `tests/probe.gd` checks those metrics against
   the built godotty.
 - **Level of detail.** A card goes live when one cell is at least 5 screen
-  pixels tall, nearest the centre first, at most 12 at a time (`src/lod.gd`).
+  pixels tall, nearest the centre first, at most 12 at a time (`src/bands.gd`).
   godotty draws glyphs at its font size alone (a SubViewport's scale only
   stretches the bitmap), so a live card renders at the largest font size whose
   cell is no taller than a cell's height on screen and, once the camera has
   settled, draws the texture one texel per screen pixel, at the window's
-  content scale (`Lod.render_font`). A font cannot change on a running
+  content scale (`Bands.render_font`). A font cannot change on a running
   Terminal, so the card builds a second one beside the live one and swaps
-  them. Cell sizes per font are a measured table in `src/layout.gd`. A card
+  them. Cell sizes per font are a measured table in `src/cell.gd`. A card
   that is not live shows its program's name in its status colour.
 - **Font size.** A terminal's cell against the floor is the cell of the font
-  size (`Layout.cell_px`): Ctrl+= and Ctrl+- step the size, Ctrl+0 returns it
+  size (`Cell.cell_px`): Ctrl+= and Ctrl+- step the size, Ctrl+0 returns it
   to 14, and every card grows or shrinks beside the project boxes and the belt
   at the same zoom while the camera stays. The HUD shows the size, and the keys
   for a few seconds after it changes. It is kept in `user://settings.json`. A
@@ -151,15 +179,15 @@ not a fork build.
   terminal the canvas did not size keeps its grid.
 - **Snap and hug.** Once the camera has been still for a moment it eases (about
   the middle of the window) to the nearest zoom at which some font's cell
-  height is the world cell's height on screen exactly (`Lod.snap_zoom`). There
+  height is the world cell's height on screen exactly (`Bands.snap_zoom`). There
   the card draws its terminal one texel per pixel and its rows fill the card
   exactly; cell widths are not proportional to heights, so the frame is drawn
   around the text it shows (`Card.frame_size`), not at the layout's width.
   Zooms beyond the smallest and largest font's keep the zoom they have.
-- **Attention.** `src/attention.gd` (pure) and `src/attention_layer.gd` (the node) show what needs the operator. A terminal's state is the program's own report (hc's `status`); a project's is its most urgent terminal's, blocked > done > working > idle (`error` ranks with blocked). A card that needs you (blocked, error, or a `done` the operator has not seen) gets a frame in its state's colour, and its project gets a dot, a count and an outline. hc counts a `turn` each time a status leaves `working`, and herdr-app keeps the last turn the operator saw in the terminal's `herdr.seen` label; a `done` above it is unseen, and a seen one reads as `idle`, as in herdr-app. The canvas writes the label (`hc label <t> herdr.seen=<turn>`) when the operator types into a card or arrives at it with J. The kept plugin `agent-attention` (`packages/foreman-plugins/plugins/agent-attention`) raises a desktop notification and a sound when a terminal becomes blocked or done, and lists what needs you in the right HUD slot, oldest first, one row per card that flies to it. J cycles through every card that needs you and every task with a Factory alert whose agent has no card that does, oldest first (a card's time is hc's `status_ms`; an alert has none, so it counts from when the canvas first saw it), flying to each. S settles the hovered card away (the command card's button settles the card that was selected when it was pressed) (it keeps running, off the floor) until it needs the operator, then it comes back; the settled set is kept in `user://layout.json`. The marks, the seen label, settling and J are core code: the plugin vocabulary has no element that draws on a card or project, hides a card or binds a key.
-- **Sub-agents.** `hc run` records the terminal that started another as its `parent`. A terminal whose parent is on the floor stands in a column under it, indented, in the parent's project, and the project's flow gives the parent the room for the column (`src/family.gd`: it places the roots with `Layout.arrange`, then stands the sub-agents under them, so moving a parent carries its column). A card says `of <parent>` in its title bar. A sub-agent stands alone as a root when it is pinned, when it or its parent is on the production line, when its parent is absent or settled, when the operator placed it (drag it out; Tidy brings it back), and when parents loop.
+- **Attention.** `src/attention.gd` (pure) and `src/attention_desk.gd` (the node) show what needs the operator. A terminal's state is the program's own report (hc's `status`); a project's is its most urgent terminal's, blocked > done > working > idle (`error` ranks with blocked). A card that needs you (blocked, error, or a `done` the operator has not seen) gets a frame in its state's colour, and its project gets a dot, a count and an outline. hc counts a `turn` each time a status leaves `working`, and herdr-app keeps the last turn the operator saw in the terminal's `herdr.seen` label; a `done` above it is unseen, and a seen one reads as `idle`, as in herdr-app. The canvas writes the label (`hc label <t> herdr.seen=<turn>`) when the operator types into a card or arrives at it with J. The kept plugin `agent-attention` (`packages/foreman-plugins/plugins/agent-attention`) raises a desktop notification and a sound when a terminal becomes blocked or done, and lists what needs you in the right HUD slot, oldest first, one row per card that flies to it. J cycles through every card that needs you and every task with a Factory alert whose agent has no card that does, oldest first (a card's time is hc's `status_ms`; an alert has none, so it counts from when the canvas first saw it), flying to each. S settles the hovered card away (the command card's button settles the card that was selected when it was pressed) (it keeps running, off the floor) until it needs the operator, then it comes back; the settled set is kept in `user://layout.json`. The marks, the seen label, settling and J are core code: the plugin vocabulary has no element that draws on a card or project, hides a card or binds a key.
+- **Sub-agents.** `hc run` records the terminal that started another as its `parent`. A terminal whose parent is on the floor stands in a column under it, indented, in the parent's project, and the project's flow gives the parent the room for the column (`FloorPlan.arrange_family`: it places the roots with `FloorPlan.arrange`, then stands the sub-agents under them, so moving a parent carries its column). A card says `of <parent>` in its title bar. A sub-agent stands alone as a root when it is pinned, when it or its parent is on the production line, when its parent is absent or settled, when the operator placed it (drag it out; Tidy brings it back), and when parents loop.
 - **Pin.** P pins the hovered card, or unpins it (the command card's button acts on the card that was selected when it was pressed). A pin is the `herdr.pinned` label on the terminal, the one herdr-app's `terminal.pin` writes (any non-empty value is a pin; hc reports it back), so both screens show the same pins and the canvas keeps none of its own; it lasts as long as the terminal. A pinned card leads its project's row, shows `pinned` in its title bar, stays on the floor when the operator settles (S does nothing to it), and stands alone when it is a sub-agent.
-- **Peek.** Ctrl+click an hc address in a live card's screen (`t7`, `t1b`, `machine/t7`, of a live terminal) and the camera flies to that terminal's card, as herdr-app's Ctrl+click opens a peek. A settled card comes back first. godotty gives no text of its screen, so the canvas reads it with `hc read --json` (off the main thread) and finds the address under the cell (`src/peek.gd`). A typing card's terminal still gets the click. A card scrolled into its history shows rows that `hc read`'s screen does not have, and a wide character shifts the columns after it, so a click there can miss. All three are core code: the plugin vocabulary has no world slot to stand a card in a column, no element that draws on a card or binds a key, and no pointer event on a terminal's screen.
+- **Peek.** Ctrl+click an hc address in a live card's screen (`t7`, `t1b`, `machine/t7`, of a live terminal) and the camera flies to that terminal's card, as herdr-app's Ctrl+click opens a peek. A settled card comes back first. godotty gives no text of its screen, so the canvas reads it with `hc read --json` (off the main thread) and finds the address under the cell (`src/screen_link.gd`). A typing card's terminal still gets the click. A card scrolled into its history shows rows that `hc read`'s screen does not have, and a wide character shifts the columns after it, so a click there can miss. All three are core code: the plugin vocabulary has no world slot to stand a card in a column, no element that draws on a card or binds a key, and no pointer event on a terminal's screen.
 - **Theme.** `src/theme.gd` holds every colour as a named role: the card and
   floor roles, the 16 ANSI colours with foreground, background and cursor, and
   the semantic roles (status, token state, block kind, typing, close) that name

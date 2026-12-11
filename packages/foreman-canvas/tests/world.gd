@@ -1,4 +1,7 @@
-## A world slot's view stands at its project's place on the floor.
+## A world slot's view stands at its project's place on the floor, and takes
+## part in label placement: views that would draw over each other or over a
+## label are dropped by priority, and a shown view stands in for its project's
+## name and stats labels.
 ##
 ## Drives the real canvas scene over stub terminals: a plugin opens a view in
 ## the world's slot of a project, and the view stands in that project's header
@@ -51,6 +54,12 @@ func _init() -> void:
 
 	# A plugin opens a view in the world's slot of that project.
 	canvas.plugins.apply({ "_tag": "Opened", "view": "card/alpha#1", "slot": "world.project:alpha" })
+	canvas.plugins.apply({ "_tag": "Patch", "view": "card/alpha#1", "ops": [
+		{ "_tag": "Create", "id": 1, "tag": "text" },
+		{ "_tag": "Text", "id": 2, "text": "alpha · 2 terminals" },
+		{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	] })
 	await settle()
 
 	var world: Node2D = canvas.plugins.world
@@ -76,9 +85,19 @@ func _init() -> void:
 	await settle()
 	check("a world view keeps its height on the screen", absf(card.size.y - tall) < 1.0, [card.size.y, tall])
 
+	# A card being typed into stays live at any zoom, so the floor lies flat
+	# for it: a live terminal is never drawn skewed.
+	check("the floor is isometric far out", canvas.tilt == 1.0, canvas.tilt)
+	canvas.typing_card = "a0"
+	await settle()
+	check("the floor is flat while a card is typed into", canvas.tilt == 0.0 and canvas.world.transform == Transform2D.IDENTITY, canvas.tilt)
+	canvas.typing_card = ""
+	await settle()
+	check("the floor tilts again when typing ends", canvas.tilt == 1.0, canvas.tilt)
+
 	# The canvas does not draw the project's name over the view, which carries
 	# the name itself.
-	check("the canvas knows the project has a world view", canvas.plugins.world_projects().has("alpha"), canvas.plugins.world_projects())
+	check("the canvas knows the project has a world view", canvas.plugins.world_views().has("alpha"), canvas.plugins.world_views().keys())
 
 	# The card keeps its size on the screen: the holder is scaled by the
 	# camera's zoom, so pulling back does not shrink the card into unreadable
@@ -106,8 +125,67 @@ func _init() -> void:
 	await settle()
 	check("a closed view leaves no holder behind", world.get_child_count() == 0, world.get_child_count())
 
+	await crowded_views(terminals)
+
 	print("world: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
+
+
+## Four projects, each with a wide world view, seen from far out: the views
+## would lie over each other, so some are dropped. Nothing drawn touches
+## anything else drawn; a shown view's project has no name or stats label of
+## its own, and a dropped view's project may show its name instead.
+func crowded_views(terminals: Dictionary) -> void:
+	var names := ["alpha", "bravo", "charlie", "delta"]
+	for name in names:
+		for i in 2:
+			terminals["%s%d" % [name, i]] = { "address": "%s%d" % [name, i], "cols": 80, "rows": 24, "cwd": "/w/" + name }
+	stub.terminals = terminals
+	stub.changed.emit(terminals)
+	canvas.spots = { "projects": {}, "terminals": {} }
+	await settle()
+	for name in names:
+		var id := "facts/%s#1" % name
+		canvas.plugins.apply({ "_tag": "Opened", "view": id, "slot": "world.project:" + name })
+		canvas.plugins.apply({ "_tag": "Patch", "view": id, "ops": [
+			{ "_tag": "Create", "id": 1, "tag": "text" },
+			{ "_tag": "Text", "id": 2, "text": "%s · 12 queued · 3 writing · 4 blocked · a long line of facts" % name },
+			{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+			{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+		] })
+	canvas.fit(canvas._all_bounds(), true)
+	canvas.zoom = 0.05
+	canvas.goal_zoom = 0.05
+	await settle()
+	var holders: Dictionary = canvas.plugins.world_views()
+	var drawn: Array = canvas.labels.drawn
+	var shown := names.filter(func(n): return holders[n].visible)
+	check("views that would lie over each other are not all shown", shown.size() < names.size() and not shown.is_empty(), shown)
+	check("the views shown are the ones the placer placed", names.all(func(n): return holders[n].visible == drawn.any(func(d): return d["id"] == "view:" + n)), drawn.map(func(d): return d["id"]))
+	var clashes := 0
+	for i in drawn.size():
+		for j in range(i + 1, drawn.size()):
+			if drawn[i]["rect"].intersects(drawn[j]["rect"]):
+				clashes += 1
+	check("no view or label touches another", clashes == 0, clashes)
+	check("a shown view's project draws no name or stats of its own", shown.all(func(n): return not drawn.any(func(d): return d["id"] in ["name:" + n, "stats:" + n])), drawn.map(func(d): return d["id"]))
+	# A view with nothing to show hides its own root, and takes no place.
+	canvas.plugins.apply({ "_tag": "Opened", "view": "keys/alpha#1", "slot": "world.project:echo" })
+	canvas.plugins.apply({ "_tag": "Patch", "view": "keys/alpha#1", "ops": [
+		{ "_tag": "Create", "id": 1, "tag": "key" },
+		{ "_tag": "Prop", "id": 1, "name": "chord", "value": "ctrl+k" },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	] })
+	await settle()
+	check("a hidden view takes no place among the labels", not canvas._world_view_items().any(func(v): return v["id"] == "view:echo"), canvas._world_view_items().map(func(v): return v["id"]))
+	canvas.plugins.apply({ "_tag": "Closed", "view": "keys/alpha#1" })
+
+	# Only a placed view stands in for its project's name: one the placer
+	# drops (here, off the screen) leaves the name to be placed like any label.
+	var name_label: Dictionary = canvas._scene["labels"].filter(func(l): return l["id"] == "name:alpha")[0]
+	var gone := { "id": "view:alpha", "kind": "view", "rect": Rect2(-9000, -9000, 100, 20), "priority": 100, "covers": ["name:alpha", "stats:alpha"] }
+	canvas.labels.place([gone, name_label], canvas.world_to_screen, Rect2(Vector2.ZERO, canvas.get_viewport_rect().size), [])
+	check("a dropped view leaves its project's name to the placer", canvas.labels.shows("name:alpha") and not canvas.labels.shows("view:alpha"), canvas.labels.drawn.map(func(d): return d["id"]))
 
 
 func _box(project: String) -> Rect2:

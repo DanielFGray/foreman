@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer, Option } from "effect";
@@ -17,6 +17,7 @@ import type { Reviewer } from "./reviewers.ts";
 export const scratchStore = () => {
   const directory = mkdtempSync(join(tmpdir(), "foreman-store-"));
   const file = join(directory, "store.db");
+  writeFileSync(file, migratedTemplate());
   return {
     file,
     layer: connectionAt(file),
@@ -24,6 +25,28 @@ export const scratchStore = () => {
     registry: Registry.layerSql.pipe(Layer.provideMerge(connectionAt(file))),
     cleanup: () => rmSync(directory, { recursive: true, force: true }),
   };
+};
+
+/**
+ * The bytes of an empty store, migrated once per process. Migrating a fresh
+ * file waits on a disk sync per migration, about 100 ms; writing these bytes
+ * takes about 2 ms, and opening the file runs no migration. The migrated file
+ * is removed as soon as it is read: a test process ends without running exit
+ * handlers, so a file kept for the whole run would be left behind.
+ */
+let template: Uint8Array | undefined;
+const migratedTemplate = (): Uint8Array => {
+  if (template === undefined) {
+    const directory = mkdtempSync(join(tmpdir(), "foreman-template-"));
+    try {
+      const file = join(directory, "store.db");
+      Effect.runSync(Effect.scoped(Layer.build(connectionAt(file))));
+      template = readFileSync(file);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+  return template;
 };
 
 /**

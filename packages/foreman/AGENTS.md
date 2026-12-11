@@ -606,18 +606,29 @@ a model — so the ordinary rung is chosen again once the account resets.
   cannot succeed until the operator acts — no usage source, a missing key, an
   expired token — is `permanent` and repeats on every poll, so it is never
   logged; only a transient failure, which may clear by itself, is worth a line.
-- **Pace is a preference, never a wall.** A window is over pace when it will
-  run out before it resets: with `e` the elapsed fraction of its length, once
-  `e >= 0.1` and `usedPercent / e > 100`. An account is over pace when any
-  window is. `authorFor` passes over an over-pace rung while another peer of the
-  same level can take the task, and never climbs a level to avoid one;
-  `reviewerFor` passes over an over-pace reviewer before it prefers a model
-  other than the author's. When no other seat can take the task, the over-pace
-  one is used, because a wallet's pace is a forecast, not evidence of a wall.
-  The verdict is read once per tick with the allowances (`overPace`,
-  `pacedSeats` in `src/quota.ts`) and passed like `walled`, to every caller
-  that picks a seat. A window whose length the provider does not state has no
-  pace, and neither has an unreadable account: unknown room stays room.
+- **An account ahead of its clock is on break.** A window is over pace when
+  `usedPercent > max(elapsedPercent, 10)`, with the elapsed share counted from
+  the window's start: the first 10% of an allowance is free, and after that
+  pace applies from the start. Every window the provider reports counts
+  (`five_hour` and `seven_day`), and the reading is the whole account, so the
+  operator's own sessions count too. An account with an over-pace window is on
+  break until the latest end over those windows, and a window's end is derived:
+  `windowStart + usedPercent/100 × windowLength`, the instant its elapsed share
+  reaches its used share. No duration is configured. When every author seat
+  that could take the next task is on an account on break, `authorFor` returns
+  `Waiting` and the tick starts no new author work, and it never climbs a level
+  to get round a break. Review, check and land steps go on: finishing work in
+  flight is cheap and unblocks what waits on it. `reviewerFor` still only
+  passes over a reviewer on break while another can read, because a review
+  finishes work already paid for. A break is the account's own pace, not
+  evidence about a model, so the task records nothing. A window whose length
+  the provider does not state has no pace, and neither has an unreadable
+  account: unknown room stays room. A usage wall is still a wall. The break is
+  read once per tick with the allowances (`breakOf`, `pacedSeats` in
+  `src/quota.ts`; `Provider.onBreak`) and passed like `walled`. It is
+  published on each account (`onBreak`), the quota column shows "on break
+  until <time>" with the windows behind it, and `foreman queue` prints the
+  line when the break holds the next author back.
 - **Every probe has 30 seconds.** The tick waits for every provider's reading,
   so one probe that never answers stops the fleet: `codex app-server` has
   waited all night for a reply after the machine slept. `boundedBy` interrupts

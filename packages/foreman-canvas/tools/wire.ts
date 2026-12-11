@@ -82,7 +82,7 @@ const drawing = {
   flow: "across",
   width: 124,
   height: 68,
-  blocks: [{ id: "queue", kind: "source", icon: "", summary: "", x: 12, y: 12, w: 100, h: 44 }],
+  blocks: [{ id: "queue", kind: "source", icon: "", summary: "", facing: "right", x: 12, y: 12, w: 100, h: 44 }],
   wires: [],
 };
 const pipeline = (project: string) => {

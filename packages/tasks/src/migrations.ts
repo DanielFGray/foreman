@@ -232,6 +232,26 @@ export const MIGRATIONS = Migrator.fromRecord({
     const sql = yield* SqlClient;
     for (const statement of HEAVY_RUNS) yield* sql.unsafe(statement);
   }),
+  // What happened in the fleet, one row per event, for a feed that lists it.
+  "0015_fleet_events": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    yield* sql.unsafe(FLEET_EVENTS);
+  }),
+  // A heavy run names the tree it ran on, so a later run of the same command on the same tree can reuse a green one; `reused` marks a row that is such a reuse and ran nothing.
+  "0016_heavy_run_tree": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const columns = yield* sql.unsafe<{ name: string }>(
+      `SELECT name FROM pragma_table_info('heavy_runs')`,
+    );
+    const names = new Set(columns.map((column) => column.name));
+    if (!names.has("tree")) yield* sql.unsafe(`ALTER TABLE heavy_runs ADD COLUMN tree TEXT`);
+    if (!names.has("reused")) {
+      yield* sql.unsafe(`ALTER TABLE heavy_runs ADD COLUMN reused INTEGER NOT NULL DEFAULT 0`);
+    }
+    yield* sql.unsafe(
+      `CREATE INDEX IF NOT EXISTS idx_heavy_runs_tree ON heavy_runs(tree, command, ended_at)`,
+    );
+  }),
 });
 
 /**
@@ -329,6 +349,22 @@ const HEAVY_RUNS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_heavy_runs_command ON heavy_runs(command, ended_at)`,
 ];
+
+/**
+ * `fleet_events`: one row per thing that happened to a task in the fleet,
+ * written in the transaction of the records it reports and never changed.
+ * The id orders the rows: two written in one second share an `at`. `kind` is
+ * the feed's word for it and `text` one line. Not keyed by the task's tracker
+ * row, so a task in any tracker has its events.
+ */
+const FLEET_EVENTS = `CREATE TABLE IF NOT EXISTS fleet_events (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    at      TEXT NOT NULL DEFAULT (datetime('now')),
+    kind    TEXT NOT NULL,
+    task    TEXT NOT NULL,
+    project TEXT NOT NULL,
+    text    TEXT NOT NULL
+  )`;
 
 export const MIGRATIONS_TABLE = "tasks_migrations";
 
