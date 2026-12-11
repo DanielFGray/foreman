@@ -929,7 +929,7 @@ func plugin_vocabulary_tests() -> void:
 	check("a world view follows its project's box", holder.position == Vector2(560, 630), holder.position)
 	# Two views of one project share the holder.
 	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#2", "slot": "world.project:demo" })
-	check("two views of one project share the holder", holder.get_child_count() == 2, holder.get_child_count())
+	check("two views of one project share the holder's list", world_plugins.world_list(holder).get_child_count() == 2, world_plugins.world_list(holder).get_child_count())
 	# A closed view leaves no empty holder behind.
 	world_plugins.apply({ "_tag": "Closed", "view": "card/demo#1" })
 	world_plugins.apply({ "_tag": "Closed", "view": "card/demo#2" })

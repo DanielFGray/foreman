@@ -16,6 +16,7 @@ const PluginView := preload("res://src/plugin_view.gd")
 const Keymap := preload("res://src/keymap.gd")
 const Terminals := preload("res://src/terminals.gd")
 const FloorPlan := preload("res://src/floor_plan.gd")
+const Colours := preload("res://src/theme.gd")
 
 ## The camera is sent at most this often, in seconds, while it moves.
 const CAMERA_EVERY := 0.1
@@ -27,6 +28,8 @@ const SLOTS := ["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]
 ## A view in such a slot stands at that project's place on the floor and moves
 ## with the camera. A HUD slot stays fixed on screen.
 const WORLD_PROJECT := "world.project:"
+## How thick the halo around a world view's text is, in screen pixels.
+const FLOOR_TEXT_HALO := 6
 
 ## A plugin asked the camera to fly to a project's place.
 signal pan_to(project: String)
@@ -222,7 +225,9 @@ func _open(id: String, slot: String) -> void:
 			views.erase(id)
 			view.close()
 			return
-		holder.add_child(view.root)
+		var list := world_list(holder)
+		list.add_child(view.root)
+		_order(list, id, view.root)
 
 
 ## Stands a view in its place in a slot's list: by view id, so the order of a
@@ -244,16 +249,23 @@ func _project_of_slot(slot: String) -> String:
 	return slot.trim_prefix(WORLD_PROJECT)
 
 
-## The container a project's world views go in, made on the first one.
+## The container a project's world views go in, made on the first one: a
+## Node2D at the project's place, holding one list that stands the views one
+## under the other, as a HUD slot's list does, so two views of one project
+## share its place without drawing over each other.
 func _world_of(project: String) -> Node:
 	if _worlds.has(project):
 		return _worlds[project]
-	var holder := Node2D.new()
-	holder.name = "World_" + project
 	if world == null:
 		# Without a world the view has nowhere to stand. It is dropped, and the
 		# host mounts it again on the next connection.
 		return null
+	var holder := Node2D.new()
+	holder.name = "World_" + project
+	var list := VBoxContainer.new()
+	list.name = "Views"
+	list.theme = _floor_text_theme()
+	holder.add_child(list)
 	world.add_child(holder)
 	_worlds[project] = holder
 	_place_world(project)
@@ -264,10 +276,26 @@ func _world_of(project: String) -> Node:
 
 
 ## The holder of each project's world views, by project name: a Node2D in the
-## flat plane whose Control children are the views. The canvas places them
-## among its labels, shows the ones that fit, and hides the rest.
+## flat plane whose one Control child (`world_list`) stands the views. The
+## canvas places them among its labels, shows the ones that fit, and hides the
+## rest.
 func world_views() -> Dictionary:
 	return _worlds
+
+
+## The list in a world holder that stands its views one under the other.
+static func world_list(holder: Node2D) -> Control:
+	return holder.get_node("Views")
+
+
+## Text standing on the floor has no panel behind it, so it wears a halo of
+## the floor's colour: it reads over a tower, a belt or another region's plate.
+static func _floor_text_theme() -> Theme:
+	var theme := Theme.new()
+	for type in ["Label", "Button", "LinkButton"]:
+		theme.set_constant("outline_size", type, FLOOR_TEXT_HALO)
+		theme.set_color("font_outline_color", type, Colours.role("floor"))
+	return theme
 
 
 ## The screen rectangles the views in the HUD slots take, which the floor's
@@ -289,13 +317,7 @@ func hud_rects() -> Array:
 func world_headers() -> Dictionary:
 	var headers := {}
 	for project in _worlds:
-		var holder: Node2D = _worlds[project]
-		var tall := 0.0
-		for child in holder.get_children():
-			var control := child as Control
-			if control == null:
-				continue
-			tall = maxf(tall, control.size.y)
+		var tall: float = world_list(_worlds[project]).get_combined_minimum_size().y
 		if tall > 0.0:
 			# The holder is scaled by the camera's zoom, so the view's size on
 			# the screen is the same whatever the zoom: the band it needs in
@@ -329,7 +351,7 @@ func _close(id: String) -> void:
 	# A world container with nothing in it goes, so a closed view leaves no
 	# empty box on the floor.
 	var project := _project_of_slot(view.slot)
-	if project != "" and _worlds.has(project) and _worlds[project].get_child_count() == 0:
+	if project != "" and _worlds.has(project) and world_list(_worlds[project]).get_child_count() == 0:
 		_worlds[project].queue_free()
 		_worlds.erase(project)
 	var had_badges: bool = not view.badges().is_empty()

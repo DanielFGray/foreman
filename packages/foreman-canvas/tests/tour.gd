@@ -318,9 +318,10 @@ func check_labels(band: String) -> void:
 	var roots := []
 	var holders: Dictionary = canvas.plugins.world_views()
 	for project in holders:
-		for child in holders[project].get_children():
+		for child in canvas.plugins.world_list(holders[project]).get_children():
 			if child is Control and child.visible and holders[project].visible:
-				roots.append(Rect2(canvas.flat_to_screen(holders[project].position) + child.position, child.size))
+				var xf: Transform2D = child.get_global_transform_with_canvas()
+				roots.append(Rect2(xf.origin, child.size * xf.get_scale()))
 	var stacked := 0
 	for i in roots.size():
 		for j in range(i + 1, roots.size()):

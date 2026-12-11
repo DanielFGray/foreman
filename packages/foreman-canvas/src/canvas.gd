@@ -472,13 +472,11 @@ func _world_view_items() -> Array:
 	var holders: Dictionary = plugins.world_views()
 	for project in holders:
 		var holder: Node2D = holders[project]
-		var content := Rect2()
-		for child in holder.get_children():
-			var control := child as Control
-			# A view with nothing to show hides its own root (plugin_view.gd).
-			if control != null and control.visible:
-				content = control.get_rect() if content.size == Vector2.ZERO else content.merge(control.get_rect())
-		if content.size == Vector2.ZERO:
+		# A view with nothing to show hides its own root (plugin_view.gd), and
+		# the list gives a hidden view no room.
+		var list: Control = plugins.world_list(holder)
+		var content := Rect2(list.position, list.get_combined_minimum_size())
+		if content.size.y <= 0.0:
 			continue
 		# The holder is scaled by 1 / zoom, so its content keeps its size in
 		# screen pixels.
