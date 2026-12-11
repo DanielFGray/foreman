@@ -11,18 +11,20 @@ import { exhausted, freeAt, type Usage } from "./quota.ts";
  */
 export const resetsLabel = (at: Date, now: Date = new Date()): string => {
   const minutes = Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 60000));
+  return `in ${Duration.format(Duration.minutes(minutes))} at ${clockLabel(at, now)}`;
+};
+
+/** An instant in local time, "11:23 PM", with the date when it is not today. */
+export const clockLabel = (at: Date, now: Date = new Date()): string => {
   const sameDay =
     at.getFullYear() === now.getFullYear() &&
     at.getMonth() === now.getMonth() &&
     at.getDate() === now.getDate();
-  return `in ${Duration.format(Duration.minutes(minutes))} at ${DateTime.formatLocal(
-    DateTime.makeUnsafe(at),
-    {
-      ...(sameDay ? {} : { month: "short", day: "numeric" }),
-      hour: "numeric",
-      minute: "2-digit",
-    },
-  )}`;
+  return DateTime.formatLocal(DateTime.makeUnsafe(at), {
+    ...(sameDay ? {} : { month: "short", day: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
 };
 
 /**

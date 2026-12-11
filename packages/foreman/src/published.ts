@@ -83,6 +83,16 @@ export const publishedOf = (
         usedPercent,
         resetsAt: resetsAt === undefined ? null : resetsAt.toISOString(),
       })),
+      onBreak:
+        account.onBreak === undefined
+          ? null
+          : {
+              until: account.onBreak.until.toISOString(),
+              windows: account.onBreak.windows.map((over) => ({
+                ...over,
+                until: over.until.toISOString(),
+              })),
+            },
       rungs: account.rungs,
       reviewers: account.reviewers,
     })),

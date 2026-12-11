@@ -131,7 +131,12 @@ export const isMetered = (seat: Seat): boolean => !seat.unmetered;
  */
 export type Choice =
   | { readonly _tag: "Dispatch"; readonly rung: Rung }
-  | { readonly _tag: "Waiting"; readonly walled: ReadonlyArray<string> }
+  | {
+      readonly _tag: "Waiting";
+      readonly walled: ReadonlyArray<string>;
+      /** The rungs the task would take, held back because their account is on break (`paced`). Empty when none is. */
+      readonly onBreak: ReadonlyArray<string>;
+    }
   | { readonly _tag: "Yours" };
 
 /**
@@ -163,11 +168,12 @@ export type LastStarts = ReadonlyMap<string, Date>;
  * wallet, answered by the next reading, not by which model happened to be first
  * in the list.
  *
- * `paced` names the rungs whose account is on pace to run out before its window
- * resets (`overPace`). Among the peers of the lowest level a rung off that set
- * is taken first; an over-pace rung is still taken when it is the only peer
- * left, and a higher level is never reached to avoid one. Another preference,
- * never a wall.
+ * `paced` names the rungs whose account is on break (`breakOf`): its spend is
+ * ahead of its clock. A rung on that set starts no new work. When every peer of
+ * the lowest level is on it the answer is `Waiting`, and a higher level is
+ * never reached to get round the break. A break is the account's own pace, not
+ * evidence about a model, so the task records nothing and the ordinary rung is
+ * chosen again once the clock has caught up.
  *
  * It can never turn a `Dispatch` into a `Waiting`: when every affordable rung
  * draws on an account already spent this tick, the first affordable rung in
@@ -192,13 +198,18 @@ export const authorFor = (
   );
   const peers = affordable.filter((candidate) => candidate.level === affordable[0]?.level);
   const onPace = peers.filter((candidate) => !paced.has(candidate.name));
-  const preferred = onPace.length > 0 ? onPace : peers;
+  if (peers.length > 0 && onPace.length === 0) {
+    return { _tag: "Waiting", walled: [], onBreak: peers.map((candidate) => candidate.name) };
+  }
   const undrawn = (candidate: Rung) => !drawn.has(providerOf(candidate) ?? "");
-  const rung = preferred.find(undrawn) ?? affordable.find(undrawn) ?? preferred[0];
+  const rung =
+    onPace.find(undrawn) ??
+    affordable.find((candidate) => undrawn(candidate) && !paced.has(candidate.name)) ??
+    onPace[0];
   if (rung !== undefined) return { _tag: "Dispatch", rung };
   return candidates.length === 0
     ? { _tag: "Yours" }
-    : { _tag: "Waiting", walled: candidates.map((candidate) => candidate.name) };
+    : { _tag: "Waiting", walled: candidates.map((candidate) => candidate.name), onBreak: [] };
 };
 
 /**

@@ -5,13 +5,14 @@ import {
   boundedBy,
   exhausted,
   freeAt,
-  overPace,
+  breakOf,
   pacedSeats,
-  PACE_MIN_ELAPSED,
-  windowOverPace,
+  PACE_FLOOR_PERCENT,
+  windowBreak,
   heldWhileSpent,
   QuotaError,
   type Spent,
+  type Allowance,
   type Usage,
   windowName,
 } from "./quota.ts";
@@ -195,29 +196,47 @@ describe("pace", () => {
     resetsAt: new Date(now.getTime() + hours * HOUR * (1 - elapsed)),
   });
 
+  const over = (allowance: Allowance) => windowBreak(allowance, now) !== undefined;
+
   test("a window spending faster than the clock is over pace", () => {
-    expect(windowOverPace(window(5, 0.5, 60), now)).toBe(true);
-    expect(windowOverPace(window(5, 0.5, 40), now)).toBe(false);
+    expect(over(window(5, 0.5, 60))).toBe(true);
+    expect(over(window(5, 0.5, 40))).toBe(false);
   });
 
   test("a window exactly on pace is not over it", () => {
-    expect(windowOverPace(window(5, 0.5, 50), now)).toBe(false);
+    expect(over(window(5, 0.5, 50))).toBe(false);
   });
 
-  test("the early window is not judged", () => {
-    expect(windowOverPace(window(5, PACE_MIN_ELAPSED / 2, 40), now)).toBe(false);
-    expect(windowOverPace(window(5, PACE_MIN_ELAPSED + 0.01, 40), now)).toBe(true);
+  test("the first 10% of an allowance is free whatever the clock says", () => {
+    expect(PACE_FLOOR_PERCENT).toBe(10);
+    // 5% of the window has passed: 9% used is inside the floor, 12% is over it.
+    expect(over(window(168, 0.05, 9))).toBe(false);
+    expect(over(window(168, 0.05, 10))).toBe(false);
+    expect(over(window(168, 0.05, 12))).toBe(true);
+  });
+
+  test("a window is judged from its start, with no warm-up", () => {
+    expect(over(window(5, 0.02, 11))).toBe(true);
+    expect(over(window(5, 0.2, 21))).toBe(true);
+    expect(over(window(5, 0.2, 19))).toBe(false);
   });
 
   test("a window with no known length or reset has no pace", () => {
-    expect(windowOverPace({ ...window(5, 0.5, 90), minutes: undefined }, now)).toBe(false);
-    expect(windowOverPace({ ...window(5, 0.5, 90), resetsAt: undefined }, now)).toBe(false);
+    expect(over({ ...window(5, 0.5, 90), minutes: undefined })).toBe(false);
+    expect(over({ ...window(5, 0.5, 90), resetsAt: undefined })).toBe(false);
   });
 
   test("a window already past its reset is never over pace below the wall", () => {
-    expect(
-      windowOverPace({ ...window(5, 0.5, 99), resetsAt: new Date(now.getTime() - 1) }, now),
-    ).toBe(false);
+    expect(over({ ...window(5, 0.5, 99), resetsAt: new Date(now.getTime() - 1) })).toBe(false);
+  });
+
+  test("the break ends when the elapsed fraction reaches the used fraction", () => {
+    const week = window(168, 0.05, 12);
+    const start = (week.resetsAt as Date).getTime() - 168 * HOUR;
+    expect(windowBreak(week, now)?.until.getTime()).toBe(start + 0.12 * 168 * HOUR);
+    // At that instant the window is on pace again.
+    const later = new Date(start + 0.12 * 168 * HOUR);
+    expect(windowBreak(week, later)).toBeUndefined();
   });
 
   test("over pace exactly when usage exceeds the elapsed fraction, across windows", () => {
@@ -226,24 +245,29 @@ describe("pace", () => {
         for (let used = 0; used < 100; used += 5) {
           // The boundary itself is float-fuzzy: the property holds a hair either side.
           if (Math.abs(used - e * 100) < 0.01) continue;
-          expect(windowOverPace(window(hours, e, used), now)).toBe(used > e * 100);
+          expect(over(window(hours, e, used))).toBe(used > Math.max(e * 100, 10));
         }
       }
     }
   });
 
-  test("an account is over pace when any window is", () => {
-    expect(overPace(usage([window(5, 0.5, 10), window(168, 0.5, 80)]), now)).toBe(true);
-    expect(overPace(usage([window(5, 0.5, 10), window(168, 0.5, 20)]), now)).toBe(false);
+  test("an account is on break until the latest end over its windows that are over pace", () => {
+    const short = window(5, 0.5, 60);
+    const long = window(168, 0.5, 80);
+    const found = breakOf(usage([short, long, window(24, 0.5, 20)]), now);
+    expect(found?.windows).toHaveLength(2);
+    expect(found?.until).toEqual(windowBreak(long, now)?.until);
+    expect(breakOf(usage([window(5, 0.5, 10), window(168, 0.5, 20)]), now)).toBeUndefined();
   });
 
-  test("an unreadable account (no windows) is on pace", () => {
-    expect(overPace(usage([]), now)).toBe(false);
+  test("an unreadable account (no windows) is not on break", () => {
+    expect(breakOf(usage([]), now)).toBeUndefined();
   });
 
-  test("pacedSeats collects the seats of over-pace accounts only", () => {
-    const hot = { overPace: true, rungs: ["a"], reviewers: ["ra"] };
-    const cool = { overPace: false, rungs: ["b"], reviewers: ["rb"] };
+  test("pacedSeats collects the seats of accounts on break only", () => {
+    const onBreak = breakOf(usage([window(5, 0.5, 80)]), now);
+    const hot = { onBreak, rungs: ["a"], reviewers: ["ra"] };
+    const cool = { onBreak: undefined, rungs: ["b"], reviewers: ["rb"] };
     expect(pacedSeats([hot, cool])).toEqual({ author: new Set(["a"]), review: new Set(["ra"]) });
   });
 });

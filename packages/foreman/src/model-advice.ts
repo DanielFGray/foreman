@@ -15,7 +15,7 @@ import {
   rungsOn,
 } from "./ladder.ts";
 import type { Allowance, Usage } from "./quota.ts";
-import { exhausted, freeAt, overPace, pacedSeats, walledSeats } from "./quota.ts";
+import { breakOf, exhausted, freeAt, pacedSeats, walledSeats } from "./quota.ts";
 
 /** USD per million tokens. Absence means the catalog states no rate. */
 export const RateSheet = S.Struct({
@@ -509,9 +509,12 @@ export const advise = (
         candidate: Option.fromNullishOr(candidates.find((c) => c.rung === rung.name)),
         rule: LADDER_RULE,
       }),
-      Waiting: ({ walled }) => ({
+      Waiting: ({ walled, onBreak }) => ({
         candidate: Option.none<AdviceCandidate>(),
-        rule: `every author rung at or above the floor is on a spent account: ${walled.join(", ")}`,
+        rule:
+          onBreak.length > 0
+            ? `every author rung of the lowest level at or above the floor is on an account on break: ${onBreak.join(", ")}`
+            : `every author rung at or above the floor is on a spent account: ${walled.join(", ")}`,
       }),
       Yours: () => ({
         candidate: Option.none<AdviceCandidate>(),
@@ -593,8 +596,8 @@ const buildCandidate = (
 /**
  * The rung dispatch would give a task that `failures` failed: `authorFor` over
  * the ladder, passing over the rungs a spent account stops, read from the same
- * account readings dispatch takes (`walledSeats`), and preferring rungs off an
- * over-pace account at `now` (`pacedSeats`). An account with no reading walls
+ * account readings dispatch takes (`walledSeats`), and holding back the rungs of an
+ * account on break at `now` (`pacedSeats`). An account with no reading walls
  * nothing and has no pace, as in dispatch.
  *
  * No task is in hand, so no usage wall on a task's own runs (`walledBy`) applies,
@@ -615,7 +618,7 @@ export const ladderChoice = (
           ...usage,
           rungs: rungsOn(ladder, provider),
           reviewers: [],
-          overPace: overPace(usage, now),
+          onBreak: breakOf(usage, now),
         },
       ],
     }),

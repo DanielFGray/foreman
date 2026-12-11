@@ -320,10 +320,20 @@ class World {
       ),
     spawn: (
       target: Worker,
-      options: { role: AgentRole; kind: string; model: string | undefined; prompt: string },
+      options: {
+        role: AgentRole;
+        kind: string;
+        model: string | undefined;
+        prompt: string;
+      },
     ) =>
       this.spawnFails.has(target.task)
-        ? Effect.fail(new FleetError({ operation: "spawn", detail: "harness would not start" }))
+        ? Effect.fail(
+            new FleetError({
+              operation: "spawn",
+              detail: "harness would not start",
+            }),
+          )
         : this.write("fleet.spawn", () => {
             this.spawned.push([target.task, options.role]);
             this.prompts.push(options.prompt);
@@ -331,7 +341,11 @@ class World {
               state: "working",
               since: undefined,
             });
-            this.workers.set(target.task, { ...target, roles, state: "working" });
+            this.workers.set(target.task, {
+              ...target,
+              roles,
+              state: "working",
+            });
             return { kind: options.kind, model: options.model };
           }),
     roster: Effect.sync(() => {
@@ -374,7 +388,10 @@ class World {
     refresh: (project) =>
       this.unreachable.has(project)
         ? Effect.fail(
-            new TrackerError({ command: `read ${project}`, detail: "tracker unreachable" }),
+            new TrackerError({
+              command: `read ${project}`,
+              detail: "tracker unreachable",
+            }),
           )
         : Effect.void,
     lookup: () => Effect.die("unused"),
@@ -443,7 +460,10 @@ class World {
       const task = this.tasks.get(id);
       return task === undefined
         ? Effect.fail(
-            new TrackerError({ command: `show ${id}`, detail: "no such task in the store" }),
+            new TrackerError({
+              command: `show ${id}`,
+              detail: "no such task in the store",
+            }),
           )
         : Effect.succeed(task);
     },
@@ -480,7 +500,10 @@ class World {
           }).pipe(
             Effect.andThen(
               Effect.fail(
-                new TrackerError({ command: `done ${id}`, detail: "tracker unreachable" }),
+                new TrackerError({
+                  command: `done ${id}`,
+                  detail: "tracker unreachable",
+                }),
               ),
             ),
           )
@@ -506,7 +529,11 @@ class World {
           author: endings.author ?? "released",
           review: endings.review ?? "released",
         });
-        this.update(id, (task) => ({ ...task, status: "open", parked: reason }));
+        this.update(id, (task) => ({
+          ...task,
+          status: "open",
+          parked: reason,
+        }));
       }),
     markFailure: (id: string, rung: string) =>
       this.write("records.markFailure", () =>
@@ -514,7 +541,11 @@ class World {
           ...task,
           charges: [
             ...task.charges,
-            { rung, run: Option.fromNullishOr(newestRun(task)), forgiven: false },
+            {
+              rung,
+              run: Option.fromNullishOr(newestRun(task)),
+              forgiven: false,
+            },
           ],
         })),
       ),
@@ -587,7 +618,12 @@ class World {
         this.clean === "held"
           ? { _tag: "Held", reason: "noBranch", detail: "held" }
           : this.checkedOut !== undefined
-            ? { _tag: "Held", reason: "busy", detail: "busy", branch: this.checkedOut }
+            ? {
+                _tag: "Held",
+                reason: "busy",
+                detail: "busy",
+                branch: this.checkedOut,
+              }
             : { _tag: "Clean" },
       ),
     changes: () => Effect.sync(() => (this.treeDirty ? ["uncommitted.txt"] : [])),
@@ -957,7 +993,10 @@ describe("Dispatcher tick", () => {
   test("never stops a hand-started author whose turn ended", async () => {
     const task = item("ts-hand", "in_progress", [], "test", [authorDone("cheap")]);
     const world = new World(task);
-    world.workers.set(task.id, { ...worker(task.id, "author", "settled"), owner: "hand" });
+    world.workers.set(task.id, {
+      ...worker(task.id, "author", "settled"),
+      owner: "hand",
+    });
     world.branches.set(`foreman/${task.id}`, {
       branch: `foreman/${task.id}`,
       merged: false,
@@ -1007,7 +1046,10 @@ describe("Dispatcher tick", () => {
     ] as const) {
       const task = item(id, "in_progress", [], "test", [authorRun("cheap")]);
       const world = new World(task);
-      const vanished = { ...worker(task.id, "author", "gone"), repository: "/build/test" };
+      const vanished = {
+        ...worker(task.id, "author", "gone"),
+        repository: "/build/test",
+      };
       world.workers.set(task.id, vanished);
       if (branch) world.branches.set(branch.branch, branch);
 
@@ -1106,7 +1148,12 @@ describe("Dispatcher tick", () => {
     await tick(world);
 
     expect(world.tasks.get(task.id)?.runs).toMatchObject([
-      { role: "author", open: false, ending: Option.some("done"), commit: Option.some("c1") },
+      {
+        role: "author",
+        open: false,
+        ending: Option.some("done"),
+        commit: Option.some("c1"),
+      },
       { role: "review", open: true, commit: Option.some("c1") },
     ]);
   });
@@ -1251,7 +1298,10 @@ describe("Dispatcher tick", () => {
   });
 
   test("does not complete while focused ready work waits for a person", async () => {
-    const focused = { ...item("ts-focus", "open", ["focus"]), parked: "waits for a person" };
+    const focused = {
+      ...item("ts-focus", "open", ["focus"]),
+      parked: "waits for a person",
+    };
     const world = new World(focused);
 
     await tick(world);
@@ -1355,7 +1405,12 @@ describe("Dispatcher tick", () => {
   });
 
   test("a rejected landing returns the task, and a scope dispatches its author at the same rung", async () => {
-    const quiet = { author: "off", climb: "off", review: "off", land: "on" } as const;
+    const quiet = {
+      author: "off",
+      climb: "off",
+      review: "off",
+      land: "on",
+    } as const;
     usePolicy({ slots: 1, default: quiet });
     writeFileSync(
       join(policies, "pipelines.json"),
@@ -1373,7 +1428,10 @@ describe("Dispatcher tick", () => {
       stale: undefined,
       tip: "c1",
     });
-    world.landing = { _tag: "Rejected", detail: "CONFLICT (content): src/a.ts" };
+    world.landing = {
+      _tag: "Rejected",
+      detail: "CONFLICT (content): src/a.ts",
+    };
     world.workers.set(task.id, worker(task.id, "review", "settled"));
 
     await tick(world);
@@ -1394,7 +1452,12 @@ describe("Dispatcher tick", () => {
 });
 
 describe("a landing that returned its task", () => {
-  const quiet = { author: "off", climb: "off", review: "off", land: "on" } as const;
+  const quiet = {
+    author: "off",
+    climb: "off",
+    review: "off",
+    land: "on",
+  } as const;
 
   /** The reading a tick publishes. */
   const readingOf = (world: World) =>
@@ -1455,7 +1518,10 @@ describe("a landing that returned its task", () => {
       stale: { paths: ["src/a.ts"], modifyDelete: false },
       tip: "c1",
     });
-    world.landing = { _tag: "Rejected", detail: "CONFLICT (content): src/a.ts" };
+    world.landing = {
+      _tag: "Rejected",
+      detail: "CONFLICT (content): src/a.ts",
+    };
     world.workers.set(task.id, {
       ...worker(task.id, "review", "settled"),
       repository: "/build/test",
@@ -1516,7 +1582,10 @@ describe("a landing that returned its task", () => {
     const before = world.writes.length;
 
     const answered = answer(world, task.id, "requeueFresh", performRequeueFresh, () => {
-      world.tasks.set(task.id, { ...world.tasks.get(task.id)!, status: "in_progress" });
+      world.tasks.set(task.id, {
+        ...world.tasks.get(task.id)!,
+        status: "in_progress",
+      });
     });
 
     await expect(answered).rejects.toThrow("is in_progress now");
@@ -1666,7 +1735,10 @@ describe("naming an exit", () => {
 
   test("reads the checkouts directory from the Paths service it is given", async () => {
     const base = resolve();
-    const paths = Layer.succeed(Paths, { ...base, checkouts: "/scratch/checkouts" });
+    const paths = Layer.succeed(Paths, {
+      ...base,
+      checkouts: "/scratch/checkouts",
+    });
     const task = item("ts-paths", "open", []);
     const world = new World(task);
 
@@ -1723,7 +1795,10 @@ describe("starting an author by hand", () => {
     const task = item("ts-hand", "open", []);
     const world = new World(task);
 
-    expect(await author(world, task, Option.none())).toEqual({ _tag: "Started", rung: "cheap" });
+    expect(await author(world, task, Option.none())).toEqual({
+      _tag: "Started",
+      rung: "cheap",
+    });
     expect(world.spawned).toEqual([[task.id, "author"]]);
   });
 
@@ -1752,7 +1827,10 @@ describe("starting an author by hand", () => {
   });
 
   test("starts nothing for a task every rung has failed, and says the ladder is spent", async () => {
-    const task = { ...item("ts-spent", "open", []), charges: [charged("cheap")] };
+    const task = {
+      ...item("ts-spent", "open", []),
+      charges: [charged("cheap")],
+    };
     const world = new World(task);
 
     expect(await author(world, task, Option.none())).toEqual({
@@ -1799,8 +1877,14 @@ describe("a fleet that is not running", () => {
       world.branches.set(`foreman/${task.id}`, unmerged(task.id));
     }
     // Empty, so the settle pass records the run and sends the task back.
-    world.branches.set("foreman/ts-settled", { ...unmerged("ts-settled"), empty: true });
-    world.branches.set("foreman/ts-swept", { ...unmerged("ts-swept"), merged: true });
+    world.branches.set("foreman/ts-settled", {
+      ...unmerged("ts-settled"),
+      empty: true,
+    });
+    world.branches.set("foreman/ts-swept", {
+      ...unmerged("ts-swept"),
+      merged: true,
+    });
     return world;
   };
 
@@ -1860,14 +1944,21 @@ describe("a fleet that is not running", () => {
   test("a running tick drops a scope whose task is closed or gone, and keeps an open one", async () => {
     usePolicy({
       slots: 5,
-      default: { author: "off", climb: "off", review: "off", land: "on" } as const,
+      default: {
+        author: "off",
+        climb: "off",
+        review: "off",
+        land: "on",
+      } as const,
       scopes: { "ts-nowhere": { land: "on" }, "ts-queued": { author: "on" } },
     });
     const world = busy();
 
     await tick(world);
 
-    expect(JSON.parse(policyText()).scopes).toEqual({ "ts-queued": { author: "on" } });
+    expect(JSON.parse(policyText()).scopes).toEqual({
+      "ts-queued": { author: "on" },
+    });
   });
 
   test("a project whose tracker does not answer takes no step and orphans no worker", async () => {
@@ -1903,7 +1994,11 @@ describe("a fleet that is not running", () => {
     const world = busy();
     world.answerGh = (args) =>
       args.join(" ") === "auth status"
-        ? { exitCode: 1, stdout: "", stderr: "You are not logged into any GitHub hosts." }
+        ? {
+            exitCode: 1,
+            stdout: "",
+            stderr: "You are not logged into any GitHub hosts.",
+          }
         : { exitCode: 0, stdout: "", stderr: "" };
 
     // A one-shot reading never runs the loop, so it asks nothing of gh's sign-in.
@@ -1944,7 +2039,10 @@ describe("a fleet that is not running", () => {
     const world = new World(ours, byHand);
     // The coordinator's agent exited: reclaim reads a gone worker as a vanished
     // one, but a hand-started worker is never foreman's to reclaim.
-    world.workers.set(byHand.id, { ...worker(byHand.id, "author", "gone"), owner: "hand" });
+    world.workers.set(byHand.id, {
+      ...worker(byHand.id, "author", "gone"),
+      owner: "hand",
+    });
 
     await tick(world);
 
@@ -2060,6 +2158,9 @@ describe("a spent account and the reviewers", () => {
 
   /** Two rungs on two accounts, so a wall on one leaves the other spendable. */
   const layerFor = (world: World, spent: ReadonlyArray<string>) =>
+    layerOn(world, quotaSpending(spent));
+
+  const layerOn = (world: World, quota: Layer.Layer<Quota>) =>
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
@@ -2079,7 +2180,7 @@ describe("a spent account and the reviewers", () => {
         Layer.succeed(Tracker, world.tracker),
         Layer.succeed(Repository, world.repository),
         world.github,
-        quotaSpending(spent),
+        quota,
         fakeMachine,
         prompts,
         BunServices.layer,
@@ -2219,7 +2320,10 @@ describe("a spent account and the reviewers", () => {
   });
 
   test("takes the rung above a recorded failure", async () => {
-    const world = new World({ ...item("ts-failed", "open", []), charges: [charged("cheap")] });
+    const world = new World({
+      ...item("ts-failed", "open", []),
+      charges: [charged("cheap")],
+    });
     await tickWith(world, []);
 
     expect(authoredBy(world.tasks.get("ts-failed")!)).toBe("dear");
@@ -2244,6 +2348,111 @@ describe("a spent account and the reviewers", () => {
     expect(world.tasks.get("ts-broke")?.labels).toEqual([]);
     expect(world.tasks.get("ts-broke")?.charges).toEqual([]);
     expect(world.tasks.get("ts-broke")?.parked).toBeUndefined();
+  });
+
+  describe("a break", () => {
+    const WEEK = 7 * 24 * 60 * 60_000;
+    const sinceStart = (used: number, elapsed: number) => ({ used, elapsed });
+
+    /**
+     * A Quota where every account (or each of `only`) has spent `used` percent of a week that is
+     * `elapsed` of the way through, judged against the clock the tick reads.
+     */
+    const weekAt = (
+      clock: () => number,
+      { used, elapsed }: { used: number; elapsed: number },
+      only?: ReadonlyArray<string>,
+    ) =>
+      Layer.succeed(Quota, {
+        usage: (provider: string) =>
+          Effect.succeed({
+            provider,
+            plan: undefined,
+            allowances:
+              only !== undefined && !only.includes(provider)
+                ? []
+                : [
+                    {
+                      window: "seven_day",
+                      usedPercent: used,
+                      minutes: WEEK / 60_000,
+                      resetsAt: new Date(clock() + WEEK * (1 - elapsed)),
+                    },
+                  ],
+          }),
+      });
+
+    /** One tick, then the reading it published. */
+    const tickOn = (world: World, quota: Layer.Layer<Quota>) => {
+      usePolicy({ ...ALLOWED, slots: 1 });
+      return Effect.runPromise(
+        Dispatcher.use((dispatcher) =>
+          dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+        ).pipe(Effect.provide(layerOn(world, quota))),
+      );
+    };
+
+    const approved = (id: string) => {
+      const task = item(id, "in_progress", [], "test", [
+        authorDone("cheap"),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]);
+      const world = new World(task);
+      world.branches.set(`foreman/${id}`, {
+        branch: `foreman/${id}`,
+        merged: false,
+        empty: false,
+        stale: undefined,
+        tip: "c1",
+      });
+      return world;
+    };
+
+    test("starts no author while every author seat is on break, and still lands an approved task", async () => {
+      // 12% of the week spent in the first 5.5% of it.
+      const world = approved("ts-lands");
+      world.tasks.set("ts-fresh", item("ts-fresh", "open", []));
+      const state = await tickOn(world, weekAt(Date.now, sinceStart(12, 0.055)));
+
+      expect(world.spawned).toEqual([]);
+      expect(world.tasks.get("ts-fresh")?.status).toBe("open");
+      expect(world.tasks.get("ts-lands")?.status).toBe("done");
+      expect(world.tasks.get("ts-fresh")?.charges).toEqual([]);
+      // The reading carries the break: it ends once 12% of the week has passed.
+      const ends = state.providers.map((provider) => provider.onBreak?.until.getTime());
+      expect(ends).toHaveLength(2);
+      for (const end of ends) {
+        expect(end).toBeGreaterThan(Date.now());
+        expect(end).toBeLessThan(Date.now() + WEEK * 0.07);
+      }
+    });
+
+    test("starts the author once the clock has caught up with the spend", async () => {
+      // The same account 13% of the way through: 12% used is on pace.
+      const world = new World(item("ts-after", "open", []));
+      const state = await tickOn(world, weekAt(Date.now, sinceStart(12, 0.13)));
+
+      expect(world.spawned).toEqual([["ts-after", "author"]]);
+      expect(state.providers.every((provider) => provider.onBreak === undefined)).toBe(true);
+    });
+
+    test("holds a window at 5% elapsed and 9% used off break, and puts it on break at 12% used", async () => {
+      const calm = new World(item("ts-calm", "open", []));
+      await tickOn(calm, weekAt(Date.now, sinceStart(9, 0.05)));
+      expect(calm.spawned).toEqual([["ts-calm", "author"]]);
+
+      const hot = new World(item("ts-hot", "open", []));
+      await tickOn(hot, weekAt(Date.now, sinceStart(12, 0.05)));
+      expect(hot.spawned).toEqual([]);
+    });
+
+    test("does not climb to a dearer level to get round a break", async () => {
+      const world = new World(item("ts-one", "open", []));
+      const quota = weekAt(Date.now, sinceStart(12, 0.055), ["openai"]);
+      await tickOn(world, quota);
+
+      expect(world.spawned).toEqual([]);
+    });
   });
 
   test("dispatches nothing for a task every rung has failed", async () => {
@@ -2297,7 +2506,12 @@ const asksAfter = (world: World) =>
   ).then((state) => state.asks.map(({ task, step, rung }) => ({ task: task.id, step, rung })));
 
 describe("a step set to ask", () => {
-  const off = { author: "off", climb: "off", review: "off", land: "off" } as const;
+  const off = {
+    author: "off",
+    climb: "off",
+    review: "off",
+    land: "off",
+  } as const;
   const unmerged = (task: string): Branch => ({
     branch: `foreman/${task}`,
     merged: false,
@@ -2374,7 +2588,10 @@ describe("a step set to ask", () => {
 
 describe("approving an ask", () => {
   test("writes the task's own mode the next tick takes, and only for the asked step", async () => {
-    usePolicy({ slots: 1, default: { author: "off", climb: "off", review: "ask", land: "ask" } });
+    usePolicy({
+      slots: 1,
+      default: { author: "off", climb: "off", review: "ask", land: "ask" },
+    });
     const task = item("ts-approve-real", "in_progress", [], "test", [authorDone("cheap")]);
     const world = new World(task);
     world.branches.set(`foreman/${task.id}`, {
@@ -2389,7 +2606,12 @@ describe("approving an ask", () => {
 
     await Effect.runPromise(
       Dispatcher.use((dispatcher) =>
-        dispatcher.approve({ task, step: "review", rung: "cheap", sendBack: undefined }),
+        dispatcher.approve({
+          task,
+          step: "review",
+          rung: "cheap",
+          sendBack: undefined,
+        }),
       ).pipe(Effect.provide(layerFor(world))),
     );
 
@@ -2496,7 +2718,10 @@ describe("a usage wall", () => {
   const stoppedOn = (id: string, screen: string, dirty: boolean) => {
     const task = item(id, "in_progress", [], "test", [authorRun("free")]);
     const world = new World(task);
-    world.workers.set(id, { ...worker(id, "author", "settled"), repository: "/build/test" });
+    world.workers.set(id, {
+      ...worker(id, "author", "settled"),
+      repository: "/build/test",
+    });
     if (dirty) world.dirty.add(`/worktree/${id}`);
     world.screens.set(id, screen);
     return world;
@@ -2634,7 +2859,10 @@ describe("a usage wall", () => {
           test: {
             nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
               node.kind === "agent" && node.id === "author"
-                ? { ...node, exits: node.exits.map(({ to: _, ...exit }) => exit) }
+                ? {
+                    ...node,
+                    exits: node.exits.map(({ to: _, ...exit }) => exit),
+                  }
                 : node,
             ),
           },
@@ -2725,7 +2953,10 @@ describe("a policy change", () => {
             Effect.retry(Schedule.spaced("20 millis")),
           );
           const started = Date.now();
-          yield* updatePolicy(policyPath(), (policy) => ({ ...policy, slots: 7 }));
+          yield* updatePolicy(policyPath(), (policy) => ({
+            ...policy,
+            slots: 7,
+          }));
           yield* read.pipe(
             Effect.filterOrFail((s) => s.policy.slots === 7),
             Effect.retry(Schedule.spaced("20 millis")),
@@ -2877,7 +3108,11 @@ describe("change signals", () => {
         }),
       ),
     );
-    const heartbeat = JSON.stringify({ jsonrpc: "2.0", method: "heartbeat", params: { seq: 1 } });
+    const heartbeat = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "heartbeat",
+      params: { seq: 1 },
+    });
     const finished = JSON.stringify({
       jsonrpc: "2.0",
       method: "event",
@@ -2976,7 +3211,10 @@ describe("a route's workspace blocks", () => {
     const world = new World(task);
     const pane = (role: "author" | "review", state: WorkerState) => {
       const current = world.workers.get(task.id)!;
-      const roles = new Map(current.roles).set(role, { state, since: undefined });
+      const roles = new Map(current.roles).set(role, {
+        state,
+        since: undefined,
+      });
       world.workers.set(task.id, { ...current, roles });
     };
 
@@ -2998,7 +3236,9 @@ describe("a route's workspace blocks", () => {
     pane("author", "settled");
     // The author answers the round by naming an exit; its run closed at its
     // first one, so the reviewer's open run is not its to end.
-    expect(await exit(world, task.id, "returned", "author")).toEqual({ _tag: "NoRun" });
+    expect(await exit(world, task.id, "returned", "author")).toEqual({
+      _tag: "NoRun",
+    });
     await tick(world);
     await tick(world);
     await tick(world);
@@ -3112,7 +3352,10 @@ describe("a route's workspace blocks", () => {
       DIRECT.flatMap((node): ReadonlyArray<PipelineNode> =>
         node.kind === "agent" && node.role === "author"
           ? [
-              { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+              {
+                ...node,
+                exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })),
+              },
               { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
               {
                 kind: "command",
@@ -3121,7 +3364,12 @@ describe("a route's workspace blocks", () => {
                 set: { command: "bun run lint" },
                 exits: [
                   { id: "passed", name: "passed", to: "review-gate" },
-                  { id: "failed", name: "failed", to: "queue", fails: "author" },
+                  {
+                    id: "failed",
+                    name: "failed",
+                    to: "queue",
+                    fails: "author",
+                  },
                 ],
               },
             ]
@@ -3129,7 +3377,12 @@ describe("a route's workspace blocks", () => {
       ),
     );
     const task = item("ts-direct-lint", "in_progress", [], "test", [
-      authorRun("cheap", { base: "h0", open: false, ending: "done", commit: "h1" }),
+      authorRun("cheap", {
+        base: "h0",
+        open: false,
+        ending: "done",
+        commit: "h1",
+      }),
     ]);
     const world = new World(task);
     world.headCommit = "h1";
@@ -3147,7 +3400,12 @@ describe("a route's workspace blocks", () => {
   test("direct: an exit after a correction round records the checkout's HEAD", async () => {
     draw(DIRECT);
     const task = item("ts-direct-round", "in_progress", [], "test", [
-      authorRun("cheap", { base: "h0", open: false, ending: "done", commit: "h1" }),
+      authorRun("cheap", {
+        base: "h0",
+        open: false,
+        ending: "done",
+        commit: "h1",
+      }),
       reviewRun("cheap", { commit: "h1" }),
     ]);
     const world = new World(task);
@@ -3167,7 +3425,12 @@ describe("a route's workspace blocks", () => {
   test("direct: a commit after the approval stops the task completing, and it goes to review again", async () => {
     draw(DIRECT);
     const task = item("ts-moved", "in_progress", [], "test", [
-      authorRun("cheap", { base: "h0", open: false, ending: "done", commit: "h1" }),
+      authorRun("cheap", {
+        base: "h0",
+        open: false,
+        ending: "done",
+        commit: "h1",
+      }),
       reviewRun("cheap", { ending: "approved", commit: "h1", open: false }),
     ]);
     const world = new World(task);
@@ -3286,7 +3549,12 @@ describe("a route's workspace blocks", () => {
     expect(world.opened).toEqual(["/build/test"]);
     expect(world.tasks.get(other.id)?.status).toBe("open");
     expect(state.held).toEqual([
-      { project: "test", reason: "busy", detail: "busy", branch: `foreman/${own.id}` },
+      {
+        project: "test",
+        reason: "busy",
+        detail: "busy",
+        branch: `foreman/${own.id}`,
+      },
     ]);
   });
 
@@ -3572,7 +3840,10 @@ describe("a reviewer that stops without naming an exit, and one that names retur
   /** A task whose `reviewer` rung stopped with the pane settled and no verdict. */
   const stopped = (id: string, runs: ReadonlyArray<Run>) => {
     const world = new World(item(id, "in_progress", [], "test", runs));
-    world.workers.set(id, { ...worker(id, "review", "settled"), repository: "/build/test" });
+    world.workers.set(id, {
+      ...worker(id, "review", "settled"),
+      repository: "/build/test",
+    });
     world.branches.set(`foreman/${id}`, {
       branch: `foreman/${id}`,
       merged: false,
@@ -3711,7 +3982,12 @@ describe("a reviewer that stops without naming an exit, and one that names retur
             ...node,
             exits: [
               { id: "approved", name: "approved", to: "land-gate" },
-              { id: "returned", name: "returned", to: "start", fails: "author" as const },
+              {
+                id: "returned",
+                name: "returned",
+                to: "start",
+                fails: "author" as const,
+              },
             ],
           }
         : node,
@@ -3941,7 +4217,10 @@ describe("a drawn pipeline", () => {
       EXAMPLE_PIPELINES.worktree.nodes
         .map((node) =>
           node.kind === "router" && node.id === "retry"
-            ? { ...node, routes: [{ when: "label:hold", to: "operator" }, ...node.routes] }
+            ? {
+                ...node,
+                routes: [{ when: "label:hold", to: "operator" }, ...node.routes],
+              }
             : node,
         )
         .concat([{ kind: "park", id: "operator" }]),
@@ -3960,7 +4239,10 @@ describe("a drawn pipeline", () => {
     beforeEach(() =>
       draw(
         withAuthor((author) => [
-          { ...author, exits: author.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+          {
+            ...author,
+            exits: author.exits.map((exit) => ({ ...exit, to: "lint-gate" })),
+          },
           { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
           {
             kind: "command",
@@ -4328,14 +4610,20 @@ describe("foreman pipeline trace", () => {
   test("a wall moves the author to another account", async () => {
     const trace = await agree(WALLED, EXAMPLE_PIPELINES.worktree, ["wall"]);
     expect(trace.steps[0]?.offers).toContain("wall");
-    expect(trace.steps.at(-1)?.rung).toMatchObject({ _tag: "Dispatch", seat: { name: "dear" } });
+    expect(trace.steps.at(-1)?.rung).toMatchObject({
+      _tag: "Dispatch",
+      seat: { name: "dear" },
+    });
   });
 
   test("a failed check returns the task, and a pass sends it on to review", async () => {
     const trace = await agree(
       THREE,
       withAuthor((author) => [
-        { ...author, exits: author.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+        {
+          ...author,
+          exits: author.exits.map((exit) => ({ ...exit, to: "lint-gate" })),
+        },
         { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
         {
           kind: "command",
@@ -4408,7 +4696,9 @@ describe("a pull-request landing", () => {
     readonly state: "OPEN" | "CLOSED" | "MERGED";
     readonly headRefOid: string;
     readonly mergeStateStatus: string;
-    readonly reviews: ReadonlyArray<{ readonly commit: { readonly oid: string } }>;
+    readonly reviews: ReadonlyArray<{
+      readonly commit: { readonly oid: string };
+    }>;
   }
   const pull = (overrides: Partial<Pull> = {}): Pull => ({
     number: 7,
@@ -4568,7 +4858,12 @@ describe("a pull-request landing", () => {
       { publish: "on", land: "on" },
       {
         projects: {
-          test: { pullRequest: { review: "approve", reviewTokenEnv: "FOREMAN_TEST_REVIEW_TOKEN" } },
+          test: {
+            pullRequest: {
+              review: "approve",
+              reviewTokenEnv: "FOREMAN_TEST_REVIEW_TOKEN",
+            },
+          },
         },
       },
     );
@@ -4587,7 +4882,12 @@ describe("a pull-request landing", () => {
       { publish: "on", land: "on" },
       {
         projects: {
-          test: { pullRequest: { review: "approve", reviewTokenEnv: "FOREMAN_TEST_UNSET" } },
+          test: {
+            pullRequest: {
+              review: "approve",
+              reviewTokenEnv: "FOREMAN_TEST_UNSET",
+            },
+          },
         },
       },
     );
@@ -4804,7 +5104,10 @@ describe("ladder levels", () => {
       Dispatcher.use((dispatcher) => dispatcher.tick).pipe(Effect.provide(layerFor(world))),
     );
   /** A queued task the bottom level has failed. */
-  const pastLow = (id: string) => ({ ...item(id, "open", []), charges: [charged("low")] });
+  const pastLow = (id: string) => ({
+    ...item(id, "open", []),
+    charges: [charged("low")],
+  });
   const authors = (world: World) =>
     [...world.tasks.values()].map((task) => authoredBy(task)).filter((rung) => rung !== undefined);
 
@@ -4828,7 +5131,10 @@ describe("ladder levels", () => {
   });
 
   test("one failure on a peer sends the task past the whole level", async () => {
-    const world = new World({ ...item("ts-up", "open", []), charges: [charged("two")] });
+    const world = new World({
+      ...item("ts-up", "open", []),
+      charges: [charged("two")],
+    });
     await tick(world);
 
     expect(authors(world)).toEqual(["high"]);
@@ -5159,9 +5465,15 @@ describe("the registry decides the project set", () => {
     test("--drain marks the project and ends nothing", async () => {
       const world = claimed();
 
-      expect(await remove(world, "drain")).toMatchObject({ outcome: "Draining", stopped: [] });
+      expect(await remove(world, "drain")).toMatchObject({
+        outcome: "Draining",
+        stopped: [],
+      });
 
-      expect(registration()).toEqual({ checkout: "/build/test", removing: true });
+      expect(registration()).toEqual({
+        checkout: "/build/test",
+        removing: true,
+      });
       expect(world.stopped).toEqual([]);
     });
 
@@ -5180,7 +5492,9 @@ describe("the registry decides the project set", () => {
     });
 
     test("drops the registration at once when nothing is under way", async () => {
-      expect(await remove(new World(), "refuse")).toMatchObject({ outcome: "Removed" });
+      expect(await remove(new World(), "refuse")).toMatchObject({
+        outcome: "Removed",
+      });
     });
 
     test("refuses a project that is not registered", async () => {
@@ -5196,7 +5510,10 @@ describe("the registry decides the project set", () => {
 
   test("a draining project with nothing left drops its registration", async () => {
     const world = new World();
-    usePolicy({ ...ALLOWED, projects: { test: { checkout: "/build/test", removing: true } } });
+    usePolicy({
+      ...ALLOWED,
+      projects: { test: { checkout: "/build/test", removing: true } },
+    });
 
     await tick(world);
 

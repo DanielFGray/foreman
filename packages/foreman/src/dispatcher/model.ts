@@ -10,7 +10,7 @@ import type { PullRequestReading } from "../pull-request-landing.ts";
 import type { EpicProgress, Item } from "../records.ts";
 import type { ProjectHoldReason } from "../repository.ts";
 import type { AgentNode, CommandNode, DoneNode, LandNode, Placement } from "../pipeline.ts";
-import type { Usage } from "../quota.ts";
+import type { Break, Usage } from "../quota.ts";
 import type { Power } from "../power-view.ts";
 
 /** Everything the dashboard draws, and everything the loop decided from. */
@@ -221,8 +221,8 @@ export interface Provider extends Usage {
   /** The reviewers this account stops when spent (`seatsOn`). */
   readonly reviewers: ReadonlyArray<string>;
   readonly unreadable: string | undefined;
-  /** Whether a window of this account is on pace to run out before it resets (`overPace`), judged at the reading. */
-  readonly overPace: boolean;
+  /** Set when the account's spend is ahead of its clock (`breakOf`), judged at the reading: until when, and why. */
+  readonly onBreak: Break | undefined;
 }
 
 /**
