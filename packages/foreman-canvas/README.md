@@ -65,7 +65,12 @@ not a fork build.
 - **Text never draws over text.** Names, stats rows, block ids, task ids and the
   names of cards that are not live are placed by `src/labels.gd` in screen
   pixels, highest priority first; a label that would touch one already placed
-  is dropped. A project's stats row is one label.
+  is dropped. A project's stats row is one label. A plugin's world view (a
+  `world.project:<name>` slot, such as the dashboard's project card) is placed
+  by the same rule, at a priority just above its project's name: a placed view
+  stands in for that project's name and stats labels, and a view that would
+  touch something placed before it is hidden until a later placement fits it,
+  so far out the floor shows as many project cards as fit without overlap.
 
 - **Plugins.** A second socket, `--plugins-url=` (default `ws://127.0.0.1:7342/rpc`), runs the same client against the plugin host. Its `Views` stream feeds `src/plugins.gd`, which keeps one node tree per view (`src/plugin_view.gd`) as Controls in a fixed HUD slot, sends the operator's events (click, input and textarea change, input submit, list and select choice) back as `Event` calls, and runs the plugin's Commands: `PanTo` flies the camera to a project, `FocusTerminal` to a terminal's card with the keyboard on it, `Attach` to a card, waiting for a terminal the floor does not show yet. A `terminal` element in a view holds a card (`src/card.gd`) for its address, fed by the canvas's terminals. With no host listening the canvas runs as before and says so. `scripts/check-wire` compares the plugin requests with rpc.js.
 - **The HUD's edges.** The screen's edges belong to the plugins: the left and the right hold lists, the top and the bottom hold panels. Layout: the top bar is the resource bar with the canvas's status on its right; the left stack is `needs-you` above `open-terminal` and the task list (a slot's views stand in the order of their ids); the right edge is the alert feed and the open panels (ladder, power); the bottom edge is the minimap, the selection (`task-card`) and the command card. Per-project facts stand on the floor, at the project or the token; list rows only name and fly; actions are only on the command card. The canvas's own status is the bar along the top, on the right; the `hud.top` slot takes the left of the top edge. The left and right slots scroll, because a list is as long as the operator's projects. A `text` may name a colour role (`role`), and the canvas colours it with it, so a card's figure wears the colour of the state it stands for; a role the theme lacks leaves the text as it was. A `button` holds text, not elements, so a row of figures and a clickable label are siblings.

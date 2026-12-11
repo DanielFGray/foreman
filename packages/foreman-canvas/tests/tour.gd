@@ -303,10 +303,11 @@ func check_labels(band: String) -> void:
 		for j in range(i + 1, drawn.size()):
 			if drawn[i]["rect"].intersects(drawn[j]["rect"]):
 				clashes += 1
-				printerr("clash at %s: %s %s / %s %s" % [band, drawn[i]["text"], drawn[i]["rect"], drawn[j]["text"], drawn[j]["rect"]])
+				printerr("clash at %s: %s %s / %s %s" % [band, drawn[i]["id"], drawn[i]["rect"], drawn[j]["id"], drawn[j]["rect"]])
 	check("%s: no two labels intersect" % band, clashes == 0, clashes)
 	if band in [Bands.OVERVIEW, Bands.FLOOR]:
-		check("%s: the project's name is drawn" % band, drawn.any(func(l): return l["id"] == "name:" + canvas.project), drawn.map(func(l): return l["id"]))
+		# A plugin's world view, when placed, carries the project's name.
+		check("%s: the project's name is drawn" % band, drawn.any(func(l): return l["id"] in ["name:" + canvas.project, "view:" + canvas.project]), drawn.map(func(l): return l["id"]))
 	var stats := drawn.filter(func(l): return l["kind"] == "stats").map(func(l): return l["id"])
 	check("%s: a project's stats row is drawn once" % band, stats.size() == len(Array(stats).filter(func(id): return stats.count(id) == 1)))
 

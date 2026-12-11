@@ -263,10 +263,11 @@ func _world_of(project: String) -> Node:
 	return holder
 
 
-## The projects a world view stands at: the canvas does not draw those
-## projects' names over the view, because the view carries the name.
-func world_projects() -> Array:
-	return _worlds.keys()
+## The holder of each project's world views, by project name: a Node2D in the
+## flat plane whose Control children are the views. The canvas places them
+## among its labels, shows the ones that fit, and hides the rest.
+func world_views() -> Dictionary:
+	return _worlds
 
 
 ## How tall each project's header band must be, in world units, so the world

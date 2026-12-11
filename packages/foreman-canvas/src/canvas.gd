@@ -430,18 +430,24 @@ func _stand_towers() -> void:
 			_towers.erase(id)
 
 
-## Lays the labels out again when the camera or the scene changed since the last
-## time: the placer works in screen pixels, so a camera move changes its answer.
+## Lays the labels and the plugins' world views out again when the camera, the
+## scene or a view's size changed since the last time: the placer works in
+## screen pixels, so a camera move changes its answer. A world view the placer
+## drops is hidden until a placement shows it again.
 func _place_labels() -> void:
 	if _scene.is_empty():
 		return
 	var obstacles := _live_boxes()
-	var key := [pos, zoom, _scene["labels"].size(), _selected_label(), obstacles]
+	var views := _world_view_items()
+	var key := [pos, zoom, _scene["labels"].size(), _selected_label(), obstacles, views]
 	if key == _labelled:
 		return
 	_labelled = key
 	var size := get_viewport_rect().size
-	labels.place(_scene["labels"], func(p: Vector2) -> Vector2: return world_to_screen(p), Rect2(Vector2.ZERO, size), _hidden_labels(), obstacles)
+	labels.place(_scene["labels"] + views, func(p: Vector2) -> Vector2: return world_to_screen(p), Rect2(Vector2.ZERO, size), obstacles)
+	var holders: Dictionary = plugins.world_views()
+	for project in holders:
+		holders[project].visible = labels.shows("view:" + project)
 
 
 ## The screen rectangles of the live cards: they draw their own text.
@@ -454,12 +460,35 @@ func _live_boxes() -> Array:
 	return boxes
 
 
-## Ids of labels to leave out: a project whose world view carries its name.
-func _hidden_labels() -> Dictionary:
-	var hidden := {}
-	for name in plugins.world_projects():
-		hidden["name:" + name] = true
-	return hidden
+## Each plugin world view as an item for the label placer: its screen
+## rectangle, a priority just above its project's name (it carries the name,
+## and the needs-you count when there is one), and the name and stats labels
+## it stands in for.
+func _world_view_items() -> Array:
+	var needs := {}
+	for tower in _scene["towers"]:
+		if tower["kind"] == "project":
+			needs[tower["project"]] = tower["needs"]
+	var out := []
+	var holders: Dictionary = plugins.world_views()
+	for project in holders:
+		var holder: Node2D = holders[project]
+		var content := Rect2()
+		for child in holder.get_children():
+			var control := child as Control
+			if control != null:
+				content = control.get_rect() if content.size == Vector2.ZERO else content.merge(control.get_rect())
+		if content.size == Vector2.ZERO:
+			continue
+		# The holder is scaled by 1 / zoom, so its content keeps its size in
+		# screen pixels.
+		var at := flat_to_screen(holder.position) + content.position
+		out.append({
+			"id": "view:" + project, "kind": "view", "rect": Rect2(at, content.size),
+			"priority": (FloorScene.P_NEEDS if needs.get(project, 0) > 0 else FloorScene.P_PROJECT) + 1,
+			"covers": ["name:" + project, "stats:" + project],
+		})
+	return out
 
 
 func _selected_label() -> String:
