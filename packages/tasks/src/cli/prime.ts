@@ -38,7 +38,10 @@ with no task needs no \`tasks\` entry.
 ## Filing conventions
 
 - Work the user asked for, or confirmed at the end of a design talk, is authorised: file
-  it at \`open\` (the default). File at \`--status proposed\` only work an agent thought of
+  it at \`open\` (the default). A defect found while working is authorised too: something
+  that does not work as designed or documented. Check the backlog for a task that already
+  describes it, then file it at \`open\` with \`-l bug\` or \`-l papercut\`. File at
+  \`--status proposed\` only a new feature, refactor or design change an agent thought of
   that the user has not approved; file at \`--status draft\` work still being scoped. A
   first-line apology does not keep a task out of
   \`tasks ready\`: it filters on status, never on the description. Promote with
