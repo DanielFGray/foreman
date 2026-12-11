@@ -36,10 +36,13 @@ export const DEFAULT_SERVE_URL = "ws://127.0.0.1:7341/rpc";
  * Foreman's factory reading: the latest value at once, then each change. The
  * stream stays open for as long as the service is provided.
  */
-export const Factory = pluginService<Stream.Stream<FactoryView>>("foreman/Factory");
+export const Factory =
+  pluginService<Stream.Stream<FactoryView>>("foreman/Factory");
 
 /** Asks `foreman serve` for the production reading under a query; the failure is its reason in words. */
-export type AskProduction = (query: ProductionQuery) => Effect.Effect<ProductionView, string>;
+export type AskProduction = (
+  query: ProductionQuery,
+) => Effect.Effect<ProductionView, string>;
 
 /**
  * The `Production` call of serve's UI contract, for as long as the connection
@@ -48,9 +51,12 @@ export type AskProduction = (query: ProductionQuery) => Effect.Effect<Production
 export const Production = pluginService<AskProduction>("foreman/Production");
 
 /** A row action did not run: foreman refused it, failed it, or did not answer. */
-export class TaskActionFailed extends Schema.TaggedError<TaskActionFailed>()("TaskActionFailed", {
-  detail: Schema.String,
-}) {
+export class TaskActionFailed extends Schema.TaggedError<TaskActionFailed>()(
+  "TaskActionFailed",
+  {
+    detail: Schema.String,
+  },
+) {
   override get message() {
     return this.detail;
   }
@@ -61,10 +67,15 @@ export class TaskActionFailed extends Schema.TaggedError<TaskActionFailed>()("Ta
  * for task `id`, the call the herdr floor's action chips send.
  */
 export interface TaskActionRunner {
-  readonly run: (id: string, action: RowAction) => Effect.Effect<void, TaskActionFailed>;
+  readonly run: (
+    id: string,
+    action: RowAction,
+  ) => Effect.Effect<void, TaskActionFailed>;
 }
 
-export const TaskActions = pluginService<TaskActionRunner>("foreman/TaskActions");
+export const TaskActions = pluginService<TaskActionRunner>(
+  "foreman/TaskActions",
+);
 
 /**
  * The policy verbs the operator's own click may send: pause or resume the
@@ -146,12 +157,16 @@ const connectOnce = (
   Effect.gen(function* () {
     const client = yield* RpcClient.make(UiContract);
     const ready = yield* Deferred.make<FactoryView>();
-    const latest = yield* SubscriptionRef.make<FactoryView | undefined>(undefined);
+    const latest = yield* SubscriptionRef.make<FactoryView | undefined>(
+      undefined,
+    );
     const upstream = client
       .Factory()
       .pipe(
         Stream.runForEach((view) =>
-          SubscriptionRef.set(latest, view).pipe(Effect.andThen(Deferred.succeed(ready, view))),
+          SubscriptionRef.set(latest, view).pipe(
+            Effect.andThen(Deferred.succeed(ready, view)),
+          ),
         ),
       );
     // The upstream ending, by failure or otherwise, is the connection dropping.
@@ -182,13 +197,19 @@ const connectOnce = (
               .PolicyResume({ project: Option.none() })
               .pipe(Effect.asVoid, Effect.mapError(failed)),
             setSlots: (count) =>
-              client.PolicySlots({ count }).pipe(Effect.asVoid, Effect.mapError(failed)),
+              client
+                .PolicySlots({ count })
+                .pipe(Effect.asVoid, Effect.mapError(failed)),
           },
           actions: {
             run: (id, action) =>
               client
                 .TaskAction({ id, action })
-                .pipe(Effect.mapError((error) => new TaskActionFailed({ detail: error.message }))),
+                .pipe(
+                  Effect.mapError(
+                    (error) => new TaskActionFailed({ detail: error.message }),
+                  ),
+                ),
           },
         }).pipe(Effect.andThen(Effect.never)),
       ),

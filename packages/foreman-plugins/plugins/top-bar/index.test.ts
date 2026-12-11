@@ -3,7 +3,10 @@ import { Effect, Scope, Stream } from "effect";
 import type { FactoryView } from "foreman/factory-view";
 import { HEAVY } from "foreman-herdr/heavy-fixture";
 import type { Op } from "../../src/contract.ts";
-import { TaskActionFailed, type FleetControl } from "../../src/foreman-client.ts";
+import {
+  TaskActionFailed,
+  type FleetControl,
+} from "../../src/foreman-client.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import { TopBar } from "./index.ts";
@@ -59,7 +62,8 @@ const mounted = async (view: FactoryView, refuse?: string) => {
     const tag = new Map<number, string>();
     for (const op of ops) {
       if (op._tag === "Create") tag.set(op.id, op.tag);
-      else if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
+      else if (op._tag === "Text" || op._tag === "SetText")
+        text.set(op.id, op.text);
       else if (op._tag === "Insert") parent.set(op.id, op.parent);
       else if (op._tag === "Remove") parent.delete(op.id);
     }
@@ -75,7 +79,9 @@ const mounted = async (view: FactoryView, refuse?: string) => {
       name === "button" && parent.has(id) ? [id] : [],
     );
     const target = buttons.findLast((id) =>
-      [...text].some(([node, value]) => parent.get(node) === id && value === label),
+      [...text].some(
+        ([node, value]) => parent.get(node) === id && value === label,
+      ),
     );
     expect(target).toBeDefined();
     wire.event(target ?? -1, "click", {});
@@ -93,7 +99,9 @@ describe("the top bar", () => {
     expect(texts).toContain("claude 5h 42% · 7d 12%");
     expect(texts).toContain("codex: no login");
     expect(
-      texts.some((line) => line.startsWith(`heavy ${HEAVY.running.length}/${HEAVY.slots}`)),
+      texts.some((line) =>
+        line.startsWith(`heavy ${HEAVY.running.length}/${HEAVY.slots}`),
+      ),
     ).toBe(true);
   });
 
@@ -107,7 +115,9 @@ describe("the top bar", () => {
   });
 
   test("a paused fleet offers resume, and the slot count never goes under one", async () => {
-    const bar = await mounted(reading({ paused: true, slots: 1, dispatcher: { state: "paused" } }));
+    const bar = await mounted(
+      reading({ paused: true, slots: 1, dispatcher: { state: "paused" } }),
+    );
     expect(bar.texts()).toContain("fleet paused");
     await bar.click("resume");
     await bar.click("−");

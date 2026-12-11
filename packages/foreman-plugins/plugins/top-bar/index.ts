@@ -18,7 +18,13 @@ import { Factory, Fleet, type FleetControl } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
-import { fleetText, heavyText, heavyTip, meterText, slotsText } from "./state.ts";
+import {
+  fleetText,
+  heavyText,
+  heavyTip,
+  meterText,
+  slotsText,
+} from "./state.ts";
 
 const Reading = Schema.Struct({
   fleet: Schema.String,
@@ -57,12 +63,20 @@ export const TopBar = (sources: {
   const ask = (verb: Effect.Effect<void, { readonly detail: string }>) =>
     verb.pipe(
       Effect.map(() => Message.Done()),
-      Effect.catch((error) => Effect.succeed(Message.Failed({ reason: error.detail }))),
+      Effect.catch((error) =>
+        Effect.succeed(Message.Failed({ reason: error.detail })),
+      ),
     );
-  const Pause = Command.make("Pause", { args: {} }, () => ask(sources.fleet.pause));
-  const Resume = Command.make("Resume", { args: {} }, () => ask(sources.fleet.resume));
-  const SetSlots = Command.make("SetSlots", { args: { count: Schema.Int } }, ({ count }) =>
-    ask(sources.fleet.setSlots(count)),
+  const Pause = Command.make("Pause", { args: {} }, () =>
+    ask(sources.fleet.pause),
+  );
+  const Resume = Command.make("Resume", { args: {} }, () =>
+    ask(sources.fleet.resume),
+  );
+  const SetSlots = Command.make(
+    "SetSlots",
+    { args: { count: Schema.Int } },
+    ({ count }) => ask(sources.fleet.setSlots(count)),
   );
 
   return component({
@@ -82,7 +96,9 @@ export const TopBar = (sources: {
         Pause: () => $.evolve({ failure: null }).run(Pause.make({})),
         Resume: () => $.evolve({ failure: null }).run(Resume.make({})),
         Slots: ({ count }) =>
-          count < 1 ? $.model : $.evolve({ failure: null }).run(SetSlots.make({ count })),
+          count < 1
+            ? $.model
+            : $.evolve({ failure: null }).run(SetSlots.make({ count })),
         Failed: ({ reason }) => $.evolve({ failure: reason }),
         Done: () => $.model,
       }),
@@ -127,5 +143,7 @@ export default definePlugin({
   id: "top-bar",
   inject: { factory: Factory, fleet: Fleet },
   activate: (context, { factory, fleet }) =>
-    context.view(viewOf("bar", "hud.top", TopBar({ factory, fleet }))).pipe(Effect.asVoid),
+    context
+      .view(viewOf("bar", "hud.top", TopBar({ factory, fleet })))
+      .pipe(Effect.asVoid),
 });
