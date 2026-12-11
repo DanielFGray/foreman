@@ -548,6 +548,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       base: string,
       message: string,
       how: How,
+      reuse?: Reuse,
     ): Effect.Effect<Proof, RepositoryError> =>
       Effect.gen(function* () {
         const ready = yield* gitGround(proving, directory, base);
@@ -596,7 +597,13 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         const installed = yield* prepare(proving);
         if (installed) return installed;
 
-        const judged = yield* judge(proving, verify, gitGround(proving, directory, base));
+        const judged = yield* judge(
+          proving,
+          verify,
+          gitGround(proving, directory, base),
+          undefined,
+          reuse,
+        );
         switch (judged._tag) {
           case "Passed":
             return { _tag: "Proven", commit, verified: judged.verified } as const;
@@ -624,8 +631,14 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         RepositoryError
       >,
       launch?: Launch,
+      reuse?: Reuse,
     ): Effect.Effect<Checked, RepositoryError> =>
       Effect.gen(function* () {
+        // A green run of this command on this very tree answers the question;
+        // the flake and baseline rules below apply only to a run that happened.
+        if (reuse !== undefined && (yield* reuse(proving))) {
+          return { _tag: "Passed", verified: true } as const;
+        }
         const after = yield* check(proving, command, launch);
         if (after.passed) return { _tag: "Passed", verified: true } as const;
 
@@ -682,6 +695,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         proving: string,
         message: string,
         how: How,
+        reuse?: Reuse,
       ): Effect.Effect<Landing, RepositoryError> =>
         Effect.gen(function* () {
           const ref = `refs/heads/${target}`;
@@ -697,7 +711,16 @@ export class Repository extends Context.Service<Repository>()("Repository", {
 
           const base = yield* gitOutput(directory, "rev-parse", ref);
 
-          const proof = yield* gitProve(proving, directory, commit, verify, base, message, how);
+          const proof = yield* gitProve(
+            proving,
+            directory,
+            commit,
+            verify,
+            base,
+            message,
+            how,
+            reuse,
+          );
           if (proof._tag !== "Proven") return proof;
 
           // The proof took as long as the project's suite takes, and the
@@ -1473,6 +1496,8 @@ export class Repository extends Context.Service<Repository>()("Repository", {
        * commit after the detached HEAD the proof runs on, which reads as noise
        * in the operator's history.
        *
+       * `reuse` lets a green run on record for the merged tree stand for verify.
+       *
        * `commit` is what lands: the commit the reviewer approved, merged by its
        * id. `branch` is the task's branch, which a branch-mode checkout has out
        * and must leave first.
@@ -1485,6 +1510,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         proving: string,
         message: string,
         how: How,
+        reuse?: Reuse,
       ): Effect.Effect<Landing, RepositoryError> =>
         Effect.gen(function* () {
           // A branch-mode task has its branch out in this checkout. Landing it
@@ -1518,7 +1544,16 @@ export class Repository extends Context.Service<Repository>()("Repository", {
 
           const gate = yield* isFree(directory);
           if (gate._tag !== "Clean") return gate;
-          return yield* gitCheckout.merge(directory, target, commit, verify, proving, message, how);
+          return yield* gitCheckout.merge(
+            directory,
+            target,
+            commit,
+            verify,
+            proving,
+            message,
+            how,
+            reuse,
+          );
         }),
 
       /**
@@ -1543,6 +1578,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
 }) {
   static readonly Default = Layer.effect(this, this.make).pipe(Layer.provide(BunServices.layer));
 }
+
+/**
+ * Says whether a green run of the verify command is already on record for the
+ * tree the proving ground holds, so the landing does not run it again.
+ */
+export type Reuse = (proving: string) => Effect.Effect<boolean>;
 
 /**
  * How a landing puts the approved commit onto the trunk: a merge commit, or

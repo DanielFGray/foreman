@@ -173,6 +173,10 @@ export interface HeavyRunRow {
   readonly task: string | null;
   readonly command: string;
   readonly label: string | null;
+  /** The tree the command ran on (`treeOf`); null where git could not say. */
+  readonly tree: string | null;
+  /** True for a row that reuses an earlier green run and ran nothing. */
+  readonly reused: boolean;
 }
 
 export const heavyRow = (input: {
@@ -186,6 +190,7 @@ export const heavyRow = (input: {
   readonly task: string | null;
   readonly argv: ReadonlyArray<string>;
   readonly label: string | null;
+  readonly tree: string | null;
 }): HeavyRunRow => ({
   startedAt: input.startedAt.toISOString(),
   endedAt: input.endedAt.toISOString(),
@@ -198,6 +203,8 @@ export const heavyRow = (input: {
   task: input.task,
   command: input.argv.join(" "),
   label: input.label,
+  tree: input.tree,
+  reused: false,
 });
 
 const median = (values: ReadonlyArray<number>): number => {

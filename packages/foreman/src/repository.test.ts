@@ -166,6 +166,37 @@ describe("Repository", () => {
     expect(await Bun.file(join(directory, "harmless.txt")).text()).toBe("fine\n");
   });
 
+  test("a reuse stands for verify: a branch whose merged tree passed lands without running it", async () => {
+    const ran = join(tmpdir(), `foreman-reuse-ran-${process.pid}.txt`);
+    const base = (await git("branch", "--show-current")).stdout.toString().trim();
+    await git("checkout", "-qb", "already-proved");
+    await writeFile(join(directory, "already-proved.txt"), "fine\n");
+    await git("add", "already-proved.txt");
+    await git("commit", "-qm", "already proved");
+    await git("checkout", "-q", base);
+
+    const seen: Array<string> = [];
+    const landed = await run((repository) =>
+      repository.merge(
+        directory,
+        "already-proved",
+        "already-proved",
+        `touch ${ran}; false`,
+        groundFor(directory),
+        "Merge already-proved",
+        "merge",
+        (proving) =>
+          Effect.sync(() => {
+            seen.push(proving);
+            return true;
+          }),
+      ),
+    );
+    expect(landed).toEqual({ _tag: "Merged", verified: true });
+    expect(seen).toEqual([groundFor(directory)]);
+    expect(await Bun.file(ran).exists()).toBe(false);
+  });
+
   test("lands into a checkout that was already red, and says it did not verify", async () => {
     const base = (await git("branch", "--show-current")).stdout.toString().trim();
     await git("checkout", "-qb", "innocent");

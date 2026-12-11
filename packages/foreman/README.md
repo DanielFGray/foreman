@@ -726,12 +726,14 @@ it as a "say" button on each project card and in the top bar.
 
 ### Heavy commands
 
-`foreman heavy [--label <text>] -- <command> [args...]` runs a heavy command (a
+`foreman heavy [--label <text>] [--force] -- <command> [args...]` runs a heavy command (a
 project's verify, a full test suite, a large build) when the machine has a slot
 for it, and otherwise waits in line, printing its position and what runs
 ahead. Every project and every agent on the machine can use it, so heavy runs
 wait for each other instead of being killed for lack of memory. It exits with
-the command's status and records the run's time and peak memory.
+the command's status and records the run's time and peak memory. A command
+that last passed on the same tree (uncommitted edits included) does not run
+again: it prints when it passed and exits 0; `--force` runs it anyway.
 `foreman policy heavy-slots <n>` sets how many may run at once (default 1).
 Design: `docs/heavy.md`.
 

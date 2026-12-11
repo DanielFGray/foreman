@@ -162,6 +162,7 @@ describe("heavyRow", () => {
       task: null,
       argv: ["bun", "run", "test"],
       label: null,
+      tree: null,
     });
     expect(row).toEqual({
       startedAt: "2026-12-08T10:00:00.000Z",
@@ -175,6 +176,8 @@ describe("heavyRow", () => {
       task: null,
       command: "bun run test",
       label: null,
+      tree: null,
+      reused: false,
     });
   });
 });
@@ -191,6 +194,8 @@ const run = (over: Partial<HeavyRunRow>): HeavyRunRow => ({
   task: null,
   command: "scripts/verify",
   label: null,
+  tree: null,
+  reused: false,
   ...over,
 });
 
