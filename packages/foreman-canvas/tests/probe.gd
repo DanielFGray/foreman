@@ -1,10 +1,10 @@
-## Checks Layout's cell metrics against the godotty in addons/: a Terminal of
-## Layout.term_size(grid, FONT_SIZE) at FONT_SIZE, and of Layout.term_px(grid, font) at
-## every font in Layout.CELLS, must report exactly that grid to the program
+## Checks Cell's metrics against the godotty in addons/: a Terminal of
+## Cell.term_size(grid, FONT_SIZE) at FONT_SIZE, and of Cell.term_px(grid, font) at
+## every font in Cell.CELLS, must report exactly that grid to the program
 ## inside. Needs a display (scripts/test runs it under xvfb-run) and the addon.
 extends SceneTree
 
-const Layout := preload("res://src/layout.gd")
+const Cell := preload("res://src/cell.gd")
 const GRIDS := [Vector2i(80, 24), Vector2i(150, 56), Vector2i(200, 120), Vector2i(37, 9)]
 const FONT_GRID := Vector2i(37, 9)
 
@@ -19,9 +19,9 @@ func _init() -> void:
 	# Each case: the grid wanted, the font, and the Terminal's size in pixels.
 	var cases := []
 	for grid in GRIDS:
-		cases.append([grid, Layout.FONT_SIZE, Layout.term_size(grid, Layout.FONT_SIZE)])
-	for font in Layout.fonts():
-		cases.append([FONT_GRID, font, Layout.term_px(FONT_GRID, font)])
+		cases.append([grid, Cell.FONT_SIZE, Cell.term_size(grid, Cell.FONT_SIZE)])
+	for font in Cell.fonts():
+		cases.append([FONT_GRID, font, Cell.term_px(FONT_GRID, font)])
 	# One viewport holds them all, so the grids are not clipped by the window.
 	var holder := SubViewport.new()
 	holder.size = Vector2i(4096, 4096)

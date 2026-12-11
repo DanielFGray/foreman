@@ -11,16 +11,18 @@
 ## readings arriving and tokens moving.
 ##
 ## Vsync is off, so a frame takes as long as it needs. Prints the GPU, p50,
-## p99 and the worst frame. Exits 1 when p99 reaches BUDGET_MS or when fewer
-## than 12 cards went live.
+## p99 and the worst frame, and the mean draw calls and primitives a frame
+## takes: counts that do not vary with the load other programs put on the
+## machine. Exits 1 when p99 reaches BUDGET_MS or when fewer than 12 cards
+## went live.
 ##
 ## Run on a real GPU, in a 1920×1080 window (scripts/bench starts a headless
 ## weston of that size for it):
 ##   godot --resolution 1920x1080 --path . --script res://tests/bench.gd -- <recording.jsonl>
 extends SceneTree
 
-const FactoryWorld := preload("res://src/factory_world.gd")
-const Layout := preload("res://src/layout.gd")
+const Line := preload("res://src/line.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
 
 ## What each bench terminal prints, by `--workload=`: `flood` 200 lines a
 ## second, `stream` 5 (about an agent writing its answer), `idle` none.
@@ -70,7 +72,7 @@ func _init() -> void:
 	if addresses.size() < CARDS:
 		finish(1, "started %d of %d bench terminals" % [addresses.size(), CARDS])
 		return
-	var project := FactoryWorld.project_of(recorded["busiest"])
+	var project := Line.project_of(recorded["busiest"])
 	var busiest := pointed(recorded["busiest"], project, recorded["drawings"][project], addresses)
 	var before := pointed(recorded["before"], project, recorded["drawings"][project], addresses)
 
@@ -87,15 +89,15 @@ func _init() -> void:
 	var rects := []
 	for address in canvas.belt_line.get("cards", {}):
 		rects.append(canvas.places[address])
-	canvas.fit(Layout.bounds(rects).grow(100), true)
+	canvas.fit(FloorPlan.bounds(rects).grow(100), true)
 	while live() < CARDS and Time.get_ticks_msec() - t0 < 30000:
 		await process_frame
 	var live_cards := live()
 	if live_cards < CARDS:
 		print("godotty loaded: %s, zoom %.3f, view %s, window %s, cards %s" % [ClassDB.class_exists("Terminal"), canvas.zoom,
-			canvas.view_rect(), canvas.get_viewport_rect().size, Layout.bounds(rects)])
+			canvas.view_rect(), canvas.get_viewport_rect().size, FloorPlan.bounds(rects)])
 	print("project %s, workload %s: %d tokens, %d cards on the line, %d live" % [
-		project, workload, FactoryWorld.box_of(busiest, project)["tokens"].size(), canvas.belt_line.get("cards", {}).size(), live_cards])
+		project, workload, Line.box_of(busiest, project)["tokens"].size(), canvas.belt_line.get("cards", {}).size(), live_cards])
 
 	# The messages are written before measuring: writing 400 KB of JSON is the
 	# server's work, not the canvas's.
@@ -110,6 +112,8 @@ func _init() -> void:
 	var process_ms := 0.0
 	var render_cpu_ms := 0.0
 	var render_gpu_ms := 0.0
+	var draw_calls := 0.0
+	var primitives := 0.0
 	var readings := 0
 	while true:
 		await process_frame
@@ -120,6 +124,8 @@ func _init() -> void:
 			process_ms += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
 			render_cpu_ms += RenderingServer.get_frame_setup_time_cpu() + RenderingServer.viewport_get_measured_render_time_cpu(root.get_viewport_rid())
 			render_gpu_ms += RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid())
+			draw_calls += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+			primitives += Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
 		last = now
 		if elapsed >= next_reading:
 			flip = not flip
@@ -137,8 +143,8 @@ func _init() -> void:
 			over += 1
 	print("%d frames over %.0f s, %d readings: p50 %.2f ms, p99 %.2f ms, worst %.2f ms, %d frames at or over %.1f ms" % [
 		times.size(), MEASURE, readings, p50, p99, times[-1], over, BUDGET_MS])
-	print("mean per frame: process %.2f ms, render CPU %.2f ms, render GPU %.2f ms (root viewport)" % [
-		process_ms / times.size(), render_cpu_ms / times.size(), render_gpu_ms / times.size()])
+	print("mean per frame: process %.2f ms, render CPU %.2f ms, render GPU %.2f ms (root viewport), %.0f draw calls, %.0f primitives" % [
+		process_ms / times.size(), render_cpu_ms / times.size(), render_gpu_ms / times.size(), draw_calls / times.size(), primitives / times.size()])
 	var ok := p99 < BUDGET_MS and live_cards >= CARDS
 	finish(0 if ok else 1, "" if ok else "p99 %.2f ms, %d live cards" % [p99, live_cards])
 
@@ -160,7 +166,7 @@ func read(path: String) -> Dictionary:
 			out["drawings"][entry["project"]] = entry["value"]["drawing"]
 		elif entry["feed"] == "factory":
 			var value: Dictionary = entry["value"]
-			var tokens: int = FactoryWorld.box_of(value, FactoryWorld.project_of(value))["tokens"].size()
+			var tokens: int = Line.box_of(value, Line.project_of(value))["tokens"].size()
 			if tokens > most:
 				most = tokens
 				out["busiest"] = value
@@ -173,10 +179,10 @@ func read(path: String) -> Dictionary:
 ## running tokens at agent blocks first, then any token on a block.
 func pointed(reading: Dictionary, project: String, drawing: Dictionary, addresses: Array) -> Dictionary:
 	var out: Dictionary = reading.duplicate(true)
-	var box = FactoryWorld.box_of(out, project)
+	var box = Line.box_of(out, project)
 	var ranked := []
 	for token in box["tokens"]:
-		var block = FactoryWorld.block_of(drawing, token["node"])
+		var block = Line.block_of(drawing, token["node"])
 		if block == null:
 			continue
 		ranked.append([0 if token["state"] == "running" and block["kind"] == "agent" else 1, token])

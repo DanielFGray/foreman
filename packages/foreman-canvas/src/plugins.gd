@@ -15,7 +15,7 @@ extends Node
 const PluginView := preload("res://src/plugin_view.gd")
 const Keymap := preload("res://src/keymap.gd")
 const Terminals := preload("res://src/terminals.gd")
-const Layout := preload("res://src/layout.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
 
 ## The camera is sent at most this often, in seconds, while it moves.
 const CAMERA_EVERY := 0.1
@@ -74,6 +74,10 @@ var _lists := {}
 ## The world a world slot's views stand in: a node in world space, under the
 ## camera. The canvas sets it; without it a world slot has nowhere to go.
 var world: Node2D
+## Maps a floor point to the flat plane `world` lies in: a world view stands
+## upright on the screen, so its place follows the floor under any tilt, and
+## its shape does not.
+var to_flat := func(point: Vector2) -> Vector2: return point
 ## The container each world's views go in, by project name.
 var _worlds := {}
 ## The world's project boxes, name -> the world rectangle it stands in.
@@ -211,6 +215,7 @@ func _open(id: String, slot: String) -> void:
 	var project := _project_of_slot(slot)
 	if project == "":
 		_lists[slot].add_child(view.root)
+		_order(_lists[slot], id, view.root)
 	else:
 		var holder := _world_of(project)
 		if holder == null:
@@ -218,6 +223,18 @@ func _open(id: String, slot: String) -> void:
 			view.close()
 			return
 		holder.add_child(view.root)
+
+
+## Stands a view in its place in a slot's list: by view id, so the order of a
+## stack does not depend on which plugin answered first (needs-you stands above
+## the other lists on the left edge).
+func _order(list: Node, id: String, root: Node) -> void:
+	root.set_meta("view_id", id)
+	var at := 0
+	for sibling in list.get_children():
+		if sibling != root and String(sibling.get_meta("view_id", "")) < id:
+			at += 1
+	list.move_child(root, at)
 
 
 ## The project a world slot is pinned to, or "" for a HUD slot.
@@ -246,10 +263,11 @@ func _world_of(project: String) -> Node:
 	return holder
 
 
-## The projects a world view stands at: the canvas does not draw those
-## projects' names over the view, because the view carries the name.
-func world_projects() -> Array:
-	return _worlds.keys()
+## The holder of each project's world views, by project name: a Node2D in the
+## flat plane whose Control children are the views. The canvas places them
+## among its labels, shows the ones that fit, and hides the rest.
+func world_views() -> Dictionary:
+	return _worlds
 
 
 ## How tall each project's header band must be, in world units, so the world
@@ -273,7 +291,7 @@ func world_headers() -> Dictionary:
 			var tall_world := tall
 			if _zoom > 0.0:
 				tall_world = tall / _zoom
-			headers[project] = tall_world + Layout.PROJECT_HEADER_Y * 2.0
+			headers[project] = tall_world + FloorPlan.PROJECT_HEADER_Y * 2.0
 	return headers
 
 
@@ -286,7 +304,7 @@ func _place_world(project: String) -> void:
 	var holder: Node2D = _worlds[project]
 	if _world_boxes.has(project):
 		var box: Rect2 = _world_boxes[project]
-		holder.position = box.position + Vector2(Layout.PROJECT_HEADER_X, Layout.PROJECT_HEADER_Y)
+		holder.position = to_flat.call(box.position + Vector2(FloorPlan.PROJECT_HEADER_X, FloorPlan.PROJECT_HEADER_Y))
 
 
 func _close(id: String) -> void:
@@ -364,6 +382,7 @@ func _update_world_detail(zoom: float) -> void:
 		return
 	for project in _worlds:
 		_worlds[project].scale = Vector2.ONE / zoom
+		_place_world(project)
 
 
 func _send_floor() -> void:

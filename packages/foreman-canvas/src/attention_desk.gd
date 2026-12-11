@@ -1,28 +1,23 @@
-## The canvas's attention: which terminals and projects need the operator, shown
-## where they stand, and one key (J) that flies to each in turn.
+## The canvas's attention: which terminals and projects need the operator, and
+## one key (J) that flies to each in turn. What the floor shows of it (a
+## project's mark and outline) is drawn by `ground.gd` and `floor_scene.gd`.
 ##
-## It is core, not a plugin, because it draws on cards and projects, hides a card,
-## and binds keys, and the plugin vocabulary has no element for any of them.
+## It is core, not a plugin, because it hides a card and binds keys, and the
+## plugin vocabulary has no element for either.
 ## Sounds, notifications and the list of what needs you are the
 ## `agent-attention` plugin: the plugin host runs once per machine, so one
 ## process notifies once however many canvases are open.
 ##
-## - Each project shows its most urgent state (blocked > done > working > idle) as
-##   a dot, a count and an outline while something in it needs the operator.
 ## - Looking at a terminal (typing into it, or arriving at it with J) writes
 ##   its turn to the `herdr.seen` label, so a finished turn stops asking.
 ## - S settles the hovered card away: it leaves the floor, still running, until
 ##   it needs the operator again. Shift+S brings every settled card back. The
 ##   settled set is kept in `user://layout.json` by the canvas.
-extends Node2D
+extends Node
 
 const Attention := preload("res://src/attention.gd")
 const Terminals := preload("res://src/terminals.gd")
-const Colours := preload("res://src/theme.gd")
-const Fonts := preload("res://src/fonts.gd")
 
-const MARK_PX := 11.0          # a project's dot, in screen pixels
-const OUTLINE_PX := 4.0
 const TOKEN_VIEW := Vector2(1400, 800)  # world size the camera fits around a token
 
 ## The operator's settled terminals, `Terminals.key_of` -> true.
@@ -37,20 +32,10 @@ var _canvas: Node2D
 var _alert_since := {}         # task key -> when the canvas first saw its alert
 var _cursor = null             # the item J last flew to
 var _marking := {}             # address -> the turn a label write is under way for
-var _projects := []                # [{ name, rect }]
-var _states := {}              # project -> { state, needs }
-var _zoom_seen := 0.0
 
 
 func setup(canvas: Node2D) -> void:
 	_canvas = canvas
-	z_index = 1
-
-
-func _process(_delta: float) -> void:
-	if _canvas != null and not is_equal_approx(_canvas.zoom, _zoom_seen):
-		_zoom_seen = _canvas.zoom
-		queue_redraw()
 
 
 # --- readings --------------------------------------------------------------
@@ -79,13 +64,6 @@ func observe_factory(factory: Dictionary) -> void:
 	for key in Attention.alert_keys(factory):
 		next[key] = _alert_since.get(key, now)
 	_alert_since = next
-
-
-## Takes the projects (name and world rect) the canvas laid out, and redraws their marks.
-func mark_projects(projects: Array, terminals: Dictionary) -> void:
-	_projects = projects
-	_states = Attention.project_states(terminals)
-	queue_redraw()
 
 
 ## What the HUD says: how many cards and tasks wait for the operator, how many
@@ -147,9 +125,8 @@ func _fly_to(item: Dictionary) -> bool:
 			return false
 		mark_seen(item["address"])
 		return true
-	var at: Vector2 = _canvas.belt.token_position(item["key"])
-	if at != Vector2.INF:
-		var centre: Vector2 = _canvas.belt.position + at
+	var centre: Vector2 = _canvas.token_world_position(item["key"])
+	if centre != Vector2.INF:
 		_canvas.fit(Rect2(centre - TOKEN_VIEW * 0.5, TOKEN_VIEW))
 		return true
 	return item["project"] != "" and _canvas.pan_to_project(item["project"])
@@ -192,28 +169,3 @@ func unsettle_all() -> void:
 		return
 	settled = {}
 	settled_changed.emit()
-
-
-# --- drawing ---------------------------------------------------------------
-
-## Each project's mark: a dot in its most urgent state's colour at the top right,
-## sized to stay readable when the camera is far out, a count of what needs the
-## operator, and an outline in that colour while anything does.
-func _draw() -> void:
-	if _canvas == null:
-		return
-	var z: float = maxf(_canvas.zoom, 0.001)
-	var font := Fonts.ui()
-	for box in _projects:
-		var entry: Dictionary = _states.get(box["name"], {})
-		if entry.is_empty():
-			continue
-		var colour := Colours.pick("status_", entry["state"])
-		var r: Rect2 = box["rect"].grow(60)
-		var radius := maxf(MARK_PX / z, 40.0)
-		if entry["needs"] > 0:
-			draw_rect(r, colour, false, maxf(OUTLINE_PX / z, 8.0))
-		var centre := Vector2(r.end.x - radius * 1.6, r.position.y + radius * 1.6)
-		draw_circle(centre, radius, colour)
-		if entry["needs"] > 0:
-			draw_string(font, centre - Vector2(radius * 2.8, -radius * 0.7), str(entry["needs"]), HORIZONTAL_ALIGNMENT_RIGHT, radius * 2.0, int(radius * 2.0), colour)

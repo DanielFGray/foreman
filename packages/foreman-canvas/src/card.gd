@@ -21,7 +21,7 @@
 extends Node2D
 
 const Terminals := preload("res://src/terminals.gd")
-const Layout := preload("res://src/layout.gd")
+const Cell := preload("res://src/cell.gd")
 const CRT := preload("res://src/crt.gdshader")
 const Fonts := preload("res://src/fonts.gd")
 const Attention := preload("res://src/attention.gd")
@@ -42,8 +42,8 @@ var badge := {}:
 			badge = value
 			queue_redraw()
 ## The world font size: the terminal's cells are that font's cells, in world
-## units (Layout), whatever font the screen renders them at.
-var font_size := Layout.FONT_SIZE:
+## units (Cell), whatever font the screen renders them at.
+var font_size := Cell.FONT_SIZE:
 	set(value):
 		if value != font_size:
 			font_size = value
@@ -101,7 +101,7 @@ func grid() -> Vector2i:
 
 ## The card's place in the layout, in world units.
 func size() -> Vector2:
-	return Layout.card_size(grid(), font_size)
+	return Cell.card_size(grid(), font_size)
 
 
 ## The frame as drawn: the layout's size, except that a live card's frame
@@ -110,12 +110,12 @@ func size() -> Vector2:
 func frame_size() -> Vector2:
 	if not is_live():
 		return size()
-	return Vector2(0, Layout.TITLE_H) + _sprite.texture.get_size() * _sprite.scale
+	return Vector2(0, Cell.TITLE_H) + _sprite.texture.get_size() * _sprite.scale
 
 
 ## The × in the title bar, in the card's own coordinates.
 func close_rect() -> Rect2:
-	return Rect2(frame_size().x - Layout.TITLE_H, 0, Layout.TITLE_H, Layout.TITLE_H)
+	return Rect2(frame_size().x - Cell.TITLE_H, 0, Cell.TITLE_H, Cell.TITLE_H)
 
 
 ## The corner grip, `reach` world units square, so it stays grabbable when the
@@ -190,7 +190,7 @@ func _sync_focus() -> void:
 func _resize_live() -> void:
 	_grid = grid()
 	_drop_next()
-	var px := Layout.term_px(_grid, _font)
+	var px := Cell.term_px(_grid, _font)
 	_viewport.size = Vector2i(px)
 	_terminal.size = px
 	if crt:
@@ -232,8 +232,8 @@ func over_screen(world_point: Vector2) -> bool:
 func cell_at(world_point: Vector2) -> Vector2i:
 	if not is_live():
 		return Vector2i(-1, -1)
-	var texel := (world_point - position - _sprite.position) / _sprite.scale - Vector2(Layout.TERM_PAD, Layout.TERM_PAD)
-	var cell := (texel / Layout.cell_px(_font)).floor()
+	var texel := (world_point - position - _sprite.position) / _sprite.scale - Vector2(Cell.TERM_PAD, Cell.TERM_PAD)
+	var cell := (texel / Cell.cell_px(_font)).floor()
 	if cell.x < 0 or cell.y < 0 or cell.x >= _grid.x or cell.y >= _grid.y:
 		return Vector2i(-1, -1)
 	return Vector2i(cell)
@@ -243,7 +243,7 @@ func cell_at(world_point: Vector2) -> Vector2i:
 func on_screen(world_point: Vector2) -> bool:
 	if not is_live():
 		return false
-	return Rect2(position + Vector2(0, Layout.TITLE_H), frame_size() - Vector2(0, Layout.TITLE_H)).has_point(world_point)
+	return Rect2(position + Vector2(0, Cell.TITLE_H), frame_size() - Vector2(0, Cell.TITLE_H)).has_point(world_point)
 
 
 ## Sends a mouse event that happened at `world_point` to the terminal, moved
@@ -263,7 +263,7 @@ func mouse(event: InputEvent, world_point: Vector2) -> void:
 
 ## Starts the attach at font size `font`, or moves a live card to it. godotty
 ## draws glyphs at its font size alone, so a card shows a crisp render only at
-## the font that fits the screen (`Lod.render_font`), and a font cannot change
+## the font that fits the screen (`Bands.render_font`), and a font cannot change
 ## on a running Terminal: the card builds a second Terminal at the new font
 ## beside the live one, and swaps them once the new one has drawn. Both attach
 ## at the same grid, so a plain attach never hands the terminal's size back.
@@ -294,7 +294,7 @@ func go_live(font: int) -> void:
 
 
 ## How the live render is drawn, given the font `font` and `fit` that
-## `Lod.render_font` chose for the camera, and `zoom_total` screen pixels per
+## `Bands.render_font` chose for the camera, and `zoom_total` screen pixels per
 ## world unit. Once the camera has settled on that font, the texture is drawn
 ## one texel per screen pixel (nearest, so any fractional offset stays sharp)
 ## from the terminal's corner; until then, and while a new font is being built,
@@ -318,7 +318,7 @@ func _place_sprite() -> void:
 		_sprite.scale = Vector2.ONE * _view["fit"] / _view["zoom"]
 		_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if _view["fit"] == 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR
 	else:
-		_sprite.scale = Layout.term_size(_grid, font_size) / Layout.term_px(_grid, _font)
+		_sprite.scale = Cell.term_size(_grid, font_size) / Cell.term_px(_grid, _font)
 		_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 
 
@@ -326,7 +326,7 @@ func _place_sprite() -> void:
 ## sprite starts hidden, and the viewport renders always, so the Terminal has
 ## drawn by the time the sprite is shown.
 func _build(font: int) -> Dictionary:
-	var px := Layout.term_px(_grid, font)
+	var px := Cell.term_px(_grid, font)
 	var viewport := SubViewport.new()
 	viewport.size = Vector2i(px)
 	viewport.transparent_bg = false
@@ -348,7 +348,7 @@ func _build(font: int) -> Dictionary:
 	add_child(viewport)
 	var sprite := Sprite2D.new()
 	sprite.centered = false
-	sprite.position = Vector2(0, Layout.TITLE_H)
+	sprite.position = Vector2(0, Cell.TITLE_H)
 	sprite.texture = viewport.get_texture()
 	sprite.visible = false
 	add_child(sprite)
@@ -407,19 +407,23 @@ func _draw() -> void:
 	var font := Fonts.ui()
 	draw_rect(Rect2(Vector2(10, 14), s), Colours.role("shadow"))
 	draw_rect(Rect2(Vector2.ZERO, s), Colours.role("background"))
-	draw_rect(Rect2(0, 0, s.x, Layout.TITLE_H), Colours.role("surface") if not _hover else Colours.role("raised"))
-	draw_rect(Rect2(0, 0, 8, Layout.TITLE_H), accent)
-	draw_string(font, Vector2(22, 30), Terminals.title_of(record), HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.6, 22, Colours.role("text"))
-	var right := "%s  %s  %s" % [Terminals.program_of(record), status, address]
-	if Terminals.is_pinned(record):
-		right = "pinned  " + right
-	if Terminals.parent_of(record) != "":
-		right = "of %s  %s" % [Terminals.parent_of(record), right]
-	draw_string(font, Vector2(s.x * 0.6, 30), right.strip_edges(), HORIZONTAL_ALIGNMENT_RIGHT, s.x * 0.4 - 16, 18, Colours.role("muted"))
+	draw_rect(Rect2(0, 0, s.x, Cell.TITLE_H), Colours.role("surface") if not _hover else Colours.role("raised"))
+	draw_rect(Rect2(0, 0, 8, Cell.TITLE_H), accent)
+	# A card that is not live is a few pixels tall on screen: its name is the
+	# canvas's label placer's, which keeps text from drawing over text.
+	var words := is_live()
+	if words:
+		draw_string(font, Vector2(22, 30), Terminals.title_of(record), HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.6, 22, Colours.role("text"))
+		var right := "%s  %s  %s" % [Terminals.program_of(record), status, address]
+		if Terminals.is_pinned(record):
+			right = "pinned  " + right
+		if Terminals.parent_of(record) != "":
+			right = "of %s  %s" % [Terminals.parent_of(record), right]
+		draw_string(font, Vector2(s.x * 0.6, 30), right.strip_edges(), HORIZONTAL_ALIGNMENT_RIGHT, s.x * 0.4 - 16, 18, Colours.role("muted"))
 	if is_armed() or closing:
-		draw_rect(Rect2(0, 0, s.x, Layout.TITLE_H), close_colour.darkened(0.45))
+		draw_rect(Rect2(0, 0, s.x, Cell.TITLE_H), close_colour.darkened(0.45))
 		var what := "closing…" if closing else "click × again to close %s" % Terminals.program_of(record)
-		draw_string(font, Vector2(22, 30), what, HORIZONTAL_ALIGNMENT_LEFT, s.x - Layout.TITLE_H - 30, 22, Colours.role("text_bright"))
+		draw_string(font, Vector2(22, 30), what, HORIZONTAL_ALIGNMENT_LEFT, s.x - Cell.TITLE_H - 30, 22, Colours.role("text_bright"))
 	elif typing:
 		draw_string(font, Vector2(s.x * 0.35, 30), "typing · shift+esc to stop", HORIZONTAL_ALIGNMENT_CENTER, s.x * 0.3, 18, typing_colour)
 	if Attention.needs_operator(record):
@@ -442,18 +446,12 @@ func _draw() -> void:
 			var k := 10.0 + i * 10.0
 			draw_line(s - Vector2(k, 4), s - Vector2(4, k), Colours.role("muted"), 3.0)
 	if preview != Vector2i.ZERO:
-		var p := Layout.card_size(preview, font_size)
+		var p := Cell.card_size(preview, font_size)
 		draw_rect(Rect2(Vector2.ZERO, p), typing_colour, false, 4.0)
-		draw_string(font, p - Vector2(320, 24), "%d × %d" % [preview.x, preview.y], HORIZONTAL_ALIGNMENT_RIGHT, 300, 28, typing_colour)
-	if not badge.is_empty() and Colours.has(badge.get("role", "")):
+		if words:
+			draw_string(font, p - Vector2(320, 24), "%d × %d" % [preview.x, preview.y], HORIZONTAL_ALIGNMENT_RIGHT, 300, 28, typing_colour)
+	if words and not badge.is_empty() and Colours.has(badge.get("role", "")):
 		_draw_badge(font, s)
-	if not is_live():
-		var body := Rect2(0, Layout.TITLE_H, s.x, s.y - Layout.TITLE_H)
-		var label := Terminals.program_of(record)
-		if label == "":
-			label = address
-		var px := clampi(int(body.size.y / 5.0), 24, 260)
-		draw_string(font, Vector2(0, body.get_center().y + px * 0.35), label, HORIZONTAL_ALIGNMENT_CENTER, s.x, px, accent.darkened(0.15))
 
 
 ## The plugin's figure above the card's right end, and its tip over it while hovered.

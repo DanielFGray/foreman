@@ -4,7 +4,7 @@
 ## hc and godotty (scripts/test runs it when all three are there).
 extends SceneTree
 
-const Layout := preload("res://src/layout.gd")
+
 
 var failures := 0
 var count := 0
@@ -53,7 +53,7 @@ func _init() -> void:
 	await frames(60)
 	check("card is live", card.is_live())
 
-	var screen_point: Vector2 = (card.position + card.size() * 0.5 - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	var screen_point: Vector2 = canvas.world_to_screen(card.position + card.size() * 0.5)
 	root.push_input(_click(screen_point, true))
 	root.push_input(_click(screen_point, false))
 	await frames(90)

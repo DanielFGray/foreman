@@ -7,8 +7,8 @@
 extends SceneTree
 
 const Terminals := preload("res://src/terminals.gd")
-const Layout := preload("res://src/layout.gd")
-const Family := preload("res://src/family.gd")
+const Cell := preload("res://src/cell.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
 const HcFeed := preload("res://src/hc_feed.gd")
 
 var failures := 0
@@ -58,7 +58,7 @@ func _init() -> void:
 
 	var p: Rect2 = canvas.places[parent]
 	var k: Rect2 = canvas.places[kid]
-	check("the sub-agent stands under its parent", k.position.y >= p.end.y and k.position.x == p.position.x + Family.INDENT, [p, k])
+	check("the sub-agent stands under its parent", k.position.y >= p.end.y and k.position.x == p.position.x + FloorPlan.INDENT, [p, k])
 	check("in the parent's project", canvas.project_of[kid] == canvas.project_of[parent])
 
 	# Peek: the reader's screen names the parent.
@@ -86,7 +86,7 @@ func _init() -> void:
 	await until(func(): return Terminals.is_pinned(canvas.cards[kid].record), 6.0)
 	check("P pins through herdr-app's label", Terminals.is_pinned(canvas.cards[kid].record) and hc_get(kid).get("labels", {}).get("herdr.pinned", "") != "", hc_get(kid).get("labels"))
 	await frames(3)
-	check("a pinned sub-agent leaves the column", canvas.places[kid].position.x != canvas.places[parent].position.x + Family.INDENT, [canvas.places[kid], canvas.places[parent]])
+	check("a pinned sub-agent leaves the column", canvas.places[kid].position.x != canvas.places[parent].position.x + FloorPlan.INDENT, [canvas.places[kid], canvas.places[parent]])
 	canvas.fit(Rect2(canvas.cards[kid].position, canvas.cards[kid].size()), true)
 	await frames(30)
 	over = to_screen(canvas.cards[kid].position + Vector2(60, 60))
@@ -97,13 +97,13 @@ func _init() -> void:
 	await until(func(): return not Terminals.is_pinned(canvas.cards[kid].record), 6.0)
 	check("P again unpins", not Terminals.is_pinned(canvas.cards[kid].record), hc_get(kid).get("labels"))
 	await frames(3)
-	check("the sub-agent returns under its parent", canvas.places[kid].position.x == canvas.places[parent].position.x + Family.INDENT)
+	check("the sub-agent returns under its parent", canvas.places[kid].position.x == canvas.places[parent].position.x + FloorPlan.INDENT)
 
 	for address in mine:
 		OS.execute("hc", PackedStringArray(["kill", address]))
 		OS.execute("hc", PackedStringArray(["rm", address]))
 	OS.execute("rm", PackedStringArray(["-rf", dir]))
-	print("family: %d checks, %d failed" % [count, failures])
+	print("subagents: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 
 
@@ -134,13 +134,13 @@ func hc_get(name: String) -> Dictionary:
 
 
 func to_screen(p: Vector2) -> Vector2:
-	return (p - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	return canvas.world_to_screen(p)
 
 
 ## The screen point over the middle of a terminal cell (as tests/mouse.gd does).
 func cell_point(card, col: int, row: int) -> Vector2:
-	var texel: Vector2 = (Vector2(Layout.TERM_PAD, Layout.TERM_PAD) + (Vector2(col, row) + Vector2(0.5, 0.5)) * Layout.cell_px(card._font))
-	return (card.position + card._sprite.position + texel * card._sprite.scale - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	var texel: Vector2 = (Vector2(Cell.TERM_PAD, Cell.TERM_PAD) + (Vector2(col, row) + Vector2(0.5, 0.5)) * Cell.cell_px(card._font))
+	return canvas.world_to_screen(card.position + card._sprite.position + texel * card._sprite.scale)
 
 
 func push(event: InputEvent) -> void:

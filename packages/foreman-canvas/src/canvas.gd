@@ -1,6 +1,15 @@
 ## The infinite canvas: every live hc terminal as a card, grouped into one box
 ## per project, on a floor the camera pans and zooms across.
 ##
+## The floor is isometric when the camera is far away (the overview and floor
+## bands) and eases to flat, top-down, from the live band on (`Bands.tilt`). It
+## is one transform on the `$Ground` node, which holds the plates, the line, the
+## belts and the cards, so Godot's own inverse picks through it. What stands up
+## from the floor (a project's tower, a stack of tokens at a block) is drawn by
+## `towers.gd` in the flat plane of the screen, nearer over farther; text is placed
+## by `labels.gd`. World points ("world") are floor units; "flat" points are what
+## the transform makes of them, the plane the camera moves in.
+##
 ## The wheel pans (Shift+wheel sideways); Ctrl+wheel or a pinch zooms about
 ## the pointer, and over a typing card's screen the mouse (wheel included, but
 ## not Ctrl+wheel) goes to its terminal; dragging empty floor (or with the middle button)
@@ -25,7 +34,7 @@
 ## the camera stays. New and resized terminals are capped at what fits the
 ## window at that size. Once the camera has been still for SNAP_AFTER it eases
 ## to the nearest zoom at which some font's cells are exactly the world cells
-## on screen (`Lod.snap_zoom`), where each card draws its text 1:1 and its
+## on screen (`Bands.snap_zoom`), where each card draws its text 1:1 and its
 ## frame wraps it.
 ##
 ## The busiest project's box (or the one `--project=<name>` names) shows its
@@ -37,15 +46,17 @@
 extends Node2D
 
 const Terminals := preload("res://src/terminals.gd")
-const Layout := preload("res://src/layout.gd")
-const Family := preload("res://src/family.gd")
-const Peek := preload("res://src/peek.gd")
+const Cell := preload("res://src/cell.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
+const ScreenLink := preload("res://src/screen_link.gd")
 const Keymap := preload("res://src/keymap.gd")
-const Lod := preload("res://src/lod.gd")
+const Bands := preload("res://src/bands.gd")
 const Fonts := preload("res://src/fonts.gd")
 const Colours := preload("res://src/theme.gd")
 const CardScript := preload("res://src/card.gd")
-const FactoryWorld := preload("res://src/factory_world.gd")
+const Line := preload("res://src/line.gd")
+const Attention := preload("res://src/attention.gd")
+const FloorScene := preload("res://src/floor_scene.gd")
 const VIEW_FILE := "user://layout.json"
 const SETTINGS_FILE := "user://settings.json"
 const GRIP_PX := 18.0         # the corner grip's least size on screen
@@ -57,7 +68,6 @@ const MAX_ZOOM := 4.0
 const EASE := 14.0
 const ZOOM_STEP := 1.15       # Ctrl+wheel, per notch
 const PAN_STEP := 90.0        # wheel, screen pixels per notch
-const NAME_PX := 15.0         # floating project names, in screen pixels
 const SNAP_AFTER := 0.15      # how long the camera is still before it snaps to a font's zoom
 const FONT_NOTE_S := 3.0      # how long the HUD announces a font size change
 const DOT_SLACK_PX := 5.0     # how far past its edge, on screen, a pipeline dot is still hit
@@ -65,27 +75,28 @@ const TIP_OFFSET := Vector2(16, 18)   # where a dot's tooltip stands from the po
 
 @onready var camera: Camera2D = $Camera
 @onready var floor_rect: ColorRect = $Floor/Rect
-@onready var world: Node2D = $World
-@onready var project_layer: Node2D = $World/Projects
-@onready var names: Node2D = $Names
+## Where cards and the floor's drawing stand: floor units, under the floor transform.
+@onready var world: Node2D = $Ground
+## What stands up from the floor: every tower, drawn in the flat plane.
+@onready var towers: Node2D = $Flat/Towers
+@onready var labels: Node2D = $LabelLayer/Labels
 @onready var hud: Label = $Hud/Label
 @onready var feed: Node = $Feed
 @onready var ui: Node = $Ui
-@onready var belt: Node2D = $World/Belt
 @onready var plugins: Node = $Plugins
-@onready var attention: Node2D = $World/Attention
+@onready var attention: Node = $Attention
 
 var cards := {}            # address -> card node
-var places := {}           # address -> Rect2, from Layout.arrange
+var places := {}           # address -> Rect2, from FloorPlan.arrange
 var project_boxes := []    # [{ name, rect, origin }]
 var project_of := {}       # address -> the project whose box holds the card
-var spots := Layout.no_spots()   # the operator's places, from foreman's FloorLayout
+var spots := FloorPlan.no_spots()   # the operator's places, from foreman's FloorLayout
 var _spots_seen := false   # the FloorLayout stream has answered
 var held := {}             # Terminals.key_of -> Vector2i, grids the operator resized terminals to
 var crt := false
 ## The world font size: a terminal's cells are that font's cells against the
-## floor (Layout). Ctrl+= / Ctrl+- / Ctrl+0 change it.
-var font_size := Layout.FONT_SIZE
+## floor (FloorPlan). Ctrl+= / Ctrl+- / Ctrl+0 change it.
+var font_size := Cell.FONT_SIZE
 var feed_note := ""
 ## Reads a terminal's screen for a peek: (address) -> text. Replaceable.
 var peek_reader := Callable(self, "_hc_read")
@@ -113,28 +124,34 @@ var selection := {}
 var selected: String:
 	get:
 		return selection["address"] if selection.get("_tag") == "Card" else ""
-var task_groups := []      # [{ task, project, anchor }] from Layout.task_groups
+var task_groups := []      # [{ task, project, anchor }] from FloorPlan.task_groups
 
 var factory := {}          # the latest Factory value
-var project := ""          # whose line the belt draws
+var project := ""          # whose line the floor draws
 var drawing := {}          # that project's latest DrawingView
-var belt_line := {}        # what the belt shows, from FactoryWorld
+var belt_line := {}        # what the line shows, from Line
 var factory_note := ""
 var _wanted := ""          # --project=<name>
 var _awaited := ""         # address of a terminal a plugin attached before the floor had it
 var _pipeline_stream := ""
 
 var zoom := 0.2
-var pos := Vector2.ZERO
+## How far the floor is tilted at this zoom (`Bands.tilt`), and the transform
+## from floor points to flat ones at that tilt.
+var tilt := 1.0
+var _xf := Transform2D.IDENTITY
+var _xf_inv := Transform2D.IDENTITY
+var pos := Vector2.ZERO     # the floor point at the middle of the window
 var goal_zoom := 0.2
 var goal_pos := Vector2.ZERO
 var anchor = null          # [world point, screen point] held still while zooming
 
 var _panning := false
 var _dragging := ""        # address of the card being moved
-var _moving := ""          # name of the project being moved by its header, or by a belt card
+var _moving := ""          # name of the project being moved by its header, or by a line card
 var _move_project := ""    # the project whose box a card or header drag changes
 var _move_started := false # the pointer has moved since the press
+var _header_held := ""     # the project whose header the press began on
 var _resizing := ""        # address of the card whose corner is dragged
 var _drag_offset := Vector2.ZERO
 var _fitted := false
@@ -144,14 +161,18 @@ var _still := 0.0          # how long the camera has stood still, in seconds
 var _badges := {}  # address -> a plugin's figure for that card
 var _font_note_until := 0  # msec ticks until which the HUD announces the font size
 var _tip: Label            # the hovered pipeline dot's tooltip
+var _scene := {}           # the latest FloorScene.build
+var _labelled := []        # what the label placer last saw: camera and scene, to place again on change
+## The block the operator selected, "project:block"; "" for none. A block is not
+## a Selectable of the contract, so it stays the canvas's.
+var block_selected := ""
 
 
 func _ready() -> void:
 	_apply_theme()
 	_load_view()
 	_load_settings()
-	project_layer.draw.connect(_draw_projects)
-	names.draw.connect(_draw_names)
+	_set_tilt()
 	feed.changed.connect(_on_terminals)
 	feed.down.connect(func(reason): feed_note = reason)
 	for arg in OS.get_cmdline_user_args():
@@ -169,7 +190,8 @@ func _ready() -> void:
 	plugins.run_action.connect(run_command)
 	# A world slot's view stands in the world, under the camera, so it moves
 	# with the place it belongs to.
-	plugins.world = $World/PluginWorld
+	plugins.world = $Flat/PluginWorld
+	plugins.to_flat = flat_of
 	_make_tip()
 	plugins.connect_to($PluginClient)
 	plugins.route_input = route_plugin_key
@@ -183,6 +205,7 @@ func _process(delta: float) -> void:
 	_ease_camera(delta)
 	_snap_camera(delta)
 	plugins.set_camera(view_rect(), zoom)
+	_place_labels()
 	if prefix_pending and Keymap.expired(_prefix_since, Time.get_ticks_msec()):
 		prefix_pending = false
 	if _still >= SNAP_AFTER:
@@ -269,7 +292,7 @@ func _on_settled_changed() -> void:
 func _on_factory(value: Dictionary) -> void:
 	factory = value
 	attention.observe_factory(value)
-	var next := FactoryWorld.project_of(value, _wanted)
+	var next := Line.project_of(value, _wanted)
 	if next != project:
 		if _pipeline_stream != "":
 			ui.stop(_pipeline_stream)
@@ -287,25 +310,26 @@ func _on_pipeline(shown: Dictionary) -> void:
 	_relayout(feed.terminals)
 
 
-## The belt's contents for the latest readings, or {} until both streams have
+## The line's contents for the latest readings, or {} until both streams have
 ## spoken: the line's size, each agent card's offset, the leaders and tokens.
 func _line_of(terminals: Dictionary) -> Dictionary:
 	if factory.is_empty() or drawing.is_empty():
 		return {}
-	var box = FactoryWorld.box_of(factory, project)
+	var box = Line.box_of(factory, project)
 	if box == null:
 		return {}
-	var placed := FactoryWorld.card_places(box, drawing, Layout.sizes_of(terminals, font_size, held))
+	var placed := Line.card_places(box, drawing, Cell.sizes_of(terminals, font_size, held))
 	var offsets := {}
 	for address in placed["cards"]:
 		offsets[address] = placed["cards"][address]["at"]
 	return {
 		"project": project,
 		"size": placed["size"],
+		"origin": Vector2.ZERO,
 		"cards": offsets,
 		"blocks": placed["cards"],
 		"leaders": placed["leaders"],
-		"tokens": FactoryWorld.token_places(box, drawing),
+		"tokens": Line.token_places(box, drawing),
 	}
 
 
@@ -313,21 +337,17 @@ func _line_of(terminals: Dictionary) -> Dictionary:
 ## stood somewhere slides, so a terminal joining a project visibly makes room.
 func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	terminals = attention.without_settled(terminals)
-	var screen := get_viewport_rect().size
 	belt_line = _line_of(terminals)
-	var headers: Dictionary = plugins.world_headers()
-	var placed := Family.arrange(terminals, Layout.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line, headers)
+	var placed := _arranged(terminals, spots)
 	places = placed["cards"]
 	project_boxes = placed["projects"]
 	project_of = placed["project_of"]
-	task_groups = Layout.task_groups(terminals, placed, spots, belt_line)
+	task_groups = FloorPlan.task_groups(terminals, placed, spots, belt_line)
 	var root_of: Dictionary = placed["root_of"]
-	belt.visible = not belt_line.is_empty()
 	if not belt_line.is_empty():
 		for box in project_boxes:
 			if box["name"] == project:
-				belt.position = box["origin"] + Vector2(0, _header_of(box["name"]))
-		belt.show_reading(drawing, belt_line["tokens"], belt_line["leaders"])
+				belt_line["origin"] = box["origin"] + Vector2(0, _header_of(box["name"]))
 	for address in places:
 		var card: Node2D = cards[address]
 		var to: Vector2 = places[address].position
@@ -336,10 +356,15 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 			card.position = to
 		elif card.position != to:
 			create_tween().tween_property(card, "position", to, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	project_layer.queue_redraw()
-	names.queue_redraw()
-	attention.mark_projects(project_boxes, feed.terminals)
 	plugins.set_floor(project_boxes, places, project_of, terminals)
+	_show_floor(terminals)
+
+
+## `FloorPlan.arrange_family` for `terminals` (the settled ones already left
+## out) with the operator's places `with`, for this window and the latest line.
+func _arranged(terminals: Dictionary, with: Dictionary) -> Dictionary:
+	var screen := get_viewport_rect().size
+	return FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, held), with, screen.x / screen.y, belt_line, plugins.world_headers(), _known_projects())
 
 
 ## Gives the floor shader and the HUD their colours from the theme.
@@ -351,61 +376,110 @@ func _apply_theme() -> void:
 	hud.add_theme_color_override("font_color", Colours.role("label"))
 
 
-## Each project's box, with its name in the header above the cards, and a Tidy
-## button when the operator has placed something in it.
-##
-## A project with a world view has no name of its own drawn: the view stands
-## in the header band and carries the name.
-func _draw_projects() -> void:
-	var font := Fonts.ui()
-	var named: Array = plugins.world_projects()
+## Every project the floor has a region for: the ones with a terminal come from
+## the terminals, and the Factory's own boxes stand for the rest, so a project
+## with a queue and no terminal still has its place.
+func _known_projects() -> Array:
+	var out := []
+	if not factory.is_empty():
+		for box in factory["boxes"]:
+			out.append(box["project"])
+	return out
+
+
+## Shows what stands on the floor for the latest readings: the plates, the line
+## and the belts on the ground, a tower for each project and each block's stack,
+## and the labels the placer lays out.
+func _show_floor(terminals: Dictionary) -> void:
+	var live := {}
+	for address in cards:
+		if cards[address].is_live():
+			live[address] = true
+	_scene = FloorScene.build({
+		"boxes": project_boxes, "factory": factory, "drawing": drawing, "needs": {},
+		"line": {} if belt_line.is_empty() else { "project": project, "origin": belt_line["origin"], "tokens": belt_line["tokens"] },
+		"terminals": terminals, "places": places, "live": live, "selected": selected, "groups": task_groups,
+	})
+	var placed := {}
 	for box in project_boxes:
-		var r: Rect2 = box["rect"].grow(Layout.PROJECT_MARGIN)
-		project_layer.draw_rect(r, Colours.role("project_fill"))
-		project_layer.draw_rect(r, Colours.role("project_edge"), false, 4.0)
-		# A project with a world view has no name of its own drawn: the view
-		# stands in the header band and carries the name.
-		if not _names_float() and not named.has(box["name"]):
-			project_layer.draw_string(font, r.position + Vector2(60, 150), box["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 120 - Layout.TIDY_SIZE.x, 110, Colours.role("label"))
-		if _is_placed(box["name"]):
-			var button := Layout.tidy_rect(box["rect"])
-			project_layer.draw_rect(button, Colours.role("plate"))
-			project_layer.draw_rect(button, Colours.role("project_edge"), false, 4.0)
-			project_layer.draw_string(font, button.position + Vector2(40, 90), "Tidy", HORIZONTAL_ALIGNMENT_LEFT, button.size.x - 80, 80, Colours.role("text"))
-	_draw_groups()
+		placed[box["name"]] = _is_placed(box["name"])
+	world.show_floor({
+		"boxes": project_boxes, "states": Attention.project_states(feed.terminals), "belts": _scene["belts"],
+		"drawing": drawing if not belt_line.is_empty() else {}, "line_origin": belt_line.get("origin", Vector2.ZERO),
+		"leaders": belt_line.get("leaders", []), "groups": task_groups, "placed": placed, "tilt": tilt, "zoom": zoom,
+	})
+	_stand_towers()
+	_labelled = []
 
 
-## Each task group's id, once, over the first row of its cards.
-func _draw_groups() -> void:
-	var font := Fonts.ui()
-	for group in task_groups:
-		var anchor: Rect2 = group["anchor"]
-		var top := anchor.position.y - 10.0
-		project_layer.draw_line(Vector2(anchor.position.x, top), Vector2(anchor.end.x, top), Colours.role("label"), 4.0)
-		project_layer.draw_string(font, Vector2(anchor.position.x, top - 10.0), group["task"], HORIZONTAL_ALIGNMENT_LEFT, anchor.size.x, 34, Colours.role("label"))
+func _stand_towers() -> void:
+	towers.show_towers(_scene["towers"], _xf, tilt)
 
 
-## Far out, the header text would be a few pixels tall, so each name floats
-## over the middle of its box at a fixed screen size, like a map label.
-##
-## A project whose world view is too far to read is named here too: the view
-## arrives as the camera comes near, and until then the name is the label.
-func _draw_names() -> void:
-	if not _names_float():
+## Lays the labels and the plugins' world views out again when the camera, the
+## scene or a view's size changed since the last time: the placer works in
+## screen pixels, so a camera move changes its answer. A world view the placer
+## drops is hidden until a placement shows it again.
+func _place_labels() -> void:
+	if _scene.is_empty():
 		return
-	var font := Fonts.ui()
-	var px := NAME_PX / zoom
-	for box in project_boxes:
-		var r: Rect2 = box["rect"]
-		var width := font.get_string_size(box["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(px)).x
-		width = minf(width, r.size.x)
-		var at := Vector2(r.get_center().x - width * 0.5, r.position.y + px * 1.1)
-		names.draw_rect(Rect2(at - Vector2(px * 0.4, px * 1.05), Vector2(width + px * 0.8, px * 1.5)), Colours.role("plate"))
-		names.draw_string(font, at, box["name"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x, int(px), Colours.role("text"))
+	var obstacles := _live_boxes()
+	var views := _world_view_items()
+	var key := [pos, zoom, _scene["labels"].size(), _selected_label(), obstacles, views]
+	if key == _labelled:
+		return
+	_labelled = key
+	var size := get_viewport_rect().size
+	labels.place(_scene["labels"] + views, func(p: Vector2) -> Vector2: return world_to_screen(p), Rect2(Vector2.ZERO, size), obstacles)
+	var holders: Dictionary = plugins.world_views()
+	for project in holders:
+		holders[project].visible = labels.shows("view:" + project)
 
 
-func _names_float() -> bool:
-	return 110.0 * zoom < NAME_PX
+## The screen rectangles of the live cards: they draw their own text.
+func _live_boxes() -> Array:
+	var boxes := []
+	for address in cards:
+		var card: Node2D = cards[address]
+		if card.is_live():
+			boxes.append(labels.screen_box(Rect2(card.position, card.frame_size()), world_to_screen))
+	return boxes
+
+
+## Each plugin world view as an item for the label placer: its screen
+## rectangle, a priority just above its project's name (it carries the name,
+## and the needs-you count when there is one), and the name and stats labels
+## it stands in for.
+func _world_view_items() -> Array:
+	var needs := {}
+	for tower in _scene["towers"]:
+		if tower["kind"] == "project":
+			needs[tower["project"]] = tower["needs"]
+	var out := []
+	var holders: Dictionary = plugins.world_views()
+	for project in holders:
+		var holder: Node2D = holders[project]
+		var content := Rect2()
+		for child in holder.get_children():
+			var control := child as Control
+			# A view with nothing to show hides its own root (plugin_view.gd).
+			if control != null and control.visible:
+				content = control.get_rect() if content.size == Vector2.ZERO else content.merge(control.get_rect())
+		if content.size == Vector2.ZERO:
+			continue
+		# The holder is scaled by 1 / zoom, so its content keeps its size in
+		# screen pixels.
+		var at := flat_to_screen(holder.position) + content.position
+		out.append({
+			"id": "view:" + project, "kind": "view", "rect": Rect2(at, content.size),
+			"priority": (FloorScene.P_NEEDS if needs.get(project, 0) > 0 else FloorScene.P_PROJECT) + 1,
+			"covers": ["name:" + project, "stats:" + project],
+		})
+	return out
+
+
+func _selected_label() -> String:
+	return selected + block_selected
 
 
 # --- camera ----------------------------------------------------------------
@@ -415,7 +489,14 @@ func fit(rect: Rect2, now := false) -> void:
 	if rect.size == Vector2.ZERO:
 		return
 	var screen := get_viewport_rect().size
-	goal_zoom = clampf(minf(screen.x / rect.size.x, screen.y / rect.size.y) * 0.92, MIN_ZOOM, MAX_ZOOM)
+	# The floor is tilted by the zoom it ends at, and the tilt changes how much
+	# room the rect takes, so the fit settles over a few rounds.
+	var z := goal_zoom
+	var flat := rect
+	for _round in 4:
+		flat = Bands.floor_transform(_tilt_at(z)) * rect
+		z = clampf(minf(screen.x / flat.size.x, screen.y / flat.size.y) * 0.92, MIN_ZOOM, MAX_ZOOM)
+	goal_zoom = z
 	goal_pos = rect.get_center()
 	anchor = null
 	if now:
@@ -427,7 +508,7 @@ func fit(rect: Rect2, now := false) -> void:
 func pan_to_project(name: String) -> bool:
 	for box in project_boxes:
 		if box["name"] == name:
-			fit(box["rect"].grow(Layout.PROJECT_MARGIN))
+			fit(box["rect"].grow(FloorPlan.PROJECT_MARGIN))
 			return true
 	return false
 
@@ -459,6 +540,8 @@ func set_selection(next: Dictionary) -> void:
 		return
 	if cards.has(selected):
 		cards[selected].selected = false
+	if not next.is_empty():
+		block_selected = ""
 	selection = next
 	if cards.has(selected):
 		cards[selected].selected = true
@@ -482,15 +565,15 @@ func apply_selection(wanted: Dictionary) -> bool:
 	return true
 
 
-## An arrow key: selects the card nearest in direction `dir` (`Layout.neighbour`)
+## An arrow key: selects the card nearest in direction `dir` (`FloorPlan.neighbour`)
 ## and flies to it. With nothing selected, selects the card nearest the middle
 ## of the view instead.
 func select_toward(dir: Vector2) -> void:
 	var next := ""
 	if places.has(selected):
-		next = Layout.neighbour(places, project_of, selected, dir)
+		next = FloorPlan.neighbour(places, project_of, selected, dir)
 	else:
-		next = Layout.nearest(places, view_rect().get_center())
+		next = FloorPlan.nearest(places, view_rect().get_center())
 	if next != "":
 		select(next)
 		fly_to_card(next)
@@ -540,15 +623,15 @@ func _ease_camera(delta: float) -> void:
 			anchor = null
 	else:
 		pos = pos.lerp(goal_pos, k)
-	if zoom != before:
-		project_layer.queue_redraw()
-		names.queue_redraw()
+	if zoom != before or tilt != _tilt_at(zoom):
+		_set_tilt()
 	camera.zoom = Vector2(zoom, zoom)
-	camera.position = pos
+	camera.position = _xf * pos
 	var screen := get_viewport_rect().size
 	var mat := floor_rect.material as ShaderMaterial
 	mat.set_shader_parameter("zoom", zoom)
-	mat.set_shader_parameter("origin", pos - screen * 0.5 / zoom)
+	mat.set_shader_parameter("origin", _xf * pos - screen * 0.5 / zoom)
+	mat.set_shader_parameter("to_floor", Projection(Vector4(_xf_inv.x.x, _xf_inv.x.y, 0, 0), Vector4(_xf_inv.y.x, _xf_inv.y.y, 0, 0), Vector4(0, 0, 1, 0), Vector4(0, 0, 0, 1)))
 
 
 ## Once the camera has stood still for SNAP_AFTER, eases its zoom to the
@@ -577,26 +660,69 @@ func rest_camera() -> void:
 
 
 func _snapped_zoom(at: float) -> float:
-	return Lod.snap_zoom(at, font_size, _screen_scale(), MIN_ZOOM, MAX_ZOOM)
+	return Bands.snap_zoom(at, font_size, _screen_scale(), MIN_ZOOM, MAX_ZOOM)
+
+
+## The floor transform follows the zoom: `tilt` and the transform are the ones
+## `zoom` asks for.
+## The floor's tilt at zoom `z`: `Bands.tilt`, except that the card being typed
+## into stays live at any zoom, so the floor lies flat while one is.
+func _tilt_at(z: float) -> float:
+	return 0.0 if typing_card != "" else Bands.tilt(z)
+
+
+func _set_tilt() -> void:
+	var before := tilt
+	tilt = _tilt_at(zoom)
+	_xf = Bands.floor_transform(tilt)
+	_xf_inv = _xf.affine_inverse()
+	world.transform = _xf
+	world.show_floor({ "tilt": tilt, "zoom": zoom })
+	if tilt != before:
+		# Towers stand in the flat plane, so a new tilt moves them.
+		if _scene.has("towers"):
+			_stand_towers()
+		_labelled = []
 
 
 ## The camera position that puts `world_point` under `screen_point` at `z`.
 func _pos_holding(world_point: Vector2, screen_point: Vector2, z: float) -> Vector2:
-	return world_point - (screen_point - get_viewport_rect().size * 0.5) / z
+	var xf := Bands.floor_transform(_tilt_at(z))
+	return xf.affine_inverse() * (xf * world_point - (screen_point - get_viewport_rect().size * 0.5) / z)
 
 
+## The flat point under a screen point: the plane the camera moves in.
+func screen_to_flat(p: Vector2) -> Vector2:
+	return _xf * pos + (p - get_viewport_rect().size * 0.5) / zoom
+
+
+## The floor point under a screen point.
 func screen_to_world(p: Vector2) -> Vector2:
-	return pos + (p - get_viewport_rect().size * 0.5) / zoom
+	return _xf_inv * screen_to_flat(p)
 
 
-## The screen point a world point is at, the other way round.
+## The flat point a floor point stands at under the floor transform.
+func flat_of(p: Vector2) -> Vector2:
+	return _xf * p
+
+
+## The screen point a floor point is at, the other way round.
 func world_to_screen(p: Vector2) -> Vector2:
-	return (p - pos) * zoom + get_viewport_rect().size * 0.5
+	return flat_to_screen(_xf * p)
 
 
+## The screen point a flat point is at.
+func flat_to_screen(p: Vector2) -> Vector2:
+	return (p - _xf * pos) * zoom + get_viewport_rect().size * 0.5
+
+
+## The floor rectangle that holds everything on screen.
 func view_rect() -> Rect2:
 	var screen := get_viewport_rect().size
-	return Rect2(pos - screen * 0.5 / zoom, screen / zoom)
+	var box := Rect2(screen_to_world(Vector2.ZERO), Vector2.ZERO)
+	for corner in [Vector2(screen.x, 0), screen, Vector2(0, screen.y)]:
+		box = box.expand(screen_to_world(corner))
+	return box
 
 
 func _all_bounds() -> Rect2:
@@ -605,7 +731,7 @@ func _all_bounds() -> Rect2:
 		rects.append(box["rect"])
 	for address in cards:
 		rects.append(Rect2(cards[address].position, cards[address].size()))
-	return Layout.bounds(rects).grow(200)
+	return FloorPlan.bounds(rects).grow(200)
 
 
 # --- font size -------------------------------------------------------------
@@ -633,7 +759,7 @@ func set_font_size(font: int) -> void:
 ## font size, under a title bar, so it reads without panning. At the zoom
 ## where the world font is drawn 1:1 a world unit is a screen pixel.
 func _grid_cap() -> Vector2i:
-	return Layout.fit_grid(get_viewport_rect().size * _screen_scale(), font_size, Layout.TITLE_H)
+	return Cell.fit_grid(get_viewport_rect().size * _screen_scale(), font_size, Cell.TITLE_H)
 
 
 # --- level of detail -------------------------------------------------------
@@ -646,7 +772,7 @@ func _update_lod() -> void:
 		rects[address] = Rect2(card.position, card.size())
 		if card.is_live():
 			live[address] = true
-	var want := Lod.live_set(rects, view_rect(), zoom, live, Layout.cell_px(font_size).y)
+	var want := Bands.live_set(rects, view_rect(), zoom, live, Cell.cell_px(font_size).y)
 	# The card being typed into stays live wherever the camera goes.
 	if typing_card != "" and not typing_card in want:
 		want.append(typing_card)
@@ -656,7 +782,7 @@ func _update_lod() -> void:
 	for address in cards:
 		var card: Node2D = cards[address]
 		if address in want:
-			var pick := Lod.render_font(Layout.cell_px(font_size) * zoom * screen_scale, card.grid())
+			var pick := Bands.render_font(Cell.cell_px(font_size) * zoom * screen_scale, card.grid())
 			# A new font builds a second Terminal, so wait for the zoom to
 			# settle before changing it on a card that is already live.
 			if not card.is_live() or settled:
@@ -676,7 +802,7 @@ func _update_lod() -> void:
 ## standing there has a taller band, so the view does not lie over the cards.
 func _header_of(project: String) -> float:
 	var headers: Dictionary = plugins.world_headers()
-	return maxf(Layout.PROJECT_HEADER, headers.get(project, 0.0))
+	return maxf(FloorPlan.PROJECT_HEADER, headers.get(project, 0.0))
 
 
 # --- input -----------------------------------------------------------------
@@ -766,7 +892,7 @@ func _exit_tree() -> void:
 
 
 func _peeked(from: String, cell: Vector2i, text: String) -> void:
-	peek(Peek.address_at(text, cell.x, cell.y, feed.terminals, from))
+	peek(ScreenLink.address_at(text, cell.x, cell.y, feed.terminals, from))
 
 
 ## Flies to a live terminal's card; a settled one comes back first. False for
@@ -840,7 +966,7 @@ func _on_button(event: InputEventMouseButton) -> void:
 				return
 			var at := screen_to_world(event.position)
 			var hit := _card_at(at)
-			if hit == "" and _click_dot(at):
+			if hit == "" and _click_stand(event.position):
 				return
 			if hit != "":
 				var local: Vector2 = at - cards[hit].position
@@ -858,7 +984,7 @@ func _on_button(event: InputEventMouseButton) -> void:
 			if event.double_click:
 				fit(Rect2(cards[hit].position, cards[hit].size()) if hit != "" else _all_bounds())
 				return
-			if hit != "" and at.y - cards[hit].position.y <= Layout.TITLE_H:
+			if hit != "" and at.y - cards[hit].position.y <= Cell.TITLE_H:
 				_begin_move(hit, at)
 				world.move_child(cards[hit], -1)
 				if hit != typing_card:
@@ -877,7 +1003,7 @@ func _on_button(event: InputEventMouseButton) -> void:
 func _on_motion(event: InputEventMouseMotion) -> void:
 	if _resizing != "":
 		var card: Node2D = cards[_resizing]
-		card.preview = Layout.grid_for(screen_to_world(event.position) - card.position - Vector2(0, Layout.TITLE_H), font_size, _grid_cap())
+		card.preview = Cell.grid_for(screen_to_world(event.position) - card.position - Vector2(0, Cell.TITLE_H), font_size, _grid_cap())
 	elif _moving != "" or _dragging != "":
 		_move_to(screen_to_world(event.position))
 	elif _panning:
@@ -993,11 +1119,11 @@ func _run_action(action: String, card: String) -> void:
 		"zoom_100":
 			_zoom_at(1.0 / goal_zoom, get_viewport_rect().size * 0.5)
 		"font_larger":
-			set_font_size(Lod.step_font(font_size, 1))
+			set_font_size(Bands.step_font(font_size, 1))
 		"font_smaller":
-			set_font_size(Lod.step_font(font_size, -1))
+			set_font_size(Bands.step_font(font_size, -1))
 		"font_reset":
-			set_font_size(Layout.FONT_SIZE)
+			set_font_size(Cell.FONT_SIZE)
 		_:
 			plugins.fire_action(action)
 
@@ -1042,32 +1168,64 @@ func _pan_by(screen_delta: Vector2) -> void:
 	goal_pos = pos
 
 
-## The pipeline dot under world point `at`: the task's id, '' when none.
+## The pipeline dot under screen point `at`: the task's id, '' when none. Dots
+## stand on their block's stack, so they are picked where they are drawn.
 func _dot_at(at: Vector2) -> String:
-	if belt_line.is_empty() or not belt.visible:
-		return ""
-	return FactoryWorld.token_at(belt.drawn_tokens(), belt.to_local(at), DOT_SLACK_PX / zoom)
+	return Line.token_at(drawn_tokens(), screen_to_flat(at), DOT_SLACK_PX / zoom)
 
 
-## A press on a pipeline dot selects its task (the plugins' task card opens on
-## it) and stops typing. False when no dot is there.
-func _click_dot(at: Vector2) -> bool:
+## Every token as drawn now, in the flat plane: { key: { at, side } }.
+func drawn_tokens() -> Dictionary:
+	return towers.drawn_tokens()
+
+
+## Where token `key` stands on the floor; Vector2.INF when it is not drawn.
+func token_world_position(key: String) -> Vector2:
+	if belt_line.is_empty() or not belt_line["tokens"].has(key):
+		return Vector2.INF
+	return belt_line["origin"] + belt_line["tokens"][key]["at"] * Line.SCALE
+
+
+## The tower under screen point `at` of the given kind ("block" or "project"),
+## its data, or {}. The nearest one to the viewer wins, as it is drawn on top.
+func tower_at(at: Vector2, kind: String) -> Dictionary:
+	return towers.at(screen_to_flat(at), kind)
+
+
+## A press on a stack of tokens: a dot selects its task (the plugins' task card
+## opens on it), a block selects itself, a project's tower selects the project.
+## All stop typing. False when none is there.
+func _click_stand(at: Vector2) -> bool:
 	var key := _dot_at(at)
-	if key == "":
-		return false
-	type_into("")
-	set_selection({ "_tag": "Task", "id": key, "project": project })
-	return true
+	if key != "":
+		type_into("")
+		block_selected = ""
+		set_selection({ "_tag": "Task", "id": key, "project": project })
+		return true
+	var block := tower_at(at, "block")
+	if not block.is_empty():
+		type_into("")
+		set_selection({})
+		block_selected = block["id"]
+		_labelled = []
+		return true
+	var tower := tower_at(at, "project")
+	if not tower.is_empty() and tilt > 0.0:
+		type_into("")
+		block_selected = ""
+		set_selection({ "_tag": "Project", "name": tower["project"] })
+		return true
+	return false
 
 
 ## Hovering a dot shows its task's title, id, step and time in the step. It is
 ## core code because no plugin element follows the pointer over the floor.
 func _show_tip(screen_at: Vector2, card_hit: String) -> void:
-	var key := _dot_at(screen_to_world(screen_at)) if card_hit == "" else ""
-	var token = FactoryWorld.token_of(FactoryWorld.box_of(factory, project), key) if key != "" else null
+	var key := _dot_at(screen_at) if card_hit == "" else ""
+	var token = Line.token_of(Line.box_of(factory, project), key) if key != "" else null
 	_tip.visible = token != null
 	if token != null:
-		_tip.text = FactoryWorld.tooltip_text(token, Time.get_unix_time_from_system())
+		_tip.text = Line.tooltip_text(token, Time.get_unix_time_from_system())
 		_tip.position = screen_at + TIP_OFFSET
 
 
@@ -1095,7 +1253,7 @@ func _card_at(at: Vector2) -> String:
 
 # --- placing projects and cards ----------------------------------------------
 
-## A press on a card's title bar. A card on the belt stands where the belt
+## A press on a card's title bar. A card on the line stands where the line
 ## puts it, so its drag moves its project instead.
 func _begin_move(address: String, at: Vector2) -> void:
 	_move_project = project_of[address]
@@ -1110,10 +1268,11 @@ func _begin_move(address: String, at: Vector2) -> void:
 ## A press on a project's header: its Tidy button, or the start of a drag.
 func _header_press(name: String, at: Vector2) -> void:
 	var box := _box_of(name)
-	if _is_placed(name) and Layout.tidy_rect(box["rect"]).has_point(at):
+	if _is_placed(name) and FloorPlan.tidy_rect(box["rect"]).has_point(at):
 		tidy(name)
 		return
 	_moving = name
+	_header_held = name
 	_move_project = name
 	_drag_offset = at - box["origin"]
 
@@ -1126,9 +1285,10 @@ func _move_to(at: Vector2) -> void:
 	if not spots["projects"].has(name):
 		spots["projects"][name] = _box_of(name)["origin"]
 	if _moving != "":
-		spots["projects"][name] = at - _drag_offset
+		spots["projects"][name] = _free_origin(name, at - _drag_offset)
 	else:
-		spots["terminals"][Terminals.key_of(cards[_dragging].record)] = at - _drag_offset - spots["projects"][name]
+		var key := Terminals.key_of(cards[_dragging].record)
+		spots["terminals"][key] = _free_card_offset(key, FloorPlan.snap(at - _drag_offset) - spots["projects"][name])
 	_move_started = true
 	_relayout(feed.terminals)
 
@@ -1139,126 +1299,75 @@ func _finish_move() -> void:
 		var keys := []
 		if _dragging != "":
 			keys.append(Terminals.key_of(cards[_dragging].record))
-		_settle_drag()
-		var edit := Layout.place_payload(spots, [_move_project], keys)
+		var edit := FloorPlan.place_payload(spots, [_move_project], keys)
 		_dragging = ""
 		_moving = ""
 		_move_started = false
 		_edit_places(edit)
+	elif _header_held != "":
+		# A press and release on a header, with no move between, selects the project.
+		block_selected = ""
+		set_selection({ "_tag": "Project", "name": _header_held })
+	_header_held = ""
 	_dragging = ""
 	_moving = ""
 	_move_project = ""
 	_move_started = false
 
 
-## The drag ended: the thing that moved lands on the grid, and what it landed on
-## is pushed aside, so two things never rest in the same place. The pushed
-## ones float up afterwards, so the floor keeps no empty rows under them.
-##
-## The project boxes are what stand apart on the floor; a terminal card's place
-## is an offset inside its project, so a card the operator dragged out is
-## placed by the operator alone.
-func _settle_drag() -> void:
-	var moved_key := _moved_key()
-	if moved_key == "":
-		return
-	# The dragged thing lands on the grid.
-	_set_origin(moved_key, Layout.snap(_moved_origin()))
-	if not spots["projects"].has(moved_key):
-		# A card dragged out of its project: it stands where it was put.
-		return
-	# What it landed on is pushed aside. The rects are the ones the spots make
-	# now, so each step sees the last step's result.
-	var pushed := Layout.push_aside(_placed_boxes(), moved_key)
-	for one in pushed:
-		_set_origin(one["key"], one["rect"].position)
-	# Only what the push moved floats up: the floor closes the gap the push
-	# left, and nothing else moves. A project the operator did not touch keeps
-	# its place, and the cards in it with it.
-	var moved := {}
-	moved[moved_key] = true
-	for one in pushed:
-		moved[one["key"]] = true
-	for one in Layout.compacted(_placed_boxes()):
-		if moved.has(one["key"]):
-			_set_origin(one["key"], one["rect"].position)
+## Where a region's origin goes when the hand holds it at `want`: the place
+## nearest the hand, with the box on the grid, that clears every other region,
+## so a drag only ever offers a free place and the region previews it as it
+## moves.
+func _free_origin(name: String, want: Vector2) -> Vector2:
+	var box := _box_of(name)
+	var offset: Vector2 = box["rect"].position - Vector2(box["origin"])
+	return FloorPlan.nearest_free(box["rect"].size, FloorPlan.snap(want + offset), _other_regions(name)) - offset
 
 
-## The key of the thing the operator just moved: its project, or the terminal
-## card it dragged.
-func _moved_key() -> String:
-	if _moving != "":
-		return _moving
-	if _dragging != "":
-		return Terminals.key_of(cards[_dragging].record)
-	return ""
+## Where a dragged card's offset goes when the hand holds it at offset `want`
+## (on the grid): the place nearest it at which the card's region, grown to
+## wrap the card, still clears every other region. A card drag offers only free
+## places, as a region drag does; with none near the hand the card stays where
+## it last stood, which was free.
+func _free_card_offset(key: String, want: Vector2) -> Vector2:
+	var name := _move_project
+	var origin: Vector2 = spots["projects"][name]
+	var size: Vector2 = cards[_dragging].size()
+	# A card's region wraps the header above it, so the card keeps a header's
+	# height of room above it from the regions it nears.
+	var others: Array[Rect2] = []
+	for rect in _other_regions(name):
+		others.append(rect.grow_individual(0, 0, 0, FloorPlan.PROJECT_HEADER))
+	var candidates := FloorPlan.free_spots(size, origin + want, others).map(func(at): return at - origin)
+	candidates.sort_custom(func(a, b): return a.distance_squared_to(want) < b.distance_squared_to(want))
+	var before := _pinned_origins(project_boxes)
+	var shown: Dictionary = attention.without_settled(feed.terminals)
+	var trial := spots.duplicate(true)
+	for offset in candidates:
+		trial["terminals"][key] = offset
+		if _pinned_origins(_arranged(shown, trial)["projects"]) == before:
+			return offset
+	return spots["terminals"].get(key, want)
 
 
-## Where the moved thing stands now: a project's origin, or a card's place.
-func _moved_origin() -> Vector2:
-	if _moving != "":
-		return spots["projects"].get(_moving, Vector2.ZERO)
-	if _dragging != "":
-		var key := Terminals.key_of(cards[_dragging].record)
-		var project: String = project_of.get(_dragging, "")
-		return spots["projects"].get(project, Vector2.ZERO) + spots["terminals"].get(key, Vector2.ZERO)
-	return Vector2.ZERO
-
-
-## The rects of every placed thing, as the spots make them now: a project's
-## box at its origin, and a terminal card the operator dragged out of its
-## project at its own place. A card still inside its project is not placed of
-## its own, so it is not here.
-##
-## The arrangement is made again from the spots, so a rect is where the thing
-## stands after the last change, not where it stood before it.
-func _placed_rects() -> Array:
-	var out := []
-	var terminals: Dictionary = attention.without_settled(feed.terminals)
-	var screen := get_viewport_rect().size
-	var placed := Family.arrange(terminals, Layout.sizes_of(terminals, font_size, held), spots, screen.x / screen.y, belt_line)
-	for box in placed["projects"]:
-		if not spots["projects"].has(box["name"]):
-			continue
-		var at: Vector2 = spots["projects"][box["name"]]
-		# The box's rect is absolute; its place is its origin, so the box moves
-		# with it.
-		var offset: Vector2 = box["rect"].position - Vector2(box["origin"])
-		out.append({ "key": box["name"], "rect": Rect2(at + offset, box["rect"].size) })
-	for address in placed["cards"]:
-		var key := Terminals.key_of(cards[address].record)
-		if not spots["terminals"].has(key):
-			continue
-		var project: String = placed["project_of"].get(address, "")
-		var origin: Vector2 = spots["projects"].get(project, Vector2.ZERO)
-		out.append({ "key": key, "rect": Rect2(origin + spots["terminals"][key], cards[address].frame_size()) })
+## Every region's rect but `name`'s.
+func _other_regions(name: String) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for box in project_boxes:
+		if box["name"] != name:
+			out.append(box["rect"])
 	return out
 
 
-## The rects of the placed project boxes alone. A terminal card's place is an
-## offset inside its project, so the boxes are what stand apart from each
-## other on the floor.
-func _placed_boxes() -> Array:
-	var out := []
-	for one in _placed_rects():
-		if spots["projects"].has(one["key"]):
-			out.append(one)
+## The origin of each pinned region in `boxes` (arrange's list): a card drag
+## that would move any of them pushes into a neighbour.
+func _pinned_origins(boxes: Array) -> Dictionary:
+	var out := {}
+	for box in boxes:
+		if spots["projects"].has(box["name"]):
+			out[box["name"]] = box["origin"]
 	return out
-
-
-## Moves a project or a terminal card to `at`. A terminal's place is an offset
-## from its project's origin, so the project's origin is added.
-func _set_origin(key: String, at: Vector2) -> void:
-	if spots["projects"].has(key):
-		spots["projects"][key] = at
-		return
-	if not spots["terminals"].has(key):
-		return
-	for address in cards:
-		if Terminals.key_of(cards[address].record) == key:
-			var project: String = project_of.get(address, "")
-			spots["terminals"][key] = at - spots["projects"].get(project, Vector2.ZERO)
-			return
 
 
 ## Forgets the places the operator gave `name`'s box and cards, or, with no
@@ -1269,7 +1378,7 @@ func tidy(name := "") -> void:
 	for address in cards:
 		if name != "" and project_of.get(address) == name:
 			keys.append(Terminals.key_of(cards[address].record))
-	_edit_places(Layout.forget_payload(spots, name, keys))
+	_edit_places(FloorPlan.forget_payload(spots, name, keys))
 
 
 ## Applies a CanvasPlace payload here and sends it to foreman, which keeps
@@ -1277,7 +1386,7 @@ func tidy(name := "") -> void:
 func _edit_places(payload: Dictionary) -> void:
 	if payload["projects"].is_empty() and payload["terminals"].is_empty():
 		return
-	Layout.apply(spots, payload)
+	FloorPlan.apply(spots, payload)
 	ui.send_call("CanvasPlace", payload)
 	_relayout(feed.terminals)
 
@@ -1287,7 +1396,7 @@ func _edit_places(payload: Dictionary) -> void:
 func _on_layout(value: Dictionary) -> void:
 	if _move_started:
 		return
-	spots = Layout.spots_of(value)
+	spots = FloorPlan.spots_of(value)
 	_spots_seen = true
 	_forget_stale(feed.terminals)
 	_relayout(feed.terminals)
@@ -1328,7 +1437,7 @@ func _is_placed(name: String) -> bool:
 ## The project whose header is under a world point, or "".
 func _project_header_at(at: Vector2) -> String:
 	for i in range(project_boxes.size() - 1, -1, -1):
-		if Layout.header_rect(project_boxes[i]["rect"]).has_point(at):
+		if FloorPlan.header_rect(project_boxes[i]["rect"]).has_point(at):
 			return project_boxes[i]["name"]
 	return ""
 
@@ -1406,7 +1515,7 @@ func _load_settings() -> void:
 		return
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_FILE))
 	if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("font_size")) in [TYPE_INT, TYPE_FLOAT]:
-		font_size = clampi(int(parsed["font_size"]), Lod.FONT_MIN, Lod.FONT_MAX)
+		font_size = clampi(int(parsed["font_size"]), Bands.FONT_MIN, Bands.FONT_MAX)
 
 
 func _save_settings() -> void:
@@ -1429,7 +1538,7 @@ func _save_view() -> void:
 # --- heads-up display ------------------------------------------------------
 
 func line_tokens() -> int:
-	var box = FactoryWorld.box_of(factory, project)
+	var box = Line.box_of(factory, project)
 	return 0 if box == null else box["tokens"].size()
 
 
@@ -1472,5 +1581,5 @@ func _update_hud() -> void:
 	for error in keys_errors:
 		line = "%s\n" % error + line
 	if Time.get_ticks_msec() < _font_note_until:
-		line = "font size %d  ·  %s larger  ·  %s smaller  ·  %s back to %d\n" % [font_size, first_key("font_larger"), first_key("font_smaller"), first_key("font_reset"), Layout.FONT_SIZE] + line
+		line = "font size %d  ·  %s larger  ·  %s smaller  ·  %s back to %d\n" % [font_size, first_key("font_larger"), first_key("font_smaller"), first_key("font_reset"), Cell.FONT_SIZE] + line
 	hud.text = line

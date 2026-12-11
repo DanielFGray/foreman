@@ -1,12 +1,14 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://src/canvas.gd" id="1"]
 [ext_resource type="Script" path="res://src/hc_feed.gd" id="2"]
 [ext_resource type="Shader" path="res://src/grid.gdshader" id="3"]
 [ext_resource type="Script" path="res://src/ui_client.gd" id="4"]
-[ext_resource type="Script" path="res://src/belt.gd" id="5"]
+[ext_resource type="Script" path="res://src/ground.gd" id="5"]
 [ext_resource type="Script" path="res://src/plugins.gd" id="6"]
-[ext_resource type="Script" path="res://src/attention_layer.gd" id="7"]
+[ext_resource type="Script" path="res://src/attention_desk.gd" id="7"]
+[ext_resource type="Script" path="res://src/labels.gd" id="8"]
+[ext_resource type="Script" path="res://src/towers.gd" id="towers"]
 
 [sub_resource type="ShaderMaterial" id="floor"]
 shader = ExtResource("3")
@@ -36,19 +38,25 @@ mouse_filter = 2
 
 [node name="Camera" type="Camera2D" parent="."]
 
-[node name="World" type="Node2D" parent="."]
-
-[node name="Projects" type="Node2D" parent="World"]
-
-[node name="Belt" type="Node2D" parent="World"]
+[node name="Ground" type="Node2D" parent="."]
 script = ExtResource("5")
 
-[node name="Attention" type="Node2D" parent="World"]
+[node name="Flat" type="Node2D" parent="."]
+
+[node name="Towers" type="Node2D" parent="Flat"]
+script = ExtResource("towers")
+
+[node name="PluginWorld" type="Node2D" parent="Flat"]
+z_index = 5
+
+[node name="LabelLayer" type="CanvasLayer" parent="."]
+layer = 2
+
+[node name="Labels" type="Node2D" parent="LabelLayer"]
+script = ExtResource("8")
+
+[node name="Attention" type="Node" parent="."]
 script = ExtResource("7")
-
-[node name="PluginWorld" type="Node2D" parent="World"]
-
-[node name="Names" type="Node2D" parent="."]
 
 [node name="Hud" type="CanvasLayer" parent="."]
 

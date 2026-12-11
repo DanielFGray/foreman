@@ -6,7 +6,7 @@
 ## godotty (scripts/test runs it when all three are there).
 extends SceneTree
 
-const Layout := preload("res://src/layout.gd")
+const Cell := preload("res://src/cell.gd")
 
 var failures := 0
 var count := 0
@@ -149,14 +149,14 @@ func focus(address: String):
 ## start TERM_PAD in, and each cell is the render font's, drawn at the sprite's
 ## scale.
 func cell_point(card, col: int, row: int) -> Vector2:
-	var texel: Vector2 = (Vector2(Layout.TERM_PAD, Layout.TERM_PAD) + (Vector2(col, row) + Vector2(0.5, 0.5)) * Layout.cell_px(card._font))
+	var texel: Vector2 = (Vector2(Cell.TERM_PAD, Cell.TERM_PAD) + (Vector2(col, row) + Vector2(0.5, 0.5)) * Cell.cell_px(card._font))
 	var world: Vector2 = card.position + card._sprite.position + texel * card._sprite.scale
-	return (world - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	return canvas.world_to_screen(world)
 
 
 func click(card, fraction: Vector2) -> void:
 	var world: Vector2 = card.position + card.frame_size() * fraction
-	var at: Vector2 = (world - canvas.pos) * canvas.zoom + Vector2(root.size) * 0.5
+	var at: Vector2 = canvas.world_to_screen(world)
 	push(button(at, true))
 	push(button(at, false))
 	await frames(60)

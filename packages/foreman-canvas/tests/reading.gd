@@ -8,8 +8,8 @@
 ## provides both).
 extends SceneTree
 
-const Layout := preload("res://src/layout.gd")
-const Lod := preload("res://src/lod.gd")
+const Cell := preload("res://src/cell.gd")
+const Bands := preload("res://src/bands.gd")
 
 var failures := 0
 var count := 0
@@ -34,7 +34,7 @@ func _init() -> void:
 	stub.changed.emit(terminals)
 	await settle()
 	check("the first sight of a terminal leaves its grid", canvas.cards["r1"].held == Vector2i.ZERO, canvas.cards["r1"].held)
-	check("the font size starts at the layout's", canvas.font_size == Layout.FONT_SIZE)
+	check("the font size starts at the layout's", canvas.font_size == Cell.FONT_SIZE)
 	check("the HUD shows the font size", "font 14" in canvas.hud.text, canvas.hud.text)
 	check("the HUD carries no key help; the command card lists the keys", not ("ctrl+=" in canvas.hud.text), canvas.hud.text)
 	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
@@ -51,7 +51,7 @@ func _init() -> void:
 	check("the HUD announces the new font size and the keys", "font size 15" in canvas.hud.text and "ctrl+-" in canvas.hud.text, canvas.hud.text)
 	await settle()
 	check("ctrl+= steps the font size up", canvas.font_size == 15, canvas.font_size)
-	check("a card is laid out at the font's cells", canvas.cards["r1"].size() == Layout.card_size(Vector2i(200, 60), 15), canvas.cards["r1"].size())
+	check("a card is laid out at the font's cells", canvas.cards["r1"].size() == Cell.card_size(Vector2i(200, 60), 15), canvas.cards["r1"].size())
 	check("a card grows against the floor at the same zoom", canvas.cards["r1"].size().y > size_was.y and canvas.zoom == zoom_was, [size_was, canvas.cards["r1"].size(), canvas.zoom])
 	check("so does the project box", canvas.project_boxes[0]["rect"].size.y > box_was.size.y, [box_was, canvas.project_boxes[0]["rect"]])
 	check("the camera stays put", canvas.pos == pos_was, canvas.pos)
@@ -62,10 +62,10 @@ func _init() -> void:
 	check("a card shrinks", canvas.cards["r1"].size().y < size_was.y, canvas.cards["r1"].size())
 	press(KEY_0)
 	await settle()
-	check("ctrl+0 returns to the layout font", canvas.font_size == Layout.FONT_SIZE and canvas.cards["r1"].size() == size_was, [canvas.font_size, canvas.cards["r1"].size()])
+	check("ctrl+0 returns to the layout font", canvas.font_size == Cell.FONT_SIZE and canvas.cards["r1"].size() == size_was, [canvas.font_size, canvas.cards["r1"].size()])
 
 	# The cap is what fits the window at the font size.
-	check("the cap is what fits the window", canvas._grid_cap() == Layout.fit_grid(Vector2(1600, 1000), 14, Layout.TITLE_H), canvas._grid_cap())
+	check("the cap is what fits the window", canvas._grid_cap() == Cell.fit_grid(Vector2(1600, 1000), 14, Cell.TITLE_H), canvas._grid_cap())
 	press(KEY_EQUAL)
 	press(KEY_EQUAL)
 	press(KEY_EQUAL)
@@ -80,11 +80,11 @@ func _init() -> void:
 	look_at(0.93, canvas.pos)
 	var middle: Vector2 = canvas.screen_to_world(Vector2(root.size) * 0.5)
 	await settle()
-	var snap := Lod.snap_zoom(0.93, 14, 1.0, canvas.MIN_ZOOM, canvas.MAX_ZOOM)
+	var snap := Bands.snap_zoom(0.93, 14, 1.0, canvas.MIN_ZOOM, canvas.MAX_ZOOM)
 	check("a still camera snaps to a font's zoom", snap != 0.93 and is_equal_approx(canvas.zoom, snap), [canvas.zoom, snap])
 	check("the point at the window's middle stays", canvas.screen_to_world(Vector2(root.size) * 0.5).distance_to(middle) < 0.5, canvas.screen_to_world(Vector2(root.size) * 0.5))
-	var font: int = Lod.render_font(Layout.cell_px(14) * canvas.zoom, Vector2i(80, 24))["font"]
-	check("some font's cell is as high as the world cell on screen", is_equal_approx(Layout.cell_px(font).y, Layout.cell_px(14).y * canvas.zoom), font)
+	var font: int = Bands.render_font(Cell.cell_px(14) * canvas.zoom, Vector2i(80, 24))["font"]
+	check("some font's cell is as high as the world cell on screen", is_equal_approx(Cell.cell_px(font).y, Cell.cell_px(14).y * canvas.zoom), font)
 
 	var more := terminals.duplicate()
 	more["r2"] = record("r2", 200, 60)
@@ -105,7 +105,7 @@ func _init() -> void:
 	check("the camera is not moved by the key while typing", canvas.goal_zoom == goal_was and canvas.goal_pos == at_was, [canvas.goal_zoom, canvas.goal_pos])
 	await settle()
 	check("ctrl+= steps the font size while typing", canvas.font_size == 15 and canvas.typing_card == "r0", canvas.font_size)
-	check("the card follows the font", card.size() == Layout.card_size(Vector2i(80, 24), 15), card.size())
+	check("the card follows the font", card.size() == Cell.card_size(Vector2i(80, 24), 15), card.size())
 	canvas.type_into("")
 
 	# The font size survives a restart.

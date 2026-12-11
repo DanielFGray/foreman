@@ -1,6 +1,6 @@
 /**
  * needs-you: the list of what foreman needs the operator for, in slot
- * `hud.right`. It reads foreman's factory reading (the `Factory` service), so
+ * `hud.left`, above the lists. It reads foreman's factory reading (the `Factory` service), so
  * it is active only while the plugin host is connected to `foreman serve`.
  *
  * One row per item, as a button that flies the camera to the item's project.
@@ -76,5 +76,5 @@ export default definePlugin({
   id: "needs-you",
   inject: { factory: Factory },
   activate: (context, { factory }) =>
-    context.view(viewOf("list", "hud.right", NeedsYouList(factory))).pipe(Effect.asVoid),
+    context.view(viewOf("list", "hud.left", NeedsYouList(factory))).pipe(Effect.asVoid),
 });

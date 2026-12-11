@@ -60,6 +60,12 @@ func run() -> void:
 	await settle_layout()
 	check("both views have a size on screen", view_root("minimap").get_global_rect().has_area() and view_root("command-card").get_global_rect().has_area())
 	laid_out("with nothing selected")
+	# A stack holds its views in view-id order whichever plugin answered first
+	# (needs-you's slot, hud.left, is asserted in foreman-plugins' server test).
+	var ids: Array = canvas.plugins._lists["hud.bottom"].get_children().map(func(c): return String(c.get_meta("view_id", "")))
+	var sorted_ids: Array = ids.duplicate()
+	sorted_ids.sort()
+	check("the bottom views stand in view-id order", ids == sorted_ids and ids.size() >= 2, ids)
 
 	var before: bool = canvas.crt
 	click(crt_button)
