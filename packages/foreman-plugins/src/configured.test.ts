@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, FileSystem, Path } from "effect";
-import { DEFAULT_PLUGINS, loadConfigured, readPluginList } from "./configured.ts";
+import { DEFAULT_PLUGINS, definitionOf, loadConfigured, readPluginList } from "./configured.ts";
 import { makePluginHost } from "./plugin-host.ts";
 
 describe("the configured plugin list", () => {
@@ -31,19 +31,21 @@ describe("the configured plugin list", () => {
     await Effect.runPromise(program);
   });
 
-  test("every default name loads", async () => {
-    const program = Effect.gen(function* () {
-      const host = yield* makePluginHost;
-      yield* loadConfigured(host, DEFAULT_PLUGINS, "ws://127.0.0.1:1/rpc");
-      const rows = yield* host.status;
-      expect(rows.map((row) => row.id).toSorted()).toEqual([...DEFAULT_PLUGINS].toSorted());
-      expect(rows.filter((row) => row.phase === "failed")).toEqual([]);
-      // With no serve to connect to, a plugin waits only for a service a
-      // default plugin declares.
-      expect(
-        rows.flatMap((row) => row.waitingFor).filter((wait) => wait.provider === null),
-      ).toEqual([]);
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer));
-    await Effect.runPromise(program);
+  test("every service a default plugin injects is provided by a default plugin", async () => {
+    // Read the definitions without activating them: activation would start
+    // hc watchers and open the live stores.
+    const definitions = await Effect.runPromise(
+      Effect.forEach(DEFAULT_PLUGINS, (name) => definitionOf(name, "ws://127.0.0.1:1/rpc")),
+    );
+    expect(definitions.map((definition) => definition.id)).toEqual([...DEFAULT_PLUGINS]);
+    const provided = new Set(
+      definitions.flatMap((definition) => (definition.provide ?? []).map((service) => service.key)),
+    );
+    const unprovided = definitions.flatMap((definition) =>
+      Object.values<{ key: string }>(definition.inject ?? {})
+        .filter((service) => !provided.has(service.key))
+        .map((service) => `${definition.id} injects ${service.key}`),
+    );
+    expect(unprovided).toEqual([]);
   });
 });

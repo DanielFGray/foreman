@@ -67,7 +67,8 @@ export const loadConfigured = (host: PluginHost, names: ReadonlyArray<string>, s
     { discard: true },
   );
 
-const definitionOf = (
+/** The definition a configured name stands for; a name that does not load fails with the reason. */
+export const definitionOf = (
   name: string,
   serveUrl: string,
 ): Effect.Effect<PluginDefinition<any>, string> =>
