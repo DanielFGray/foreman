@@ -445,8 +445,8 @@ once:
   It says plainly that mods are not built.
 - A plugin worth keeping lands through the normal foreman pipeline (review,
   verify) into `packages/foreman-plugins/plugins/<name>/`, with its TS and
-  GDScript together. Configuration names the plugins to load; a bare plugin
-  host loads none.
+  GDScript together. Configuration names the plugins to load; a host with no
+  configuration loads the default HUD set.
 
 ### The reload
 
@@ -495,11 +495,15 @@ refusal on stderr and a non-zero exit.
 
 ### Which plugins load
 
-The host loads nothing by itself. It loads the names in
-`$XDG_CONFIG_HOME/foreman/plugins.json` (`{ "plugins": ["foreman-client",
-"needs-you"] }`) once at start, and every plugin in the development folder.
-A name is `foreman-client` (the plugin that owns the connection to serve) or a
-folder under `packages/foreman-plugins/plugins/`. A name that does not load is
+The host loads the names in `$XDG_CONFIG_HOME/foreman/plugins.json`
+(`{ "plugins": ["foreman-client", "needs-you"] }`) once at start, and every
+plugin in the development folder. With no such file it loads
+`DEFAULT_PLUGINS` (`src/configured.ts`): the HUD set the canvas README's "The
+HUD's edges" lays out, with the services those plugins inject. A file, even
+an empty list, decides alone, so an operator who wants fewer plugins writes
+the file. A name is `foreman-client` (the plugin that owns the connection to
+serve), `foreman-tracker` (tasks and quota), `foreman-ladder` (the ladder
+editor's service) or a folder under `packages/foreman-plugins/plugins/`. A name that does not load is
 a status row with the reason. Changing `plugins.json` takes effect at the next
 host start.
 

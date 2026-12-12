@@ -1,7 +1,7 @@
 /**
  * The configured plugin list: `plugins.json` in foreman's config folder names
- * the kept plugins the host loads. A bare host, with no such file, loads none.
- * A name is a folder under `plugins/` in this package, `foreman-tracker`, the
+ * the kept plugins the host loads. A host with no such file loads
+ * `DEFAULT_PLUGINS`. A name is a folder under `plugins/` in this package, `foreman-tracker`, the
  * plugin that gives plugins foreman's tasks, or `foreman-client`, the
  * plugin that owns the connection to `foreman serve`.
  */
@@ -17,13 +17,38 @@ const PluginList = Schema.fromJsonString(
   }),
 );
 
-/** Read `plugins.json` from `configDirectory`; no file means no plugins. */
+/**
+ * The HUD set: the top bar, the lists on the left, the panels on the right, the
+ * minimap, selection and command card along the bottom, and the services they
+ * inject (`foreman-client`, `foreman-tracker`, `foreman-ladder`).
+ */
+export const DEFAULT_PLUGINS: ReadonlyArray<string> = [
+  "foreman-client",
+  "foreman-tracker",
+  "foreman-ladder",
+  "top-bar",
+  "power",
+  "needs-you",
+  "agent-attention",
+  "open-terminal",
+  "task-list",
+  "tech-tree",
+  "ladder-editor",
+  "minimap",
+  "task-card",
+  "command-card",
+  "palette",
+  "production",
+  "dashboard",
+];
+
+/** Read `plugins.json` from `configDirectory`; no file means `DEFAULT_PLUGINS`. */
 export const readPluginList = (configDirectory: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const file = path.join(configDirectory, "plugins.json");
-    if (!(yield* fs.exists(file))) return [];
+    if (!(yield* fs.exists(file))) return DEFAULT_PLUGINS;
     const text = yield* fs.readFileString(file);
     return (yield* Schema.decodeEffect(PluginList)(text)).plugins;
   });

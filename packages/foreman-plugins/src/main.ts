@@ -21,9 +21,9 @@ const serveUrl = Flag.String("serve-url").pipe(
   Flag.withDescription("The UI contract WebSocket of foreman serve"),
 );
 
-// A bare host loads nothing. It loads the plugins `plugins.json` names, and
-// every plugin in the development folder, both under foreman's config folder
-// (`$XDG_CONFIG_HOME/foreman`).
+// The host loads the plugins `plugins.json` names (the default HUD set when
+// there is no such file), and every plugin in the development folder, both
+// under foreman's config folder (`$XDG_CONFIG_HOME/foreman`).
 const run = Command.make("foreman-plugins", { port, serveUrl }, ({ port, serveUrl }) =>
   Effect.gen(function* () {
     const { configDirectory } = yield* Paths;

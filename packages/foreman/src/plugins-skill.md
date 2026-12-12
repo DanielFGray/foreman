@@ -165,7 +165,8 @@ A plugin worth keeping goes through the normal pipeline into
 `packages/foreman-plugins/plugins/<name>/index.ts`. The operator names the kept
 plugins to load in `$XDG_CONFIG_HOME/foreman/plugins.json`:
 `{ "plugins": ["foreman-client", "needs-you"] }`. A host with no such file
-loads none of them; the development folder loads regardless.
+loads the default HUD set (`DEFAULT_PLUGINS` in `src/configured.ts`); the
+development folder loads regardless.
 
 ## Limits
 
