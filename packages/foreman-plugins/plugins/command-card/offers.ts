@@ -6,7 +6,7 @@
  * offers actions waits while no card is loaded.
  */
 import { Effect, Scope, Stream, SubscriptionRef } from "effect";
-import type { Selectable } from "../../src/contract.ts";
+import type { CanvasCommand, Selectable } from "../../src/contract.ts";
 import { pluginService } from "../../src/plugin-host.ts";
 
 /** One action a plugin offers for one selectable thing. */
@@ -19,9 +19,19 @@ export interface Offer {
   readonly confirm: boolean;
   /** The operator's notes are part of the action; the card shows a notes field. */
   readonly needsNotes: boolean;
-  /** Runs the action with the operator's notes; succeeds or fails with the line the card shows. */
-  readonly run: (notes: string) => Effect.Effect<string, string>;
+  /** Runs the action with the operator's notes; fails with the line the card shows. */
+  readonly run: (notes: string) => Effect.Effect<OfferDone, string>;
 }
+
+/** What a run offer answers: the line the card shows, and what to ask of the canvas next. */
+export interface OfferDone {
+  readonly note: string;
+  /** Asked of the client that drew the card, such as `Attach` for a terminal the action started. */
+  readonly then: CanvasCommand | null;
+}
+
+/** An offer that ran and asks the canvas for nothing more. */
+export const said = (note: string): OfferDone => ({ note, then: null });
 
 export interface OfferBoard {
   /** Offer what `offers` names, at each change, until the calling scope closes. */

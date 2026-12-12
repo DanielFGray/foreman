@@ -15,17 +15,15 @@ const appliesTo = (action: CanvasAction, selection: Selectable | null): boolean 
   (action.applies === "task" && selection?._tag === "Task");
 
 /**
- * The actions the card has a button for: each that applies to the selection.
- * The prefix has none (it only waits for a key), and an action that applies
- * only while a card types has none; `?` lists them with every other binding.
- * An `always` action that is also allowed bare while a card types (the font
- * keys) has a button.
+ * The actions the card has a button for: each that acts on the selection, a
+ * card or a task. An action that always applies acts on no selection, so it
+ * has no button: `?` lists it with its keys, and the palette runs it.
  */
 export const buttonsFor = (
   actions: ReadonlyArray<CanvasAction>,
   selection: Selectable | null,
 ): ReadonlyArray<CanvasAction> =>
-  actions.filter((action) => action.name !== "prefix" && appliesTo(action, selection));
+  actions.filter((action) => action.applies !== "always" && appliesTo(action, selection));
 
 /** A button's text: its keys, then what it does. */
 export const buttonLabel = (action: CanvasAction): string =>
@@ -33,10 +31,11 @@ export const buttonLabel = (action: CanvasAction): string =>
     ? action.description
     : `${action.keys.join(" / ")}  ${action.description}`;
 
-/** One line of the `?` list per action, every binding the keymap has. */
-export const helpLines = (actions: ReadonlyArray<CanvasAction>): ReadonlyArray<string> =>
-  actions.map((action) =>
-    action.keys.length === 0
-      ? `(unbound)  ${action.description}`
-      : `${action.keys.join(" / ")}  ${action.description}`,
-  );
+/** One row of the `?` list per action, every binding the keymap has. */
+export const helpRows = (
+  actions: ReadonlyArray<CanvasAction>,
+): ReadonlyArray<{ readonly keys: string; readonly description: string }> =>
+  actions.map((action) => ({
+    keys: action.keys.length === 0 ? "unbound" : action.keys.join(" / "),
+    description: action.description,
+  }));

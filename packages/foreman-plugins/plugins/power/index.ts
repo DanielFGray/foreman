@@ -26,7 +26,7 @@ import { Factory } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
-import { Offers, type Offer } from "../command-card/offers.ts";
+import { Offers, said, type Offer } from "../command-card/offers.ts";
 import {
   GRAPH_H,
   GRAPH_W,
@@ -108,7 +108,7 @@ export const leftoverOffers = (
                 : { _tag: "Task", id: one.task, project: one.project },
             confirm: true,
             needsNotes: false,
-            run: () => endLeftover(run, one),
+            run: () => endLeftover(run, one).pipe(Effect.map(said)),
           },
         ],
   );

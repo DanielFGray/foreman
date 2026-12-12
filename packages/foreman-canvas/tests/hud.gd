@@ -1,14 +1,14 @@
 ## The command card and the minimap in the bottom slot, against a real plugin
 ## host (tools/hud-check.ts starts it, with a keys.json that rebinds `crt` to
 ## the prefix then `x`). At the window size `--size=WxH` (1600x1000 by default;
-## godot's `--resolution` makes the window that size) every control must be inside the window and reachable, with a card selected
-## and with the `?` list open: a real click on a button runs its action, on the
-## card that was selected when it was pressed. Needs a display.
+## godot's `--resolution` makes the window that size) every control must be
+## inside the window, with a card selected and with the keys overlay open: a
+## real click on a button runs its action, on the card that was selected when
+## it was pressed. Needs a display.
 extends SceneTree
 
 const TIMEOUT := 20.0
-const CRT := "ctrl+a x  CRT look"
-const PIN := "p  pin the hovered card (the selected one from the command card)"
+const PIN := "p  pin the card"
 
 var failures := 0
 var count := 0
@@ -47,9 +47,9 @@ func _init() -> void:
 func run() -> void:
 	await process_frame
 	check("the window is the size asked for", Vector2(root.size) == size, root.size)
-	var crt_button = await wait_for(func(): return button(CRT))
-	check("the card's button shows the rebound key with its prefix", crt_button != null, labels())
-	if crt_button == null:
+	var help = await wait_for(func(): return button("?"))
+	check("the card's ? button is there", help != null, labels())
+	if help == null:
 		finish()
 		return
 	var mounted = await wait_for(func(): return true if view_root("minimap") != null and view_root("command-card") != null else null)
@@ -59,6 +59,10 @@ func run() -> void:
 		return
 	await settle_layout()
 	check("both views have a size on screen", view_root("minimap").get_global_rect().has_area() and view_root("command-card").get_global_rect().has_area())
+	# An action that always applies acts on no selection: `?` lists it, and
+	# the card has no button for it.
+	var shown: Array = controls(view_root("command-card")).filter(func(c): return c is Button and c.is_visible_in_tree()).map(func(c): return c.text)
+	check("with nothing selected the card holds only ?", shown == ["?"], shown)
 	dashboard_check()
 	laid_out("with nothing selected")
 	# A stack holds its views in view-id order whichever plugin answered first
@@ -67,12 +71,6 @@ func run() -> void:
 	var sorted_ids: Array = ids.duplicate()
 	sorted_ids.sort()
 	check("the bottom views stand in view-id order", ids == sorted_ids and ids.size() >= 2, ids)
-
-	var before: bool = canvas.crt
-	click(crt_button)
-	# The click goes to the plugin host and the command comes back.
-	await wait_for(func(): return true if canvas.crt != before else null)
-	check("a click on a button runs its action", canvas.crt != before)
 
 	# Pin, pressed on the card, acts on the card that was selected when the
 	# button was pressed: not on one selected while the command was on its way,
@@ -106,30 +104,78 @@ func run() -> void:
 		check("the command came back", ran == ["pin"], str(ran))
 		check("a pin button acts on nothing once its card is gone", pinned.is_empty(), str(pinned))
 
-	var help = button("?")
-	check("the ? button is there", help != null)
-	if help:
-		click(help)
-		await wait_for(func(): return button("hide keys"))
-		await settle_layout()
-		check("the ? list opens", button("hide keys") != null)
-		check("the list names a mouse gesture", label("wheel  pan") != null)
-		check("the list shows the rebound key with its prefix", label(CRT) != null)
-		laid_out("with the ? list open and a card selected")
-		# The operator narrows the window with all of it showing: the bar is
-		# laid out again for the new width.
-		if size.x > 1280:
-			size = Vector2(1280, size.y)
-			root.size = Vector2i(size)
-			await settle_layout()
-			check("the window narrowed", Vector2(root.size) == size, root.size)
-			laid_out("after the window narrowed")
-		if button("hide keys"):
-			click(button("hide keys"))
-			await wait_for(func(): return button("?"))
-			await settle_layout()
+	await keys_check()
 	await tree_check()
 	finish()
+
+
+## The keys overlay: `?` on the card opens it, Escape closes it, and the `?`
+## key opens and closes it; it lists the rebound key beside its action and
+## fits the window, also once the window narrows.
+func keys_check() -> void:
+	click(button("?"))
+	var opened = await wait_for(func(): return key_label("ctrl+a x"))
+	check("? opens the keys overlay with the rebound key and its prefix", opened != null, key_labels())
+	if opened == null:
+		return
+	await settle_layout()
+	check("the rebound key stands beside its action", key_label("CRT look") != null and absf(key_label("CRT look").get_global_rect().position.y - opened.get_global_rect().position.y) < 1.0)
+	check("the overlay names a mouse gesture", key_label("wheel") != null and key_label("pan") != null)
+	keys_fit("with a card selected")
+	laid_out("with the keys open and a card selected")
+	# The operator narrows the window with all of it showing: the bar and the
+	# overlay are laid out again for the new width.
+	if size.x > 1280:
+		size = Vector2(1280, size.y)
+		root.size = Vector2i(size)
+		await settle_layout()
+		check("the window narrowed", Vector2(root.size) == size, root.size)
+		keys_fit("after the window narrowed")
+		laid_out("after the window narrowed")
+	press(KEY_ESCAPE)
+	var closed = await wait_for(func(): return true if key_label("ctrl+a x") == null else null)
+	check("Escape closes the keys overlay", closed != null)
+	press(KEY_SLASH, true)
+	check("the ? key opens it", await wait_for(func(): return key_label("ctrl+a x")) != null)
+	press(KEY_SLASH, true)
+	check("the ? key closes it again", await wait_for(func(): return true if key_label("ctrl+a x") == null else null) != null)
+
+
+## Every label and button of the overlay slot lies inside the window.
+func keys_fit(state: String) -> void:
+	var bad := []
+	for c in controls(overlay()):
+		if (c is Button or c is Label) and c.is_visible_in_tree() and not window().encloses(c.get_global_rect()):
+			bad.append([c.get("text"), c.get_global_rect()])
+	check("the keys overlay fits the window " + state, bad.is_empty(), str(bad.slice(0, 4)))
+
+
+func overlay() -> Control:
+	return canvas.plugins._lists.get("hud.overlay", Control.new())
+
+
+func key_label(text: String):
+	for c in controls(overlay()):
+		if c is Label and c.text == text and c.is_visible_in_tree():
+			return c
+	return null
+
+
+func key_labels() -> Array:
+	return controls(overlay()).filter(func(c): return c is Label).map(func(c): return c.text)
+
+
+## A real key press and release through the window's input.
+func press(keycode: Key, shift := false) -> void:
+	for pressed in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = keycode
+		e.physical_keycode = keycode
+		e.shift_pressed = shift
+		e.pressed = pressed
+		if keycode == KEY_SLASH:
+			e.unicode = 63 if shift else 47
+		root.push_input(e)
 
 
 func dashboard_check() -> void:
@@ -218,27 +264,12 @@ func window() -> Rect2:
 	return Rect2(Vector2.ZERO, size)
 
 
-## Whether `c` can be seen: it lies inside the window, or inside a scrolling
-## list that does and that scrolls it into view (a slot whose views do not fit
-## scrolls them).
-func reachable(c: Control) -> bool:
-	var scroll := c.get_parent()
-	while scroll != null and not scroll is ScrollContainer:
-		scroll = scroll.get_parent()
-	if scroll == null:
-		return window().encloses(c.get_global_rect())
-	var frame: Rect2 = scroll.get_global_rect()
-	var rect := c.get_global_rect()
-	var across: bool = scroll.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED or (rect.position.x >= frame.position.x - 0.5 and rect.end.x <= frame.end.x + 0.5)
-	return window().encloses(frame) and across
-
-
-## Every button and label of the bottom slot can be seen, and the two views do
-## not cover one another.
+## Every button and label of the bottom slot lies inside the window, and the
+## two views do not cover one another.
 func laid_out(state: String) -> void:
 	var bad := []
 	for c in controls(slot()):
-		if (c is Button or c is Label) and c.is_visible_in_tree() and not reachable(c):
+		if (c is Button or c is Label) and c.is_visible_in_tree() and not window().encloses(c.get_global_rect()):
 			bad.append([c.get("text"), c.get_global_rect()])
 	check("every control can be seen " + state, bad.is_empty(), str(bad.slice(0, 4)))
 	var a: Rect2 = view_root("minimap").get_global_rect()

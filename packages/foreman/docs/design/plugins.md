@@ -400,18 +400,24 @@ command is on its way does not redirect it. A card action acts on that card,
 and on nothing when the card is gone; a key acts on the card it always has
 (the hovered card for pin and settle). The command card
 (`plugins/command-card`, slot `hud.bottom`) draws a button per action that
-applies to the selection, and its `?` lists every binding; the palette lists
-the same table. No key is described anywhere else. Mouse gestures are
-published in the table with `applies: "mouse"`, listed under `?` and run nothing.
+acts on the selection (a card's or a task's); an action that always applies
+acts on no selection and has no button. Its `?` button, or the `?` key, opens
+the keys overlay (slot `hud.overlay`), which lists every binding as a table;
+Escape closes it. The palette lists the same table. No key is described
+anywhere else. Mouse gestures are published in the table with
+`applies: "mouse"`, listed in the overlay and run nothing.
 
 The command card is the one place actions live; a panel shows facts. A plugin
 with actions on a task, card or project offers them through the `Offers`
 service the card provides (`plugins/command-card/offers.ts`): each offer names
 its target, whether it ends work (the first click arms it, the second runs
 it) and whether it takes the operator's notes (the card then shows a notes
-field). The card draws a button for each offer whose target is the
+field). An offer's run answers the line the card shows and, when it asks the
+canvas for more, a CanvasCommand the card issues (`Attach` for a terminal it
+started). The card draws a button for each offer whose target is the
 selection, beside the keymap's, and a `deselect` button while anything is
-selected. `task-card` offers row actions; `power` offers to end an orphan
+selected. `task-card` offers row actions; `open-terminal` offers "open
+<program>" on a project; `power` offers to end an orphan
 leftover (its folder was removed), on its task when the folder was a task's
 worktree, else on its project; a heavy run ends by itself, and a running
 leftover is its owner's to end. A plugin that offers actions waits while no command card is loaded,
@@ -539,9 +545,9 @@ sends it a prompt and keys, and the canvas draws its terminal as a card. A
 port of amux's in-process agent harness (an Effect AI agent loop with a chat
 panel) comes later, as its own task.
 
-The `open-terminal` plugin is the first step: a panel that starts a shell or a
-bare harness (the kinds `foreman ladder --json` names) in a project as a plain
-hc terminal, in the project's herdr-app tab, then attaches its card. It does not
+The `open-terminal` plugin is the first step: it offers, on a selected project,
+to start a shell or a bare harness (the kinds `foreman ladder --json` names) as
+a plain hc terminal, in the project's herdr-app tab, then attaches its card. It does not
 dispatch a task, so it needs no policy grant.
 
 The `agent-attention` plugin follows `hc events` itself. It raises a desktop

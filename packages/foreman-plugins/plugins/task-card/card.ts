@@ -7,7 +7,7 @@ import type { FactoryToken, FactoryView } from "foreman/factory-view";
 import { RowAction } from "foreman/ui-contract";
 import { INTERVENTIONS } from "foreman/view-names";
 import type { TaskActionRunner } from "../../src/foreman-client.ts";
-import type { Offer } from "../command-card/offers.ts";
+import { said, type Offer } from "../command-card/offers.ts";
 
 /** One row action, as the herdr floor's action chips offer it. */
 export interface Choice {
@@ -85,7 +85,7 @@ export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyA
             onNone: () => Effect.fail(`${choice.label} needs notes`),
             onSome: (action) =>
               runner.run(token.key, action).pipe(
-                Effect.as(`${choice.label} ${token.key}`),
+                Effect.as(said(`${choice.label} ${token.key}`)),
                 Effect.mapError((error) => error.message),
               ),
           }),

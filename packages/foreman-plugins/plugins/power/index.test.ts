@@ -5,6 +5,7 @@ import { POWER } from "foreman-herdr/power-fixture";
 import type { Op } from "../../src/contract.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
+import { said } from "../command-card/offers.ts";
 import { endLeftover, leftoverOffers, PowerView, type Ran, type RunProgram } from "./index.ts";
 
 const settle = Effect.sleep("30 millis");
@@ -128,7 +129,7 @@ describe("ending a leftover from the command card", () => {
     expect(offers.map((offer) => [offer.label, offer.target, offer.confirm])).toEqual([
       ["end bun 455310", { _tag: "Task", id: "ts-9f01aa", project: "foreman" }, true],
     ]);
-    expect(await Effect.runPromise(offers[0]!.run(""))).toBe("ended bun 455310");
+    expect(await Effect.runPromise(offers[0]!.run(""))).toEqual(said("ended bun 455310"));
     expect(ran).toHaveLength(1);
     const [program, args] = ran[0] ?? ["", []];
     expect(program).toBe("sh");

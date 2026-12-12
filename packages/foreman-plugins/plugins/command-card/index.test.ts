@@ -3,8 +3,8 @@ import { Effect, Exit, Option, Scope, Stream, SubscriptionRef } from "effect";
 import type { CanvasAction, CanvasCommand, Op, Selectable } from "../../src/contract.ts";
 import { viewFor } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
-import { CommandCard } from "./index.ts";
-import type { Offer } from "./offers.ts";
+import { CommandCard, KeysOverlay } from "./index.ts";
+import { said, type Offer } from "./offers.ts";
 
 const action = (
   name: string,
@@ -28,11 +28,10 @@ const table: ReadonlyArray<CanvasAction> = [
  * Records the Commands the card issues.
  */
 const mounted = async (selection: Option.Option<Selectable>, offers: ReadonlyArray<Offer> = []) => {
-  const ops: Array<Op> = [];
   const commands: Array<CanvasCommand> = [];
-  const wire = makeWireHost((patch) => ops.push(...patch));
   const scope = Scope.makeUnsafe();
   const selected = await Effect.runPromise(SubscriptionRef.make(selection));
+  const keys = await Effect.runPromise(SubscriptionRef.make(false));
   const select = (next: Selectable) =>
     Effect.runPromise(SubscriptionRef.set(selected, Option.some(next)));
   const canvas = {
@@ -43,20 +42,56 @@ const mounted = async (selection: Option.Option<Selectable>, offers: ReadonlyArr
     camera: Stream.empty,
     actions: Stream.make(table),
   };
-  await Effect.runPromise(
+  const card = await probe(
     viewFor("command-card", "hud.bottom", (c) =>
-      CommandCard({ actions: c.actions, selection: c.selection, offers: Stream.make(offers) }),
-    )
-      .mount(wire, canvas)
-      .pipe(Effect.provideService(Scope.Scope, scope)),
+      CommandCard({
+        actions: c.actions,
+        selection: c.selection,
+        offers: Stream.make(offers),
+        keys,
+      }),
+    ),
+    canvas,
+    scope,
   );
+  const overlay = await probe(
+    viewFor("keys", "hud.overlay", (c) => KeysOverlay({ actions: c.actions, keys })),
+    canvas,
+    scope,
+  );
+  const until = async (check: () => boolean) => {
+    for (let waited = 0; waited < 5000 && !check(); waited += 25) {
+      await Effect.runPromise(Effect.sleep("25 millis"));
+    }
+    expect(check()).toBe(true);
+  };
+  const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
+  return { ...card, overlay, until, commands, select, close };
+};
+
+/** A view mounted on a wire host of its own, and what its ops show. */
+const probe = async (
+  view: ReturnType<typeof viewFor>,
+  canvas: Parameters<ReturnType<typeof viewFor>["mount"]>[1],
+  scope: Scope.Closeable,
+) => {
+  const ops: Array<Op> = [];
+  const wire = makeWireHost((patch) => ops.push(...patch));
+  await Effect.runPromise(view.mount(wire, canvas).pipe(Effect.provideService(Scope.Scope, scope)));
+  /** The texts still in the tree: a removed node takes its subtree with it. */
   const shown = () => {
     const text = new Map<number, string>();
+    const parent = new Map<number, number>();
     for (const op of ops) {
       if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
-      if (op._tag === "Remove") text.delete(op.id);
+      if (op._tag === "Insert") parent.set(op.id, op.parent);
+      if (op._tag === "Remove") parent.delete(op.id);
     }
-    return [...text.values()];
+    const attached = (id: number): boolean => {
+      const up = parent.get(id);
+      return up === 0 || (up !== undefined && attached(up));
+    };
+    return [...text].flatMap(([id, value]) => (attached(id) ? [value] : []));
   };
   const buttonId = (label: string) => {
     const tags = new Map<number, string>();
@@ -74,27 +109,26 @@ const mounted = async (selection: Option.Option<Selectable>, offers: ReadonlyArr
     }
     return undefined;
   };
-  const until = async (check: () => boolean) => {
-    for (let waited = 0; waited < 5000 && !check(); waited += 25) {
-      await Effect.runPromise(Effect.sleep("25 millis"));
-    }
-    expect(check()).toBe(true);
-  };
   const inputId = () => {
     const made = ops.find((op) => op._tag === "Create" && op.tag === "input");
     return made?._tag === "Create" ? made.id : -1;
   };
-  const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
-  return { wire, shown, buttonId, inputId, until, commands, select, close };
+  /** The key element bound to `chord`. */
+  const keyId = (chord: string) => {
+    const made = ops.findLast(
+      (op) => op._tag === "Prop" && op.name === "chord" && op.value === chord,
+    );
+    return made?._tag === "Prop" ? made.id : -1;
+  };
+  return { wire, shown, buttonId, inputId, keyId };
 };
 
 describe("the command card", () => {
-  test("with no selection it shows the actions that always apply, not the card ones", async () => {
+  test("with no selection it shows no action: one that always applies is under ?", async () => {
     const card = await mounted(Option.none());
-    await card.until(() => card.buttonId("f / home  see everything") !== undefined);
-    expect(card.buttonId("tidy")).toBeDefined();
-    // Allowed bare while a card types, and always applicable: it has a button.
-    expect(card.buttonId("ctrl+=  font size up")).toBeDefined();
+    await card.until(() => card.buttonId("?") !== undefined);
+    expect(card.buttonId("f / home  see everything")).toBeUndefined();
+    expect(card.buttonId("ctrl+=  font size up")).toBeUndefined();
     expect(card.buttonId("p  pin the hovered card")).toBeUndefined();
     expect(card.buttonId("shift+escape  stop typing")).toBeUndefined();
     expect(card.buttonId("ctrl+a  prefix (twice types it)")).toBeUndefined();
@@ -105,7 +139,7 @@ describe("the command card", () => {
     const card = await mounted(
       Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
     );
-    await card.until(() => card.buttonId("f / home  see everything") !== undefined);
+    await card.until(() => card.buttonId("deselect") !== undefined);
     expect(card.buttonId("p  pin the hovered card")).toBeUndefined();
     await card.close();
   });
@@ -149,14 +183,53 @@ describe("the command card", () => {
     await card.close();
   });
 
-  test("? lists every binding, the typing ones too", async () => {
+  test("? opens the keys overlay: every binding, the typing ones too; hide keys closes it", async () => {
     const card = await mounted(Option.none());
     await card.until(() => card.buttonId("?") !== undefined);
-    expect(card.shown()).not.toContain("shift+escape  stop typing");
+    expect(card.overlay.shown()).not.toContain("stop typing");
     card.wire.event(card.buttonId("?") ?? -1, "click", {});
-    await card.until(() => card.shown().includes("shift+escape  stop typing"));
-    expect(card.shown()).toContain("ctrl+a  prefix (twice types it)");
-    expect(card.shown()).toContain("(unbound)  tidy");
+    await card.until(() => card.overlay.shown().includes("stop typing"));
+    expect(card.overlay.shown()).toEqual(
+      expect.arrayContaining([
+        "shift+escape",
+        "ctrl+a",
+        "prefix (twice types it)",
+        "unbound",
+        "tidy",
+      ]),
+    );
+    card.overlay.wire.event(card.overlay.buttonId("hide keys") ?? -1, "click", {});
+    await card.until(() => !card.overlay.shown().includes("stop typing"));
+    await card.close();
+  });
+
+  test("the ? key opens the overlay and Escape closes it", async () => {
+    const card = await mounted(Option.none());
+    await card.until(() => card.overlay.keyId("shift+slash") !== -1);
+    card.overlay.wire.event(card.overlay.keyId("shift+slash"), "press", {});
+    await card.until(() => card.overlay.shown().includes("stop typing"));
+    card.overlay.wire.event(card.overlay.keyId("escape"), "press", {});
+    await card.until(() => !card.overlay.shown().includes("stop typing"));
+    await card.close();
+  });
+
+  test("an offer that answers a canvas command has the card issue it", async () => {
+    const project: Selectable = { _tag: "Project", name: "demo" };
+    const card = await mounted(Option.some(project), [
+      {
+        key: "open",
+        label: "open shell",
+        target: project,
+        confirm: false,
+        needsNotes: false,
+        run: () => Effect.succeed({ note: "opened", then: { _tag: "Attach", address: "t9" } }),
+      },
+    ]);
+    await card.until(() => card.buttonId("open shell") !== undefined);
+    card.wire.event(card.buttonId("open shell") ?? -1, "click", {});
+    await card.until(() => card.commands.length === 1);
+    expect(card.commands).toEqual([{ _tag: "Attach", address: "t9" }]);
+    await card.until(() => card.shown().includes("opened"));
     await card.close();
   });
 
@@ -169,7 +242,7 @@ describe("the command card", () => {
       confirm: false,
       needsNotes: false,
       run: (notes) =>
-        Effect.sync(() => void ran.push([key, notes])).pipe(Effect.as(`${label} ts-1`)),
+        Effect.sync(() => void ran.push([key, notes])).pipe(Effect.as(said(`${label} ts-1`))),
       ...over,
     });
     const offers = [
