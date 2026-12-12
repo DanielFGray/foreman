@@ -563,9 +563,13 @@ func world_to_screen(p: Vector2) -> Vector2:
 
 
 func settle() -> void:
-	for i in 60:
-		await process_frame
+	# Camera easing uses fixed steps. Card slides run on the scene tree's
+	# animation clock and must finish before the next hit test.
 	canvas.rest_camera()
+	while not get_processed_tweens().is_empty():
+		await process_frame
+	await RenderingServer.frame_post_draw
+	await process_frame
 
 
 func send(e: InputEvent) -> void:
