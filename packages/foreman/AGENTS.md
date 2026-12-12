@@ -138,8 +138,10 @@ tasks it started. Design: docs/design/policy-scopes.md. Which tasks may run
 at once is what `tasks ready` returns, so the plan's blockers decide it, and
 restating that here would be a second, weaker copy of the dependency graph.
 
-Foreman keeps one thing in process, in a `Ref`: how a dispatch attempt failed,
-which is an event of foreman's own doing. A dispatch failure is observed by trying, and the trying is what must stop: the
+Foreman keeps two things in process, each in a `Ref`: how a dispatch attempt
+failed, and why a task's last landing attempt was held. A hold's reason lasts
+until the next landing attempt, or until the plan stops landing the task. Both
+are events of foreman's own doing. A dispatch failure is observed by trying, and the trying is what must stop: the
 worktree that made `open` fail will still exist next tick, so a retry learns
 nothing. Two identical failures for a task stop it being offered and surface it
 as a decision with the error on the row. The tally is in-process, not durable —
@@ -596,9 +598,10 @@ a model — so the ordinary rung is chosen again once the account resets.
 
 - **Keyed by provider, because that is what has the allowance.** Several rungs
   naming one model share one, so climbing inside a spent account buys nothing —
-  it spends a rung to meet the same wall. `providerOf` in `src/ladder.ts`
-  derives the account from the model's `<provider>/` prefix, which every rung
-  that names a model already states; stating it twice would let the two drift.
+  it spends a rung to meet the same wall. A seat spends the account it names;
+  otherwise it spends its model's provider from the registry's `models` table,
+  so each account is stated once. The registry's `openai-codex` reads the
+  OpenAI quota.
   The claude harness is the one default that is not in doubt — the `claude`
   binary is always signed into an Anthropic account, however it picks its
   model — so a rung on it spends `anthropic` even when it names no model. Any
