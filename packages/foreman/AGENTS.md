@@ -305,10 +305,12 @@ as after a vanished pane; only an empty worktree is removed. A harness that
 reports no status (cursor-agent) reads as working and never reaches this.
 
 A usage wall is the one stop that says something, and it says it about the
-account, not the model. Each harness's wall text is listed in `src/harness.ts`,
-read from the screen of the stopped author, and matched only at the foot of it.
-The run ends `walled`, which is no attempt and no charge, and the next author
-skips that account (`walledBy`). Landing the task ends the wall.
+account, not the model. A harness plugin reports it on the run with `foreman
+wall` (opencode: `packages/opencode`), and settle reads that first and ends the
+run without the stall grace; otherwise each harness's wall text is listed in
+`src/harness.ts`, read from the screen of the stopped author, and matched only
+at the foot of it. The run ends `walled`, which is no attempt and no charge, and
+the next author skips that account (`walledBy`). Landing the task ends the wall.
 
 ### The operator's checkout is shared, so it is asked about
 
@@ -363,13 +365,14 @@ check below comes first) and returns `Held`: the landing is not attempted, the
 `approved` exit stays on the run, and a later tick lands it. No prompt is involved,
 because no agent merges.
 
-In a worktree, agents stay out of that checkout entirely. `git` commands there refresh the
-index, which collides with a landing mid-merge and leaves `index.lock` behind;
-foreman's own reads set `GIT_OPTIONAL_LOCKS=0`, and an agent's cannot be made to.
-`Repository.base` resolves a branch's fork point so a reviewer can diff
-`<base>..HEAD` inside its own worktree. A route with no worktree and onboarding
-are the exceptions, and in each the project is held for everything else while
-the agent is there.
+In a worktree, agents stay out of that checkout entirely. `git` commands there
+refresh the index, which collides with a landing mid-merge and leaves
+`index.lock` behind; foreman's own reads set `GIT_OPTIONAL_LOCKS=0`, and every
+agent is launched with it (`agentEnv` in `src/fleet.ts`), but an agent's writes
+still take the lock. `Repository.base` resolves a branch's fork point so a
+reviewer can diff `<base>..HEAD` inside its own worktree. A route with no
+worktree and onboarding are the exceptions, and in each the project is held for
+everything else while the agent is there.
 
 ### Workspace blocks: where a task works
 
@@ -450,9 +453,11 @@ row says what to fix instead.
   label survives a failed attempt, and `retry` routes it back through
   `dispatchOnboard` rather than sending an author into a worktree.
 
-The prompt forbids `stash`, `reset`, `checkout -- <file>` and `clean` by name,
-and ends by returning the operator's branch to its previous tip. Read it before
-changing anything about this path.
+`packages/agent-rules` refuses `stash`, `reset`, `checkout -- <file>` and
+`clean` in the operator's checkout for a harness with an adapter (opencode now),
+and the prompt forbids them by name for the rest. The prompt ends by returning
+the operator's branch to its previous tip. Read it before changing anything
+about this path.
 
 ### Foreman does the deterministic part
 
@@ -480,6 +485,9 @@ that failure is the project's or the machine's, never the task's.
   every hand repair converts one non-deterministic step into a deterministic one,
   and the next agent arrives in a worktree that already builds instead of solving
   the same puzzle on its own task's budget.
+
+Rules on an agent's shell commands live in `packages/agent-rules`, one pure
+judge each harness adapter calls (docs/design/harness-integrations.md).
 
 ### Order inside a tick
 
