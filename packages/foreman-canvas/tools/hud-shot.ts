@@ -61,6 +61,8 @@ const program = Effect.gen(function* () {
           "godot",
           "--audio-driver",
           "Dummy",
+          "--max-fps",
+          "60",
           "--rendering-driver",
           "opengl3",
           "--path",

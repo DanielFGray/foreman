@@ -344,11 +344,13 @@ func edge_layout_tests() -> void:
 		{ "_tag": "Insert", "parent": 0, "id": 3, "before": null },
 	])
 	await settle()
-	# The plugins' part of the top bar, beside the status in the same bar.
+	# The plugins share the width of the bar, with the status below.
 	var top: Rect2 = plugins._lists["hud.top"].get_global_rect()
-	var status_left: float = canvas.hud.get_global_rect().position.x
+	var status: Rect2 = canvas.hud.get_global_rect()
 	var line: float = canvas.hud.get_theme_font("font").get_height(canvas.hud.get_theme_font_size("font_size"))
-	check("a top bar wider than the screen wraps, and ends where the status begins", top.end.x <= status_left and top.size.y > 1.5 * line, [top, status_left])
+	var frame: Control = plugins._slots["hud.top"]
+	check("the top bar wraps across its width with the status below", is_equal_approx(top.size.x, status.size.x) and top.end.y <= status.position.y and top.size.y > 1.5 * line, [top, status])
+	check("the top bar is as tall as its contents", is_equal_approx(frame.size.y, frame.get_combined_minimum_size().y), frame.size)
 	var left: Rect2 = plugins._slots["hud.left"].get_global_rect()
 	var right: Rect2 = plugins._slots["hud.right"].get_global_rect()
 	var label: Label = plugins.views["long#1"].root.find_children("*", "Label", true, false)[0]

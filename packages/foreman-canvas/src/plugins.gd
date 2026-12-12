@@ -103,7 +103,7 @@ var client: Node
 var _slots := {}
 ## The container each slot's views go in: the list inside the slot.
 var _lists := {}
-## The canvas's own status line, at the top bar's right end, and its notes,
+## The canvas's own status at the foot of the top bar, and its notes,
 ## which stand under the top bar over the floor (`dock_status`).
 var _status: Label
 var _notes: Label
@@ -160,22 +160,21 @@ func _ready() -> void:
 		_grips[edge] = grip
 		# A grip shows only beside a list that shows a view.
 		_lists[edge].sort_children.connect(_show_grip.bind(edge))
-	_slots["hud.top"].resized.connect(_layout)
+	_slots["hud.top"].minimum_size_changed.connect(_layout)
 	_lists["hud.bottom"].minimum_size_changed.connect(_layout)
 	get_viewport().size_changed.connect(_layout)
 	_layout.call_deferred()
 
 
-## Takes the canvas's status line and notes into the HUD's frame: the status
-## stands at the top bar's right end, in the bar, so the plugins' part and the
-## status share one bar and cannot cover each other; the notes stand under the
-## bar, over the floor between the edge lists.
+## The status has the bar's width below its views. The notes stand over the
+## floor between the edge lists.
 func dock_status(status: Label, notes: Label) -> void:
 	_status = status
 	_notes = notes
 	status.reparent(_slots["hud.top"].get_child(0), false)
 	status.theme_type_variation = "HudStatus"
-	status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	var layer: CanvasLayer = _slots["hud.top"].get_parent()
 	notes.reparent(layer, false)
 	notes.theme = PluginView.hud_theme()
@@ -598,10 +597,9 @@ func _on_end(why: String) -> void:
 ## A fixed-on-screen container for one slot's views; `_layout` gives it its
 ## place.
 ##
-## The top slot is the top bar: one strip, its views side by side and the
-## canvas's status at its right end. The edge lists and the bottom strip
-## scroll: a project list is as long as the operator's projects, and a list
-## that runs off the screen cannot be read.
+## The top bar gives each view its full width so a flow can wrap its groups.
+## Its height follows the rows the views and the status occupy. Edge lists
+## and the bottom strip scroll.
 func _make_slot(name: String) -> Control:
 	var slot: Control
 	match name:
@@ -610,15 +608,12 @@ func _make_slot(name: String) -> Control:
 			slot.theme_type_variation = "HudBar"
 			slot.mouse_filter = Control.MOUSE_FILTER_STOP
 			slot.mouse_force_pass_scroll_events = false
-			slot.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation", int(GAP) * 2)
-			slot.add_child(row)
-			var list := HBoxContainer.new()
-			list.add_theme_constant_override("separation", int(GAP) * 2)
-			var part := _scrolling(list, ScrollContainer.SCROLL_MODE_DISABLED)
-			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			row.add_child(part)
+			var column := VBoxContainer.new()
+			column.add_theme_constant_override("separation", int(GAP))
+			slot.add_child(column)
+			var list := VBoxContainer.new()
+			list.add_theme_constant_override("separation", int(GAP))
+			column.add_child(list)
 		"hud.left", "hud.right":
 			var list := VBoxContainer.new()
 			list.add_theme_constant_override("separation", int(GAP))
@@ -704,7 +699,9 @@ func _layout() -> void:
 	var bottom_list: Control = _lists["hud.bottom"]
 	var shown := bottom_list.get_children().any(func(c): return c is Control and c.visible)
 	var bottom_wants := bottom_list.get_combined_minimum_size().y if shown else 0.0
-	var rects := slot_rects(window, _slots["hud.top"].size.y, bottom_wants, edge_widths["hud.left"], edge_widths["hud.right"])
+	var top: Control = _slots["hud.top"]
+	var rects := slot_rects(window, top.get_combined_minimum_size().y, bottom_wants, edge_widths["hud.left"], edge_widths["hud.right"])
+	_place(top, rects["hud.top"])
 	for name in ["hud.left", "hud.right", "hud.bottom"]:
 		_place(_slots[name], rects[name])
 		_slots[name].visible = not zoomed
@@ -771,7 +768,7 @@ func _list_of(slot: Control) -> Control:
 	if slot is ScrollContainer:
 		return (slot as ScrollContainer).get_child(0)
 	if slot is PanelContainer:
-		return slot.get_child(0).get_child(0).get_child(0)
+		return slot.get_child(0).get_child(0)
 	return slot
 
 
