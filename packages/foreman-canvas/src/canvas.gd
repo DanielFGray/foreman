@@ -79,7 +79,8 @@ const TIP_OFFSET := Vector2(16, 18)   # where a dot's tooltip stands from the po
 ## What stands up from the floor: every tower, drawn in the flat plane.
 @onready var towers: Node2D = $Flat/Towers
 @onready var labels: Node2D = $LabelLayer/Labels
-@onready var hud: Label = $Hud/Label
+@onready var hud: Label = $Hud/Label  # the status: one line at the top bar's right end
+@onready var notes: Label = $Hud/Notes  # what the operator should read now, under the top bar
 @onready var feed: Node = $Feed
 @onready var ui: Node = $Ui
 @onready var plugins: Node = $Plugins
@@ -537,6 +538,7 @@ func _apply_theme() -> void:
 	mat.set_shader_parameter("dot_colour", Colours.role("grid_dot"))
 	(hud.get_theme_stylebox("normal") as StyleBoxFlat).bg_color = Colours.role("panel")
 	hud.add_theme_color_override("font_color", Colours.role("label"))
+	notes.add_theme_color_override("font_color", Colours.role("label"))
 
 
 ## Every project the floor has a region for: the ones with a terminal come from
@@ -616,15 +618,16 @@ func _live_boxes() -> Array:
 	return boxes
 
 
-## The screen rectangles of the HUD's own text: the status label (right
-## aligned, so its text ends at the label's right edge) and the plugins' views
-## on the screen's edges. Floor labels stand clear of them.
+## The screen rectangles of the HUD's own text: the status and the notes
+## (right aligned, so their text ends at the label's right edge) and the
+## plugins' views on the screen's edges. Floor labels stand clear of them.
 func _hud_boxes() -> Array:
 	var boxes: Array = plugins.hud_rects()
-	if hud.visible and hud.text != "":
-		var text := hud.get_minimum_size()
-		var rect := hud.get_global_rect()
-		boxes.append(Rect2(Vector2(rect.end.x - text.x, rect.position.y), text))
+	for label: Label in [hud, notes]:
+		if label.visible and label.text != "":
+			var text := label.get_minimum_size()
+			var rect := label.get_global_rect()
+			boxes.append(Rect2(Vector2(rect.end.x - text.x, rect.position.y), text))
 	return boxes
 
 
@@ -1855,14 +1858,6 @@ func _save_view() -> void:
 
 # --- heads-up display ------------------------------------------------------
 
-## How many tasks stand on the floor's lines.
-func line_tokens() -> int:
-	var count := 0
-	for box in factory.get("boxes", []):
-		count += box["tokens"].size()
-	return count
-
-
 ## The first key the operator has bound to `action`, as the cap shows it.
 func first_key(action: String) -> String:
 	for a in keymap["actions"]:
@@ -1871,36 +1866,38 @@ func first_key(action: String) -> String:
 	return "unbound"
 
 
+## The HUD's two texts. The status is one line of the canvas's own state:
+## what is not connected (hc, serve, plugins), a prefix key waiting, who needs
+## the operator, and the floor's counts, zoom, font and selection. The fleet's
+## state (running, slots) is the top bar's. The notes are what to read now
+## and then stop showing: a font size just changed, keys.json's bad entries.
 func _update_hud() -> void:
 	var live := 0
 	for address in cards:
 		if cards[address].is_live():
 			live += 1
-	var line := "%d terminals in %d projects   %d live   %d%%   font %d   %s" % [
-		feed.terminals.size(), project_boxes.size(), live, roundi(zoom * 100.0), font_size, "CRT" if crt else ""]
-	if typing_card != "":
-		line += "   typing into %s" % Terminals.title_of(cards[typing_card].record)
-	elif cards.has(selected):
-		line += "   selected %s" % Terminals.title_of(cards[selected].record)
-	elif selection.get("_tag") == "Task":
-		line += "   selected task %s" % selection["id"]
-	if not factory.is_empty():
-		line = "%d tasks on %d lines · %d of %d slots running · %d agents on dots\n" % [
-			line_tokens(), belts.size(), int(factory["running"]), int(factory["slots"]), dot_of.size()] + line
-	if attention.summary() != "":
-		line = attention.summary() + "\n" + line
-	if plugins.note != "":
-		line = plugins.note + "\n" + line
-	if factory_note != "":
-		line = factory_note + "\n" + line
+	var status := []
 	if feed_note != "":
-		line = feed_note + "\n" + line
+		status.append(feed_note)
 	elif cards.is_empty():
-		line = "waiting for hc…\n" + line
+		status.append("waiting for hc…")
+	for note in [factory_note, plugins.note, attention.summary()]:
+		if note != "":
+			status.append(note)
 	if prefix_pending:
-		line = "%s …  (a key for the prefix; %s again types it)\n" % [keymap["prefix"]["chord"], keymap["prefix"]["chord"]] + line
-	for error in keys_errors:
-		line = "%s\n" % error + line
+		status.append("%s …  (a key for the prefix; %s again types it)" % [keymap["prefix"]["chord"], keymap["prefix"]["chord"]])
+	status.append("%d terminals in %d projects   %d live   %d%%   font %d%s" % [
+		feed.terminals.size(), project_boxes.size(), live, roundi(zoom * 100.0), font_size, "   CRT" if crt else ""])
+	if typing_card != "":
+		status.append("typing into %s" % Terminals.title_of(cards[typing_card].record))
+	elif cards.has(selected):
+		status.append("selected %s" % Terminals.title_of(cards[selected].record))
+	elif selection.get("_tag") == "Task":
+		status.append("selected task %s" % selection["id"])
+	hud.text = "   ·   ".join(status)
+
+	var lines: Array = keys_errors.duplicate()
 	if Time.get_ticks_msec() < _font_note_until:
-		line = "font size %d  ·  %s larger  ·  %s smaller  ·  %s back to %d\n" % [font_size, first_key("font_larger"), first_key("font_smaller"), first_key("font_reset"), Cell.FONT_SIZE] + line
-	hud.text = line
+		lines.append("font size %d  ·  %s larger  ·  %s smaller  ·  %s back to %d" % [font_size, first_key("font_larger"), first_key("font_smaller"), first_key("font_reset"), Cell.FONT_SIZE])
+	notes.text = "\n".join(lines)
+	notes.visible = notes.text != ""

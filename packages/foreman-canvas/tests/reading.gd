@@ -37,6 +37,7 @@ func _init() -> void:
 	check("the font size starts at the layout's", canvas.font_size == Cell.FONT_SIZE)
 	check("the HUD shows the font size", "font 14" in canvas.hud.text, canvas.hud.text)
 	check("the HUD carries no key help; the command card lists the keys", not ("ctrl+=" in canvas.hud.text), canvas.hud.text)
+	check("the status is one line, in the top bar's right end", not ("\n" in canvas.hud.text) and canvas.hud.get_global_rect().position.y < 40, canvas.hud.text)
 	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
 	await settle()
 	var zoom_was: float = canvas.zoom
@@ -48,7 +49,7 @@ func _init() -> void:
 	check("the camera is not moved by the key", canvas.goal_zoom == zoom_was and canvas.goal_pos == pos_was, [canvas.goal_zoom, canvas.goal_pos])
 	await process_frame
 	await process_frame
-	check("the HUD announces the new font size and the keys", "font size 15" in canvas.hud.text and "ctrl+-" in canvas.hud.text, canvas.hud.text)
+	check("a note announces the new font size and the keys, outside the status", "font size 15" in canvas.notes.text and "ctrl+-" in canvas.notes.text and not ("font size 15" in canvas.hud.text), [canvas.notes.text, canvas.hud.text])
 	await settle()
 	check("ctrl+= steps the font size up", canvas.font_size == 15, canvas.font_size)
 	var grown: Vector2i = canvas.cards["r1"].grid()
