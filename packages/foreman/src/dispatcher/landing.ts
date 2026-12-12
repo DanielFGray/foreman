@@ -240,6 +240,15 @@ export const makeLanding = Effect.gen(function* () {
       const project = yield* projectFor(task.project);
       if (!project) return;
 
+      // A successful publish can leave the PR in the plan for many ticks.
+      // Only this attempt can supply the next reading's hold.
+      yield* Ref.update(dispatcherState.landingHolds, (holds) => {
+        if (!holds.has(task.id)) return holds;
+        const next = new Map(holds);
+        next.delete(task.id);
+        return next;
+      });
+
       // A done block ends a route with no branch: the author committed onto
       // the operator's branch, and the reviewer approved what it read there.
       // Nothing is left to merge or prove, but the approval holds only while

@@ -4845,13 +4845,21 @@ describe("a pull-request landing", () => {
     const { world, github } = approvedOn([]);
     github.createFails = true;
 
-    await tick(world);
-    expect(world.pushed).toEqual([["foreman/ts-pr", "c1"]]);
-    expect(github.pulls).toEqual([]);
-
-    github.createFails = false;
-    await tick(world);
-    await tick(world);
+    const { failed, published } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        yield* dispatcher.tick;
+        expect(world.pushed).toEqual([["foreman/ts-pr", "c1"]]);
+        expect(github.pulls).toEqual([]);
+        github.createFails = false;
+        yield* dispatcher.tick;
+        const failed = yield* SubscriptionRef.get(dispatcher.state);
+        yield* dispatcher.tick;
+        return { failed, published: yield* SubscriptionRef.get(dispatcher.state) };
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+    expect(failed.landingHolds.get("ts-pr")).toContain("502");
+    expect(published.landingHolds.has("ts-pr")).toBe(false);
 
     expect(world.pushed).toEqual([
       ["foreman/ts-pr", "c1"],
