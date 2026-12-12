@@ -8,8 +8,8 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRpc from "effect/reactivity/AtomRpc";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { RpcClient, RpcSerialization } from "effect/rpc";
-import type { Published } from "foreman/published-schema";
-import { UiContract } from "foreman/ui-contract";
+import { landingAlerts } from "./landing-alerts.ts";
+import { UiContract, type DashboardReading } from "foreman/ui-contract";
 import * as Stream from "effect/Stream";
 
 /** Connection to the UI server as the page shows it. */
@@ -81,7 +81,11 @@ export class UiRpc extends AtomRpc.Service<UiRpc>()("foreman-ui/UiRpc", {
  * Latest Published reading from the Readings stream. The atom keeps the last
  * frame as each value arrives.
  */
-export const readingsAtom: Atom.Atom<AsyncResult.AsyncResult<Published, unknown>> =
+export const readingsAtom: Atom.Atom<AsyncResult.AsyncResult<DashboardReading, unknown>> =
   UiRpc.runtime.atom(
-    Stream.unwrap(UiRpc.use((client) => Effect.succeed(client("Readings", void 0 as never)))),
+    Stream.unwrap(
+      UiRpc.use((client) =>
+        Effect.sync(() => client("Readings", void 0 as never).pipe(Stream.map(landingAlerts()))),
+      ),
+    ),
   );

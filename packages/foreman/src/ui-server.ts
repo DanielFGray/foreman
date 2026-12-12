@@ -8,6 +8,7 @@
  * address and the names in `FOREMAN_UI_HOSTS`; page tests pass vitest's
  * browser-page origin.
  */
+import { readAlerts } from "./alerts.ts";
 import { doctorNow } from "./doctor-command.ts";
 import { agentHistory } from "./agent-history.ts";
 import { productionView } from "./production-command.ts";
@@ -217,7 +218,10 @@ export const uiHandlersLayer = UiContract.toLayer(
     const catalog = yield* ModelCatalog;
     const records = yield* Records;
     return UiContract.of({
-      Readings: () => SubscriptionRef.changes(readings),
+      Readings: () =>
+        SubscriptionRef.changes(readings).pipe(
+          Stream.map((reading) => ({ ...reading, alerts: readAlerts() })),
+        ),
       TaskGraph: ({ projects }) =>
         SubscriptionRef.changes(readings).pipe(
           Stream.mapEffect((reading) => infraAsDefects(taskGraph(reading.projects, projects))),

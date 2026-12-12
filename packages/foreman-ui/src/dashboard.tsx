@@ -8,7 +8,7 @@ import { useAtomSet } from "@effect/atom-react";
 import { Exit, Option } from "effect";
 import type { Published, PublishedRow } from "foreman/published-schema";
 import type { Policy } from "foreman/policy";
-import type { RowAction } from "foreman/ui-contract";
+import type { DashboardReading, RowAction } from "foreman/ui-contract";
 import {
   ACTION_HELP,
   actionNamed,
@@ -32,13 +32,14 @@ const ASKS_FIRST: ReadonlySet<Action> = new Set(["release", "close", "requeueFre
 /** Sections the dashboard opens by default; the others are history or accounts. */
 const OPEN_SECTIONS = new Set(["attention", "working", "review"]);
 
-export const Dashboard = ({ reading }: { readonly reading: Published }) => {
+export const Dashboard = ({ reading }: { readonly reading: DashboardReading }) => {
   const now = useNow(5_000);
   const shown = dashboardOf(reading, now);
   const rungs = [...new Set(reading.accounts.flatMap((account) => account.rungs))].sort();
   return (
     <div className="app app-wide" data-testid="dashboard">
       <FleetHeader reading={reading} dispatcher={shown.dispatcher} memory={shown.memory} />
+      {reading.alerts.notifications ? <NotificationPermission /> : null}
       {shown.sections.map((section) => (
         <details
           key={section.view}
@@ -441,3 +442,20 @@ const useNow = (every: number): number => {
   }, [every]);
   return now;
 };
+
+/** Browsers require a user gesture before asking for notification permission. */
+function NotificationPermission() {
+  const [asked, setAsked] = useState(false);
+  if (asked || globalThis.Notification?.permission !== "default") return null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setAsked(true);
+        void Notification.requestPermission().catch(() => {});
+      }}
+    >
+      Enable landing notifications
+    </button>
+  );
+}
