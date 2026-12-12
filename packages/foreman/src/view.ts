@@ -15,7 +15,7 @@ import { reviewedBy } from "./lap.ts";
 import { blockOf } from "./pipeline.ts";
 import { exhausted, type Allowance } from "./quota.ts";
 import { breakLabel, idleLabel, resetsLabel, usedLabel } from "./format.ts";
-import type { Worker } from "./fleet.ts";
+import { askOf, type Worker } from "./fleet.ts";
 import { diagnosticIntent, failuresOf, needsYou, type EpicProgress, type Item } from "./records.ts";
 
 /**
@@ -318,6 +318,12 @@ export const rowsForView = (view: ViewName, state: FleetState): ReadonlyArray<Co
   if (view !== "attention") return rowsFor(view, state);
   return [
     ...rowsFor("decisions", state),
+    // A live agent waiting on a person holds its slot until somebody answers.
+    ...(["working", "review"] as const).flatMap((column) =>
+      state[column]
+        .filter(({ worker }) => askOf(worker) !== undefined)
+        .map((active) => attentionRow("blocked")(activeRow(active, column, state))),
+    ),
     ...rowsFor("asks", state),
     ...rowsFor("yours", state).map(attentionRow("needs you")),
     ...rowsFor("stale", state),
@@ -435,6 +441,7 @@ const activeRow = (
     // With no worker to watch, how long the task has been still is the one
     // sign of whether anybody is on it.
     detail: joined([
+      askOf(worker),
       held.length > 0
         ? `held at ${held.join(", ")}`
         : step === undefined

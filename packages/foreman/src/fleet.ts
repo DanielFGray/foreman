@@ -360,7 +360,39 @@ export interface Pane {
   readonly address?: string;
   readonly state: WorkerState;
   readonly since: number | undefined;
+  /** What the agent last said about itself, when its harness reports a status. */
+  readonly report?: AgentReport;
 }
+
+/**
+ * An agent's report of itself, in its harness's words. Which harness fills
+ * which field is in docs/design/harness-integrations.md.
+ */
+export interface AgentReport {
+  /** The program that reported: `opencode`, `codex`, `claude-code`. */
+  readonly app: string | undefined;
+  /** What a blocked agent waits for: `permission`, `question` or `auth`. */
+  readonly kind: string | undefined;
+  /** The session's title. */
+  readonly title: string | undefined;
+  /** One line on what it is doing or asking. */
+  readonly message: string | undefined;
+  /** 0 to 100, when the harness counts its progress. */
+  readonly progress: number | undefined;
+}
+
+/**
+ * What a blocked worker waits for, in one line: the ask's kind, then its
+ * message. Undefined while no role of the worker is blocked.
+ */
+export const askOf = (worker: Worker | undefined): string | undefined => {
+  const blocked = [...(worker?.roles.values() ?? [])].find((pane) => pane.state === "blocked");
+  if (blocked === undefined) return undefined;
+  const words = [blocked.report?.kind, blocked.report?.message].filter(
+    (part) => part !== undefined && part !== "",
+  );
+  return words.length === 0 ? "waiting for input" : words.join(": ");
+};
 
 /**
  * `settled` covers both success and failure: an agent that stopped tells you
