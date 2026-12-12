@@ -13,6 +13,8 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer, Stream, Option } from "effect";
+import dashboard from "../../foreman-plugins/plugins/dashboard/index.ts";
+import { connectFactory } from "../../foreman-plugins/plugins/dashboard/fixtures.ts";
 import { TechTree } from "../../foreman-plugins/plugins/tech-tree/index.ts";
 import { sample } from "../../foreman-plugins/plugins/tech-tree/sample.ts";
 import { definePlugin } from "../../foreman-plugins/src/plugin-host.ts";
@@ -43,6 +45,13 @@ await writeFile(
 
 const program = Effect.gen(function* () {
   const host = yield* makePluginHost;
+  // A new canvas must pay for only the current connection's cards.
+  yield* host.load(dashboard);
+  for (let i = 0; i < 2; i++) {
+    const provider = yield* connectFactory(host);
+    yield* host.unload(provider);
+  }
+  yield* connectFactory(host);
   yield* host.load(
     definePlugin({
       id: "tech-tree",

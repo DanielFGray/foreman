@@ -199,36 +199,35 @@ export default definePlugin({
    */
   activate: (context, { factory }) =>
     Effect.gen(function* () {
+      const activation = yield* Effect.scope;
       const scopes = new Map<string, Scope.Closeable>();
       yield* Effect.forkScoped(
-        Effect.gen(function* () {
-          yield* Stream.runForEach(factory.pipe(Stream.catchCause(() => Stream.empty)), (view) =>
-            Effect.gen(function* () {
-              const wanted = new Set(projectsOf(view));
-              // A project that is gone takes its card with it.
-              for (const [project, scope] of scopes) {
-                if (!wanted.has(project)) {
-                  yield* Scope.close(scope, Exit.void);
-                  scopes.delete(project);
-                }
+        Stream.runForEach(factory.pipe(Stream.catchCause(() => Stream.empty)), (view) =>
+          Effect.gen(function* () {
+            const wanted = new Set(projectsOf(view));
+            // A project that is gone takes its card with it.
+            for (const [project, scope] of scopes) {
+              if (!wanted.has(project)) {
+                yield* Scope.close(scope, Exit.void);
+                scopes.delete(project);
               }
-              for (const project of wanted) {
-                if (scopes.has(project)) continue;
-                const scope = Scope.makeUnsafe();
-                scopes.set(project, scope);
-                yield* context
-                  .view(
-                    viewOf(
-                      `dashboard/${project}`,
-                      slotOf(project),
-                      ProjectCardView(project, factory),
-                    ),
-                  )
-                  .pipe(Scope.provide(scope));
-              }
-            }),
-          );
-        }),
+            }
+            for (const project of wanted) {
+              if (scopes.has(project)) continue;
+              const scope = yield* Scope.fork(activation);
+              scopes.set(project, scope);
+              yield* context
+                .view(
+                  viewOf(
+                    `dashboard/${project}`,
+                    slotOf(project),
+                    ProjectCardView(project, factory),
+                  ),
+                )
+                .pipe(Scope.provide(scope));
+            }
+          }),
+        ),
       );
     }),
 });

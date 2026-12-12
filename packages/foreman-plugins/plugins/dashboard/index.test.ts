@@ -1,55 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Exit, Option, Scope, Stream } from "effect";
-import type { FactoryToken, FactoryView } from "foreman/factory-view";
+import { Effect, Exit, Option, Scope, Stream, SubscriptionRef } from "effect";
+import type { FactoryView } from "foreman/factory-view";
 import type { CanvasCommand, Op } from "../../src/contract.ts";
 import { viewFor } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
-import { ProjectCardView, slotOf } from "./index.ts";
-
-const token = (over: Partial<FactoryToken> = {}): FactoryToken => ({
-  key: "ts-1",
-  label: "Fix the belt",
-  project: "demo",
-  parent: null,
-  lane: "queue",
-  state: "waiting",
-  node: null,
-  via: null,
-  waitsFor: [],
-  actions: [],
-  url: null,
-  terminal: null,
-  startedAt: null,
-  changes: null,
-  ...over,
-});
-
-const boxOf = (project: string, tokens: ReadonlyArray<FactoryToken>) => ({
-  project,
-  column: 0,
-  row: 0,
-  directory: `/work/${project}`,
-  stopped: [],
-  unreachable: null,
-  tokens: [...tokens],
-  starved: [],
-});
-
-const reading = (boxes: ReadonlyArray<ReturnType<typeof boxOf>>): FactoryView => ({
-  observedAt: null,
-  dispatcher: null,
-  paused: false,
-  slots: 1,
-  running: 0,
-  availableMemory: null,
-  power: null,
-  lanes: [],
-  boxes: [...boxes],
-  links: [],
-  alerts: [],
-  meters: [],
-  heavy: { slots: 1, running: [], waiting: [], commands: [] },
-});
+import { makePluginHost } from "../../src/plugin-host.ts";
+import { boxOf, connectFactory, reading, token } from "./fixtures.ts";
+import dashboard, { ProjectCardView, slotOf } from "./index.ts";
 
 /** One project's card, mounted on a wire host, and the commands it sent. */
 const mounted = async (project: string, view: FactoryView) => {
@@ -199,4 +156,21 @@ describe("a project's card", () => {
   test("the card stands in the world's slot of its project", async () => {
     expect(slotOf("alpha")).toBe("world.project:alpha");
   });
+});
+
+test("a factory disconnect releases project cards before the next connection", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const host = yield* makePluginHost;
+      yield* host.load(dashboard);
+      for (let connection = 0; connection < 2; connection++) {
+        const provider = yield* connectFactory(host);
+        expect((yield* SubscriptionRef.get(host.views)).map((v) => v.slot)).toEqual([
+          slotOf("demo"),
+        ]);
+        yield* host.unload(provider);
+        expect(yield* SubscriptionRef.get(host.views)).toHaveLength(0);
+      }
+    }).pipe(Effect.scoped, Effect.timeout("3 seconds")),
+  );
 });

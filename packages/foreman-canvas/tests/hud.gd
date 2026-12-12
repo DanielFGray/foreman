@@ -59,6 +59,7 @@ func run() -> void:
 		return
 	await settle_layout()
 	check("both views have a size on screen", view_root("minimap").get_global_rect().has_area() and view_root("command-card").get_global_rect().has_area())
+	dashboard_check()
 	laid_out("with nothing selected")
 	# A stack holds its views in view-id order whichever plugin answered first
 	# (needs-you's slot, hud.left, is asserted in foreman-plugins' server test).
@@ -129,6 +130,20 @@ func run() -> void:
 			await settle_layout()
 	await tree_check()
 	finish()
+
+
+func dashboard_check() -> void:
+	# The host has already reconnected twice. A fresh canvas receives only
+	# the current dashboard and reserves exactly one card's height for it.
+	var holder = canvas.plugins.world_views().get("demo")
+	check("the dashboard is mounted", holder != null)
+	if holder != null:
+		var list: Control = canvas.plugins.world_list(holder)
+		check("startup mounts one project card after reconnects", list.get_child_count() == 1, list.get_child_count())
+		var height: float = list.get_child(0).get_combined_minimum_size().y
+		var header: float = canvas.plugins.world_headers().get("demo", 0.0)
+		var padding: float = 2 * preload("res://src/floor_plan.gd").PROJECT_HEADER_Y
+		check("reconnects leave a single card's header", height > 0 and is_equal_approx(header, height / canvas.zoom + padding), [header, height])
 
 
 func tree_button(title: String):
