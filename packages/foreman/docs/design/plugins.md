@@ -126,6 +126,12 @@ plugins that inject them deactivate and wait. When serve comes back, they
 activate again. This is the paper's remote provider (§6.2): every remote
 interface is asynchronous and can be cancelled.
 
+`foreman-client` provides `Factory`, `TaskGraphs`, `FleetEvents` (the
+contract's `Events` stream: each subscription replays the newest events,
+then follows), `Production`, `TaskActions` and `Fleet`. The `alert-feed`
+plugin lists `FleetEvents` on the right edge, newest first, and a row flies
+to its task.
+
 The `foreman-tracker` plugin provides `Tracker`, the task board (`src/task-board.ts`).
 The plugin host builds foreman's own services in its process, as a one-shot `foreman`
 command does, and the board reads and writes through them, so every write goes through

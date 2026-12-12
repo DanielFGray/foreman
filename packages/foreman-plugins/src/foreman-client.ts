@@ -6,8 +6,8 @@
  * While the connection is up, the `Factory` service holds a stream of foreman's
  * factory reading. When the connection drops the plugin withdraws the service,
  * so every plugin that injects it deactivates; it connects again with backoff
- * and provides the service again. The `TaskActions` service rides the same
- * connection and lifetime. serve restarts after every foreman commit
+ * and provides the service again. The `TaskActions`, `FleetEvents` and other
+ * services ride the same connection and lifetime. serve restarts after every foreman commit
  * that lands, so a drop is the ordinary case.
  */
 import { BunSocket } from "@effect/platform-bun";
@@ -25,6 +25,7 @@ import {
 } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import type { FactoryView } from "foreman/factory-view";
+import type { FleetEvent } from "foreman/fleet-events";
 import type { ProductionQuery, ProductionView } from "foreman/production-view";
 import { type RowAction, TaskGraph, UiContract } from "foreman/ui-contract";
 import { definePlugin, pluginService } from "./plugin-host.ts";
@@ -41,6 +42,13 @@ export const Factory = pluginService<Stream.Stream<FactoryView>>("foreman/Factor
 export const Graph = TaskGraph.successSchema.success;
 export const TaskGraphs =
   pluginService<Stream.Stream<typeof Graph.Type, string>>("foreman/TaskGraphs");
+
+/**
+ * What happened in the fleet (the contract's `Events`): each subscription
+ * gets the newest events at once, oldest first, then every later one. The
+ * failure is its reason in words.
+ */
+export const FleetEvents = pluginService<Stream.Stream<FleetEvent, string>>("foreman/FleetEvents");
 
 /** Asks `foreman serve` for the production reading under a query; the failure is its reason in words. */
 export type AskProduction = (query: ProductionQuery) => Effect.Effect<ProductionView, string>;
@@ -87,6 +95,7 @@ export const Fleet = pluginService<FleetControl>("foreman/Fleet");
 interface Connection {
   readonly graph: Stream.Stream<typeof Graph.Type, string>;
   readonly factory: Stream.Stream<FactoryView>;
+  readonly events: Stream.Stream<FleetEvent, string>;
   readonly production: AskProduction;
   readonly actions: TaskActionRunner;
   readonly fleet: FleetControl;
@@ -102,13 +111,14 @@ export interface ForemanClientOptions {
 export const foremanClient = (options: ForemanClientOptions = {}) =>
   definePlugin({
     id: "foreman-client",
-    provide: [Factory, TaskGraphs, Production, TaskActions, Fleet],
+    provide: [Factory, TaskGraphs, FleetEvents, Production, TaskActions, Fleet],
     activate: (context) =>
       keepConnected(options, (connection) =>
         context
           .provide(Factory, connection.factory)
           .pipe(
             Effect.andThen(context.provide(TaskGraphs, connection.graph)),
+            Effect.andThen(context.provide(FleetEvents, connection.events)),
             Effect.andThen(context.provide(Production, connection.production)),
             Effect.andThen(context.provide(TaskActions, connection.actions)),
             Effect.andThen(context.provide(Fleet, connection.fleet)),
@@ -173,6 +183,7 @@ const connectOnce = (
         use({
           factory: stream,
           graph: client.TaskGraph({ projects: [] }).pipe(Stream.mapError((error) => error.message)),
+          events: client.Events().pipe(Stream.mapError((error) => error.message)),
           production: (query) =>
             client
               .Production(query)

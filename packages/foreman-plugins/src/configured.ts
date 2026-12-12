@@ -33,6 +33,7 @@ export const DEFAULT_PLUGINS: ReadonlyArray<string> = [
   "open-terminal",
   "task-list",
   "tech-tree",
+  "alert-feed",
   "ladder-editor",
   "minimap",
   "task-card",
