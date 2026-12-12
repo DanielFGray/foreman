@@ -74,6 +74,20 @@ func _init() -> void:
 	await create_timer(1.5).timeout
 	check("stopping typing keeps the hold", canvas.typing_card == "" and card.held == Vector2i(120, 36) and grid_of(hc_get(idle)) == Vector2i(120, 36), [canvas.typing_card, card.held, grid_of(hc_get(idle))])
 
+	# Zoom resizes the terminal itself to fill the window, and zooming back
+	# gives it the grid it had: the held one, or, for a card that followed
+	# its terminal, the grid it stood at, which it then holds.
+	var zoomed: Vector2i = canvas._zoom_grid()
+	for each in [[idle, Vector2i(120, 36)], [busy, grid_of(hc_get(busy))]]:
+		var address: String = each[0]
+		var before: Vector2i = each[1]
+		canvas.toggle_zoom(address)
+		await until(func(): return grid_of(hc_get(address)) == zoomed, 5.0)
+		check("zoom sizes %s to the window" % address, zoomed != before and grid_of(hc_get(address)) == zoomed, [before, zoomed, grid_of(hc_get(address))])
+		canvas.toggle_zoom(address)
+		await until(func(): return grid_of(hc_get(address)) == before, 5.0)
+		check("zooming back sizes %s as before, and holds it" % address, grid_of(hc_get(address)) == before and canvas.cards[address].held == before, [before, grid_of(hc_get(address)), canvas.cards[address].held])
+
 	# Another client attaches at its own size: the newest attach wins, and the
 	# card lets go and follows.
 	var other := OS.create_process("python3", PackedStringArray(["-I", "-c", OTHER_CLIENT, idle]))
