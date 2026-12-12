@@ -67,6 +67,7 @@ const MAX_ZOOM := 4.0
 const EASE := 14.0
 const ZOOM_STEP := 1.15       # Ctrl+wheel, per notch
 const PAN_STEP := 90.0        # wheel, screen pixels per notch
+const PAN_SPEED := 540.0      # held keys, screen pixels per second
 const SNAP_AFTER := 0.15      # how long the camera is still before it snaps to a font's zoom
 const FONT_NOTE_S := 3.0      # how long the HUD announces a font size change
 const DOT_SLACK_PX := 5.0     # how far past its edge, on screen, a pipeline dot is still hit
@@ -168,6 +169,7 @@ var goal_pos := Vector2.ZERO
 var anchor = null          # [world point, screen point] held still while zooming
 
 var _panning := false
+var _pan_keys := {}          # keycode -> direction for presses the floor received
 var _dragging := ""        # address of the card being moved
 var _moving := ""          # name of the project being moved by its header, or by a line card
 var _move_project := ""    # the project whose box a card or header drag changes
@@ -199,6 +201,8 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(func():
 		_relayout(feed.terminals)
 		_frame_zoomed())
+	get_viewport().gui_focus_changed.connect(func(_control): _pan_keys.clear())
+	get_window().focus_exited.connect(func(): _pan_keys.clear())
 	feed.down.connect(func(reason): feed_note = reason)
 	ui.state.connect(func(text): factory_note = "" if text == "live" else "foreman: " + text)
 	ui.stream("Factory", null, _on_factory, func(why): factory_note = "Factory: " + why)
@@ -227,6 +231,12 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	var pan := Vector2.ZERO
+	for direction: Vector2 in _pan_keys.values():
+		pan += direction
+	if pan != Vector2.ZERO:
+		_pan_by(_xf_inv.basis_xform(pan.normalized() * PAN_SPEED * delta))
+		_still = 0.0
 	_ease_camera(delta)
 	_snap_camera(delta)
 	plugins.set_camera(view_rect(), zoom)
@@ -1052,7 +1062,11 @@ func _header_of(project: String) -> float:
 ## What the keymap takes while a card types (a prefixed key, or a `typing`
 ## action such as Ctrl+= or Shift+Esc) never reaches the terminal.
 func _input(event: InputEvent) -> void:
-	if typing_card == "" or not event is InputEventKey:
+	if not event is InputEventKey:
+		return
+	if not event.pressed:
+		_pan_keys.erase(event.keycode)
+	if typing_card == "":
 		return
 	get_viewport().set_input_as_handled()
 	if not event.pressed and _swallow.erase(event.keycode):
@@ -1070,6 +1084,7 @@ func type_into(address: String) -> void:
 		cards[typing_card].typing = false
 	typing_card = address
 	if address != "":
+		_pan_keys.clear()
 		select(address)
 		cards[address].typing = true
 		attention.mark_seen(address)
@@ -1271,6 +1286,7 @@ func _rebuild_keymap() -> void:
 	keymap = Keymap.build(_key_overrides, plugins.key_actions())
 	keys_errors = _key_file_errors + keymap["errors"]
 	prefix_pending = false
+	_pan_keys.clear()
 	plugins.set_actions(Keymap.published(keymap))
 
 
@@ -1288,11 +1304,18 @@ func _route_key(event: InputEventKey, typing: bool) -> bool:
 			if not event.echo:
 				prefix_pending = true
 				_prefix_since = Time.get_ticks_msec()
+				_pan_keys.clear()
 		"cancel":
 			prefix_pending = false
 		"action":
 			prefix_pending = false
-			_run_action(got["action"], _key_card(got["action"]))
+			var action: String = got["action"]
+			if action.begins_with("pan_"):
+				if typing or get_viewport().gui_get_focus_owner() != null:
+					return false
+				_pan_keys[event.keycode] = DIRECTIONS[action.trim_prefix("pan_")]
+			else:
+				_run_action(action, _key_card(action))
 	_swallow[event.keycode] = true
 	return true
 
@@ -1327,6 +1350,9 @@ func _key_card(action: String) -> String:
 
 ## Runs `action`. `card` is the card a card action acts on ("" for none).
 func _run_action(action: String, card: String) -> void:
+	if action.begins_with("pan_"):
+		_scroll_by(_xf_inv.basis_xform(DIRECTIONS[action.trim_prefix("pan_")] * PAN_STEP))
+		return
 	if action.begins_with("select_") or action.begins_with("leave_"):
 		if action.begins_with("leave_"):
 			type_into("")

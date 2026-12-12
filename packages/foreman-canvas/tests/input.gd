@@ -85,6 +85,8 @@ func _init() -> void:
 	check("quick notches add up", absf((canvas.pos - at).y * canvas.zoom - 3.0 * canvas.PAN_STEP) < 0.5, (canvas.pos - at).y * canvas.zoom)
 
 	await hud_wheel_tests()
+	await settle()
+	wasd_tests()
 
 	# Fit everything, then drag a title bar.
 	canvas.fit(canvas._all_bounds(), true)
@@ -309,6 +311,45 @@ func _init() -> void:
 	quit(1 if failures > 0 else 0)
 
 
+func wasd_tests() -> void:
+	var start: Vector2 = canvas.camera.position
+	send(key(KEY_W, true))
+	canvas._process(0.1)
+	var first: Vector2 = canvas.camera.position - start
+	canvas._process(0.1)
+	check("holding W pans up each frame", first.y < 0.0 and absf(first.x) < 0.01 and (canvas.camera.position - start).distance_to(first * 2.0) < 0.01, canvas.camera.position - start)
+	send(key(KEY_D, true))
+	start = canvas.camera.position
+	canvas._process(0.1)
+	var diagonal: Vector2 = canvas.camera.position - start
+	check("holding W and D pans diagonally at the same speed", diagonal.x > 0.0 and is_equal_approx(diagonal.x, -diagonal.y) and is_equal_approx(first.length(), diagonal.length()), diagonal)
+	send(key(KEY_W, false))
+	send(key(KEY_D, false))
+	start = canvas.pos
+	canvas._process(0.1)
+	check("releasing both pan keys stops the camera", canvas.pos.is_equal_approx(start), canvas.pos - start)
+
+	var at_zoom: float = canvas.zoom
+	canvas._zoom_at(2.0, Vector2(root.size) * 0.5)
+	canvas.rest_camera()
+	start = canvas.camera.position
+	send(key(KEY_S, true))
+	canvas._process(0.1)
+	send(key(KEY_S, false))
+	check("S pans down at the same speed in screen pixels after zooming", first.y < 0.0 and absf((canvas.camera.position.y - start.y) * canvas.zoom + first.y * at_zoom) < 0.01, canvas.camera.position - start)
+
+	start = canvas.pos
+	send(key(KEY_A, true))
+	canvas.type_into("s0")
+	canvas._process(0.1)
+	send(key(KEY_A, false))
+	send(key(KEY_W, true, false, "w"))
+	canvas._process(0.1)
+	send(key(KEY_W, false))
+	canvas.type_into("")
+	check("taking the keyboard into a terminal stops and prevents panning", canvas.pos.is_equal_approx(start), canvas.pos - start)
+
+
 func hud_wheel_tests() -> void:
 	var plugins = canvas.plugins
 	var slot: ScrollContainer = plugins._slots["hud.left"]
@@ -398,6 +439,11 @@ func plugin_tests() -> void:
 	await settle()
 	check("a letter goes into the input", edit.text == "c", edit.text)
 	check("and not to the canvas's own key (C toggles the CRT look)", canvas.crt == crt_before and pressed == [[4, "change"]], pressed)
+	var at: Vector2 = canvas.pos
+	send(key(KEY_A, true, false, "a"))
+	canvas._process(0.1)
+	send(key(KEY_A, false))
+	check("a focused field types A without panning the floor", edit.text == "ca" and canvas.pos.is_equal_approx(at), [edit.text, canvas.pos - at])
 	pressed.clear()
 	send(key(KEY_ESCAPE, true))
 	await settle()

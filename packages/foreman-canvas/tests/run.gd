@@ -1512,7 +1512,7 @@ func keymap_tests() -> void:
 		by_name[a["name"]] = a
 	check("an action says when it applies", by_name["pin"]["applies"] == "card" and by_name["stop_typing"]["applies"] == "typing" and by_name["fit"]["applies"] == "always")
 	check("the prefix defaults to ctrl+a", map["prefix"]["chord"] == "ctrl+a" and not map["prefix"]["prefixed"])
-	check("today's keys are defaults", kind_of(map, false, "f", false) == "fit" and kind_of(map, false, "home", false) == "fit" and kind_of(map, false, "escape", false) == "fit" and kind_of(map, false, "j", false) == "next_attention" and kind_of(map, false, "shift+s", false) == "unsettle_all" and kind_of(map, false, "s", false) == "settle" and kind_of(map, false, "enter", false) == "type")
+	check("today's keys are defaults", kind_of(map, false, "f", false) == "fit" and kind_of(map, false, "home", false) == "fit" and kind_of(map, false, "escape", false) == "fit" and kind_of(map, false, "j", false) == "next_attention" and kind_of(map, false, "shift+s", false) == "unsettle_all" and kind_of(map, false, "alt+s", false) == "settle" and kind_of(map, false, "enter", false) == "type")
 	check("a modifier changes the key", kind_of(map, false, "ctrl+f", false) == "pass" and kind_of(map, false, "shift+f", false) == "pass")
 	check("the shifted + is the zoom's key", kind_of(map, false, "shift+equal", false) == "zoom_in" and kind_of(map, false, "equal", false) == "zoom_in" and kind_of(map, false, "ctrl+shift+equal", false) == "font_larger")
 	check("the keypad's plus and a digit are the same keys", Keymap.chord_matches("plus", _keypad(KEY_KP_ADD)) and Keymap.chord_matches("1", _keypad(KEY_1)))

@@ -59,7 +59,7 @@ func _init() -> void:
 	await frames(90)
 	check("click starts typing", canvas.typing_card == address and card.typing, canvas.typing_card)
 
-	for ch in "hi f":
+	for ch in "hi f wasd":
 		_press(OS.find_keycode_from_string(ch) if ch != " " else KEY_SPACE, ch.unicode_at(0))
 	# The prefix and a prefixed key are the canvas's; the prefix twice is the
 	# terminal's own Ctrl+A.
@@ -73,7 +73,7 @@ func _init() -> void:
 		if FileAccess.get_file_as_string(out).ends_with("\n"):
 			break
 		await process_frame
-	check("the program read the keys, and a real Ctrl+A from the prefix twice, and no C", FileAccess.get_file_as_string(out) == "hi f\u0001\n", FileAccess.get_file_as_string(out).to_utf8_buffer())
+	check("the program read the keys, and a real Ctrl+A from the prefix twice, and no C", FileAccess.get_file_as_string(out) == "hi f wasd\u0001\n", FileAccess.get_file_as_string(out).to_utf8_buffer())
 	check("typing did not resize the terminal", Vector2i(hc_get(name).get("cols", 0), hc_get(name).get("rows", 0)) == Vector2i(record["cols"], record["rows"]))
 
 	var stop := InputEventKey.new()

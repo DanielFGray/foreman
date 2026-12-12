@@ -169,9 +169,9 @@ func exercise(a1: String, a2: String, b1: String) -> void:
 	root.warp_mouse(over)
 	root.push_input(motion(over))
 	await frames(3)
-	root.push_input(key(KEY_S))
+	root.push_input(key(KEY_S, false, true))
 	await frames(5)
-	check("S settles the hovered card", not canvas.cards.has(a1), canvas.cards.keys())
+	check("Alt+S settles the hovered card", not canvas.cards.has(a1), canvas.cards.keys())
 	check("the HUD counts it", attention.summary().contains("1 settled"), attention.summary())
 	check("the settled set is saved in the canvas file", read_saved().get("settled", {}).size() == 1, read_saved())
 	check("the other cards stay", canvas.cards.has(a2) and canvas.cards.has(b1))
@@ -192,7 +192,7 @@ func exercise(a1: String, a2: String, b1: String) -> void:
 	root.warp_mouse(over)
 	root.push_input(motion(over))
 	await frames(3)
-	root.push_input(key(KEY_S))
+	root.push_input(key(KEY_S, false, true))
 	await frames(5)
 	check("settled again", not canvas.cards.has(a1))
 	root.push_input(key(KEY_S, true))
@@ -257,11 +257,12 @@ func motion(at: Vector2) -> InputEventMouseMotion:
 	return e
 
 
-func key(code: Key, shift := false) -> InputEventKey:
+func key(code: Key, shift := false, alt := false) -> InputEventKey:
 	var e := InputEventKey.new()
 	e.keycode = code
 	e.physical_keycode = code
 	e.shift_pressed = shift
+	e.alt_pressed = alt
 	e.pressed = true
 	return e
 

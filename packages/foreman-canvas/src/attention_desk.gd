@@ -10,7 +10,7 @@
 ##
 ## - Looking at a terminal (typing into it, or arriving at it with J) writes
 ##   its turn to the `herdr.seen` label, so a finished turn stops asking.
-## - S settles the hovered card away: it leaves the floor, still running, until
+## - Alt+S settles the hovered card away: it leaves the floor, still running, until
 ##   it needs the operator again. Shift+S brings every settled card back. The
 ##   settled set is kept in `user://layout.json` by the canvas.
 extends Node
