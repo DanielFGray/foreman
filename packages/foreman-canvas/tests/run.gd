@@ -920,6 +920,31 @@ func plugin_tests() -> void:
 	check("a flow and its view take the width they are given", flow != null and flow.size_flags_horizontal == Control.SIZE_EXPAND_FILL and flowing.root.size_flags_horizontal == Control.SIZE_EXPAND_FILL)
 	flowing.close()
 
+	# A view in an edge list wraps its text to the list's width; elsewhere a
+	# text keeps its own width, so a panel in the middle is not squeezed.
+	var edge := PluginView.new("v", "hud.left")
+	edge.apply([
+		{ "_tag": "Create", "id": 1, "tag": "text" },
+		{ "_tag": "Create", "id": 2, "tag": "button" },
+		{ "_tag": "Create", "id": 4, "tag": "select" },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+		{ "_tag": "Insert", "parent": 0, "id": 2, "before": null },
+		{ "_tag": "Insert", "parent": 0, "id": 4, "before": null },
+	])
+	var text := find_of(edge.root, Label) as Label
+	var press: Button = edge.root.find_children("*", "Button", true, false).filter(func(b): return not (b is OptionButton))[0]
+	var drop := find_of(edge.root, OptionButton) as OptionButton
+	check("a text and a button do not wrap by default", text.autowrap_mode == TextServer.AUTOWRAP_OFF and press.autowrap_mode == TextServer.AUTOWRAP_OFF)
+	edge.wraps = true
+	check("in an edge list they wrap and take the width", text.autowrap_mode != TextServer.AUTOWRAP_OFF and press.autowrap_mode != TextServer.AUTOWRAP_OFF and text.size_flags_horizontal == Control.SIZE_EXPAND_FILL)
+	check("a button there reads from the left", press.alignment == HORIZONTAL_ALIGNMENT_LEFT)
+	check("a select there takes the width and cuts its text", not drop.fit_to_longest_item and drop.clip_text and drop.size_flags_horizontal == Control.SIZE_EXPAND_FILL)
+	edge.apply([{ "_tag": "Create", "id": 3, "tag": "text" }, { "_tag": "Insert", "parent": 0, "id": 3, "before": null }])
+	check("a text made later wraps too", edge.root.find_children("*", "Label", true, false).size() == 2 and edge.root.find_children("*", "Label", true, false).all(func(l): return l.autowrap_mode != TextServer.AUTOWRAP_OFF))
+	edge.wraps = false
+	check("moved out of the edge, they keep their own width again", text.autowrap_mode == TextServer.AUTOWRAP_OFF and text.size_flags_horizontal == Control.SIZE_FILL and drop.fit_to_longest_item and not drop.clip_text)
+	edge.close()
+
 	# Insert order, reparenting, text joins, unknown tags and stale nodes.
 	var tree := PluginView.new("v", "hud.left")
 	tree.apply([
@@ -1512,3 +1537,4 @@ func _keypad(code: Key) -> InputEventKey:
 	var e := InputEventKey.new()
 	e.keycode = code
 	return e
+

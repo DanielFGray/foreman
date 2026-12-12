@@ -23,6 +23,10 @@ const CAMERA_EVERY := 0.1
 
 ## The slots a view may name, as the contract lists them.
 const SLOTS := ["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]
+## The lists on the left and right edges: their width, in screen pixels. A
+## list's texts wrap to it, so a long row grows down, not over the floor.
+const EDGES := ["hud.left", "hud.right"]
+const EDGE_WIDTH := 400.0
 
 ## The prefix of a world slot that names a project: `world.project:<name>`.
 ## A view in such a slot stands at that project's place on the floor and moves
@@ -118,6 +122,8 @@ func _ready() -> void:
 		layer.add_child(slot)
 		_slots[name] = slot
 		_lists[name] = _list_of(slot)
+	for bar in ["hud.top", "hud.bottom"]:
+		_slots[bar].resized.connect(_fit_edges)
 
 
 func _process(delta: float) -> void:
@@ -221,6 +227,7 @@ func _open(id: String, slot: String) -> void:
 	var project := _project_of_slot(slot)
 	if project == "":
 		view.patched.connect(func(): _place_panel(id))
+		view.wraps = slot in EDGES
 		_lists[slot].add_child(view.root)
 		_order(_lists[slot], id, view.root)
 	else:
@@ -237,8 +244,10 @@ func _open(id: String, slot: String) -> void:
 ## Keep the same controls and event bindings when a panel changes place.
 func _place_panel(id: String) -> void:
 	var view = views[id]
-	var list: Control = _lists["hud.overlay" if view.floating() else view.slot]
+	var place: String = "hud.overlay" if view.floating() else view.slot
+	var list: Control = _lists[place]
 	if view.root.get_parent() != list:
+		view.wraps = place in EDGES
 		view.root.reparent(list, false)
 		_order(list, id, view.root)
 
@@ -531,27 +540,22 @@ func _make_slot(name: String) -> Control:
 			var list := VBoxContainer.new()
 			slot = _scrolling(list)
 			slot.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+			slot.offset_right = EDGE_WIDTH
 		"hud.right":
 			var list := VBoxContainer.new()
 			list.alignment = BoxContainer.ALIGNMENT_BEGIN
 			slot = _scrolling(list)
 			slot.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+			slot.offset_left = -EDGE_WIDTH
 			slot.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 		"hud.top":
+			slot = HBoxContainer.new()
+			slot.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 			# The top edge is one bar: the plugins' part on the left, the
 			# canvas's own status at the right end (its label is anchored
 			# there). The plugins' part ends where the status begins
-			# (`reserve_top`) and clips what does not fit, so the status
-			# always reads; it is as tall as its views.
-			slot = Control.new()
-			slot.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-			slot.clip_contents = true
-			var bar := HBoxContainer.new()
-			bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			bar.minimum_size_changed.connect(func():
-				bar.size = bar.get_combined_minimum_size()
-				slot.custom_minimum_size.y = bar.size.y)
-			slot.add_child(bar)
+			# (`reserve_top`); a view in it that flows wraps to a second line
+			# there.
 		"hud.bottom":
 			slot = HBoxContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -573,12 +577,24 @@ func reserve_top(width: float) -> void:
 	_slots["hud.top"].offset_right = -width
 
 
+## The edge lists stand between the top and bottom bars, which are as tall as
+## their views.
+func _fit_edges() -> void:
+	var top: Control = _slots["hud.top"]
+	var bottom: Control = _slots["hud.bottom"]
+	for name in EDGES:
+		_slots[name].offset_top = top.size.y if top.get_child_count() > 0 else 0.0
+		_slots[name].offset_bottom = -bottom.size.y if bottom.get_child_count() > 0 else 0.0
+
+
 ## A scrolling container for a list of views: the list is as long as it is, and
 ## the container keeps it on the screen.
 func _scrolling(list: VBoxContainer) -> Control:
 	var scroll := ScrollContainer.new()
 	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# Texts wrap to the list's width; something wider that cannot wrap (a
+	# graph, a table) scrolls sideways rather than widening the list.
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	# The scroll takes the pointer over the list; the floor under it still pans
 	# where no list covers it.
@@ -588,9 +604,10 @@ func _scrolling(list: VBoxContainer) -> Control:
 	return scroll
 
 
-## The container a slot's views go in: the list inside the scroll or the
-## clipping strip, and the slot itself where it is the container.
+## The container a slot's views go in: the list inside the scroll, where the
+## slot scrolls, and the slot itself where it does not.
 func _list_of(slot: Control) -> Control:
-	if slot is ScrollContainer or not (slot is Container):
-		return slot.get_child(0)
+	if slot is ScrollContainer:
+		return (slot as ScrollContainer).get_child(0)
 	return slot
+

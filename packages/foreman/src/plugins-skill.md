@@ -125,9 +125,11 @@ const Hello = component({
     The input, textarea, select, list, terminal, shapes, key and badge elements have no children. A prop or an event
     the tag does not declare is refused, so a typo shows at once.
 - `viewOf(name, slot, component)` shows it. Slots: `hud.left`, `hud.right`,
-  `hud.top`, `hud.bottom`, `hud.overlay`. The canvas mounts the view once per
-  client; each client has its own Model. State clients share belongs in a
-  service.
+  `hud.top`, `hud.bottom`, `hud.overlay`. The left and right lists are a
+  fixed width, and their texts, buttons and selects wrap or cut to it; a view
+  in `hud.top` whose root is a `flow` wraps to a second line where the bar
+  runs out. The canvas mounts the view once per client; each client has its
+  own Model. State clients share belongs in a service.
 - A reload mounts the view again with a fresh Model.
 - The canvas Commands, each run from `update` as `$.run(Command.make({...}))`:
   `PanTo({ project })` flies the camera to a project; `FocusTerminal({ address })`

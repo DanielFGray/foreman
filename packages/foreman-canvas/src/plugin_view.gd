@@ -62,6 +62,16 @@ const DEFAULT_GAP := 4
 
 var view := ""
 var slot := ""
+## Whether the view stands in an edge list (`hud.left`, `hud.right`): there
+## its texts and buttons wrap to the list's width, which is fixed; elsewhere
+## they keep their own width, so a panel in the middle is not squeezed. The
+## host sets it each time it places the view.
+var wraps := false:
+	set(value):
+		wraps = value
+		for n in _nodes.values():
+			if n.control is Label or n.control is Button:
+				_wrap(n.control)
 ## Asked with a key pressed in an input of this view: whether a binding took it.
 var route := Callable()
 ## The Control that goes in the slot: node 0's.
@@ -464,6 +474,7 @@ func _make_label(n: PNode, _spec: Dictionary) -> Control:
 	n.shows_text = true
 	var label := Label.new()
 	label.add_theme_color_override("font_color", Colours.role("text"))
+	_wrap(label)
 	return label
 
 
@@ -482,7 +493,24 @@ func _make_button(n: PNode, _spec: Dictionary) -> Control:
 	button.add_theme_color_override("font_color", Colours.role("text"))
 	button.add_theme_color_override("font_hover_color", Colours.role("text_bright"))
 	button.add_theme_color_override("font_pressed_color", Colours.role("text_bright"))
+	_wrap(button)
 	return button
+
+
+## A text or a button wraps and takes its container's width while the view
+## `wraps`, and keeps its own width otherwise. A select cannot wrap: it takes
+## the width and cuts its text, where elsewhere it is as wide as its longest
+## option.
+func _wrap(control: Control) -> void:
+	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL if wraps else Control.SIZE_FILL
+	if control is OptionButton:
+		(control as OptionButton).fit_to_longest_item = not wraps
+		(control as OptionButton).clip_text = wraps
+		return
+	control.set("autowrap_mode", TextServer.AUTOWRAP_WORD_SMART if wraps else TextServer.AUTOWRAP_OFF)
+	if control is Button:
+		# A wrapped button is a row of a list: it reads from the left.
+		(control as Button).alignment = HORIZONTAL_ALIGNMENT_LEFT if wraps else HORIZONTAL_ALIGNMENT_CENTER
 
 
 ## A button's style in one state: no chrome, so a clickable label looks like
@@ -542,6 +570,7 @@ func _make_textarea(n: PNode, _spec: Dictionary) -> Control:
 func _make_select(n: PNode, _spec: Dictionary) -> Control:
 	var drop := OptionButton.new()
 	drop.item_selected.connect(_fire.bind(n, "select", "index"))
+	_wrap(drop)
 	return drop
 
 

@@ -38,14 +38,7 @@ func _init() -> void:
 	check("the HUD shows the font size", "font 14" in canvas.hud.text, canvas.hud.text)
 	check("the HUD carries no key help; the command card lists the keys", not ("ctrl+=" in canvas.hud.text), canvas.hud.text)
 	check("the status is one line, in the top bar's right end", not ("\n" in canvas.hud.text) and canvas.hud.get_global_rect().position.y < 40, canvas.hud.text)
-	var wide := Label.new()
-	wide.text = "x".repeat(400)
-	canvas.plugins._lists["hud.top"].add_child(wide)
-	await settle()
-	var bar: Rect2 = canvas.plugins._slots["hud.top"].get_global_rect()
-	var status_left: float = canvas.hud.get_global_rect().end.x - canvas.hud.get_minimum_size().x
-	check("a top bar wider than the screen ends where the status begins", bar.end.x <= status_left and canvas.plugins._slots["hud.top"].clip_contents and bar.size.y >= wide.get_minimum_size().y, [bar, status_left])
-	wide.queue_free()
+	await edge_layout_tests()
 	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
 	await settle()
 	var zoom_was: float = canvas.zoom
@@ -179,3 +172,42 @@ func _stub_feed() -> GDScript:
 	s.source_code = "extends Node\nsignal changed(terminals: Dictionary)\nsignal down(reason: String)\nvar terminals := {}\n"
 	s.reload()
 	return s
+
+
+## The HUD's edges: a top bar too wide for the screen wraps to a second line
+## and ends where the status begins; the left and right lists keep their
+## width and wrap their text to it; both stand between the top and bottom bars.
+func edge_layout_tests() -> void:
+	var plugins = canvas.plugins
+	var words := []
+	for i in 60:
+		words.append({ "_tag": "Create", "id": 100 + i, "tag": "text" })
+		words.append({ "_tag": "Text", "id": 200 + i, "text": "meter %d" % i })
+		words.append({ "_tag": "Insert", "parent": 100 + i, "id": 200 + i, "before": null })
+		words.append({ "_tag": "Insert", "parent": 1, "id": 100 + i, "before": null })
+	plugins._open("bar#1", "hud.top")
+	plugins.views["bar#1"].apply([{ "_tag": "Create", "id": 1, "tag": "flow" }, { "_tag": "Insert", "parent": 0, "id": 1, "before": null }] + words)
+	plugins._open("long#1", "hud.left")
+	plugins.views["long#1"].apply([
+		{ "_tag": "Create", "id": 1, "tag": "text" },
+		{ "_tag": "Text", "id": 2, "text": "a row whose text runs on ".repeat(12) },
+		{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+		{ "_tag": "Create", "id": 3, "tag": "select" },
+		{ "_tag": "Prop", "id": 3, "name": "options", "value": ["an option far wider than the list ".repeat(5)] },
+		{ "_tag": "Insert", "parent": 0, "id": 3, "before": null },
+	])
+	await settle()
+	var top: Rect2 = plugins._slots["hud.top"].get_global_rect()
+	var status_left: float = canvas.hud.get_global_rect().end.x - canvas.hud.get_minimum_size().x
+	var line: float = canvas.hud.get_theme_font("font").get_height(14)
+	check("a top bar wider than the screen wraps, and ends where the status begins", top.end.x <= status_left and top.size.y > 1.5 * line, [top, status_left])
+	var left: Rect2 = plugins._slots["hud.left"].get_global_rect()
+	var right: Rect2 = plugins._slots["hud.right"].get_global_rect()
+	var label: Label = plugins.views["long#1"].root.find_children("*", "Label", true, false)[0]
+	check("the left list keeps its width, with a wide select in it, and its text wraps to it", is_equal_approx(left.size.x, plugins.EDGE_WIDTH) and label.size.y > 1.5 * line, [left, label.size])
+	check("the right list keeps its width", is_equal_approx(right.size.x, plugins.EDGE_WIDTH), right)
+	var bottom: Rect2 = plugins._slots["hud.bottom"].get_global_rect()
+	check("the side lists stand between the top and bottom bars", left.position.y >= top.end.y and right.position.y >= top.end.y and left.end.y <= bottom.position.y + 1.0, [left, right, top, bottom])
+	plugins._close("bar#1")
+	plugins._close("long#1")

@@ -4,7 +4,8 @@
  * slots with a button each to take one away or add one, the fleet-wide mode of
  * each step (author, climb, review, publish, land), a meter per provider's
  * quota, and the machine-wide heavy queue. The RAM meter is the `power`
- * plugin's, in the same slot.
+ * plugin's, in the same slot. The bar flows: where the screen runs out it
+ * wraps to a second line.
  *
  * Pausing, resuming and the slot count are the operator's explicit clicks,
  * sent as policy verbs through the `Fleet` service; the bar never sends one on
@@ -111,22 +112,31 @@ export const TopBar = (sources: {
     ],
     view: (h, model) => {
       const reading = model.reading;
-      if (reading === null) return h.row(h.text("fleet: waiting for foreman"));
+      if (reading === null) return h.flow(h.text("fleet: waiting for foreman"));
       return h
-        .row(
-          h.text(`fleet ${reading.fleet}`),
-          reading.paused
-            ? h.button().on("click", Message.Resume()).children("resume")
-            : h.button().on("click", Message.Pause()).children("pause"),
-          h.text(reading.slotsText),
+        .flow(
+          // A flow wraps where the bar runs out; each group stays on one line.
           h
-            .button()
-            .on("click", Message.Slots({ count: reading.slots - 1 }))
-            .children("−"),
+            .row(
+              h.text(`fleet ${reading.fleet}`),
+              reading.paused
+                ? h.button().on("click", Message.Resume()).children("resume")
+                : h.button().on("click", Message.Pause()).children("pause"),
+            )
+            .gap(10),
           h
-            .button()
-            .on("click", Message.Slots({ count: reading.slots + 1 }))
-            .children("+"),
+            .row(
+              h.text(reading.slotsText),
+              h
+                .button()
+                .on("click", Message.Slots({ count: reading.slots - 1 }))
+                .children("−"),
+              h
+                .button()
+                .on("click", Message.Slots({ count: reading.slots + 1 }))
+                .children("+"),
+            )
+            .gap(10),
           model.steps === null ? null : h.text(model.steps),
           reading.meters.map((meter) => h.text(meter)),
           h.text(reading.heavy),
