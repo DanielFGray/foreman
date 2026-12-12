@@ -1,0 +1,4 @@
+#!/bin/sh
+# Attention allows 70 seconds of event waits. Leave room for startup,
+# rendering and cleanup, then stop the entire process group, even on a stall.
+exec timeout --verbose --kill-after=5s 120s "$@"

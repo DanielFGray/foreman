@@ -19,7 +19,7 @@ pass() {
   mkdir -p "$dir"
   bun "$here/tools/arbitrary.ts" "$dir" "${COUNT}" "${SEED}" "$@"
   local status=0
-  timeout 900 godot --headless --path "$here" --script res://tests/decode.gd -- "$dir" >"$dir/godot.log" 2>&1 || status=1
+  "$here/scripts/deadline" godot --headless --path "$here" --script res://tests/decode.gd -- "$dir" >"$dir/godot.log" 2>&1 || status=1
   grep -v '^Godot Engine\|^Initialize godot-rust\|^$\|Unicode parsing error' "$dir/godot.log" || true
   bun "$here/tools/compare-projections.ts" "$dir" || status=1
   return $status

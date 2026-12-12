@@ -52,8 +52,21 @@ func _init() -> void:
 	var a2 := start("att-a2-" + tag, alpha_dir)
 	var b1 := start("att-b1-" + tag, beta_dir)
 	mine = [a1, a2, b1]
-	check("test terminals started", a1 != "" and a2 != "" and b1 != "")
+	check("test terminals started", "" not in mine)
+	if "" not in mine:
+		await exercise(a1, a2, b1)
 
+	for address in mine:
+		if address == "":
+			continue
+		OS.execute("hc", PackedStringArray(["kill", address]))
+		OS.execute("hc", PackedStringArray(["rm", address]))
+	OS.execute("rm", PackedStringArray(["-rf", control_dir]))
+	print("attention: %d checks, %d failed" % [count, failures])
+	quit(1 if failures > 0 else 0)
+
+
+func exercise(a1: String, a2: String, b1: String) -> void:
 	canvas = load("res://src/canvas.tscn").instantiate()
 	stub = Node.new()
 	var s := GDScript.new()
@@ -71,20 +84,23 @@ func _init() -> void:
 	var feed: Node = HcFeed.new()
 	feed.changed.connect(_forward)
 	root.add_child(feed)
-	await until(func(): return canvas.cards.has(a1) and canvas.cards.has(a2) and canvas.cards.has(b1), 10.0)
+	if not await until(func(): return canvas.cards.has(a1) and canvas.cards.has(a2) and canvas.cards.has(b1), 10.0):
+		return
 	await create_timer(0.5).timeout
 	check("terminals that report nothing need nobody", not Attention.needs_operator(canvas.cards[a1].record) and attention.summary() == "", attention.summary())
 
 	# Working: no alert, a project colour.
 	report(a1, "state=working")
 	report(b1, "state=working")
-	await until(func(): return Attention.state_of(canvas.cards[a1].record) == "working" and Attention.state_of(canvas.cards[b1].record) == "working", 6.0)
+	if not await until(func(): return Attention.state_of(canvas.cards[a1].record) == "working" and Attention.state_of(canvas.cards[b1].record) == "working", 6.0):
+		return
 	await frames(3)
 	check("the project shows working", _states().get("att-alpha", {}).get("state") == "working", _states())
 
 	# Blocked: an alert, a tone, and the project takes the stronger state.
 	report(a2, "state=blocked:kind=permission")
-	await until(func(): return Attention.needs_operator(canvas.cards[a2].record), 6.0)
+	if not await until(func(): return Attention.needs_operator(canvas.cards[a2].record), 6.0):
+		return
 	await frames(3)
 	var alpha: Dictionary = _states().get("att-alpha", {})
 	check("blocked outranks working in the project", alpha.get("state") == "blocked" and alpha.get("needs") == 1, alpha)
@@ -96,7 +112,8 @@ func _init() -> void:
 	# Done: a turn the operator has not seen.
 	await create_timer(0.3).timeout
 	report(b1, "state=done")
-	await until(func(): return Attention.needs_operator(canvas.cards[b1].record), 6.0)
+	if not await until(func(): return Attention.needs_operator(canvas.cards[b1].record), 6.0):
+		return
 	await frames(3)
 	var beta: Dictionary = _states().get("att-beta", {})
 	check("done is the beta project's state", beta.get("state") == "done" and beta.get("needs") == 1, beta)
@@ -116,9 +133,11 @@ func _init() -> void:
 	check("J goes to the next one", attention._cursor["id"] == b1, attention._cursor)
 	# Arriving at the done writes its turn to herdr.seen, which hc then reports.
 	var turn := Attention.turn_of(canvas.cards[b1].record)
-	await until(func(): return str(hc_get(b1).get("labels", {}).get("herdr.seen", "")) == str(turn), 6.0)
+	if not await until(func(): return str(hc_get(b1).get("labels", {}).get("herdr.seen", "")) == str(turn), 6.0):
+		return
 	check("arriving writes herdr.seen", str(hc_get(b1).get("labels", {}).get("herdr.seen", "")) == str(turn), hc_get(b1).get("labels"))
-	await until(func(): return not Attention.needs_operator(canvas.cards[b1].record), 6.0)
+	if not await until(func(): return not Attention.needs_operator(canvas.cards[b1].record), 6.0):
+		return
 	check("the canvas reads the seen label back", Attention.state_of(canvas.cards[b1].record) == "idle", canvas.cards[b1].record.get("labels"))
 	await frames(3)
 	check("the seen done no longer colours its project", _states().get("att-beta", {}).get("state") == "idle", _states())
@@ -129,13 +148,16 @@ func _init() -> void:
 
 	# Typing into an unseen done also marks it seen.
 	report(b1, "state=working")
-	await until(func(): return Attention.state_of(canvas.cards[b1].record) == "working", 6.0)
+	if not await until(func(): return Attention.state_of(canvas.cards[b1].record) == "working", 6.0):
+		return
 	report(b1, "state=done")
-	await until(func(): return Attention.needs_operator(canvas.cards[b1].record), 6.0)
+	if not await until(func(): return Attention.needs_operator(canvas.cards[b1].record), 6.0):
+		return
 	check("a new done is unseen again", Attention.is_unseen(canvas.cards[b1].record))
 	var next_turn := Attention.turn_of(canvas.cards[b1].record)
 	canvas.type_into(b1)
-	await until(func(): return str(hc_get(b1).get("labels", {}).get("herdr.seen", "")) == str(next_turn), 6.0)
+	if not await until(func(): return str(hc_get(b1).get("labels", {}).get("herdr.seen", "")) == str(next_turn), 6.0):
+		return
 	check("typing writes herdr.seen", str(hc_get(b1).get("labels", {}).get("herdr.seen", "")) == str(next_turn), hc_get(b1).get("labels"))
 	canvas.type_into("")
 
@@ -154,13 +176,15 @@ func _init() -> void:
 	check("the settled set is saved in the canvas file", read_saved().get("settled", {}).size() == 1, read_saved())
 	check("the other cards stay", canvas.cards.has(a2) and canvas.cards.has(b1))
 	report(a1, "state=blocked")
-	await until(func(): return canvas.cards.has(a1), 6.0)
+	if not await until(func(): return canvas.cards.has(a1), 6.0):
+		return
 	check("a settled terminal comes back when it needs you", canvas.cards.has(a1))
 	check("it is no longer settled, in memory or in the file", attention.settled.is_empty() and read_saved().get("settled", {}).is_empty(), read_saved())
 
 	# Shift+S brings every settled card back.
 	report(a1, "state=working")
-	await until(func(): return Attention.state_of(canvas.cards[a1].record) == "working", 6.0)
+	if not await until(func(): return Attention.state_of(canvas.cards[a1].record) == "working", 6.0):
+		return
 	over = to_screen(canvas.cards[a1].position + Vector2(60, 60))
 	canvas.fit(Rect2(canvas.cards[a1].position, canvas.cards[a1].frame_size()), true)
 	await frames(30)
@@ -175,13 +199,6 @@ func _init() -> void:
 	await frames(5)
 	check("shift+S brings settled cards back", canvas.cards.has(a1) and attention.settled.is_empty(), attention.settled)
 
-	for address in mine:
-		OS.execute("hc", PackedStringArray(["kill", address]))
-		OS.execute("hc", PackedStringArray(["rm", address]))
-	OS.execute("rm", PackedStringArray(["-rf", control_dir]))
-	print("attention: %d checks, %d failed" % [count, failures])
-	quit(1 if failures > 0 else 0)
-
 
 func start(name: String, cwd: String) -> String:
 	var control := control_dir.path_join(name)
@@ -190,7 +207,7 @@ func start(name: String, cwd: String) -> String:
 	var file := FileAccess.open(script, FileAccess.WRITE)
 	file.store_string(REPORTER)
 	file.close()
-	var args := PackedStringArray(["run", "--bg", "--json", "--no-parent", "--name", name, "--cwd", cwd, "--", "python3", "-I", script, control])
+	var args := PackedStringArray(["run", "--bg", "--json", "--no-parent", "--name", name, "--cwd", cwd, "--", ProjectSettings.globalize_path("res://scripts/deadline"), "python3", "-I", script, control])
 	OS.execute("hc", args)
 	return hc_get(name).get("address", "")
 
@@ -249,10 +266,14 @@ func key(code: Key, shift := false) -> InputEventKey:
 	return e
 
 
-func until(ready: Callable, seconds: float) -> void:
+func until(ready: Callable, seconds: float) -> bool:
 	var end := Time.get_ticks_msec() + int(seconds * 1000.0)
-	while not ready.call() and Time.get_ticks_msec() < end:
+	while not ready.call():
+		if Time.get_ticks_msec() >= end:
+			check("attention event timed out", false, get_stack())
+			return false
 		await create_timer(0.1).timeout
+	return true
 
 
 func frames(n: int) -> void:

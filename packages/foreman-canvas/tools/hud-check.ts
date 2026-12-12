@@ -87,6 +87,7 @@ const program = Effect.gen(function* () {
           "-a",
           "-s",
           `-screen 0 ${width}x${height}x24`,
+          join(here, "scripts/deadline"),
           "godot",
           "--rendering-driver",
           "opengl3",
