@@ -42,16 +42,19 @@ func place(items: Array, to_screen: Callable, view: Rect2, obstacles := []) -> v
 			continue
 		if item["kind"] == "view":
 			var box: Rect2 = item["rect"].grow(PAD)
-			if box.intersects(view) and not _touches(box):
+			if view.encloses(box) and not _touches(box):
 				drawn.append({ "id": item["id"], "rect": box, "priority": item["priority"], "kind": "view" })
 				for id in item["covers"]:
 					covered[id] = true
 			continue
 		if item["text"] == "":
 			continue
+		if item["kind"] == "stats" and not shows("name:" + String(item["id"]).trim_prefix("stats:")):
+			continue
 		var size := font.get_string_size(item["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(item["px"]))
 		var anchor := Vector2.INF
-		if item.has("area"):
+		var follows_region: bool = item.has("area") and not item.has("at")
+		if follows_region:
 			# A region's name stays over the part of the region that is on screen.
 			var seen := screen_box(item["area"], to_screen).intersection(view)
 			if seen.size.x <= 0.0 or seen.size.y <= 0.0:
@@ -59,9 +62,11 @@ func place(items: Array, to_screen: Callable, view: Rect2, obstacles := []) -> v
 			anchor = Vector2(seen.get_center().x, seen.position.y) + Vector2(0, item["dy"])
 		else:
 			anchor = to_screen.call(item["at"]) + Vector2(0, item["dy"])
+			if item.has("tower"):
+				anchor.y -= 24.0
 		var centred: bool = item["kind"] in ["project", "stats"]
 		var rect := Rect2(Vector2(anchor.x - (size.x * 0.5 if centred else 0.0), anchor.y), Vector2(size.x, item["px"] * 1.3)).grow(PAD)
-		if item.has("area"):
+		if follows_region:
 			# A region's name slides to stay inside the window while its
 			# region is partly on screen.
 			var room := view.size - rect.size
@@ -106,5 +111,5 @@ func _draw() -> void:
 		if label["kind"] == "view":
 			continue
 		var rect: Rect2 = label["rect"].grow(-PAD)
-		draw_rect(rect.grow(2.0), Colours.role("plate"))
+		draw_rect(rect.grow(PAD), Colours.role("floor"))
 		draw_string(font, rect.position + Vector2(0, label["px"]), label["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(label["px"]), Colours.role("text") if label["kind"] != "card" else Colours.role("label"))

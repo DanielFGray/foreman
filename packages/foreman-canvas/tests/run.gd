@@ -18,6 +18,7 @@ const Tower := preload("res://src/tower.gd")
 const Towers := preload("res://src/towers.gd")
 const Links := preload("res://src/links.gd")
 const FloorScene := preload("res://src/floor_scene.gd")
+const Labels := preload("res://src/labels.gd")
 
 var failures := 0
 var count := 0
@@ -632,6 +633,12 @@ func scene_tests() -> void:
 	for label in built["labels"]:
 		ids[label["id"]] = ids.get(label["id"], 0) + 1
 	check("a project's stats row is one label", ids.values().all(func(n): return n == 1) and texts.size() == 1, texts.size())
+	var placer := Labels.new()
+	var clipped := { "id": "view:foreman", "kind": "view", "rect": Rect2(180, 20, 40, 25), "priority": 100, "covers": ["name:foreman"] }
+	var name_label := { "id": "name:foreman", "kind": "project", "text": "foreman", "at": Vector2(110, 60), "dy": 0, "px": 15, "priority": 70 }
+	placer.place([clipped, name_label], func(p): return p, Rect2(0, 0, 200, 100))
+	check("a world view at the floor's edge gives way to its fully visible project name", not placer.shows("view:foreman") and placer.shows("name:foreman"), placer.drawn)
+	placer.free()
 	check("a block's tokens stand on its tower", built["towers"].any(func(t): return t["id"] == "block:foreman:queue" and t["tokens"].size() == 252))
 	var idle_author: Array = built["towers"].filter(func(t): return t["id"] == "block:idle:author")
 	check("every project's line stands on the floor", idle_author.size() == 1 and idle_author[0]["tokens"].size() == 1, idle_author.size())

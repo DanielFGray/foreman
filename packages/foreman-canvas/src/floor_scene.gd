@@ -53,18 +53,19 @@ static func build(model: Dictionary) -> Dictionary:
 		var needs: int = int(entry.get("needs", 0))
 		var fbox = Line.box_of(factory, name) if not factory.is_empty() else null
 		var rect: Rect2 = box["rect"]
+		var tower := "project:" + name
 		towers.append({
-			"id": "project:" + name, "kind": "project", "project": name,
+			"id": tower, "kind": "project", "project": name,
 			"rect": Rect2(Vector2(rect.end.x - TOWER_INSET.x - TOWER_SIDE, rect.position.y + TOWER_INSET.y), Vector2(TOWER_SIDE, TOWER_SIDE)),
 			"height": Heights.tower(entry, fbox),
 			"state": Heights.state_of(entry, fbox), "needs": needs, "tokens": [],
 		})
 		# The name carries the count of what waits for the operator, so the two
 		# are one rectangle and one placement.
-		labels.append({ "id": "name:" + name, "text": name if needs == 0 else "%s · %d need you" % [name, needs], "area": rect, "dy": 0.0, "px": 15.0, "priority": P_NEEDS if needs > 0 else P_PROJECT, "kind": "project" })
+		labels.append({ "id": "name:" + name, "text": name if needs == 0 else "%s · %d need you" % [name, needs], "area": rect, "tower": tower, "dy": 0.0, "px": 15.0, "priority": P_NEEDS if needs > 0 else P_PROJECT, "kind": "project" })
 		var stats := stats_text(fbox)
 		if stats != "":
-			labels.append({ "id": "stats:" + name, "text": stats, "area": rect, "dy": 18.0, "px": 12.0, "priority": P_STATS, "kind": "stats" })
+			labels.append({ "id": "stats:" + name, "text": stats, "area": rect, "tower": tower, "dy": 24.0, "px": 12.0, "priority": P_STATS, "kind": "stats" })
 	for project in model["lines"]:
 		for tower in _block_towers(project, model["lines"][project], model.get("dots", {}), model["terminals"]):
 			towers.append(tower)

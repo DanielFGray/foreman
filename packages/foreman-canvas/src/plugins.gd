@@ -388,12 +388,17 @@ static func _floor_text_theme() -> Theme:
 ## The screen rectangles the views in the HUD slots take, which the floor's
 ## text stands clear of.
 func hud_rects() -> Array:
-	var rects := []
+	var rects := [_slots["hud.top"].get_global_rect()]
 	for name in _lists:
+		if name == "hud.top":
+			continue
+		var slot: Rect2 = _slots[name].get_global_rect()
 		for child in _lists[name].get_children():
 			var control := child as Control
 			if control != null and control.is_visible_in_tree():
-				rects.append(control.get_global_rect())
+				var visible := slot.intersection(control.get_global_rect())
+				if visible.has_area():
+					rects.append(visible)
 	return rects
 
 

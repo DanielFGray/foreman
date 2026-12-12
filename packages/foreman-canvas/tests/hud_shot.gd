@@ -23,6 +23,7 @@ var _last_patch := 0.0
 
 
 func _init() -> void:
+	RenderingServer.render_loop_enabled = false
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--out="):
 			out = arg.trim_prefix("--out=")
@@ -64,7 +65,7 @@ func run() -> void:
 	# Frames for the containers to lay the last patch out.
 	for i in 10:
 		await process_frame
-	await RenderingServer.frame_post_draw
+	RenderingServer.force_draw()
 	var image := root.get_texture().get_image()
 	var err := image.save_png(out)
 	if err != OK:
@@ -123,6 +124,15 @@ func layout_faults() -> Array:
 			var rect: Rect2 = text.get_global_rect()
 			if not frame.encloses(rect):
 				faults.append("%s: \"%s\" %s runs out of its panel %s" % [id, text.text.left(40), rect, frame])
+	var labels: Array = canvas.labels.drawn
+	for i in labels.size():
+		var label: Dictionary = labels[i]
+		var rect: Rect2 = label["rect"]
+		if not window.encloses(rect):
+			faults.append("%s %s leaves the floor" % [label["id"], rect])
+		for j in range(i + 1, labels.size()):
+			if rect.intersects(labels[j]["rect"]):
+				faults.append("%s overlaps %s on the floor" % [label["id"], labels[j]["id"]])
 	return faults
 
 

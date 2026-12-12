@@ -600,12 +600,15 @@ func _show_floor(terminals: Dictionary) -> void:
 
 func _stand_towers() -> void:
 	towers.show_towers(_scene["towers"], _xf, tilt)
-	# Counts follow the lifted top, including while the floor flattens.
-	if dots.is_empty():
-		return
-	var drawn := drawn_tokens()
+	var drawn := {} if dots.is_empty() else drawn_tokens()
 	for label in _scene["labels"]:
-		if label.has("dot"):
+		if label.has("tower"):
+			var tower = towers.tower(label["tower"])
+			if tower.visible:
+				label["at"] = _xf_inv * (tower.position - Vector2(0, tower.lift()))
+			else:
+				label.erase("at")
+		elif label.has("dot"):
 			var dot: Dictionary = drawn[label["dot"]]
 			label["at"] = _xf_inv * (dot["at"] + Vector2.RIGHT * dot["side"] * 0.75)
 
@@ -640,16 +643,11 @@ func _live_boxes() -> Array:
 	return boxes
 
 
-## The screen rectangles of the HUD's own text: the status and the notes
-## (right aligned, so their text ends at the label's right edge) and the
-## plugins' views on the screen's edges. Floor labels stand clear of them.
+## The HUD's visible panels and the notes exclude floor labels.
 func _hud_boxes() -> Array:
 	var boxes: Array = plugins.hud_rects()
-	for label: Label in [hud, notes]:
-		if label.visible and label.text != "":
-			var text := label.get_minimum_size()
-			var rect := label.get_global_rect()
-			boxes.append(Rect2(Vector2(rect.end.x - text.x, rect.position.y), text))
+	if notes.visible:
+		boxes.append(notes.get_global_rect())
 	return boxes
 
 
