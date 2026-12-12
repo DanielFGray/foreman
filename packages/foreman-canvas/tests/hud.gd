@@ -168,7 +168,7 @@ func tree_check() -> void:
 		await settle_layout()
 		var parent = canvas.plugins._lists["hud.right" if title == "Float" else "hud.overlay"]
 		check("tree slot " + title, parent.is_ancestor_of(target))
-		check("tree visible " + title, reachable(target), [target.get_global_rect(), parent.get_global_rect()])
+		check("tree visible " + title, window().encloses(target.get_global_rect()), [target.get_global_rect(), parent.get_global_rect()])
 		var dropdowns := controls(parent).filter(func(c): return c is OptionButton)
 		check("filters keep their labels as options load", dropdowns.size() == 6 and dropdowns.all(func(c): return c.selected == 0))
 		var folder := OS.get_environment("TREE_SCREENSHOTS")

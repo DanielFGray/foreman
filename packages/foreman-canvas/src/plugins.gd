@@ -27,13 +27,10 @@ const SLOTS := ["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]
 ## a long row grows down, not over the floor.
 const EDGES := ["hud.left", "hud.right"]
 ## The HUD's frame, in screen pixels: the space between a slot and the
-## window's edge or the next slot; an edge list's width, a share of the
-## window's between two bounds; and the most of the window's height the bottom
-## strip takes before it scrolls.
+## window's edge or the next slot; an edge list's width; and the most of the
+## window's height the bottom strip takes before it scrolls.
 const GAP := 8.0
-const EDGE_SHARE := 0.21
-const EDGE_MIN := 280.0
-const EDGE_MAX := 400.0
+const EDGE_WIDTH := 400.0
 const BOTTOM_SHARE := 0.32
 
 ## The prefix of a world slot that names a project: `world.project:<name>`.
@@ -580,18 +577,18 @@ func _make_slot(name: String) -> Control:
 			row.add_theme_constant_override("separation", int(GAP) * 2)
 			slot.add_child(row)
 			var list := HBoxContainer.new()
-			list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			list.add_theme_constant_override("separation", int(GAP) * 2)
-			list.clip_contents = true
-			row.add_child(list)
+			var part := _scrolling(list, ScrollContainer.SCROLL_MODE_DISABLED)
+			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(part)
 		"hud.left", "hud.right":
 			var list := VBoxContainer.new()
 			list.add_theme_constant_override("separation", int(GAP))
-			slot = _scrolling(list, true)
+			slot = _scrolling(list, ScrollContainer.SCROLL_MODE_AUTO)
 		"hud.bottom":
 			var list := HBoxContainer.new()
 			list.add_theme_constant_override("separation", int(GAP))
-			slot = _scrolling(list, false)
+			slot = _scrolling(list, ScrollContainer.SCROLL_MODE_AUTO)
 		_:
 			slot = CenterContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -606,7 +603,7 @@ func _make_slot(name: String) -> Control:
 ## each lies inside the window: the edge lists take what is left between the
 ## bars, and the bottom strip takes at most BOTTOM_SHARE of the height.
 static func slot_rects(window: Vector2, top: float, bottom_wants: float) -> Dictionary:
-	var edge := clampf(window.x * EDGE_SHARE, EDGE_MIN, EDGE_MAX)
+	var edge := EDGE_WIDTH
 	var bottom := minf(bottom_wants, window.y * BOTTOM_SHARE)
 	var below_top := top + GAP
 	var above_bottom := window.y - GAP - (bottom + GAP if bottom > 0.0 else 0.0)
@@ -618,11 +615,6 @@ static func slot_rects(window: Vector2, top: float, bottom_wants: float) -> Dict
 		"hud.bottom": Rect2(GAP, window.y - GAP - bottom, window.x - 2.0 * GAP, bottom),
 		"notes": Rect2(2.0 * GAP + edge, below_top, maxf(window.x - 4.0 * GAP - 2.0 * edge, 0.0), side),
 	}
-
-
-## The width of an edge list in the current window.
-func edge_width() -> float:
-	return clampf(get_viewport().get_visible_rect().size.x * EDGE_SHARE, EDGE_MIN, EDGE_MAX)
 
 
 ## Gives every slot its place from `slot_rects`: called when the window, the
@@ -655,15 +647,16 @@ func _place(slot: Control, rect: Rect2) -> void:
 	slot.size = rect.size
 
 
-## A scrolling container for a list of views: the list is as long as it is,
-## and the container keeps it on the screen. A list that `sideways` scrolls
-## sideways too: its texts wrap to its width, and something wider that cannot
-## wrap (a graph, a table) scrolls rather than widening the list. The bottom
-## strip does not: its views share its width.
-func _scrolling(list: BoxContainer, sideways: bool) -> Control:
+## A scrolling container for a list of views, scrolling down in `down` mode:
+## the list is as long as it is, and the container keeps it in its slot's
+## rect. Every list scrolls sideways: its texts wrap or its flows break to the
+## width the slot gives, and something wider that cannot (a graph, a table, a
+## word longer than the slot) scrolls rather than widening the slot past the
+## window.
+func _scrolling(list: BoxContainer, down: ScrollContainer.ScrollMode) -> Control:
 	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if sideways else ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.vertical_scroll_mode = down
 	# The scroll takes the pointer over the list; the floor under it still pans
 	# where no list covers it.
 	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -677,5 +670,5 @@ func _list_of(slot: Control) -> Control:
 	if slot is ScrollContainer:
 		return (slot as ScrollContainer).get_child(0)
 	if slot is PanelContainer:
-		return slot.get_child(0).get_child(0)
+		return slot.get_child(0).get_child(0).get_child(0)
 	return slot

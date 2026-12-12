@@ -76,13 +76,15 @@ func run() -> void:
 ## What is wrong with the HUD's layout, one line per fault: a part outside
 ## the window, two parts that overlap, or a text that runs out of its panel.
 ## The parts are the top bar's plugin row and the canvas's status in it, the
-## edge lists, the bottom strip, the notes, and each view docked in a list.
+## edge lists, the bottom strip and the notes. A view wider than the part of
+## its slot that shows scrolls inside it, and counts as a fault too: what
+## stands past the slot's edge cannot be read without scrolling.
 func layout_faults() -> Array:
 	var faults := []
 	var window := Rect2(Vector2.ZERO, root.get_visible_rect().size)
 	var plugins = canvas.plugins
 	var parts := {
-		"top bar": plugins._lists["hud.top"].get_global_rect(),
+		"top bar": plugins._lists["hud.top"].get_parent().get_global_rect(),
 		"status": canvas.hud.get_global_rect(),
 	}
 	for name in ["hud.left", "hud.right", "hud.bottom"]:
@@ -106,7 +108,8 @@ func layout_faults() -> Array:
 		if not view.slot.begins_with("hud.") or view.root == null or not view.root.is_visible_in_tree():
 			continue
 		var frame: Rect2 = view.root.get_global_rect().grow(0.5)
-		var slot: Rect2 = plugins._slots[view.slot].get_global_rect().grow(0.5)
+		# What of the slot shows: the scroll its list stands in.
+		var slot: Rect2 = plugins._lists[view.slot].get_parent().get_global_rect().grow(0.5)
 		if view.slot != "hud.overlay" and (frame.position.x < slot.position.x or frame.end.x > slot.end.x):
 			faults.append("%s %s runs out of its slot %s %s" % [id, frame, view.slot, slot])
 		for text in view.root.find_children("*", "Label", true, false) + view.root.find_children("*", "Button", true, false):

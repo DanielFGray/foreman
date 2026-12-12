@@ -921,6 +921,20 @@ func plugin_tests() -> void:
 	check("a flow and its view take the width they are given", flow != null and flow.size_flags_horizontal == Control.SIZE_EXPAND_FILL and flowing.root.size_flags_horizontal == Control.SIZE_EXPAND_FILL)
 	flowing.close()
 
+	# A view's frame shows only while something in it draws.
+	var framed := PluginView.new("v", "hud.bottom")
+	framed.apply([
+		{ "_tag": "Create", "id": 1, "tag": "stack" },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	])
+	check("a view holding an empty stack shows no frame", not framed.root.visible)
+	framed.apply([
+		{ "_tag": "Create", "id": 2, "tag": "text" },
+		{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+	])
+	check("a text in the stack shows the frame", framed.root.visible)
+	framed.close()
+
 	# A view in an edge list wraps its text to the list's width; elsewhere a
 	# text keeps its own width, so a panel in the middle is not squeezed.
 	var edge := PluginView.new("v", "hud.left")

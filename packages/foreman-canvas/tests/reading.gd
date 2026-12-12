@@ -209,8 +209,8 @@ func edge_layout_tests() -> void:
 	var left: Rect2 = plugins._slots["hud.left"].get_global_rect()
 	var right: Rect2 = plugins._slots["hud.right"].get_global_rect()
 	var label: Label = plugins.views["long#1"].root.find_children("*", "Label", true, false)[0]
-	check("the left list keeps its width, with a wide select in it, and its text wraps to it", is_equal_approx(left.size.x, plugins.edge_width()) and label.size.y > 1.5 * line, [left, label.size])
-	check("the right list keeps its width", is_equal_approx(right.size.x, plugins.edge_width()), right)
+	check("the left list keeps its width, with a wide select in it, and its text wraps to it", is_equal_approx(left.size.x, plugins.EDGE_WIDTH) and label.size.y > 1.5 * line, [left, label.size])
+	check("the right list keeps its width", is_equal_approx(right.size.x, plugins.EDGE_WIDTH), right)
 	var bottom: Rect2 = plugins._slots["hud.bottom"].get_global_rect()
 	check("the side lists stand between the top and bottom bars", left.position.y >= top.end.y and right.position.y >= top.end.y and left.end.y <= bottom.position.y + 1.0, [left, right, top, bottom])
 	plugins._close("bar#1")

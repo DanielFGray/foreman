@@ -259,7 +259,21 @@ func _apply_ops(ops: Array) -> void:
 			"Insert": _insert(int(op["parent"]), int(op["id"]), op["before"])
 			"Remove": _remove(int(op["id"]))
 			"Listen": _listen(int(op["id"]), op["events"])
+	if root != null:
+		# The view's frame shows only while something in it draws: a view that
+		# is only key bindings, or an empty stack, leaves nothing on screen.
+		root.visible = _nodes[0].children.any(_draws)
 	patched.emit()
+
+
+## Whether an element puts something on screen: a container when one of its
+## children does or it has a title, any other element when its control shows.
+func _draws(n: PNode) -> bool:
+	if n.control == null or not n.control.visible:
+		return false
+	if n.tag in ["stack", "row", "flow", "panel"]:
+		return (n.title != null and n.title.visible) or n.children.any(_draws)
+	return true
 
 
 ## The chords of this view's `key` elements that listen for `press`, as the
@@ -513,10 +527,6 @@ func _sync(parent: PNode) -> void:
 			parent.body.add_child(child.control)
 		parent.body.move_child(child.control, at)
 		at += 1
-	if parent.id == 0:
-		# The container's frame shows only while some element in it does: a view
-		# that is only key bindings leaves nothing on screen.
-		root.visible = parent.children.any(func(c): return c.control != null and c.control.visible)
 
 
 func _show_text(n: PNode) -> void:
