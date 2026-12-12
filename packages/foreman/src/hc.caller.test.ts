@@ -5,8 +5,13 @@ import { Fleet } from "./fleet.ts";
 import { hcFleetOver } from "./hc.ts";
 import { Repository } from "./repository.ts";
 
-const terminal = (labels: Record<string, string>) => ({
-  address: "t9",
+const terminal = (
+  labels: Record<string, string>,
+  address = "t9",
+  parent: string | null = null,
+) => ({
+  address,
+  parent,
   cwd: "/build/proj",
   state: "live",
   created_ms: 1,
@@ -15,15 +20,16 @@ const terminal = (labels: Record<string, string>) => ({
 
 /**
  * Asks HcFleet whether the caller is a worker, with `env` as the environment
- * and a scripted `hc connect` that prints `reply`. Answers the exit and every
- * argument list hc was run with.
+ * and a scripted `hc connect` that prints the next of `replies` each time it
+ * runs. Answers the exit and every argument list hc was run with.
  */
-const ask = (env: Record<string, string>, reply: string) => {
+const ask = (env: Record<string, string>, ...replies: ReadonlyArray<string>) => {
   const ran: Array<ReadonlyArray<CommandLine.Word>> = [];
   const encode = (text: string) => Stream.make(new TextEncoder().encode(text));
   const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(0));
   const spawner = ChildProcessSpawner.make((command) => {
     ran.push(ChildProcess.isStandardCommand(command) ? command.args : []);
+    const reply = replies[ran.length - 1] ?? "";
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
@@ -76,6 +82,26 @@ describe("HcFleet.inWorker", () => {
       JSON.stringify({ result: terminal({ where: "foreman / 1" }) }),
     );
     expect(exit).toEqual(Exit.succeed(false));
+  });
+
+  test("a helper terminal a worker started is a worker", async () => {
+    const { exit, ran } = await ask(
+      { HC_TERMINAL_ID: "t9" },
+      JSON.stringify({ result: terminal({}, "t9", "t5") }),
+      JSON.stringify({ result: terminal({ "fm.fleet": "foreman" }, "t5", "t1") }),
+    );
+    expect(exit).toEqual(Exit.succeed(true));
+    expect(ran).toEqual([["connect"], ["connect"]]);
+  });
+
+  test("a terminal whose parents carry no fleet label is the operator's", async () => {
+    const { exit, ran } = await ask(
+      { HC_TERMINAL_ID: "t9" },
+      JSON.stringify({ result: terminal({}, "t9", "t5") }),
+      JSON.stringify({ result: terminal({}, "t5") }),
+    );
+    expect(exit).toEqual(Exit.succeed(false));
+    expect(ran).toEqual([["connect"], ["connect"]]);
   });
 
   test("a terminal hc cannot describe is an error, not the operator", async () => {

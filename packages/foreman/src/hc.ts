@@ -546,11 +546,18 @@ export function hcFleetOver() {
               (cause) => new FleetError({ operation: "caller", detail: String(cause) }),
             ),
           );
-          if (Option.isNone(address)) return false;
-          const terminal = yield* call(Terminal, "caller", "terminal.get", {
-            terminal: address.value,
-          });
-          return terminal.labels[FLEET] !== undefined;
+          // A worker's helper (`hc run` from inside it) carries no labels of
+          // its own, so the terminals that started the caller are asked too.
+          // The walk stops at a terminal hc reports no parent for, and at one
+          // already asked, so a cycle hc might report cannot loop it.
+          const asked = new Set<string>();
+          for (let next = Option.getOrNull(address); next !== null && !asked.has(next);) {
+            asked.add(next);
+            const terminal = yield* call(Terminal, "caller", "terminal.get", { terminal: next });
+            if (terminal.labels[FLEET] !== undefined) return true;
+            next = terminal.parent ?? null;
+          }
+          return false;
         }),
       };
     }),
@@ -797,6 +804,8 @@ const Terminal = S.Struct({
   pid: S.optional(S.NullOr(S.Finite)),
   foreground: S.optional(S.NullOr(S.Struct({ pid: S.optional(S.NullOr(S.Finite)) }))),
   labels: S.Record(S.String, S.String),
+  /** The terminal it was started from, when it was started inside one. */
+  parent: S.optional(S.NullOr(S.String)),
   status: S.optional(S.NullOr(S.Struct({ state: S.String }))),
   /** When the status last changed, in epoch milliseconds. */
   status_ms: S.optional(S.NullOr(S.Finite)),
