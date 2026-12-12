@@ -324,6 +324,9 @@ export const rowsForView = (view: ViewName, state: FleetState): ReadonlyArray<Co
     ...rowsFor("stale", state),
     ...rowsFor("unreviewed", state),
     ...rowsFor("orphans", state),
+    ...state.review
+      .filter(({ task }) => state.landingHolds.has(task.id))
+      .map((active) => activeRow(active, "review", state)),
     ...rowsFor("held", state),
     ...rowsFor("quota", state),
   ];

@@ -259,6 +259,14 @@ describe("a task whose landing is held", () => {
     expect(detail("error: untracked files\n\tfoo.gd.uid\nAborting")).toContain(
       "landing held: error: untracked files foo.gd.uid Aborting",
     );
+    for (const reason of [
+      "Unable to create .git/index.lock: File exists",
+      "uncommitted changes to docs/design.md",
+    ]) {
+      const held = rowsForView("attention", reading(reason)).find((row) => row.key === claimed.id);
+      expect(held?.detail).toContain(`landing held: ${reason}`);
+      expect(held?.column).toBe("review");
+    }
     expect(detail("x".repeat(500))?.length).toBeLessThan(300);
   });
 });
