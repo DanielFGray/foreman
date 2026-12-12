@@ -1,6 +1,6 @@
 import { ModelCatalog } from "./model-candidates.ts";
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
@@ -25,7 +25,7 @@ import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import { Fleet, type Worker } from "./fleet.ts";
 import { FleetError, PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
-import { publishedOf } from "./published.ts";
+import { lastPublished, publishedOf, writePublished } from "./published.ts";
 import { type Published } from "./published-schema.ts";
 import { Records } from "./records.ts";
 import { Repository } from "./repository.ts";
@@ -191,6 +191,45 @@ describe("holdLock", () => {
       expect(second).toEqual(new ServeRunning({ lock }));
       const after = await Effect.runPromise(Effect.scoped(holdLock(lock)).pipe(Effect.option));
       expect(Option.isSome(after)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("lastPublished", () => {
+  const read = (path: string) =>
+    Effect.runPromise(lastPublished(path).pipe(Effect.provide(BunServices.layer)));
+
+  test("holds the reading a dispatcher last wrote, so a page opened before the first tick has one", async () => {
+    const dir = scratch();
+    try {
+      const path = join(dir, "state.json");
+      const written = publishedOf(
+        { ...reading, observedAt: DateTime.makeUnsafe(1_000) },
+        Option.some({ state: "idle" }),
+      );
+      await Effect.runPromise(
+        writePublished(path, written).pipe(Effect.provide(BunServices.layer)),
+      );
+      const seeded = await read(path);
+      expect(seeded.dispatcher).toEqual({ state: "idle" });
+      expect(seeded.observedAt).toBe(DateTime.formatIso(DateTime.makeUnsafe(1_000)));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("is the empty reading where the file is absent or is another version's", async () => {
+    const dir = scratch();
+    try {
+      const path = join(dir, "state.json");
+      const empty = publishedOf(EMPTY_FLEET, Option.none());
+      expect(await read(path)).toEqual(empty);
+      writeFileSync(path, JSON.stringify({ version: 1, rows: [] }));
+      expect(await read(path)).toEqual(empty);
+      writeFileSync(path, "{ not json");
+      expect(await read(path)).toEqual(empty);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

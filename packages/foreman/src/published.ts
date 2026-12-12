@@ -12,7 +12,7 @@
  */
 import { accountView } from "./account.ts";
 import { DateTime, Effect, FileSystem, Option, Path, Schema as S } from "effect";
-import type { FleetState } from "./dispatcher/index.ts";
+import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import type { EpicProgress, Item } from "./records.ts";
 import type { Placement } from "./pipeline.ts";
 import { terminalOf } from "./fleet.ts";
@@ -263,6 +263,23 @@ export const writePublished = (path: string, published: Published) =>
     yield* fs.writeFileString(temporary, text);
     yield* fs.rename(temporary, path);
   });
+
+/**
+ * The reading `path` last held, else the empty one `publishedOf` makes before
+ * a dispatcher has read anything. A file that is absent, unreadable, or in
+ * another version's shape is the empty reading too.
+ *
+ * Serve seeds its readings with this, so a front end that connects while the
+ * first tick of a new process is still reading shows the last reading, aged by
+ * its own `observedAt`, instead of an empty fleet. It is a display: a reading
+ * drives no decision, because the world is what the dispatcher reads.
+ */
+export const lastPublished = (path: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const text = yield* fs.readFileString(path);
+    return yield* S.decodeUnknownEffect(S.fromJsonString(Published))(text);
+  }).pipe(Effect.orElseSucceed(() => publishedOf(EMPTY_FLEET, Option.none())));
 
 /** ISO start of the task's latest open run that kept a start, or null. */
 const openStart = (runs: Item["runs"]): string | null => {
