@@ -24,7 +24,7 @@ const skill = Flag.Boolean("skill").pipe(
   Flag.withDescription("Print how to write a plugin, then exit"),
 );
 
-/** One plugin per line: id, generation, phase, then the error that matters. */
+/** One plugin per line: id, generation, phase, then the error or the wait that matters. */
 export const statusLine = (row: PluginStatus) =>
   [
     row.id.padEnd(20),
@@ -32,6 +32,15 @@ export const statusLine = (row: PluginStatus) =>
     row.phase.padEnd(9),
     row.error !== null ? `failed: ${row.error}` : "",
     row.loadError !== null ? `edit not applied: ${row.loadError}` : "",
+    row.waitingFor.length > 0
+      ? `waiting for ${row.waitingFor
+          .map(({ service, provider }) =>
+            provider === null
+              ? `${service} (no loaded plugin provides it)`
+              : `${service} (from ${provider})`,
+          )
+          .join(", ")}`
+      : "",
   ]
     .filter((part) => part.trim() !== "")
     .join("  ");

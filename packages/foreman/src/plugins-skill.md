@@ -21,6 +21,9 @@ the view within a second or two. You do not restart anything.
    - `generation`: the running copy, counted from 0. Null if no copy ever loaded.
    - `phase`: `active`, `waiting` (a service it needs has no provider),
      `starting` or `failed`.
+   - `waitingFor`: while `waiting`, each service it injects that nobody
+     provides, with the loaded plugin that declares it (`provider`), or null
+     when no loaded plugin does: add that plugin to `plugins.json`.
    - `error`: why the running copy failed to start.
    - `loadError`: why your newest edit did not take. The old copy keeps
      running and its view stays up. It is null once an edit takes.

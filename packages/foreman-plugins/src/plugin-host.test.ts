@@ -113,7 +113,37 @@ describe("plugin host", () => {
       phase: "failed",
       error: "boom",
     });
-    expect(status.find((one) => one.id === "waiting")?.phase).toBe("waiting");
+    // The waiting row names the service and the plugin that declares it.
+    expect(status.find((one) => one.id === "waiting")).toMatchObject({
+      phase: "waiting",
+      waitingFor: [{ service: "test/Other", provider: "failing" }],
+    });
+  });
+
+  test("a waiting plugin names each service no loaded plugin declares, and an active one waits for none", async () => {
+    const lonely = definePlugin({
+      id: "lonely",
+      inject: { thing: Thing, other: Other },
+      activate: () => Effect.void,
+    });
+    const provider = definePlugin({
+      id: "provider",
+      provide: [Thing],
+      activate: (context) => context.provide(Thing, { open: true }),
+    });
+    const status = await run((host) =>
+      Effect.gen(function* () {
+        yield* host.load(lonely);
+        yield* host.load(provider);
+        yield* Effect.sleep("50 millis");
+        return yield* host.status;
+      }),
+    );
+    expect(status.find((one) => one.id === "lonely")).toMatchObject({
+      phase: "waiting",
+      waitingFor: [{ service: "test/Other", provider: null }],
+    });
+    expect(status.find((one) => one.id === "provider")?.waitingFor).toEqual([]);
   });
 
   test("providing a service the plugin did not declare is a defect that fails it", async () => {
@@ -223,7 +253,14 @@ describe("plugin host", () => {
         }),
       );
       expect(status).toEqual([
-        { id: "typo", generation: null, phase: "failed", error: null, loadError: "SyntaxError" },
+        {
+          id: "typo",
+          generation: null,
+          phase: "failed",
+          error: null,
+          loadError: "SyntaxError",
+          waitingFor: [],
+        },
       ]);
     });
 

@@ -283,7 +283,7 @@ follows its own client's focus; `viewOf` is the same with no canvas.
 
 The canvas keeps one selection and tells the host: a terminal's card (its
 address), a task (its id and project), a project (its name), or nothing. The
- call carries `{ selection }` (null for nothing) and is sent when the
+call carries `{ selection }` (null for nothing) and is sent when the
 selection changes, and again when the client reconnects. A view reads it as
 `canvas.selection`, a `Stream<Option<Selectable>>` per client, like the focus.
 A plugin sets it with the `Select` Command; the canvas applies it, and the host's
@@ -488,7 +488,10 @@ difference. A saved file that did not change loads nothing.
 `foreman plugins status` asks the plugin host on its own RPC socket
 (`127.0.0.1:7342`, `Status` in the plugin contract). The host answers from
 memory, so the answer is what the canvas shows, and there is no file to go
-stale after a crash. The schema and the client live in `packages/foreman`
+stale after a crash. A waiting row names each service it waits for
+(`waitingFor`), with the loaded plugin that declares it, or none: a plugin
+whose provider is not loaded and one whose provider has not connected yet
+read differently. The schema and the client live in `packages/foreman`
 (`src/plugin-status.ts`) because the command is a `foreman` command and
 `foreman-plugins` depends on `foreman`. A host that is not running is a
 refusal on stderr and a non-zero exit.

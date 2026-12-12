@@ -21,6 +21,7 @@ describe("foreman plugins status", () => {
         phase: "active",
         error: null,
         loadError: "Unexpected ;",
+        waitingFor: [],
       }),
     ).toBe("hello                 gen 2    active     edit not applied: Unexpected ;");
     expect(
@@ -30,7 +31,26 @@ describe("foreman plugins status", () => {
         phase: "failed",
         error: null,
         loadError: "no export",
+        waitingFor: [],
       }),
     ).toContain("-");
+  });
+
+  test("a waiting line names each missing service and who would provide it", () => {
+    expect(
+      statusLine({
+        id: "task-card",
+        generation: 0,
+        phase: "waiting",
+        error: null,
+        loadError: null,
+        waitingFor: [
+          { service: "foreman/Tracker", provider: null },
+          { service: "foreman/Factory", provider: "foreman-client" },
+        ],
+      }),
+    ).toBe(
+      "task-card             gen 0    waiting    waiting for foreman/Tracker (no loaded plugin provides it), foreman/Factory (from foreman-client)",
+    );
   });
 });

@@ -30,6 +30,12 @@ export const PluginStatus = S.Struct({
    * generation stays. Null once an attempt takes.
    */
   loadError: S.NullOr(S.String),
+  /**
+   * The services it injects that nobody provides now, each with the loaded
+   * plugin that declares it (null when none does). Empty unless `phase` is
+   * `waiting`.
+   */
+  waitingFor: S.Array(S.Struct({ service: S.String, provider: S.NullOr(S.String) })),
 });
 export type PluginStatus = typeof PluginStatus.Type;
 

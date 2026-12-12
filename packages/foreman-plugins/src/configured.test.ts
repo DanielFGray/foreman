@@ -38,6 +38,11 @@ describe("the configured plugin list", () => {
       const rows = yield* host.status;
       expect(rows.map((row) => row.id).toSorted()).toEqual([...DEFAULT_PLUGINS].toSorted());
       expect(rows.filter((row) => row.phase === "failed")).toEqual([]);
+      // With no serve to connect to, a plugin waits only for a service a
+      // default plugin declares.
+      expect(
+        rows.flatMap((row) => row.waitingFor).filter((wait) => wait.provider === null),
+      ).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer));
     await Effect.runPromise(program);
   });

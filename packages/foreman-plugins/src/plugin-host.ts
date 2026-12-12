@@ -355,6 +355,19 @@ export const makePluginHost = Effect.gen(function* () {
     };
   };
 
+  /** The services `definition` injects that have no holder, each with the loaded plugin that declares it. */
+  function missingServices(definition: PluginDefinition<any>) {
+    return Object.values<PluginService<any>>(definition.inject ?? {})
+      .filter((service) => !services.has(service.key))
+      .map((service) => ({
+        service: service.key,
+        provider:
+          [...entries.values()].find((entry) =>
+            (entry.definition.provide ?? []).some((provided) => provided.key === service.key),
+          )?.definition.id ?? null,
+      }));
+  }
+
   function canActivate(definition: PluginDefinition<any>) {
     return Object.values<PluginService<any>>(definition.inject ?? {}).every((service) =>
       services.has(service.key),
@@ -451,10 +464,18 @@ export const makePluginHost = Effect.gen(function* () {
         phase: entry.phase,
         error: entry.error ?? null,
         loadError: loadErrors.get(entry.definition.id) ?? null,
+        waitingFor: entry.phase === "waiting" ? missingServices(entry.definition) : [],
       }));
       for (const [id, loadError] of loadErrors)
         if (!entries.has(id))
-          rows.push({ id, generation: null, phase: "failed", error: null, loadError });
+          rows.push({
+            id,
+            generation: null,
+            phase: "failed",
+            error: null,
+            loadError,
+            waitingFor: [],
+          });
       return rows;
     }),
   };
