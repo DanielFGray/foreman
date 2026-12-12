@@ -958,13 +958,13 @@ func plugin_tests() -> void:
 	var press: Button = edge.root.find_children("*", "Button", true, false).filter(func(b): return not (b is OptionButton))[0]
 	var drop := find_of(edge.root, OptionButton) as OptionButton
 	check("a text and a button do not wrap by default", text.autowrap_mode == TextServer.AUTOWRAP_OFF and press.autowrap_mode == TextServer.AUTOWRAP_OFF)
-	edge.wraps = true
+	edge.width = PluginView.Width.LIST
 	check("in an edge list they wrap and take the width", text.autowrap_mode != TextServer.AUTOWRAP_OFF and press.autowrap_mode != TextServer.AUTOWRAP_OFF and text.size_flags_horizontal == Control.SIZE_EXPAND_FILL)
 	check("a button there reads from the left", press.alignment == HORIZONTAL_ALIGNMENT_LEFT)
 	check("a select there takes the width and cuts its text", not drop.fit_to_longest_item and drop.clip_text and drop.size_flags_horizontal == Control.SIZE_EXPAND_FILL)
 	edge.apply([{ "_tag": "Create", "id": 3, "tag": "text" }, { "_tag": "Insert", "parent": 0, "id": 3, "before": null }])
 	check("a text made later wraps too", edge.root.find_children("*", "Label", true, false).size() == 2 and edge.root.find_children("*", "Label", true, false).all(func(l): return l.autowrap_mode != TextServer.AUTOWRAP_OFF))
-	edge.wraps = false
+	edge.width = PluginView.Width.CONTENT
 	check("moved out of the edge, they keep their own width again", text.autowrap_mode == TextServer.AUTOWRAP_OFF and text.size_flags_horizontal == Control.SIZE_FILL and drop.fit_to_longest_item and not drop.clip_text)
 	edge.close()
 

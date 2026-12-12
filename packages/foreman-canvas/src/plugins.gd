@@ -285,7 +285,7 @@ func _open(id: String, slot: String) -> void:
 	var project := _project_of_slot(slot)
 	if project == "":
 		view.patched.connect(func(): _place_panel(id))
-		view.wraps = slot in EDGES
+		view.width = _view_width(slot)
 		_lists[slot].add_child(view.root)
 		_order(_lists[slot], id, view.root)
 	else:
@@ -308,9 +308,19 @@ func _place_panel(id: String) -> void:
 	# events up to the slot, which owns their scrollbars.
 	view.root.mouse_force_pass_scroll_events = place != "hud.overlay"
 	if view.root.get_parent() != list:
-		view.wraps = place in EDGES
+		view.width = _view_width(place)
 		view.root.reparent(list, false)
 		_order(list, id, view.root)
+
+
+func _view_width(slot: String) -> PluginView.Width:
+	match slot:
+		"hud.left", "hud.right":
+			return PluginView.Width.LIST
+		"hud.bottom":
+			return PluginView.Width.TEXT
+		_:
+			return PluginView.Width.CONTENT
 
 
 ## Stands a view in its place in a slot's list: by view id, so the order of a

@@ -92,13 +92,12 @@ const DEFAULT_GAP := 4
 
 var view := ""
 var slot := ""
-## Whether the view stands in an edge list (`hud.left`, `hud.right`): there
-## its texts and buttons wrap to the list's width, which is fixed; elsewhere
-## they keep their own width, so a panel in the middle is not squeezed. The
-## host sets it each time it places the view.
-var wraps := false:
+enum Width { CONTENT, TEXT, LIST }
+## A bottom panel wraps its text. A side list also turns buttons and selects
+## into rows that take the list's width.
+var width := Width.CONTENT:
 	set(value):
-		wraps = value
+		width = value
 		for n in _nodes.values():
 			if n.tag in ["text", "button", "select"]:
 				_wrap(n.control)
@@ -230,6 +229,11 @@ static func hud_theme() -> Theme:
 	t.set_stylebox("panel", "HudLineHover", _box("raised", "", 4, 1))
 	t.set_type_variation("HudBare", "PanelContainer")
 	t.set_stylebox("panel", "HudBare", _box("clear", "", 0, 0))
+	# The track and wide thumb show that the list continues past its edge.
+	t.set_stylebox("scroll", "VScrollBar", _box("raised", "", 6, 1))
+	t.set_stylebox("grabber", "VScrollBar", _box("muted", "", 6, 1))
+	t.set_stylebox("grabber_highlight", "VScrollBar", _box("label", "", 6, 1))
+	t.set_stylebox("grabber_pressed", "VScrollBar", _box("text", "", 6, 1))
 
 	# Fields sit on the surface colour, framed by the border.
 	for type in ["LineEdit", "TextEdit", "OptionButton", "ItemList"]:
@@ -640,7 +644,10 @@ func _make_button(n: PNode, _spec: Dictionary) -> Control:
 func _wrap(control: Control) -> void:
 	if control.has_meta("command"):
 		return
+	var wraps := width == Width.LIST or (width == Width.TEXT and control is Label)
 	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL if wraps else Control.SIZE_FILL
+	if wraps and control is Label:
+		root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if control is OptionButton:
 		(control as OptionButton).fit_to_longest_item = not wraps
 		(control as OptionButton).clip_text = wraps

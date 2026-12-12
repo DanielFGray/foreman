@@ -35,7 +35,7 @@ export const titleOf = (selection: Selectable | null): string => {
     case "Card":
       return `card ${selection.address}`;
     case "Task":
-      return `task ${selection.id}`;
+      return "task actions";
     case "Project":
       return `project ${selection.name}`;
   }
