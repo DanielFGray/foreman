@@ -369,7 +369,7 @@ export class Records extends Context.Service<Records>()("Records", {
                       kind: "returned",
                       task,
                       project,
-                      text: oneLine(`${task} returned: its author did not start`),
+                      text: oneLine("its author did not start"),
                     })
                     .pipe(Effect.andThen(tracker.reopen(task)))
                 : Effect.void,
@@ -393,7 +393,7 @@ export class Records extends Context.Service<Records>()("Records", {
                 kind: "parked",
                 task,
                 project,
-                text: oneLine(`${task} needs you: ${reason}`),
+                text: oneLine(reason),
               }),
             ),
             Effect.andThen(releasing(task, endings)),

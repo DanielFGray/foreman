@@ -1264,7 +1264,7 @@ describe("Events stream", () => {
     expect(outcome.live.at(-1)).toMatchObject({
       kind: "parked",
       subject: { task: "ts-ev", project: "evp", terminal: "term-7" },
-      text: "ts-ev needs you: every rung has failed",
+      text: "every rung has failed",
     });
     expect(Option.isNone(outcome.extra)).toBe(true);
     // A client that connects later sees the same events, with the same ids and times.

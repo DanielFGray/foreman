@@ -9,6 +9,8 @@
 extends SceneTree
 
 const Cell := preload("res://src/cell.gd")
+const PluginView := preload("res://src/plugin_view.gd")
+const Terminals := preload("res://src/terminals.gd")
 const Bands := preload("res://src/bands.gd")
 
 var failures := 0
@@ -39,6 +41,8 @@ func _init() -> void:
 	check("the HUD carries no key help; the command card lists the keys", not ("ctrl+=" in canvas.hud.text), canvas.hud.text)
 	check("the status is one line, in the top bar's right end", not ("\n" in canvas.hud.text) and canvas.hud.get_global_rect().position.y < 40, canvas.hud.text)
 	await edge_layout_tests()
+	await edge_grip_tests()
+	await zoom_tests(terminals)
 	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
 	await settle()
 	var zoom_was: float = canvas.zoom
@@ -52,6 +56,9 @@ func _init() -> void:
 	await process_frame
 	check("a note announces the new font size and the keys, outside the status", "font size 15" in canvas.notes.text and "ctrl+-" in canvas.notes.text and not ("font size 15" in canvas.hud.text), [canvas.notes.text, canvas.hud.text])
 	await settle()
+	var note: Rect2 = canvas.notes.get_global_rect()
+	var bar: Rect2 = canvas.plugins._slots["hud.top"].get_global_rect()
+	check("the note stands under the top bar, one row per line of its text", note.position.y >= bar.end.y and canvas.notes.get_line_count() == canvas.notes.text.split("\n").size(), [note, bar, canvas.notes.get_line_count()])
 	check("ctrl+= steps the font size up", canvas.font_size == 15, canvas.font_size)
 	var grown: Vector2i = canvas.cards["r1"].grid()
 	check("a card keeps its size and takes the grid that fits at the font", grown.x <= 200 and grown.y < 60 and canvas.cards["r1"].size() == Cell.card_size(grown, 15), [grown, canvas.cards["r1"].size()])
@@ -113,12 +120,13 @@ func _init() -> void:
 
 	# The font size survives a restart.
 	var saved := FileAccess.get_file_as_string("user://settings.json")
-	check("the font size is kept in settings", JSON.parse_string(saved) == { "font_size": 15.0 }, saved)
+	check("the font size and the edge widths are kept in settings", JSON.parse_string(saved) == { "font_size": 15.0, "edges": { "hud.left": 520.0, "hud.right": 400.0 } }, saved)
 	canvas.queue_free()
 	await process_frame
 	canvas = make_canvas()
 	await process_frame
 	check("a new run reads it back", canvas.font_size == 15, canvas.font_size)
+	check("a new run stands the left list at its dragged width", is_equal_approx(canvas.plugins._slots["hud.left"].size.x, 520.0), canvas.plugins._slots["hud.left"].size)
 	check("layout.json is not where it lives", not FileAccess.file_exists("user://layout.json") or "font" not in FileAccess.get_file_as_string("user://layout.json"))
 
 	print("reading: %d checks, %d failed" % [count, failures])
@@ -177,6 +185,144 @@ func _stub_feed() -> GDScript:
 ## The HUD's edges: a top bar too wide for the screen wraps to a second line
 ## and ends where the status begins; the left and right lists keep their
 ## width and wrap their text to it; both stand between the top and bottom bars.
+## The operator drags an edge list's grip: the list follows the pointer within
+## its bounds, the floor between the lists keeps a share of the window, the
+## width is kept, and a double click puts the default back.
+func edge_grip_tests() -> void:
+	var plugins = canvas.plugins
+	for at in [["l#1", "hud.left"], ["r#1", "hud.right"]]:
+		plugins._open(at[0], at[1])
+		plugins.views[at[0]].apply([
+			{ "_tag": "Create", "id": 1, "tag": "text" },
+			{ "_tag": "Text", "id": 2, "text": "a list" },
+			{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+			{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+		])
+	await settle()
+	var window: Vector2 = root.get_visible_rect().size
+	var left_grip: Control = plugins._grips["hud.left"]
+	var right_grip: Control = plugins._grips["hud.right"]
+	var left: Control = plugins._slots["hud.left"]
+	var right: Control = plugins._slots["hud.right"]
+	check("each list with a view has a grip on its inner side", left_grip.visible and right_grip.visible and is_equal_approx(left_grip.get_global_rect().position.x, left.get_global_rect().end.x) and is_equal_approx(right_grip.get_global_rect().end.x, right.get_global_rect().position.x), [left_grip.get_global_rect(), right_grip.get_global_rect()])
+	var kept := []
+	plugins.edges_changed.connect(func(widths): kept.append(widths))
+	await drag(left_grip, 600.0)
+	check("dragging the left grip moves the list's inner side to the pointer", is_equal_approx(left.size.x, 600.0 - plugins.GAP), left.size)
+	check("the grip follows its list", is_equal_approx(left_grip.get_global_rect().position.x, left.get_global_rect().end.x), left_grip.get_global_rect())
+	check("letting go keeps the width", kept.size() == 1 and is_equal_approx(kept[0]["hud.left"], 600.0 - plugins.GAP), kept)
+	await drag(left_grip, window.x)
+	check("a list takes no more than its share of the window", is_equal_approx(left.size.x, window.x * plugins.EDGE_SHARE), left.size)
+	await drag(right_grip, window.x - 10.0)
+	check("a list keeps its least width", is_equal_approx(right.size.x, plugins.EDGE_MIN), right.size)
+	await drag(right_grip, 0.0)
+	var floor_between: float = right.get_global_rect().position.x - left.get_global_rect().end.x
+	check("two lists at their widest leave the floor between them in view", left.get_global_rect().end.x < right.get_global_rect().position.x and floor_between >= window.x * 0.15, [left.get_global_rect(), right.get_global_rect()])
+	var rects: Dictionary = plugins.slot_rects(Vector2(1280, 800), 60.0, 0.0, 5000.0, 5000.0)
+	check("the notes keep room between two lists at their widest", rects["notes"].size.x > 0.0 and not rects["notes"].intersects(rects["hud.left"]) and not rects["notes"].intersects(rects["hud.right"]), rects)
+	await double_click(right_grip)
+	check("a double click puts the default width back", is_equal_approx(right.size.x, plugins.EDGE_WIDTH), right.size)
+	await drag(left_grip, 520.0 + plugins.GAP)
+	var saved = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
+	check("the canvas keeps the widths in its settings", saved["edges"] == { "hud.left": 520.0, "hud.right": 400.0 }, saved)
+	plugins._close("l#1")
+	plugins._close("r#1")
+	await settle()
+	check("a list with no view shows no grip", not left_grip.visible and not right_grip.visible)
+
+
+## Presses the left button on `grip`, moves the pointer to screen x `x`, and lets go.
+func drag(grip: Control, x: float) -> void:
+	var from := grip.get_global_rect().get_center()
+	var to := Vector2(x, from.y)
+	root.push_input(mouse_button(from, true))
+	var motion := InputEventMouseMotion.new()
+	motion.position = to
+	motion.global_position = to
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(motion)
+	root.push_input(mouse_button(to, false))
+	await settle()
+
+
+func double_click(grip: Control) -> void:
+	var at := grip.get_global_rect().get_center()
+	var click := mouse_button(at, true)
+	click.double_click = true
+	root.push_input(click)
+	root.push_input(mouse_button(at, false))
+	await settle()
+
+
+func mouse_button(at: Vector2, down: bool) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = down
+	e.position = at
+	e.global_position = at
+	return e
+
+
+## Zoom: a card fills the window under the top bar, its terminal takes the
+## grid that fits there, and the HUD keeps only the top bar; zoom again and
+## the card, its place, the camera and the HUD come back. A card that showed
+## its terminal's own grid is held at it after, so the terminal goes back too.
+## A font change while zoomed keeps no hold of the zoom's; another client
+## sizing the zoomed terminal ends the zoom.
+func zoom_tests(terminals: Dictionary) -> void:
+	var plugins = canvas.plugins
+	var r0: Node2D = canvas.cards["r0"]
+	var key: String = Terminals.key_of(r0.record)
+	var before: Vector2i = r0.grid()
+	var place: Vector2 = canvas.places["r0"].position
+	var camera := [canvas.goal_zoom, canvas.goal_pos]
+	canvas.run_command("zoom_card", { "_tag": "Card", "address": "r0" })
+	await settle()
+	var top: float = plugins.top_height()
+	var window: Vector2 = canvas.get_viewport_rect().size
+	var shown := Rect2(canvas.world_to_screen(r0.position), canvas.world_to_screen(r0.position + r0.size()) - canvas.world_to_screen(r0.position))
+	var cell: Vector2 = Cell.cell_px(canvas.font_size) + Cell.PAD
+	var zoomed: Vector2i = r0.grid()
+	check("zoomed, the card's terminal takes more cols and rows", zoomed.x > before.x and zoomed.y > before.y and r0.held == zoomed, [before, zoomed])
+	check("zoomed, the card fills the window under the top bar", top > 0.0 and absf(shown.position.x) < 1.0 and absf(shown.position.y - top) < 1.0 and shown.end.x <= window.x + 0.5 and shown.end.y <= window.y + 0.5 and shown.end.x > window.x - cell.x and shown.end.y > window.y - cell.y, [shown, top, window])
+	var hidden: bool = ["hud.left", "hud.right", "hud.bottom"].all(func(n): return not plugins._slots[n].visible) and plugins._grips.values().all(func(g): return not g.visible)
+	check("zoomed, the HUD keeps only the top bar", hidden and plugins._slots["hud.top"].visible and "zoomed" in canvas.hud.text, canvas.hud.text)
+	check("the zoom keeps no hold of its own", not canvas.held.has(key))
+	canvas.set_font_size(canvas.font_size + 1)
+	await settle()
+	check("a font change while zoomed fits the card again and keeps no hold", not canvas.held.has(key) and r0.grid() == canvas._zoom_grid() and absf(canvas.world_to_screen(r0.position).y - top) < 1.0, [r0.grid(), canvas._zoom_grid()])
+	canvas.set_font_size(Cell.FONT_SIZE)
+	await settle()
+	canvas.run_command("zoom_card", { "_tag": "Card", "address": "r0" })
+	await settle()
+	check("unzoomed, the card has its grid back, held so its terminal goes back too", r0.grid() == before and canvas.held.get(key) == before, [r0.grid(), canvas.held.get(key)])
+	check("unzoomed, the card stands where it stood and the camera too", canvas.places["r0"].position == place and canvas.goal_zoom == camera[0] and canvas.goal_pos == camera[1], [canvas.places["r0"].position, place])
+	check("unzoomed, the HUD is back", ["hud.left", "hud.right", "hud.bottom"].all(func(n): return plugins._slots[n].visible) and not ("zoomed" in canvas.hud.text))
+	# hc reports sizes in order, but late: the zoom's own size can reach the
+	# card after it is back at its grid. That is the card's own resize, not
+	# another client's, so the hold stays.
+	for grid in [zoomed, before]:
+		var late := terminals.duplicate()
+		late["r0"] = record("r0", grid.x, grid.y)
+		stub.terminals = late
+		stub.changed.emit(late)
+		await settle()
+	check("the zoom's own size, reported after the zoom ended, keeps the hold", r0.held == before and canvas.held.get(key) == before, [r0.held, canvas.held.get(key)])
+	# Another client sizes the zoomed terminal: the last to size it wins.
+	canvas.run_command("zoom_card", { "_tag": "Card", "address": "r0" })
+	await settle()
+	var resized := terminals.duplicate()
+	resized["r0"] = record("r0", 90, 30)
+	stub.terminals = resized
+	stub.changed.emit(resized)
+	await settle()
+	check("another client sizing the zoomed terminal ends the zoom, holding nothing", not plugins.zoomed and r0.grid() == Vector2i(90, 30) and not canvas.held.has(key), [r0.grid(), canvas.held.get(key)])
+	stub.terminals = terminals
+	stub.changed.emit(terminals)
+	canvas._kept.clear()
+	await settle()
+
+
 func edge_layout_tests() -> void:
 	var plugins = canvas.plugins
 	var words := []
@@ -198,9 +344,10 @@ func edge_layout_tests() -> void:
 		{ "_tag": "Insert", "parent": 0, "id": 3, "before": null },
 	])
 	await settle()
-	var top: Rect2 = plugins._slots["hud.top"].get_global_rect()
-	var status_left: float = canvas.hud.get_global_rect().end.x - canvas.hud.get_minimum_size().x
-	var line: float = canvas.hud.get_theme_font("font").get_height(14)
+	# The plugins' part of the top bar, beside the status in the same bar.
+	var top: Rect2 = plugins._lists["hud.top"].get_global_rect()
+	var status_left: float = canvas.hud.get_global_rect().position.x
+	var line: float = canvas.hud.get_theme_font("font").get_height(canvas.hud.get_theme_font_size("font_size"))
 	check("a top bar wider than the screen wraps, and ends where the status begins", top.end.x <= status_left and top.size.y > 1.5 * line, [top, status_left])
 	var left: Rect2 = plugins._slots["hud.left"].get_global_rect()
 	var right: Rect2 = plugins._slots["hud.right"].get_global_rect()
@@ -209,5 +356,49 @@ func edge_layout_tests() -> void:
 	check("the right list keeps its width", is_equal_approx(right.size.x, plugins.EDGE_WIDTH), right)
 	var bottom: Rect2 = plugins._slots["hud.bottom"].get_global_rect()
 	check("the side lists stand between the top and bottom bars", left.position.y >= top.end.y and right.position.y >= top.end.y and left.end.y <= bottom.position.y + 1.0, [left, right, top, bottom])
+	# A line whose subject runs past the list cuts it, and keeps its figure.
+	plugins._open("row#1", "hud.left")
+	plugins.views["row#1"].apply([
+		{ "_tag": "Create", "id": 1, "tag": "line" },
+		{ "_tag": "Prop", "id": 1, "name": "mark", "value": "status_blocked" },
+		{ "_tag": "Prop", "id": 1, "name": "word", "value": "demo" },
+		{ "_tag": "Prop", "id": 1, "name": "text", "value": "a subject far longer than the list is wide ".repeat(4) },
+		{ "_tag": "Prop", "id": 1, "name": "figure", "value": "34m" },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	])
+	await settle()
+	var row: Control = plugins.views["row#1"].root
+	var parts: Array = row.find_children("*", "Label", true, false)
+	var subject: Label = parts.filter(func(l): return l.text.begins_with("a subject"))[0]
+	var age: Label = parts.filter(func(l): return l.text == "34m")[0]
+	var full: float = subject.get_theme_font("font").get_string_size(subject.text, HORIZONTAL_ALIGNMENT_LEFT, -1, subject.get_theme_font_size("font_size")).x
+	check("a long line keeps one row, cuts its subject, and keeps its figure in the panel", subject.size.x > 40.0 and subject.size.x < full and subject.get_line_count() == 1 and row.get_global_rect().encloses(age.get_global_rect()) and row.size.x <= plugins.EDGE_WIDTH + 0.5, [subject.size, full, age.get_global_rect(), row.get_global_rect()])
+	plugins._close("row#1")
+	# Command cells in a flow stand as a grid: one width each, framed, their
+	# keys before their text, a long text cut; `keys` taken back makes a plain button.
+	plugins._open("cells#1", "hud.bottom")
+	var cells := [{ "_tag": "Create", "id": 1, "tag": "flow" }, { "_tag": "Insert", "parent": 0, "id": 1, "before": null }]
+	for i in 3:
+		cells.append_array([
+			{ "_tag": "Create", "id": 10 + i, "tag": "button" },
+			{ "_tag": "Prop", "id": 10 + i, "name": "keys", "value": ["p", "ctrl+a x", ""][i] },
+			{ "_tag": "Text", "id": 20 + i, "text": ["pin the card", "a command whose text runs far past its cell", "deselect"][i] },
+			{ "_tag": "Insert", "parent": 10 + i, "id": 20 + i, "before": null },
+			{ "_tag": "Insert", "parent": 1, "id": 10 + i, "before": null },
+		])
+	plugins.views["cells#1"].apply(cells)
+	await settle()
+	var buttons: Array = plugins.views["cells#1"].root.find_children("*", "Button", true, false)
+	var widths: Array = buttons.map(func(b): return b.size.x)
+	check("command cells are one width and framed", buttons.size() == 3 and widths.all(func(w): return is_equal_approx(w, PluginView.COMMAND_WIDTH)) and buttons.all(func(b): return b.theme_type_variation == "HudCommand"), widths)
+	var key: Label = buttons[1].find_children("*", "Label", true, false)[0]
+	var key_end: float = key.get_global_rect().position.x + key.get_theme_font("font").get_string_size(key.text, HORIZONTAL_ALIGNMENT_LEFT, -1, key.get_theme_font_size("font_size")).x
+	check("a cell's keys stand inside it, before its text", key.text == "ctrl+a x" and buttons[1].get_global_rect().encloses(key.get_global_rect()) and buttons[1].get_theme_stylebox("normal").content_margin_left > key_end - buttons[1].get_global_rect().position.x, [key.get_global_rect(), buttons[1].get_global_rect()])
+	check("a long cell text is cut, not widening the cell", buttons[1].clip_text and buttons[1].text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS)
+	check("a cell with no keys starts its text at its padding", is_equal_approx(buttons[2].get_theme_stylebox("normal").content_margin_left, PluginView.COMMAND_ACROSS))
+	plugins.views["cells#1"].apply([{ "_tag": "Prop", "id": 10, "name": "keys", "value": null }])
+	await settle()
+	check("a button whose keys are taken back is plain again", buttons[0].theme_type_variation == "" and buttons[0].find_children("*", "Label", true, false).is_empty() and buttons[0].size.x < PluginView.COMMAND_WIDTH, buttons[0].size)
+	plugins._close("cells#1")
 	plugins._close("bar#1")
 	plugins._close("long#1")

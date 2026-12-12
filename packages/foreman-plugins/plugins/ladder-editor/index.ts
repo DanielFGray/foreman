@@ -1,7 +1,7 @@
 /**
  * ladder-editor: the model ladder by level and the reviewers, in a panel in
- * slot `hud.right`. A button there, or the palette command "ladder: open
- * editor", opens it.
+ * slot `hud.right`, docked there only while open. The "ladder" button in the
+ * top bar, or the palette command "ladder: open editor", opens it.
  *
  * The list shows each level cheapest first, with its rungs (state, author on
  * or off, thinking level, model), then the reviewers. Select a rung to
@@ -25,6 +25,7 @@ import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import { LadderView, type LadderBoard } from "foreman/ladder-board";
+import { Panels } from "../top-bar/panels.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { LadderEditor } from "../../src/foreman-ladder.ts";
 import { viewOf } from "../../src/views.ts";
@@ -186,12 +187,9 @@ export const LadderEditorPanel = (options: {
       ),
     ],
     view: (h, model) => {
-      const toggle = h
-        .button()
-        .on("click", Message.Toggled())
-        .children(model.open ? "close ladder" : "ladder");
+      const toggle = h.button().on("click", Message.Toggled()).children("close ladder");
       const view = model.view;
-      if (!model.open || view === null) return toggle;
+      if (!model.open || view === null) return h.stack();
 
       const rows = rowsOf(view);
       const levels = levelsOf(view);
@@ -325,8 +323,8 @@ export const LadderEditorPanel = (options: {
 
 export default definePlugin({
   id: "ladder-editor",
-  inject: { editor: LadderEditor },
-  activate: (context, { editor }) =>
+  inject: { editor: LadderEditor, panels: Panels },
+  activate: (context, { editor, panels }) =>
     Effect.gen(function* () {
       const open = yield* SubscriptionRef.make(false);
       yield* context.command({
@@ -337,5 +335,6 @@ export default definePlugin({
       yield* context.view(
         viewOf("ladder-editor", "hud.right", LadderEditorPanel({ editor, open })),
       );
+      yield* panels.list({ key: "ladder-editor", label: "ladder", open });
     }),
 });

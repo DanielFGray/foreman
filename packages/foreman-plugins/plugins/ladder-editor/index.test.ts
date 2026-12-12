@@ -94,8 +94,10 @@ type Buttons = [
 describe("ladder-editor panel", () => {
   test("shows the ladder by level, edits a rung, reorders levels, and shows a refusal", async () => {
     const panel = await mounted();
-    // Closed: only the button. The palette command opens the panel.
+    // Closed: nothing, so no frame covers the floor; its button is in the
+    // top bar. The palette command opens the panel.
     expect(panel.ids("list")).toEqual([]);
+    expect(panel.ids("button")).toEqual([]);
     await panel.open();
     await panel.until(() => panel.ids("list").length === 1);
     const [list] = panel.ids("list") as [number];
@@ -110,7 +112,7 @@ describe("ladder-editor panel", () => {
       "reviewers",
     ]);
 
-    // Buttons, in the order the view draws them (after the open button).
+    // Buttons, in the order the view draws them (after the close button).
     const [, disable, author, setThinking, , levelUp, levelDown] = panel
       .ids("button")
       .slice(-14) as Buttons;

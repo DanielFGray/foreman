@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Exit, Scope, Stream } from "effect";
-import { makeOfferBoard, type Offer } from "./offers.ts";
+import { makeOfferBoard, said, type Offer } from "./offers.ts";
 
 const offer = (key: string): Offer => ({
   key,
@@ -8,7 +8,7 @@ const offer = (key: string): Offer => ({
   target: { _tag: "Project", name: "demo" },
   confirm: false,
   needsNotes: false,
-  run: () => Effect.succeed(key),
+  run: () => Effect.succeed(said(key)),
 });
 
 describe("the offer board", () => {

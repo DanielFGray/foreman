@@ -71,9 +71,10 @@ const mounted = async () => {
 describe("task-list panel", () => {
   test("creates a task, edits it, moves its status and dispatches past an off step once confirmed", async () => {
     const panel = await mounted();
-    await panel.until(() => panel.ids("list").length === 1);
+    // An empty project says so, with no empty list under the filters.
+    await panel.until(() => panel.texts().includes("no task matches"));
+    expect(panel.ids("list")).toEqual([]);
     const inputs = panel.ids("input") as [number, number, number];
-    const [list] = panel.ids("list") as [number];
     const [create, save, open, , , , propose, , dispatch] = panel.ids("button") as [
       number,
       number,
@@ -92,6 +93,8 @@ describe("task-list panel", () => {
     panel.send(inputs[0], "change", { value: "write the docs" });
     await panel.until(() => panel.prop(create, "disabled") === false);
     panel.send(create, "click", {});
+    await panel.until(() => panel.ids("list").length === 1);
+    const [list] = panel.ids("list") as [number];
     await panel.until(() => (panel.prop(list, "items") as ReadonlyArray<string>)?.length === 1);
     const id = (await Effect.runPromise(panel.board.tasks("demo")))[0]!.id;
     expect(panel.prop(list, "items")).toEqual([`${id} [open] p2 write the docs`]);

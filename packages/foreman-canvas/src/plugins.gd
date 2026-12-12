@@ -23,10 +23,19 @@ const CAMERA_EVERY := 0.1
 
 ## The slots a view may name, as the contract lists them.
 const SLOTS := ["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]
-## The lists on the left and right edges: their width, in screen pixels. A
-## list's texts wrap to it, so a long row grows down, not over the floor.
+## The lists on the left and right edges. A list's texts wrap to its width, so
+## a long row grows down, not over the floor.
 const EDGES := ["hud.left", "hud.right"]
+## The HUD's frame, in screen pixels: the space between a slot and the
+## window's edge or the next slot; an edge list's width until the operator
+## drags its grip, and the least it may be; the most of the window's width an
+## edge list takes, so the floor between them stays in view; and the most of
+## the window's height the bottom strip takes before it scrolls.
+const GAP := 8.0
 const EDGE_WIDTH := 400.0
+const EDGE_MIN := 240.0
+const EDGE_SHARE := 0.4
+const BOTTOM_SHARE := 0.32
 
 ## The prefix of a world slot that names a project: `world.project:<name>`.
 ## A view in such a slot stands at that project's place on the floor and moves
@@ -54,6 +63,22 @@ signal badges_changed(badges: Dictionary)
 ## The key actions of the open views changed: the canvas builds its keymap again.
 signal keys_changed
 
+## The operator dragged an edge list's grip to a new width: slot -> width, as
+## `edge_widths` holds them, for the canvas to keep.
+signal edges_changed(widths: Dictionary)
+
+## Each edge list's width, as the operator set it with its grip; `slot_rects`
+## keeps it between EDGE_MIN and EDGE_SHARE of the window.
+var edge_widths := { "hud.left": EDGE_WIDTH, "hud.right": EDGE_WIDTH }
+## A card fills the window (the canvas's zoom): the edge lists, their grips
+## and the bottom strip hide, and the top bar and the overlay stay.
+var zoomed := false:
+	set(value):
+		zoomed = value
+		_layout()
+## The grip on each edge list's inner side: slot -> Grip.
+var _grips := {}
+
 ## A plugin asked for this selection (a contract `Selectable`: a Dictionary
 ## with `_tag` Card, Task or Project), or {} to clear it.
 signal select(selection: Dictionary)
@@ -76,9 +101,12 @@ var views := {}
 ## The `ui_client.gd` this talks through. The canvas scene wires it.
 var client: Node
 var _slots := {}
-## The container each slot's views go in: the slot itself for the slots that
-## hold one row, and the list inside the scroll for the ones that scroll.
+## The container each slot's views go in: the list inside the slot.
 var _lists := {}
+## The canvas's own status line, at the top bar's right end, and its notes,
+## which stand under the top bar over the floor (`dock_status`).
+var _status: Label
+var _notes: Label
 ## The world a world slot's views stand in: a node in world space, under the
 ## camera. The canvas sets it; without it a world slot has nowhere to go.
 var world: Node2D
@@ -119,11 +147,42 @@ func _ready() -> void:
 	add_child(layer)
 	for name in SLOTS:
 		var slot := _make_slot(name)
+		slot.theme = PluginView.hud_theme()
 		layer.add_child(slot)
 		_slots[name] = slot
 		_lists[name] = _list_of(slot)
-	for bar in ["hud.top", "hud.bottom"]:
-		_slots[bar].resized.connect(_fit_edges)
+	for edge in EDGES:
+		var grip := Grip.new()
+		grip.dragged.connect(_drag_edge.bind(edge))
+		grip.released.connect(func(): edges_changed.emit(edge_widths.duplicate()))
+		grip.reset.connect(_reset_edge.bind(edge))
+		layer.add_child(grip)
+		_grips[edge] = grip
+		# A grip shows only beside a list that shows a view.
+		_lists[edge].sort_children.connect(_show_grip.bind(edge))
+	_slots["hud.top"].resized.connect(_layout)
+	_lists["hud.bottom"].minimum_size_changed.connect(_layout)
+	get_viewport().size_changed.connect(_layout)
+	_layout.call_deferred()
+
+
+## Takes the canvas's status line and notes into the HUD's frame: the status
+## stands at the top bar's right end, in the bar, so the plugins' part and the
+## status share one bar and cannot cover each other; the notes stand under the
+## bar, over the floor between the edge lists.
+func dock_status(status: Label, notes: Label) -> void:
+	_status = status
+	_notes = notes
+	status.reparent(_slots["hud.top"].get_child(0), false)
+	status.theme_type_variation = "HudStatus"
+	status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var layer: CanvasLayer = _slots["hud.top"].get_parent()
+	notes.reparent(layer, false)
+	notes.theme = PluginView.hud_theme()
+	notes.theme_type_variation = "HudNote"
+	notes.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notes.minimum_size_changed.connect(_layout)
+	_layout()
 
 
 func _process(delta: float) -> void:
@@ -312,11 +371,15 @@ static func world_list(holder: Node2D) -> Control:
 
 ## Text standing on the floor has no panel behind it, so it wears a halo of
 ## the floor's colour: it reads over a tower, a belt or another region's plate.
+## A button there is text too: the HUD's frame would stand over the floor.
 static func _floor_text_theme() -> Theme:
-	var theme := Theme.new()
+	var theme: Theme = PluginView.hud_theme().duplicate()
 	for type in ["Label", "Button", "LinkButton"]:
 		theme.set_constant("outline_size", type, FLOOR_TEXT_HALO)
 		theme.set_color("font_outline_color", type, Colours.role("floor"))
+	var bare := StyleBoxEmpty.new()
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		theme.set_stylebox(state, "Button", bare)
 	return theme
 
 
@@ -529,41 +592,36 @@ func _on_end(why: String) -> void:
 	note = "plugins: Views " + why
 
 
-## A fixed-on-screen container for one slot's views.
+## A fixed-on-screen container for one slot's views; `_layout` gives it its
+## place.
 ##
-## The edge slots that hold lists scroll: a project list is as long as the
-## operator's projects, and a list that runs off the screen cannot be read.
+## The top slot is the top bar: one strip, its views side by side and the
+## canvas's status at its right end. The edge lists and the bottom strip
+## scroll: a project list is as long as the operator's projects, and a list
+## that runs off the screen cannot be read.
 func _make_slot(name: String) -> Control:
 	var slot: Control
 	match name:
-		"hud.left":
-			var list := VBoxContainer.new()
-			slot = _scrolling(list)
-			slot.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
-			slot.offset_right = EDGE_WIDTH
-		"hud.right":
-			var list := VBoxContainer.new()
-			list.alignment = BoxContainer.ALIGNMENT_BEGIN
-			slot = _scrolling(list)
-			slot.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-			slot.offset_left = -EDGE_WIDTH
-			slot.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 		"hud.top":
-			slot = HBoxContainer.new()
+			slot = PanelContainer.new()
+			slot.theme_type_variation = "HudBar"
 			slot.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-			# The top edge is one bar: the plugins' part on the left, the
-			# canvas's own status at the right end (its label is anchored
-			# there). The plugins' part ends where the status begins
-			# (`reserve_top`); a view in it that flows wraps to a second line
-			# there.
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", int(GAP) * 2)
+			slot.add_child(row)
+			var list := HBoxContainer.new()
+			list.add_theme_constant_override("separation", int(GAP) * 2)
+			var part := _scrolling(list, ScrollContainer.SCROLL_MODE_DISABLED)
+			part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(part)
+		"hud.left", "hud.right":
+			var list := VBoxContainer.new()
+			list.add_theme_constant_override("separation", int(GAP))
+			slot = _scrolling(list, ScrollContainer.SCROLL_MODE_AUTO)
 		"hud.bottom":
-			slot = HBoxContainer.new()
-			slot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-			# The bar is as tall as its tallest view and stands on the bottom
-			# edge: it grows upward, so a view taller than a line is not below
-			# the window.
-			slot.grow_vertical = Control.GROW_DIRECTION_BEGIN
-			slot.alignment = BoxContainer.ALIGNMENT_BEGIN
+			var list := HBoxContainer.new()
+			list.add_theme_constant_override("separation", int(GAP))
+			slot = _scrolling(list, ScrollContainer.SCROLL_MODE_AUTO)
 		_:
 			slot = CenterContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -571,31 +629,115 @@ func _make_slot(name: String) -> Control:
 	return slot
 
 
-## Keeps the right `width` pixels of the top edge for the canvas's status:
-## the top slot ends there.
-func reserve_top(width: float) -> void:
-	_slots["hud.top"].offset_right = -width
+## Where each slot stands in a window of `window` pixels, given the top bar's
+## height and the height the bottom strip's views ask for: name -> Rect2, for
+## the four edge slots and `notes` (the space under the top bar, between the
+## edge lists, where the canvas's notes stand). No two of them overlap, and
+## each lies inside the window: the edge lists take what is left between the
+## bars, and the bottom strip takes at most BOTTOM_SHARE of the height.
+static func slot_rects(window: Vector2, top: float, bottom_wants: float, left := EDGE_WIDTH, right := EDGE_WIDTH) -> Dictionary:
+	left = edge_within(left, window.x)
+	right = edge_within(right, window.x)
+	var bottom := minf(bottom_wants, window.y * BOTTOM_SHARE)
+	var below_top := top + GAP
+	var above_bottom := window.y - GAP - (bottom + GAP if bottom > 0.0 else 0.0)
+	var side := maxf(above_bottom - below_top, 0.0)
+	return {
+		"hud.top": Rect2(0.0, 0.0, window.x, top),
+		"hud.left": Rect2(GAP, below_top, left, side),
+		"hud.right": Rect2(window.x - GAP - right, below_top, right, side),
+		"hud.bottom": Rect2(GAP, window.y - GAP - bottom, window.x - 2.0 * GAP, bottom),
+		"notes": Rect2(2.0 * GAP + left, below_top, maxf(window.x - 4.0 * GAP - left - right, 0.0), side),
+	}
 
 
-## The edge lists stand between the top and bottom bars, which are as tall as
-## their views.
-func _fit_edges() -> void:
-	var top: Control = _slots["hud.top"]
-	var bottom: Control = _slots["hud.bottom"]
-	for name in EDGES:
-		_slots[name].offset_top = top.size.y if top.get_child_count() > 0 else 0.0
-		_slots[name].offset_bottom = -bottom.size.y if bottom.get_child_count() > 0 else 0.0
+## An edge list's width in a window `across` pixels wide: the width asked
+## for, no less than EDGE_MIN and no more than EDGE_SHARE of the window. Two
+## lists at the most leave a fifth of the window to the floor.
+static func edge_within(width: float, across: float) -> float:
+	return clampf(width, minf(EDGE_MIN, across * EDGE_SHARE), across * EDGE_SHARE)
 
 
-## A scrolling container for a list of views: the list is as long as it is, and
-## the container keeps it on the screen.
-func _scrolling(list: VBoxContainer) -> Control:
+## Sets the edge lists' widths (slot -> width), as the canvas kept them.
+func set_edge_widths(widths: Dictionary) -> void:
+	for edge in EDGES:
+		if typeof(widths.get(edge)) in [TYPE_INT, TYPE_FLOAT]:
+			edge_widths[edge] = float(widths[edge])
+	_layout()
+
+
+## A grip's pointer at screen x `x`: the list's outer side stays put and its
+## inner side follows the pointer.
+func _drag_edge(x: float, edge: String) -> void:
+	var across := get_viewport().get_visible_rect().size.x
+	var wanted := x - GAP if edge == "hud.left" else across - GAP - x
+	edge_widths[edge] = edge_within(wanted, across)
+	_layout()
+
+
+func _reset_edge(edge: String) -> void:
+	edge_widths[edge] = EDGE_WIDTH
+	_layout()
+	edges_changed.emit(edge_widths.duplicate())
+
+
+func _show_grip(edge: String) -> void:
+	_grips[edge].visible = not zoomed and _lists[edge].get_children().any(func(c): return c is Control and c.visible)
+
+
+## How tall the top bar stands, in canvas units.
+func top_height() -> float:
+	return _slots["hud.top"].size.y
+
+
+## Gives every slot its place from `slot_rects`: called when the window, the
+## top bar or the bottom strip's views change size.
+func _layout() -> void:
+	if not is_inside_tree():
+		return
+	var window := get_viewport().get_visible_rect().size
+	var bottom_list: Control = _lists["hud.bottom"]
+	var shown := bottom_list.get_children().any(func(c): return c is Control and c.visible)
+	var bottom_wants := bottom_list.get_combined_minimum_size().y if shown else 0.0
+	var rects := slot_rects(window, _slots["hud.top"].size.y, bottom_wants, edge_widths["hud.left"], edge_widths["hud.right"])
+	for name in ["hud.left", "hud.right", "hud.bottom"]:
+		_place(_slots[name], rects[name])
+		_slots[name].visible = not zoomed
+	for edge in EDGES:
+		_show_grip(edge)
+	# Each grip fills the gap on its list's inner side.
+	var left: Rect2 = rects["hud.left"]
+	var right: Rect2 = rects["hud.right"]
+	_place(_grips["hud.left"], Rect2(left.end.x, left.position.y, GAP, left.size.y))
+	_place(_grips["hud.right"], Rect2(right.position.x - GAP, right.position.y, GAP, right.size.y))
+	if _notes != null:
+		# As wide as its longest line, or the room, whichever is less: a
+		# wrapping label asks for no width of its own.
+		var room: Rect2 = rects["notes"]
+		var font := _notes.get_theme_font("font")
+		var lines := font.get_multiline_string_size(_notes.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _notes.get_theme_font_size("font_size"))
+		var frame := _notes.get_theme_stylebox("normal").get_minimum_size()
+		_notes.size = Vector2(minf(room.size.x, ceilf(lines.x + frame.x) + 1.0), 0.0)
+		_notes.position = Vector2(room.get_center().x - _notes.size.x * 0.5, room.position.y)
+
+
+## Stands a slot at `rect`, by its offsets from the window's top-left corner.
+func _place(slot: Control, rect: Rect2) -> void:
+	slot.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	slot.position = rect.position
+	slot.size = rect.size
+
+
+## A scrolling container for a list of views, scrolling down in `down` mode:
+## the list is as long as it is, and the container keeps it in its slot's
+## rect. Every list scrolls sideways: its texts wrap or its flows break to the
+## width the slot gives, and something wider that cannot (a graph, a table, a
+## word longer than the slot) scrolls rather than widening the slot past the
+## window.
+func _scrolling(list: BoxContainer, down: ScrollContainer.ScrollMode) -> Control:
 	var scroll := ScrollContainer.new()
-	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	# Texts wrap to the list's width; something wider that cannot wrap (a
-	# graph, a table) scrolls sideways rather than widening the list.
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.vertical_scroll_mode = down
 	# The scroll takes the pointer over the list; the floor under it still pans
 	# where no list covers it.
 	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -604,10 +746,48 @@ func _scrolling(list: VBoxContainer) -> Control:
 	return scroll
 
 
-## The container a slot's views go in: the list inside the scroll, where the
-## slot scrolls, and the slot itself where it does not.
+## The container a slot's views go in.
 func _list_of(slot: Control) -> Control:
 	if slot is ScrollContainer:
 		return (slot as ScrollContainer).get_child(0)
+	if slot is PanelContainer:
+		return slot.get_child(0).get_child(0).get_child(0)
 	return slot
 
+
+## The strip on an edge list's inner side that the operator drags to set the
+## list's width. It sends the pointer's screen x while the left button holds
+## it, `released` when the button lets go, and `reset` on a double click. A
+## line in the label role shows it under the pointer.
+class Grip extends Control:
+	signal dragged(x: float)
+	signal released
+	signal reset
+
+	var _held := false
+	var _over := false
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_HSIZE
+		mouse_entered.connect(func(): _over = true; queue_redraw())
+		mouse_exited.connect(func(): _over = false; queue_redraw())
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.double_click:
+				reset.emit()
+			elif event.pressed:
+				_held = true
+			elif _held:
+				_held = false
+				released.emit()
+			queue_redraw()
+			accept_event()
+		elif event is InputEventMouseMotion and _held:
+			dragged.emit((get_global_transform() * event.position).x)
+			accept_event()
+
+	func _draw() -> void:
+		if _over or _held:
+			draw_rect(Rect2(size.x * 0.5 - 1.0, 0.0, 2.0, size.y), Colours.role("label"))

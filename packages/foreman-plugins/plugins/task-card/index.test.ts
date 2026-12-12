@@ -8,6 +8,7 @@ import { makeWireHost } from "../../src/wire-host.ts";
 import { INTERVENTIONS } from "foreman/view-names";
 import { offersOf } from "./card.ts";
 import { TaskCard } from "./index.ts";
+import { said } from "../command-card/offers.ts";
 
 const token = (actions: ReadonlyArray<string>): FactoryToken => ({
   key: "ts-1",
@@ -163,9 +164,9 @@ describe("the task card's offers", () => {
     expect(
       offers.every((offer) => offer.target._tag === "Task" && offer.target.id === "ts-1"),
     ).toBe(true);
-    expect(await Effect.runPromise(offers[0]!.run(""))).toBe("kill ts-1");
+    expect(await Effect.runPromise(offers[0]!.run(""))).toEqual(said("kill ts-1"));
     expect(sent[0]).toEqual(["ts-1", { _tag: "kill", reason: Option.none() }]);
-    expect(await Effect.runPromise(offers[1]!.run("two defects"))).toBe("reject ts-1");
+    expect(await Effect.runPromise(offers[1]!.run("two defects"))).toEqual(said("reject ts-1"));
     expect(sent[1]).toEqual(["ts-1", { _tag: "reject", notes: "two defects" }]);
   });
 });

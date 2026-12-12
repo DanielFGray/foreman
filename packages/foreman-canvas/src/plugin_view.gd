@@ -16,6 +16,10 @@
 ## A `badge` element draws nothing here: it names a figure for a terminal's
 ## card, which the canvas draws (`badges`, `badges_changed`).
 ##
+## `meter`, `chip`, `dot` and `line` are the HUD's widgets. Each keeps its props
+## in its node and draws them whole in one setter (TAGS' `set`), so a widget's
+## look lives here and a plugin only names its parts and roles.
+##
 ## A `terminal` element holds a card (`card.gd`, the class the floor's cards
 ## are) for the hc terminal at its `address`; the canvas hands this view the
 ## terminals it knows with `set_terminals`.
@@ -46,7 +50,7 @@ const TAGS := {
 	"row": { "make": "_make_box", "vertical": false, "props": ["gap"] },
 	"flow": { "make": "_make_flow", "props": ["gap"] },
 	"text": { "make": "_make_label", "props": ["role"] },
-	"button": { "make": "_make_button", "props": ["disabled"] },
+	"button": { "make": "_make_button", "props": ["disabled", "keys"] },
 	"panel": { "make": "_make_panel", "props": ["gap", "title", "floating"] },
 	"input": { "make": "_make_input", "props": ["value", "placeholder", "disabled", "autofocus"] },
 	"textarea": { "make": "_make_textarea", "props": ["width", "height", "value", "placeholder", "disabled", "autofocus"] },
@@ -56,7 +60,33 @@ const TAGS := {
 	"shapes": { "make": "_make_shapes", "props": ["width", "height", "shapes"] },
 	"key": { "make": "_make_key", "props": ["chord"] },
 	"badge": { "make": "_make_key", "props": ["address", "text", "role", "tip"] },
+	"chip": { "make": "_make_chip", "set": "_set_chip", "props": ["role", "tip"] },
+	"meter": { "make": "_make_meter", "set": "_set_meter", "props": ["label", "value", "figure", "role", "wide", "tip"] },
+	"dot": { "make": "_make_dot", "set": "_set_dot", "props": ["role", "tip"] },
+	"line": { "make": "_make_line", "set": "_set_line", "props": ["mark", "lead", "word", "role", "text", "detail", "figure", "tip"] },
 }
+
+## A meter's track, in screen pixels: the ordinary one, and the `wide` one a
+## bar leads with.
+const METER_TRACK := Vector2(90, 8)
+const METER_WIDE := Vector2(200, 12)
+## Where a meter's fill turns from calm to working, and from working to
+## blocked, when its plugin names no role.
+const METER_WORKING := 0.6
+const METER_BLOCKED := 0.85
+## A status dot's radius, and a chip's padding across and down, in screen
+## pixels.
+const DOT_RADIUS := 4.0
+## A command cell (a button given `keys`): one width for every cell, so a flow
+## of them stands as a grid, and its padding across and down.
+const COMMAND_WIDTH := 220.0
+const COMMAND_ACROSS := 10
+const COMMAND_DOWN := 6
+const CHIP_ACROSS := 6
+const CHIP_DOWN := 1
+## A plain button's padding inside its frame.
+const BUTTON_ACROSS := 8
+const BUTTON_DOWN := 2
 
 const DEFAULT_GAP := 4
 
@@ -70,7 +100,7 @@ var wraps := false:
 	set(value):
 		wraps = value
 		for n in _nodes.values():
-			if n.control is Label or n.control is Button:
+			if n.tag in ["text", "button", "select"]:
 				_wrap(n.control)
 ## Asked with a key pressed in an input of this view: whether a binding took it.
 var route := Callable()
@@ -114,6 +144,10 @@ class PNode:
 	var chord := ""
 	## A `badge` element's figure: address, text, colour role and hover text.
 	var badge := {}
+	## A widget's props, as its setter draws them (TAGS' `set`).
+	var props := {}
+	## A widget's Controls, by the part each draws.
+	var parts := {}
 	## An input that takes the keyboard when it is in the tree.
 	var autofocus := false
 
@@ -122,18 +156,11 @@ func _init(view_id: String, slot_name: String) -> void:
 	view = view_id
 	slot = slot_name
 	var panel := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	# A view in the world stands on the floor at its project's place, where a
-	# frame would be a box lying on the floor. A view in a HUD slot is a panel
-	# on the screen, and keeps its frame.
-	if slot_name.begins_with("world."):
-		style.bg_color = Colours.role("clear")
-		style.set_content_margin_all(4)
-	else:
-		style.bg_color = Colours.role("panel")
-		style.set_content_margin_all(10)
-	style.set_corner_radius_all(6)
-	panel.add_theme_stylebox_override("panel", style)
+	# A view in a HUD slot is a panel, in the HUD's one frame. In the top bar
+	# the bar is the frame, and in the world a view stands on the floor at its
+	# project's place, where a frame would be a box lying on the floor: there
+	# a view is bare.
+	panel.theme_type_variation = "HudBare" if slot_name == "hud.top" or slot_name.begins_with("world.") else "HudPanel"
 	# Shown once an element in it is (see `_sync`), so an empty view leaves no frame.
 	panel.visible = false
 	var body := VBoxContainer.new()
@@ -144,6 +171,104 @@ func _init(view_id: String, slot_name: String) -> void:
 	container.body = body
 	_nodes[0] = container
 	root = panel
+
+
+## The HUD's look, in one Theme its slots carry, so every view under them takes
+## its chrome, faces, sizes and colours from here and a plugin names only
+## structure and roles. Type variations name the type scale (`Fonts`):
+## `HudTitle` a panel's title, `HudLabel` and `HudMuted` the small text,
+## `HudFigure` a figure or an id in the mono face; `HudPanel` is a view's
+## frame, `HudBar` the top bar, `HudBare` a view with no frame of its own.
+static func hud_theme() -> Theme:
+	if _hud_theme != null:
+		return _hud_theme
+	var t := Theme.new()
+	t.default_font_size = Fonts.BODY
+	t.set_color("font_color", "Label", Colours.role("text"))
+	_variation(t, "HudTitle", "Label", Fonts.bold(), Fonts.TITLE, "text_bright")
+	_variation(t, "HudLabel", "Label", null, Fonts.LABEL, "label")
+	_variation(t, "HudMuted", "Label", null, Fonts.LABEL, "muted")
+	_variation(t, "HudFigure", "Label", Fonts.ui(), Fonts.FIGURE, "text")
+	_variation(t, "HudFigureMuted", "Label", Fonts.ui(), Fonts.FIGURE, "muted")
+	_variation(t, "HudChip", "Label", null, Fonts.LABEL, "text")
+	t.set_stylebox("normal", "HudChip", _box("clear", "border", CHIP_ACROSS, CHIP_DOWN))
+	_variation(t, "HudStatus", "Label", null, Fonts.LABEL, "muted")
+	_variation(t, "HudNote", "Label", null, Fonts.BODY, "label")
+	t.set_stylebox("normal", "HudNote", _box("panel", "border", 12, 8))
+
+	# A button wears a quiet frame, so it reads as something to click beside
+	# the labels and figures around it; the pointer over it fills it.
+	for state in ["normal", "focus", "disabled"]:
+		t.set_stylebox(state, "Button", _box("clear", "border", BUTTON_ACROSS, BUTTON_DOWN))
+	for state in ["hover", "pressed"]:
+		t.set_stylebox(state, "Button", _box("raised", "border", BUTTON_ACROSS, BUTTON_DOWN))
+	t.set_color("font_color", "Button", Colours.role("text"))
+	t.set_color("font_hover_color", "Button", Colours.role("text_bright"))
+	t.set_color("font_pressed_color", "Button", Colours.role("text_bright"))
+	t.set_color("font_focus_color", "Button", Colours.role("text"))
+	t.set_color("font_disabled_color", "Button", Colours.role("muted"))
+
+	# A command cell is a box: the card's buttons read as a grid of commands.
+	t.set_type_variation("HudCommand", "Button")
+	for state in ["normal", "focus", "disabled"]:
+		t.set_stylebox(state, "HudCommand", _box("surface", "border", COMMAND_ACROSS, COMMAND_DOWN))
+	for state in ["hover", "pressed"]:
+		t.set_stylebox(state, "HudCommand", _box("raised", "label", COMMAND_ACROSS, COMMAND_DOWN))
+
+	t.set_type_variation("HudPanel", "PanelContainer")
+	t.set_stylebox("panel", "HudPanel", _box("panel", "border", 14, 12))
+	t.set_type_variation("HudBar", "PanelContainer")
+	var bar := _box("panel", "", 14, 8)
+	bar.set_corner_radius_all(0)
+	bar.border_width_bottom = 1
+	bar.border_color = Colours.role("border")
+	t.set_stylebox("panel", "HudBar", bar)
+	# A list row: no frame until the pointer is over a row that answers clicks.
+	t.set_type_variation("HudLine", "PanelContainer")
+	t.set_stylebox("panel", "HudLine", _box("clear", "", 4, 1))
+	t.set_type_variation("HudLineHover", "PanelContainer")
+	t.set_stylebox("panel", "HudLineHover", _box("raised", "", 4, 1))
+	t.set_type_variation("HudBare", "PanelContainer")
+	t.set_stylebox("panel", "HudBare", _box("clear", "", 0, 0))
+
+	# Fields sit on the surface colour, framed by the border.
+	for type in ["LineEdit", "TextEdit", "OptionButton", "ItemList"]:
+		t.set_stylebox("normal", type, _box("surface", "border", 8, 4))
+		t.set_stylebox("focus", type, _box("clear", "label", 8, 4))
+		t.set_color("font_color", type, Colours.role("text"))
+	t.set_stylebox("panel", "ItemList", _box("surface", "border", 4, 4))
+	t.set_stylebox("hover", "OptionButton", _box("raised", "border", 8, 4))
+	t.set_stylebox("pressed", "OptionButton", _box("raised", "border", 8, 4))
+	t.set_color("font_placeholder_color", "LineEdit", Colours.role("muted"))
+	_hud_theme = t
+	return t
+
+
+static var _hud_theme: Theme
+
+
+static func _variation(t: Theme, name: String, base: String, font: Font, size: int, role: String) -> void:
+	t.set_type_variation(name, base)
+	if font != null:
+		t.set_font("font", name, font)
+	t.set_font_size("font_size", name, size)
+	t.set_color("font_color", name, Colours.role(role))
+
+
+## A box in the HUD's chrome: a fill and a 1 px border in colour roles ("" for
+## none), the HUD's corner radius, and its padding across and down.
+static func _box(fill: String, border: String, across: int, down: int) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = Colours.role(fill)
+	if border != "":
+		box.set_border_width_all(1)
+		box.border_color = Colours.role(border)
+	box.set_corner_radius_all(6)
+	box.content_margin_left = across
+	box.content_margin_right = across
+	box.content_margin_top = down
+	box.content_margin_bottom = down
+	return box
 
 
 ## Applies one Patch's operations, in order.
@@ -185,7 +310,21 @@ func _apply_ops(ops: Array) -> void:
 			"Insert": _insert(int(op["parent"]), int(op["id"]), op["before"])
 			"Remove": _remove(int(op["id"]))
 			"Listen": _listen(int(op["id"]), op["events"])
+	if root != null:
+		# The view's frame shows only while something in it draws: a view that
+		# is only key bindings, or an empty stack, leaves nothing on screen.
+		root.visible = _nodes[0].children.any(_draws)
 	patched.emit()
+
+
+## Whether an element puts something on screen: a container when one of its
+## children does or it has a title, any other element when its control shows.
+func _draws(n: PNode) -> bool:
+	if n.control == null or not n.control.visible:
+		return false
+	if n.tag in ["stack", "row", "flow", "panel"]:
+		return (n.title != null and n.title.visible) or n.children.any(_draws)
+	return true
 
 
 ## The chords of this view's `key` elements that listen for `press`, as the
@@ -254,6 +393,9 @@ func _create(id: int, tag: String) -> void:
 	n.control = call(TAGS[tag]["make"], n, TAGS[tag]) if TAGS.has(tag) else _make_placeholder(tag)
 	if n.body == null:
 		n.body = n.control
+	# A widget draws its parts as they are before any prop arrives.
+	if TAGS.get(tag, {}).has("set"):
+		call(TAGS[tag]["set"], n)
 	_nodes[id] = n
 
 
@@ -273,6 +415,12 @@ func _prop(id: int, name: String, value) -> void:
 	if n == null or not name in TAGS.get(n.tag, {}).get("props", []):
 		return
 	_applying = true
+	var setter: String = TAGS[n.tag].get("set", "")
+	if setter != "":
+		n.props[name] = value
+		call(setter, n)
+		_applying = false
+		return
 	match name:
 		"gap":
 			var gap := int(value) if value != null else DEFAULT_GAP
@@ -357,6 +505,8 @@ func _prop(id: int, name: String, value) -> void:
 			n.chord = value if value != null else ""
 		"autofocus":
 			n.autofocus = value == true
+		"keys":
+			_set_keys(n, value)
 			_focus_later(n)
 	_applying = false
 
@@ -390,6 +540,8 @@ func _listen(id: int, events: Array) -> void:
 	var n: PNode = _nodes.get(id)
 	if n != null:
 		n.listens = events.duplicate()
+		if n.tag == "line":
+			n.control.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if "click" in events else Control.CURSOR_ARROW
 
 
 # --- the tree --------------------------------------------------------------
@@ -439,10 +591,6 @@ func _sync(parent: PNode) -> void:
 			parent.body.add_child(child.control)
 		parent.body.move_child(child.control, at)
 		at += 1
-	if parent.id == 0:
-		# The container's frame shows only while some element in it does: a view
-		# that is only key bindings leaves nothing on screen.
-		root.visible = parent.children.any(func(c): return c.control != null and c.control.visible)
 
 
 func _show_text(n: PNode) -> void:
@@ -473,7 +621,6 @@ func _make_flow(_n: PNode, _spec: Dictionary) -> Control:
 func _make_label(n: PNode, _spec: Dictionary) -> Control:
 	n.shows_text = true
 	var label := Label.new()
-	label.add_theme_color_override("font_color", Colours.role("text"))
 	_wrap(label)
 	return label
 
@@ -482,17 +629,6 @@ func _make_button(n: PNode, _spec: Dictionary) -> Control:
 	n.shows_text = true
 	var button := Button.new()
 	button.pressed.connect(func(): _fire(null, n, "click"))
-	# A button is a clickable label, not a box: it reads as text until the
-	# pointer is over it, so a card of them does not look like a row of
-	# buttons.
-	_flat(button, "normal")
-	_flat(button, "hover")
-	_flat(button, "pressed")
-	_flat(button, "focus")
-	_flat(button, "disabled")
-	button.add_theme_color_override("font_color", Colours.role("text"))
-	button.add_theme_color_override("font_hover_color", Colours.role("text_bright"))
-	button.add_theme_color_override("font_pressed_color", Colours.role("text_bright"))
 	_wrap(button)
 	return button
 
@@ -502,6 +638,8 @@ func _make_button(n: PNode, _spec: Dictionary) -> Control:
 ## the width and cuts its text, where elsewhere it is as wide as its longest
 ## option.
 func _wrap(control: Control) -> void:
+	if control.has_meta("command"):
+		return
 	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL if wraps else Control.SIZE_FILL
 	if control is OptionButton:
 		(control as OptionButton).fit_to_longest_item = not wraps
@@ -513,38 +651,64 @@ func _wrap(control: Control) -> void:
 		(control as Button).alignment = HORIZONTAL_ALIGNMENT_LEFT if wraps else HORIZONTAL_ALIGNMENT_CENTER
 
 
-## A button's style in one state: no chrome, so a clickable label looks like
-## text.
-func _flat(button: Button, state: String) -> void:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Colours.role("clear")
-	style.set_border_width_all(0)
-	style.content_margin_left = 0
-	style.content_margin_right = 0
-	style.content_margin_top = 0
-	style.content_margin_bottom = 0
-	button.add_theme_stylebox_override(state, style)
+## A button given `keys` is a command cell: framed, COMMAND_WIDTH wide, its
+## keys in the figure face before its text, which is cut with an ellipsis.
+## `keys` may be empty: a command no key runs. Null makes it a plain button.
+func _set_keys(n: PNode, value) -> void:
+	var button := n.control as Button
+	var key: Label = n.parts.get("keys")
+	if value == null:
+		button.remove_meta("command")
+		button.theme_type_variation = ""
+		button.custom_minimum_size.x = 0.0
+		button.clip_text = false
+		for state in ["normal", "focus", "disabled", "hover", "pressed"]:
+			button.remove_theme_stylebox_override(state)
+		if key != null:
+			key.free()
+			n.parts.erase("keys")
+		_wrap(button)
+		return
+	if key == null:
+		key = Label.new()
+		key.theme_type_variation = "HudFigureMuted"
+		key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		key.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		key.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+		button.add_child(key)
+		n.parts["keys"] = key
+	button.set_meta("command", true)
+	button.theme_type_variation = "HudCommand"
+	button.size_flags_horizontal = Control.SIZE_FILL
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.autowrap_mode = TextServer.AUTOWRAP_OFF
+	button.clip_text = true
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.custom_minimum_size.x = COMMAND_WIDTH
+	key.text = str(value)
+	key.offset_left = COMMAND_ACROSS
+	# The text starts past the keys: each state's box keeps its look and
+	# gains the keys' width on its left.
+	var width := Fonts.ui().get_string_size(key.text, HORIZONTAL_ALIGNMENT_LEFT, -1, Fonts.FIGURE).x
+	var left: float = COMMAND_ACROSS + (ceilf(width) + 8.0 if key.text != "" else 0.0)
+	for state in ["normal", "focus", "disabled", "hover", "pressed"]:
+		var box := hud_theme().get_stylebox(state, "HudCommand").duplicate() as StyleBoxFlat
+		box.content_margin_left = left
+		button.add_theme_stylebox_override(state, box)
 
 
-## A framed container with a heading (hidden while it is empty) above its children.
+## A titled section: its heading (hidden while it is empty) above its children.
+## It draws no frame of its own: the view it stands in is the HUD's panel.
 func _make_panel(n: PNode, _spec: Dictionary) -> Control:
-	var frame := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = Colours.role("panel")
-	style.set_border_width_all(1)
-	style.border_color = Colours.role("text")
-	style.set_content_margin_all(6)
-	style.set_corner_radius_all(4)
-	frame.add_theme_stylebox_override("panel", style)
 	var outer := VBoxContainer.new()
-	frame.add_child(outer)
+	outer.add_theme_constant_override("separation", 8)
 	n.title = Label.new()
 	n.title.visible = false
-	n.title.add_theme_color_override("font_color", Colours.role("text"))
+	n.title.theme_type_variation = "HudTitle"
 	outer.add_child(n.title)
 	n.body = VBoxContainer.new()
 	outer.add_child(n.body)
-	return frame
+	return outer
 
 
 func _make_input(n: PNode, _spec: Dictionary) -> Control:
@@ -607,6 +771,182 @@ class Drawing extends Control:
 			if shape.has("tip") and Rect2(shape.x, shape.y, shape.w, shape.h).has_point(point):
 				return shape.tip
 		return ""
+
+
+## `chip`: its text in a frame, both in its role's colour.
+func _make_chip(n: PNode, _spec: Dictionary) -> Control:
+	n.shows_text = true
+	var chip := Label.new()
+	chip.theme_type_variation = "HudChip"
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chip.mouse_filter = Control.MOUSE_FILTER_PASS
+	return chip
+
+
+func _set_chip(n: PNode) -> void:
+	var chip := n.control as Label
+	var role = n.props.get("role")
+	if _role_colour(role) == null:
+		chip.remove_theme_color_override("font_color")
+		chip.remove_theme_stylebox_override("normal")
+	else:
+		chip.add_theme_color_override("font_color", Colours.role(role))
+		chip.add_theme_stylebox_override("normal", _box("clear", role, CHIP_ACROSS, CHIP_DOWN))
+	chip.tooltip_text = _string(n.props.get("tip"))
+
+
+## `meter`: its label above a track, its figure beside the track.
+func _make_meter(n: PNode, _spec: Dictionary) -> Control:
+	var meter := VBoxContainer.new()
+	meter.add_theme_constant_override("separation", 2)
+	meter.mouse_filter = Control.MOUSE_FILTER_PASS
+	var label := Label.new()
+	label.theme_type_variation = "HudLabel"
+	meter.add_child(label)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	meter.add_child(row)
+	var track := Track.new()
+	track.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(track)
+	var figure := Label.new()
+	figure.theme_type_variation = "HudFigure"
+	row.add_child(figure)
+	n.parts = { "label": label, "track": track, "figure": figure }
+	return meter
+
+
+func _set_meter(n: PNode) -> void:
+	var label: Label = n.parts["label"]
+	label.text = _string(n.props.get("label"))
+	label.visible = label.text != ""
+	var figure: Label = n.parts["figure"]
+	figure.text = _string(n.props.get("figure"))
+	var track: Track = n.parts["track"]
+	track.custom_minimum_size = METER_WIDE if n.props.get("wide") == true else METER_TRACK
+	track.back = Colours.role("surface")
+	var value = n.props.get("value")
+	track.fraction = clampf(float(value), 0.0, 1.0) if value != null else 0.0
+	var colour = _role_colour(n.props.get("role"))
+	track.fill = colour if colour != null else Colours.role(meter_role(track.fraction))
+	# A reading that cannot be had: an empty track, and the figure says why.
+	if value == null:
+		figure.add_theme_color_override("font_color", Colours.role("muted"))
+	else:
+		figure.remove_theme_color_override("font_color")
+	track.queue_redraw()
+	n.control.tooltip_text = _string(n.props.get("tip"))
+
+
+## The status role a meter's fill wears at `fraction` when its plugin names
+## none: calm, then working, then blocked as it fills.
+static func meter_role(fraction: float) -> String:
+	if fraction >= METER_BLOCKED:
+		return "status_blocked"
+	if fraction >= METER_WORKING:
+		return "status_working"
+	return "status_done"
+
+
+## `dot`: a status as a coloured dot.
+func _make_dot(n: PNode, _spec: Dictionary) -> Control:
+	var dot := Dot.new()
+	dot.mouse_filter = Control.MOUSE_FILTER_PASS
+	n.parts = { "dot": dot }
+	return dot
+
+
+func _set_dot(n: PNode) -> void:
+	_colour_dot(n.parts["dot"], n.props.get("role"))
+	n.control.tooltip_text = _string(n.props.get("tip"))
+
+
+## `line`: one row of a list on one line. Its subject takes the width the row
+## has left and is cut with an ellipsis; the other parts keep their width.
+func _make_line(n: PNode, _spec: Dictionary) -> Control:
+	var line := PanelContainer.new()
+	line.theme_type_variation = "HudLine"
+	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.gui_input.connect(_press_line.bind(n))
+	line.mouse_entered.connect(func(): if "click" in n.listens: line.theme_type_variation = "HudLineHover")
+	line.mouse_exited.connect(func(): line.theme_type_variation = "HudLine")
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_child(row)
+	var mark := Dot.new()
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(mark)
+	n.parts = { "mark": mark }
+	for part in ["lead", "word", "text", "detail", "figure"]:
+		var label := Label.new()
+		label.theme_type_variation = "HudFigureMuted" if part in ["lead", "detail", "figure"] else ""
+		row.add_child(label)
+		n.parts[part] = label
+	var text: Label = n.parts["text"]
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.clip_text = true
+	text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	return line
+
+
+func _set_line(n: PNode) -> void:
+	var mark: Dot = n.parts["mark"]
+	mark.visible = _string(n.props.get("mark")) != ""
+	_colour_dot(mark, n.props.get("mark"))
+	for part in ["lead", "word", "text", "detail", "figure"]:
+		var label: Label = n.parts[part]
+		label.text = _string(n.props.get(part))
+		label.visible = label.text != ""
+	var colour = _role_colour(n.props.get("role"))
+	if colour == null:
+		n.parts["word"].remove_theme_color_override("font_color")
+	else:
+		n.parts["word"].add_theme_color_override("font_color", colour)
+	n.control.tooltip_text = _string(n.props.get("tip"))
+
+
+func _press_line(input: InputEvent, n: PNode) -> void:
+	if input is InputEventMouseButton and not input.pressed and input.button_index == MOUSE_BUTTON_LEFT:
+		_fire(null, n, "click")
+
+
+func _colour_dot(dot: Dot, role) -> void:
+	var colour = _role_colour(role)
+	dot.colour = colour if colour != null else Colours.role("muted")
+	dot.queue_redraw()
+
+
+static func _string(value) -> String:
+	return str(value) if value != null else ""
+
+
+## A meter's track: `back` across, `fill` from the left for `fraction` of it.
+class Track extends Control:
+	var fraction := 0.0
+	var fill: Color
+	var back: Color
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), back)
+		if fraction > 0.0:
+			draw_rect(Rect2(Vector2.ZERO, Vector2(size.x * fraction, size.y)), fill)
+
+
+## A status dot, centred in its box.
+class Dot extends Control:
+	var colour: Color
+
+	func _init() -> void:
+		custom_minimum_size = Vector2.ONE * (DOT_RADIUS * 2.0 + 2.0)
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+	func _draw() -> void:
+		draw_circle(size * 0.5, DOT_RADIUS, colour)
 
 
 func _make_shapes(n: PNode, _spec: Dictionary) -> Control:

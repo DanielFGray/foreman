@@ -3,7 +3,7 @@
  * slot where the canvas puts it. The plugin host mounts it once per canvas
  * connection, on that connection's WireHost, so each client has its own Model.
  */
-import { Effect, Layer, Option, Schema, Stream } from "effect";
+import { Effect, Layer, Match, Option, Schema, Stream } from "effect";
 import * as Scope from "effect/Scope";
 import * as Command from "effect/ui/Command";
 import type * as Component from "effect/ui/Component";
@@ -113,6 +113,24 @@ export class Select extends Command.Service<Select>()("foreman/Select", {
 export class RunAction extends Command.Service<RunAction>()("foreman/RunAction", {
   args: { name: Schema.String, selection: Schema.NullOr(SelectableSchema) },
 }) {}
+
+/**
+ * The Command that asks the client for `command`: how a view's `update` runs
+ * a CanvasCommand that a plugin's own code answered (a palette command, an
+ * offer), with `$.run(issue(command))`.
+ */
+export const issue = (command: CanvasCommand) =>
+  Match.value(command).pipe(
+    Match.tagsExhaustive({
+      PanTo: ({ project }) => PanTo.make({ project }),
+      FocusTerminal: ({ address }) => FocusTerminal.make({ address }),
+      Attach: ({ address }) => Attach.make({ address }),
+      PanToTask: ({ id, project }) => PanToTask.make({ id, project }),
+      PanToPoint: ({ x, y }) => PanToPoint.make({ x, y }),
+      Select: ({ selection }) => Select.make({ selection }),
+      RunAction: ({ name, selection }) => RunAction.make({ name, selection }),
+    }),
+  );
 
 /** The Commands a view may issue. */
 export type ViewCommands =

@@ -50,7 +50,13 @@ func _process(_delta: float) -> bool:
 func _operate(n, name: String) -> void:
 	match name:
 		"click":
-			(n.control as Button).pressed.emit()
+			if n.control is Button:
+				(n.control as Button).pressed.emit()
+			else:
+				# A line is a row the pointer releases over.
+				var release := InputEventMouseButton.new()
+				release.button_index = MOUSE_BUTTON_LEFT
+				n.control.gui_input.emit(release)
 		"change":
 			if n.control is TextEdit:
 				(n.control as TextEdit).text = TYPED

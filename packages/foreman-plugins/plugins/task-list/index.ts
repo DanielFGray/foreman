@@ -368,11 +368,13 @@ export const TaskListPanel = (options: {
                 : epics.findIndex((epic) => epic.id === model.filter.epic) + 1,
             )
             .on("select", (event) => Message.FilteredEpic({ index: event.index })),
-          h
-            .list()
-            .items(shown.map(rowText))
-            .selected(task === undefined || !shown.includes(task) ? null : shown.indexOf(task))
-            .on("select", (event) => Message.PickedTask({ index: event.index })),
+          shown.length === 0
+            ? h.text("no task matches").role("muted")
+            : h
+                .list()
+                .items(shown.map(rowText))
+                .selected(task === undefined || !shown.includes(task) ? null : shown.indexOf(task))
+                .on("select", (event) => Message.PickedTask({ index: event.index })),
           h.text("new task"),
           h
             .input()

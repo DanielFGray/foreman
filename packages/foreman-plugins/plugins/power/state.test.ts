@@ -2,7 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
 import { POWER as FIXTURE } from "foreman-herdr/power-fixture";
 import { Power } from "foreman/power-view";
-import { GRAPH_H, GRAPH_W, ROWS, cardFigures, graphShapes, meterText, panelRows } from "./state.ts";
+import {
+  GRAPH_H,
+  GRAPH_W,
+  ROWS,
+  cardFigures,
+  graphShapes,
+  machineMeter,
+  panelRows,
+} from "./state.ts";
 
 const GiB = 1024 ** 3;
 const POWER = Schema.decodeUnknownSync(Power)(FIXTURE);
@@ -26,16 +34,27 @@ describe("cardFigures", () => {
   });
 });
 
-describe("meterText", () => {
+describe("machineMeter", () => {
   test("is null until both the machine and the free memory are read", () => {
-    expect(meterText(null, 1)).toBeNull();
-    expect(meterText(POWER, null)).toBeNull();
+    expect(machineMeter(null, 1)).toBeNull();
+    expect(machineMeter(POWER, null)).toBeNull();
   });
 
-  test("names the pressure state when it is not steady", () => {
-    expect(meterText(POWER, 2 * GiB)?.state).toBe("blackout");
+  test("names the pressure state when it is not steady, and fills in its role", () => {
+    const hot = machineMeter(POWER, 2 * GiB);
+    expect(hot?.state).toBe("blackout");
+    expect(hot?.line).toContain("no power");
+    expect(hot?.role).toBe("status_blocked");
     const calm = { ...POWER, machine: { ...POWER.machine, psi: { some: 0, full: 0 } } };
-    expect(meterText(calm, 2 * GiB)?.line).not.toContain("no power");
+    expect(machineMeter(calm, 2 * GiB)?.line).not.toContain("no power");
+    expect(machineMeter(calm, 2 * GiB)?.role).toBe("");
+  });
+
+  test("the RAM meter is the share in use, with used of total beside it", () => {
+    const total = POWER.machine.total;
+    const meter = machineMeter(POWER, 2 * GiB);
+    expect(meter?.used).toBeCloseTo((total - 2 * GiB) / total);
+    expect(meter?.figure).toContain("/");
   });
 });
 

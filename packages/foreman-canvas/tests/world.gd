@@ -161,6 +161,8 @@ func two_views_one_place() -> void:
 	check("the header band holds both views", header >= (ra.size.y + rb.size.y) / canvas.zoom, [header, ra.size.y + rb.size.y])
 	var text: Label = _first_label(a)
 	check("a world view's text wears a halo", text != null and text.get_theme_constant("outline_size") > 0, text)
+	var bare := a.get_theme_stylebox("hover", "Button")
+	check("a world view's button has no frame, as the floor's text has no panel", bare is StyleBoxEmpty, bare)
 	for id in ["card/alpha#2", "power/alpha#3"]:
 		canvas.plugins.apply({ "_tag": "Closed", "view": id })
 	await settle()

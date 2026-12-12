@@ -60,7 +60,7 @@ export const shapesOf = (
   floor: FloorView,
   camera: Option.Option<CameraView>,
 ): ReadonlyArray<Shape> => {
-  const plate: Shape = { _tag: "Rect", x: 0, y: 0, w: WIDTH, h: HEIGHT, fill: "plate" };
+  const plate: Shape = { _tag: "Rect", x: 0, y: 0, w: WIDTH, h: HEIGHT, fill: "surface" };
   return Option.match(fitOf(floor, camera), {
     onNone: () => [plate],
     onSome: (fit): ReadonlyArray<Shape> => [
