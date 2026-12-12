@@ -85,7 +85,7 @@ func strip_tests() -> void:
 	all["t3"]["status"] = { "state": "blocked" }
 	var needs := FloorPlan.deck_order(["t1", "t2", "t3"], all)
 	check("the card that needs the operator is on top", needs[-1] == "t3", needs)
-	var scene := FloorScene.build({ "boxes": tilted["projects"], "factory": {}, "lines": {}, "terminals": all, "places": tilted["cards"], "live": {}, "selected": "", "groups": [], "decks": tilted["decks"] })
+	var scene := FloorScene.build({ "boxes": tilted["projects"], "factory": {}, "lines": {}, "terminals": all, "places": tilted["cards"], "live": {}, "selected": "", "decks": tilted["decks"] })
 	var deck_labels: Array = scene["labels"].filter(func(l): return l["kind"] == "deck")
 	var card_labels: Array = scene["labels"].filter(func(l): return l["kind"] == "card").map(func(l): return l["id"])
 	check("a deck carries its count", deck_labels.size() == 1 and deck_labels[0]["text"] == "3", deck_labels)
@@ -246,33 +246,21 @@ func group_tests() -> void:
 	add.call("solo", "m", { "fm.task": "ts-9" })
 	add.call("r1", "a review", { "fm.task": "ts-1", "fm.role": "review" })
 	var order := FloorPlan.flow_order(terms.keys(), terms)
-	check("loose terminals lead, then each task together, author before review", order == ["sh", "w1", "r1", "w2", "r2", "solo"], order)
+	check("without dots, task labels leave strip order by title", order.slice(2) == ["w2", "w1", "solo", "sh"], order)
 	var sizes := Cell.sizes_of(terms, 14)
-	var placed := FloorPlan.arrange(terms, sizes)
-	var cards: Dictionary = placed["cards"]
-	check("the reviewer stands right after its author", cards["r1"].position.x > cards["w1"].position.x and cards["r1"].position.y == cards["w1"].position.y)
-	var groups := FloorPlan.task_groups(terms, placed)
-	var names := groups.map(func(g): return g["task"])
-	names.sort()
-	check("a task with two agents is a group, a lone one is not", names == ["ts-1", "ts-2"], names)
-	var one: Dictionary = groups.filter(func(g): return g["task"] == "ts-1")[0]
-	check("the group's anchor spans its first row's cards", one["anchor"].encloses(cards["w1"]) and one["anchor"].encloses(cards["r1"]) and one["project"] == "alpha", one)
-	# A card the operator dragged leaves its group and keeps its place.
+	# A card the operator dragged keeps its place.
 	var spots := FloorPlan.no_spots()
 	spots["terminals"][Terminals.key_of(terms["r1"])] = Vector2(-900, -700)
 	var dragged := FloorPlan.arrange(terms, sizes, spots)
 	check("a dragged agent stands at its place", dragged["cards"]["r1"].position == dragged["projects"][0]["origin"] + Vector2(-900, -700))
-	check("a dragged agent is not in a group", FloorPlan.task_groups(terms, dragged, spots).all(func(g): return g["task"] != "ts-1"))
 	# A pinned terminal leads even a task's agents; a sub-agent of a task's
-	# author stands in its parent's column, outside the task's group.
+	# author stands in its parent's column.
 	add.call("pin", "z pinned", { Terminals.PIN_LABEL: "1" })
 	add.call("kid", "a helper", { "fm.task": "ts-1", "fm.role": "author" })
 	terms["kid"]["parent"] = "w1"
 	check("a pinned terminal leads the row", FloorPlan.flow_order(terms.keys(), terms)[0] == "pin")
 	var family := FloorPlan.arrange_family(terms, Cell.sizes_of(terms, 14))
-	var task_one: Array = FloorPlan.task_groups(terms, family).filter(func(g): return g["task"] == "ts-1")
-	check("a sub-agent stands under its parent, outside its task's group",
-		family["cards"]["kid"].position.y > family["cards"]["w1"].end.y and task_one.size() == 1 and not task_one[0]["anchor"].intersects(family["cards"]["kid"]), task_one)
+	check("a sub-agent stands under its parent", family["cards"]["kid"].position.y > family["cards"]["w1"].end.y)
 
 
 ## The key to the neighbouring card: its own project first, then any.
@@ -517,6 +505,52 @@ func token(key: String, node, terminal = null) -> Dictionary:
 	return { "key": key, "node": node, "state": "waiting", "terminal": terminal }
 
 
+## A task's agents stand as a deck on its dot, and open beside it.
+func dot_tests(drawing: Dictionary) -> void:
+	var with_task := func(record: Dictionary, task: String) -> Dictionary:
+		record["labels"]["fm.task"] = task
+		return record
+	var all := terms([
+		with_task.call(term("au", "working", 1, null, 50), "a"),
+		with_task.call(term("rv", "blocked", 1, null, 10), "a"),
+		term("kid", "working", 1, null, 20),
+		with_task.call(term("hand", "idle"), "b"),
+		with_task.call(term("late", "idle"), "z"),
+		term("free", "idle"),
+	])
+	all["kid"]["parent"] = "au"
+	var box := { "tokens": [token("a", "author", "au"), token("b", "queue"), token("z", null, "late")] }
+	var agents := Line.dot_agents(Line.drawn_tasks(box, drawing), all)
+	agents["a"].sort()
+	check("a task's agents are its live agent, the terminals that name it and their sub-agents", agents["a"] == ["au", "kid", "rv"], agents)
+	check("a hand terminal stands on its task's dot while the task has one", agents["b"] == ["hand"], agents)
+	check("a task with no drawn dot has no agents there, so they stay in the strip", not agents.has("z") and not agents.values().any(func(a): return a.has("free")), agents)
+	all["kid"]["labels"]["fm.task"] = "b"
+	var split := Line.dot_agents(Line.drawn_tasks(box, drawing), all)
+	check("a sub-agent named on another dot stands only there", split["b"].has("kid") and not split["a"].has("kid"))
+	# The reviewer needs attention even though the author was more recently active.
+	var pair := terms([with_task.call(term("au", "working", 1, null, 50), "a"), with_task.call(term("rv", "blocked", 1, null, 10), "a")])
+	var deck := FloorPlan.deck_order(Line.dot_agents(Line.drawn_tasks(box, drawing), pair)["a"], pair)
+	var line := { "drawing": drawing, "origin": Vector2.ZERO, "scale": Line.SCALE, "tokens": Line.token_places(box, drawing) }
+	var scene := FloorScene.build({ "boxes": [], "factory": {}, "lines": { "p": line }, "terminals": pair, "places": {}, "live": {}, "selected": "", "decks": [], "dots": { "a": deck } })
+	var dot: Dictionary = scene["towers"].filter(func(t): return t["id"] == "block:p:author")[0]["tokens"].filter(func(t): return t["key"] == "a")[0]
+	check("an author and a reviewer draw one deck of 2 on their dot", dot["deck"].size() == 2, dot)
+	check("the one that needs the operator is on top", dot["deck"][-1]["address"] == "rv" and dot["deck"][-1]["state"] == "blocked", dot["deck"])
+	var counts: Array = scene["labels"].filter(func(l): return l["id"] == "dot:a")
+	check("the deck carries its count", counts.size() == 1 and counts[0]["text"] == "2", counts)
+	var tower := Tower.new()
+	tower.show_tower(scene["towers"].filter(func(t): return t["id"] == "block:p:author")[0], Transform2D.IDENTITY, 0.0)
+	var drawn: Dictionary = tower.drawn_tokens()["a"]
+	check("a deck is aimed at by its top card, above the dot", drawn["at"].y < line["tokens"]["a"]["at"].y * Line.SCALE, drawn)
+	check("a click on the deck's top card finds its dot", Line.token_at(tower.drawn_tokens(), drawn["at"]) == "a")
+	check("the base dot remains clickable under its deck", Line.token_at(tower.drawn_tokens(), drawn["base"]) == "a")
+	# Opened, a dot's cards stand in a row beside it; two dots side by side do not overlap.
+	var sizes := { "au": Vector2(400, 300), "rv": Vector2(400, 300), "x": Vector2(400, 300) }
+	var beside := FloorPlan.beside_dots([{ "at": Vector2(100, 0), "cards": ["rv", "au"] }, { "at": Vector2(110, 0), "cards": ["x"] }], sizes)
+	check("an opened dot's cards stand in a row from beside the dot", beside["rv"].position == Vector2(100, 0) and beside["au"].position == Vector2(100 + 400 + FloorPlan.KID_GAP, 0), beside)
+	check("a second opened dot's row moves clear of the first", not beside["x"].intersects(beside["rv"]) and not beside["x"].intersects(beside["au"]), beside)
+
+
 func line_tests() -> void:
 	var drawing := { "width": 400, "height": 100, "wires": [], "blocks": [
 		{ "id": "queue", "kind": "source", "x": 10, "y": 10, "w": 100, "h": 44 },
@@ -537,30 +571,10 @@ func line_tests() -> void:
 	check("a covered node stands at its composite", Rect2(250, 10, 80, 40).has_point(places["c"]["at"]))
 	check("a token at no block, or at a block the drawing lacks, has no place", not places.has("b") and not places.has("x"))
 
-	var sizes := { "t1": Vector2(1000, 800), "t2": Vector2(1000, 800), "t3": Vector2(1000, 800), "t9": Vector2(10, 10) }
-	var box := { "tokens": [token("a", "author", "t1"), token("b", "author", "t2"), token("c", "check", "t3"),
-		token("d", "queue", "absent"), token("e", null, "t9")] }
-	var placed := Line.card_places(box, drawing, sizes, Line.SCALE)
-	var cards: Dictionary = placed["cards"]
-	check("a card per token terminal the canvas has, at a drawn block", cards.keys().size() == 3 and not cards.has("t9"), cards.keys())
-	check("cards keep their token's block", cards["t1"]["block"] == "author" and cards["t3"]["block"] == "pair")
-	var below := true
-	var rects := []
-	for t in cards:
-		rects.append(Rect2(cards[t]["at"], sizes[t]))
-		below = below and cards[t]["at"].y >= 100 * Line.SCALE
-	check("cards stand below the drawing", below)
-	var overlap := false
-	for i in rects.size():
-		for j in range(i + 1, rects.size()):
-			overlap = overlap or rects[i].intersects(rects[j])
-	check("cards do not overlap", not overlap)
-	check("the line holds its cards", Rect2(Vector2.ZERO, placed["size"]).encloses(FloorPlan.bounds(rects)))
+	dot_tests(drawing)
 
 	check("a line in a wide region is drawn at full scale", Line.fit_scale(drawing, 1e6) == Line.SCALE)
 	check("a line in a narrow region is drawn as wide as the region", is_equal_approx(Line.fit_scale(drawing, 1000.0) * 400.0, 1000.0))
-	var small := Line.card_places(box, drawing, sizes, 2.0)
-	check("a smaller line's cards stand under its smaller drawing", small["cards"].values().all(func(c): return c["at"].y >= 100 * 2.0 and c["at"].y < 100 * Line.SCALE), small["cards"])
 	var widths := { "w1": Vector2(300, 10), "w2": Vector2(500, 10) }
 	check("a strip is as wide as its columns and the gap", FloorPlan.strip_width(["w1", "w2"], widths, terms([term("w1", ""), term("w2", "")])) == 800 + FloorPlan.GAP)
 
@@ -606,7 +620,7 @@ func scene_tests() -> void:
 		"boxes": boxes, "factory": factory, "lines": {
 			"foreman": { "drawing": drawing, "origin": Vector2.ZERO, "scale": Line.SCALE, "tokens": Line.token_places(box, drawing) },
 			"idle": { "drawing": drawing, "origin": regions["b"].position, "scale": 0.25, "tokens": Line.token_places({ "tokens": idle_tokens }, drawing) } },
-		"terminals": terminals, "places": { "t1": Rect2(0, 500, 50, 50) }, "live": {}, "selected": "", "groups": [] })
+		"terminals": terminals, "places": { "t1": Rect2(0, 500, 50, 50) }, "live": {}, "selected": "" })
 	var heights := {}
 	for tower in built["towers"]:
 		heights[tower["id"]] = tower["height"]
@@ -1343,8 +1357,7 @@ func family_tests() -> void:
 	check("a loop of parents leaves both standing", FloorPlan.split_family(loop)["roots"].size() == 2)
 	var placed_spot := FloorPlan.no_spots()
 	placed_spot["terminals"][Terminals.key_of(all["t4"])] = Vector2.ZERO
-	check("a placed sub-agent stands alone", FloorPlan.split_family(all, {}, placed_spot)["roots"].has("t4"))
-	check("a sub-agent of a belt card stands alone", FloorPlan.split_family(all, { "t1": Vector2.ZERO })["roots"].has("t2"))
+	check("a placed sub-agent stands alone", FloorPlan.split_family(all, placed_spot)["roots"].has("t4"))
 
 	var sizes := Cell.sizes_of(all, 14)
 	var placed := FloorPlan.arrange_family(all, sizes)

@@ -1,5 +1,5 @@
-## One project's line on the canvas: where its tokens and its agents' cards
-## go, from a Factory value (`factory-view.ts`) and the project's laid-out
+## One project's line on the canvas: where its tokens go and which agents
+## stand on each token's dot, from a Factory value (`factory-view.ts`) and the project's laid-out
 ## drawing (`DrawingView`, from the Pipeline stream). Pure.
 ##
 ## foreman places each block (the drawing's x, y, w, h) and each task (the
@@ -9,15 +9,14 @@
 ## long pipeline does not make its region wider than its terminals.
 extends RefCounted
 
+const Terminals := preload("res://src/terminals.gd")
+
 ## The largest scale a line is drawn at: a block is then about as wide as the
 ## card of the agent working at it. A short line in a wide region stops here.
 const SCALE := 8.0
 ## A token's side, in drawing pixels, when its block has room (the herdr
 ## floor's TOKEN).
 const TOKEN := 12.0
-## How far below the drawing the agents' cards stand, and the gap between two.
-const CARD_DROP := 400.0
-const CARD_GAP := 60.0
 
 
 ## The scale that draws `drawing` `width` world units wide, at most SCALE.
@@ -79,6 +78,45 @@ static func token_places(box: Dictionary, drawing: Dictionary) -> Dictionary:
 	return out
 
 
+## Drawn task key -> the live terminal named by the token, if any.
+static func drawn_tasks(box: Dictionary, drawing: Dictionary) -> Dictionary:
+	var drawn := {}
+	for token in box["tokens"]:
+		if block_of(drawing, token["node"]) != null:
+			drawn[token["key"]] = token["terminal"]
+	return drawn
+
+
+## A token's explicit terminal takes precedence over its label, then ancestry.
+## A hand terminal with no drawn task stays in the strip.
+static func dot_agents(drawn: Dictionary, terminals: Dictionary) -> Dictionary:
+	var owner := {}
+	for key in drawn:
+		if drawn[key] != null and terminals.has(drawn[key]):
+			owner[drawn[key]] = key
+	for address in terminals:
+		var task := Terminals.task_of(terminals[address])
+		if drawn.has(task) and not owner.has(address):
+			owner[address] = task
+	var out := {}
+	for address in terminals:
+		var key := _nearest_task(address, terminals, owner)
+		if key != "":
+			out.get_or_add(key, []).append(address)
+	return out
+
+
+## Stop after at most one visit per terminal, even when parents form a cycle.
+static func _nearest_task(address: String, terminals: Dictionary, owner: Dictionary) -> String:
+	for i in terminals.size():
+		if owner.has(address):
+			return owner[address]
+		if not terminals.has(address):
+			break
+		address = Terminals.parent_of(terminals[address])
+	return ""
+
+
 ## The token whose square holds `point`, '' when none does. `drawn` is
 ## { key: { at: Vector2, side: float } }: each token's centre and side, as drawn
 ## (`Stage.drawn_tokens`), in the space `point` is in. `slack` grows every
@@ -90,14 +128,14 @@ static func token_at(drawn: Dictionary, point: Vector2, slack := 0.0) -> String:
 	var keys := drawn.keys()
 	keys.sort()
 	for key in keys:
-		var at: Vector2 = drawn[key]["at"]
 		var half: float = drawn[key]["side"] * 0.5 + slack
-		if absf(point.x - at.x) > half or absf(point.y - at.y) > half:
-			continue
-		var distance := point.distance_squared_to(at)
-		if distance < best_distance:
-			best = key
-			best_distance = distance
+		for at in drawn[key].get("centres", [drawn[key]["at"]]):
+			if absf(point.x - at.x) > half or absf(point.y - at.y) > half:
+				continue
+			var distance := point.distance_squared_to(at)
+			if distance < best_distance:
+				best = key
+				best_distance = distance
 	return best
 
 
@@ -130,90 +168,3 @@ static func elapsed_text(started_at, now: float) -> String:
 	if hours < 24:
 		return "%dh %dm" % [hours, minutes % 60]
 	return "%dd %dh" % [hours / 24, hours % 24]
-
-
-## Where the card of each token's agent stands, in world units from the
-## line's top-left, with the drawing drawn `scale` times larger:
-## { terminal: { at: Vector2, block: id } }, and the leader from each block
-## with cards to the top of its cards. Cards stand in a group under their
-## block, the group's middle under the block's middle, pushed right only as
-## far as it takes to clear the group before it. `sizes` holds the card size
-## of each terminal the canvas has; a token whose terminal is not there, or
-## whose block the drawing lacks, has no card.
-## Returns { cards, leaders: [{ block, from, to }], size }.
-static func card_places(box: Dictionary, drawing: Dictionary, sizes: Dictionary, scale: float) -> Dictionary:
-	var top := float(drawing["height"]) * scale + CARD_DROP
-	var cards := {}
-	var leaders := []
-	var right := -INF
-	var size := Vector2(float(drawing["width"]), float(drawing["height"])) * scale
-	for group in _card_groups(box, drawing, sizes):
-		var id: String = group["block"]["id"]
-		var grid: Dictionary = group["grid"]
-		var left := maxf(_mid_x(group["block"]) * scale - grid["size"].x * 0.5, right + CARD_GAP)
-		for terminal in group["terminals"]:
-			cards[terminal] = { "at": Vector2(left, top) + grid["places"][terminal], "block": id }
-		var block_rect := rect_of(group["block"])
-		leaders.append({
-			"block": id,
-			"from": Vector2(block_rect.get_center().x, block_rect.end.y) * scale,
-			"to": Vector2(left + grid["size"].x * 0.5, top),
-		})
-		right = left + grid["size"].x
-		size = size.max(Vector2(right, top + grid["size"].y))
-	return { "cards": cards, "leaders": leaders, "size": size }
-
-
-## How wide the line's agent cards stand when their groups stand side by
-## side: the least width the line is drawn at, so its cards stay under it.
-static func cards_width(box: Dictionary, drawing: Dictionary, sizes: Dictionary) -> float:
-	var width := 0.0
-	for group in _card_groups(box, drawing, sizes):
-		width += (CARD_GAP if width > 0.0 else 0.0) + group["grid"]["size"].x
-	return width
-
-
-## The groups of agent cards, one per block with cards, in the order of their
-## blocks along the line: [{ block, terminals, grid }].
-static func _card_groups(box: Dictionary, drawing: Dictionary, sizes: Dictionary) -> Array:
-	var by_block := {}
-	for token in box["tokens"]:
-		var terminal = token["terminal"]
-		var block = block_of(drawing, token["node"])
-		if terminal == null or block == null or not sizes.has(terminal):
-			continue
-		if not by_block.has(block["id"]):
-			by_block[block["id"]] = { "block": block, "terminals": [] }
-		if terminal not in by_block[block["id"]]["terminals"]:
-			by_block[block["id"]]["terminals"].append(terminal)
-	var groups := by_block.values()
-	groups.sort_custom(func(a, b): return _mid_x(a["block"]) < _mid_x(b["block"]))
-	for group in groups:
-		group["terminals"].sort()
-		group["grid"] = _grid(group["terminals"], sizes)
-	return groups
-
-
-static func _mid_x(block: Dictionary) -> float:
-	return float(block["x"]) + float(block["w"]) * 0.5
-
-
-## A group's cards in rows of about the square root of their count.
-static func _grid(members: Array, sizes: Dictionary) -> Dictionary:
-	var per_row := maxi(1, ceili(sqrt(members.size())))
-	var places := {}
-	var x := 0.0
-	var y := 0.0
-	var row_h := 0.0
-	var width := 0.0
-	for i in members.size():
-		if i > 0 and i % per_row == 0:
-			x = 0.0
-			y += row_h + CARD_GAP
-			row_h = 0.0
-		var s: Vector2 = sizes[members[i]]
-		places[members[i]] = Vector2(x, y)
-		x += s.x + CARD_GAP
-		width = maxf(width, x - CARD_GAP)
-		row_h = maxf(row_h, s.y)
-	return { "places": places, "size": Vector2(width, y + row_h) }

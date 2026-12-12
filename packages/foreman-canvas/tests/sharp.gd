@@ -61,6 +61,11 @@ func _init() -> void:
 	# shows: near the bottom right, where its program's name is not.
 	canvas.set_process(false)
 	card.go_dark()
+	card.go_live(14)
+	card.go_live(16)
+	var pending: SceneTreeTimer = card._next["timer"]
+	card.go_dark()
+	check("hiding a card cancels the pending font swap", not pending.timeout.is_connected(card._swap))
 	await frames(3)
 	var dark := root.get_texture().get_image()
 	var corner: Vector2 = (root.get_final_transform() * card.get_global_transform_with_canvas()) * (card.size() - Vector2(40, 40))

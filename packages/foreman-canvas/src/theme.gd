@@ -75,7 +75,6 @@ const THEMES := {
 			"token_landed": "cyan",
 			"typing": "bright_yellow",
 			"close": "red",
-			"leader": "yellow",
 			"block_edge": "bright_black",
 			"error": "bright_red",
 		},

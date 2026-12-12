@@ -96,8 +96,61 @@ func _init() -> void:
 	await until("the card is gone", func(): return not canvas.cards.has("s1"))
 	check("a selected card that closes clears the selection", canvas.selection.is_empty(), canvas.selection)
 
+	await decks(stub)
 	print("%d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
+
+
+func decks(stub: Node) -> void:
+	var author := { "address": "author", "cols": 80, "rows": 24, "cwd": "/w/demo", "status": { "state": "working" }, "labels": { "where": "demo / author", "fm.task": "ts-1" } }
+	var reviewer := author.duplicate(true)
+	reviewer["address"] = "reviewer"
+	reviewer["labels"]["where"] = "demo / reviewer"
+	reviewer["status"]["state"] = "blocked"
+	stub.terminals = { "author": author, "reviewer": reviewer }
+	stub.changed.emit(stub.terminals)
+	check("a blocked reviewer opens both agents", canvas.cards.size() == 2 and canvas.dots.get("ts-1") == ["author", "reviewer"])
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	send(esc)
+	stub.changed.emit(stub.terminals)
+	check("Esc hides the cards until attention changes, preserving the feed", canvas.cards.is_empty() and stub.terminals.size() == 2 and canvas.dots.size() == 1)
+	canvas.fit(Rect2(canvas.belts["demo"]["origin"], canvas.belts["demo"]["size"]), true)
+	canvas.rest_camera()
+	await process_frame
+	var at := dot_on_screen("ts-1")
+	send(button(at, true))
+	send(button(at, false))
+	check("clicking the deck opens both cards, reviewer nearest the dot", canvas.places.has("reviewer") and canvas.places.has("author") and canvas.places.reviewer.end.x < canvas.places.author.position.x, canvas.places)
+	check("opened cards stand above block towers", canvas.cards.has("reviewer") and canvas.cards.reviewer.z_index > canvas.towers.z_index)
+	check("neither card entered a strip or saved place", canvas.strips.get("demo", []).is_empty() and canvas.spots.terminals.is_empty())
+	send(button(Vector2(12, 850), true))
+	send(button(Vector2(12, 850), false))
+	check("clicking elsewhere closes the deck", canvas.cards.is_empty())
+	check("J reopens the deck and fits the reviewer", canvas.attention.jump() and canvas.cards.size() == 2 and canvas.goal_pos == canvas.places.reviewer.get_center())
+	canvas.show_dots([])
+	var mark: Vector2 = canvas.world_to_screen(canvas.world.mark_centre(canvas._box_of("demo")))
+	send(button(mark, true))
+	send(button(mark, false))
+	check("the project attention mark reopens its deck", canvas.cards.size() == 2)
+	canvas.show_dots([])
+	author["status"]["state"] = "blocked"
+	stub.changed.emit(stub.terminals)
+	check("another agent can raise the same deck", canvas.cards.size() == 2)
+	canvas.show_dots([])
+	reviewer.status.state = "done"
+	reviewer.turn = 2
+	stub.changed.emit(stub.terminals)
+	check("an unseen completed turn opens the deck again", canvas.cards.size() == 2)
+	check("focus reaches the opened terminal", canvas.focus_terminal("author") and canvas.typing_card == "author")
+	stub.terminals = { "replacement": { "address": "replacement", "cwd": "/w/demo" } }
+	var reading := _factory()
+	reading.boxes[0].tokens[0].terminal = "replacement"
+	canvas._on_factory(reading)
+	check("an open task follows its replacement terminal", canvas.opened.has("ts-1") and canvas.cards.keys() == ["replacement"] and canvas.typing_card == "")
+	canvas._on_factory(_factory())
+	check("no agent closes the deck and frees the terminal", canvas.opened.is_empty() and canvas.places.has("replacement"))
 
 
 ## Waits for `ready`, a bounded number of frames, and says what it waited for if it never came.

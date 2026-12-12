@@ -145,10 +145,9 @@ func check_reading(factory: Dictionary, project: String, shown: Dictionary) -> v
 	var drawn_all: Dictionary = canvas.drawn_tokens()
 	var s: float = line["scale"]
 	check("%s's line fits its region" % project, s <= Line.SCALE and line["size"].x <= canvas._box_of(project)["rect"].size.x + 1.0, [s, line["size"], canvas._box_of(project)["rect"]])
-	var by_terminal := {}
 	for token in box["tokens"]:
 		var block = _block(drawing, token["node"])
-		var drawn: Vector2 = drawn_all[token["key"]]["at"] if drawn_all.has(token["key"]) else Vector2.INF
+		var drawn: Vector2 = drawn_all[token["key"]]["base"] if drawn_all.has(token["key"]) else Vector2.INF
 		if token["node"] == null:
 			tokens_off += 1
 			check("token at no block is not drawn", drawn == Vector2.INF, token["key"])
@@ -160,37 +159,21 @@ func check_reading(factory: Dictionary, project: String, shown: Dictionary) -> v
 		var rect := _scaled(block, s)
 		check("token inside its block", drawn != Vector2.INF and rect.has_point(drawn - origin),
 			"%s at %s, block %s %s" % [token["key"], drawn, block["id"], rect])
-		if token["terminal"] != null:
-			by_terminal[token["terminal"]] = block
-	# Every card on the line, in both directions.
-	var on_line: Dictionary = line["blocks"]
-	for terminal in by_terminal:
-		if not stub.terminals.has(terminal):
-			continue
-		cards_checked += 1
-		var block: Dictionary = by_terminal[terminal]
-		check("card %s on the line" % terminal, on_line.has(terminal) and canvas.cards.has(terminal))
-		if not on_line.has(terminal) or not canvas.cards.has(terminal):
-			continue
-		check("card %s at its token's block" % terminal, on_line[terminal]["block"] == block["id"],
-			"%s, token at %s" % [on_line[terminal]["block"], block["id"]])
-		var card_rect: Rect2 = canvas.places[terminal]
-		check("card %s stands below the drawing" % terminal,
-			card_rect.position.y >= origin.y + float(drawing["height"]) * s, card_rect)
-		var leader_ok := false
-		for leader in line["leaders"]:
-			if leader["block"] == block["id"] and _scaled(block, s).grow(1.0).has_point(leader["from"]):
-				leader_ok = leader["to"].y <= card_rect.position.y - origin.y + 1.0
-		check("a leader joins card %s to its block" % terminal, leader_ok)
-	for terminal in on_line:
-		check("card %s on the line is a token's terminal" % terminal, by_terminal.has(terminal),
-			"no token of %s names it" % project)
+		var terminal = token["terminal"]
+		if terminal != null and stub.terminals.has(terminal):
+			cards_checked += 1
+			check("agent %s stands on its token" % terminal, canvas.dot_of.get(terminal) == token["key"])
 
 
-## Zooms to the toured line's cards and checks that each card that goes live
-## attaches to the terminal its token names.
+func toured_cards() -> Array:
+	var project := toured()
+	return canvas.dot_of.keys().filter(func(address): return canvas.project_of.get(address) == project)
+
+
+## Open the toured line's decks and verify each live card's attachment.
 func check_live_cards() -> void:
-	var on_line: Dictionary = canvas.belts.get(toured(), {}).get("blocks", {})
+	canvas.show_dots(canvas.belts.get(toured(), {}).get("tokens", {}).keys())
+	var on_line := toured_cards()
 	if on_line.is_empty():
 		return
 	var rects := []
@@ -243,8 +226,8 @@ func tour(out: String) -> void:
 	check_stands(factory)
 	var project := toured()
 	var centre: Vector2 = canvas._box_of(project).get("rect", Rect2()).get_center()
-	var cards: Dictionary = canvas.belts.get(project, {}).get("blocks", {})
-	var at_card: Vector2 = centre if cards.is_empty() else canvas.places[cards.keys()[0]].get_center()
+	var cards := toured_cards()
+	var at_card: Vector2 = centre if cards.is_empty() else canvas.places[cards[0]].get_center()
 	for one in bands():
 		look(one[1], centre if one[0] in [Bands.OVERVIEW, Bands.FLOOR] else at_card)
 		await frames(20)
@@ -258,7 +241,7 @@ func tour(out: String) -> void:
 		check_labels(band, project)
 		shot(out, "%d-%s" % [bands().find(one) + 1, band.replace(":", "to")])
 	if not cards.is_empty():
-		canvas.fit(canvas.places[cards.keys()[0]], true)
+		canvas.fit(canvas.places[cards[0]], true)
 		await frames(90)
 		shot(out, "5-card")
 	await shoot_deck(out)

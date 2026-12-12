@@ -40,8 +40,7 @@
 ## Every project's box shows its pipeline as a production line, from
 ## foreman's UI contract (`ui_client.gd`): the Factory stream says where each
 ## task stands, one Pipeline stream per project where each block is, and the
-## card of each task's agent stands under its block, joined by the token's
-## `terminal`. A line is drawn to fit its project's region. The canvas keeps
+## agents of each task form a deck on its dot. A line fits its region. The canvas keeps
 ## only the latest value of each stream.
 extends Node2D
 
@@ -130,7 +129,15 @@ var selection := {}
 var selected: String:
 	get:
 		return selection["address"] if selection.get("_tag") == "Card" else ""
-var task_groups := []      # [{ task, project, anchor }] from FloorPlan.task_groups
+## The task agents on each drawn dot, bottom to top (`Line.dot_agents` in
+## `FloorPlan.deck_order`), by token key; and each of those agents' key.
+var dots := {}
+var dot_of := {}
+## The dots whose agents' cards stand open beside them, by token key. A dot
+## opens when clicked, and by itself when one of its agents comes to need the
+## operator; Esc (fit) or a click anywhere but its cards closes them.
+var opened := {}
+var _needing := {}         # address -> task, terminal identity and turn needing attention
 
 var factory := {}          # the latest Factory value
 ## project -> { stream: the Pipeline request id, drawing: its latest
@@ -244,17 +251,44 @@ func _check_headers() -> void:
 func _on_terminals(all: Dictionary) -> void:
 	feed_note = ""
 	var terminals: Dictionary = attention.observe(all)
+	_update_dots(terminals)
+	var fresh := _sync_cards(terminals)
+	_forget_stale(all)
+	var released := _released
+	_released = []
+	_let_go_widths(released)
+	_relayout(terminals, fresh)
+	_open_beside_focus(fresh.keys().filter(func(address): return not dot_of.has(address) and not _in_saved_strip(terminals[address])))
+	plugins.set_terminals(all)
+	if _awaited != "" and cards.has(_awaited):
+		fly_to_card(_awaited)
+		_awaited = ""
+		_fitted = true
+	elif not _fitted and not cards.is_empty():
+		_fitted = true
+		fit(_all_bounds(), true)
+
+
+## Only visible terminals own card nodes. A hidden terminal still participates
+## in attention, deck ordering and the lifetime of saved positions.
+func _sync_cards(terminals: Dictionary) -> Dictionary:
+	var visible_cards := _on_floor(terminals)
+	for key in opened:
+		for address in dots[key]:
+			visible_cards[address] = terminals[address]
 	for address in cards.keys():
-		if not terminals.has(address):
-			if address == typing_card:
-				typing_card = ""
-			if address == selected:
-				select("")
-			cards[address].go_dark()
-			cards[address].queue_free()
-			cards.erase(address)
+		if visible_cards.has(address):
+			continue
+		if address == typing_card:
+			typing_card = ""
+		if address == selected:
+			select("")
+		cards[address].go_dark()
+		world.remove_child(cards[address])
+		cards[address].queue_free()
+		cards.erase(address)
 	var fresh := {}
-	for address in terminals:
+	for address in visible_cards:
 		if not cards.has(address):
 			var card: Node2D = CardScript.new()
 			card.address = address
@@ -264,24 +298,53 @@ func _on_terminals(all: Dictionary) -> void:
 			world.add_child(card)
 			cards[address] = card
 			fresh[address] = true
-			card.set_record(terminals[address])
 			card.badge = _badges.get(address, {})
-		else:
-			cards[address].set_record(terminals[address])
-	_forget_stale(terminals)
-	var released := _released
-	_released = []
-	_let_go_widths(released)
-	_relayout(terminals, fresh)
-	_open_beside_focus(fresh.keys().filter(func(address): return not _in_saved_strip(terminals[address])))
-	plugins.set_terminals(all)
-	if _awaited != "" and cards.has(_awaited):
-		fly_to_card(_awaited)
-		_awaited = ""
-		_fitted = true
-	elif not _fitted and not cards.is_empty():
-		_fitted = true
-		fit(_all_bounds(), true)
+		cards[address].set_record(terminals[address])
+	return fresh
+
+
+## Resolve parent chains across all projects before splitting the floor.
+## Dismissing a deck lasts until a new agent or turn needs attention.
+func _update_dots(terminals: Dictionary) -> void:
+	var drawn := {}
+	for box in factory.get("boxes", []):
+		var drawing: Dictionary = pipelines.get(box["project"], {}).get("drawing", {})
+		if not drawing.is_empty():
+			drawn.merge(Line.drawn_tasks(box, drawing))
+	dots = Line.dot_agents(drawn, terminals)
+	dot_of = {}
+	for key in dots:
+		dots[key] = FloorPlan.deck_order(dots[key], terminals)
+		for address in dots[key]:
+			dot_of[address] = key
+	if dot_of.has(_awaited):
+		opened[dot_of[_awaited]] = true
+	_pop_dots(terminals)
+
+
+func _pop_dots(terminals: Dictionary) -> void:
+	var needing := {}
+	for address in dot_of:
+		var record: Dictionary = terminals[address]
+		if Attention.needs_operator(record):
+			needing[address] = [dot_of[address], Terminals.key_of(record), Attention.turn_of(record)]
+			if _needing.get(address) != needing[address]:
+				opened[dot_of[address]] = true
+	_needing = needing
+	for key in opened.keys():
+		if not dots.has(key):
+			opened.erase(key)
+
+
+## Shows exactly the requested decks. Their cards have no saved floor places.
+func show_dots(keys: Array) -> void:
+	var next := {}
+	for key in keys:
+		if dots.has(key):
+			next[key] = true
+	if next != opened:
+		opened = next
+		_on_terminals(feed.terminals)
 
 
 ## The figures plugins put on cards changed.
@@ -318,20 +381,18 @@ func _on_factory(value: Dictionary) -> void:
 		pipelines[name] = { "stream": "", "drawing": {} }
 		pipelines[name]["stream"] = ui.stream("Pipeline", { "project": name, "flow": "across" }, func(shown): _on_pipeline(name, shown),
 			func(why): factory_note = "Pipeline %s: %s" % [name, why])
-	_relayout(feed.terminals)
+	# Which terminals stand on dots follows the readings, so the cards do too.
+	_on_terminals(feed.terminals)
 
 
 func _on_pipeline(name: String, shown: Dictionary) -> void:
 	if not pipelines.has(name):
 		return
 	pipelines[name]["drawing"] = shown["drawing"]
-	_relayout(feed.terminals)
+	_on_terminals(feed.terminals)
 
 
-## Each project's line for the latest readings (`_belt_of`), by project. A
-## line is as wide as the wider of its own agent cards side by side and its
-## project's strip (the roots with their sub-agents' columns, less the floats
-## and the cards of any line).
+## Each line fits the width of its project's strip, down to the minimum box width.
 func _belts_of(terminals: Dictionary, holds: Dictionary) -> Dictionary:
 	var out := {}
 	if factory.is_empty():
@@ -340,28 +401,22 @@ func _belts_of(terminals: Dictionary, holds: Dictionary) -> Dictionary:
 	var strip := _strips_of(terminals)
 	var slots := FloorPlan.slot_sizes(sizes, strip["kids"])
 	for name in pipelines:
-		var belt := _belt_of(name, pipelines[name]["drawing"], sizes, FloorPlan.strip_width(strip["roots"].get(name, []), slots, terminals, spots["strips"].get(name, [])))
+		var belt := _belt_of(name, pipelines[name]["drawing"], FloorPlan.strip_width(strip["roots"].get(name, []), slots, terminals, spots["strips"].get(name, [])))
 		if not belt.is_empty():
 			out[name] = belt
 	return out
 
 
 ## Each project's strip for the latest readings, before the floor is arranged
-## (the line's cards are the Factory's tokens' terminals): { kids, roots:
-## {project: [address]}, columns: {project: columns} }. A root on a line or
-## with a spot stands in no strip.
+## (`terminals` already leaves the task agents on dots out): { kids, roots:
+## {project: [address]}, columns: {project: columns} }. A root with a spot
+## stands in no strip.
 func _strips_of(terminals: Dictionary) -> Dictionary:
-	var on_lines := {}
-	if not factory.is_empty():
-		for box in factory["boxes"]:
-			for token in box["tokens"]:
-				if token["terminal"] != null:
-					on_lines[token["terminal"]] = true
-	var family := FloorPlan.split_family(terminals, on_lines, spots)
+	var family := FloorPlan.split_family(terminals, spots)
 	var roots := {}
 	for address in family["roots"]:
 		var record: Dictionary = terminals[address]
-		if not on_lines.has(address) and not spots["terminals"].has(Terminals.key_of(record)):
+		if not spots["terminals"].has(Terminals.key_of(record)):
 			roots.get_or_add(Terminals.project_of(record), []).append(address)
 	var columns := {}
 	for project in roots:
@@ -380,26 +435,18 @@ func _holds(terminals: Dictionary) -> Dictionary:
 
 
 ## One project's line, or {} until its drawing has arrived: the scale that
-## fits it to its region (`rows` wide, or as wide as its own cards, at least
-## a box's least width), its size, each agent card's offset, the leaders and
-## tokens.
-func _belt_of(name: String, drawing: Dictionary, sizes: Dictionary, rows: float) -> Dictionary:
+## fits it to its region (`rows` wide, at least a box's least width), its size
+## and its tokens.
+func _belt_of(name: String, drawing: Dictionary, rows: float) -> Dictionary:
 	var box = Line.box_of(factory, name)
 	if drawing.is_empty() or box == null:
 		return {}
-	var scale := Line.fit_scale(drawing, maxf(FloorPlan.MIN_BOX_W, maxf(rows, Line.cards_width(box, drawing, sizes))))
-	var placed := Line.card_places(box, drawing, sizes, scale)
-	var offsets := {}
-	for address in placed["cards"]:
-		offsets[address] = placed["cards"][address]["at"]
+	var scale := Line.fit_scale(drawing, maxf(FloorPlan.MIN_BOX_W, rows))
 	return {
 		"drawing": drawing,
 		"scale": scale,
-		"size": placed["size"],
+		"size": Vector2(float(drawing["width"]), float(drawing["height"])) * scale,
 		"origin": Vector2.ZERO,
-		"cards": offsets,
-		"blocks": placed["cards"],
-		"leaders": placed["leaders"],
 		"tokens": Line.token_places(box, drawing),
 	}
 
@@ -408,12 +455,12 @@ func _belt_of(name: String, drawing: Dictionary, sizes: Dictionary, rows: float)
 ## stood somewhere slides, so a terminal joining a project visibly makes room.
 func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	terminals = attention.without_settled(terminals)
-	var holds := _holds(terminals)
-	for address in terminals:
-		if cards.has(address):
-			cards[address].held = holds.get(Terminals.key_of(terminals[address]), Vector2i.ZERO)
-	belts = _belts_of(terminals, holds)
-	var placed := _arranged(terminals, spots)
+	var standing := _on_floor(terminals)
+	var holds := _holds(standing)
+	for address in cards:
+		cards[address].held = holds.get(Terminals.key_of(cards[address].record), Vector2i.ZERO)
+	belts = _belts_of(standing, holds)
+	var placed := _arranged(standing, spots)
 	places = placed["cards"]
 	project_boxes = placed["projects"]
 	project_of = placed["project_of"]
@@ -421,12 +468,14 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	root_of = placed["root_of"]
 	decks = placed["decks"]
 	stacked = placed["stacked"]
-	task_groups = FloorPlan.task_groups(terminals, placed, spots, belts)
 	for box in project_boxes:
 		if belts.has(box["name"]):
 			belts[box["name"]]["origin"] = box["origin"] + Vector2(0, _header_of(box["name"]))
+	_place_opened()
 	for address in places:
 		var card: Node2D = cards[address]
+		# Towers are siblings of Ground. Child order alone cannot lift a card above them.
+		card.z_index = 1 if dot_of.has(address) else 0
 		var to: Vector2 = places[address].position
 		# What the hand moves follows it at once, not 0.35 s behind.
 		if fresh.has(address) or address == _dragging or root_of.get(address) == _dragging or (_moving != "" and project_of[address] == _moving):
@@ -441,8 +490,41 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	_show_floor(terminals)
 
 
-## `FloorPlan.arrange_family` for `terminals` (the settled ones already left
-## out) with the operator's places `with`, for this window and the latest lines.
+## `terminals` less the task agents on dots (`dot_of`), which stand beside
+## their dots, not in a region.
+func _on_floor(terminals: Dictionary) -> Dictionary:
+	var out := terminals.duplicate()
+	for address in dot_of:
+		out.erase(address)
+	return out
+
+
+## Stands each opened dot's cards in a row just right of the dot, the one on
+## top of its deck first (`FloorPlan.beside_dots`), in its line's project.
+func _place_opened() -> void:
+	var rows := []
+	for key in opened:
+		var at := token_world_position(key)
+		var shown: Array = dots[key].duplicate()
+		var project := line_of_token(key)
+		var belt: Dictionary = belts[project]
+		shown.reverse()
+		rows.append({ "at": at + Vector2(belt["tokens"][key]["side"] * belt["scale"] + FloorPlan.GAP, 0), "cards": shown, "project": project })
+	var sizes := {}
+	for row in rows:
+		for address in row["cards"]:
+			sizes[address] = cards[address].size()
+	var beside := FloorPlan.beside_dots(rows, sizes)
+	for row in rows:
+		for address in row["cards"]:
+			places[address] = beside[address]
+			stacked[address] = beside[address]
+			project_of[address] = row["project"]
+
+
+## `FloorPlan.arrange_family` for `terminals` (the settled ones and the task
+## agents on dots already left out) with the operator's places `with`, for
+## this window and the latest lines.
 func _arranged(terminals: Dictionary, with: Dictionary) -> Dictionary:
 	var screen := get_viewport_rect().size
 	return FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, _holds(terminals)), with, screen.x / screen.y, belts, plugins.world_headers(), _known_projects(), tilt > 0.0)
@@ -478,15 +560,15 @@ func _show_floor(terminals: Dictionary) -> void:
 			live[address] = true
 	_scene = FloorScene.build({
 		"boxes": project_boxes, "factory": factory, "needs": {}, "lines": belts,
-		"terminals": terminals, "places": places, "live": live, "selected": selected, "groups": task_groups,
-		"decks": decks,
+		"terminals": terminals, "places": places, "live": live, "selected": selected,
+		"decks": decks, "dots": dots,
 	})
 	var placed := {}
 	for box in project_boxes:
 		placed[box["name"]] = _is_placed(box["name"])
 	world.show_floor({
 		"boxes": project_boxes, "states": Attention.project_states(feed.terminals), "belts": _scene["belts"],
-		"lines": belts.values(), "groups": task_groups, "placed": placed, "tilt": tilt, "zoom": zoom,
+		"lines": belts.values(), "placed": placed, "tilt": tilt, "zoom": zoom,
 	})
 	_stand_towers()
 	_labelled = []
@@ -494,6 +576,14 @@ func _show_floor(terminals: Dictionary) -> void:
 
 func _stand_towers() -> void:
 	towers.show_towers(_scene["towers"], _xf, tilt)
+	# Counts follow the lifted top, including while the floor flattens.
+	if dots.is_empty():
+		return
+	var drawn := drawn_tokens()
+	for label in _scene["labels"]:
+		if label.has("dot"):
+			var dot: Dictionary = drawn[label["dot"]]
+			label["at"] = _xf_inv * (dot["at"] + Vector2.RIGHT * dot["side"] * 0.75)
 
 
 ## Lays the labels and the plugins' world views out again when the camera, the
@@ -603,11 +693,12 @@ func pan_to_project(name: String) -> bool:
 	return false
 
 
-## Only the displayed pipeline has dots. Other tasks belong to their project box.
+## A task without a drawn dot belongs to its project box.
 func pan_to_task(name: String, id: String) -> void:
 	apply_selection({ "_tag": "Task", "project": name, "id": id })
 	var point := token_world_position(id)
-	if name == project and point.is_finite():
+	if name == line_of_token(id) and point.is_finite():
+		show_dots([id])
 		fit(Rect2(point, Vector2.ZERO).grow(500.0))
 	else:
 		pan_to_project(name)
@@ -621,10 +712,13 @@ func _project_under(point: Vector2) -> String:
 	return ""
 
 
-## Flies the camera to a terminal's card. False when the floor has no such card.
+## Flies the camera to a terminal's card, opening its dot first when it is a
+## task's agent. False when the floor has no such card.
 ## A card fills the window only on the flat floor, where a deck is a stack, so
 ## the camera aims at the card's stacked place.
 func fly_to_card(address: String) -> bool:
+	if dot_of.has(address):
+		show_dots([dot_of[address]])
 	if not stacked.has(address):
 		return false
 	fit(stacked[address])
@@ -1094,6 +1188,8 @@ func _on_button(event: InputEventMouseButton) -> void:
 			if hit == "" and _click_stand(event.position):
 				return
 			if hit != "":
+				if not dot_of.has(hit):
+					show_dots([])
 				var local: Vector2 = at - cards[hit].position
 				if cards[hit].close_rect().has_point(local):
 					# A double-click is two clicks; it must not arm and confirm at once.
@@ -1104,7 +1200,6 @@ func _on_button(event: InputEventMouseButton) -> void:
 					_resizing = hit
 					world.move_child(cards[hit], -1)
 					return
-			if hit != "":
 				select(hit)
 			if event.double_click:
 				if hit == "" or not fly_to_card(hit):
@@ -1223,6 +1318,7 @@ func _run_action(action: String, card: String) -> void:
 			if cards.has(card):
 				type_into(card)
 		"fit":
+			show_dots([])
 			fit(_all_bounds())
 		"crt":
 			crt = not crt
@@ -1343,15 +1439,22 @@ func tower_at(at: Vector2, kind: String) -> Dictionary:
 
 
 ## A press on a stack of tokens: a dot selects its task (the plugins' task card
-## opens on it), a block selects itself, a project's tower selects the project.
+## opens on it) and opens or closes its deck, a block selects itself, a
+## project's tower selects the project.
 ## All stop typing. False when none is there.
 func _click_stand(at: Vector2) -> bool:
+	var marked: String = world.attention_at(screen_to_world(at))
+	if marked != "":
+		type_into("")
+		return attention.jump(marked)
 	var key := _dot_at(at)
 	if key != "":
 		type_into("")
 		block_selected = ""
 		set_selection({ "_tag": "Task", "id": key, "project": line_of_token(key) })
+		show_dots([] if opened.has(key) else [key])
 		return true
+	show_dots([])
 	var block := tower_at(at, "block")
 	if not block.is_empty():
 		type_into("")
@@ -1394,20 +1497,23 @@ func _make_tip() -> void:
 
 ## The topmost card under a world point, or "".
 func _card_at(at: Vector2) -> String:
+	var hit := ""
 	for i in range(world.get_child_count() - 1, -1, -1):
 		var node := world.get_child(i)
-		if node.get_script() == CardScript and Rect2(node.position, node.frame_size()).has_point(at):
-			return node.address
-	return ""
+		if node.get_script() != CardScript or not Rect2(node.position, node.frame_size()).has_point(at):
+			continue
+		if hit == "" or node.z_index > cards[hit].z_index:
+			hit = node.address
+	return hit
 
 
 # --- placing projects and cards ----------------------------------------------
 
-## A press on a card's title bar. A card on the line stands where the line
+## A press on a card's title bar. An opened dot's card stands where its dot
 ## puts it, so its drag moves its project instead.
 func _begin_move(address: String, at: Vector2) -> void:
 	_move_project = project_of[address]
-	if FloorPlan.belt_cards(belts).has(address):
+	if dot_of.has(address):
 		_moving = _move_project
 		_drag_offset = at - _origin_of(_move_project)
 	else:
@@ -1492,7 +1598,7 @@ func _free_card_offset(key: String, want: Vector2) -> Vector2:
 	var candidates := FloorPlan.free_spots(size, origin + want, others).map(func(at): return at - origin)
 	candidates.sort_custom(func(a, b): return a.distance_squared_to(want) < b.distance_squared_to(want))
 	var before := _pinned_origins(project_boxes)
-	var shown: Dictionary = attention.without_settled(feed.terminals)
+	var shown := _on_floor(attention.without_settled(feed.terminals))
 	var trial := spots.duplicate(true)
 	for offset in candidates:
 		trial["terminals"][key] = offset
@@ -1575,7 +1681,7 @@ func _in_saved_strip(record: Dictionary) -> bool:
 ## project's strip. A float's spot is an offset from its project's placed
 ## origin, so floating places the project where it stands, as a drag does.
 func toggle_float(address: String) -> void:
-	if not cards.has(address) or FloorPlan.belt_cards(belts).has(address):
+	if not cards.has(address) or dot_of.has(address):
 		return
 	var key := Terminals.key_of(cards[address].record)
 	if spots["terminals"].has(key):
@@ -1771,7 +1877,7 @@ func _update_hud() -> void:
 		if cards[address].is_live():
 			live += 1
 	var line := "%d terminals in %d projects   %d live   %d%%   font %d   %s" % [
-		cards.size(), project_boxes.size(), live, roundi(zoom * 100.0), font_size, "CRT" if crt else ""]
+		feed.terminals.size(), project_boxes.size(), live, roundi(zoom * 100.0), font_size, "CRT" if crt else ""]
 	if typing_card != "":
 		line += "   typing into %s" % Terminals.title_of(cards[typing_card].record)
 	elif cards.has(selected):
@@ -1779,8 +1885,8 @@ func _update_hud() -> void:
 	elif selection.get("_tag") == "Task":
 		line += "   selected task %s" % selection["id"]
 	if not factory.is_empty():
-		line = "%d tasks on %d lines · %d of %d slots running · %d agent cards\n" % [
-			line_tokens(), belts.size(), int(factory["running"]), int(factory["slots"]), FloorPlan.belt_cards(belts).size()] + line
+		line = "%d tasks on %d lines · %d of %d slots running · %d agents on dots\n" % [
+			line_tokens(), belts.size(), int(factory["running"]), int(factory["slots"]), dot_of.size()] + line
 	if attention.summary() != "":
 		line = attention.summary() + "\n" + line
 	if plugins.note != "":
