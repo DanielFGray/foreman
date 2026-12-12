@@ -72,10 +72,11 @@ and `scopes`: a mode for any step on one epic or task, and `projects`: a
 project's `checkout` and `removing` registration, its own `paused`, its own
 mode for any step, which replace the default for that project's tasks only,
 and its `schedules` (recurring patterns filed from a template on a cadence). A paused project takes no step; slots stay
-fleet-wide, and an agent block's `slots` caps that block's running tasks inside
-them. `foreman policy`, `foreman schedule` and the Foreman pane write it
-through `updatePolicy`. `updatePolicy` refuses a caller inside a fleet
-worker's terminal (`Fleet.inWorker`), because any write, even a no-op change,
+fleet-wide, and an agent block's `slots` caps the tasks with an open run of
+foreman's at that block; a claim made outside foreman takes none. `foreman
+policy`, `foreman schedule` and the Foreman pane write it through
+`updatePolicy`. `updatePolicy` refuses a caller whose hc terminal, or a
+terminal it was started from, carries the fleet label (`Fleet.inWorker`), because any write, even a no-op change,
 re-encodes the file in the caller's schema. The dispatcher's own write passes
 because `serve` is not a worker terminal. The dispatcher reads it every pass, and
 writes only to drop a scope whose task or epic is closed or gone. It is a
@@ -293,7 +294,9 @@ one.
 
 An agent whose pane is idle without an exit is not stopped until it has sat
 idle for `stallGraceMinutes` (default 5), counted from the time hc reports
-for its last turn (`status_ms`). An interrupted turn, a harness that stopped
+for its last turn (`status_ms`). An agent whose directory holds a heavy
+command, running, waiting for a slot, or ended inside the window, is not
+stalled: it is waiting on that command (`docs/heavy.md`). An interrupted turn, a harness that stopped
 mid-task and an agent that forgot its exit all look like this, and the window
 lets the operator steer the pane by hand: typing starts a new turn, which
 resets the count. Past the window foreman stops the pane and keeps the
@@ -1002,8 +1005,9 @@ does not bound that: `busy` counts `working` and `blocked` (as corrected by the
 run record), so a settled agent
 frees its slot and keeps its process. Each settle path that has already written
 its record to the store therefore ends with `stopAgents`: the reviewer that
-returned work, the reviewer that stopped without an exit, and the reviewer
-waiting out a held project. An agent that named an exit is ended once its pane
+returned work, the reviewer that stopped without an exit, the reviewer
+waiting out a held project, and every live agent of a task that waits at a
+gate between blocks, except the author inside its coach window. An agent that named an exit is ended once its pane
 is idle, and the next tick places its task where the exit leads. For slots,
 dispatch and landing, a role whose newest run named an exit or closed is
 settled whatever its pane reports (`scopeRoster`): foreman's run record
@@ -1152,8 +1156,8 @@ Agents read, log and file tasks with `foreman show <id>`, `foreman log <id> -`,
 `foreman list -p <project>` and `foreman add`, which route through
 `ProjectTracker`, so no prompt names a tracker's own CLI. A worker files but
 never dispatches: starting agents is the operator's, so `foreman dispatch` and
-`foreman add --dispatch` refuse a caller whose hc terminal carries the fleet
-label (`Fleet.inWorker`), and `add` refuses before it files. `foreman policy`,
+`foreman add --dispatch` refuse a caller whose hc terminal, or a terminal it
+was started from, carries the fleet label (`Fleet.inWorker`), and `add` refuses before it files. `foreman policy`,
 `schedule` and `project` writes refuse a worker the same way.
 
 `foreman --skill` prints `src/skill.md`, read at runtime like the prompts, so
