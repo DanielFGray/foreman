@@ -4301,6 +4301,42 @@ describe("a drawn pipeline", () => {
     expect(rowsForView("working", reading).map((row) => row.detail)).toEqual([
       expect.stringContaining("held at climb"),
     ]);
+    expect(
+      publishedOf(reading, Option.none()).placements.find((row) => row.key === "ts-held")?.column,
+    ).toBe("fixing");
+  });
+
+  test("a returned review waiting at climb for a slot is one row, not a decision", async () => {
+    usePolicy(ALLOWED);
+    const world = new World(
+      item("ts-slotless", "in_progress", [], "test", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap", { ending: "returned", commit: "c1", open: false }),
+      ]),
+      item("ts-busy", "in_progress", [], "test", [authorRun("cheap")]),
+    );
+    world.workers.set("ts-busy", worker("ts-busy", "author", "working"));
+    world.branches.set("foreman/ts-slotless", {
+      branch: "foreman/ts-slotless",
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    const reading = await readingOf(world);
+
+    expect(reading.dispatches).toEqual([]);
+    expect(reading.decisions).toEqual([]);
+    expect(rowsForView("attention", reading)).toEqual([]);
+    expect(
+      rowsForView("working", reading)
+        .filter((row) => row.key === "ts-slotless")
+        .map((row) => row.detail),
+    ).toEqual([expect.stringContaining("held at climb")]);
+    expect(
+      publishedOf(reading, Option.none()).placements.find((row) => row.key === "ts-slotless")
+        ?.column,
+    ).toBe("fixing");
   });
 
   /** A task whose review returned on c1 a day ago, its author and reviewer panes idle and live. */
