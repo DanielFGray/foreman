@@ -67,7 +67,17 @@ var held := Vector2i.ZERO:
 	set(value):
 		if value != held:
 			held = value
+			if value == Vector2i.ZERO:
+				_asked.clear()
+			else:
+				_asked[value] = true
 			_sync_attach()
+## Every grid this card has held since its hold began. hc reports sizes in
+## order but late, so a report of one of them can be the card's own resize
+## arriving after the hold moved on (a zoom and its way back), never another
+## client's. Not pruned when a report matches the hold: the hold can return
+## to an earlier grid while a later one's report is still on its way.
+var _asked := {}
 ## The grid a corner drag is offering, drawn as an outline, or ZERO.
 var preview := Vector2i.ZERO:
 	set(value):
@@ -150,8 +160,8 @@ func set_record(next: Dictionary) -> void:
 	record = next
 	var now := Terminals.grid_of(record)
 	# Another client resized the terminal (an event changed its grid to one
-	# this card does not hold): the last one to size it wins, so let go.
-	if held != Vector2i.ZERO and now != before and now != held:
+	# this card never held): the last one to size it wins, so let go.
+	if held != Vector2i.ZERO and now != before and not _asked.has(now):
 		held = Vector2i.ZERO
 		released.emit(address)
 	_sync_attach()

@@ -193,7 +193,10 @@ not a fork build.
   size in `user://settings.json`), under the terminal's address and creation
   time, so a later terminal at the same address starts at its own size. When another client sizes the
   terminal, such as a herdr-app pane the operator typed in, the card lets go
-  and follows the terminal again.
+  and follows the terminal again. A client is "another" when hc reports a grid
+  the card never held during this hold: hc's reports arrive in order but late,
+  so a report of the card's own earlier size (a zoom's, after the zoom ended)
+  is not one.
 - **Zoom.** `<prefix> z` (`zoom_card`) zooms the card that types, else the
   selected one, as tmux zooms a pane. The card's terminal takes the grid that
   fills the window under the top bar, and the camera stands at 1:1 with the

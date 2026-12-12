@@ -85,13 +85,15 @@ func _init() -> void:
 		await until(func(): return grid_of(hc_get(address)) == zoomed, 5.0)
 		check("zoom sizes %s to the window" % address, zoomed != before and grid_of(hc_get(address)) == zoomed, [before, zoomed, grid_of(hc_get(address))])
 		canvas.toggle_zoom(address)
-		await until(func(): return grid_of(hc_get(address)) == before, 5.0)
+		# hc's reports reach the canvas late: wait until the card has had
+		# them all, so a late one cannot arrive after the check.
+		await until(func(): return grid_of(hc_get(address)) == before and Terminals.grid_of(canvas.cards[address].record) == before, 10.0)
 		check("zooming back sizes %s as before, and holds it" % address, grid_of(hc_get(address)) == before and canvas.cards[address].held == before, [before, grid_of(hc_get(address)), canvas.cards[address].held])
 
 	# Another client attaches at its own size: the newest attach wins, and the
 	# card lets go and follows.
 	var other := OS.create_process("python3", PackedStringArray(["-I", "-c", OTHER_CLIENT, idle]))
-	await until(func(): return card.held == Vector2i.ZERO, 6.0)
+	await until(func(): return card.held == Vector2i.ZERO and card.grid() == Vector2i(90, 25), 6.0)
 	check("another client's size releases the hold", card.held == Vector2i.ZERO and card.grid() == Vector2i(90, 25), [card.held, card.grid()])
 	check("the release is saved", not read_saved().get("held", {}).has(Terminals.key_of(card.record)), read_saved())
 	OS.kill(other)

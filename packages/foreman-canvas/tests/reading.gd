@@ -282,7 +282,8 @@ func zoom_tests(terminals: Dictionary) -> void:
 	var window: Vector2 = canvas.get_viewport_rect().size
 	var shown := Rect2(canvas.world_to_screen(r0.position), canvas.world_to_screen(r0.position + r0.size()) - canvas.world_to_screen(r0.position))
 	var cell: Vector2 = Cell.cell_px(canvas.font_size) + Cell.PAD
-	check("zoomed, the card's terminal takes more cols and rows", r0.grid().x > before.x and r0.grid().y > before.y and r0.held == r0.grid(), [before, r0.grid()])
+	var zoomed: Vector2i = r0.grid()
+	check("zoomed, the card's terminal takes more cols and rows", zoomed.x > before.x and zoomed.y > before.y and r0.held == zoomed, [before, zoomed])
 	check("zoomed, the card fills the window under the top bar", top > 0.0 and absf(shown.position.x) < 1.0 and absf(shown.position.y - top) < 1.0 and shown.end.x <= window.x + 0.5 and shown.end.y <= window.y + 0.5 and shown.end.x > window.x - cell.x and shown.end.y > window.y - cell.y, [shown, top, window])
 	var hidden: bool = ["hud.left", "hud.right", "hud.bottom"].all(func(n): return not plugins._slots[n].visible) and plugins._grips.values().all(func(g): return not g.visible)
 	check("zoomed, the HUD keeps only the top bar", hidden and plugins._slots["hud.top"].visible and "zoomed" in canvas.hud.text, canvas.hud.text)
@@ -297,6 +298,16 @@ func zoom_tests(terminals: Dictionary) -> void:
 	check("unzoomed, the card has its grid back, held so its terminal goes back too", r0.grid() == before and canvas.held.get(key) == before, [r0.grid(), canvas.held.get(key)])
 	check("unzoomed, the card stands where it stood and the camera too", canvas.places["r0"].position == place and canvas.goal_zoom == camera[0] and canvas.goal_pos == camera[1], [canvas.places["r0"].position, place])
 	check("unzoomed, the HUD is back", ["hud.left", "hud.right", "hud.bottom"].all(func(n): return plugins._slots[n].visible) and not ("zoomed" in canvas.hud.text))
+	# hc reports sizes in order, but late: the zoom's own size can reach the
+	# card after it is back at its grid. That is the card's own resize, not
+	# another client's, so the hold stays.
+	for grid in [zoomed, before]:
+		var late := terminals.duplicate()
+		late["r0"] = record("r0", grid.x, grid.y)
+		stub.terminals = late
+		stub.changed.emit(late)
+		await settle()
+	check("the zoom's own size, reported after the zoom ended, keeps the hold", r0.held == before and canvas.held.get(key) == before, [r0.held, canvas.held.get(key)])
 	# Another client sizes the zoomed terminal: the last to size it wins.
 	canvas.run_command("zoom_card", { "_tag": "Card", "address": "r0" })
 	await settle()
