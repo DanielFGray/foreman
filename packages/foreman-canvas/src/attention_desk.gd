@@ -4,8 +4,8 @@
 ##
 ## It is core, not a plugin, because it hides a card and binds keys, and the
 ## plugin vocabulary has no element for either.
-## Sounds, notifications and the list of what needs you are the
-## `agent-attention` plugin: the plugin host runs once per machine, so one
+## Sounds and notifications are the `agent-attention` plugin, and the list of
+## what needs you is `needs-you`: the plugin host runs once per machine, so one
 ## process notifies once however many canvases are open.
 ##
 ## - Looking at a terminal (typing into it, or arriving at it with J) writes

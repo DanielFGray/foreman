@@ -1,9 +1,9 @@
 /**
  * agent-attention: tells the operator which agents need them. It follows
  * `hc events`, raises a desktop notification and a sound when a terminal
- * becomes blocked or finishes a turn nobody has seen, and lists the terminals
- * that wait, oldest first, in slot `hud.right`; a row flies the canvas to the
- * terminal's card.
+ * becomes blocked or finishes a turn nobody has seen, and provides the
+ * terminals that wait, oldest first, as the `Waiting` service; `needs-you`
+ * lists them beside foreman's alerts.
  *
  * It lives in the plugin host, which runs once per machine, so one process
  * notifies once however many canvases are open, and notifies with no canvas
@@ -11,67 +11,13 @@
  * binds the J key itself (`src/attention.gd`). Desktop alerts follow the live
  * options in `options.json`.
  */
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Stream } from "effect";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as Subscription from "effect/ui/Subscription";
-import * as UiSchema from "effect/ui/UiSchema";
 import { readAlerts } from "foreman/alerts";
 import { definePlugin } from "../../src/plugin-host.ts";
-import { FocusTerminal, viewOf } from "../../src/views.ts";
-import { component } from "../../src/vocabulary.ts";
-import { arrivals, fold, queueOf, type Item, type Known } from "./attention.ts";
+import { arrivals, fold, queueOf, Waiting, type Item, type Known } from "./attention.ts";
 
 const RETRY = "2 seconds";
-
-export const Row = Schema.Struct({
-  address: Schema.String,
-  urgency: Schema.Literals(["blocked", "done"]),
-  title: Schema.String,
-  since: Schema.Finite,
-});
-
-const Message = UiSchema.TaggedEnum({
-  Updated: { items: Schema.Array(Row) },
-  Clicked: { address: Schema.String },
-});
-
-/** The list of what needs the operator, fed by `items` (oldest first). */
-export const AttentionList = (items: Stream.Stream<ReadonlyArray<Item>>) =>
-  component({
-    name: "AgentAttention",
-    props: Schema.Struct({}),
-    model: Schema.Struct({ items: Schema.Array(Row) }),
-    message: Message,
-    events: Schema.Never,
-  }).make({
-    init: () => ({ items: [] }),
-    update: ($, message) =>
-      Message.match(message, {
-        Updated: ({ items }) => ({ items }),
-        Clicked: ({ address }) => $.run(FocusTerminal.make({ address })),
-      }),
-    subscriptions: () => [
-      Subscription.make(
-        "attention",
-        items.pipe(
-          Stream.map((rows) => Message.Updated({ items: rows })),
-          Stream.catchCause(() => Stream.empty),
-        ),
-      ),
-    ],
-    view: (h, model) =>
-      h
-        .stack(
-          h.text(`agents waiting: ${model.items.length}`),
-          model.items.map((item) =>
-            h
-              .button()
-              .on("click", Message.Clicked({ address: item.address }))
-              .children(`${item.urgency}  ${item.title}`),
-          ),
-        )
-        .gap(4),
-  });
 
 /** What the plugin does to the desktop: a notification and a sound. Injected so a test starts no process. */
 export interface Announcer {
@@ -170,14 +116,17 @@ export const watch = (
 
 export default definePlugin({
   id: "agent-attention",
+  provide: [Waiting],
   activate: (context) =>
     Effect.gen(function* () {
       const waiting = yield* SubscriptionRef.make<ReadonlyArray<Item>>([]);
-      const items = Stream.concat(
-        Stream.fromEffect(SubscriptionRef.get(waiting)),
-        SubscriptionRef.changes(waiting),
-      );
-      yield* context.view(viewOf("list", "hud.right", AttentionList(items)));
       yield* watch(hcLines, waiting, desktopAnnouncer()).pipe(Effect.forkScoped);
+      yield* context.provide(
+        Waiting,
+        Stream.concat(
+          Stream.fromEffect(SubscriptionRef.get(waiting)),
+          SubscriptionRef.changes(waiting),
+        ),
+      );
     }),
 });

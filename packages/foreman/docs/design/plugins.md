@@ -258,8 +258,8 @@ plate.
 ## Canvas Commands
 
 The plugin host offers Commands that act on the client that drew the view:
-`FocusTerminal`, `PanTo`, `PanToPoint`, `Attach` and `Select`. The WireHost forwards each
-one to its client. A needs-you row uses `PanTo` to fly the camera to its project.
+`FocusTerminal`, `PanTo`, `PanToTask`, `PanToPoint`, `Attach` and `Select`. The WireHost forwards each
+one to its client. A needs-you row uses `PanToTask`, `PanTo` or `FocusTerminal` to fly to what it names.
 
 - `FocusTerminal(address)` flies to the terminal's card and gives it the
   keyboard. It does nothing for a terminal the floor has no card for.
@@ -525,8 +525,13 @@ dispatch a task, so it needs no policy grant.
 The `agent-attention` plugin follows `hc events` itself. It raises a desktop
 notification and a sound when a terminal becomes blocked or finishes a turn the
 operator has not seen (hc's `turn` above the terminal's `herdr.seen` label), and
-lists the terminals that wait, oldest first, with a row that issues
-`FocusTerminal`. The canvas keeps the marks on cards and projects, hiding a settled
+provides the terminals that wait, oldest first, as the `Waiting` service.
+`needs-you` folds them into its one list beside foreman's alerts: foreman's
+alerts first in foreman's order, then the terminals oldest first (a
+`FactoryAlert` has no time, so the two cannot share one order), and a task
+alert whose agent's terminal waits is that terminal's row. A row only names
+and flies: `PanToTask` for a task alert, `PanTo` for a line alert,
+`FocusTerminal` for a terminal. The canvas keeps the marks on cards and projects, hiding a settled
 card and the J key, because the vocabulary has no element that draws on a card.
 Both sides read "needs the operator" from the same two hc fields; a
 change to that rule changes `attention.ts` and `attention.gd`.

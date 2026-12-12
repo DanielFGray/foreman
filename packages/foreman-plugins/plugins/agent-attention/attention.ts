@@ -1,7 +1,8 @@
 /**
  * What needs the operator among the hc terminals, from `hc events --json`.
- * Pure: the canvas keeps the same rule for its marks (`attention.gd`), so a
- * change to what "needs the operator" means is a change to both.
+ * Pure, apart from naming the `Waiting` service. The canvas keeps the same
+ * rule for its marks (`attention.gd`), so a change to what "needs the
+ * operator" means is a change to both.
  *
  * A terminal's state is the program's own report (`status`). hc counts a
  * `turn` each time the status leaves `working`, and herdr-app keeps the last
@@ -9,6 +10,9 @@
  * that turn finished while nobody looked; a seen one reads as `idle`, as it
  * does in herdr-app.
  */
+
+import type { Stream } from "effect";
+import { pluginService } from "../../src/plugin-host.ts";
 
 export const SEEN_LABEL = "herdr.seen";
 
@@ -101,6 +105,12 @@ export interface Item {
   /** When the status last changed, ms since the epoch. */
   readonly since: number;
 }
+
+/**
+ * The terminals that need the operator now, oldest first: the current list,
+ * then each change. `agent-attention` provides it; `needs-you` lists it.
+ */
+export const Waiting = pluginService<Stream.Stream<ReadonlyArray<Item>>>("agent-attention/Waiting");
 
 /** Every terminal that needs the operator, oldest first. */
 export const queueOf = (known: Known): ReadonlyArray<Item> =>

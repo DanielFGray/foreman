@@ -2,15 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { Effect, Exit, Scope, Stream } from "effect";
+import { Effect, Stream } from "effect";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { Op } from "../../src/contract.ts";
-import { NO_CANVAS, viewOf } from "../../src/views.ts";
-import { makeWireHost } from "../../src/wire-host.ts";
 import type { Item } from "./attention.ts";
-import { AttentionList, desktopAnnouncer, watch, type Announcer } from "./index.ts";
-
-const settle = Effect.sleep("30 millis");
+import { desktopAnnouncer, watch, type Announcer } from "./index.ts";
 
 const snapshot = (...terminals: ReadonlyArray<object>) => JSON.stringify({ terminals });
 const status = (terminal: string, state: string, extra: object = {}) =>
@@ -19,42 +14,6 @@ const status = (terminal: string, state: string, extra: object = {}) =>
     method: "event",
     params: { type: "status", terminal, data: { status: { state }, ...extra }, seq: 1 },
   });
-
-describe("the list of agents waiting", () => {
-  test("shows one row per item, and a click flies to that terminal's card", async () => {
-    const items: ReadonlyArray<Item> = [
-      { address: "t7", urgency: "blocked", title: "alpha / 1", since: 1 },
-      { address: "t9", urgency: "done", title: "beta / 1", since: 2 },
-    ];
-    const commands: Array<unknown> = [];
-    const patches: Array<Op> = [];
-    const wire = makeWireHost((ops) => patches.push(...ops));
-    const scope = Scope.makeUnsafe();
-    await Effect.runPromise(
-      viewOf("agent-attention", "hud.right", AttentionList(Stream.make(items)))
-        .mount(wire, {
-          command: (command) => Effect.sync(() => void commands.push(command)),
-          ...NO_CANVAS,
-        })
-        .pipe(Effect.provideService(Scope.Scope, scope)),
-    );
-    await Effect.runPromise(settle);
-    const texts = patches.flatMap((op) =>
-      op._tag === "Text" || op._tag === "SetText" ? [op.text] : [],
-    );
-    expect(texts).toContain("agents waiting: 2");
-    expect(texts).toContain("blocked  alpha / 1");
-    expect(texts).toContain("done  beta / 1");
-    const buttons = patches.flatMap((op) =>
-      op._tag === "Create" && op.tag === "button" ? [op.id] : [],
-    );
-    expect(buttons).toHaveLength(2);
-    wire.event(buttons[1]!, "click", {});
-    await Effect.runPromise(settle);
-    expect(commands).toEqual([{ _tag: "FocusTerminal", address: "t9" }]);
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-  });
-});
 
 describe("watching hc events", () => {
   test("announces a terminal once as it begins to need the operator, and lists it oldest first", async () => {
