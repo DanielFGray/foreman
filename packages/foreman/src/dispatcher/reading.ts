@@ -29,7 +29,7 @@ import {
   type Provider,
   type Unreviewed,
 } from "./model.ts";
-import { DispatcherState } from "./state.ts";
+import { DispatcherState, dispatchFailureDetail } from "./state.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 import { makeWorld, type Observation } from "./world.ts";
@@ -362,7 +362,7 @@ export const makeReading = Effect.gen(function* () {
             task: item,
             worker: undefined,
             kind: undefined,
-            cause: { _tag: "DispatchFailed", detail: failure.detail },
+            cause: { _tag: "DispatchFailed", detail: dispatchFailureDetail(failure.detail) },
           })),
           // The task may have been closed or deleted since it failed.
           Effect.orElseSucceed(() => undefined),

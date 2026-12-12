@@ -928,6 +928,45 @@ describe("Dispatcher tick", () => {
     expect(world.spawned).toEqual([["waiting", "review"]]);
   });
 
+  test("a failed review dispatch explains how to clear the running dispatcher's tally", async () => {
+    const task = item("ts-failed", "in_progress", [], "test", [authorDone("cheap")]);
+    const world = new World(task);
+    const branch = `foreman/${task.id}`;
+    world.branches.set(branch, {
+      branch,
+      tip: "c1",
+      empty: false,
+      merged: false,
+      stale: undefined,
+    });
+    world.spawnFails.add(task.id);
+    const held = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        yield* dispatcher.tick;
+        yield* dispatcher.tick;
+        yield* dispatcher.tick;
+        return yield* SubscriptionRef.get(dispatcher.state);
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+    const fresh = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        yield* dispatcher.read;
+        expect(yield* dispatcher.prompt("review", task.id)).toBe("review from base");
+        return yield* SubscriptionRef.get(dispatcher.state);
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+    expect(rowFor(fresh, task.id, "retry")).toBeUndefined();
+    const decision = rowsForView("attention", held).find((row) => row.key === task.id);
+    expect(decision?.detail).toContain("harness would not start");
+    expect(decision?.detail).toContain("systemctl --user restart foreman.service");
+    expect(rowFor(held, task.id, "retry")).toBeUndefined();
+    world.spawnFails.clear();
+    await tick(world);
+    expect(world.spawned).toEqual([[task.id, "review"]]);
+  });
+
   test("kills a live attempt, logs the reason, and requeues without climbing", async () => {
     const task = item("ts-kill", "in_progress", [], "test", [
       stoppedRun("cheap"),

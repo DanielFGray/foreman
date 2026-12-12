@@ -201,9 +201,8 @@ const DECISION_ACTIONS: Record<DecisionKind, ReadonlyArray<Action>> = {
   "author vanished": ["retry", "takeOver", "intervene", "release"],
   "reviewer vanished": ["retry", "takeOver", "intervene", "release"],
   "orphaned workspace": ["intervene", "close", "unassign"],
-  // Nothing to take over or release: the agent never started. The one answer
-  // is to clear the cause and retry.
-  "dispatch failed": ["retry"],
+  // A one-shot action cannot clear the running dispatcher's failure tally.
+  "dispatch failed": [],
   // No retry: nothing says which block the task would go to. The operator
   // releases it to the queue, or sends an agent at it by hand.
   "exit gone": ["release", "intervene"],

@@ -98,7 +98,7 @@ export const makeFailures = Effect.gen(function* () {
           ? Effect.logWarning(`dispatching ${task} failed: ${detail}`)
           : report === "repeat"
             ? Effect.logWarning(
-                `dispatching ${task} failed ${count} times: ${detail} — stopped retrying; retry once the cause is cleared`,
+                `dispatching ${task} failed ${count} times: ${dispatchFailureDetail(detail)}`,
               )
             : Effect.void;
       return [log, next] as const;
@@ -115,5 +115,9 @@ export const makeFailures = Effect.gen(function* () {
 
   return { recordFailure, clearFailure };
 });
+
+/** A one-shot command has no access to the running dispatcher's tally. */
+export const dispatchFailureDetail = (detail: string) =>
+  `${detail} — dispatch stopped. After fixing the cause, restart the dispatcher to clear all dispatch failures (systemd: systemctl --user restart foreman.service).`;
 
 type Repos = Effect.Success<ReturnType<typeof checkoutRepos>>;
