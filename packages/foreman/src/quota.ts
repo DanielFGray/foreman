@@ -5,10 +5,12 @@ import { BunServices } from "@effect/platform-bun";
 import type { PerRole } from "./agent-rung.ts";
 import { opencodeDatabase, readOpencodeCredentials, usageToken } from "./opencode-credentials.ts";
 import {
+  Cause,
   Clock,
   Context,
   Duration,
   Effect,
+  Exit,
   FileSystem,
   Layer,
   Match,
@@ -38,6 +40,9 @@ import {
  */
 const PROBE_TIMEOUT = Duration.seconds(30);
 
+/** How long a provider that failed its reading is left alone before it is asked again. */
+const REFUSAL_BACKOFF = Duration.minutes(2);
+
 export class Quota extends Context.Service<Quota>()("Quota", {
   make: Effect.gen(function* () {
     const [go, codex, claude, cursor] = yield* Effect.all([
@@ -59,9 +64,10 @@ export class Quota extends Context.Service<Quota>()("Quota", {
     };
 
     /** What the account `spends` names has left of its allowance. */
-    const usage = heldWhileSpent(
-      boundedBy(PROBE_TIMEOUT, probe),
-      yield* Ref.make(new Map<string, Spent>()),
+    const usage = backedOffAfterFailure(
+      REFUSAL_BACKOFF,
+      heldWhileSpent(boundedBy(PROBE_TIMEOUT, probe), yield* Ref.make(new Map<string, Spent>())),
+      yield* Ref.make(new Map()),
     );
 
     return { usage } as const;
@@ -301,6 +307,44 @@ export const heldWhileSpent =
         return next;
       });
       return fresh;
+    });
+
+/**
+ * Holds a provider's failure for `interval`, so a provider that refused the
+ * last read is not asked again at once.
+ *
+ * A tick that reads on every wake would otherwise repeat a refused request at
+ * the wake rate: the usage endpoint answers 429 to a client that asks too often,
+ * and asking again is what keeps it refusing. Only a failure is held. A reading
+ * that came back is probed every time, because the gate has to see an account
+ * reach its wall (`heldWhileSpent` holds the one reading that cannot change).
+ * The hold is in-process: a restart forgets it and pays one probe per provider.
+ */
+export const backedOffAfterFailure =
+  (
+    interval: Duration.Duration,
+    probe: (spends: Spends) => Effect.Effect<Usage, QuotaError>,
+    refused: Ref.Ref<Map<string, { readonly error: QuotaError; readonly until: number }>>,
+  ) =>
+  (spends: Spends): Effect.Effect<Usage, QuotaError> =>
+    Effect.gen(function* () {
+      const provider = spendsName(spends);
+      const now = yield* Clock.currentTimeMillis;
+      const standing = (yield* Ref.get(refused)).get(provider);
+      if (standing !== undefined && standing.until > now) return yield* standing.error;
+
+      const outcome = yield* Effect.exit(probe(spends));
+      yield* Ref.update(refused, (holds) => {
+        const next = new Map(holds);
+        if (Exit.isFailure(outcome)) {
+          const error = Cause.findErrorOption(outcome.cause);
+          if (Option.isSome(error)) {
+            next.set(provider, { error: error.value, until: now + Duration.toMillis(interval) });
+          }
+        } else next.delete(provider);
+        return next;
+      });
+      return yield* outcome;
     });
 
 /** When this provider next has room, or `undefined` if it already does. */

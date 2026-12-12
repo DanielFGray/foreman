@@ -285,6 +285,46 @@ describe("a task whose landing is held", () => {
   });
 });
 
+describe("an agent waiting on a person", () => {
+  test("shows the ask's kind and message on its attention row and in the published reading", () => {
+    const blocked: Worker = {
+      ...worker("ts-b1", "blocked"),
+      roles: new Map([
+        [
+          "author",
+          {
+            state: "blocked",
+            since: undefined,
+            report: {
+              app: "opencode",
+              kind: "permission",
+              title: "Fix the parser",
+              message: "Run bash: bun test",
+              progress: undefined,
+            },
+          },
+        ],
+      ]),
+    };
+    const reading: FleetState = {
+      ...state,
+      working: [active(authoredOn(task("ts-b1", "in_progress", []), "flash"), blocked)],
+    };
+    const row = rowsForView("attention", reading).find((each) => each.key === "ts-b1");
+    expect(row?.label.startsWith("blocked  ")).toBe(true);
+    expect(row?.detail).toContain("permission: Run bash: bun test");
+    expect(row?.column).toBe("working");
+    const published = publishedOf(reading, Option.some(statusOf(reading))).rows.find(
+      (each) => each.view === "attention" && each.key === "ts-b1",
+    );
+    expect(published?.detail).toContain("permission: Run bash: bun test");
+  });
+
+  test("is not in attention while it works", () => {
+    expect(rowsForView("attention", state).some((row) => row.key === "ts-w1")).toBe(false);
+  });
+});
+
 describe("staleReview", () => {
   test("is an open review run on an open task with nobody behind it", () => {
     const runs = [reviewRun("pro")];
@@ -724,6 +764,7 @@ describe("publishedOf", () => {
                   open: false,
                   landed: false,
                   startedAt: Option.none(),
+                  wall: Option.none(),
                 },
                 {
                   id: 2,
@@ -738,6 +779,7 @@ describe("publishedOf", () => {
                   open: true,
                   landed: false,
                   startedAt: Option.some(new Date("2026-12-08T00:00:00.000Z")),
+                  wall: Option.none(),
                 },
               ],
             },

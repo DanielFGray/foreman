@@ -12,6 +12,7 @@ import {
   type Role,
   type FleetEventRecord,
   type Run,
+  type Usage,
 } from "tasks";
 import type { AgentIdentity, AgentRole } from "./fleet.ts";
 import { accountOf, type Seat } from "./ladder.ts";
@@ -299,9 +300,9 @@ export class Records extends Context.Service<Records>()("Records", {
             Effect.forEach(
               epics.filter((epic) => over.some((task) => Option.contains(task.parent, epic.id))),
               (epic) =>
-                children(epic.id).pipe(
-                  Effect.map((items): EpicProgress => ({ epic, children: items })),
-                ),
+                tracker
+                  .list({ parent: epic.id })
+                  .pipe(Effect.map((items): EpicProgress => ({ epic, children: items }))),
               { concurrency: "unbounded" },
             ),
           ),
@@ -341,6 +342,15 @@ export class Records extends Context.Service<Records>()("Records", {
        * answers the new count.
        */
       countRound: (task: string) => runs.addRound(task).pipe(as(`count round ${task}`)),
+
+      /**
+       * Records the usage wall a harness reported on the task's open run of
+       * this role (`foreman wall`); settle reads it to end the run `walled`.
+       */
+      recordWall: (task: string, role: AgentRole, reason: string) =>
+        runs.recordWall(task, role, reason).pipe(as(`record wall ${task}`)),
+      recordUsage: (task: string, role: AgentRole, usage: Usage) =>
+        runs.recordUsage(task, role, usage).pipe(as(`record usage ${task}`)),
 
       /**
        * Ends the task's open review run with a reason the reviewer did not
@@ -451,10 +461,16 @@ export class Records extends Context.Service<Records>()("Records", {
   );
 }
 
-/** An epic being driven, and its direct children: how close it is to done. */
+/**
+ * An epic being driven, and its direct children: how close it is to done.
+ *
+ * The children are the tracker's items without their run records: progress
+ * reads each child's id and status, and joining the runs, charges and parks of
+ * every child of every driven epic is most of what reading an epic cost.
+ */
 export interface EpicProgress {
   readonly epic: Item;
-  readonly children: ReadonlyArray<Item>;
+  readonly children: ReadonlyArray<Pick<TaskItem, "id" | "status">>;
 }
 
 /** One task as a reader shows it whole: the item and its log. */

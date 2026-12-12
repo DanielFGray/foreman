@@ -423,6 +423,7 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
             open: false,
             landed: false,
             startedAt: Option.none(),
+            wall: Option.none(),
           },
         ];
   if (row.check === undefined) return judged;
@@ -441,6 +442,7 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
       open: false,
       landed: false,
       startedAt: Option.none(),
+      wall: Option.none(),
     },
   ];
 };
@@ -478,6 +480,7 @@ const opened = (task: Stepping, runs: ReadonlyArray<Run>, open: NewRunInput | un
           open: true,
           landed: false,
           startedAt: Option.none(),
+          wall: Option.none(),
         },
       ];
 

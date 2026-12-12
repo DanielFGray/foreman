@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { spendsAccount } from "./account.ts";
+import { type Spends, spendsAccount } from "./account.ts";
 import { Duration, Effect, Exit, Fiber, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import {
@@ -13,6 +13,7 @@ import {
   windowBreak,
   heldWhileSpent,
   QuotaError,
+  backedOffAfterFailure,
   type Spent,
   type Allowance,
   type Usage,
@@ -193,6 +194,81 @@ describe("heldWhileSpent", () => {
     expect(calls()).toBe(2);
     expect(exhausted(seen[0] as Usage)).toBe(true);
     expect(exhausted(seen[1] as Usage)).toBe(false);
+  });
+});
+
+describe("backedOffAfterFailure", () => {
+  const INTERVAL = Duration.minutes(2);
+  const healthy = usage([
+    { window: "monthly", usedPercent: 29, resetsAt: at("2036-01-01T00:00:00Z") },
+  ]);
+  const refusal = new QuotaError({
+    account: "opencode go",
+    detail: "the usage endpoint answered 429",
+    permanent: false,
+  });
+
+  /** A probe that counts its calls and answers with the next of `answers`, the last one repeating. */
+  const counting = (answers: ReadonlyArray<Effect.Effect<Usage, QuotaError>>) => {
+    let calls = 0;
+    return {
+      probe: () =>
+        Effect.suspend(() => {
+          const answer = answers[Math.min(calls, answers.length - 1)] as Effect.Effect<
+            Usage,
+            QuotaError
+          >;
+          calls += 1;
+          return answer;
+        }),
+      calls: () => calls,
+    };
+  };
+
+  const reads = (
+    probe: () => Effect.Effect<Usage, QuotaError>,
+    steps: ReadonlyArray<{ readonly account?: Spends; readonly after: Duration.Duration }>,
+  ) =>
+    Effect.gen(function* () {
+      const read = backedOffAfterFailure(INTERVAL, probe, yield* Ref.make(new Map()));
+      const seen: Array<Exit.Exit<Usage, QuotaError>> = [];
+      for (const step of steps) {
+        seen.push(yield* Effect.exit(read(step.account ?? GO)));
+        yield* TestClock.adjust(step.after);
+      }
+      return seen;
+    }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
+
+  const tick = { after: Duration.seconds(10) };
+
+  test("a refused provider is not asked again until the interval has passed", async () => {
+    const { probe, calls } = counting([Effect.fail(refusal)]);
+    const seen = await reads(probe, [tick, tick, tick]);
+    expect(calls()).toBe(1);
+    expect(seen).toEqual([Exit.fail(refusal), Exit.fail(refusal), Exit.fail(refusal)]);
+  });
+
+  test("asks again once the interval has passed", async () => {
+    const { probe, calls } = counting([Effect.fail(refusal), Effect.succeed(healthy)]);
+    const seen = await reads(probe, [{ after: Duration.minutes(2) }, tick]);
+    expect(calls()).toBe(2);
+    expect(seen[1]).toEqual(Exit.succeed(healthy));
+  });
+
+  test("a provider that answers is asked every time, because spending moves it", async () => {
+    const { probe, calls } = counting([Effect.succeed(healthy)]);
+    await reads(probe, [tick, tick, tick]);
+    expect(calls()).toBe(3);
+  });
+
+  test("a refusal holds only the account that was refused", async () => {
+    const { probe, calls } = counting([Effect.fail(refusal), Effect.succeed(healthy)]);
+    const seen = await reads(probe, [
+      tick,
+      { account: spendsAccount({ vendor: "openai", login: "subscription" }), after: tick.after },
+    ]);
+    expect(calls()).toBe(2);
+    expect(seen[1]).toEqual(Exit.succeed(healthy));
   });
 });
 

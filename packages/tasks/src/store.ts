@@ -118,7 +118,11 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
                   S.decodeUnknownEffect(S.Array(ChildRow))(raw).pipe(Effect.orDie),
                 ),
               );
-        return rows.map((row) => itemOf(row, labels, children));
+        const labelsOf = groupBy(labels, (label) => label.item_id);
+        const childrenOf = groupBy(children, (child) => child.parent_id);
+        return rows.map((row) =>
+          itemOf(row, labelsOf.get(row.id) ?? [], childrenOf.get(row.id) ?? []),
+        );
       });
 
     const require = (id: string) =>
@@ -657,6 +661,18 @@ const UNRESOLVED = `NOT (
       AND EXISTS (SELECT 1 FROM items c WHERE c.parent_id = i.id)
       AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = i.id AND c.status NOT IN ('done', 'canceled'))))`;
 
+/** `rows` grouped by `key`, each group in the rows' own order. */
+const groupBy = <A>(rows: ReadonlyArray<A>, key: (row: A) => string): Map<string, Array<A>> => {
+  const groups = new Map<string, Array<A>>();
+  for (const row of rows) {
+    const group = groups.get(key(row));
+    if (group === undefined) groups.set(key(row), [row]);
+    else group.push(row);
+  }
+  return groups;
+};
+
+/** One item from its row, and only its own labels and children. */
 const itemOf = (
   row: typeof ItemRow.Type,
   labels: ReadonlyArray<typeof LabelRow.Type>,
@@ -671,16 +687,10 @@ const itemOf = (
     title: row.title,
     description: row.description ?? "",
     definitionOfDone: Option.fromNullishOr(row.definition_of_done),
-    status:
-      row.type === "epic"
-        ? epicStatus(
-            row.status,
-            children.filter((child) => child.parent_id === row.id),
-          )
-        : row.status,
+    status: row.type === "epic" ? epicStatus(row.status, children) : row.status,
     priority: row.priority,
     parent: Option.fromNullishOr(row.parent_id),
-    labels: labels.filter((label) => label.item_id === row.id).map((label) => label.name),
+    labels: labels.map((label) => label.name),
     createdAt: storedDate(row.created_at),
     updatedAt,
     lastActivityAt: Option.match(lastLog, {

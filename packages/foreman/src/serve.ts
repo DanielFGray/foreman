@@ -32,9 +32,9 @@ import {
   SubscriptionRef,
 } from "effect";
 import { Command } from "effect/cli";
-import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
+import type { FleetState } from "./dispatcher/index.ts";
 import { buildHost, publishedFailure, uiServices } from "./host.ts";
-import { publishedOf, statusOf, writePublished } from "./published.ts";
+import { lastPublished, publishedOf, statusOf, writePublished } from "./published.ts";
 import { Paths } from "./paths.ts";
 import { type Published } from "./published-schema.ts";
 import { ReadingsRef, uiServerLayer } from "./ui-server.ts";
@@ -47,7 +47,9 @@ export const serveCommand = Command.make("serve", {}, () =>
       yield* holdLock(lockPath(path));
       // One readings ref for the process: each dispatcher writes into it;
       // state.json and the UI Readings stream both take their values from it.
-      const readings = yield* SubscriptionRef.make(publishedOf(EMPTY_FLEET, Option.none()));
+      // It starts at the last reading on disk, so a page that opens while the
+      // first tick reads shows that, aged by its `observedAt`, not an empty fleet.
+      const readings = yield* SubscriptionRef.make(yield* lastPublished(path));
       // Beside supervise: a page-build failure stops only this fiber.
       yield* Effect.forkChild(runUiServer(readings));
       yield* supervise(buildHost, path, readings);

@@ -219,6 +219,78 @@ describe("runs", () => {
   });
 });
 
+describe("a reported usage wall", () => {
+  test("lands on the open run of the reporting role, and stays when the run closes", async () => {
+    const [open, closed] = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const author = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.recordWall("ts-1", "author", "provider.free-limit: Free usage limit reached");
+        const open = (yield* runs.runsOf(["ts-1"])).get("ts-1")?.[0]?.wall;
+        yield* runs.closeRun(author, { ending: "walled" });
+        return [open, (yield* runs.runsOf(["ts-1"])).get("ts-1")?.[0]?.wall] as const;
+      }),
+    );
+    expect(open).toEqual(Option.some("provider.free-limit: Free usage limit reached"));
+    expect(closed).toEqual(open);
+  });
+
+  test("is refused when no run of the role is open, and leaves the other role's run alone", async () => {
+    const [exit, runs] = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        yield* runs.openRun(run({ work: "review", node: "review" }));
+        const exit = yield* Effect.exit(runs.recordWall("ts-1", "author", "provider.quota"));
+        return [exit, (yield* runs.runsOf(["ts-1"])).get("ts-1")] as const;
+      }),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(runs?.map((r) => r.wall)).toEqual([Option.none()]);
+  });
+});
+
+describe("a reported token usage", () => {
+  const usage = {
+    input: 1200,
+    output: 300,
+    reasoning: 40,
+    cacheRead: 5000,
+    cacheWrite: 100,
+    costUsd: 0,
+  };
+
+  test("is written on the latest run of the role, a $0 route's tokens included, and a later report replaces it", async () => {
+    const records = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const author = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.recordUsage("ts-1", "author", usage);
+        yield* runs.closeRun(author, { ending: "committed" });
+        // The harness reports the run's totals once more after its last turn,
+        // which may be after the run closed.
+        yield* runs.recordUsage("ts-1", "author", { ...usage, output: 350, costUsd: 0.25 });
+        return yield* runs.recordsOf(["ts-1"]);
+      }),
+    );
+    expect(records.map((r) => [r.tokens, r.costUsd])).toEqual([
+      [Option.some(1200 + 5000 + 100 + 350), Option.some(0.25)],
+    ]);
+  });
+
+  test("leaves the other role's run alone, and is refused for a role with no run", async () => {
+    const [exit, records] = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        yield* runs.openRun(run({ work: "review", node: "review" }));
+        const exit = yield* Effect.exit(runs.recordUsage("ts-1", "author", usage));
+        return [exit, yield* runs.recordsOf(["ts-1"])] as const;
+      }),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(records.map((r) => r.tokens)).toEqual([Option.none()]);
+  });
+});
+
 describe("check runs", () => {
   const check = { project: "p", task: "ts-1", node: "lint", command: "bun run lint" } as const;
 

@@ -407,6 +407,31 @@ describe("Records against a scratch store", () => {
     expect(children.map((child) => child.status).sort()).toEqual(["draft", "open", "proposed"]);
   });
 
+  test("epicsOver reads only the epics a task sits under, with each child's id and status", async () => {
+    const { driven, other } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const tasks = yield* Tasks;
+        const project = "foreman";
+        const driven = yield* tasks.add({ project, title: "driven epic", type: "epic" });
+        const other = yield* tasks.add({ project, title: "other epic", type: "epic" });
+        for (const parent of [driven, other]) {
+          const working = yield* tasks.add({ project, title: "working", parent });
+          yield* tasks.send(working, "start");
+        }
+        const done = yield* tasks.add({ project, title: "done", parent: driven });
+        yield* tasks.send(done, "start");
+        yield* tasks.send(done, "done");
+        return { driven, other };
+      }).pipe(Effect.provide(Tasks.layerAt(store.file))),
+    );
+
+    const epics = await run((records) => records.epicsOver([{ parent: Option.some(driven) }]));
+
+    expect(epics.map(({ epic }) => epic.id)).toEqual([driven]);
+    expect(epics.map(({ epic }) => epic.id)).not.toContain(other);
+    expect(epics[0]?.children.map((child) => child.status).sort()).toEqual(["done", "in_progress"]);
+  });
+
   // A correction round counts against the author who received it, so the next
   // author's trial row must not inherit it.
   test("counts correction rounds on the author run, even after its handoff, and a new author starts at none", async () => {

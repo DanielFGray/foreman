@@ -26,6 +26,7 @@ import {
   registerProject,
   removeSchedule,
   schedulesOf,
+  scopeChainsOf,
   setProjectStep,
   setProjectTracker,
   setScopeStep,
@@ -224,6 +225,25 @@ describe("the writes", () => {
     expect(clearScope(policy, "ts-a", "land").scopes["ts-a"]).toEqual({ review: "off" });
     expect(clearScope(clearScope(policy, "ts-a", "land"), "ts-a", "review").scopes).toEqual({});
     expect(clearScope(policy, "ts-gone", undefined)).toBe(policy);
+  });
+});
+
+describe("scopeChainsOf", () => {
+  test("asks the tracker once per epic, however many tasks sit under it", async () => {
+    const asked: string[] = [];
+    const epics: Record<string, { id: string; parent: Option.Option<string> }> = {
+      inner: { id: "inner", parent: Option.some("outer") },
+      outer: { id: "outer", parent: Option.none() },
+    };
+    const lookup = (id: string) => {
+      asked.push(id);
+      return Effect.succeed(Option.fromNullishOr(epics[id]) as Option.Option<Item>);
+    };
+    const tasks = ["a", "b", "c"].map((id) => ({ id, parent: Option.some("inner") }));
+    const chainsOf = await Effect.runPromise(scopeChainsOf(tasks, lookup));
+    expect(chainsOf.get("c")).toEqual(["c", "inner", "outer"]);
+    expect(chainsOf.get("a")).toEqual(["a", "inner", "outer"]);
+    expect([...asked].sort()).toEqual(["inner", "outer"]);
   });
 });
 

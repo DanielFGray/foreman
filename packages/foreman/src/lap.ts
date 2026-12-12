@@ -44,6 +44,17 @@ export const reviewedBy = (task: Runs): string | undefined =>
     Option.getOrUndefined,
   );
 
+/**
+ * The usage wall the harness reported on the task's open run of this role.
+ * It lasts only while that run is open, so a later run starts with none.
+ */
+export const reportedWall = (task: Runs, role: Run["role"]): string | undefined =>
+  Option.getOrUndefined(
+    Option.fromNullishOr(task.runs.findLast((run) => run.role === role && run.open)).pipe(
+      Option.flatMap((run) => run.wall),
+    ),
+  );
+
 /** The reviewers that stopped this lap without naming an exit. */
 export const reviewFailedBy = (task: Runs): ReadonlyArray<string> =>
   lapOf(task).flatMap((run) =>

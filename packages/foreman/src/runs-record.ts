@@ -20,6 +20,7 @@ import {
   type Item,
 } from "tasks";
 import { Refused } from "./errors.ts";
+import { AgentStatus } from "./hc.ts";
 import { Records } from "./records.ts";
 import { Registry } from "./registry.ts";
 import { Tracker } from "./tracker.ts";
@@ -36,7 +37,7 @@ export const HandTerminal = S.Struct({
   foreground: S.optional(
     S.NullOr(S.Struct({ argv: S.Array(S.String), cwd: S.optional(S.String) })),
   ),
-  status: S.optional(S.NullOr(S.Struct({ app: S.optional(S.NullOr(S.String)) }))),
+  status: S.optional(S.NullOr(AgentStatus)),
 });
 export type HandTerminal = typeof HandTerminal.Type;
 

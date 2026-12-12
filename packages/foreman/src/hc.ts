@@ -4,7 +4,7 @@ import { Config, Effect, Layer, Option, Schema as S, Stream } from "effect";
 import {
   type AgentRole,
   AgentRole as AgentRoleSchema,
-  ROLE_ENV,
+  agentEnv,
   type AttachOptions,
   type CloseOptions,
   Fleet,
@@ -12,6 +12,7 @@ import {
   type IntakeResult,
   type OpenOptions,
   type SpawnOptions,
+  type AgentReport,
   type Pane,
   type LiveTerminal,
   type Worker,
@@ -325,7 +326,7 @@ export function hcFleetOver() {
               argv: launch.argv,
               // The agent names its role to `foreman exit`, so an exit lands on
               // its own run and never on another role's open run in the task.
-              env: { ...launch.env, [ROLE_ENV]: options.role },
+              env: { ...launch.env, ...agentEnv(worker.task, options.role, worker.repository) },
               cwd: worker.directory,
               // A worker belongs to the fleet, not to whichever terminal foreman
               // was started from: ending foreman must not end its agents.
@@ -739,6 +740,7 @@ const workerOf = (task: string, mine: ReadonlyArray<Terminal>, owner: WorkerOwne
         address: terminal.address,
         state: stateOf(terminal),
         since: terminal.status_ms ?? undefined,
+        report: reportOf(terminal.status),
       });
     }
   }
@@ -783,6 +785,18 @@ export const stateOf = (terminal: Terminal): WorkerState => {
   }
 };
 
+/** The status's words as a pane carries them; hc leaves out a field the harness left empty. */
+const reportOf = (status: AgentStatus | null | undefined): AgentReport | undefined =>
+  status == null
+    ? undefined
+    : {
+        app: status.app ?? undefined,
+        kind: status.kind ?? undefined,
+        title: status.title ?? undefined,
+        message: status.msg ?? undefined,
+        progress: status.progress ?? undefined,
+      };
+
 /**
  * Whether an agent in this state must finish before its role is dispatched
  * again. Only work in progress can collide; a settled agent is editing nothing.
@@ -796,7 +810,24 @@ export const aggregate = (panes: ReadonlyArray<Pane>): Pane | undefined =>
     .map((state) => panes.find((pane) => pane.state === state))
     .find((pane) => pane !== undefined);
 
-const Terminal = S.Struct({
+/**
+ * The agent's report of itself: one OSC 7501 record as hc keeps it, in the
+ * program's own words. `state` is idle, working, done, blocked or error;
+ * `kind` (permission, question or auth) says what a blocked agent waits for,
+ * and `msg` says it in a line. Every field but `state` is the harness's
+ * choice to fill (docs/design/harness-integrations.md).
+ */
+export const AgentStatus = S.Struct({
+  state: S.String,
+  app: S.optional(S.NullOr(S.String)),
+  kind: S.optional(S.NullOr(S.String)),
+  title: S.optional(S.NullOr(S.String)),
+  msg: S.optional(S.NullOr(S.String)),
+  progress: S.optional(S.NullOr(S.Finite)),
+});
+export type AgentStatus = typeof AgentStatus.Type;
+
+export const Terminal = S.Struct({
   address: S.String,
   cwd: S.String,
   state: S.String,
@@ -806,7 +837,7 @@ const Terminal = S.Struct({
   labels: S.Record(S.String, S.String),
   /** The terminal it was started from, when it was started inside one. */
   parent: S.optional(S.NullOr(S.String)),
-  status: S.optional(S.NullOr(S.Struct({ state: S.String }))),
+  status: S.optional(S.NullOr(AgentStatus)),
   /** When the status last changed, in epoch milliseconds. */
   status_ms: S.optional(S.NullOr(S.Finite)),
 });
