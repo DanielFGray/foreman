@@ -103,11 +103,12 @@ export const launchArguments = (options: {
  * checkout and must be able to salvage what it finds; its own directory is
  * last, so it wins over the checkout rule above it.
  *
- * What this cannot reach is `bash`, where any command can write anywhere. The
- * denials that matter there are the ones a command *names*, and only pushing
- * is named. The prompts carry the rest, and that gap is deliberate rather than
- * hidden: a deny list over arbitrary shell would have to enumerate every way to
- * write a file.
+ * What this cannot reach is the shell, where any command can write anywhere.
+ * The commands a rule *names* (pushing, and the verbs that revert work in the
+ * operator's checkout) are judged by foreman's plugin through `agent-rules`,
+ * which gives the agent the reason. The prompts carry the rest, and that gap
+ * is deliberate rather than hidden: a deny list over arbitrary shell would
+ * have to enumerate every way to write a file.
  */
 export const opencodeConfig = (options: {
   readonly model: string | undefined;
@@ -116,7 +117,6 @@ export const opencodeConfig = (options: {
 }): Record<string, unknown> => ({
   plugin: [OPENCODE_PLUGIN],
   permission: {
-    bash: { "git push*": "deny" },
     external_directory: { "*": "allow" },
     edit: {
       "*": "allow",

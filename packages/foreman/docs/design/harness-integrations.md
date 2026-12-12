@@ -17,15 +17,39 @@ mechanism", "partial: what is missing" or "no".
 | Extension loaded per launch, inert outside a worker | yes: the `plugin` list in `OPENCODE_CONFIG_CONTENT` names `packages/opencode`; it does nothing without `FOREMAN_TASK` | not built: a plugin directory or settings passed at launch would carry hooks | not built: hooks in a config passed at launch |
 | Agent shell environment (`GIT_OPTIONAL_LOCKS=0`, `FOREMAN_TASK`, `FOREMAN_ROLE`) | yes: the launch environment; its shells inherit it (seen live) | yes: the launch environment, which its Bash tool inherits (`foreman exit` already relies on it); a SessionStart hook writing `CLAUDE_ENV_FILE` is not needed | yes: the launch environment; `shell_environment_policy` inherits everything by default (read from source) |
 | Usage wall | yes: the plugin reads `session.execution.failed`, whose `error.type` names the limit, and runs `foreman wall` | partial: a Stop hook fires on every end of a turn and carries no reason, so a wall and a finished turn look the same to it; the screen shows the wall text, which foreman matches | partial: as Claude Code: the Stop hook carries no reason, and the screen shows the wall text |
+| Agent rules on shell commands (heavy runs queued, `git push` refused, reverting verbs refused in the operator's checkout) | yes: the plugin's `tool` hook `execute.before` judges each shell call with `agent-rules`; it replaces the input with the queued command, or throws, and the agent reads the reason as the tool's error (seen live) | possible, not built: a PreToolUse hook on Bash can answer `permissionDecision: "deny"` with a reason, or `updatedInput` with the queued command; it would call the same `judge` | possible, not built: a PreToolUse hook can deny with a reason; whether it can replace a command's input is not yet read from source |
 
 ## The agent's environment
 
 `agentEnv` in `src/fleet.ts` is the environment every agent is launched
-with: `FOREMAN_ROLE`, `FOREMAN_TASK` and `GIT_OPTIONAL_LOCKS=0`. Each harness
+with: `FOREMAN_ROLE`, `FOREMAN_TASK`, `GIT_OPTIONAL_LOCKS=0`, and
+`FOREMAN_CHECKOUT` when the task has a checkout. Each harness
 passes its environment on to the shells it runs, so one launch variable
 reaches every command of every harness, and no plugin hook repeats it.
 `GIT_OPTIONAL_LOCKS=0` keeps an agent's read-only git from taking
 `index.lock` in a checkout that a landing writes.
+
+## The agent rules
+
+`packages/agent-rules` is the one list of rules foreman holds every agent to
+on the shell, as a pure function: `judge(command, where)` answers `Run`,
+`Rewrite` (the command to run instead) or `Deny` (the reason to show). It
+imports nothing from a harness, so a Claude Code or Codex PreToolUse hook can
+call it as opencode's plugin does.
+
+- A full test suite, `scripts/verify`, a whole-project typecheck or build is
+  queued through `foreman heavy --label <task>-<kind>`. A run named with a
+  file or filter is targeted and runs as it is. A command line with several
+  commands is queued whole, in `sh -c`.
+- `git push` is refused everywhere: foreman lands, the operator publishes.
+- `git stash`, `reset`, `clean` and `checkout -- <path>` are refused in the
+  operator's checkout, which the launch names in `FOREMAN_CHECKOUT`, also when
+  the agent reaches it with `cd` or `git -C`. In the agent's own worktree they
+  run.
+
+The parse splits words and the operators `&&`, `||`, `;`, `|` and `&` outside
+quotes, and leaves out redirections. A command built at run time escapes it;
+the prompts carry what the parse cannot see.
 
 ## Loading the plugin
 

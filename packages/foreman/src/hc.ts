@@ -326,7 +326,7 @@ export function hcFleetOver() {
               argv: launch.argv,
               // The agent names its role to `foreman exit`, so an exit lands on
               // its own run and never on another role's open run in the task.
-              env: { ...launch.env, ...agentEnv(worker.task, options.role) },
+              env: { ...launch.env, ...agentEnv(worker.task, options.role, worker.repository) },
               cwd: worker.directory,
               // A worker belongs to the fleet, not to whichever terminal foreman
               // was started from: ending foreman must not end its agents.

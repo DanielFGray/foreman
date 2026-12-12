@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { foremanPlugin, type Answer, type Context } from "./plugin.ts";
+import { foremanPlugin, type Answer, type Context, type ToolCall } from "./plugin.ts";
 
 /** opencode's payload for a session whose execution failed with this error. */
 const failed = (type: string, message: string) => ({
@@ -22,6 +22,7 @@ const runOver = async (
   let subscribed = false;
   let drained = Promise.resolve();
   const context: Context = {
+    tool: { hook: () => undefined },
     event: {
       subscribe: () => {
         subscribed = true;
@@ -36,6 +37,7 @@ const runOver = async (
   };
   const plugin = foremanPlugin(
     env,
+    "/work",
     async (args) => {
       ran.push(args);
       return answer;
@@ -78,5 +80,74 @@ describe("the foreman plugin", () => {
       { ok: false, detail: "ts-1 has no open author run" },
     );
     expect(complaints).toEqual(["foreman wall ts-1 failed: ts-1 has no open author run"]);
+  });
+});
+
+/**
+ * Sets the plugin up and runs its shell hook on one call. Answers the call's
+ * input after the hook, or the error the hook rejected it with.
+ */
+const shellCall = async (env: Record<string, string>, input: unknown, tool = "shell") => {
+  let before: ((call: ToolCall) => Promise<void>) | undefined;
+  const context: Context = {
+    tool: {
+      hook: (_name, run) => {
+        before = run;
+      },
+    },
+    event: { subscribe: () => (async function* () {})() },
+  };
+  await foremanPlugin(
+    env,
+    "/build/proj",
+    async () => ({ ok: true }),
+    () => {},
+  ).setup(context);
+  if (before === undefined) return { hooked: false } as const;
+  const call: ToolCall = { tool, input };
+  try {
+    await before(call);
+    return { hooked: true, input: call.input } as const;
+  } catch (error) {
+    return { hooked: true, error: (error as Error).message } as const;
+  }
+};
+
+describe("the shell rules", () => {
+  const worker = { FOREMAN_TASK: "ts-1", FOREMAN_CHECKOUT: "/build/proj" };
+
+  test("are not hooked in a session no foreman launch named a task for", async () => {
+    expect(await shellCall({}, { command: "git push" })).toEqual({ hooked: false });
+  });
+
+  test("queue a heavy run through foreman heavy without asking", async () => {
+    expect(await shellCall(worker, { command: "scripts/verify", description: "verify" })).toEqual({
+      hooked: true,
+      input: {
+        command: "foreman heavy --label ts-1-verify -- scripts/verify",
+        description: "verify",
+      },
+    });
+  });
+
+  test("refuse a push, with the reason the agent reads", async () => {
+    const answer = await shellCall(worker, { command: "git push origin HEAD" });
+    expect(answer.hooked && "error" in answer && answer.error).toContain("never pushes");
+  });
+
+  test("judge the directory the call names, here the operator's checkout", async () => {
+    const answer = await shellCall(worker, { command: "git stash", workdir: "." });
+    expect(answer.hooked && "error" in answer && answer.error).toContain("operator's checkout");
+  });
+
+  test("leave other tools and plain commands alone", async () => {
+    expect(await shellCall(worker, { command: "git push" }, "read")).toEqual({
+      hooked: true,
+      input: { command: "git push" },
+    });
+    expect(await shellCall(worker, { command: "git status" })).toEqual({
+      hooked: true,
+      input: { command: "git status" },
+    });
   });
 });

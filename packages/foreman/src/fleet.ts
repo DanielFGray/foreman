@@ -294,12 +294,23 @@ export const TASK_ENV = "FOREMAN_TASK";
  * default), so this reaches every command the agent runs. `GIT_OPTIONAL_LOCKS=0` keeps the agent's
  * read-only git (`status`, `diff`) from refreshing an index and taking
  * `index.lock`, which collides with a landing in the operator's checkout.
+ * `FOREMAN_CHECKOUT` tells a harness adapter's agent rules where that
+ * checkout is.
  */
-export const agentEnv = (task: string, role: AgentRole): Readonly<Record<string, string>> => ({
+export const agentEnv = (
+  task: string,
+  role: AgentRole,
+  checkout: string | undefined,
+): Readonly<Record<string, string>> => ({
   [ROLE_ENV]: role,
   [TASK_ENV]: task,
   GIT_OPTIONAL_LOCKS: "0",
+  // The agent rules refuse the verbs that revert work in this checkout.
+  ...(checkout === undefined ? {} : { [CHECKOUT_ENV]: checkout }),
 });
+
+/** The environment variable that names the operator's checkout of the task's project. */
+export const CHECKOUT_ENV = "FOREMAN_CHECKOUT";
 
 /**
  * A task's workspace, as the multiplexer currently sees it.
