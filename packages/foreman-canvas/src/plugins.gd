@@ -371,11 +371,15 @@ static func world_list(holder: Node2D) -> Control:
 
 ## Text standing on the floor has no panel behind it, so it wears a halo of
 ## the floor's colour: it reads over a tower, a belt or another region's plate.
+## A button there is text too: the HUD's frame would stand over the floor.
 static func _floor_text_theme() -> Theme:
 	var theme: Theme = PluginView.hud_theme().duplicate()
 	for type in ["Label", "Button", "LinkButton"]:
 		theme.set_constant("outline_size", type, FLOOR_TEXT_HALO)
 		theme.set_color("font_outline_color", type, Colours.role("floor"))
+	var bare := StyleBoxEmpty.new()
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		theme.set_stylebox(state, "Button", bare)
 	return theme
 
 
