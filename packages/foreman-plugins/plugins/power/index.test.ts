@@ -5,7 +5,7 @@ import { POWER } from "foreman-herdr/power-fixture";
 import type { Op } from "../../src/contract.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
-import { PowerView, type Ran } from "./index.ts";
+import { endLeftover, leftoverOffers, PowerView, type Ran, type RunProgram } from "./index.ts";
 
 const settle = Effect.sleep("30 millis");
 const GiB = 1024 ** 3;
@@ -13,10 +13,16 @@ const GiB = 1024 ** 3;
 const reading = { power: POWER, availableMemory: 2 * GiB } as unknown as FactoryView;
 const METER = "power  cpu 42%  no power  13 GB/15 GB  load 9.80";
 
-/** Mounts the view over one reading; `ran` collects what it asked to run, and nothing runs. */
-const mounted = async (answer: Ran = { code: 0, stderr: "" }) => {
-  const ops: Array<Op> = [];
+/** A runner that records what it was asked to run and answers `answer`; nothing runs. */
+const recording = (answer: Ran = { code: 0, stderr: "" }) => {
   const ran: Array<[string, ReadonlyArray<string>]> = [];
+  const run: RunProgram = (program, args) => Effect.sync(() => (ran.push([program, args]), answer));
+  return { ran, run };
+};
+
+/** Mounts the view over one reading. */
+const mounted = async () => {
+  const ops: Array<Op> = [];
   const wire = makeWireHost((sent) => ops.push(...sent));
   const open = await Effect.runPromise(SubscriptionRef.make(false));
   const scope = Scope.makeUnsafe();
@@ -27,7 +33,6 @@ const mounted = async (answer: Ran = { code: 0, stderr: "" }) => {
       PowerView({
         factory: Stream.make(reading),
         open,
-        run: (program, args) => Effect.sync(() => (ran.push([program, args]), answer)),
       }),
     )
       .mount(wire, { command: () => Effect.void, ...NO_CANVAS })
@@ -70,7 +75,11 @@ const mounted = async (answer: Ran = { code: 0, stderr: "" }) => {
     const found = ops.findLast((op) => op._tag === "Prop" && op.id === id && op.name === name);
     return found?._tag === "Prop" ? found.value : undefined;
   };
-  return { ran, click, texts, badges, prop };
+  const buttons = () => {
+    const { parent, tag } = live();
+    return [...tag].filter(([id, name]) => name === "button" && parent.has(id)).length;
+  };
+  return { click, texts, badges, prop, buttons };
 };
 
 describe("the power view", () => {
@@ -98,25 +107,32 @@ describe("the power view", () => {
     expect(view.texts().some((line) => line.startsWith("bun  3.4 GB"))).toBe(true);
   });
 
-  test("ending a leftover takes two clicks, and runs the floor's guarded command once", async () => {
-    const view = await mounted({ code: 0, stderr: "" });
+  test("the panel shows facts: its only button is the meter", async () => {
+    const view = await mounted();
     await view.click(METER);
-    await view.click("end");
-    expect(view.ran).toEqual([]);
-    await view.click("end?");
-    expect(view.ran).toHaveLength(1);
-    const [program, args] = view.ran[0] ?? ["", []];
+    expect(view.buttons()).toBe(1);
+  });
+});
+
+describe("ending a leftover from the command card", () => {
+  test("each leftover is an offer on its task, asking twice, that runs the floor's guarded command", async () => {
+    const { ran, run } = recording();
+    const offers = leftoverOffers(POWER as never, run);
+    expect(offers.map((offer) => [offer.label, offer.target, offer.confirm])).toEqual([
+      ["end bun 455310", { _tag: "Task", id: "ts-9f01aa", project: "foreman" }, true],
+    ]);
+    expect(await Effect.runPromise(offers[0]!.run(""))).toBe("ended bun 455310");
+    expect(ran).toHaveLength(1);
+    const [program, args] = ran[0] ?? ["", []];
     expect(program).toBe("sh");
     // The pid and the name it was read with are positional arguments, never the script.
     expect(args.slice(0, 2)).toEqual(["-c", expect.stringContaining("/proc/$1/comm")]);
-    expect(view.texts().some((line) => line.startsWith("ended "))).toBe(true);
   });
 
   test("a guard that refuses (exit 3) reads as already gone, not as a failure", async () => {
-    const view = await mounted({ code: 3, stderr: "" });
-    await view.click(METER);
-    await view.click("end");
-    await view.click("end?");
-    expect(view.texts().some((line) => line.endsWith("is already gone"))).toBe(true);
+    const { run } = recording({ code: 3, stderr: "" });
+    expect(await Effect.runPromise(endLeftover(run, { pid: 7, name: "bun" }))).toBe(
+      "bun 7 is already gone",
+    );
   });
 });

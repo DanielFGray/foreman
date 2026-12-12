@@ -5,6 +5,8 @@ import type { RowAction } from "foreman/ui-contract";
 import type { CanvasCommand, Op, Selectable } from "../../src/contract.ts";
 import { viewFor } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
+import { INTERVENTIONS } from "foreman/view-names";
+import { offersOf } from "./card.ts";
 import { TaskCard } from "./index.ts";
 
 const token = (actions: ReadonlyArray<string>): FactoryToken => ({
@@ -58,7 +60,6 @@ const picked = (id: string): Option.Option<Selectable> =>
 const mounted = async (selection: Stream.Stream<Option.Option<Selectable>>) => {
   const ops: Array<Op> = [];
   const commands: Array<CanvasCommand> = [];
-  const sent: Array<[string, RowAction]> = [];
   const wire = makeWireHost((patch) => ops.push(...patch));
   const scope = Scope.makeUnsafe();
   const component = TaskCard({
@@ -68,9 +69,6 @@ const mounted = async (selection: Stream.Stream<Option.Option<Selectable>>) => {
           { message: "picked up", createdAt: new Date(0) },
           { message: "tests green", createdAt: new Date(1) },
         ]),
-    },
-    actions: {
-      run: (id, action) => Effect.sync(() => void sent.push([id, action])),
     },
     factory: Stream.make(reading([token(["kill", "reject", "intervene"])])),
     selection,
@@ -118,7 +116,7 @@ const mounted = async (selection: Stream.Stream<Option.Option<Selectable>>) => {
     expect(check()).toBe(true);
   };
   const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
-  return { wire, texts, buttonId, idOf, until, sent, commands, close };
+  return { wire, texts, buttonId, idOf, until, commands, close };
 };
 
 describe("the task card", () => {
@@ -142,35 +140,32 @@ describe("the task card", () => {
     await card.close();
   });
 
-  test("an action runs as TaskAction; one that ends work asks twice; reject takes notes", async () => {
+  test("the card shows facts only: no buttons", async () => {
     const card = await mounted(Stream.make(picked("ts-1")));
-    await card.until(() => card.buttonId("kill") !== undefined);
-    const kill = card.buttonId("kill") ?? -1;
-    card.wire.event(kill, "click", {});
-    await card.until(() => card.buttonId("kill?") !== undefined);
-    expect(card.sent).toEqual([]);
-    card.wire.event(kill, "click", {});
-    await card.until(() => card.sent.length === 1);
-    expect(card.sent[0]).toEqual(["ts-1", { _tag: "kill", reason: Option.none() }]);
-
-    const reject = card.buttonId("reject") ?? -1;
-    card.wire.event(reject, "click", {});
-    await card.until(() => card.texts().includes("reject needs notes"));
-    expect(card.sent).toHaveLength(1);
-    card.wire.event(card.idOf("input"), "change", { value: "two defects" });
-    await card.until(() => card.idOf("input") >= 0);
-    card.wire.event(reject, "click", {});
-    await card.until(() => card.sent.length === 2);
-    expect(card.sent[1]).toEqual(["ts-1", { _tag: "reject", notes: "two defects" }]);
+    await card.until(() => card.texts().includes("tests green"));
+    expect(card.idOf("button")).toBe(-1);
+    expect(card.idOf("input")).toBe(-1);
     await card.close();
   });
+});
 
-  test("close clears the selection through the Select Command", async () => {
-    const card = await mounted(Stream.make(picked("ts-1")));
-    await card.until(() => card.buttonId("close") !== undefined);
-    card.wire.event(card.buttonId("close") ?? -1, "click", {});
-    await card.until(() => card.commands.length === 1);
-    expect(card.commands).toEqual([{ _tag: "Select", selection: null }]);
-    await card.close();
+describe("the task card's offers", () => {
+  test("each row action is a command-card offer on its task, sent as TaskAction", async () => {
+    const sent: Array<[string, RowAction]> = [];
+    const offers = offersOf(reading([token(["kill", "reject", "intervene"])]), {
+      run: (id, action) => Effect.sync(() => void sent.push([id, action])),
+    });
+    expect(offers.map((offer) => [offer.label, offer.confirm, offer.needsNotes])).toEqual([
+      ["kill", true, false],
+      ["reject", false, true],
+      ...INTERVENTIONS.map((how) => [`intervene: ${how}`, false, false]),
+    ]);
+    expect(
+      offers.every((offer) => offer.target._tag === "Task" && offer.target.id === "ts-1"),
+    ).toBe(true);
+    expect(await Effect.runPromise(offers[0]!.run(""))).toBe("kill ts-1");
+    expect(sent[0]).toEqual(["ts-1", { _tag: "kill", reason: Option.none() }]);
+    expect(await Effect.runPromise(offers[1]!.run("two defects"))).toBe("reject ts-1");
+    expect(sent[1]).toEqual(["ts-1", { _tag: "reject", notes: "two defects" }]);
   });
 });

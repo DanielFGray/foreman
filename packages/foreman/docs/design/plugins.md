@@ -294,11 +294,12 @@ follow it (a selection panel, lines from a selection to its dots and cards, the
 task list) read the stream and need nothing else from the canvas.
 
 A click on a pipeline dot selects its task. The `task-card` plugin shows that
-task in `hud.right`: title, id, step, time in step, a button for each row action
-and the task's log. Its actions are the contract's `TaskAction`, sent over the
-plugin host's own connection to serve (the `TaskActions` service of
-`foreman-client`), and `card.test.ts` checks each encodes to the JSON the herdr
-floor's action chips send. The card is a HUD view because it follows the
+task's facts in `hud.bottom`: title, id, step, time in step and the task's log.
+It draws no button. It offers each task's row actions to the command card
+(below), as the contract's `TaskAction`, sent over the plugin host's own
+connection to serve (the `TaskActions` service of `foreman-client`), and
+`card.test.ts` checks each encodes to the JSON the herdr floor's action chips
+send. The card is a HUD view because it follows the
 selection, which is the operator's choice of what to read wherever the camera
 is. Hovering a dot shows its title, id, step and time in step; that tooltip is
 core, because no plugin element follows the pointer over the floor.
@@ -391,9 +392,20 @@ and on nothing when the card is gone; a key acts on the card it always has
 (the hovered card for pin and settle). The command card
 (`plugins/command-card`, slot `hud.bottom`) draws a button per action that
 applies to the selection, and its `?` lists every binding; the palette lists
-the same table. No key is described anywhere else. The card is a kept plugin the
-host loads only when `plugins.json` names `command-card`; mouse gestures are
+the same table. No key is described anywhere else. Mouse gestures are
 published in the table with `applies: "mouse"`, listed under `?` and run nothing.
+
+The command card is the one place actions live; a panel shows facts. A plugin
+with actions on a task, card or project offers them through the `Offers`
+service the card provides (`plugins/command-card/offers.ts`): each offer names
+its target, whether it ends work (the first click arms it, the second runs
+it) and whether it takes the operator's notes (the card then shows a notes
+field). The card draws a button for each offer whose target is the
+selection, beside the keymap's, and a `deselect` button while anything is
+selected. `task-card` offers row actions; `power` offers to end a leftover,
+on the leftover's task when its folder is a task's worktree, else on its
+project. A plugin that offers actions waits while no command card is loaded,
+so no action is reachable from anywhere but the card.
 
 The `terminal` element holds a second card for its address inside the view's
 slot, built from the canvas's card class and fed the same terminal records as

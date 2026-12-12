@@ -1,13 +1,15 @@
 /**
- * What the task card shows and sends, as pure functions: the row actions of a
- * token, and the time a task has spent in its step.
+ * What the task card shows and offers, as pure functions: the row actions of a
+ * token, as command-card offers, and the time a task has spent in its step.
  */
-import { DateTime, Option, Schema } from "effect";
+import { DateTime, Effect, Option, Schema } from "effect";
 import type { FactoryToken, FactoryView } from "foreman/factory-view";
 import { RowAction } from "foreman/ui-contract";
 import { INTERVENTIONS } from "foreman/view-names";
+import type { TaskActionRunner } from "../../src/foreman-client.ts";
+import type { Offer } from "../command-card/offers.ts";
 
-/** One button of the card: a row action, as the herdr floor's action chips offer it. */
+/** One row action, as the herdr floor's action chips offer it. */
 export interface Choice {
   readonly label: string;
   /** Ends or discards work: the first click arms the button, the second sends. */
@@ -64,6 +66,32 @@ export const choicesOf = (names: ReadonlyArray<string>): ReadonlyArray<Choice> =
       },
     ];
   });
+
+/**
+ * The command-card offers of every token on the floor: one per row action,
+ * run as a `TaskAction` call through `runner`.
+ */
+export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyArray<Offer> =>
+  view.boxes.flatMap((box) =>
+    box.tokens.flatMap((token) =>
+      choicesOf(token.actions).map((choice): Offer => ({
+        key: `task-card:${token.key}:${choice.label}`,
+        label: choice.label,
+        target: { _tag: "Task", id: token.key, project: token.project },
+        confirm: choice.confirm,
+        needsNotes: choice.needsNotes,
+        run: (notes) =>
+          Option.match(choice.action(notes), {
+            onNone: () => Effect.fail(`${choice.label} needs notes`),
+            onSome: (action) =>
+              runner.run(token.key, action).pipe(
+                Effect.as(`${choice.label} ${token.key}`),
+                Effect.mapError((error) => error.message),
+              ),
+          }),
+      })),
+    ),
+  );
 
 /** The token for task `id` in the reading, or none when the task is not on a line. */
 export const tokenOf = (view: FactoryView, id: string): Option.Option<FactoryToken> =>

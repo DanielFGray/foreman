@@ -3,15 +3,16 @@
  * meter in slot `hud.top` (CPU, RAM used of total, load, and "no power" while
  * the machine is under memory pressure), a RAM figure on each terminal's card
  * with the processes behind it on hover, and a panel the meter opens: the RAM
- * history at its levels, the leftover processes in checkouts with a button that
- * ends each, and what each project line, task and terminal holds.
+ * history at its levels, the leftover processes in checkouts, and what each
+ * project line, task and terminal holds.
  *
  * Every rule (the thresholds, the sizes' text, the ranking, the pressure
  * states, the command that ends a leftover) is the herdr floor's own, shared
- * through `foreman-herdr/power-rules`. Ending a leftover is the operator's click, as
- * on the floor: the first click arms the button, the second runs the command.
- * The command signals a pid only while it still carries the name it was read
- * with.
+ * through `foreman-herdr/power-rules`. The panel shows facts: ending a
+ * leftover is an action on the command card (`Offers`), on the leftover's task
+ * when its folder is a task's worktree, else on its project. It asks for a
+ * second click, and the command signals a pid only while it still carries the
+ * name it was read with.
  */
 import { Effect, Option, Schema, Stream, SubscriptionRef } from "effect";
 import * as Command from "effect/ui/Command";
@@ -19,11 +20,12 @@ import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
 import { killCommand } from "foreman-herdr/power-rules";
-import { Power } from "foreman/power-view";
+import { Power, type PowerLeftover } from "foreman/power-view";
 import { Factory } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
+import { Offers, type Offer } from "../command-card/offers.ts";
 import {
   GRAPH_H,
   GRAPH_W,
@@ -59,7 +61,54 @@ export const runOnThisMachine: RunProgram = (program, args) =>
     catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
   });
 
-const Flash = Schema.Struct({ text: Schema.String, failed: Schema.Boolean });
+/**
+ * End one leftover with the floor's guarded command; succeeds or fails with the
+ * line the command card shows.
+ */
+export const endLeftover = (
+  run: RunProgram,
+  one: Pick<PowerLeftover, "pid" | "name">,
+): Effect.Effect<string, string> => {
+  const [program, args] = killCommand({ pid: one.pid, name: one.name }) as [string, Array<string>];
+  const label = `${one.name} ${one.pid}`;
+  return run(program, args).pipe(
+    Effect.mapError((reason) => `${label}: ${reason}`),
+    // Exit 3 is the command's guard: the pid is gone or now belongs to another program.
+    Effect.flatMap(({ code, stderr }) =>
+      code === 0
+        ? Effect.succeed(`ended ${label}`)
+        : code === 3
+          ? Effect.succeed(`${label} is already gone`)
+          : Effect.fail(`${label}: ${stderr.trim()}`),
+    ),
+  );
+};
+
+/**
+ * The command-card offers to end leftovers: one per leftover with a project,
+ * on its task when its folder is a task's worktree, else on its project.
+ */
+export const leftoverOffers = (
+  power: typeof Power.Type | null,
+  run: RunProgram,
+): ReadonlyArray<Offer> =>
+  (power?.leftovers ?? []).flatMap((one): ReadonlyArray<Offer> =>
+    one.project === null
+      ? []
+      : [
+          {
+            key: `power:${one.pid}`,
+            label: `end ${one.name} ${one.pid}`,
+            target:
+              one.task === null
+                ? { _tag: "Project", name: one.project }
+                : { _tag: "Task", id: one.task, project: one.project },
+            confirm: true,
+            needsNotes: false,
+            run: () => endLeftover(run, one),
+          },
+        ],
+  );
 
 const Message = UiSchema.TaggedEnum({
   Reading: {
@@ -70,19 +119,16 @@ const Message = UiSchema.TaggedEnum({
   Open: { open: Schema.Boolean },
   Toggle: {},
   Level: { index: Schema.Int },
-  End: { pid: Schema.Int },
-  Ended: { flash: Flash },
   Settled: {},
 });
 
 /**
  * The view: `open` is the panel's state, shared by every client and by the
- * palette's command; `run` ends a leftover (a test passes a fake).
+ * palette's command.
  */
 export const PowerView = (sources: {
   readonly factory: Stream.Stream<FactoryView>;
   readonly open: SubscriptionRef.SubscriptionRef<boolean>;
-  readonly run: RunProgram;
 }) => {
   const Flip = Command.make("Flip", { args: {} }, () =>
     SubscriptionRef.update(sources.open, (open) => !open).pipe(
@@ -90,27 +136,6 @@ export const PowerView = (sources: {
       Effect.map(() => Message.Settled()),
     ),
   );
-  const Signal = Command.make(
-    "Signal",
-    { args: { pid: Schema.Int, name: Schema.String } },
-    ({ pid, name }) => {
-      const [program, args] = killCommand({ pid, name }) as [string, Array<string>];
-      const label = `${name} ${pid}`;
-      return sources.run(program, args).pipe(
-        Effect.map(({ code, stderr }) =>
-          // Exit 3 is the command's guard: the pid is gone or now belongs to another program.
-          code === 0
-            ? { text: `ended ${label}`, failed: false }
-            : code === 3
-              ? { text: `${label} is already gone`, failed: false }
-              : { text: `${label}: ${stderr.trim()}`, failed: true },
-        ),
-        Effect.catch((reason) => Effect.succeed({ text: `${label}: ${reason}`, failed: true })),
-        Effect.map((flash) => Message.Ended({ flash })),
-      );
-    },
-  );
-
   return component({
     name: "Power",
     props: Schema.Struct({}),
@@ -120,8 +145,6 @@ export const PowerView = (sources: {
       at: Schema.Finite,
       open: Schema.Boolean,
       level: Schema.Int,
-      armed: Schema.NullOr(Schema.Int),
-      flash: Schema.NullOr(Flash),
     }),
     message: Message,
     events: Schema.Never,
@@ -132,8 +155,6 @@ export const PowerView = (sources: {
       at: 0,
       open: false,
       level: 0,
-      armed: null,
-      flash: null,
     }),
     update: ($, message) =>
       Message.match(message, {
@@ -141,14 +162,6 @@ export const PowerView = (sources: {
         Open: ({ open }) => $.evolve({ open }),
         Toggle: () => $.run(Flip.make({})),
         Level: ({ index }) => $.evolve({ level: index }),
-        End: ({ pid }) => {
-          const one = $.model.power?.leftovers.find((leftover) => leftover.pid === pid);
-          if (one === undefined) return $.evolve({ armed: null });
-          return $.model.armed === pid
-            ? $.evolve({ armed: null, flash: null }).run(Signal.make({ pid, name: one.name }))
-            : $.evolve({ armed: pid, flash: null });
-        },
-        Ended: ({ flash }) => $.evolve({ flash }),
         Settled: () => $.model,
       }),
     subscriptions: () => [
@@ -179,13 +192,7 @@ export const PowerView = (sources: {
       );
 
       const leftoverRow = (one: Leftover) =>
-        h.row(
-          h.stack(leftoverLines(one).map((line) => h.text(line))),
-          h
-            .button()
-            .on("click", Message.End({ pid: one.pid }))
-            .children(model.armed === one.pid ? "end?" : "end"),
-        );
+        h.stack(leftoverLines(one).map((line) => h.text(line)));
       const section = <T extends Consumer>(
         title: string,
         rows: { readonly rows: ReadonlyArray<T>; readonly more: number },
@@ -203,7 +210,6 @@ export const PowerView = (sources: {
         return h
           .panel(
             tip.map((line) => h.text(line)),
-            model.flash === null ? null : h.text(model.flash.text),
             h
               .select()
               .options(levelNames(power))
@@ -253,16 +259,17 @@ export const PowerView = (sources: {
 export const powerPlugin = (run: RunProgram = runOnThisMachine) =>
   definePlugin({
     id: "power",
-    inject: { factory: Factory },
-    activate: (context, { factory }) =>
+    inject: { factory: Factory, offers: Offers },
+    activate: (context, { factory, offers }) =>
       Effect.gen(function* () {
+        yield* offers.offer(factory.pipe(Stream.map((view) => leftoverOffers(view.power, run))));
         const open = yield* SubscriptionRef.make(false);
         yield* context.command({
           id: "toggle",
           title: "power: show or hide the RAM panel",
           run: SubscriptionRef.update(open, (shown) => !shown).pipe(Effect.as(Option.none())),
         });
-        yield* context.view(viewOf("power", "hud.top", PowerView({ factory, open, run })));
+        yield* context.view(viewOf("power", "hud.top", PowerView({ factory, open })));
       }),
   });
 

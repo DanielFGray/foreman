@@ -1,0 +1,76 @@
+/**
+ * The actions other plugins offer for what the operator selected. The command
+ * card is the one place actions live: a panel shows facts and offers its
+ * actions here, and the card draws a button for each offer whose target is the
+ * selection. `command-card` provides the `Offers` service, so a plugin that
+ * offers actions waits while no card is loaded.
+ */
+import { Effect, Scope, Stream, SubscriptionRef } from "effect";
+import type { Selectable } from "../../src/contract.ts";
+import { pluginService } from "../../src/plugin-host.ts";
+
+/** One action a plugin offers for one selectable thing. */
+export interface Offer {
+  /** Unique among every plugin's offers: the plugin's id, the target and the action. */
+  readonly key: string;
+  readonly label: string;
+  readonly target: Selectable;
+  /** Ends or discards work: the first click arms the button, the second runs it. */
+  readonly confirm: boolean;
+  /** The operator's notes are part of the action; the card shows a notes field. */
+  readonly needsNotes: boolean;
+  /** Runs the action with the operator's notes; succeeds or fails with the line the card shows. */
+  readonly run: (notes: string) => Effect.Effect<string, string>;
+}
+
+export interface OfferBoard {
+  /** Offer what `offers` names, at each change, until the calling scope closes. */
+  readonly offer: (
+    offers: Stream.Stream<ReadonlyArray<Offer>>,
+  ) => Effect.Effect<void, never, Scope.Scope>;
+}
+
+export const Offers = pluginService<OfferBoard>("command-card/Offers");
+
+/** Whether an offer on `target` is for `selection`. */
+export const isFor = (target: Selectable, selection: Selectable | null): boolean => {
+  if (selection === null) return false;
+  switch (target._tag) {
+    case "Card":
+      return selection._tag === "Card" && selection.address === target.address;
+    case "Task":
+      return selection._tag === "Task" && selection.id === target.id;
+    case "Project":
+      return selection._tag === "Project" && selection.name === target.name;
+  }
+};
+
+/** A board and every offer on it, at once and at each change. */
+export const makeOfferBoard = Effect.gen(function* () {
+  const sources = yield* SubscriptionRef.make<ReadonlyMap<number, ReadonlyArray<Offer>>>(new Map());
+  let next = 0;
+  const board: OfferBoard = {
+    offer: (offers) =>
+      Effect.gen(function* () {
+        const id = next++;
+        yield* Effect.addFinalizer(() =>
+          SubscriptionRef.update(sources, (all) => {
+            const rest = new Map(all);
+            rest.delete(id);
+            return rest;
+          }),
+        );
+        yield* offers.pipe(
+          Stream.runForEach((current) =>
+            SubscriptionRef.update(sources, (all) => new Map(all).set(id, current)),
+          ),
+          Effect.catchCause(() => Effect.void),
+          Effect.forkScoped,
+        );
+      }),
+  };
+  const all: Stream.Stream<ReadonlyArray<Offer>> = SubscriptionRef.changes(sources).pipe(
+    Stream.map((by) => [...by.values()].flat()),
+  );
+  return { board, all };
+});
