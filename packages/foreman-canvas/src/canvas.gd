@@ -212,6 +212,7 @@ func _ready() -> void:
 	plugins.connect_to($PluginClient)
 	plugins.route_input = route_plugin_key
 	plugins.keys_changed.connect(_rebuild_keymap)
+	plugins.edges_changed.connect(func(_widths): _save_settings())
 	load_keys()
 	attention.setup(self)
 	attention.settled_changed.connect(_on_settled_changed)
@@ -1827,19 +1828,24 @@ func _load_view() -> void:
 			held[key] = Vector2i(int(g[0]), int(g[1]))
 
 
-## user://settings.json: { font_size }. Kept apart from layout.json, whose
-## holds go with their terminals.
+## user://settings.json: { font_size, edges: { slot: width } }, the edge
+## lists' widths as the operator dragged them. Kept apart from layout.json,
+## whose holds go with their terminals.
 func _load_settings() -> void:
 	if not FileAccess.file_exists(SETTINGS_FILE):
 		return
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_FILE))
-	if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("font_size")) in [TYPE_INT, TYPE_FLOAT]:
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	if typeof(parsed.get("font_size")) in [TYPE_INT, TYPE_FLOAT]:
 		font_size = clampi(int(parsed["font_size"]), Bands.FONT_MIN, Bands.FONT_MAX)
+	if typeof(parsed.get("edges")) == TYPE_DICTIONARY:
+		plugins.set_edge_widths(parsed["edges"])
 
 
 func _save_settings() -> void:
 	var file := FileAccess.open(SETTINGS_FILE, FileAccess.WRITE)
-	file.store_string(JSON.stringify({ "font_size": font_size }))
+	file.store_string(JSON.stringify({ "font_size": font_size, "edges": plugins.edge_widths }))
 
 
 func _save_view() -> void:

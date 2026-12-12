@@ -27,10 +27,14 @@ const SLOTS := ["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]
 ## a long row grows down, not over the floor.
 const EDGES := ["hud.left", "hud.right"]
 ## The HUD's frame, in screen pixels: the space between a slot and the
-## window's edge or the next slot; an edge list's width; and the most of the
-## window's height the bottom strip takes before it scrolls.
+## window's edge or the next slot; an edge list's width until the operator
+## drags its grip, and the least it may be; the most of the window's width an
+## edge list takes, so the floor between them stays in view; and the most of
+## the window's height the bottom strip takes before it scrolls.
 const GAP := 8.0
 const EDGE_WIDTH := 400.0
+const EDGE_MIN := 240.0
+const EDGE_SHARE := 0.4
 const BOTTOM_SHARE := 0.32
 
 ## The prefix of a world slot that names a project: `world.project:<name>`.
@@ -58,6 +62,16 @@ signal badges_changed(badges: Dictionary)
 
 ## The key actions of the open views changed: the canvas builds its keymap again.
 signal keys_changed
+
+## The operator dragged an edge list's grip to a new width: slot -> width, as
+## `edge_widths` holds them, for the canvas to keep.
+signal edges_changed(widths: Dictionary)
+
+## Each edge list's width, as the operator set it with its grip; `slot_rects`
+## keeps it between EDGE_MIN and EDGE_SHARE of the window.
+var edge_widths := { "hud.left": EDGE_WIDTH, "hud.right": EDGE_WIDTH }
+## The grip on each edge list's inner side: slot -> Grip.
+var _grips := {}
 
 ## A plugin asked for this selection (a contract `Selectable`: a Dictionary
 ## with `_tag` Card, Task or Project), or {} to clear it.
@@ -131,6 +145,15 @@ func _ready() -> void:
 		layer.add_child(slot)
 		_slots[name] = slot
 		_lists[name] = _list_of(slot)
+	for edge in EDGES:
+		var grip := Grip.new()
+		grip.dragged.connect(_drag_edge.bind(edge))
+		grip.released.connect(func(): edges_changed.emit(edge_widths.duplicate()))
+		grip.reset.connect(_reset_edge.bind(edge))
+		layer.add_child(grip)
+		_grips[edge] = grip
+		# A grip shows only beside a list that shows a view.
+		_lists[edge].sort_children.connect(_show_grip.bind(edge))
 	_slots["hud.top"].resized.connect(_layout)
 	_lists["hud.bottom"].minimum_size_changed.connect(_layout)
 	get_viewport().size_changed.connect(_layout)
@@ -602,19 +625,54 @@ func _make_slot(name: String) -> Control:
 ## edge lists, where the canvas's notes stand). No two of them overlap, and
 ## each lies inside the window: the edge lists take what is left between the
 ## bars, and the bottom strip takes at most BOTTOM_SHARE of the height.
-static func slot_rects(window: Vector2, top: float, bottom_wants: float) -> Dictionary:
-	var edge := EDGE_WIDTH
+static func slot_rects(window: Vector2, top: float, bottom_wants: float, left := EDGE_WIDTH, right := EDGE_WIDTH) -> Dictionary:
+	left = edge_within(left, window.x)
+	right = edge_within(right, window.x)
 	var bottom := minf(bottom_wants, window.y * BOTTOM_SHARE)
 	var below_top := top + GAP
 	var above_bottom := window.y - GAP - (bottom + GAP if bottom > 0.0 else 0.0)
 	var side := maxf(above_bottom - below_top, 0.0)
 	return {
 		"hud.top": Rect2(0.0, 0.0, window.x, top),
-		"hud.left": Rect2(GAP, below_top, edge, side),
-		"hud.right": Rect2(window.x - GAP - edge, below_top, edge, side),
+		"hud.left": Rect2(GAP, below_top, left, side),
+		"hud.right": Rect2(window.x - GAP - right, below_top, right, side),
 		"hud.bottom": Rect2(GAP, window.y - GAP - bottom, window.x - 2.0 * GAP, bottom),
-		"notes": Rect2(2.0 * GAP + edge, below_top, maxf(window.x - 4.0 * GAP - 2.0 * edge, 0.0), side),
+		"notes": Rect2(2.0 * GAP + left, below_top, maxf(window.x - 4.0 * GAP - left - right, 0.0), side),
 	}
+
+
+## An edge list's width in a window `across` pixels wide: the width asked
+## for, no less than EDGE_MIN and no more than EDGE_SHARE of the window. Two
+## lists at the most leave a fifth of the window to the floor.
+static func edge_within(width: float, across: float) -> float:
+	return clampf(width, minf(EDGE_MIN, across * EDGE_SHARE), across * EDGE_SHARE)
+
+
+## Sets the edge lists' widths (slot -> width), as the canvas kept them.
+func set_edge_widths(widths: Dictionary) -> void:
+	for edge in EDGES:
+		if typeof(widths.get(edge)) in [TYPE_INT, TYPE_FLOAT]:
+			edge_widths[edge] = float(widths[edge])
+	_layout()
+
+
+## A grip's pointer at screen x `x`: the list's outer side stays put and its
+## inner side follows the pointer.
+func _drag_edge(x: float, edge: String) -> void:
+	var across := get_viewport().get_visible_rect().size.x
+	var wanted := x - GAP if edge == "hud.left" else across - GAP - x
+	edge_widths[edge] = edge_within(wanted, across)
+	_layout()
+
+
+func _reset_edge(edge: String) -> void:
+	edge_widths[edge] = EDGE_WIDTH
+	_layout()
+	edges_changed.emit(edge_widths.duplicate())
+
+
+func _show_grip(edge: String) -> void:
+	_grips[edge].visible = _lists[edge].get_children().any(func(c): return c is Control and c.visible)
 
 
 ## Gives every slot its place from `slot_rects`: called when the window, the
@@ -626,9 +684,14 @@ func _layout() -> void:
 	var bottom_list: Control = _lists["hud.bottom"]
 	var shown := bottom_list.get_children().any(func(c): return c is Control and c.visible)
 	var bottom_wants := bottom_list.get_combined_minimum_size().y if shown else 0.0
-	var rects := slot_rects(window, _slots["hud.top"].size.y, bottom_wants)
+	var rects := slot_rects(window, _slots["hud.top"].size.y, bottom_wants, edge_widths["hud.left"], edge_widths["hud.right"])
 	for name in ["hud.left", "hud.right", "hud.bottom"]:
 		_place(_slots[name], rects[name])
+	# Each grip fills the gap on its list's inner side.
+	var left: Rect2 = rects["hud.left"]
+	var right: Rect2 = rects["hud.right"]
+	_place(_grips["hud.left"], Rect2(left.end.x, left.position.y, GAP, left.size.y))
+	_place(_grips["hud.right"], Rect2(right.position.x - GAP, right.position.y, GAP, right.size.y))
 	if _notes != null:
 		# As wide as its longest line, or the room, whichever is less: a
 		# wrapping label asks for no width of its own.
@@ -672,3 +735,41 @@ func _list_of(slot: Control) -> Control:
 	if slot is PanelContainer:
 		return slot.get_child(0).get_child(0).get_child(0)
 	return slot
+
+
+## The strip on an edge list's inner side that the operator drags to set the
+## list's width. It sends the pointer's screen x while the left button holds
+## it, `released` when the button lets go, and `reset` on a double click. A
+## line in the label role shows it under the pointer.
+class Grip extends Control:
+	signal dragged(x: float)
+	signal released
+	signal reset
+
+	var _held := false
+	var _over := false
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_HSIZE
+		mouse_entered.connect(func(): _over = true; queue_redraw())
+		mouse_exited.connect(func(): _over = false; queue_redraw())
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.double_click:
+				reset.emit()
+			elif event.pressed:
+				_held = true
+			elif _held:
+				_held = false
+				released.emit()
+			queue_redraw()
+			accept_event()
+		elif event is InputEventMouseMotion and _held:
+			dragged.emit((get_global_transform() * event.position).x)
+			accept_event()
+
+	func _draw() -> void:
+		if _over or _held:
+			draw_rect(Rect2(size.x * 0.5 - 1.0, 0.0, 2.0, size.y), Colours.role("label"))

@@ -39,6 +39,7 @@ func _init() -> void:
 	check("the HUD carries no key help; the command card lists the keys", not ("ctrl+=" in canvas.hud.text), canvas.hud.text)
 	check("the status is one line, in the top bar's right end", not ("\n" in canvas.hud.text) and canvas.hud.get_global_rect().position.y < 40, canvas.hud.text)
 	await edge_layout_tests()
+	await edge_grip_tests()
 	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
 	await settle()
 	var zoom_was: float = canvas.zoom
@@ -116,12 +117,13 @@ func _init() -> void:
 
 	# The font size survives a restart.
 	var saved := FileAccess.get_file_as_string("user://settings.json")
-	check("the font size is kept in settings", JSON.parse_string(saved) == { "font_size": 15.0 }, saved)
+	check("the font size and the edge widths are kept in settings", JSON.parse_string(saved) == { "font_size": 15.0, "edges": { "hud.left": 520.0, "hud.right": 400.0 } }, saved)
 	canvas.queue_free()
 	await process_frame
 	canvas = make_canvas()
 	await process_frame
 	check("a new run reads it back", canvas.font_size == 15, canvas.font_size)
+	check("a new run stands the left list at its dragged width", is_equal_approx(canvas.plugins._slots["hud.left"].size.x, 520.0), canvas.plugins._slots["hud.left"].size)
 	check("layout.json is not where it lives", not FileAccess.file_exists("user://layout.json") or "font" not in FileAccess.get_file_as_string("user://layout.json"))
 
 	print("reading: %d checks, %d failed" % [count, failures])
@@ -180,6 +182,84 @@ func _stub_feed() -> GDScript:
 ## The HUD's edges: a top bar too wide for the screen wraps to a second line
 ## and ends where the status begins; the left and right lists keep their
 ## width and wrap their text to it; both stand between the top and bottom bars.
+## The operator drags an edge list's grip: the list follows the pointer within
+## its bounds, the floor between the lists keeps a share of the window, the
+## width is kept, and a double click puts the default back.
+func edge_grip_tests() -> void:
+	var plugins = canvas.plugins
+	for at in [["l#1", "hud.left"], ["r#1", "hud.right"]]:
+		plugins._open(at[0], at[1])
+		plugins.views[at[0]].apply([
+			{ "_tag": "Create", "id": 1, "tag": "text" },
+			{ "_tag": "Text", "id": 2, "text": "a list" },
+			{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+			{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+		])
+	await settle()
+	var window: Vector2 = root.get_visible_rect().size
+	var left_grip: Control = plugins._grips["hud.left"]
+	var right_grip: Control = plugins._grips["hud.right"]
+	var left: Control = plugins._slots["hud.left"]
+	var right: Control = plugins._slots["hud.right"]
+	check("each list with a view has a grip on its inner side", left_grip.visible and right_grip.visible and is_equal_approx(left_grip.get_global_rect().position.x, left.get_global_rect().end.x) and is_equal_approx(right_grip.get_global_rect().end.x, right.get_global_rect().position.x), [left_grip.get_global_rect(), right_grip.get_global_rect()])
+	var kept := []
+	plugins.edges_changed.connect(func(widths): kept.append(widths))
+	await drag(left_grip, 600.0)
+	check("dragging the left grip moves the list's inner side to the pointer", is_equal_approx(left.size.x, 600.0 - plugins.GAP), left.size)
+	check("the grip follows its list", is_equal_approx(left_grip.get_global_rect().position.x, left.get_global_rect().end.x), left_grip.get_global_rect())
+	check("letting go keeps the width", kept.size() == 1 and is_equal_approx(kept[0]["hud.left"], 600.0 - plugins.GAP), kept)
+	await drag(left_grip, window.x)
+	check("a list takes no more than its share of the window", is_equal_approx(left.size.x, window.x * plugins.EDGE_SHARE), left.size)
+	await drag(right_grip, window.x - 10.0)
+	check("a list keeps its least width", is_equal_approx(right.size.x, plugins.EDGE_MIN), right.size)
+	await drag(right_grip, 0.0)
+	var floor_between: float = right.get_global_rect().position.x - left.get_global_rect().end.x
+	check("two lists at their widest leave the floor between them in view", left.get_global_rect().end.x < right.get_global_rect().position.x and floor_between >= window.x * 0.15, [left.get_global_rect(), right.get_global_rect()])
+	var rects: Dictionary = plugins.slot_rects(Vector2(1280, 800), 60.0, 0.0, 5000.0, 5000.0)
+	check("the notes keep room between two lists at their widest", rects["notes"].size.x > 0.0 and not rects["notes"].intersects(rects["hud.left"]) and not rects["notes"].intersects(rects["hud.right"]), rects)
+	await double_click(right_grip)
+	check("a double click puts the default width back", is_equal_approx(right.size.x, plugins.EDGE_WIDTH), right.size)
+	await drag(left_grip, 520.0 + plugins.GAP)
+	var saved = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
+	check("the canvas keeps the widths in its settings", saved["edges"] == { "hud.left": 520.0, "hud.right": 400.0 }, saved)
+	plugins._close("l#1")
+	plugins._close("r#1")
+	await settle()
+	check("a list with no view shows no grip", not left_grip.visible and not right_grip.visible)
+
+
+## Presses the left button on `grip`, moves the pointer to screen x `x`, and lets go.
+func drag(grip: Control, x: float) -> void:
+	var from := grip.get_global_rect().get_center()
+	var to := Vector2(x, from.y)
+	root.push_input(mouse_button(from, true))
+	var motion := InputEventMouseMotion.new()
+	motion.position = to
+	motion.global_position = to
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(motion)
+	root.push_input(mouse_button(to, false))
+	await settle()
+
+
+func double_click(grip: Control) -> void:
+	var at := grip.get_global_rect().get_center()
+	var click := mouse_button(at, true)
+	click.double_click = true
+	root.push_input(click)
+	root.push_input(mouse_button(at, false))
+	await settle()
+
+
+func mouse_button(at: Vector2, down: bool) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = down
+	e.position = at
+	e.global_position = at
+	return e
+
+
 func edge_layout_tests() -> void:
 	var plugins = canvas.plugins
 	var words := []
