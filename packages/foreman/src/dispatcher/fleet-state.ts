@@ -1,5 +1,5 @@
 import { DateTime, Option } from "effect";
-import type { Worker } from "../fleet.ts";
+import type { AgentRole, WaitStep, Worker } from "../fleet.ts";
 import { authoredBy, reviewerNamed, reviewedBy } from "../lap.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
 import { isResearch, type Item } from "../records.ts";
@@ -324,11 +324,7 @@ export const scopeRoster = (
 const withoutSpentPanes = (worker: Worker, task: Item): Worker => {
   const roles = new Map(
     [...worker.roles].map(([role, pane]) => {
-      const run = task.runs.findLast((candidate) => candidate.role === role);
-      const spent =
-        worker.owner === "foreman" &&
-        run !== undefined &&
-        (!run.open || Option.exists(run.ending, isExit));
+      const spent = worker.owner === "foreman" && runOf(task, role) === "over";
       return [
         role,
         spent && pane.state === "working" ? { ...pane, state: "settled" as const } : pane,
@@ -337,6 +333,45 @@ const withoutSpentPanes = (worker: Worker, task: Item): Worker => {
   );
   const pane = aggregate([...roles.values()]);
   return { ...worker, roles, state: pane?.state ?? "gone", since: pane?.since };
+};
+
+/**
+ * What a wait on a task's agents does next, for one role or every role.
+ *
+ * A working pane is waited on until its turn ends (`turn`), whatever its run
+ * says: a reviewer waits this way on the correction turn it sent an author
+ * whose run had closed. An idle pane whose run is open and has named no exit
+ * is still at work, because an agent's turn can end mid-task (a retry, a turn
+ * that ends before its next tool call) and only settle may call that a stop;
+ * it waits for the next store write (`idle`), which an exit or settle's stop
+ * makes. A blocked pane needs a person, and a gone one has no agent, so
+ * neither is waited on. A role with no run (a hand terminal, or a pane
+ * started before its run was recorded) has only its pane to go by.
+ */
+export const waitStepOf = (
+  worker: Worker | undefined,
+  task: Pick<Item, "runs">,
+  role: AgentRole | undefined,
+): WaitStep => {
+  const steps = [...(worker?.roles ?? [])]
+    .filter(([candidate]) => role === undefined || candidate === role)
+    .map(([candidate, pane]): WaitStep => {
+      if (pane.state === "working") return "turn";
+      const run = worker!.owner === "foreman" ? runOf(task, candidate) : "none";
+      return pane.state === "settled" && run === "open" ? "idle" : "done";
+    });
+  return steps.includes("turn") ? "turn" : steps.includes("idle") ? "idle" : "done";
+};
+
+/**
+ * Where a role's newest run stands. It is over when it named its exit or
+ * closed: the agent's turn has nothing left that foreman waits on, and the run
+ * record is what foreman knows first-hand.
+ */
+const runOf = (task: Pick<Item, "runs">, role: AgentRole): "none" | "open" | "over" => {
+  const run = task.runs.findLast((candidate) => candidate.role === role);
+  if (run === undefined) return "none";
+  return !run.open || Option.exists(run.ending, isExit) ? "over" : "open";
 };
 
 /**

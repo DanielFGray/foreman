@@ -12,11 +12,12 @@ import {
   recoverable,
   reviewable,
   scopeRoster,
+  waitStepOf,
   waiting,
 } from "./fleet-state.ts";
 import { authorRun, authoredOn, withRuns } from "../task-fixture.ts";
 import type { Item } from "../records.ts";
-import type { Worker } from "../fleet.ts";
+import type { Worker, WorkerState } from "../fleet.ts";
 import {
   active,
   approvedTask,
@@ -398,5 +399,48 @@ describe("a pane whose run is over", () => {
     const { workers } = scopeRoster([stuck(running.id)], new Map([[running.id, running]]));
 
     expect(workers.filter(isBusy).map((entry) => entry.task)).toEqual([running.id]);
+  });
+});
+
+describe("what a wait on a task's agents does next", () => {
+  const author = (state: WorkerState, owner: Worker["owner"] = "foreman"): Worker => ({
+    ...worker(state),
+    owner,
+    roles: new Map([["author", { state, since: undefined }]]),
+  });
+  const writing = authoredOn(task("ts-123456", []), "opencode");
+
+  test("an author whose turn ended with its run open and unnamed is still at work", () => {
+    expect(waitStepOf(author("settled"), writing, undefined)).toBe("idle");
+  });
+
+  test("a working pane waits on its turn", () => {
+    expect(waitStepOf(author("working"), writing, undefined)).toBe("turn");
+  });
+
+  test("an exit, a closed run, a block or a vanish ends the wait", () => {
+    const named = withRuns(task("ts-123456", []), [authorRun("opencode", { ending: "done" })]);
+    expect(waitStepOf(author("settled"), named, undefined)).toBe("done");
+    const closed = authoredOn(task("ts-123456", []), "opencode", true);
+    expect(waitStepOf(author("settled"), closed, undefined)).toBe("done");
+    expect(waitStepOf(author("blocked"), writing, undefined)).toBe("done");
+    expect(waitStepOf(author("gone"), writing, undefined)).toBe("done");
+    expect(waitStepOf(undefined, writing, undefined)).toBe("done");
+  });
+
+  test("a correction turn sent after the author's run closed is waited on", () => {
+    const closed = authoredOn(task("ts-123456", []), "opencode", true);
+    expect(waitStepOf(author("working"), closed, "author")).toBe("turn");
+  });
+
+  test("a hand worker has no run, so its pane decides", () => {
+    const claimed = task("ts-123456", []);
+    expect(waitStepOf(author("working", "hand"), claimed, undefined)).toBe("turn");
+    expect(waitStepOf(author("settled", "hand"), claimed, undefined)).toBe("done");
+  });
+
+  test("a role names the one agent waited on", () => {
+    expect(waitStepOf(author("settled"), writing, "review")).toBe("done");
+    expect(waitStepOf(author("settled"), writing, "author")).toBe("idle");
   });
 });

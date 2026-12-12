@@ -377,15 +377,22 @@ export const labelFor = (task: string): string => `foreman/${task}`;
 export const taskOf = (label: string): string | undefined =>
   label.startsWith("foreman/") ? label.slice("foreman/".length) : undefined;
 
+/** What a wait on a task's agents does next: wait on a turn, wait for the store, or return. */
+export type WaitStep = "turn" | "idle" | "done";
+
 /**
- * Runs `awaitTurn` until `working` reads false. The reading is taken after
- * every return, not trusted from the wait: a check-in or a terminal that went
- * away both return the wait early, and only the roster says the work is done.
+ * Reads `step` and runs what it names until it reads `done`. The reading is
+ * taken after every return, not trusted from the wait: a check-in or a
+ * terminal that went away both return a turn's wait early, and only the
+ * reading says the work is done.
  */
-export const untilNotWorking = <E>(
-  working: Effect.Effect<boolean, E>,
+export const untilDone = <E>(
+  step: Effect.Effect<WaitStep, E>,
   awaitTurn: Effect.Effect<void, E>,
+  awaitIdle: Effect.Effect<void, E>,
 ): Effect.Effect<void, E> =>
   Effect.gen(function* () {
-    while (yield* working) yield* awaitTurn;
+    for (let next = yield* step; next !== "done"; next = yield* step) {
+      yield* next === "turn" ? awaitTurn : awaitIdle;
+    }
   });

@@ -1,33 +1,34 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-import { untilNotWorking } from "./fleet.ts";
+import { type WaitStep, untilDone } from "./fleet.ts";
 
-describe("untilNotWorking", () => {
-  test("returns when a turn ends, after a check-in in between", async () => {
-    // Readings: working, then working again after the check-in, then done.
-    const readings = [true, true, false];
-    const awaited: Array<number> = [];
-    const working = Effect.sync(() => readings.shift() ?? false);
-    const awaitTurn = Effect.sync(() => {
-      awaited.push(awaited.length);
-    });
+describe("untilDone", () => {
+  test("waits on each turn and each idle spell until the reading says done", async () => {
+    const readings: Array<WaitStep> = ["turn", "idle", "turn", "done"];
+    const waited: Array<string> = [];
+    const step = Effect.sync(() => readings.shift() ?? "done");
 
-    await Effect.runPromise(untilNotWorking(working, awaitTurn));
+    await Effect.runPromise(
+      untilDone(
+        step,
+        Effect.sync(() => void waited.push("turn")),
+        Effect.sync(() => void waited.push("idle")),
+      ),
+    );
 
-    expect(awaited).toEqual([0, 1]);
+    expect(waited).toEqual(["turn", "idle", "turn"]);
     expect(readings).toEqual([]);
   });
 
-  test("does not wait when nothing is working", async () => {
-    let awaited = 0;
+  test("does not wait when nothing is at work", async () => {
+    const waited: Array<string> = [];
     await Effect.runPromise(
-      untilNotWorking(
-        Effect.succeed(false),
-        Effect.sync(() => {
-          awaited += 1;
-        }),
+      untilDone(
+        Effect.succeed<WaitStep>("done"),
+        Effect.sync(() => void waited.push("turn")),
+        Effect.sync(() => void waited.push("idle")),
       ),
     );
-    expect(awaited).toBe(0);
+    expect(waited).toEqual([]);
   });
 });

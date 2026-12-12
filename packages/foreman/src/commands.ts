@@ -30,8 +30,14 @@ import {
   performUnassign,
   rowFor,
 } from "./actions.ts";
-import { Dispatcher, type FleetState, freeSlots, notAuthored } from "./dispatcher/index.ts";
-import { AgentRole, Fleet, ROLE_ENV, terminalOf, untilNotWorking } from "./fleet.ts";
+import {
+  Dispatcher,
+  type FleetState,
+  freeSlots,
+  notAuthored,
+  waitStepOf,
+} from "./dispatcher/index.ts";
+import { AgentRole, Fleet, ROLE_ENV, terminalOf, untilDone } from "./fleet.ts";
 import { roundsOf } from "./lap.ts";
 import { callerReference, REF, Records } from "./records.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
@@ -669,7 +675,7 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
 
 const interval = Flag.Int("interval").pipe(
   Flag.withDescription(
-    "Most seconds between readings when the task store reports no write, for --asks, --settled or watch",
+    "Most seconds between readings when the task store reports no write, for wait or watch",
   ),
   Flag.withDefault(60),
 );
@@ -774,25 +780,27 @@ const wait = Command.make(
       }
       const fleet = yield* Fleet;
       const records = yield* Records;
-      const working = fleet.roster.pipe(
-        Effect.map((roster) =>
-          roster.some(
-            (worker) =>
-              worker.task === taskId &&
-              Option.match(args.role, {
-                onNone: () => worker.state === "working",
-                onSome: (role) => worker.roles.get(role)?.state === "working",
-              }),
+      const role = Option.getOrUndefined(args.role);
+      const step = Effect.all([fleet.roster, records.show(taskId)]).pipe(
+        Effect.map(([roster, task]) =>
+          waitStepOf(
+            roster.find((worker) => worker.task === taskId),
+            task,
+            role,
           ),
         ),
       );
-      yield* untilNotWorking(working, fleet.awaitTurn(taskId, Option.getOrUndefined(args.role)));
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* untilDone(step, fleet.awaitTurn(taskId, role), yield* storeWrites(args.interval));
+        }),
+      );
       const task = yield* records.show(taskId);
       yield* Console.log(`${taskId}: ${task.status}`);
     }),
 ).pipe(
   Command.withDescription(
-    "Wait until a task's agents stop working, then print its status; --settled waits for it to leave the pipeline; --asks waits for a step to need approval",
+    "Wait until a task's agents name an exit, block, are stopped or vanish, then print its status; --settled waits for it to leave the pipeline; --asks waits for a step to need approval",
   ),
 );
 

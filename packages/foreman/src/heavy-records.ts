@@ -82,3 +82,15 @@ export const lastRunOnTree = (
       ? undefined
       : { endedAt: last.ended_at, exitCode: last.exit_code, cwd: last.cwd };
   });
+
+/**
+ * The folders of the heavy commands that ended at or after `since`, reuses
+ * included: an agent that waited on a reused gate was waiting all the same.
+ */
+export const heavyEndedSince = (since: Date) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ cwd: string }>`
+      SELECT DISTINCT cwd FROM heavy_runs WHERE ended_at >= ${since.toISOString()}`;
+    return rows.map((row) => row.cwd);
+  });

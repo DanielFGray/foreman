@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -18,6 +18,7 @@ import {
 import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { publishedOf } from "./published.ts";
+import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Published } from "./published-schema.ts";
 import { Command } from "effect/cli";
 import { SqlClient } from "effect/sql";
@@ -218,6 +219,8 @@ class World {
   readonly rows: Row[] = [];
   /** Closed runs `closedSince` answers, oldest first. */
   readonly closedRuns: RunRecord[] = [];
+  /** Heavy commands `heavyEndedSince` answers, by folder and end time. */
+  readonly heavyEnded: Array<{ readonly cwd: string; readonly endedAt: Date }> = [];
   /** How many times a tick read the roster. */
   rosterReads = 0;
   /** How many tasks `tracker.add` has filed in this world. */
@@ -356,11 +359,10 @@ class World {
         this.stopped.push([target.task, role]);
         const roles = new Map(target.roles);
         roles.delete(role);
-        this.workers.set(target.task, {
-          ...target,
-          roles,
-          state: roles.size === 0 ? "gone" : "settled",
-        });
+        // hc removes a stopped terminal's record, so a task with none left
+        // has no worker in the roster.
+        if (roles.size === 0) this.workers.delete(target.task);
+        else this.workers.set(target.task, { ...target, roles, state: "settled" });
       }),
     close: (options: { task: string; repository: string | undefined }) =>
       this.write("fleet.close", () => {
@@ -571,6 +573,12 @@ class World {
     // The dispatcher writes events through `write` and `park` and never reads them.
     newestEvents: () => Effect.succeed([]),
     eventsAfter: () => Effect.succeed([]),
+    heavyEndedSince: (since: Date) =>
+      Effect.sync(() =>
+        this.heavyEnded
+          .filter((run) => run.endedAt.getTime() >= since.getTime())
+          .map((run) => run.cwd),
+      ),
     closedSince: (since: Date) =>
       Effect.sync(() =>
         this.closedRuns.filter((run) =>
@@ -3030,6 +3038,65 @@ describe("a usage wall", () => {
     });
   });
 
+  test("an idle author whose heavy gate run waits for a slot in its worktree is not stalled", async () => {
+    const world = stoppedOn("ts-gate-queued", "verify is running\n  ctrl+p commands", true);
+    idleFor(world, "ts-gate-queued", 10);
+    const runtime = mkdtempSync(join(tmpdir(), "foreman-heavy-"));
+    const queue = join(runtime, HEAVY_FOLDER, "queue");
+    mkdirSync(queue, { recursive: true });
+    writeFileSync(
+      join(queue, ticketName(Date.now(), process.pid, "abc123")),
+      holderText({
+        pid: process.pid,
+        cwd: "/worktree/ts-gate-queued/packages/app",
+        since: new Date().toISOString(),
+        command: "./scripts/verify",
+        label: "verify",
+      }),
+    );
+    const before = process.env["XDG_RUNTIME_DIR"];
+    process.env["XDG_RUNTIME_DIR"] = runtime;
+    try {
+      await tick(world);
+    } finally {
+      if (before === undefined) delete process.env["XDG_RUNTIME_DIR"];
+      else process.env["XDG_RUNTIME_DIR"] = before;
+      rmSync(runtime, { recursive: true, force: true });
+    }
+
+    expect(world.stopped).toEqual([]);
+    expect(world.tasks.get("ts-gate-queued")?.runs[0]).toMatchObject({ open: true });
+  });
+
+  test("an idle author whose heavy gate run ended inside the stall grace is not stalled", async () => {
+    const world = stoppedOn("ts-gate-ended", "verify passed\n  ctrl+p commands", true);
+    idleFor(world, "ts-gate-ended", 10);
+    world.heavyEnded.push({
+      cwd: "/worktree/ts-gate-ended",
+      endedAt: new Date(Date.now() - 60_000),
+    });
+    // A run in another task's worktree says nothing about this one.
+    world.heavyEnded.push({ cwd: "/worktree/ts-gate-ended-2", endedAt: new Date() });
+
+    await tick(world);
+
+    expect(world.stopped).toEqual([]);
+    expect(world.tasks.get("ts-gate-ended")?.runs[0]).toMatchObject({ open: true });
+  });
+
+  test("an idle author whose heavy gate run ended before the stall grace is stalled", async () => {
+    const world = stoppedOn("ts-gate-old", "verify passed\n  ctrl+p commands", true);
+    idleFor(world, "ts-gate-old", 10);
+    world.heavyEnded.push({
+      cwd: "/worktree/ts-gate-old",
+      endedAt: new Date(Date.now() - 8 * 60_000),
+    });
+
+    await tick(world);
+
+    expect(world.stopped).toContainEqual(["ts-gate-old", "author"]);
+  });
+
   test("past the stall grace an empty worktree is removed", async () => {
     const world = stoppedOn("ts-stalled-empty", "all done\n  ctrl+p commands", false);
     idleFor(world, "ts-stalled-empty", 10);
@@ -4234,6 +4301,122 @@ describe("a drawn pipeline", () => {
     expect(rowsForView("working", reading).map((row) => row.detail)).toEqual([
       expect.stringContaining("held at climb"),
     ]);
+    expect(
+      publishedOf(reading, Option.none()).placements.find((row) => row.key === "ts-held")?.column,
+    ).toBe("fixing");
+  });
+
+  test("a returned review waiting at climb for a slot is one row, not a decision", async () => {
+    usePolicy({ ...ALLOWED, slots: 1 });
+    const world = new World(
+      item("ts-slotless", "in_progress", [], "test", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap", { ending: "returned", commit: "c1", open: false }),
+      ]),
+      item("ts-busy", "in_progress", [], "test", [authorRun("cheap")]),
+    );
+    world.workers.set("ts-busy", worker("ts-busy", "author", "working"));
+    world.branches.set("foreman/ts-slotless", {
+      branch: "foreman/ts-slotless",
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    const reading = await readingOf(world);
+
+    expect(reading.decisions).toEqual([]);
+    expect(rowsForView("attention", reading)).toEqual([]);
+    expect(
+      rowsForView("working", reading)
+        .filter((row) => row.key === "ts-slotless")
+        .map((row) => row.detail),
+    ).toEqual([expect.stringContaining("held at climb")]);
+    expect(
+      publishedOf(reading, Option.none()).placements.find((row) => row.key === "ts-slotless")
+        ?.column,
+    ).toBe("fixing");
+  });
+
+  /** A task whose review returned on c1 a day ago, its author and reviewer panes idle and live. */
+  const returnedWithIdlePanes = (id: string) => {
+    const world = new World({
+      ...item(id, "in_progress", [], "test", [
+        authorDone("cheap", "c1"),
+        reviewRun("dear", { ending: "returned", commit: "c1", open: false }),
+      ]),
+      // The fixture's ladder is one rung, so a charge on it would park the task.
+      charges: [],
+    });
+    world.workers.set(id, {
+      ...worker(id, "author", "settled"),
+      roles: new Map([
+        ["author", { state: "settled", since: Date.now() - 24 * 60 * 60_000 }],
+        ["review", { state: "settled", since: Date.now() - 24 * 60 * 60_000 }],
+      ]),
+    });
+    world.branches.set(`foreman/${id}`, {
+      branch: `foreman/${id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    return world;
+  };
+
+  test("a returned review held at a climb gate ends the task's idle agents", async () => {
+    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, climb: "off" } });
+    const world = returnedWithIdlePanes("ts-held-panes");
+
+    await tick(world);
+
+    expect(world.stopped).toEqual(
+      expect.arrayContaining([
+        ["ts-held-panes", "author"],
+        ["ts-held-panes", "review"],
+      ]),
+    );
+    expect(world.spawned).toEqual([]);
+    expect(world.tasks.get("ts-held-panes")?.status).toBe("in_progress");
+  });
+
+  test("an author waiting at a review gate keeps its pane for the coach window, then it is ended", async () => {
+    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, review: "off" } });
+    const id = "ts-coached";
+    const world = new World(item(id, "in_progress", [], "test", [authorDone("cheap", "c1")]));
+    world.workers.set(id, worker(id, "author", "settled"));
+    world.branches.set(`foreman/${id}`, {
+      branch: `foreman/${id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+
+    await tick(world);
+    expect(world.stopped).toEqual([]);
+
+    // The coach window is 60 minutes in the test settings.
+    world.tasks.set(id, {
+      ...world.tasks.get(id)!,
+      lastActivityAt: new Date(Date.now() - 61 * 60_000),
+    });
+    await tick(world);
+    expect(world.stopped).toEqual([[id, "author"]]);
+  });
+
+  test("a climb the task's own scope turns on dispatches past the idle panes of its last lap", async () => {
+    usePolicy({
+      ...ALLOWED,
+      default: { ...ALLOWED.default, climb: "off" },
+      scopes: { "ts-granted": { climb: "on" } },
+    });
+    const world = returnedWithIdlePanes("ts-granted");
+
+    await tick(world);
+
+    expect(world.spawned).toEqual([["ts-granted", "author"]]);
   });
 
   test("a task whose last exit the drawing lost is a decision, not placed from its source", async () => {

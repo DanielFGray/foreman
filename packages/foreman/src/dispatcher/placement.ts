@@ -1,4 +1,4 @@
-import { DateTime } from "effect";
+import { DateTime, Option } from "effect";
 import { authoredBy, authorClaim, directBase } from "../lap.ts";
 import { labelFor, type Worker } from "../fleet.ts";
 import {
@@ -77,6 +77,11 @@ export const returnedWhy = (
 /**
  * How many tasks run at each agent block, per project, from where the tasks
  * stand: a block's id names it only inside its own project's pipeline.
+ *
+ * A task runs at a block when an open run of foreman's stands there. A claim
+ * made outside foreman also places as running at its author block (it must
+ * not read as waiting, or the plan would send an agent into it), but it runs
+ * none of the block's agents, so it takes none of the block's slots.
  */
 export const runningAt = (placed: DispatchState["placed"]) => {
   const occupants = new Map<string, string[]>();
@@ -91,7 +96,8 @@ export const runningAt = (placed: DispatchState["placed"]) => {
     if (
       placement._tag === "At" &&
       placement.state === "running" &&
-      placement.node.kind === "agent"
+      placement.node.kind === "agent" &&
+      task.runs.some((run) => run.open && Option.contains(run.node, placement.node.id))
     ) {
       add(task, placement.node);
     }
