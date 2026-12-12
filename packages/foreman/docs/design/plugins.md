@@ -131,8 +131,9 @@ contract's `Events` stream: each subscription replays the newest events,
 then follows), `FleetPolicy` (the `policy` of the contract's `Readings`,
 read-only), `Production`, `TaskActions` and `Fleet`. The top bar shows
 `FleetPolicy`'s fleet-wide mode for each step as a chip coloured by the mode. The `alert-feed`
-plugin lists `FleetEvents` on the right edge, newest first, and a row flies
-to its task.
+plugin lists `FleetEvents` on the right edge, newest first, one line per
+event with the task's title from `Factory`'s tokens, and a row flies to its
+task.
 
 The `foreman-tracker` plugin provides `Tracker`, the task board (`src/task-board.ts`).
 The plugin host builds foreman's own services in its process, as a one-shot `foreman`

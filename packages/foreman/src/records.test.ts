@@ -498,8 +498,8 @@ describe("Records against a scratch store", () => {
     expect(task.status).toBe("open");
     expect(task.runs).toEqual([]);
     expect(feed.map((event) => [event.kind, event.text])).toEqual([
-      ["dispatched", `${id} dispatched to cheap at author`],
-      ["returned", `${id} returned: its author did not start`],
+      ["dispatched", "to cheap at author"],
+      ["returned", "its author did not start"],
     ]);
   });
 });

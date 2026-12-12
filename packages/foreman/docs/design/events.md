@@ -7,13 +7,13 @@ it.
 
 ## The event
 
-| Field     | Meaning                                                                         |
-| --------- | ------------------------------------------------------------------------------- |
-| `id`      | The event's place in the log. A later event has a higher id.                    |
-| `at`      | ISO instant the event was written.                                              |
-| `kind`    | One of `dispatched`, `decided`, `returned`, `landed`, `parked`, `wall`.         |
-| `subject` | `task`, `project`, and `terminal`: the hc terminal of the task's live agent, or null. |
-| `text`    | One line.                                                                       |
+| Field     | Meaning                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------ |
+| `id`      | The event's place in the log. A later event has a higher id.                                     |
+| `at`      | ISO instant the event was written.                                                               |
+| `kind`    | One of `dispatched`, `decided`, `returned`, `landed`, `parked`, `wall`.                          |
+| `subject` | `task`, `project`, and `terminal`: the hc terminal of the task's live agent, or null.            |
+| `text`    | One line: what happened, naming neither the task nor the kind (`subject` and `kind` carry them). |
 
 ## Source: a log written with the step
 
@@ -43,14 +43,14 @@ abandon writes nothing, and the next dispatch follows. Each event names
 the task's project as the caller holds it, so a GitHub or Linear task, which
 has no row in the local `items` table, has its events too.
 
-| Kind         | Written by                                                                                           |
-| ------------ | ---------------------------------------------------------------------------------------------------- |
-| `dispatched` | An agent starts: `AuthorStarted`, `AuthorReplaced`, `ReviewStarted`.                                  |
-| `decided`    | An exit is named: by an author or a reviewer (`ExitNamed`), by a check (`Checked`), by the operator (`SentBack`). |
+| Kind         | Written by                                                                                                                                                                                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dispatched` | An agent starts: `AuthorStarted`, `AuthorReplaced`, `ReviewStarted`.                                                                                                                                                                                                |
+| `decided`    | An exit is named: by an author or a reviewer (`ExitNamed`), by a check (`Checked`), by the operator (`SentBack`).                                                                                                                                                   |
 | `returned`   | The task is sent back for more work: a reviewer's return (`ReviewReturned`), an author's exit into the queue (`Requeued`), a stop or stall the rung retries, a failed check, the operator's send-back, a conflict, a withdrawn pull request, a broken verification. |
-| `landed`     | The task's work is in its target (`Landed`).                                                           |
-| `wall`       | An agent stopped on its account's usage wall (`Walled`).                                               |
-| `parked`     | The task is handed to the operator. It replaces `returned` when one row does both.                    |
+| `landed`     | The task's work is in its target (`Landed`).                                                                                                                                                                                                                        |
+| `wall`       | An agent stopped on its account's usage wall (`Walled`).                                                                                                                                                                                                            |
+| `parked`     | The task is handed to the operator. It replaces `returned` when one row does both.                                                                                                                                                                                  |
 
 An agent's exit that sends the task back is two events: `decided` when the
 exit is named, and `returned` when the step after it closes the run. A check's

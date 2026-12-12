@@ -266,46 +266,25 @@ const event = (
 
 /** The fleet's events, oldest first, written as foreman writes them (`run-step.ts`). */
 export const events: ReadonlyArray<FleetEvent> = [
-  event(
-    1,
-    "11:39",
-    "dispatched",
-    "ts-f66b06",
-    "fjord",
-    "ts-f66b06 dispatched to codex-sol at review",
-  ),
-  event(2, "11:45", "dispatched", "ts-f66b06", "fjord", "ts-f66b06 dispatched to fable at review"),
-  event(3, "11:48", "decided", "ts-f66b06", "fjord", "ts-f66b06: fable at review named returned"),
+  event(1, "11:39", "dispatched", "ts-f66b06", "fjord", "to codex-sol at review"),
+  event(2, "11:45", "dispatched", "ts-f66b06", "fjord", "to fable at review"),
+  event(3, "11:48", "decided", "ts-f66b06", "fjord", "fable at review named returned"),
   event(
     4,
     "11:48",
     "parked",
     "ts-b22d02",
     "beacon",
-    "ts-b22d02 needs you: the block it waits at has no rung left that has not failed it.",
+    "the block it waits at has no rung left that has not failed it",
   ),
-  event(5, "12:09", "landed", "ts-d44f04", "delta-ui", "ts-d44f04 landed"),
-  event(6, "12:15", "dispatched", "ts-e55a05", "ember", "ts-e55a05 dispatched to opus at author"),
-  event(7, "12:26", "decided", "ts-e55a05", "ember", "ts-e55a05: opus at author named done"),
-  event(
-    8,
-    "12:27",
-    "returned",
-    "ts-c33e03",
-    "cartograph",
-    "ts-c33e03 returned: the merge broke verification",
-  ),
-  event(
-    9,
-    "12:40",
-    "wall",
-    "ts-c33e03",
-    "cartograph",
-    "ts-c33e03: sonnet at author stopped on a usage wall",
-  ),
-  event(10, "13:10", "dispatched", "ts-a11c01", "atlas", "ts-a11c01 dispatched to opus at author"),
-  event(11, "14:33", "dispatched", "ts-e55a05", "ember", "ts-e55a05 dispatched to fable at review"),
-  event(12, "14:55", "decided", "ts-e55a05", "ember", "ts-e55a05: fable at review named approved"),
+  event(5, "12:09", "landed", "ts-d44f04", "delta-ui", "its work is in its target"),
+  event(6, "12:15", "dispatched", "ts-e55a05", "ember", "to opus at author"),
+  event(7, "12:26", "decided", "ts-e55a05", "ember", "opus at author named done"),
+  event(8, "12:27", "returned", "ts-c33e03", "cartograph", "the merge broke verification"),
+  event(9, "12:40", "wall", "ts-c33e03", "cartograph", "sonnet at author stopped on a usage wall"),
+  event(10, "13:10", "dispatched", "ts-a11c01", "atlas", "to opus at author"),
+  event(11, "14:33", "dispatched", "ts-e55a05", "ember", "to fable at review"),
+  event(12, "14:55", "decided", "ts-e55a05", "ember", "fable at review named approved"),
 ];
 
 /** The policy: author and climb off, review and land on, publish off. */

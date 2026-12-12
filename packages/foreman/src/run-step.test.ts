@@ -318,6 +318,10 @@ describe("applyRow agrees with the store", () => {
       const mine = logged.filter((event) => event.task === id);
       expect(mine.map((event) => event.kind)).toEqual([...feeds[name]!]);
       expect(mine.every((event) => event.project === "foreman")).toBe(true);
+      // The event carries the task and the kind; its line repeats neither.
+      expect(
+        mine.filter((event) => event.text.includes(id) || event.text.startsWith(event.kind)),
+      ).toEqual([]);
     });
   }
 
