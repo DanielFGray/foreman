@@ -5,12 +5,13 @@
  * store. A test that wants a particular file sets its own `FOREMAN_*` variable
  * over this default.
  */
+import { afterAll } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const scratch = mkdtempSync(join(tmpdir(), "foreman-test-"));
-process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 for (const key of [
   "FOREMAN_POLICY",
