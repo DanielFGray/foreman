@@ -9,6 +9,7 @@
  */
 import { resolve } from "node:path";
 import { judge } from "agent-rules";
+import { sessionUsageOf, totalOf, usageArgs, type Usage } from "./usage.ts";
 import { wallOf } from "./wall.ts";
 
 /** A tool call opencode is about to run; a hook may replace its input. */
@@ -49,8 +50,10 @@ export interface Plugin {
  * before it runs: a heavy run is queued through `foreman heavy`, and a
  * forbidden one fails with the rule's reason, which the agent reads as the
  * tool's error. Each failed execution of a session that ends on a usage
- * limit is reported with `foreman wall`; a report foreman refuses is passed
- * to `complain`, because nothing else would show it.
+ * limit is reported with `foreman wall`. After each execution ends, the
+ * process's tokens and cost so far are reported with `foreman usage`, which
+ * replaces the run's last report. A report foreman refuses is passed to
+ * `complain`, because nothing else would show it.
  */
 export const foremanPlugin = (
   env: Readonly<Record<string, string | undefined>>,
@@ -74,17 +77,28 @@ export const foremanPlugin = (
       if (verdict._tag === "Rewrite") call.input = { ...input, command: verdict.command };
     });
     const stop = new AbortController();
-    const failures = context.event.subscribe({
-      types: ["session.execution.failed"],
+    const events = context.event.subscribe({
+      types: ["session.usage.updated", ...EXECUTION_ENDS],
       signal: stop.signal,
     });
+    const report = async (args: ReadonlyArray<string>) => {
+      const answer = await foreman(args);
+      if (!answer.ok) complain(`foreman ${args[0]} ${task} failed: ${answer.detail}`);
+    };
+    const sessions = new Map<string, Usage>();
+    // One loop reads every event and awaits each report, so reports reach
+    // foreman in order and an older total never replaces a newer one.
     void (async () => {
-      for await (const event of failures) {
-        if (event.type !== "session.execution.failed") continue;
-        const reason = wallOf(event.data);
-        if (reason === undefined) continue;
-        const answer = await foreman(["wall", task, reason]);
-        if (!answer.ok) complain(`foreman wall ${task} failed: ${answer.detail}`);
+      for await (const event of events) {
+        if (event.type === "session.usage.updated") {
+          const read = sessionUsageOf(event.data);
+          if (read !== undefined) sessions.set(read.session, read.usage);
+          continue;
+        }
+        if (!EXECUTION_ENDS.includes(event.type)) continue;
+        const reason = event.type === "session.execution.failed" ? wallOf(event.data) : undefined;
+        if (reason !== undefined) await report(["wall", task, reason]);
+        if (sessions.size > 0) await report(usageArgs(task, totalOf(sessions.values())));
       }
     })().catch((error: unknown) =>
       complain(`foreman plugin stopped reading events: ${String(error)}`),
@@ -92,6 +106,12 @@ export const foremanPlugin = (
     return () => stop.abort();
   },
 });
+
+const EXECUTION_ENDS: ReadonlyArray<string> = [
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+];
 
 /** The input of a call to opencode's shell tool, or undefined for any other call. */
 const shellInput = (

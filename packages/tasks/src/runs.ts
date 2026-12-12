@@ -288,6 +288,20 @@ export const RunRecord = S.Struct({
 });
 export type RunRecord = typeof RunRecord.Type;
 
+/**
+ * What one agent run spent, as its harness counted it. A subscription route
+ * reports a cost of 0 and still counts its tokens.
+ */
+export const Usage = S.Struct({
+  input: S.Int,
+  output: S.Int,
+  reasoning: S.Int,
+  cacheRead: S.Int,
+  cacheWrite: S.Int,
+  costUsd: S.Finite,
+});
+export type Usage = typeof Usage.Type;
+
 /** How long a closed run took, in milliseconds; absent without both times. */
 export const durationOf = (run: RunRecord): Option.Option<number> =>
   Option.zipWith(
@@ -501,6 +515,24 @@ export class Runs extends Context.Service<Runs>()("Runs", {
           RETURNING id`;
         if (changed.length === 0)
           return yield* new TaskError({ id: task, detail: `${task} has no open ${role} run` });
+      });
+
+    /**
+     * Writes a run's token counts and cost, as the harness's totals for the
+     * whole run, over any it reported before. It lands on the latest run of
+     * the role, open or closed: a harness reports after the agent's last
+     * turn, and settle may close the run first.
+     */
+    const recordUsage = (task: string, role: Role, usage: Usage) =>
+      Effect.gen(function* () {
+        const changed = yield* sql`UPDATE runs
+          SET input_tokens = ${usage.input}, output_tokens = ${usage.output},
+            reasoning_tokens = ${usage.reasoning}, cache_read_tokens = ${usage.cacheRead},
+            cache_write_tokens = ${usage.cacheWrite}, actual_cost_usd = ${usage.costUsd}
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)})
+          RETURNING id`;
+        if (changed.length === 0)
+          return yield* new TaskError({ id: task, detail: `${task} has no ${role} run` });
       });
 
     /**
@@ -763,6 +795,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       deleteOpenRun,
       addRound,
       recordWall,
+      recordUsage,
       recordExit,
       nameExit,
       landAuthorRun,

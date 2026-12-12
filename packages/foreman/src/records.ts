@@ -12,6 +12,7 @@ import {
   type Role,
   type FleetEventRecord,
   type Run,
+  type Usage,
 } from "tasks";
 import type { AgentIdentity, AgentRole } from "./fleet.ts";
 import { providerOf, type Seat } from "./ladder.ts";
@@ -348,6 +349,8 @@ export class Records extends Context.Service<Records>()("Records", {
        */
       recordWall: (task: string, role: AgentRole, reason: string) =>
         runs.recordWall(task, role, reason).pipe(as(`record wall ${task}`)),
+      recordUsage: (task: string, role: AgentRole, usage: Usage) =>
+        runs.recordUsage(task, role, usage).pipe(as(`record usage ${task}`)),
 
       /**
        * Ends the task's open review run with a reason the reviewer did not

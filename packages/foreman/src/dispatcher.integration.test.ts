@@ -568,6 +568,7 @@ class World {
     countRound: () => this.write("records.countRound", () => 1),
     // A wall comes from the harness's `foreman wall`, never from the dispatcher.
     recordWall: () => Effect.die("the dispatcher does not record walls"),
+    recordUsage: () => Effect.die("the dispatcher does not record usage"),
     // The fake keeps no run times, so it has no history to read.
     history: () => Effect.succeed([]),
     // Hand runs come from `foreman runs record`, never from the dispatcher.

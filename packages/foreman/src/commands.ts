@@ -703,6 +703,41 @@ const wall = Command.make("wall", { id, reason: wallReason }, (args) =>
   ),
 );
 
+const tokenFlag = (name: string, what: string) =>
+  Flag.Int(name).pipe(Flag.withDescription(`The run's ${what} tokens`));
+
+/**
+ * Records what the caller's run spent, as its harness's totals for the whole
+ * run. A harness's plugin runs it after each of the agent's turns, never a
+ * person; each report replaces the last. The run is found by the role the
+ * launch put in the agent's environment.
+ */
+const usage = Command.make(
+  "usage",
+  {
+    id,
+    input: tokenFlag("input", "input"),
+    output: tokenFlag("output", "output"),
+    reasoning: tokenFlag("reasoning", "reasoning"),
+    cacheRead: tokenFlag("cache-read", "cache read"),
+    cacheWrite: tokenFlag("cache-write", "cache write"),
+    cost: Flag.Finite("cost").pipe(
+      Flag.withDescription("What the run cost in USD; 0 on a subscription"),
+    ),
+  },
+  ({ id: task, cost, ...tokens }) =>
+    Effect.gen(function* () {
+      const fromEnv = process.env[ROLE_ENV];
+      if (!Schema.is(AgentRole)(fromEnv)) {
+        return yield* new Refused({
+          detail: `foreman usage runs in an agent's terminal, whose launch sets ${ROLE_ENV}`,
+        });
+      }
+      yield* (yield* Records).recordUsage(task, fromEnv, { ...tokens, costUsd: cost });
+      yield* Console.log(`${task}: usage recorded on the ${fromEnv} run`);
+    }),
+).pipe(Command.withDescription("Record your run's tokens and cost; a harness plugin runs this"));
+
 const interval = Flag.Int("interval").pipe(
   Flag.withDescription(
     "Most seconds between readings when the task store reports no write, for wait or watch",
@@ -1002,6 +1037,7 @@ export const subcommands = <E>(services: Services<E>) => [
   Command.provide(correct, services),
   Command.provide(exit, services),
   Command.provide(wall, services),
+  Command.provide(usage, services),
   Command.provide(dispatch, services),
   Command.provide(add, services),
   Command.provide(prompt, services),

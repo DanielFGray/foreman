@@ -151,3 +151,62 @@ describe("the shell rules", () => {
     });
   });
 });
+
+/** opencode's running totals for one session. */
+const usage = (sessionID: string, cost: number, input: number, output: number) => ({
+  type: "session.usage.updated",
+  data: {
+    sessionID,
+    cost,
+    tokens: { input, output, reasoning: 10, cache: { read: 1000, write: 50 } },
+  },
+});
+const succeeded = (sessionID: string) => ({
+  type: "session.execution.succeeded",
+  data: { sessionID },
+});
+
+describe("the run's usage", () => {
+  const worker = { FOREMAN_TASK: "ts-1" };
+
+  test("is reported after each execution as the latest totals of every session, a subagent's included", async () => {
+    const { ran } = await runOver(worker, [
+      usage("ses_1", 0.1, 100, 20),
+      usage("ses_1", 0.2, 300, 40),
+      usage("ses_sub", 0.05, 50, 5),
+      succeeded("ses_1"),
+    ]);
+    expect(ran).toEqual([
+      [
+        "usage",
+        "ts-1",
+        "--input",
+        "350",
+        "--output",
+        "45",
+        "--reasoning",
+        "20",
+        "--cache-read",
+        "2000",
+        "--cache-write",
+        "100",
+        "--cost",
+        "0.25",
+      ],
+    ]);
+  });
+
+  test("still counts tokens on a subscription route that reports no cost", async () => {
+    const { ran } = await runOver(worker, [usage("ses_1", 0, 100, 20), succeeded("ses_1")]);
+    expect(ran[0]?.slice(-4)).toEqual(["--cache-write", "50", "--cost", "0"]);
+  });
+
+  test("is reported after a wall too, and not before any usage is known", async () => {
+    const { ran } = await runOver(worker, [
+      succeeded("ses_1"),
+      usage("ses_1", 0, 100, 20),
+      failed("provider.free-limit", "Free usage limit reached"),
+    ]);
+    expect(ran.map((args) => args[0])).toEqual(["wall", "usage"]);
+  });
+});
