@@ -122,18 +122,11 @@ func _init(view_id: String, slot_name: String) -> void:
 	view = view_id
 	slot = slot_name
 	var panel := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	# A view in the world stands on the floor at its project's place, where a
-	# frame would be a box lying on the floor. A view in a HUD slot is a panel
-	# on the screen, and keeps its frame.
-	if slot_name.begins_with("world."):
-		style.bg_color = Colours.role("clear")
-		style.set_content_margin_all(4)
-	else:
-		style.bg_color = Colours.role("panel")
-		style.set_content_margin_all(10)
-	style.set_corner_radius_all(6)
-	panel.add_theme_stylebox_override("panel", style)
+	# A view in a HUD slot is a panel, in the HUD's one frame. In the top bar
+	# the bar is the frame, and in the world a view stands on the floor at its
+	# project's place, where a frame would be a box lying on the floor: there
+	# a view is bare.
+	panel.theme_type_variation = "HudBare" if slot_name == "hud.top" or slot_name.begins_with("world.") else "HudPanel"
 	# Shown once an element in it is (see `_sync`), so an empty view leaves no frame.
 	panel.visible = false
 	var body := VBoxContainer.new()
@@ -144,6 +137,87 @@ func _init(view_id: String, slot_name: String) -> void:
 	container.body = body
 	_nodes[0] = container
 	root = panel
+
+
+## The HUD's look, in one Theme its slots carry, so every view under them takes
+## its chrome, faces, sizes and colours from here and a plugin names only
+## structure and roles. Type variations name the type scale (`Fonts`):
+## `HudTitle` a panel's title, `HudLabel` and `HudMuted` the small text,
+## `HudFigure` a figure or an id in the mono face; `HudPanel` is a view's
+## frame, `HudBar` the top bar, `HudBare` a view with no frame of its own.
+static func hud_theme() -> Theme:
+	if _hud_theme != null:
+		return _hud_theme
+	var t := Theme.new()
+	t.default_font_size = Fonts.BODY
+	t.set_color("font_color", "Label", Colours.role("text"))
+	_variation(t, "HudTitle", "Label", Fonts.bold(), Fonts.TITLE, "text_bright")
+	_variation(t, "HudLabel", "Label", null, Fonts.LABEL, "label")
+	_variation(t, "HudMuted", "Label", null, Fonts.LABEL, "muted")
+	_variation(t, "HudFigure", "Label", Fonts.ui(), Fonts.FIGURE, "text")
+	_variation(t, "HudStatus", "Label", null, Fonts.LABEL, "muted")
+	_variation(t, "HudNote", "Label", null, Fonts.BODY, "label")
+	t.set_stylebox("normal", "HudNote", _box("panel", "border", 12, 8))
+
+	# A button is a clickable label, not a box: it reads as text until the
+	# pointer is over it, so a card of them does not look like a row of buttons.
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		t.set_stylebox(state, "Button", _box("clear", "", 0, 0))
+	t.set_color("font_color", "Button", Colours.role("text"))
+	t.set_color("font_hover_color", "Button", Colours.role("text_bright"))
+	t.set_color("font_pressed_color", "Button", Colours.role("text_bright"))
+	t.set_color("font_focus_color", "Button", Colours.role("text"))
+	t.set_color("font_disabled_color", "Button", Colours.role("muted"))
+
+	t.set_type_variation("HudPanel", "PanelContainer")
+	t.set_stylebox("panel", "HudPanel", _box("panel", "border", 14, 12))
+	t.set_type_variation("HudBar", "PanelContainer")
+	var bar := _box("panel", "", 14, 8)
+	bar.set_corner_radius_all(0)
+	bar.border_width_bottom = 1
+	bar.border_color = Colours.role("border")
+	t.set_stylebox("panel", "HudBar", bar)
+	t.set_type_variation("HudBare", "PanelContainer")
+	t.set_stylebox("panel", "HudBare", _box("clear", "", 0, 0))
+
+	# Fields sit on the surface colour, framed by the border.
+	for type in ["LineEdit", "TextEdit", "OptionButton", "ItemList"]:
+		t.set_stylebox("normal", type, _box("surface", "border", 8, 4))
+		t.set_stylebox("focus", type, _box("clear", "label", 8, 4))
+		t.set_color("font_color", type, Colours.role("text"))
+	t.set_stylebox("panel", "ItemList", _box("surface", "border", 4, 4))
+	t.set_stylebox("hover", "OptionButton", _box("raised", "border", 8, 4))
+	t.set_stylebox("pressed", "OptionButton", _box("raised", "border", 8, 4))
+	t.set_color("font_placeholder_color", "LineEdit", Colours.role("muted"))
+	_hud_theme = t
+	return t
+
+
+static var _hud_theme: Theme
+
+
+static func _variation(t: Theme, name: String, base: String, font: Font, size: int, role: String) -> void:
+	t.set_type_variation(name, base)
+	if font != null:
+		t.set_font("font", name, font)
+	t.set_font_size("font_size", name, size)
+	t.set_color("font_color", name, Colours.role(role))
+
+
+## A box in the HUD's chrome: a fill and a 1 px border in colour roles ("" for
+## none), the HUD's corner radius, and its padding across and down.
+static func _box(fill: String, border: String, across: int, down: int) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = Colours.role(fill)
+	if border != "":
+		box.set_border_width_all(1)
+		box.border_color = Colours.role(border)
+	box.set_corner_radius_all(6)
+	box.content_margin_left = across
+	box.content_margin_right = across
+	box.content_margin_top = down
+	box.content_margin_bottom = down
+	return box
 
 
 ## Applies one Patch's operations, in order.
@@ -473,7 +547,6 @@ func _make_flow(_n: PNode, _spec: Dictionary) -> Control:
 func _make_label(n: PNode, _spec: Dictionary) -> Control:
 	n.shows_text = true
 	var label := Label.new()
-	label.add_theme_color_override("font_color", Colours.role("text"))
 	_wrap(label)
 	return label
 
@@ -482,17 +555,6 @@ func _make_button(n: PNode, _spec: Dictionary) -> Control:
 	n.shows_text = true
 	var button := Button.new()
 	button.pressed.connect(func(): _fire(null, n, "click"))
-	# A button is a clickable label, not a box: it reads as text until the
-	# pointer is over it, so a card of them does not look like a row of
-	# buttons.
-	_flat(button, "normal")
-	_flat(button, "hover")
-	_flat(button, "pressed")
-	_flat(button, "focus")
-	_flat(button, "disabled")
-	button.add_theme_color_override("font_color", Colours.role("text"))
-	button.add_theme_color_override("font_hover_color", Colours.role("text_bright"))
-	button.add_theme_color_override("font_pressed_color", Colours.role("text_bright"))
 	_wrap(button)
 	return button
 
@@ -513,38 +575,18 @@ func _wrap(control: Control) -> void:
 		(control as Button).alignment = HORIZONTAL_ALIGNMENT_LEFT if wraps else HORIZONTAL_ALIGNMENT_CENTER
 
 
-## A button's style in one state: no chrome, so a clickable label looks like
-## text.
-func _flat(button: Button, state: String) -> void:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Colours.role("clear")
-	style.set_border_width_all(0)
-	style.content_margin_left = 0
-	style.content_margin_right = 0
-	style.content_margin_top = 0
-	style.content_margin_bottom = 0
-	button.add_theme_stylebox_override(state, style)
-
-
-## A framed container with a heading (hidden while it is empty) above its children.
+## A titled section: its heading (hidden while it is empty) above its children.
+## It draws no frame of its own: the view it stands in is the HUD's panel.
 func _make_panel(n: PNode, _spec: Dictionary) -> Control:
-	var frame := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = Colours.role("panel")
-	style.set_border_width_all(1)
-	style.border_color = Colours.role("text")
-	style.set_content_margin_all(6)
-	style.set_corner_radius_all(4)
-	frame.add_theme_stylebox_override("panel", style)
 	var outer := VBoxContainer.new()
-	frame.add_child(outer)
+	outer.add_theme_constant_override("separation", 8)
 	n.title = Label.new()
 	n.title.visible = false
-	n.title.add_theme_color_override("font_color", Colours.role("text"))
+	n.title.theme_type_variation = "HudTitle"
 	outer.add_child(n.title)
 	n.body = VBoxContainer.new()
 	outer.add_child(n.body)
-	return frame
+	return outer
 
 
 func _make_input(n: PNode, _spec: Dictionary) -> Control:

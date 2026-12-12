@@ -897,9 +897,10 @@ func plugin_tests() -> void:
 	var button := find_button(clicking.root)
 	button.pressed.emit()
 	check("a click is an Event on the button's node", events == [["spike/counter#1", 4, "click", {}]], events)
-	# A button is a clickable label, not a box: it has no chrome of its own, so
-	# a card of them does not look like a row of buttons.
-	var normal := button.get_theme_stylebox("normal") as StyleBoxFlat
+	# A button is a clickable label, not a box: in the HUD's theme, which every
+	# slot carries, it has no chrome of its own, so a card of them does not
+	# look like a row of buttons.
+	var normal := PluginView.hud_theme().get_stylebox("normal", "Button") as StyleBoxFlat
 	check("a button has no background", normal != null and normal.bg_color == Colours.role("clear"), normal)
 	check("a button has no border", normal != null and normal.get_border_width(SIDE_LEFT) == 0 and normal.get_border_width(SIDE_TOP) == 0, normal)
 	clicking.apply([{ "_tag": "Listen", "id": 4, "events": [] }])
@@ -997,7 +998,7 @@ func plugin_vocabulary_tests() -> void:
 	view.set_terminals({ "term-1": { "address": "term-1", "cols": 80, "rows": 24, "cwd": "/w/demo" } })
 	view.apply(frames[1]["ops"])
 	var drawn := shape(view.root)
-	check("the first patch draws every tag", drawn == "PanelContainer[VBoxContainer[PanelContainer[VBoxContainer[Label(story),VBoxContainer[Label(draft: ),LineEdit(|an address),ItemList(term-1,term-2),Control[Card],Button(pan),TextEdit(|notes),OptionButton(term-1,term-2)]]]]]", drawn)
+	check("the first patch draws every tag", drawn == "PanelContainer[VBoxContainer[VBoxContainer[Label(story),VBoxContainer[Label(draft: ),LineEdit(|an address),ItemList(term-1,term-2),Control[Card],Button(pan),TextEdit(|notes),OptionButton(term-1,term-2)]]]]", drawn)
 
 	var edit := find_of(view.root, LineEdit) as LineEdit
 	var list := find_of(view.root, ItemList) as ItemList

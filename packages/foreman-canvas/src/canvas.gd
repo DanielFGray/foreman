@@ -207,6 +207,7 @@ func _ready() -> void:
 	# with the place it belongs to.
 	plugins.world = $Flat/PluginWorld
 	plugins.to_flat = flat_of
+	plugins.dock_status(hud, notes)
 	_make_tip()
 	plugins.connect_to($PluginClient)
 	plugins.route_input = route_plugin_key
@@ -536,9 +537,6 @@ func _apply_theme() -> void:
 	var mat := floor_rect.material as ShaderMaterial
 	mat.set_shader_parameter("floor_colour", Colours.role("floor"))
 	mat.set_shader_parameter("dot_colour", Colours.role("grid_dot"))
-	(hud.get_theme_stylebox("normal") as StyleBoxFlat).bg_color = Colours.role("panel")
-	hud.add_theme_color_override("font_color", Colours.role("label"))
-	notes.add_theme_color_override("font_color", Colours.role("label"))
 
 
 ## Every project the floor has a region for: the ones with a terminal come from
@@ -1895,9 +1893,6 @@ func _update_hud() -> void:
 	elif selection.get("_tag") == "Task":
 		status.append("selected task %s" % selection["id"])
 	hud.text = "   ·   ".join(status)
-	# The status label grows leftward from its right anchor; the plugins'
-	# part of the top bar ends a gap before its text.
-	plugins.reserve_top(-hud.offset_right + hud.get_minimum_size().x + 16.0)
 
 	var lines: Array = keys_errors.duplicate()
 	if Time.get_ticks_msec() < _font_note_until:

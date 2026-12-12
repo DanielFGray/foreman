@@ -52,6 +52,9 @@ func _init() -> void:
 	await process_frame
 	check("a note announces the new font size and the keys, outside the status", "font size 15" in canvas.notes.text and "ctrl+-" in canvas.notes.text and not ("font size 15" in canvas.hud.text), [canvas.notes.text, canvas.hud.text])
 	await settle()
+	var note: Rect2 = canvas.notes.get_global_rect()
+	var bar: Rect2 = canvas.plugins._slots["hud.top"].get_global_rect()
+	check("the note stands under the top bar, one row per line of its text", note.position.y >= bar.end.y and canvas.notes.get_line_count() == canvas.notes.text.split("\n").size(), [note, bar, canvas.notes.get_line_count()])
 	check("ctrl+= steps the font size up", canvas.font_size == 15, canvas.font_size)
 	var grown: Vector2i = canvas.cards["r1"].grid()
 	check("a card keeps its size and takes the grid that fits at the font", grown.x <= 200 and grown.y < 60 and canvas.cards["r1"].size() == Cell.card_size(grown, 15), [grown, canvas.cards["r1"].size()])
@@ -198,15 +201,16 @@ func edge_layout_tests() -> void:
 		{ "_tag": "Insert", "parent": 0, "id": 3, "before": null },
 	])
 	await settle()
-	var top: Rect2 = plugins._slots["hud.top"].get_global_rect()
-	var status_left: float = canvas.hud.get_global_rect().end.x - canvas.hud.get_minimum_size().x
-	var line: float = canvas.hud.get_theme_font("font").get_height(14)
+	# The plugins' part of the top bar, beside the status in the same bar.
+	var top: Rect2 = plugins._lists["hud.top"].get_global_rect()
+	var status_left: float = canvas.hud.get_global_rect().position.x
+	var line: float = canvas.hud.get_theme_font("font").get_height(canvas.hud.get_theme_font_size("font_size"))
 	check("a top bar wider than the screen wraps, and ends where the status begins", top.end.x <= status_left and top.size.y > 1.5 * line, [top, status_left])
 	var left: Rect2 = plugins._slots["hud.left"].get_global_rect()
 	var right: Rect2 = plugins._slots["hud.right"].get_global_rect()
 	var label: Label = plugins.views["long#1"].root.find_children("*", "Label", true, false)[0]
-	check("the left list keeps its width, with a wide select in it, and its text wraps to it", is_equal_approx(left.size.x, plugins.EDGE_WIDTH) and label.size.y > 1.5 * line, [left, label.size])
-	check("the right list keeps its width", is_equal_approx(right.size.x, plugins.EDGE_WIDTH), right)
+	check("the left list keeps its width, with a wide select in it, and its text wraps to it", is_equal_approx(left.size.x, plugins.edge_width()) and label.size.y > 1.5 * line, [left, label.size])
+	check("the right list keeps its width", is_equal_approx(right.size.x, plugins.edge_width()), right)
 	var bottom: Rect2 = plugins._slots["hud.bottom"].get_global_rect()
 	check("the side lists stand between the top and bottom bars", left.position.y >= top.end.y and right.position.y >= top.end.y and left.end.y <= bottom.position.y + 1.0, [left, right, top, bottom])
 	plugins._close("bar#1")

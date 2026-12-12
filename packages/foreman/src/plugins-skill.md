@@ -89,7 +89,7 @@ const Hello = component({
 
 - The tags, each with a Schema per prop and per event payload:
   - `stack` and `row`: containers; children are elements. Prop: `.gap(n)`.
-  - `panel`: a framed container with a heading. Props: `.title(s)`, `.gap(n)`.
+  - `panel`: a titled section: its heading in the title type above its children. The view it stands in is already the HUD's panel, so it draws no frame of its own. Props: `.title(s)`, `.gap(n)`.
   - `text`: holds text. `button`: holds text; emits `click`; prop `disabled`.
   - `input`: one line of text. Props: `.value(s)`, `.placeholder(s)`,
     `.disabled(b)`. Events: `change` and `submit`, each with `{ value }`. Keep

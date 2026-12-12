@@ -168,7 +168,7 @@ func tree_check() -> void:
 		await settle_layout()
 		var parent = canvas.plugins._lists["hud.right" if title == "Float" else "hud.overlay"]
 		check("tree slot " + title, parent.is_ancestor_of(target))
-		check("tree visible " + title, window().encloses(target.get_global_rect()))
+		check("tree visible " + title, reachable(target), [target.get_global_rect(), parent.get_global_rect()])
 		var dropdowns := controls(parent).filter(func(c): return c is OptionButton)
 		check("filters keep their labels as options load", dropdowns.size() == 6 and dropdowns.all(func(c): return c.selected == 0))
 		var folder := OS.get_environment("TREE_SCREENSHOTS")
@@ -186,8 +186,9 @@ func finish() -> void:
 	quit(1 if failures > 0 else 0)
 
 
+## The list the bottom slot's views stand in.
 func slot() -> Control:
-	return canvas.plugins._slots.get("hud.bottom", Control.new())
+	return canvas.plugins._lists.get("hud.bottom", Control.new())
 
 
 ## The root Control of the plugin `plugin`'s view in the bottom slot, or null.
@@ -217,14 +218,29 @@ func window() -> Rect2:
 	return Rect2(Vector2.ZERO, size)
 
 
-## Every button and label of the bottom slot lies inside the window, and the
-## two views do not cover one another.
+## Whether `c` can be seen: it lies inside the window, or inside a scrolling
+## list that does and that scrolls it into view (a slot whose views do not fit
+## scrolls them).
+func reachable(c: Control) -> bool:
+	var scroll := c.get_parent()
+	while scroll != null and not scroll is ScrollContainer:
+		scroll = scroll.get_parent()
+	if scroll == null:
+		return window().encloses(c.get_global_rect())
+	var frame: Rect2 = scroll.get_global_rect()
+	var rect := c.get_global_rect()
+	var across: bool = scroll.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED or (rect.position.x >= frame.position.x - 0.5 and rect.end.x <= frame.end.x + 0.5)
+	return window().encloses(frame) and across
+
+
+## Every button and label of the bottom slot can be seen, and the two views do
+## not cover one another.
 func laid_out(state: String) -> void:
 	var bad := []
 	for c in controls(slot()):
-		if (c is Button or c is Label) and c.is_visible_in_tree() and not window().encloses(c.get_global_rect()):
+		if (c is Button or c is Label) and c.is_visible_in_tree() and not reachable(c):
 			bad.append([c.get("text"), c.get_global_rect()])
-	check("every control is inside the window " + state, bad.is_empty(), str(bad.slice(0, 4)))
+	check("every control can be seen " + state, bad.is_empty(), str(bad.slice(0, 4)))
 	var a: Rect2 = view_root("minimap").get_global_rect()
 	var b: Rect2 = view_root("command-card").get_global_rect()
 	check("the views do not overlap " + state, not a.intersects(b), [a, b])
