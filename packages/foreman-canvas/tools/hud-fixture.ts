@@ -58,6 +58,17 @@ const token = (over: Partial<FactoryToken> & Pick<FactoryToken, "key" | "label" 
     ...over,
   }) satisfies FactoryToken;
 
+export const selectedTask = token({
+  key: "ts-b22d02",
+  label:
+    "The first command hangs until its server starts, although subsequent requests from the same terminal complete immediately",
+  project: "beacon",
+  lane: "yours",
+  state: "parked",
+  node: "review",
+  actions: ["descend"],
+});
+
 const TOKENS: ReadonlyArray<FactoryToken> = [
   token({
     key: "ts-a11c01",
@@ -69,14 +80,7 @@ const TOKENS: ReadonlyArray<FactoryToken> = [
     terminal: "w1:atlas-author",
     startedAt: "2026-12-12T13:10:00.000Z",
   }),
-  token({
-    key: "ts-b22d02",
-    label: "First CLI invocation hangs until the server has spawned; later calls work",
-    project: "beacon",
-    lane: "yours",
-    state: "parked",
-    node: "review",
-  }),
+  selectedTask,
   token({
     key: "ts-c33e03",
     label: "Proving lock on break",
@@ -171,7 +175,13 @@ export const factory: FactoryView = {
   },
   lanes: ["blocked", "queue", "working", "review", "yours", "landed"] as FactoryView["lanes"],
   boxes: PROJECTS.map((project, column) => box(project, column)),
-  links: [],
+  links: [
+    { from: "atlas", to: "fjord", count: 2 },
+    { from: "beacon", to: "atlas", count: 1 },
+    { from: "cartograph", to: "harbor", count: 3 },
+    { from: "granary", to: "atlas", count: 1 },
+    { from: "lumen", to: "ember", count: 1 },
+  ],
   alerts: [
     {
       scope: "task",
@@ -195,6 +205,14 @@ export const factory: FactoryView = {
       project: "granary",
       text: "held: the checkout has uncommitted changes in src/main.ts and 3 more",
       detail: null,
+      actions: [],
+    },
+    {
+      scope: "floor",
+      key: "openai",
+      project: null,
+      text: "on break  openai [plus]",
+      detail: "on break until 16:00",
       actions: [],
     },
   ],
@@ -247,6 +265,21 @@ export const factory: FactoryView = {
     ],
     commands: [],
   },
+};
+
+/** The floor and HUD use the same fleet. These terminals stand in for hc. */
+export const floorFixture = {
+  factory,
+  selection: { _tag: "Task", id: selectedTask.key, project: selectedTask.project },
+  terminals: Object.fromEntries(
+    PROJECTS.slice(0, 10).map((project, index) => {
+      const address = `shot-host/t${index + 1}`;
+      return [
+        address,
+        { address, cols: 80, rows: 24, cwd: `/work/${project}`, name: `${project} shell` },
+      ];
+    }),
+  ),
 };
 
 const event = (

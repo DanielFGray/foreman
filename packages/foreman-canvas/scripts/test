@@ -44,7 +44,7 @@ display() {
   XDG_DATA_HOME="$data" XDG_CONFIG_HOME="$data/config" xvfb-run -a -s "-screen 0 ${SCREEN:-1600x1000}x24" \
     "$here/scripts/deadline" godot --rendering-driver opengl3 ${RESOLUTION:+--resolution "$RESOLUTION"} --path "$here" --script "$1" -- --url= --plugins-url= "${@:2}" 2>&1 | quiet
 }
-# The default HUD set over a fixed fleet, at 1920x1080 and 1280x800: no two
+# The default HUD set over a fixed fleet, at 1920x1080, 1280x800 and 960x1080: no two
 # of its parts overlap and no text runs out of its panel (tests/hud_shot.gd).
 if command -v bun >/dev/null; then
   "$here/scripts/hud-shot" "$scratch/hud" 2>&1 | quiet

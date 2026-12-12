@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Screenshots of the HUD against a fixed fleet, at 1920x1080 and 1280x800
+# Screenshots of the HUD against a fixed fleet, at 1920x1080, 1280x800 and 960x1080
 # (tools/hud-shot.ts). The clock's zone is fixed, so the event feed's times
 # match on every machine, and every folder foreman, tasks and godot read or
 # write is a scratch one, so nothing of the operator's is touched.

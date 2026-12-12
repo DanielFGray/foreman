@@ -12,6 +12,7 @@
  * at a temporary folder, so nothing of the operator's is read or written).
  */
 import { Effect, Layer, Stream } from "effect";
+import { SqlClient } from "effect/sql";
 import { idleFleet } from "foreman/idle-fleet";
 import { noQuota } from "foreman/offline-host";
 import { scratchWorld } from "foreman/scratch-world";
@@ -37,7 +38,7 @@ import {
   type PluginDefinition,
 } from "../../foreman-plugins/src/plugin-host.ts";
 import { pluginServer } from "../../foreman-plugins/src/server.ts";
-import { events, factory, policy, waiting } from "./hud-fixture.ts";
+import { events, factory, policy, selectedTask, waiting } from "./hud-fixture.ts";
 
 const refused = Effect.fail(new TaskActionFailed({ detail: "a fixed fleet takes no action" }));
 
@@ -84,6 +85,11 @@ export const serveFixedHud = (port: number) =>
     );
     yield* seedLadder(world.tasksDb);
     const sql = connectionAt(world.tasksDb);
+    yield* Effect.gen(function* () {
+      const store = yield* SqlClient.SqlClient;
+      yield* store`INSERT INTO items (id, project, type, title) VALUES (${selectedTask.key}, ${selectedTask.project}, 'task', ${selectedTask.label})`;
+      yield* store`INSERT INTO logs (item_id, message) VALUES (${selectedTask.key}, ${"The review asks whether to wait for the server's ready message or open the connection immediately and retry. The caller needs a clear error when the server exits before it answers."})`;
+    }).pipe(Effect.provide(sql));
     const replaced: Record<string, PluginDefinition<any>> = {
       "foreman-client": fixedForeman,
       "agent-attention": fixedAttention,

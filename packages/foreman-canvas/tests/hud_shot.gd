@@ -1,5 +1,5 @@
 ## Takes one screenshot of the HUD and checks its layout: the canvas whole,
-## with no terminals (a stub feed) and no foreman serve, against the plugin
+## with a fixed floor (a stub feed) and no foreman serve, against the plugin
 ## host named by `--plugins-url=` (tools/hud-shot.ts starts one over a fixed
 ## fleet). It waits until at least `--views=N` views are open and no patch has
 ## arrived for a second, then saves the window to `--out=<file.png>`. It fails,
@@ -18,6 +18,7 @@ const QUIET := 1.0
 var canvas
 var out := ""
 var views := 1
+var fixture := {}
 var _last_patch := 0.0
 
 
@@ -27,6 +28,8 @@ func _init() -> void:
 			out = arg.trim_prefix("--out=")
 		elif arg.begins_with("--views="):
 			views = int(arg.trim_prefix("--views="))
+		elif arg.begins_with("--fixture="):
+			fixture = JSON.parse_string(arg.trim_prefix("--fixture="))
 	canvas = load("res://src/canvas.tscn").instantiate()
 	var stub := Node.new()
 	stub.set_script(_stub_feed())
@@ -35,12 +38,15 @@ func _init() -> void:
 	canvas.remove_child(real)
 	real.free()
 	canvas.add_child(stub)
+	stub.terminals = fixture["terminals"]
 	root.add_child(canvas)
 	run()
 
 
 func run() -> void:
 	await process_frame
+	canvas._on_factory(fixture["factory"])
+	canvas.set_selection(fixture["selection"])
 	var waited := 0.0
 	while canvas.plugins.views.size() < views and waited < TIMEOUT:
 		await create_timer(0.1).timeout
