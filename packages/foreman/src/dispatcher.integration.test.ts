@@ -2925,8 +2925,15 @@ describe("a policy change", () => {
 });
 
 describe("change signals", () => {
-  /** Real time for the tick's file reads, which TestClock cannot advance. */
-  const settled = Effect.promise(() => Bun.sleep(60));
+  // File reads finish on the real event loop. Advance virtual time only once
+  // the dispatcher is waiting on its poll, debounce or minimum gap again.
+  const settled = TestClock.testClockWith((clock) =>
+    Effect.gen(function* () {
+      while (clock.stateUnsafe().sleeps.length === 0) {
+        yield* Effect.promise(() => new Promise<void>((resume) => setImmediate(resume)));
+      }
+    }),
+  );
 
   /**
    * Runs the dispatcher on a TestClock with the given signal stream, and hands
