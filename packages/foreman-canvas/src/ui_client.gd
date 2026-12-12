@@ -44,8 +44,13 @@ var _streams := {}
 var _thread: Thread
 var _mutex := Mutex.new()
 var _semaphore := Semaphore.new()
-var _inbox: Array[String] = []
+## Each message waits with the connection it came on: [connection, text].
+var _inbox: Array = []
 var _busy := 0
+## Counts connections. A message decoded after its connection dropped belongs
+## to a server that no longer holds what it speaks of (the canvas let go of
+## every view at the drop), so it is not handed over.
+var _connection := 0
 var _stopping := false
 
 
@@ -106,7 +111,7 @@ func stop(id: String) -> void:
 ## test that replays recorded messages.
 func receive(text: String) -> void:
 	_mutex.lock()
-	_inbox.append(text)
+	_inbox.append([_connection, text])
 	_busy += 1
 	_mutex.unlock()
 	_semaphore.post()
@@ -153,6 +158,7 @@ func _connect() -> void:
 
 
 func _lost(why: String) -> void:
+	_connection += 1
 	_socket = null
 	_was_open = false
 	_retry_at = Time.get_ticks_msec() / 1000.0 + RETRY
@@ -184,7 +190,9 @@ func _decode_loop() -> void:
 		if _stopping:
 			return
 		_mutex.lock()
-		var text: String = _inbox.pop_front()
+		var waiting: Array = _inbox.pop_front()
+		var connection: int = waiting[0]
+		var text: String = waiting[1]
 		var tags := {}
 		for id in _streams:
 			tags[id] = _streams[id]["tag"]
@@ -194,7 +202,7 @@ func _decode_loop() -> void:
 		var out := []
 		for message in messages:
 			out.append(_decoded(message, tags))
-		_deliver.call_deferred(out)
+		_deliver.call_deferred(connection, out)
 
 
 static func _decoded(message, tags: Dictionary) -> Dictionary:
@@ -210,9 +218,10 @@ static func _decoded(message, tags: Dictionary) -> Dictionary:
 	return { "_tag": "Chunk", "requestId": id, "values": values }
 
 
-func _deliver(messages: Array) -> void:
-	for message in messages:
-		_handle(message)
+func _deliver(connection: int, messages: Array) -> void:
+	if connection == _connection:
+		for message in messages:
+			_handle(message)
 	_mutex.lock()
 	_busy -= 1
 	_mutex.unlock()

@@ -236,7 +236,9 @@ A slot is named in the `Opened` frame. A HUD slot names one of the five.
 A world slot is `world.project:<name>`, and stands at that project's place on
 the floor: the canvas puts the view in the world, under the camera, at the
 project's header band, and moves it when the box moves. Two views of one
-project share the one place, and a closed view leaves no empty place behind.
+project share the one place, standing one under the other in the order of
+their ids as a HUD slot's views do, and a closed view leaves no empty place
+behind.
 A view in a world slot follows the project, so a card about a project belongs
 there and not in a HUD panel: a panel shows the same card whatever the camera
 is over, which is the fleet's view, not the project's.
@@ -249,7 +251,9 @@ not lie over the project's own cards; the band is in world units and the
 view is in screen pixels, so the band grows as the camera pulls back.
 
 A world view has no frame. A panel on the screen is a panel; a card standing
-on the floor is not a box lying on the floor.
+on the floor is not a box lying on the floor. Its text wears a halo of the
+floor's colour instead, so it reads over a tower, a belt or a neighbour's
+plate.
 
 ## Canvas Commands
 

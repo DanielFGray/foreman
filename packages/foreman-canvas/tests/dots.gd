@@ -39,9 +39,9 @@ func _init() -> void:
 	stub.terminals = { "s1": { "address": "s1", "cols": 80, "rows": 24, "cwd": "/w/demo" } }
 	stub.changed.emit(stub.terminals)
 	canvas._on_factory(_factory())
-	canvas._on_pipeline({ "drawing": _drawing() })
+	canvas._on_pipeline("demo", { "drawing": _drawing() })
 	await until("the line is drawn", func(): return canvas.drawn_tokens().size() == 2)
-	canvas.fit(Rect2(canvas.belt_line["origin"], canvas.belt_line["size"]), true)
+	canvas.fit(Rect2(canvas.belts["demo"]["origin"], canvas.belts["demo"]["size"]), true)
 	canvas.rest_camera()
 	await process_frame
 

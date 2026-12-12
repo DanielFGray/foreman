@@ -105,6 +105,12 @@ static func status_of(record: Dictionary) -> String:
 	return ""
 
 
+## When the terminal's status last changed (hc's `status_ms`), 0 for never.
+static func status_ms_of(record: Dictionary) -> int:
+	var ms = record.get("status_ms")
+	return int(ms) if typeof(ms) in [TYPE_INT, TYPE_FLOAT] else 0
+
+
 ## Names one terminal for the canvas's saved view state: its address and
 ## when it was created, so a later terminal that reuses the address does not
 ## inherit what the operator did to the earlier one.

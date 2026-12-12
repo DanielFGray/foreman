@@ -8,6 +8,7 @@ const Bands := preload("res://src/bands.gd")
 const Cell := preload("res://src/cell.gd")
 const FloorPlan := preload("res://src/floor_plan.gd")
 const Keymap := preload("res://src/keymap.gd")
+const Terminals := preload("res://src/terminals.gd")
 
 var failures := 0
 var count := 0
@@ -172,6 +173,90 @@ func _init() -> void:
 	canvas._on_layout({ "cards": {} })
 	await settle()
 	check("a FloorLayout value with no canvas places nothing", canvas.spots["projects"].is_empty())
+
+	# The strip's keys act on the selected card's column and save the strip.
+	var strip_before: Array = canvas.strips["demo"].duplicate(true)
+	var mover: String = strip_before[0]["cards"][0]
+	canvas.select(mover)
+	tap(KEY_RIGHT, false, true)
+	await settle()
+	check("Shift+Right moves the selected card's column right", canvas.strips["demo"][1]["cards"] == strip_before[0]["cards"] and canvas.strips["demo"][0]["cards"] == strip_before[1]["cards"], canvas.strips)
+	check("and saves the strip", canvas.spots["strips"]["demo"].size() == strip_before.size(), canvas.spots)
+	check("its cards follow the strip", canvas.places[mover].position.x > canvas.places[strip_before[1]["cards"][0]].position.x)
+	tap(KEY_COMMA)
+	await settle()
+	check("Comma takes a lone card into the column on its left", canvas.strips["demo"][0]["cards"] == [strip_before[1]["cards"][0], mover], canvas.strips)
+	tap(KEY_PERIOD)
+	await settle()
+	check("Period puts it out into a column of its own", canvas.strips["demo"][1]["cards"] == [mover], canvas.strips)
+	tap(KEY_V)
+	await settle()
+	check("V floats it out of the strip", canvas.spots["terminals"].has(Terminals.key_of(canvas.cards[mover].record)) and not canvas.strips["demo"].any(func(c): return c["cards"].has(mover)), canvas.strips)
+	tap(KEY_V)
+	await settle()
+	check("V again puts it back in the strip", canvas.spots["terminals"].is_empty() and canvas.strips["demo"].any(func(c): return c["cards"].has(mover)), canvas.strips)
+	# R and M set the column's width, and the card is held at that share of the window.
+	var grid_before: Vector2i = canvas.cards[mover].grid()
+	tap(KEY_R)
+	await settle()
+	var column_of_mover: Dictionary = canvas.strips["demo"].filter(func(c): return c["cards"].has(mover))[0]
+	check("R sets the column to a third of the window", column_of_mover["width"] == "1/3", canvas.strips)
+	check("and holds the card at that width", canvas.cards[mover].held != Vector2i.ZERO and canvas.cards[mover].held.x < canvas._grid_cap().x / 2, [canvas.cards[mover].held, canvas._grid_cap()])
+	tap(KEY_M)
+	await settle()
+	check("M gives it the whole window", canvas.cards[mover].held.x == canvas._grid_cap().x, [canvas.cards[mover].held, canvas._grid_cap()])
+	tap(KEY_M)
+	await settle()
+	check("M again lets the card go back to its own grid", canvas.cards[mover].held == Vector2i.ZERO and canvas.cards[mover].grid() == grid_before, canvas.cards[mover].held)
+	# A new terminal opens right of the selected card's column.
+	var grown: Dictionary = canvas.feed.terminals.duplicate()
+	grown["s8"] = { "address": "s8", "cols": 80, "rows": 24, "cwd": "/w/demo" }
+	stub.terminals = grown
+	stub.changed.emit(grown)
+	await settle()
+	var after: Array = canvas.strips["demo"].map(func(c): return c["cards"])
+	check("a new terminal opens right of the selected card's column", after.find(["s8"]) == after.find(after.filter(func(c): return c.has(mover))[0]) + 1, after)
+	# A terminal back with a column in the saved strip keeps its place.
+	var listed: Array = canvas.strips["demo"].map(func(c): return c["cards"])
+	var s8_at := listed.find(["s8"])
+	var elsewhere: Array = listed.filter(func(c): return not c.has("s8") and listed.find(c) != s8_at - 1)
+	canvas.select(elsewhere[-1][0])
+	var saved_before: Array = canvas.spots["strips"]["demo"].duplicate(true)
+	var back: Dictionary = grown["s8"]
+	grown.erase("s8")
+	stub.terminals = grown
+	stub.changed.emit(grown)
+	await settle()
+	grown["s8"] = back
+	stub.terminals = grown
+	stub.changed.emit(grown)
+	await settle()
+	check("a terminal whose card comes back keeps its saved column", canvas.spots["strips"]["demo"] == saved_before, [canvas.spots["strips"]["demo"], saved_before])
+	# A new terminal of another project leaves this strip alone.
+	grown["o9"] = { "address": "o9", "cols": 80, "rows": 24, "cwd": "/w/other" }
+	stub.terminals = grown
+	stub.changed.emit(grown)
+	await settle()
+	check("a new terminal of another project saves no strip", canvas.spots["strips"]["demo"] == saved_before and not canvas.spots["strips"].has("other"), canvas.spots["strips"])
+	# Another client resizing a card whose column has a width wins: the width goes.
+	canvas.select(mover)
+	tap(KEY_R)
+	await settle()
+	check("R set a width again", canvas.cards[mover].held != Vector2i.ZERO)
+	var resized: Dictionary = grown[mover].duplicate()
+	resized["cols"] = 101
+	grown[mover] = resized
+	stub.terminals = grown
+	stub.changed.emit(grown)
+	await settle()
+	var mover_column: Dictionary = canvas.strips["demo"].filter(func(c): return c["cards"].has(mover))[0]
+	check("another client's resize takes the column's width away", mover_column["width"] == "" and canvas.cards[mover].held == Vector2i.ZERO and canvas.cards[mover].grid().x == 101, [mover_column, canvas.cards[mover].held])
+	grown.erase("s8")
+	grown.erase("o9")
+	stub.terminals = grown
+	stub.changed.emit(grown)
+	canvas._on_layout({ "cards": {} })
+	await settle()
 	canvas.fit(canvas._all_bounds(), true)
 	await settle()
 

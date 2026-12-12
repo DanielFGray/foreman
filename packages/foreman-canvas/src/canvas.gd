@@ -37,12 +37,12 @@
 ## on screen (`Bands.snap_zoom`), where each card draws its text 1:1 and its
 ## frame wraps it.
 ##
-## The busiest project's box (or the one `--project=<name>` names) shows its
-## pipeline as a production line, from foreman's UI contract (`ui_client.gd`):
-## the Factory stream says where each task stands, the Pipeline stream where
-## each block is, and the card of each task's agent stands under its block,
-## joined by the token's `terminal`. The canvas keeps only the latest value of
-## each stream.
+## Every project's box shows its pipeline as a production line, from
+## foreman's UI contract (`ui_client.gd`): the Factory stream says where each
+## task stands, one Pipeline stream per project where each block is, and the
+## card of each task's agent stands under its block, joined by the token's
+## `terminal`. A line is drawn to fit its project's region. The canvas keeps
+## only the latest value of each stream.
 extends Node2D
 
 const Terminals := preload("res://src/terminals.gd")
@@ -90,9 +90,14 @@ var cards := {}            # address -> card node
 var places := {}           # address -> Rect2, from FloorPlan.arrange
 var project_boxes := []    # [{ name, rect, origin }]
 var project_of := {}       # address -> the project whose box holds the card
+var strips := {}           # project -> its strip's columns of root addresses (FloorPlan.arrange)
+var root_of := {}          # sub-agent address -> the root whose column it stands in
+var decks := []            # [{ project, cards, rect }]: the tilted floor's decks (FloorPlan.arrange_family)
+var stacked := {}          # address -> Rect2, each card's place on the flat floor (FloorPlan.arrange_family)
 var spots := FloorPlan.no_spots()   # the operator's places, from foreman's FloorLayout
 var _spots_seen := false   # the FloorLayout stream has answered
 var held := {}             # Terminals.key_of -> Vector2i, grids the operator resized terminals to
+var _released := []       # addresses another client resized during this feed event
 var _kept := {}            # Terminals.key_of -> Vector2, the world size a card keeps through font changes
 var crt := false
 ## The world font size: a terminal's cells are that font's cells against the
@@ -128,13 +133,14 @@ var selected: String:
 var task_groups := []      # [{ task, project, anchor }] from FloorPlan.task_groups
 
 var factory := {}          # the latest Factory value
-var project := ""          # whose line the floor draws
-var drawing := {}          # that project's latest DrawingView
-var belt_line := {}        # what the line shows, from Line
+## project -> { stream: the Pipeline request id, drawing: its latest
+## DrawingView, {} until one arrives }, one per Factory box.
+var pipelines := {}
+## project -> what its line shows (`_belt_of`), for each project whose
+## Factory box and drawing have both arrived.
+var belts := {}
 var factory_note := ""
-var _wanted := ""          # --project=<name>
 var _awaited := ""         # address of a terminal a plugin attached before the floor had it
-var _pipeline_stream := ""
 
 var zoom := 0.2
 ## How far the floor is tilted at this zoom (`Bands.tilt`), and the transform
@@ -175,10 +181,9 @@ func _ready() -> void:
 	_load_settings()
 	_set_tilt()
 	feed.changed.connect(_on_terminals)
+	# A strip column's width is a share of the window, so its holds follow it.
+	get_viewport().size_changed.connect(func(): _relayout(feed.terminals))
 	feed.down.connect(func(reason): feed_note = reason)
-	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--project="):
-			_wanted = arg.trim_prefix("--project=")
 	ui.state.connect(func(text): factory_note = "" if text == "live" else "foreman: " + text)
 	ui.stream("Factory", null, _on_factory, func(why): factory_note = "Factory: " + why)
 	ui.stream("FloorLayout", null, _on_layout, func(why): factory_note = "FloorLayout: " + why)
@@ -261,11 +266,14 @@ func _on_terminals(all: Dictionary) -> void:
 			fresh[address] = true
 			card.set_record(terminals[address])
 			card.badge = _badges.get(address, {})
-			card.held = held.get(Terminals.key_of(terminals[address]), Vector2i.ZERO)
 		else:
 			cards[address].set_record(terminals[address])
 	_forget_stale(terminals)
+	var released := _released
+	_released = []
+	_let_go_widths(released)
 	_relayout(terminals, fresh)
+	_open_beside_focus(fresh.keys().filter(func(address): return not _in_saved_strip(terminals[address])))
 	plugins.set_terminals(all)
 	if _awaited != "" and cards.has(_awaited):
 		fly_to_card(_awaited)
@@ -291,41 +299,102 @@ func _on_settled_changed() -> void:
 
 # --- the factory -----------------------------------------------------------
 
+## Keeps one Pipeline stream open per Factory box: a project that arrives
+## gets one, and one that leaves has its stream stopped.
 func _on_factory(value: Dictionary) -> void:
 	factory = value
 	attention.observe_factory(value)
-	var next := Line.project_of(value, _wanted)
-	if next != project:
-		if _pipeline_stream != "":
-			ui.stop(_pipeline_stream)
-		project = next
-		drawing = {}
-		_pipeline_stream = ""
-		if next != "":
-			_pipeline_stream = ui.stream("Pipeline", { "project": next, "flow": "across" }, _on_pipeline,
-				func(why): factory_note = "Pipeline: " + why)
+	var wanted := {}
+	for box in value["boxes"]:
+		wanted[box["project"]] = true
+	for name in pipelines.keys():
+		if not wanted.has(name):
+			ui.stop(pipelines[name]["stream"])
+			pipelines.erase(name)
+	for box in value["boxes"]:
+		var name: String = box["project"]
+		if pipelines.has(name):
+			continue
+		pipelines[name] = { "stream": "", "drawing": {} }
+		pipelines[name]["stream"] = ui.stream("Pipeline", { "project": name, "flow": "across" }, func(shown): _on_pipeline(name, shown),
+			func(why): factory_note = "Pipeline %s: %s" % [name, why])
 	_relayout(feed.terminals)
 
 
-func _on_pipeline(shown: Dictionary) -> void:
-	drawing = shown["drawing"]
+func _on_pipeline(name: String, shown: Dictionary) -> void:
+	if not pipelines.has(name):
+		return
+	pipelines[name]["drawing"] = shown["drawing"]
 	_relayout(feed.terminals)
 
 
-## The line's contents for the latest readings, or {} until both streams have
-## spoken: the line's size, each agent card's offset, the leaders and tokens.
-func _line_of(terminals: Dictionary) -> Dictionary:
-	if factory.is_empty() or drawing.is_empty():
+## Each project's line for the latest readings (`_belt_of`), by project. A
+## line is as wide as the wider of its own agent cards side by side and its
+## project's strip (the roots with their sub-agents' columns, less the floats
+## and the cards of any line).
+func _belts_of(terminals: Dictionary, holds: Dictionary) -> Dictionary:
+	var out := {}
+	if factory.is_empty():
+		return out
+	var sizes := Cell.sizes_of(terminals, font_size, holds)
+	var strip := _strips_of(terminals)
+	var slots := FloorPlan.slot_sizes(sizes, strip["kids"])
+	for name in pipelines:
+		var belt := _belt_of(name, pipelines[name]["drawing"], sizes, FloorPlan.strip_width(strip["roots"].get(name, []), slots, terminals, spots["strips"].get(name, [])))
+		if not belt.is_empty():
+			out[name] = belt
+	return out
+
+
+## Each project's strip for the latest readings, before the floor is arranged
+## (the line's cards are the Factory's tokens' terminals): { kids, roots:
+## {project: [address]}, columns: {project: columns} }. A root on a line or
+## with a spot stands in no strip.
+func _strips_of(terminals: Dictionary) -> Dictionary:
+	var on_lines := {}
+	if not factory.is_empty():
+		for box in factory["boxes"]:
+			for token in box["tokens"]:
+				if token["terminal"] != null:
+					on_lines[token["terminal"]] = true
+	var family := FloorPlan.split_family(terminals, on_lines, spots)
+	var roots := {}
+	for address in family["roots"]:
+		var record: Dictionary = terminals[address]
+		if not on_lines.has(address) and not spots["terminals"].has(Terminals.key_of(record)):
+			roots.get_or_add(Terminals.project_of(record), []).append(address)
+	var columns := {}
+	for project in roots:
+		columns[project] = FloorPlan.strip_columns(roots[project], terminals, spots["strips"].get(project, []))
+	return { "kids": family["kids"], "roots": roots, "columns": columns }
+
+
+## The grid each card is held at (Terminals.key_of -> grid): the one the
+## operator resized it to, else, in a strip column with a width, the one that
+## width gives (`FloorPlan.strip_grids`). A width wins over a resize.
+func _holds(terminals: Dictionary) -> Dictionary:
+	var strip := _strips_of(terminals)
+	var window := get_viewport_rect().size * _screen_scale()
+	var grids := FloorPlan.strip_grids(strip["columns"], strip["kids"], terminals, window, func(px: Vector2) -> Vector2i: return Cell.fit_grid(px, font_size, Cell.TITLE_H))
+	return held.merged(grids, true)
+
+
+## One project's line, or {} until its drawing has arrived: the scale that
+## fits it to its region (`rows` wide, or as wide as its own cards, at least
+## a box's least width), its size, each agent card's offset, the leaders and
+## tokens.
+func _belt_of(name: String, drawing: Dictionary, sizes: Dictionary, rows: float) -> Dictionary:
+	var box = Line.box_of(factory, name)
+	if drawing.is_empty() or box == null:
 		return {}
-	var box = Line.box_of(factory, project)
-	if box == null:
-		return {}
-	var placed := Line.card_places(box, drawing, Cell.sizes_of(terminals, font_size, held))
+	var scale := Line.fit_scale(drawing, maxf(FloorPlan.MIN_BOX_W, maxf(rows, Line.cards_width(box, drawing, sizes))))
+	var placed := Line.card_places(box, drawing, sizes, scale)
 	var offsets := {}
 	for address in placed["cards"]:
 		offsets[address] = placed["cards"][address]["at"]
 	return {
-		"project": project,
+		"drawing": drawing,
+		"scale": scale,
 		"size": placed["size"],
 		"origin": Vector2.ZERO,
 		"cards": offsets,
@@ -339,17 +408,23 @@ func _line_of(terminals: Dictionary) -> Dictionary:
 ## stood somewhere slides, so a terminal joining a project visibly makes room.
 func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	terminals = attention.without_settled(terminals)
-	belt_line = _line_of(terminals)
+	var holds := _holds(terminals)
+	for address in terminals:
+		if cards.has(address):
+			cards[address].held = holds.get(Terminals.key_of(terminals[address]), Vector2i.ZERO)
+	belts = _belts_of(terminals, holds)
 	var placed := _arranged(terminals, spots)
 	places = placed["cards"]
 	project_boxes = placed["projects"]
 	project_of = placed["project_of"]
-	task_groups = FloorPlan.task_groups(terminals, placed, spots, belt_line)
-	var root_of: Dictionary = placed["root_of"]
-	if not belt_line.is_empty():
-		for box in project_boxes:
-			if box["name"] == project:
-				belt_line["origin"] = box["origin"] + Vector2(0, _header_of(box["name"]))
+	strips = placed["columns"]
+	root_of = placed["root_of"]
+	decks = placed["decks"]
+	stacked = placed["stacked"]
+	task_groups = FloorPlan.task_groups(terminals, placed, spots, belts)
+	for box in project_boxes:
+		if belts.has(box["name"]):
+			belts[box["name"]]["origin"] = box["origin"] + Vector2(0, _header_of(box["name"]))
 	for address in places:
 		var card: Node2D = cards[address]
 		var to: Vector2 = places[address].position
@@ -358,15 +433,19 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 			card.position = to
 		elif card.position != to:
 			create_tween().tween_property(card, "position", to, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	# A deck's top card is drawn last, so it covers the rest and takes a click.
+	for deck in decks:
+		for address in deck["cards"]:
+			world.move_child(cards[address], -1)
 	plugins.set_floor(project_boxes, places, project_of, terminals)
 	_show_floor(terminals)
 
 
 ## `FloorPlan.arrange_family` for `terminals` (the settled ones already left
-## out) with the operator's places `with`, for this window and the latest line.
+## out) with the operator's places `with`, for this window and the latest lines.
 func _arranged(terminals: Dictionary, with: Dictionary) -> Dictionary:
 	var screen := get_viewport_rect().size
-	return FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, held), with, screen.x / screen.y, belt_line, plugins.world_headers(), _known_projects())
+	return FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, _holds(terminals)), with, screen.x / screen.y, belts, plugins.world_headers(), _known_projects(), tilt > 0.0)
 
 
 ## Gives the floor shader and the HUD their colours from the theme.
@@ -398,17 +477,16 @@ func _show_floor(terminals: Dictionary) -> void:
 		if cards[address].is_live():
 			live[address] = true
 	_scene = FloorScene.build({
-		"boxes": project_boxes, "factory": factory, "drawing": drawing, "needs": {},
-		"line": {} if belt_line.is_empty() else { "project": project, "origin": belt_line["origin"], "tokens": belt_line["tokens"] },
+		"boxes": project_boxes, "factory": factory, "needs": {}, "lines": belts,
 		"terminals": terminals, "places": places, "live": live, "selected": selected, "groups": task_groups,
+		"decks": decks,
 	})
 	var placed := {}
 	for box in project_boxes:
 		placed[box["name"]] = _is_placed(box["name"])
 	world.show_floor({
 		"boxes": project_boxes, "states": Attention.project_states(feed.terminals), "belts": _scene["belts"],
-		"drawing": drawing if not belt_line.is_empty() else {}, "line_origin": belt_line.get("origin", Vector2.ZERO),
-		"leaders": belt_line.get("leaders", []), "groups": task_groups, "placed": placed, "tilt": tilt, "zoom": zoom,
+		"lines": belts.values(), "groups": task_groups, "placed": placed, "tilt": tilt, "zoom": zoom,
 	})
 	_stand_towers()
 	_labelled = []
@@ -473,13 +551,11 @@ func _world_view_items() -> Array:
 	var holders: Dictionary = plugins.world_views()
 	for project in holders:
 		var holder: Node2D = holders[project]
-		var content := Rect2()
-		for child in holder.get_children():
-			var control := child as Control
-			# A view with nothing to show hides its own root (plugin_view.gd).
-			if control != null and control.visible:
-				content = control.get_rect() if content.size == Vector2.ZERO else content.merge(control.get_rect())
-		if content.size == Vector2.ZERO:
+		# A view with nothing to show hides its own root (plugin_view.gd), and
+		# the list gives a hidden view no room.
+		var list: Control = plugins.world_list(holder)
+		var content := Rect2(list.position, list.get_combined_minimum_size())
+		if content.size.y <= 0.0:
 			continue
 		# The holder is scaled by 1 / zoom, so its content keeps its size in
 		# screen pixels.
@@ -546,10 +622,12 @@ func _project_under(point: Vector2) -> String:
 
 
 ## Flies the camera to a terminal's card. False when the floor has no such card.
+## A card fills the window only on the flat floor, where a deck is a stack, so
+## the camera aims at the card's stacked place.
 func fly_to_card(address: String) -> bool:
-	if not places.has(address):
+	if not stacked.has(address):
 		return false
-	fit(places[address])
+	fit(stacked[address])
 	return true
 
 
@@ -702,7 +780,11 @@ func _set_tilt() -> void:
 	_xf_inv = _xf.affine_inverse()
 	world.transform = _xf
 	world.show_floor({ "tilt": tilt, "zoom": zoom })
-	if tilt != before:
+	if (tilt > 0.0) != (before > 0.0) and not cards.is_empty():
+		# A strip column is a deck on the tilted floor and a stack on the flat
+		# one; the cards change between the two at once, without a slide.
+		_relayout(feed.terminals, cards)
+	elif tilt != before:
 		# Towers stand in the flat plane, so a new tilt moves them.
 		if _scene.has("towers"):
 			_stand_towers()
@@ -1025,7 +1107,8 @@ func _on_button(event: InputEventMouseButton) -> void:
 			if hit != "":
 				select(hit)
 			if event.double_click:
-				fit(Rect2(cards[hit].position, cards[hit].size()) if hit != "" else _all_bounds())
+				if hit == "" or not fly_to_card(hit):
+					fit(_all_bounds())
 				return
 			if hit != "" and at.y - cards[hit].position.y <= Cell.TITLE_H:
 				_begin_move(hit, at)
@@ -1155,6 +1238,20 @@ func _run_action(action: String, card: String) -> void:
 			attention.toggle_settle(card)
 		"unsettle_all":
 			attention.unsettle_all()
+		"move_column_left":
+			_edit_strip(card, func(columns, root): return FloorPlan.move_column(columns, root, -1))
+		"move_column_right":
+			_edit_strip(card, func(columns, root): return FloorPlan.move_column(columns, root, 1))
+		"consume_left":
+			_edit_strip(card, func(columns, root): return FloorPlan.consume_or_expel(columns, root, -1))
+		"consume_right":
+			_edit_strip(card, func(columns, root): return FloorPlan.consume_or_expel(columns, root, 1))
+		"float":
+			toggle_float(card)
+		"cycle_width":
+			_edit_strip(card, func(columns, root): return FloorPlan.cycle_width(columns, root))
+		"maximise":
+			_edit_strip(card, func(columns, root): return FloorPlan.maximise(columns, root))
 		"zoom_in":
 			_zoom_at(1.25, get_viewport_rect().size * 0.5)
 		"zoom_out":
@@ -1224,9 +1321,19 @@ func drawn_tokens() -> Dictionary:
 
 ## Where token `key` stands on the floor; Vector2.INF when it is not drawn.
 func token_world_position(key: String) -> Vector2:
-	if belt_line.is_empty() or not belt_line["tokens"].has(key):
+	var name := line_of_token(key)
+	if name == "":
 		return Vector2.INF
-	return belt_line["origin"] + belt_line["tokens"][key]["at"] * Line.SCALE
+	var belt: Dictionary = belts[name]
+	return belt["origin"] + belt["tokens"][key]["at"] * belt["scale"]
+
+
+## The project whose line draws token `key`, "" when no line does.
+func line_of_token(key: String) -> String:
+	for name in belts:
+		if belts[name]["tokens"].has(key):
+			return name
+	return ""
 
 
 ## The tower under screen point `at` of the given kind ("block" or "project"),
@@ -1243,7 +1350,7 @@ func _click_stand(at: Vector2) -> bool:
 	if key != "":
 		type_into("")
 		block_selected = ""
-		set_selection({ "_tag": "Task", "id": key, "project": project })
+		set_selection({ "_tag": "Task", "id": key, "project": line_of_token(key) })
 		return true
 	var block := tower_at(at, "block")
 	if not block.is_empty():
@@ -1265,7 +1372,7 @@ func _click_stand(at: Vector2) -> bool:
 ## core code because no plugin element follows the pointer over the floor.
 func _show_tip(screen_at: Vector2, card_hit: String) -> void:
 	var key := _dot_at(screen_at) if card_hit == "" else ""
-	var token = Line.token_of(Line.box_of(factory, project), key) if key != "" else null
+	var token = Line.token_of(Line.box_of(factory, line_of_token(key)), key) if key != "" else null
 	_tip.visible = token != null
 	if token != null:
 		_tip.text = Line.tooltip_text(token, Time.get_unix_time_from_system())
@@ -1300,7 +1407,7 @@ func _card_at(at: Vector2) -> String:
 ## puts it, so its drag moves its project instead.
 func _begin_move(address: String, at: Vector2) -> void:
 	_move_project = project_of[address]
-	if belt_line.get("cards", {}).has(address):
+	if FloorPlan.belt_cards(belts).has(address):
 		_moving = _move_project
 		_drag_offset = at - _origin_of(_move_project)
 	else:
@@ -1427,11 +1534,59 @@ func tidy(name := "") -> void:
 ## Applies a CanvasPlace payload here and sends it to foreman, which keeps
 ## the places. Offline, the places last until the next FloorLayout value.
 func _edit_places(payload: Dictionary) -> void:
-	if payload["projects"].is_empty() and payload["terminals"].is_empty():
+	if payload["projects"].is_empty() and payload["terminals"].is_empty() and payload.get("strips", {}).is_empty():
 		return
 	FloorPlan.apply(spots, payload)
 	ui.send_call("CanvasPlace", payload)
 	_relayout(feed.terminals)
+
+
+## Changes the strip of the column `address` stands in (a sub-agent's root's
+## column) with `edit` (columns, root -> columns) and saves the whole strip.
+## A float and a line card stand in no strip, so nothing changes.
+func _edit_strip(address: String, edit: Callable) -> void:
+	var root: String = root_of.get(address, address)
+	var project: String = project_of.get(root, "")
+	var columns: Array = strips.get(project, [])
+	var changed: Array = edit.call(columns, root)
+	if changed == columns:
+		return
+	_edit_places({ "projects": {}, "terminals": {}, "strips": { project: FloorPlan.strip_keys(changed, feed.terminals) } })
+
+
+## New terminals of the selected card's project open just right of its
+## column, as niri opens a window right of the focused one, and the strip is
+## saved. With no card selected, they stand at the strip's end.
+func _open_beside_focus(fresh: Array) -> void:
+	if fresh.is_empty() or not cards.has(selected):
+		return
+	_edit_strip(selected, func(columns, root): return FloorPlan.open_beside(columns, root, fresh))
+
+
+## Whether a terminal's key stands in its project's saved strip: such a
+## terminal has a column already, though its card is new (it came back from
+## settled, or the feed reconnected).
+func _in_saved_strip(record: Dictionary) -> bool:
+	var key := Terminals.key_of(record)
+	return spots["strips"].get(Terminals.project_of(record), []).any(func(column): return column.get("cards", []).has(key))
+
+
+## Floats card `address` where it stands, or puts a float back into its
+## project's strip. A float's spot is an offset from its project's placed
+## origin, so floating places the project where it stands, as a drag does.
+func toggle_float(address: String) -> void:
+	if not cards.has(address) or FloorPlan.belt_cards(belts).has(address):
+		return
+	var key := Terminals.key_of(cards[address].record)
+	if spots["terminals"].has(key):
+		_edit_places({ "projects": {}, "terminals": { key: null } })
+		return
+	var project: String = project_of[address]
+	if not spots["projects"].has(project):
+		spots["projects"][project] = _box_of(project)["origin"]
+	spots["terminals"][key] = FloorPlan.snap(cards[address].position - spots["projects"][project])
+	_edit_places(FloorPlan.place_payload(spots, [project], [key]))
+	world.move_child(cards[address], -1)
 
 
 ## foreman's FloorLayout: the places of every client's drags. A drag in
@@ -1504,11 +1659,22 @@ func _finish_resize() -> void:
 
 
 ## Another client sized the terminal after the card did; the card follows
-## it. This runs inside `_on_terminals`, whose relayout places the card.
+## it, and its strip column lets go of its width (`_let_go_widths`). This
+## runs inside `_on_terminals`, whose relayout places the card.
 func _on_released(address: String) -> void:
 	held.erase(Terminals.key_of(cards[address].record))
 	_kept.erase(Terminals.key_of(cards[address].record))
+	_released.append(address)
 	_save_view()
+
+
+## The columns of `addresses`, which another client resized, go back to as
+## wide as their cards, and the strip is saved: the last client to size a
+## terminal wins, a width included.
+func _let_go_widths(addresses: Array) -> void:
+	for address in addresses:
+		if cards.has(address):
+			_edit_strip(address, func(columns, root): return FloorPlan.with_width(columns, root, ""))
 
 
 ## Closes a terminal: `hc kill`, then `hc rm`, without waiting; the card goes
@@ -1583,9 +1749,12 @@ func _save_view() -> void:
 
 # --- heads-up display ------------------------------------------------------
 
+## How many tasks stand on the floor's lines.
 func line_tokens() -> int:
-	var box = Line.box_of(factory, project)
-	return 0 if box == null else box["tokens"].size()
+	var count := 0
+	for box in factory.get("boxes", []):
+		count += box["tokens"].size()
+	return count
 
 
 ## The first key the operator has bound to `action`, as the cap shows it.
@@ -1610,8 +1779,8 @@ func _update_hud() -> void:
 	elif selection.get("_tag") == "Task":
 		line += "   selected task %s" % selection["id"]
 	if not factory.is_empty():
-		line = "%s: %d tasks · %d of %d slots running · %d agent cards\n" % [
-			project, line_tokens(), int(factory["running"]), int(factory["slots"]), belt_line.get("cards", {}).size()] + line
+		line = "%d tasks on %d lines · %d of %d slots running · %d agent cards\n" % [
+			line_tokens(), belts.size(), int(factory["running"]), int(factory["slots"]), FloorPlan.belt_cards(belts).size()] + line
 	if attention.summary() != "":
 		line = attention.summary() + "\n" + line
 	if plugins.note != "":

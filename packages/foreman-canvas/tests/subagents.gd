@@ -56,10 +56,17 @@ func _init() -> void:
 	root.add_child(feed)
 	await until(func(): return canvas.cards.size() == 3, 10.0)
 
-	var p: Rect2 = canvas.places[parent]
-	var k: Rect2 = canvas.places[kid]
-	check("the sub-agent stands under its parent", k.position.y >= p.end.y and k.position.x == p.position.x + FloorPlan.INDENT, [p, k])
+	# The overview is tilted, where a strip column is a deck.
+	var decks: Array = canvas.decks.map(func(d): return d["cards"])
+	check("tilted, the sub-agent lies in its parent's deck", decks.size() == 1 and decks[0].has(parent) and decks[0].has(kid), decks)
 	check("in the parent's project", canvas.project_of[kid] == canvas.project_of[parent])
+	# Flying to a card in a deck flattens the floor, which stacks the deck, so
+	# the camera must end on the card's stacked place, not its deck place.
+	check("a sub-agent's card is found from the tilted floor", canvas.fly_to_card(kid))
+	await frames(60)
+	check("flying to a decked card ends on its stacked place", canvas.tilt == 0.0 and canvas.view_rect().encloses(canvas.places[kid]), [canvas.tilt, canvas.view_rect(), canvas.places[kid]])
+	canvas.fit(canvas._all_bounds(), true)
+	await frames(30)
 
 	# Peek: the reader's screen names the parent.
 	canvas.fit(Rect2(canvas.cards[reader].position, canvas.cards[reader].size()), true)
@@ -67,6 +74,9 @@ func _init() -> void:
 	var card = canvas.cards[reader]
 	await until(func(): return card.is_live() and canvas.peek_reader.call(reader).contains(parent), 10.0)
 	check("the reader's card is live", card.is_live())
+	var p: Rect2 = canvas.places[parent]
+	var k: Rect2 = canvas.places[kid]
+	check("flat, the sub-agent stands under its parent", canvas.tilt == 0.0 and k.position.y >= p.end.y and k.position.x == p.position.x + FloorPlan.INDENT, [canvas.tilt, p, k])
 	var at: Vector2 = cell_point(card, 6, 0)
 	push(button(at, true, true))
 	push(button(at, false, true))

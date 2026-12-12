@@ -66,7 +66,7 @@ func _init() -> void:
 	check("a world view is in the world", world.get_child_count() == 1, world.get_child_count())
 	var holder: Node2D = world.get_child(0)
 	check("the holder is named for its project", holder.name == "World_alpha", holder.name)
-	check("the view is in the holder", holder.get_child_count() == 1, holder.get_child_count())
+	check("the view is in the holder's list", canvas.plugins.world_list(holder).get_child_count() == 1, canvas.plugins.world_list(holder).get_child_count())
 
 	# The holder stands in the project's header band.
 	var header := Vector2(box.position.x + 60.0, box.position.y + 30.0)
@@ -74,7 +74,7 @@ func _init() -> void:
 
 	# The card is at the project's place on the screen: its top-left in screen
 	# pixels is the project's header band in screen pixels.
-	var card: Control = holder.get_child(0)
+	var card: Control = canvas.plugins.world_list(holder).get_child(0)
 	var screen_at: Vector2 = canvas.world_to_screen(holder.position)
 	var band_at: Vector2 = canvas.world_to_screen(header)
 	check("a world view is at its project's place on the screen", screen_at.distance_to(band_at) < 1.0, [screen_at, band_at])
@@ -125,10 +125,82 @@ func _init() -> void:
 	await settle()
 	check("a closed view leaves no holder behind", world.get_child_count() == 0, world.get_child_count())
 
+	await two_views_one_place()
+	await dead_connection_frames()
 	await crowded_views(terminals)
 
 	print("world: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
+
+
+## Two views in one project's world slot share its place without drawing over
+## each other: they stand one under the other, as a HUD slot's views do, and
+## the header band grows to hold both. Their text wears a halo of the floor's
+## colour, so it reads over a tower or a belt.
+func two_views_one_place() -> void:
+	for id in ["card/alpha#2", "power/alpha#3"]:
+		canvas.plugins.apply({ "_tag": "Opened", "view": id, "slot": "world.project:alpha" })
+		canvas.plugins.apply({ "_tag": "Patch", "view": id, "ops": [
+			{ "_tag": "Create", "id": 1, "tag": "text" },
+			{ "_tag": "Text", "id": 2, "text": "%s · 205 tasks · 98M" % id },
+			{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+			{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+		] })
+	canvas.zoom = 1.0
+	canvas.goal_zoom = 1.0
+	await settle()
+	var a: Control = canvas.plugins.views["card/alpha#2"].root
+	var b: Control = canvas.plugins.views["power/alpha#3"].root
+	var ra := _screen_rect(a)
+	var rb := _screen_rect(b)
+	check("two views of one project do not draw over each other", ra.size.y > 0.0 and rb.size.y > 0.0 and not ra.intersects(rb), [ra, rb])
+	var items: Array = canvas._world_view_items()
+	var item: Dictionary = items.filter(func(v): return v["id"] == "view:alpha")[0] if items.any(func(v): return v["id"] == "view:alpha") else {}
+	check("the placer's item for the place holds both views", not item.is_empty() and item["rect"].grow(1.0).encloses(ra.merge(rb)), [item, ra, rb])
+	var header: float = canvas.plugins.world_headers().get("alpha", 0.0)
+	check("the header band holds both views", header >= (ra.size.y + rb.size.y) / canvas.zoom, [header, ra.size.y + rb.size.y])
+	var text: Label = _first_label(a)
+	check("a world view's text wears a halo", text != null and text.get_theme_constant("outline_size") > 0, text)
+	for id in ["card/alpha#2", "power/alpha#3"]:
+		canvas.plugins.apply({ "_tag": "Closed", "view": id })
+	await settle()
+
+
+## A frame that was on its way when the plugin host's connection dropped
+## belongs to a server that no longer holds the view: the canvas closed every
+## view at the drop, and a late `Opened` must not stand a card back up that no
+## `Patch` or `Closed` will ever reach.
+func dead_connection_frames() -> void:
+	var client: Node = canvas.get_node("PluginClient")
+	var views_id := ""
+	for id in client._streams:
+		if client._streams[id]["tag"] == "Views":
+			views_id = id
+	check("the plugins stream Views", views_id != "", client._streams.keys())
+	client.receive(JSON.stringify({ "_tag": "Chunk", "requestId": views_id, "values": [
+		{ "_tag": "Opened", "view": "card/alpha#9", "slot": "world.project:alpha" },
+	] }))
+	client._lost("the host went away")
+	await settle()
+	check("a frame of a dropped connection opens no view", not canvas.plugins.views.has("card/alpha#9"), canvas.plugins.views.keys())
+	if canvas.plugins.views.has("card/alpha#9"):
+		canvas.plugins.apply({ "_tag": "Closed", "view": "card/alpha#9" })
+
+
+## A Control's rectangle on the screen, through the camera and the holder's scale.
+func _screen_rect(control: Control) -> Rect2:
+	var xf := control.get_global_transform_with_canvas()
+	return Rect2(xf.origin, control.size * xf.get_scale())
+
+
+func _first_label(node: Node) -> Label:
+	if node is Label:
+		return node
+	for child in node.get_children():
+		var found := _first_label(child)
+		if found != null:
+			return found
+	return null
 
 
 ## Four projects, each with a wide world view, seen from far out: the views
@@ -142,7 +214,7 @@ func crowded_views(terminals: Dictionary) -> void:
 			terminals["%s%d" % [name, i]] = { "address": "%s%d" % [name, i], "cols": 80, "rows": 24, "cwd": "/w/" + name }
 	stub.terminals = terminals
 	stub.changed.emit(terminals)
-	canvas.spots = { "projects": {}, "terminals": {} }
+	canvas.spots = preload("res://src/floor_plan.gd").no_spots()
 	await settle()
 	for name in names:
 		var id := "facts/%s#1" % name

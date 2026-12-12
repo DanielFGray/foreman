@@ -25,7 +25,9 @@ var _obstacles := []
 
 ## Places `items` (`FloorScene` labels, and world views as { id, rect,
 ## priority, kind: "view", covers }) given `to_screen`, which maps a floor
-## point to a viewport point, and keeps the ones that fit inside `view`.
+## point to a viewport point, and keeps the ones that fit inside `view`. A
+## label with `within` (a floor rect) is left out until its text is no wider
+## than that rect on screen.
 ## `obstacles` are screen rectangles that carry text of their own (a live
 ## terminal), which no item may cover.
 func place(items: Array, to_screen: Callable, view: Rect2, obstacles := []) -> void:
@@ -66,6 +68,10 @@ func place(items: Array, to_screen: Callable, view: Rect2, obstacles := []) -> v
 			if room.x >= 0.0 and room.y >= 0.0:
 				rect.position = rect.position.clamp(view.position, view.position + room)
 		if not view.encloses(rect) or _touches(rect):
+			continue
+		# A label `within` a floor rect shows only once its text fits that
+		# rect's width on screen: detail that rises as the camera nears.
+		if item.has("within") and screen_box(item["within"], to_screen).size.x < size.x:
 			continue
 		drawn.append({ "id": item["id"], "text": item["text"], "rect": rect, "px": item["px"], "priority": item["priority"], "kind": item["kind"] })
 	queue_redraw()
