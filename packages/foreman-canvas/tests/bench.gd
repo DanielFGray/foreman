@@ -220,7 +220,7 @@ func start_terminals() -> Array:
 	var request_file := OS.get_user_data_dir().path_join("bench-run.json")
 	for i in CARDS:
 		var request := { "jsonrpc": "2.0", "id": 1, "method": "terminal.run", "params": {
-			"argv": ["sh", "-c", WORKLOADS[workload]],
+			"argv": [ProjectSettings.globalize_path("res://scripts/deadline"), "sh", "-c", WORKLOADS[workload]],
 			"name": "canvas-bench-%d-%d" % [OS.get_process_id(), i],
 			"cwd": OS.get_user_data_dir(),
 			"size": { "cols": GRID.x, "rows": GRID.y },
@@ -256,9 +256,15 @@ func send(id: String, value) -> void:
 
 
 func finish(code: int, why: String) -> void:
-	for address in names:
-		OS.execute("hc", PackedStringArray(["kill", address]))
-		OS.execute("hc", PackedStringArray(["rm", address]))
+	# One budget for the whole teardown. Each workload also has its own
+	# deadline in case the server stops answering before receiving a kill.
+	if not names.is_empty():
+		var cleanup := ProjectSettings.globalize_path("res://scripts/stop-bench-terminals")
+		var args := ["--verbose", "--kill-after=1s", "5s", cleanup]
+		var result := OS.execute("timeout", PackedStringArray(args + names))
+		if result != 0:
+			printerr("FAIL bench terminal cleanup exited ", result)
+			code = 1
 	if why != "":
 		printerr("FAIL ", why)
 	quit(code)

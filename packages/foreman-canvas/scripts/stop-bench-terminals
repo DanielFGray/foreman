@@ -1,0 +1,7 @@
+#!/bin/sh
+# Keep trying the remaining addresses if one terminal has already exited.
+status=0
+for address do
+  hc kill "$address" && hc rm "$address" || status=1
+done
+exit "$status"
