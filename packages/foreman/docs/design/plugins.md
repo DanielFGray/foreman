@@ -185,7 +185,8 @@ own vocabulary, Host and Commands, under one component model with `Html`.
     state it stands for. A role the theme lacks leaves the text as it was, so
     a plugin naming one does not blank a card. A `button` holds text, not
     elements, so a row of figures and a clickable label are siblings, not
-    parent and child.
+    parent and child. A button given `keys` is a command cell: framed, of one
+    width, its keys before its text, so a `flow` of cells stands as a grid.
 - **The WireHost** implements `effect/ui`'s `Host<Node>`. The Host API is
   synchronous and asks for `parentOf` and `nextOf`. So the WireHost keeps a
   copy of the node tree, with an id for each node. It queues one operation per

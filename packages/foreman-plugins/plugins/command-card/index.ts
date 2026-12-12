@@ -22,11 +22,11 @@ import { CanvasAction, CanvasCommand, Selectable } from "../../src/contract.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { issue, RunAction, Select, viewFor, type CanvasSink } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
-import { buttonLabel, buttonsFor, helpRows } from "./card.ts";
+import { buttonsFor, helpRows, keysText, titleOf } from "./card.ts";
 import { isFor, makeOfferBoard, Offers, said, type Offer } from "./offers.ts";
 
-/** Space between the card's buttons. */
-const GAP = 4;
+/** Space between the card's cells. */
+const GAP = 6;
 
 /** What the card keeps of an offer: everything but how to run it. */
 const OfferRow = Schema.Struct({
@@ -160,39 +160,45 @@ export const CommandCard = (
     ],
     view: (h, model) => {
       const offered = model.offers.filter((offer) => isFor(offer.target, model.selection));
-      const buttons = [
+      const cells = [
         ...offered.map((offer) =>
           h
             .button()
+            .keys("")
             .on("click", Message.Chose({ key: offer.key }))
             .children(model.armed === offer.key ? `${offer.label}?` : offer.label),
         ),
         ...buttonsFor(model.actions, model.selection).map((action) =>
           h
             .button()
+            .keys(keysText(action))
             .on("click", Message.Pressed({ name: action.name, selection: model.selection }))
-            .children(buttonLabel(action)),
+            .children(action.description),
         ),
         model.selection !== null &&
-          h.button().on("click", Message.Deselected()).children("deselect"),
-        h.button().on("click", Message.Toggled()).children("?"),
+          h.button().keys("").on("click", Message.Deselected()).children("deselect"),
+        h.button().keys("?").on("click", Message.Toggled()).children("keys"),
       ];
-      // The canvas wraps the buttons to the width it has.
-      return h.stack(
-        h.flow(...buttons).gap(GAP),
-        offered.some((offer) => offer.needsNotes) &&
-          h
-            .input()
-            .value(model.notes)
-            .placeholder(
-              `notes for ${offered
-                .filter((offer) => offer.needsNotes)
-                .map((offer) => offer.label)
-                .join(", ")}`,
-            )
-            .on("change", (event) => Message.Typed({ value: event.value })),
-        model.note !== "" && h.text(model.note),
-      );
+      // The canvas wraps the cells to the width it has, so they stand as a grid.
+      return h
+        .panel(
+          model.selection === null && h.text("select a card, a task or a project").role("muted"),
+          h.flow(...cells).gap(GAP),
+          offered.some((offer) => offer.needsNotes) &&
+            h
+              .input()
+              .value(model.notes)
+              .placeholder(
+                `notes for ${offered
+                  .filter((offer) => offer.needsNotes)
+                  .map((offer) => offer.label)
+                  .join(", ")}`,
+              )
+              .on("change", (event) => Message.Typed({ value: event.value })),
+          model.note !== "" && h.text(model.note).role("muted"),
+        )
+        .title(titleOf(model.selection))
+        .gap(8);
     },
   });
 };

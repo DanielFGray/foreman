@@ -8,7 +8,7 @@
 extends SceneTree
 
 const TIMEOUT := 20.0
-const PIN := "p  pin the card"
+const PIN := "pin the card"
 
 var failures := 0
 var count := 0
@@ -47,7 +47,7 @@ func _init() -> void:
 func run() -> void:
 	await process_frame
 	check("the window is the size asked for", Vector2(root.size) == size, root.size)
-	var help = await wait_for(func(): return button("?"))
+	var help = await wait_for(func(): return button("keys"))
 	check("the card's ? button is there", help != null, labels())
 	if help == null:
 		finish()
@@ -62,7 +62,7 @@ func run() -> void:
 	# An action that always applies acts on no selection: `?` lists it, and
 	# the card has no button for it.
 	var shown: Array = controls(view_root("command-card")).filter(func(c): return c is Button and c.is_visible_in_tree()).map(func(c): return c.text)
-	check("with nothing selected the card holds only ?", shown == ["?"], shown)
+	check("with nothing selected the card holds only its keys cell", shown == ["keys"], shown)
 	dashboard_check()
 	laid_out("with nothing selected")
 	# A stack holds its views in view-id order whichever plugin answered first
@@ -113,13 +113,15 @@ func run() -> void:
 ## key opens and closes it; it lists the rebound key beside its action and
 ## fits the window, also once the window narrows.
 func keys_check() -> void:
-	click(button("?"))
+	click(button("keys"))
 	var opened = await wait_for(func(): return key_label("ctrl+a x"))
 	check("? opens the keys overlay with the rebound key and its prefix", opened != null, key_labels())
 	if opened == null:
 		return
 	await settle_layout()
-	check("the rebound key stands beside its action", key_label("CRT look") != null and absf(key_label("CRT look").get_global_rect().position.y - opened.get_global_rect().position.y) < 1.0)
+	# The overlay's columns take a few frames to settle after it opens.
+	var level = await wait_for(func(): return true if key_label("CRT look") != null and key_label("ctrl+a x") != null and absf(key_label("CRT look").get_global_rect().position.y - key_label("ctrl+a x").get_global_rect().position.y) < 1.0 else null)
+	check("the rebound key stands beside its action", level != null)
 	check("the overlay names a mouse gesture", key_label("wheel") != null and key_label("pan") != null)
 	keys_fit("with a card selected")
 	laid_out("with the keys open and a card selected")

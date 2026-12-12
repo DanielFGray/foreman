@@ -108,7 +108,7 @@ export const props = {
   panel: { floating: S.Boolean, title: S.String, gap: S.Finite },
   /** Text, in the colour role `role` when the plugin names one. */
   text: { role: S.String },
-  button: { disabled: S.Boolean },
+  button: { disabled: S.Boolean, keys: S.String },
   input: {
     value: S.String,
     placeholder: S.String,
@@ -363,6 +363,11 @@ export class SelectElement<
   disabled(disabled: boolean): this {
     return this.prop("disabled", disabled);
   }
+
+  /** The keys that run it, as the keymap shows them ("p", "ctrl+a x"); "" for a command no key runs. */
+  keys(keys: string): this {
+    return this.prop("keys", keys);
+  }
 }
 
 /** `list`: rows of labels, one of them selected. */
@@ -596,7 +601,11 @@ export class ChipElement<
   }
 }
 
-/** `button`: a clickable label, which `disabled` greys out and stops clicks on. */
+/**
+ * `button`: a clickable label, which `disabled` greys out and stops clicks on.
+ * Given `keys` it is a command cell instead: framed, of the one width every
+ * cell has (so a `flow` of them stands as a grid), its keys before its text.
+ */
 export class ButtonElement<
   out Msg,
   out R = never,
@@ -608,6 +617,11 @@ export class ButtonElement<
 
   disabled(disabled: boolean): this {
     return this.prop("disabled", disabled);
+  }
+
+  /** The keys that run it, as the keymap shows them ("p", "ctrl+a x"); "" for a command no key runs. */
+  keys(keys: string): this {
+    return this.prop("keys", keys);
   }
 }
 

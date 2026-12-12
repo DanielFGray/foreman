@@ -50,7 +50,7 @@ const TAGS := {
 	"row": { "make": "_make_box", "vertical": false, "props": ["gap"] },
 	"flow": { "make": "_make_flow", "props": ["gap"] },
 	"text": { "make": "_make_label", "props": ["role"] },
-	"button": { "make": "_make_button", "props": ["disabled"] },
+	"button": { "make": "_make_button", "props": ["disabled", "keys"] },
 	"panel": { "make": "_make_panel", "props": ["gap", "title", "floating"] },
 	"input": { "make": "_make_input", "props": ["value", "placeholder", "disabled", "autofocus"] },
 	"textarea": { "make": "_make_textarea", "props": ["width", "height", "value", "placeholder", "disabled", "autofocus"] },
@@ -77,6 +77,11 @@ const METER_BLOCKED := 0.85
 ## A status dot's radius, and a chip's padding across and down, in screen
 ## pixels.
 const DOT_RADIUS := 4.0
+## A command cell (a button given `keys`): one width for every cell, so a flow
+## of them stands as a grid, and its padding across and down.
+const COMMAND_WIDTH := 220.0
+const COMMAND_ACROSS := 10
+const COMMAND_DOWN := 6
 const CHIP_ACROSS := 6
 const CHIP_DOWN := 1
 
@@ -197,6 +202,13 @@ static func hud_theme() -> Theme:
 	t.set_color("font_pressed_color", "Button", Colours.role("text_bright"))
 	t.set_color("font_focus_color", "Button", Colours.role("text"))
 	t.set_color("font_disabled_color", "Button", Colours.role("muted"))
+
+	# A command cell is a box: the card's buttons read as a grid of commands.
+	t.set_type_variation("HudCommand", "Button")
+	for state in ["normal", "focus", "disabled"]:
+		t.set_stylebox(state, "HudCommand", _box("surface", "border", COMMAND_ACROSS, COMMAND_DOWN))
+	for state in ["hover", "pressed"]:
+		t.set_stylebox(state, "HudCommand", _box("raised", "label", COMMAND_ACROSS, COMMAND_DOWN))
 
 	t.set_type_variation("HudPanel", "PanelContainer")
 	t.set_stylebox("panel", "HudPanel", _box("panel", "border", 14, 12))
@@ -488,6 +500,8 @@ func _prop(id: int, name: String, value) -> void:
 			n.chord = value if value != null else ""
 		"autofocus":
 			n.autofocus = value == true
+		"keys":
+			_set_keys(n, value)
 			_focus_later(n)
 	_applying = false
 
@@ -619,6 +633,8 @@ func _make_button(n: PNode, _spec: Dictionary) -> Control:
 ## the width and cuts its text, where elsewhere it is as wide as its longest
 ## option.
 func _wrap(control: Control) -> void:
+	if control.has_meta("command"):
+		return
 	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL if wraps else Control.SIZE_FILL
 	if control is OptionButton:
 		(control as OptionButton).fit_to_longest_item = not wraps
@@ -628,6 +644,52 @@ func _wrap(control: Control) -> void:
 	if control is Button:
 		# A wrapped button is a row of a list: it reads from the left.
 		(control as Button).alignment = HORIZONTAL_ALIGNMENT_LEFT if wraps else HORIZONTAL_ALIGNMENT_CENTER
+
+
+## A button given `keys` is a command cell: framed, COMMAND_WIDTH wide, its
+## keys in the figure face before its text, which is cut with an ellipsis.
+## `keys` may be empty: a command no key runs. Null makes it a plain button.
+func _set_keys(n: PNode, value) -> void:
+	var button := n.control as Button
+	var key: Label = n.parts.get("keys")
+	if value == null:
+		button.remove_meta("command")
+		button.theme_type_variation = ""
+		button.custom_minimum_size.x = 0.0
+		button.clip_text = false
+		for state in ["normal", "focus", "disabled", "hover", "pressed"]:
+			button.remove_theme_stylebox_override(state)
+		if key != null:
+			key.free()
+			n.parts.erase("keys")
+		_wrap(button)
+		return
+	if key == null:
+		key = Label.new()
+		key.theme_type_variation = "HudFigureMuted"
+		key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		key.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		key.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+		button.add_child(key)
+		n.parts["keys"] = key
+	button.set_meta("command", true)
+	button.theme_type_variation = "HudCommand"
+	button.size_flags_horizontal = Control.SIZE_FILL
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.autowrap_mode = TextServer.AUTOWRAP_OFF
+	button.clip_text = true
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.custom_minimum_size.x = COMMAND_WIDTH
+	key.text = str(value)
+	key.offset_left = COMMAND_ACROSS
+	# The text starts past the keys: each state's box keeps its look and
+	# gains the keys' width on its left.
+	var width := Fonts.ui().get_string_size(key.text, HORIZONTAL_ALIGNMENT_LEFT, -1, Fonts.FIGURE).x
+	var left: float = COMMAND_ACROSS + (ceilf(width) + 8.0 if key.text != "" else 0.0)
+	for state in ["normal", "focus", "disabled", "hover", "pressed"]:
+		var box := hud_theme().get_stylebox(state, "HudCommand").duplicate() as StyleBoxFlat
+		box.content_margin_left = left
+		button.add_theme_stylebox_override(state, box)
 
 
 ## A titled section: its heading (hidden while it is empty) above its children.

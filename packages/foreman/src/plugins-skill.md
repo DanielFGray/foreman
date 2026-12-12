@@ -168,7 +168,7 @@ const Hello = component({
   camera. `canvas.floor` is a stream of `{ projects, cards }` in world units
   (each project's `name` and `rect`; each card's `address`, `project`, `title`
   and `rect`), and `canvas.camera` a stream of `Option<{ view, zoom }>`. Read
-  `plugins/minimap/index.ts` for a view that draws them. `button` takes `.disabled(boolean)`.
+  `plugins/minimap/index.ts` for a view that draws them. `button` takes `.disabled(boolean)`, and `.keys("p")` makes it a command cell: framed, one width, its keys shown before its text ("" for none); a `flow` of cells is a grid.
 - `Tracker` (import it from the host; the plugin `foreman-tracker` provides it) is
   foreman's task board: tasks, `supports(project)` (the fields and moves the project's
   tracker can make), create, edit, status moves and dispatch. A dispatch is

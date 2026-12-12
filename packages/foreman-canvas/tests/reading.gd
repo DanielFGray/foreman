@@ -9,6 +9,7 @@
 extends SceneTree
 
 const Cell := preload("res://src/cell.gd")
+const PluginView := preload("res://src/plugin_view.gd")
 const Bands := preload("res://src/bands.gd")
 
 var failures := 0
@@ -311,5 +312,31 @@ func edge_layout_tests() -> void:
 	var full: float = subject.get_theme_font("font").get_string_size(subject.text, HORIZONTAL_ALIGNMENT_LEFT, -1, subject.get_theme_font_size("font_size")).x
 	check("a long line keeps one row, cuts its subject, and keeps its figure in the panel", subject.size.x > 40.0 and subject.size.x < full and subject.get_line_count() == 1 and row.get_global_rect().encloses(age.get_global_rect()) and row.size.x <= plugins.EDGE_WIDTH + 0.5, [subject.size, full, age.get_global_rect(), row.get_global_rect()])
 	plugins._close("row#1")
+	# Command cells in a flow stand as a grid: one width each, framed, their
+	# keys before their text, a long text cut; `keys` taken back makes a plain button.
+	plugins._open("cells#1", "hud.bottom")
+	var cells := [{ "_tag": "Create", "id": 1, "tag": "flow" }, { "_tag": "Insert", "parent": 0, "id": 1, "before": null }]
+	for i in 3:
+		cells.append_array([
+			{ "_tag": "Create", "id": 10 + i, "tag": "button" },
+			{ "_tag": "Prop", "id": 10 + i, "name": "keys", "value": ["p", "ctrl+a x", ""][i] },
+			{ "_tag": "Text", "id": 20 + i, "text": ["pin the card", "a command whose text runs far past its cell", "deselect"][i] },
+			{ "_tag": "Insert", "parent": 10 + i, "id": 20 + i, "before": null },
+			{ "_tag": "Insert", "parent": 1, "id": 10 + i, "before": null },
+		])
+	plugins.views["cells#1"].apply(cells)
+	await settle()
+	var buttons: Array = plugins.views["cells#1"].root.find_children("*", "Button", true, false)
+	var widths: Array = buttons.map(func(b): return b.size.x)
+	check("command cells are one width and framed", buttons.size() == 3 and widths.all(func(w): return is_equal_approx(w, PluginView.COMMAND_WIDTH)) and buttons.all(func(b): return b.theme_type_variation == "HudCommand"), widths)
+	var key: Label = buttons[1].find_children("*", "Label", true, false)[0]
+	var key_end: float = key.get_global_rect().position.x + key.get_theme_font("font").get_string_size(key.text, HORIZONTAL_ALIGNMENT_LEFT, -1, key.get_theme_font_size("font_size")).x
+	check("a cell's keys stand inside it, before its text", key.text == "ctrl+a x" and buttons[1].get_global_rect().encloses(key.get_global_rect()) and buttons[1].get_theme_stylebox("normal").content_margin_left > key_end - buttons[1].get_global_rect().position.x, [key.get_global_rect(), buttons[1].get_global_rect()])
+	check("a long cell text is cut, not widening the cell", buttons[1].clip_text and buttons[1].text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS)
+	check("a cell with no keys starts its text at its padding", is_equal_approx(buttons[2].get_theme_stylebox("normal").content_margin_left, PluginView.COMMAND_ACROSS))
+	plugins.views["cells#1"].apply([{ "_tag": "Prop", "id": 10, "name": "keys", "value": null }])
+	await settle()
+	check("a button whose keys are taken back is plain again", buttons[0].theme_type_variation == "" and buttons[0].find_children("*", "Label", true, false).is_empty() and buttons[0].size.x < PluginView.COMMAND_WIDTH, buttons[0].size)
+	plugins._close("cells#1")
 	plugins._close("bar#1")
 	plugins._close("long#1")

@@ -25,17 +25,27 @@ export const buttonsFor = (
 ): ReadonlyArray<CanvasAction> =>
   actions.filter((action) => action.applies !== "always" && appliesTo(action, selection));
 
-/** A button's text: its keys, then what it does. */
-export const buttonLabel = (action: CanvasAction): string =>
-  action.keys.length === 0
-    ? action.description
-    : `${action.keys.join(" / ")}  ${action.description}`;
+/** An action's keys as the card shows them before its text; "" for none. */
+export const keysText = (action: CanvasAction): string => action.keys.join(" / ");
+
+/** The card's title: what its commands act on. */
+export const titleOf = (selection: Selectable | null): string => {
+  if (selection === null) return "commands";
+  switch (selection._tag) {
+    case "Card":
+      return `card ${selection.address}`;
+    case "Task":
+      return `task ${selection.id}`;
+    case "Project":
+      return `project ${selection.name}`;
+  }
+};
 
 /** One row of the `?` list per action, every binding the keymap has. */
 export const helpRows = (
   actions: ReadonlyArray<CanvasAction>,
 ): ReadonlyArray<{ readonly keys: string; readonly description: string }> =>
   actions.map((action) => ({
-    keys: action.keys.length === 0 ? "unbound" : action.keys.join(" / "),
+    keys: action.keys.length === 0 ? "unbound" : keysText(action),
     description: action.description,
   }));

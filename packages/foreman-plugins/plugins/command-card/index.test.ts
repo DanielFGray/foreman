@@ -120,18 +120,23 @@ const probe = async (
     );
     return made?._tag === "Prop" ? made.id : -1;
   };
-  return { wire, shown, buttonId, inputId, keyId };
+  /** The last value the node `id` was given for prop `name`. */
+  const propOf = (id: number, name: string) => {
+    const set = ops.findLast((op) => op._tag === "Prop" && op.id === id && op.name === name);
+    return set?._tag === "Prop" ? set.value : undefined;
+  };
+  return { wire, shown, buttonId, inputId, keyId, propOf };
 };
 
 describe("the command card", () => {
   test("with no selection it shows no action: one that always applies is under ?", async () => {
     const card = await mounted(Option.none());
-    await card.until(() => card.buttonId("?") !== undefined);
-    expect(card.buttonId("f / home  see everything")).toBeUndefined();
-    expect(card.buttonId("ctrl+=  font size up")).toBeUndefined();
-    expect(card.buttonId("p  pin the hovered card")).toBeUndefined();
-    expect(card.buttonId("shift+escape  stop typing")).toBeUndefined();
-    expect(card.buttonId("ctrl+a  prefix (twice types it)")).toBeUndefined();
+    await card.until(() => card.buttonId("keys") !== undefined);
+    expect(card.buttonId("see everything")).toBeUndefined();
+    expect(card.buttonId("font size up")).toBeUndefined();
+    expect(card.buttonId("pin the hovered card")).toBeUndefined();
+    expect(card.buttonId("stop typing")).toBeUndefined();
+    expect(card.buttonId("prefix (twice types it)")).toBeUndefined();
     await card.close();
   });
 
@@ -140,14 +145,17 @@ describe("the command card", () => {
       Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
     );
     await card.until(() => card.buttonId("deselect") !== undefined);
-    expect(card.buttonId("p  pin the hovered card")).toBeUndefined();
+    expect(card.buttonId("pin the hovered card")).toBeUndefined();
     await card.close();
   });
 
   test("a selected card adds its actions, and a click runs one on that card", async () => {
     const card = await mounted(Option.some<Selectable>({ _tag: "Card", address: "t1" }));
-    await card.until(() => card.buttonId("p  pin the hovered card") !== undefined);
-    card.wire.event(card.buttonId("p  pin the hovered card") ?? -1, "click", {});
+    await card.until(() => card.buttonId("pin the hovered card") !== undefined);
+    // A command cell: its keys stand before its text, which is the description.
+    expect(card.propOf(card.buttonId("pin the hovered card") ?? -1, "keys")).toBe("p");
+    expect(card.propOf(card.buttonId("keys") ?? -1, "keys")).toBe("?");
+    card.wire.event(card.buttonId("pin the hovered card") ?? -1, "click", {});
     await card.until(() => card.commands.length === 1);
     expect(card.commands).toEqual([
       { _tag: "RunAction", name: "pin", selection: { _tag: "Card", address: "t1" } },
@@ -157,8 +165,8 @@ describe("the command card", () => {
 
   test("a click names the card its button was drawn for, though the selection moves on", async () => {
     const card = await mounted(Option.some<Selectable>({ _tag: "Card", address: "t1" }));
-    await card.until(() => card.buttonId("p  pin the hovered card") !== undefined);
-    card.wire.event(card.buttonId("p  pin the hovered card") ?? -1, "click", {});
+    await card.until(() => card.buttonId("pin the hovered card") !== undefined);
+    card.wire.event(card.buttonId("pin the hovered card") ?? -1, "click", {});
     await card.select({ _tag: "Card", address: "t2" });
     await card.until(() => card.commands.length === 1);
     expect(card.commands).toEqual([
@@ -178,16 +186,16 @@ describe("the command card", () => {
 
   test("no selection, no deselect button", async () => {
     const card = await mounted(Option.none());
-    await card.until(() => card.buttonId("?") !== undefined);
+    await card.until(() => card.buttonId("keys") !== undefined);
     expect(card.buttonId("deselect")).toBeUndefined();
     await card.close();
   });
 
   test("? opens the keys overlay: every binding, the typing ones too; hide keys closes it", async () => {
     const card = await mounted(Option.none());
-    await card.until(() => card.buttonId("?") !== undefined);
+    await card.until(() => card.buttonId("keys") !== undefined);
     expect(card.overlay.shown()).not.toContain("stop typing");
-    card.wire.event(card.buttonId("?") ?? -1, "click", {});
+    card.wire.event(card.buttonId("keys") ?? -1, "click", {});
     await card.until(() => card.overlay.shown().includes("stop typing"));
     expect(card.overlay.shown()).toEqual(
       expect.arrayContaining([
