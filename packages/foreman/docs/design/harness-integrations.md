@@ -15,7 +15,17 @@ mechanism", "partial: what is missing" or "no".
 | --- | --- | --- | --- |
 | Terminal status (`state`, `app`, `kind`, `title`, `msg`) | yes: OSC 7501 from its TUI: `state`, `app`, the session `title`, and `kind` and `msg` while blocked (read from source) | partial: `state`, `app` and `msg` seen live; `kind` and `title` never seen | partial: `state`, `app`, and `kind` while blocked (read from source); no `title` or `msg` |
 | Extension loaded per launch, inert outside a worker | yes: the `plugin` list in `OPENCODE_CONFIG_CONTENT` names `packages/opencode`; it does nothing without `FOREMAN_TASK` | not built: a plugin directory or settings passed at launch would carry hooks | not built: hooks in a config passed at launch |
+| Agent shell environment (`GIT_OPTIONAL_LOCKS=0`, `FOREMAN_TASK`, `FOREMAN_ROLE`) | yes: the launch environment; its shells inherit it (seen live) | yes: the launch environment, which its Bash tool inherits (`foreman exit` already relies on it); a SessionStart hook writing `CLAUDE_ENV_FILE` is not needed | yes: the launch environment; `shell_environment_policy` inherits everything by default (read from source) |
 | Usage wall | yes: the plugin reads `session.execution.failed`, whose `error.type` names the limit, and runs `foreman wall` | partial: a Stop hook fires on every end of a turn and carries no reason, so a wall and a finished turn look the same to it; the screen shows the wall text, which foreman matches | partial: as Claude Code: the Stop hook carries no reason, and the screen shows the wall text |
+
+## The agent's environment
+
+`agentEnv` in `src/fleet.ts` is the environment every agent is launched
+with: `FOREMAN_ROLE`, `FOREMAN_TASK` and `GIT_OPTIONAL_LOCKS=0`. Each harness
+passes its environment on to the shells it runs, so one launch variable
+reaches every command of every harness, and no plugin hook repeats it.
+`GIT_OPTIONAL_LOCKS=0` keeps an agent's read-only git from taking
+`index.lock` in a checkout that a landing writes.
 
 ## Loading the plugin
 

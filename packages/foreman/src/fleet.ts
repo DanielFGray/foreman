@@ -288,6 +288,20 @@ export const ROLE_ENV = "FOREMAN_ROLE";
 export const TASK_ENV = "FOREMAN_TASK";
 
 /**
+ * The environment every agent is launched with, on top of its harness's own.
+ * opencode, Claude Code and Codex pass their environment on to the shells
+ * they run (Codex's `shell_environment_policy` inherits everything by
+ * default), so this reaches every command the agent runs. `GIT_OPTIONAL_LOCKS=0` keeps the agent's
+ * read-only git (`status`, `diff`) from refreshing an index and taking
+ * `index.lock`, which collides with a landing in the operator's checkout.
+ */
+export const agentEnv = (task: string, role: AgentRole): Readonly<Record<string, string>> => ({
+  [ROLE_ENV]: role,
+  [TASK_ENV]: task,
+  GIT_OPTIONAL_LOCKS: "0",
+});
+
+/**
  * A task's workspace, as the multiplexer currently sees it.
  *
  * Carries no role. The task store records author and active-reviewer labels;

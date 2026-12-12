@@ -104,7 +104,7 @@ describe("a live hand terminal over a finished foreman one", () => {
     expect(started).toBe(false);
   });
 
-  test("spawn names the task and the role in the agent's environment", async () => {
+  test("spawn names the task and the role in the agent's environment, and keeps its git off optional locks", async () => {
     const calls = await withFakeHc([finishedForeman, liveHand], (fleet, calls) =>
       Effect.gen(function* () {
         const [worker] = yield* fleet.roster;
@@ -115,7 +115,11 @@ describe("a live hand terminal over a finished foreman one", () => {
       }),
     );
     const run = calls.requests.find((request) => request.method === "terminal.run");
-    expect(run?.params.env).toMatchObject({ FOREMAN_TASK: "ts-1", FOREMAN_ROLE: "review" });
+    expect(run?.params.env).toMatchObject({
+      FOREMAN_TASK: "ts-1",
+      FOREMAN_ROLE: "review",
+      GIT_OPTIONAL_LOCKS: "0",
+    });
   });
 
   test("close leaves the coordinator's workspace alone: no end of its terminal, no branch left", async () => {
