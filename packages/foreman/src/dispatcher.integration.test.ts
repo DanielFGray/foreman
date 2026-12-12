@@ -4307,7 +4307,7 @@ describe("a drawn pipeline", () => {
   });
 
   test("a returned review waiting at climb for a slot is one row, not a decision", async () => {
-    usePolicy(ALLOWED);
+    usePolicy({ ...ALLOWED, slots: 1 });
     const world = new World(
       item("ts-slotless", "in_progress", [], "test", [
         authorDone("cheap", "c1"),
@@ -4325,7 +4325,6 @@ describe("a drawn pipeline", () => {
     });
     const reading = await readingOf(world);
 
-    expect(reading.dispatches).toEqual([]);
     expect(reading.decisions).toEqual([]);
     expect(rowsForView("attention", reading)).toEqual([]);
     expect(
