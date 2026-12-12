@@ -175,7 +175,7 @@ own vocabulary, Host and Commands, under one component model with `Html`.
 
 - **The vocabulary** is foreman's own, small and closed: `stack`, `row`,
   `flow` (a row that wraps to the width the canvas gives it), `text`, `button`, `input`, `textarea`, `select`, `list`, `panel`, `terminal` (an hc terminal's
-  card), `shapes` (a drawing of rectangles, lines and text), `key` (a key binding) and `badge` (a figure on a terminal card). It is declared with `View.Vocabulary` and `Component.withElements`,
+  card), `shapes` (a drawing of rectangles, lines and text), `key` (a key binding), `badge` (a figure on a terminal card), and the HUD's widgets: `meter` (a filled track with a label and a figure), `chip` (a framed word), `dot` (a status dot) and `line` (one list row: mark, lead, word, subject cut with an ellipsis, detail, figure). A widget's look is the canvas's: a plugin names its parts and colour roles, never sizes or colours, so no plugin draws one with `shapes`. It is declared with `View.Vocabulary` and `Component.withElements`,
   as `@effect/ui-opentui` declares OpenTUI's. Its layout rules are simple
   enough for Godot Containers and for herdr's gpui elements. The tree holds
   no Godot or herdr types, so both front ends draw the same vocabulary.

@@ -90,7 +90,8 @@ const Hello = component({
 - The tags, each with a Schema per prop and per event payload:
   - `stack` and `row`: containers; children are elements. Prop: `.gap(n)`.
   - `panel`: a titled section: its heading in the title type above its children. The view it stands in is already the HUD's panel, so it draws no frame of its own. Props: `.title(s)`, `.gap(n)`.
-  - `text`: holds text. `button`: holds text; emits `click`; prop `disabled`.
+  - `text`: holds text; `.role(r)` colours it. `button`: holds text; emits
+    `click`; prop `disabled`.
   - `input`: one line of text. Props: `.value(s)`, `.placeholder(s)`,
     `.disabled(b)`. Events: `change` and `submit`, each with `{ value }`. Keep
     the Model's text and `.value(...)` in step: the canvas leaves what the
@@ -115,6 +116,24 @@ const Hello = component({
   - `badge`: a figure on a terminal's card, drawn as nothing in the view.
     Props: `.address(s)`, `.text(s)`, `.role(colourRole)` and `.tip(lines)` (shown
     while the pointer is over the card). Read `plugins/power/index.ts`.
+  - The HUD's widgets. Use them for every meter, status mark, chip and list
+    row; never draw one with `shapes`. Name parts and colour roles; the canvas
+    picks sizes, faces and colours.
+    - `meter`: how full something is. Props: `.label(s)` (above the track),
+      `.value(fraction | null)` (0 to 1; null when it cannot be read, and
+      `.figure` says why), `.figure(s)` (beside the track, in the figures'
+      face), `.role(statusRole)` (the fill; leave it out and the canvas picks
+      calm, working or blocked from the fraction), `.wide(true)` (the larger
+      track, for the one meter a bar leads with), `.tip(lines)`.
+    - `chip`: holds a short word, framed; `.role(r)` colours its frame and
+      text, `.tip(lines)`.
+    - `dot`: a status as a coloured dot. Props: `.role(r)`, `.tip(lines)`.
+    - `line`: one row of a list, on one line. Props: `.mark(statusRole)` (a
+      leading dot), `.lead(s)` (a time or count, muted), `.word(s, role)` (a
+      verb or project in a colour role), `.text(s)` (the subject, cut with an
+      ellipsis), `.detail(s)` (muted, such as an id), `.figure(s)` (at the
+      right end, such as an age), `.tip(lines)`. Event: `click`. An empty part
+      is left out.
   - `key`: a key binding, drawn as nothing. Prop: `.chord("ctrl+k")` (lower
     case; modifiers in the order `ctrl`, `alt`, `shift`, `meta`, then a letter,
     a digit, `f1`..`f12`, `escape`, `enter`, `tab`, `space`, `slash`, `up`,
@@ -122,7 +141,7 @@ const Hello = component({
     does not fire while a terminal card has the keyboard.
   - `input` and `textarea` also take `.autofocus(true)`: the canvas gives the
     element the keyboard when it appears.
-    The input, textarea, select, list, terminal, shapes, key and badge elements have no children. A prop or an event
+    The input, textarea, select, list, terminal, shapes, key, badge, meter, dot and line elements have no children. A prop or an event
     the tag does not declare is refused, so a typo shows at once.
 - `viewOf(name, slot, component)` shows it. Slots: `hud.left`, `hud.right`,
   `hud.top`, `hud.bottom`, `hud.overlay`. The left and right lists are a

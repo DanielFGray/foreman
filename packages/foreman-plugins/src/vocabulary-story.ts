@@ -8,7 +8,9 @@
  * - Enter in the input issues `FocusTerminal` for the address typed;
  * - choosing a row of the list issues `Attach` for that row's address;
  * - the button issues `PanTo`, then `Select` for a task;
- * - typing in the textarea and choosing in the select move the Model.
+ * - typing in the textarea and choosing in the select move the Model;
+ * - a chip, a meter, a dot and a line show the HUD's widgets, and a click on
+ *   the line counts in the Model.
  */
 import { Schema } from "effect";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -24,6 +26,7 @@ const Message = UiSchema.TaggedEnum({
   Panned: {},
   Noted: { value: Schema.String },
   Chose: { index: Schema.Int },
+  Lined: {},
 });
 
 export const Story = component({
@@ -34,11 +37,12 @@ export const Story = component({
     picked: Schema.NullOr(Schema.Int),
     notes: Schema.String,
     chosen: Schema.NullOr(Schema.Int),
+    lined: Schema.Int,
   }),
   message: Message,
   events: Schema.Never,
 }).make({
-  init: () => ({ draft: "", picked: null, notes: "", chosen: null }),
+  init: () => ({ draft: "", picked: null, notes: "", chosen: null, lined: 0 }),
   update: ($, message) =>
     Message.match(message, {
       Typed: ({ value }) => $.evolve({ draft: value }),
@@ -51,6 +55,7 @@ export const Story = component({
         ),
       Noted: ({ value }) => $.evolve({ notes: value }),
       Chose: ({ index }) => $.evolve({ chosen: index }),
+      Lined: () => $.evolve({ lined: $.model.lined + 1 }),
     }),
   view: (h, model) =>
     h
@@ -79,6 +84,17 @@ export const Story = component({
           .options(addresses.map((address) => address))
           .selected(model.chosen)
           .on("select", (event) => Message.Chose({ index: event.index })),
+        h.chip().role("status_done").children("review on"),
+        h.meter().label("ram").value(0.4).figure("6.3/15.4 GB").wide(true),
+        h.meter().label("opencode").value(null).figure("no usage endpoint"),
+        h.dot().role("status_blocked").tip("blocked"),
+        h
+          .line()
+          .mark("status_blocked")
+          .word("demo", "muted")
+          .text(`asks whether to go on (${model.lined})`)
+          .figure("34m")
+          .on("click", Message.Lined()),
       )
       .title("story")
       .gap(2),

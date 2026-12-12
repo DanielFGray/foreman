@@ -1012,7 +1012,8 @@ func plugin_vocabulary_tests() -> void:
 	view.set_terminals({ "term-1": { "address": "term-1", "cols": 80, "rows": 24, "cwd": "/w/demo" } })
 	view.apply(frames[1]["ops"])
 	var drawn := shape(view.root)
-	check("the first patch draws every tag", drawn == "PanelContainer[VBoxContainer[VBoxContainer[Label(story),VBoxContainer[Label(draft: ),LineEdit(|an address),ItemList(term-1,term-2),Control[Card],Button(pan),TextEdit(|notes),OptionButton(term-1,term-2)]]]]", drawn)
+	check("the first patch draws every tag", drawn == "PanelContainer[VBoxContainer[VBoxContainer[Label(story),VBoxContainer[Label(draft: ),LineEdit(|an address),ItemList(term-1,term-2),Control[Card],Button(pan),TextEdit(|notes),OptionButton(term-1,term-2),Label(review on),VBoxContainer[Label(ram),HBoxContainer[Control[],Label(6.3/15.4 GB)]],VBoxContainer[Label(opencode),HBoxContainer[Control[],Label(no usage endpoint)]],Control[],PanelContainer[HBoxContainer[Control[],Label(),Label(demo),Label(asks whether to go on (0)),Label(),Label(34m)]]]]]]", drawn)
+	widget_tests(view, events)
 
 	var edit := find_of(view.root, LineEdit) as LineEdit
 	var list := find_of(view.root, ItemList) as ItemList
@@ -1117,6 +1118,35 @@ func plugin_vocabulary_tests() -> void:
 	check("the focus payload is the contract's", JsonSchema.check({ "project": null }, Contract.schema_of("PluginFocus")) == "" and JsonSchema.check({ "project": 3 }, Contract.schema_of("PluginFocus")) != "")
 	focusing.free()
 	stub.free()
+
+
+## The HUD's widgets of the story view: a chip, two meters, a dot and a line.
+func widget_tests(view, events: Array) -> void:
+	var chip: Label = view.root.find_children("*", "Label", true, false).filter(func(l): return l.text == "review on")[0]
+	check("a chip's text and frame wear its role", chip.get_theme_color("font_color") == Colours.role("status_done") and (chip.get_theme_stylebox("normal") as StyleBoxFlat).border_color == Colours.role("status_done"))
+	var tracks: Array = view.root.find_children("*", "", true, false).filter(func(c): return c is PluginView.Track)
+	check("the story has two meter tracks", tracks.size() == 2, tracks.size())
+	if tracks.size() == 2:
+		check("a wide meter has the wide track, filled to its value", tracks[0].custom_minimum_size == PluginView.METER_WIDE and is_equal_approx(tracks[0].fraction, 0.4), [tracks[0].custom_minimum_size, tracks[0].fraction])
+		check("with no role named, the fill's role comes from the fraction", tracks[0].fill == Colours.role("status_done"))
+		check("an unreadable meter has an ordinary, empty track", tracks[1].custom_minimum_size == PluginView.METER_TRACK and tracks[1].fraction == 0.0)
+	check("a meter's role steps from calm to working to blocked", [0.1, 0.59, 0.6, 0.84, 0.85, 1.0].map(PluginView.meter_role) == ["status_done", "status_done", "status_working", "status_working", "status_blocked", "status_blocked"])
+	var dots: Array = view.root.find_children("*", "", true, false).filter(func(c): return c is PluginView.Dot)
+	check("a dot and the line's mark wear their roles", dots.size() == 2 and dots[0].colour == Colours.role("status_blocked") and dots[1].colour == Colours.role("status_blocked") and dots[0].tooltip_text == "blocked", dots.map(func(d): return d.colour))
+	var line: PanelContainer = view.root.find_children("*", "PanelContainer", true, false).filter(func(p): return p != view.root)[-1]
+	var parts: Array = line.get_child(0).get_children()
+	check("a line shows only the parts it was given", parts.map(func(c): return c.visible) == [true, false, true, true, false, true], parts.map(func(c): return c.visible))
+	check("a line's word wears its role", parts[2].get_theme_color("font_color") == Colours.role("muted"))
+	check("a line's subject is cut with an ellipsis and takes the room left", parts[3].text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS and parts[3].clip_text and parts[3].size_flags_horizontal == Control.SIZE_EXPAND_FILL)
+	view.apply([{ "_tag": "Listen", "id": 16, "events": ["click"] }])
+	events.clear()
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	line.gui_input.emit(release)
+	check("a click on a line is its click event", events == [[16, "click", {}]], events)
+	view.apply([{ "_tag": "Listen", "id": 16, "events": [] }])
+	events.clear()
 
 
 ## The key binding and drawing elements, the Command that flies to a point,

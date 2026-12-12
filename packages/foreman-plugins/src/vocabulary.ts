@@ -4,11 +4,14 @@
  * canvas draws every tag in it. Declared the way `@effect/ui-opentui` declares
  * OpenTUI's: builders, a `Vocabulary` value, and a `component` constructor.
  *
- * `stack`, `row`, `flow` and `panel` are containers that hold only elements; `text`
- * and `button` hold text; `input`, `textarea`, `select`, `list`, `terminal`,
- * `shapes`, `key` and `badge` hold nothing. `shapes` draws rectangles, lines
- * and text, and answers presses; `badge` puts a figure on a terminal's card; `key` draws nothing and binds a key chord. Props
- * are JSON data: `props` gives each one its Schema, and `events` gives each
+ * `stack`, `row`, `flow` and `panel` are containers that hold only elements;
+ * `text`, `button` and `chip` hold text; `input`, `textarea`, `select`, `list`,
+ * `terminal`, `shapes`, `key`, `badge`, `meter`, `dot` and `line` hold
+ * nothing. `shapes` draws rectangles, lines and text, and answers presses;
+ * `badge` puts a figure on a terminal's card; `key` draws nothing and binds a
+ * key chord. `meter`, `chip`, `dot` and `line` are the HUD's own widgets: a
+ * plugin names their parts and colour roles, and the canvas draws them in the
+ * HUD's look, so no plugin draws one with `shapes`. Props are JSON data: `props` gives each one its Schema, and `events` gives each
  * event's payload its Schema. The WireHost encodes and decodes with them.
  */
 import { Schema as S } from "effect";
@@ -17,7 +20,7 @@ import * as Component from "effect/ui/Component";
 import * as View from "effect/ui/View";
 
 export const layoutTags = ["stack", "row", "flow", "panel"] as const;
-export const textParents = ["text", "button"] as const;
+export const textParents = ["text", "button", "chip"] as const;
 export const leafTags = [
   "input",
   "textarea",
@@ -27,6 +30,9 @@ export const leafTags = [
   "shapes",
   "key",
   "badge",
+  "meter",
+  "dot",
+  "line",
 ] as const;
 export type TagName =
   | (typeof layoutTags)[number]
@@ -134,6 +140,47 @@ export const props = {
    * nothing in the view, and the card shows it while the element exists.
    */
   badge: { address: S.String, text: S.String, role: S.String, tip: S.String },
+  /**
+   * A short word in a frame: `role` colours its border and its text (a step
+   * mode's `status_done`, `status_blocked`, ...). `tip` shows on hover.
+   */
+  chip: { role: S.String, tip: S.String },
+  /**
+   * How full something is: `label` above a track filled to `value` (0 to 1),
+   * with `figure` beside it. `value` null is a reading that cannot be had: the
+   * track stays empty, and `figure` says why. The fill wears `role` when the
+   * plugin names one (a status role); without one the canvas picks it from the
+   * fraction: calm, working, then blocked as it fills. `wide` is the larger
+   * track, for the one meter a bar leads with. `tip` shows on hover.
+   */
+  meter: {
+    label: S.String,
+    value: S.NullOr(S.Finite),
+    figure: S.String,
+    role: S.String,
+    wide: S.Boolean,
+    tip: S.String,
+  },
+  /** A status as a coloured dot: `role` is its colour. `tip` shows on hover. */
+  dot: { role: S.String, tip: S.String },
+  /**
+   * One row of a list, on one line, left to right: a dot in the `mark` role,
+   * `lead` (a time or a count, muted, in the figures' face), `word` in the
+   * `role` colour (a verb, a project), `text` (the row's subject, cut with an
+   * ellipsis where the row runs out), `detail` (muted: an id), and `figure`
+   * at the row's right end (an age). An empty part is left out. It answers
+   * `click` when the plugin listens.
+   */
+  line: {
+    mark: S.String,
+    lead: S.String,
+    word: S.String,
+    role: S.String,
+    text: S.String,
+    detail: S.String,
+    figure: S.String,
+    tip: S.String,
+  },
 } as const satisfies Record<TagName, Record<string, S.Top>>;
 
 /** The payload of each event a tag answers, one Schema per event. */
@@ -154,6 +201,7 @@ export const events = {
   shapes: { press: S.Struct({ x: S.Finite, y: S.Finite }) },
   /** `press` fires when the chord is pressed while no terminal card has the keyboard. */
   key: { press: S.Struct({}) },
+  line: { click: S.Struct({}) },
 } as const satisfies Partial<Record<TagName, Record<string, S.Top>>>;
 
 export interface ButtonEvents {
@@ -171,6 +219,9 @@ export interface SelectEvents {
 }
 export interface ListEvents {
   readonly select: typeof events.list.select.Type;
+}
+export interface LineEvents {
+  readonly click: typeof events.line.click.Type;
 }
 
 /**
@@ -409,7 +460,100 @@ export class BadgeElement<
   }
 }
 
-/** `text` and `button`: containers of text. */
+/** `meter`: how full something is, as a filled track with a label and a figure. */
+export class MeterElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends LeafElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: MeterElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  /** What is measured, above the track. */
+  label(label: string): this {
+    return this.prop("label", label);
+  }
+  /** How full, from 0 to 1; null when it cannot be read. */
+  value(value: number | null): this {
+    return this.prop("value", value);
+  }
+  /** The reading in words or numbers, beside the track. */
+  figure(figure: string): this {
+    return this.prop("figure", figure);
+  }
+  /** The fill's status role; without one the canvas picks it from the fraction. */
+  role(role: string): this {
+    return this.prop("role", role);
+  }
+  /** The larger track. */
+  wide(wide: boolean): this {
+    return this.prop("wide", wide);
+  }
+  /** What a hover shows: lines of text. */
+  tip(tip: string): this {
+    return this.prop("tip", tip);
+  }
+}
+
+/** `dot`: a status as a coloured dot. */
+export class DotElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends LeafElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: DotElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  role(role: string): this {
+    return this.prop("role", role);
+  }
+  tip(tip: string): this {
+    return this.prop("tip", tip);
+  }
+}
+
+/** `line`: one row of a list on one line; its parts are props. */
+export class LineElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends LeafElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: LineElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  /** The status role of the dot that leads the row. */
+  mark(mark: string): this {
+    return this.prop("mark", mark);
+  }
+  /** A time or a count before the row's words. */
+  lead(lead: string): this {
+    return this.prop("lead", lead);
+  }
+  /** A word in the `role` colour: a verb, a project. */
+  word(word: string, role = ""): this {
+    return this.prop("word", word).prop("role", role);
+  }
+  /** The row's subject, cut with an ellipsis where the row runs out. */
+  text(text: string): this {
+    return this.prop("text", text);
+  }
+  /** A muted detail after the subject: an id. */
+  detail(detail: string): this {
+    return this.prop("detail", detail);
+  }
+  /** A figure at the row's right end: an age. */
+  figure(figure: string): this {
+    return this.prop("figure", figure);
+  }
+  tip(tip: string): this {
+    return this.prop("tip", tip);
+  }
+}
+
+/** `text`, `button` and `chip`: containers of text. */
 export class TextElement<
   out Msg,
   out R = never,
@@ -434,6 +578,21 @@ export class TextElement<
   ): View.WithRequirements<This, View.Requirements<C[number]>>;
   children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
     return View.withContent(this, inputs);
+  }
+}
+
+/** `chip`: a short word framed in its colour role. */
+export class ChipElement<
+  out Msg,
+  out R = never,
+  in out E = Record<string, unknown>,
+  in out Node = unknown,
+  out Tag extends string = string,
+> extends TextElement<Msg, R, E, Node, Tag> {
+  declare readonly "~With"?: ChipElement<Msg, R | this["~Add"], E, Node, Tag>;
+
+  tip(tip: string): this {
+    return this.prop("tip", tip);
   }
 }
 
@@ -469,6 +628,10 @@ export type Tags<Msg> = {
   readonly shapes: View.Shorthand<ShapesElement<Msg, never, ShapesEvents, unknown, "shapes">>;
   readonly key: View.Shorthand<KeyElement<Msg, never, KeyEvents, unknown, "key">>;
   readonly badge: View.Shorthand<BadgeElement<Msg, never, {}, unknown, "badge">>;
+  readonly chip: View.Shorthand<ChipElement<Msg, never, {}, unknown, "chip">>;
+  readonly meter: View.Shorthand<MeterElement<Msg, never, {}, unknown, "meter">>;
+  readonly dot: View.Shorthand<DotElement<Msg, never, {}, unknown, "dot">>;
+  readonly line: View.Shorthand<LineElement<Msg, never, LineEvents, unknown, "line">>;
 };
 
 export interface ShapesEvents {
@@ -499,6 +662,10 @@ export const tags: Readonly<Record<string, View.ElementBuilder<any, any, any, an
   shapes: View.shorthand(new ShapesElement("shapes")),
   key: View.shorthand(new KeyElement("key")),
   badge: View.shorthand(new BadgeElement("badge")),
+  chip: View.shorthand(new ChipElement("chip")),
+  meter: View.shorthand(new MeterElement("meter")),
+  dot: View.shorthand(new DotElement("dot")),
+  line: View.shorthand(new LineElement("line")),
 };
 
 export const name = "foreman";

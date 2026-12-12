@@ -209,6 +209,169 @@
     "before": null
    },
    {
+    "_tag": "Create",
+    "id": 11,
+    "tag": "chip"
+   },
+   {
+    "_tag": "Text",
+    "id": 12,
+    "text": "review on"
+   },
+   {
+    "_tag": "Insert",
+    "parent": 11,
+    "id": 12,
+    "before": null
+   },
+   {
+    "_tag": "Prop",
+    "id": 11,
+    "name": "role",
+    "value": "status_done"
+   },
+   {
+    "_tag": "Insert",
+    "parent": 1,
+    "id": 11,
+    "before": null
+   },
+   {
+    "_tag": "Create",
+    "id": 13,
+    "tag": "meter"
+   },
+   {
+    "_tag": "Prop",
+    "id": 13,
+    "name": "label",
+    "value": "ram"
+   },
+   {
+    "_tag": "Prop",
+    "id": 13,
+    "name": "value",
+    "value": 0.4
+   },
+   {
+    "_tag": "Prop",
+    "id": 13,
+    "name": "figure",
+    "value": "6.3/15.4 GB"
+   },
+   {
+    "_tag": "Prop",
+    "id": 13,
+    "name": "wide",
+    "value": true
+   },
+   {
+    "_tag": "Insert",
+    "parent": 1,
+    "id": 13,
+    "before": null
+   },
+   {
+    "_tag": "Create",
+    "id": 14,
+    "tag": "meter"
+   },
+   {
+    "_tag": "Prop",
+    "id": 14,
+    "name": "label",
+    "value": "opencode"
+   },
+   {
+    "_tag": "Prop",
+    "id": 14,
+    "name": "value",
+    "value": null
+   },
+   {
+    "_tag": "Prop",
+    "id": 14,
+    "name": "figure",
+    "value": "no usage endpoint"
+   },
+   {
+    "_tag": "Insert",
+    "parent": 1,
+    "id": 14,
+    "before": null
+   },
+   {
+    "_tag": "Create",
+    "id": 15,
+    "tag": "dot"
+   },
+   {
+    "_tag": "Prop",
+    "id": 15,
+    "name": "role",
+    "value": "status_blocked"
+   },
+   {
+    "_tag": "Prop",
+    "id": 15,
+    "name": "tip",
+    "value": "blocked"
+   },
+   {
+    "_tag": "Insert",
+    "parent": 1,
+    "id": 15,
+    "before": null
+   },
+   {
+    "_tag": "Create",
+    "id": 16,
+    "tag": "line"
+   },
+   {
+    "_tag": "Prop",
+    "id": 16,
+    "name": "mark",
+    "value": "status_blocked"
+   },
+   {
+    "_tag": "Prop",
+    "id": 16,
+    "name": "word",
+    "value": "demo"
+   },
+   {
+    "_tag": "Prop",
+    "id": 16,
+    "name": "role",
+    "value": "muted"
+   },
+   {
+    "_tag": "Prop",
+    "id": 16,
+    "name": "text",
+    "value": "asks whether to go on (0)"
+   },
+   {
+    "_tag": "Prop",
+    "id": 16,
+    "name": "figure",
+    "value": "34m"
+   },
+   {
+    "_tag": "Listen",
+    "id": 16,
+    "events": [
+     "click"
+    ]
+   },
+   {
+    "_tag": "Insert",
+    "parent": 1,
+    "id": 16,
+    "before": null
+   },
+   {
     "_tag": "Prop",
     "id": 1,
     "name": "title",
@@ -310,6 +473,12 @@
     "id": 10,
     "name": "selected",
     "value": 1
+   },
+   {
+    "_tag": "Prop",
+    "id": 16,
+    "name": "text",
+    "value": "asks whether to go on (1)"
    }
   ]
  },

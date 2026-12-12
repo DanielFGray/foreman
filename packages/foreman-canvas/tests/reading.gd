@@ -213,5 +213,23 @@ func edge_layout_tests() -> void:
 	check("the right list keeps its width", is_equal_approx(right.size.x, plugins.EDGE_WIDTH), right)
 	var bottom: Rect2 = plugins._slots["hud.bottom"].get_global_rect()
 	check("the side lists stand between the top and bottom bars", left.position.y >= top.end.y and right.position.y >= top.end.y and left.end.y <= bottom.position.y + 1.0, [left, right, top, bottom])
+	# A line whose subject runs past the list cuts it, and keeps its figure.
+	plugins._open("row#1", "hud.left")
+	plugins.views["row#1"].apply([
+		{ "_tag": "Create", "id": 1, "tag": "line" },
+		{ "_tag": "Prop", "id": 1, "name": "mark", "value": "status_blocked" },
+		{ "_tag": "Prop", "id": 1, "name": "word", "value": "demo" },
+		{ "_tag": "Prop", "id": 1, "name": "text", "value": "a subject far longer than the list is wide ".repeat(4) },
+		{ "_tag": "Prop", "id": 1, "name": "figure", "value": "34m" },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	])
+	await settle()
+	var row: Control = plugins.views["row#1"].root
+	var parts: Array = row.find_children("*", "Label", true, false)
+	var subject: Label = parts.filter(func(l): return l.text.begins_with("a subject"))[0]
+	var age: Label = parts.filter(func(l): return l.text == "34m")[0]
+	var full: float = subject.get_theme_font("font").get_string_size(subject.text, HORIZONTAL_ALIGNMENT_LEFT, -1, subject.get_theme_font_size("font_size")).x
+	check("a long line keeps one row, cuts its subject, and keeps its figure in the panel", subject.size.x > 40.0 and subject.size.x < full and subject.get_line_count() == 1 and row.get_global_rect().encloses(age.get_global_rect()) and row.size.x <= plugins.EDGE_WIDTH + 0.5, [subject.size, full, age.get_global_rect(), row.get_global_rect()])
+	plugins._close("row#1")
 	plugins._close("bar#1")
 	plugins._close("long#1")
