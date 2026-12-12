@@ -5,7 +5,7 @@ import { Effect, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql";
 import { connectionAt, Runs } from "tasks";
 import { addModel, addReviewer, Registry, writeRows } from "./registry.ts";
-import type { Rung } from "./ladder.ts";
+import { providerOf, type Rung } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
 
 /**
@@ -130,7 +130,7 @@ const seeding = (rungs: ReadonlyArray<Rung>, reviewers: ReadonlyArray<Reviewer>)
         addModel({
           model,
           harness: seat.harness,
-          provider: seat.provider ?? seat.harness,
+          provider: providerOf(seat) ?? seat.harness,
           pool: seat.harness,
           limitScope: "model",
           modelsDev: Option.none(),
