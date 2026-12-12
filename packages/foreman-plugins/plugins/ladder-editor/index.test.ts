@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Context, Effect, Exit, Layer, Option, Scope, Stream, SubscriptionRef } from "effect";
 import { LadderBoard } from "foreman/ladder-board";
-import { scratchStore, seed } from "foreman/scratch-store";
+import { scratchStore, seed, testLoginsLayer } from "foreman/scratch-store";
 import type { Op } from "../../src/contract.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
@@ -26,7 +26,7 @@ const mounted = async () => {
   const wire = makeWireHost((ops) => patches.push(...ops));
   const scope = Scope.makeUnsafe();
   const editor = await Effect.runPromise(
-    Layer.buildWithScope(LadderBoard.layerOn(store.layer), scope).pipe(
+    Layer.buildWithScope(LadderBoard.layerOn(store.layer, testLoginsLayer), scope).pipe(
       Effect.map((context) => Context.get(context, LadderBoard)),
     ),
   );

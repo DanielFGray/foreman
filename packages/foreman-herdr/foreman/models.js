@@ -218,7 +218,7 @@ export class Models {
       .child(div().text_size(11).text_color(t.dim).child("ACCOUNTS"))
       .when(quota.length === 0, (el) => el.child(div().text_color(t.muted).child("no account reading yet")))
       .children(quota.map((row) => {
-        const account = published.accounts.find((one) => one.provider === row.key);
+        const account = published.accounts.find((one) => one.account === row.key);
         const seats = [...(account?.rungs ?? []), ...(account?.reviewers ?? []).map((name) => `reviewer ${name}`)];
         return v_flex().gap(1)
           .child(h_flex().gap(8)
@@ -230,7 +230,7 @@ export class Models {
 
   // The account a rung draws on, as state.json names it.
   accountOf(rung) {
-    return this.pane.published?.accounts.find((account) => account.rungs.includes(rung))?.provider ?? null;
+    return this.pane.published?.accounts.find((account) => account.rungs.includes(rung))?.account ?? null;
   }
 
   // The card in its column: it drags, and a click on its thinking level sets the next one.
@@ -253,7 +253,7 @@ export class Models {
     const detail = card.kind === "rung"
       ? [card.model, this.accountOf(card.name)].filter(Boolean).join(" · ")
       : card.kind === "reviewer"
-        ? [card.model, card.reviewer.provider].filter(Boolean).join(" · ")
+        ? [card.model, card.reviewer.account?.name].filter(Boolean).join(" · ")
         : [card.model, card.candidate?.pool].filter(Boolean).join(" · ");
     // Only a rung in a level shows its trial state: in Available, an old rung and a
     // bare model are the same choice, and a drop on a level takes either.

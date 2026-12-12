@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spendsAccount, spendsName } from "./account.ts";
 import type { Ladder, Rung } from "./ladder.ts";
 import type { AgentNode } from "./pipeline.ts";
 import type { Provider } from "./dispatcher/model.ts";
@@ -6,12 +7,18 @@ import type { ProjectPipeline } from "./pipeline-file.ts";
 import type { Reviewer } from "./reviewers.ts";
 import { starvedBlocks } from "./starved.ts";
 
+/** A key of `provider`, an account foreman has no name for, keyed "<provider> key". */
+const keyed = (provider: string) => spendsAccount({ vendor: "other", provider, login: "key" });
+
+/** The account a model's prefix names, as the opencode connection for it would. */
+const keyedBy = (model: string | undefined) => keyed(model?.split("/")[0] ?? "none");
+
 const rung = (name: string, model: string | undefined, over: Partial<Rung> = {}): Rung => ({
   name,
   harness: "test",
   level: 0,
   model,
-  provider: undefined,
+  spends: keyedBy(model),
   enabled: true,
   author: true,
   unmetered: false,
@@ -21,7 +28,7 @@ const reviewer = (name: string, model: string): Reviewer => ({
   name,
   harness: "test",
   model,
-  provider: undefined,
+  spends: keyedBy(model),
   unmetered: false,
 });
 
@@ -30,7 +37,8 @@ const REVIEWERS = [reviewer("ra", "acct-a/r"), reviewer("rb", "acct-b/r")];
 const SEATS = { ladder: LADDER, reviewers: REVIEWERS };
 
 const account = (provider: string, usedPercent: number, unreadable?: string): Provider => ({
-  provider,
+  account: spendsName(keyed(provider)),
+  spends: keyed(provider),
   plan: undefined,
   allowances: unreadable === undefined ? [{ window: "5h", usedPercent, resetsAt: undefined }] : [],
   rungs: LADDER.filter((r) => r.model?.startsWith(provider)).map((r) => r.name),
@@ -65,7 +73,7 @@ describe("starvedBlocks", () => {
         [block("author", "author", "ladder")],
         [account("acct-a", 100), account("acct-b", 100)],
       ),
-    ).toEqual([{ project: "app", node: "author", accounts: ["acct-a", "acct-b"] }]);
+    ).toEqual([{ project: "app", node: "author", accounts: ["acct-a key", "acct-b key"] }]);
   });
 
   test("leaves a block alone while one seat can pay", () => {
@@ -83,7 +91,7 @@ describe("starvedBlocks", () => {
         [block("author", "author", "a1"), block("review", "review", "rb")],
         [account("acct-a", 100), account("acct-b", 10)],
       ),
-    ).toEqual([{ project: "app", node: "author", accounts: ["acct-a"] }]);
+    ).toEqual([{ project: "app", node: "author", accounts: ["acct-a key"] }]);
   });
 
   test("an unreadable account is never spent", () => {
@@ -105,7 +113,7 @@ describe("starvedBlocks", () => {
     };
     const providers = [account("acct-a", 100), account("acct-b", 0)];
     expect(starved([block("author", "author", "ladder")], providers, seats)).toEqual([
-      { project: "app", node: "author", accounts: ["acct-a"] },
+      { project: "app", node: "author", accounts: ["acct-a key"] },
     ]);
   });
 

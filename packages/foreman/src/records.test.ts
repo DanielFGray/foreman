@@ -16,7 +16,7 @@ import type { Seats } from "./reviewers.ts";
 import { newRunFor } from "./run-record.ts";
 import { NO_WRITES, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { authorRun, authoredOn, charged, reviewRun, stoppedRun, withRuns } from "./task-fixture.ts";
-import { scratchStore } from "./scratch-store.ts";
+import { scratchStore, spendsUnder } from "./scratch-store.ts";
 
 const store = scratchStore();
 afterAll(store.cleanup);
@@ -34,7 +34,7 @@ const dispatchOf = (id: string, role: "author" | "review", rung: string, commit?
     harness: "test",
     model: undefined,
     rung,
-    provider: undefined,
+    spends: spendsUnder("test"),
     role,
     node: role,
     commit,
@@ -48,7 +48,7 @@ const RULES: StepRules = {
       harness: "test",
       level: 0,
       model: undefined,
-      provider: undefined,
+      spends: spendsUnder("test"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -132,7 +132,7 @@ describe("task attribution", () => {
       name: "sol",
       harness: "opencode",
       model: "opencode/gpt-5.6-sol",
-      provider: undefined,
+      spends: spendsUnder("opencode", "opencode/gpt-5.6-sol"),
       level: 0,
       enabled: true,
       author: true,
@@ -148,7 +148,7 @@ describe("task attribution", () => {
       name: "sonnet",
       harness: "opencode",
       model: "opencode/claude-sonnet-5",
-      provider: undefined,
+      spends: spendsUnder("opencode", "opencode/claude-sonnet-5"),
       level: 0,
       enabled: true,
       author: true,
@@ -165,7 +165,7 @@ describe("task attribution", () => {
       harness: "claude",
       level: 0,
       model: undefined,
-      provider: undefined,
+      spends: spendsUnder("claude"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -248,7 +248,7 @@ describe("a stop at a level of peers", () => {
         harness: "test",
         level: 1,
         model: undefined,
-        provider: undefined,
+        spends: spendsUnder("test"),
         enabled: true,
         author: true,
         unmetered: false,
@@ -258,7 +258,7 @@ describe("a stop at a level of peers", () => {
         harness: "test",
         level: 1,
         model: undefined,
-        provider: undefined,
+        spends: spendsUnder("test"),
         enabled: true,
         author: true,
         unmetered: false,
@@ -268,7 +268,7 @@ describe("a stop at a level of peers", () => {
         harness: "test",
         level: 2,
         model: undefined,
-        provider: undefined,
+        spends: spendsUnder("test"),
         enabled: true,
         author: true,
         unmetered: false,
@@ -512,7 +512,7 @@ describe("usage walls", () => {
         harness: "opencode",
         level: 0,
         model: "opencode/free",
-        provider: undefined,
+        spends: spendsUnder("opencode", "opencode/free"),
         enabled: true,
         author: true,
         unmetered: false,
@@ -522,7 +522,7 @@ describe("usage walls", () => {
         harness: "claude",
         level: 1,
         model: undefined,
-        provider: undefined,
+        spends: spendsUnder("claude"),
         enabled: true,
         author: true,
         unmetered: false,
@@ -534,7 +534,7 @@ describe("usage walls", () => {
         name: "free",
         harness: "codex",
         model: "gpt-6.1-sol",
-        provider: "openai",
+        spends: spendsUnder("codex", "gpt-6.1-sol"),
         thinking: "low",
         unmetered: false,
       },
@@ -543,16 +543,16 @@ describe("usage walls", () => {
 
   test("a walled run names its rung's account until the task lands", () => {
     const walled = authorRun("free", { open: false, ending: "walled" });
-    expect(walledBy({ runs: [walled] }, seats)).toEqual(["opencode"]);
+    expect(walledBy({ runs: [walled] }, seats)).toEqual(["opencode zen"]);
     const landed = authorRun("dear", { open: false, ending: "done", landed: true });
     expect(walledBy({ runs: [walled, landed] }, seats)).toEqual([]);
     expect(walledBy({ runs: [landed, { ...walled, id: landed.id + 1 }] }, seats)).toEqual([
-      "opencode",
+      "opencode zen",
     ]);
   });
 
   test("a walled review run names its reviewer's account, not a rung's", () => {
     const walled = reviewRun("free", { open: false, ending: "walled" });
-    expect(walledBy({ runs: [walled] }, seats)).toEqual(["openai"]);
+    expect(walledBy({ runs: [walled] }, seats)).toEqual(["openai subscription"]);
   });
 });

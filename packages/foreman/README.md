@@ -473,16 +473,15 @@ walled by a spent account allowance.
 level, edit its `level`: the text order does not change a level. The result is
 validated (known models, unique names, integer levels, at least one rung on) and
 written in one transaction, so a typo changes nothing. A rung may carry
-`provider`, `unmetered` and `note`.
+`unmetered` and `note`.
 
 A rung's `model` must already have a row in `models`; add that row with
 `foreman models add`.
 
-`provider` names the account a rung spends. It is read off the model's
-`<provider>/` prefix wherever there is one, so most rungs never state it; the
-claude harness always spends the claude.ai account, and any other rung that is
-only a harness has to be told, or foreman cannot tell whether that rung has any
-allowance left before it dispatches. `foreman quota` reports what each account has
+A rung spends the account its harness's login holds: foreman asks the
+harness's own status command (`claude auth status`, `codex login status`,
+`opencode auth list`), so nobody states it (`docs/design/accounts.md`). An
+opencode `claude-agent/...` model spends the claude login. `foreman quota` reports what each account has
 left and which rungs are stopped, and a rung whose account is spent is stepped
 over — a peer in its level that can pay takes the work, else the next level, and if none can the task waits
 in the queue with nothing recorded against it, because an empty allowance says
@@ -517,14 +516,15 @@ to be free.
 ### Reviewers
 
 The reviewers are the `reviewers` table of the same registry: each has a name,
-a model with a row in `models`, an optional thinking level (absent passes no
-flag) and, where the model id does not say, a provider. A review block drawn with the rule `reviewers` takes one
+a model with a row in `models` and an optional thinking level (absent passes no
+flag). It spends the account its harness's login holds
+(`docs/design/accounts.md`). A review block drawn with the rule `reviewers` takes one
 from the whole list; a block drawn with one reviewer's name takes only that
 one. `foreman reviewers --json` prints the same list for other tools.
 
 ```
-foreman reviewers [--json]     # each reviewer with its harness and launch arguments
-foreman reviewers add <model> [--name N] [--thinking low|medium|high] [--provider P]
+foreman reviewers [--json]     # each reviewer with its harness, account and launch arguments
+foreman reviewers add <model> [--name N] [--thinking low|medium|high]
 foreman reviewers remove <name>
 foreman reviewers thinking <name> <level|none>
                                # set the level a reviewer starts at; none passes no flag

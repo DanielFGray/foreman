@@ -1,3 +1,4 @@
+import type { AccountView } from "./account.ts";
 import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, Match, Option } from "effect";
 import {
@@ -29,13 +30,19 @@ export const modelsCommand = Command.make(
       if (models.length === 0) return yield* Console.log("there are no models");
       for (const entry of models) {
         const state = entry.retired ? " (retired)" : "";
-        yield* Console.log(`${entry.model}  ${entry.harness}${state}`);
+        yield* Console.log(
+          `${entry.model}  ${entry.harness}  ${accountLine(entry.account)}${state}`,
+        );
       }
     }),
 ).pipe(
   Command.withDescription("List the models the registry knows"),
   Command.withSubcommands([add(), candidates()]),
 );
+
+/** The account a model's seats spend, or who holds its login and why that login was unread. */
+const accountLine = (account: AccountView): string =>
+  account.unreadable === null ? account.name : `${account.name} unread: ${account.unreadable}`;
 
 /** Register a model; its pool is created when it does not exist yet. */
 export const modelsAdd = (input: {
@@ -75,7 +82,6 @@ export const modelsWrite = (write: ModelWrite) =>
         name: model,
         model,
         thinking: Option.fromNullOr(thinking),
-        provider: Option.none(),
       }).pipe(Effect.asVoid),
     ReviewersRemove: (input) => reviewersRemove(input).pipe(Effect.asVoid),
     ReviewersThinking: ({ name, thinking }) =>
@@ -97,7 +103,9 @@ function add() {
         Flag.withDescription("The program that runs it: claude, codex, cursor, opencode, pi, …"),
       ),
       provider: Flag.String("provider").pipe(
-        Flag.withDescription("The account / catalog provider the model spends"),
+        Flag.withDescription(
+          "The catalog provider that names the model (herd's identity); the account it spends is read from the harness's login",
+        ),
       ),
       pool: Flag.String("pool").pipe(
         Flag.withDescription("Quota pool name; created when it does not exist yet"),

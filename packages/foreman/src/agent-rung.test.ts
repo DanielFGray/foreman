@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { spendsAccount } from "./account.ts";
+import { spendsUnder } from "./scratch-store.ts";
 import type { Run } from "tasks";
 import { type PerRole, seatAt, taskWalls } from "./agent-rung.ts";
 import type { Ladder } from "./ladder.ts";
@@ -12,7 +14,7 @@ const LADDER: Ladder = [
     harness: "test",
     level: 0,
     model: undefined,
-    provider: undefined,
+    spends: spendsUnder("test"),
     enabled: true,
     author: true,
     unmetered: false,
@@ -22,12 +24,15 @@ const LADDER: Ladder = [
     harness: "test",
     level: 1,
     model: undefined,
-    provider: undefined,
+    spends: spendsUnder("test"),
     enabled: true,
     author: true,
     unmetered: false,
   },
 ];
+
+/** A seat on an API key of a provider foreman has no name for. */
+const keyed = (provider: string) => spendsAccount({ vendor: "other", provider, login: "key" });
 
 // "dear" is also a reviewer's name: a run's role says which list it is in.
 const REVIEWERS: ReadonlyArray<Reviewer> = [
@@ -35,7 +40,7 @@ const REVIEWERS: ReadonlyArray<Reviewer> = [
     name: "dear",
     harness: "test",
     model: "m-dear",
-    provider: "acct-a",
+    spends: keyed("acct-a"),
     thinking: "high",
     unmetered: false,
   },
@@ -43,7 +48,7 @@ const REVIEWERS: ReadonlyArray<Reviewer> = [
     name: "keen",
     harness: "test",
     model: "m-keen",
-    provider: "acct-b",
+    spends: keyed("acct-b"),
     thinking: "high",
     unmetered: false,
   },
@@ -157,7 +162,7 @@ describe("the seats a task may not take", () => {
         harness: "test",
         level: 0,
         model: undefined,
-        provider: "acct-b",
+        spends: keyed("acct-b"),
         enabled: true,
         author: true,
         unmetered: false,

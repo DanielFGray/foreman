@@ -3,7 +3,7 @@ import {
   authorFor,
   isEnabled,
   mayAuthor,
-  providerOf,
+  accountOf,
   seatsOnAccounts,
   type Ladder,
   type LastStarts,
@@ -152,8 +152,7 @@ export const drawSeat = (
 ): BlockSeat => {
   const choice = seatAt(seats, block, task, walled, paced, drawn, started);
   if (choice._tag !== "Dispatch") return choice;
-  const provider = providerOf(choice.seat);
-  if (provider !== undefined) drawn?.add(provider);
+  drawn?.add(accountOf(choice.seat));
   const mine = started?.[block.role];
   mine?.set(choice.seat.name, afterEvery(mine));
   return choice;

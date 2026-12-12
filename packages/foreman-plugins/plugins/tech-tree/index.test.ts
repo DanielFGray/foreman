@@ -6,7 +6,7 @@ import { Context, Effect, Exit, Layer, Option, Scope, Stream } from "effect";
 import { idleFleet } from "foreman/idle-fleet";
 import { noQuota } from "foreman/offline-host";
 import { setProjectStep } from "foreman/policy";
-import { seedLadder } from "foreman/scratch-store";
+import { seedLadder, testLoginsLayer } from "foreman/scratch-store";
 import { TaskBoard } from "foreman/task-board";
 import type { Op, CanvasCommand } from "../../src/contract.ts";
 import { NO_CANVAS, viewFor } from "../../src/views.ts";
@@ -73,7 +73,7 @@ test("card loads the board, edits priority, confirms a held dispatch and flies t
     const board = Context.get(
       await run(
         Layer.buildWithScope(
-          TaskBoard.layerOn(idleFleet, noQuota, connectionAt(world.tasksDb)),
+          TaskBoard.layerOn(idleFleet, noQuota, connectionAt(world.tasksDb), testLoginsLayer),
           scope,
         ),
       ),

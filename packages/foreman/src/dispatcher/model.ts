@@ -1,6 +1,7 @@
 import { DateTime, Match } from "effect";
 import { clockLabel } from "../format.ts";
 import type { BlockSeat } from "../agent-rung.ts";
+import type { Spends } from "../account.ts";
 import type { AgentRole, Worker } from "../fleet.ts";
 import type { SendBack } from "../lap.ts";
 import type { Project } from "../projects.ts";
@@ -219,6 +220,8 @@ export interface Held {
  * neither spent nor a wall.
  */
 export interface Provider extends Usage {
+  /** The account read, as the seats derived it from their logins. */
+  readonly spends: Spends;
   /** The rungs this account stops when spent (`rungsOn`). */
   readonly rungs: ReadonlyArray<string>;
   /** The reviewers this account stops when spent (`seatsOn`). */

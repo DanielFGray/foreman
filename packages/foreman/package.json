@@ -43,6 +43,8 @@
     "./idle-fleet": "./src/idle-fleet.ts",
     "./hc": "./src/hc.ts",
     "./quota": "./src/quota.ts",
+    "./logins": "./src/logins.ts",
+    "./account": "./src/account.ts",
     "./offline-host": "./src/offline-host.ts",
     "./scratch-world": "./src/scratch-world.ts",
     "./scratch-store": "./src/scratch-store.ts",

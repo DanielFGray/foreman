@@ -14,7 +14,7 @@ import {
   type Run,
 } from "tasks";
 import type { AgentIdentity, AgentRole } from "./fleet.ts";
-import { providerOf, type Seat } from "./ladder.ts";
+import { accountOf, type Seat } from "./ladder.ts";
 import { seatOf, type Seats } from "./reviewers.ts";
 import type { Row } from "./run-step.ts";
 import { EventKind, oneLine } from "./fleet-events.ts";
@@ -650,8 +650,7 @@ export const walledBy = (
     .filter((run) => Option.contains(run.ending, "walled"))
     .flatMap((run) => {
       const seat = seatOf(seats, run);
-      const provider = seat === undefined ? undefined : providerOf(seat);
-      return provider === undefined ? [] : [provider];
+      return seat === undefined ? [] : [accountOf(seat)];
     });
   return [...new Set(providers)];
 };

@@ -27,7 +27,7 @@ import { publishedOf } from "./published.ts";
 import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { Records } from "./records.ts";
 import { Repository } from "./repository.ts";
-import { scratchStore, seed } from "./scratch-store.ts";
+import { scratchStore, seed, spendsUnder } from "./scratch-store.ts";
 import { stepModesFor, DEFAULT_POLICY } from "./policy.ts";
 import { taskQueue } from "./store-commands.ts";
 import { UiContract } from "./ui-contract.ts";
@@ -1121,7 +1121,7 @@ const eventRules: StepRules = {
       harness: "pi",
       level: 1,
       model: "m1",
-      provider: undefined,
+      spends: spendsUnder("pi", "m1"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -1141,7 +1141,7 @@ const startOf = (id: string, role: "author" | "review", commit?: string): RunEve
     harness: "pi",
     model: "m1",
     rung: "cheap",
-    provider: undefined,
+    spends: spendsUnder("pi", "m1"),
     role,
     node: role,
     commit,

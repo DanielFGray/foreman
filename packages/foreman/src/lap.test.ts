@@ -26,7 +26,7 @@ import { Tracker } from "./tracker.ts";
 import { type RunEvent, stepOf } from "./run-step.ts";
 import { newRunFor } from "./run-record.ts";
 import { authorRun, authorDone, reviewRun } from "./task-fixture.ts";
-import { scratchStore } from "./scratch-store.ts";
+import { scratchStore, spendsUnder } from "./scratch-store.ts";
 
 const store = scratchStore();
 afterAll(store.cleanup);
@@ -171,7 +171,7 @@ describe("the readers against a scratch store", () => {
         harness: "test",
         model: undefined,
         rung,
-        provider: undefined,
+        spends: spendsUnder("test"),
         role,
         node: role,
         commit,
@@ -208,7 +208,7 @@ describe("the readers against a scratch store", () => {
                 harness: "test",
                 level: 0,
                 model: undefined,
-                provider: undefined,
+                spends: spendsUnder("test"),
                 enabled: true,
                 author: true,
                 unmetered: false,

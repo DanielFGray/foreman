@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Option, SubscriptionRef } from "effect";
-import { scratchStore, seed } from "foreman/scratch-store";
+import { scratchStore, seed, testLoginsLayer } from "foreman/scratch-store";
 import { foremanLadderOn } from "../../src/foreman-ladder.ts";
 import { makePluginHost } from "../../src/plugin-host.ts";
 import ladderEditor from "./index.ts";
@@ -23,7 +23,7 @@ describe("the ladder editor in a plugin host", () => {
       expect((yield* host.status).find((one) => one.id === "ladder-editor")?.phase).toBe("waiting");
       expect(yield* SubscriptionRef.get(host.commands)).toEqual([]);
 
-      yield* host.load(foremanLadderOn(store.layer));
+      yield* host.load(foremanLadderOn(store.layer, testLoginsLayer));
       for (let waited = 0; waited < 4000; waited += 25) {
         const phases = (yield* host.status).map((one) => one.phase);
         if (phases.length === 2 && phases.every((phase) => phase === "active")) break;

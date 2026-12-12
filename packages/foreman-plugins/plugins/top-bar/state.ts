@@ -1,6 +1,6 @@
 /**
  * What the top bar says, as plain functions of foreman's factory reading: the
- * dispatcher's state, the slots, the step modes, one line per provider's quota
+ * dispatcher's state, the slots, the step modes, one line per account's quota
  * meter, and the machine-wide heavy queue. The fleet's state and slots text are the herdr
  * floor's own, shared through `foreman-herdr/chrome-rules`.
  */
@@ -15,11 +15,11 @@ export const fleetText = (view: FactoryView): { text: string; tip: string } =>
 /** "2 running / 3 slots". */
 export const slotsText = (view: FactoryView): string => slotsChip(view).text;
 
-/** One provider's meter: "claude 5h 42% · 7d 12%", or why it cannot be read. */
+/** One account's meter: "anthropic subscription 5h 42% · 7d 12%", or why it cannot be read. */
 export const meterText = (meter: FactoryMeter): string => {
-  if (meter.unreadable !== null) return `${meter.provider}: ${meter.unreadable}`;
-  if (meter.windows.length === 0) return `${meter.provider}: no usage`;
-  return `${meter.provider} ${meter.windows
+  if (meter.unreadable !== null) return `${meter.account}: ${meter.unreadable}`;
+  if (meter.windows.length === 0) return `${meter.account}: no usage`;
+  return `${meter.account} ${meter.windows
     .map((one) => `${one.window} ${Math.round(one.usedPercent)}%`)
     .join(" · ")}`;
 };

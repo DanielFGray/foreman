@@ -75,7 +75,6 @@ export const ladderAdd = (input: {
         thinking: Option.getOrNull(input.thinking),
         enabled: input.enabled,
         author: true,
-        provider: null,
         unmetered: false,
         note: Option.getOrNull(input.note),
       },

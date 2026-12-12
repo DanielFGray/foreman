@@ -85,7 +85,7 @@ import {
 } from "./status.js";
 
 // The state.json version this pane reads; bumped with PUBLISHED_VERSION.
-const VERSION = 9;
+const VERSION = 10;
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 2.5;
 // Fit never shrinks the drawing past this, so its words stay legible; a

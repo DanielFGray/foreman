@@ -1,26 +1,28 @@
+import { Match } from "effect";
 import type { NewRunInput, Role } from "tasks";
+import { accountName, type Spends } from "./account.ts";
 import { countOf, isResearch, SIZE, type Item } from "./records.ts";
 
 /**
- * The store's words for foreman's accounts.
+ * The runs table's word for the account a run spends.
  *
- * A table rather than a convention, because the two sides use different words:
- * foreman keys an account by what reads it (`opencode-go`), the table names it
- * as an operator reads it. An unlisted provider is written as its own key,
- * which is the honest answer rather than a wrong name.
+ * The table names a pool as an operator reads it, one word per wallet, and its
+ * rates are pooled by that word, so a run keeps the word earlier runs on the
+ * same wallet wrote. A login foreman could not read is written as the harness,
+ * the row a run with no account would have anyway.
  */
-const POOLS: Record<string, string> = {
-  openai: "OpenAI",
-  "opencode-go": "OpenCode Go",
-  opencode: "OpenCode Zen",
-  claude: "Anthropic",
-  anthropic: "Anthropic",
-  copilot: "Copilot",
-  cursor: "Cursor",
-};
-
-/** The account's name as the runs table spells it, or the account itself. */
-export const poolFor = (provider: string): string => POOLS[provider] ?? provider;
+export const poolFor = (spends: Spends, harness: string): string =>
+  spends._tag === "Unread"
+    ? harness
+    : Match.value(spends.account).pipe(
+        Match.when({ vendor: "anthropic" }, () => "Anthropic"),
+        Match.when({ vendor: "openai" }, () => "OpenAI"),
+        Match.when({ vendor: "opencode", login: "go" }, () => "OpenCode Go"),
+        Match.when({ vendor: "opencode", login: "zen" }, () => "OpenCode Zen"),
+        Match.when({ vendor: "github-copilot" }, () => "Copilot"),
+        Match.when({ vendor: "cursor" }, () => "Cursor"),
+        Match.orElse(accountName),
+      );
 
 /**
  * The run row foreman opens when it dispatches an agent.
@@ -42,7 +44,8 @@ export const newRunFor = (input: {
   readonly harness: string;
   readonly model: string | undefined;
   readonly rung: string;
-  readonly provider: string | undefined;
+  /** The account the run's seat spends. */
+  readonly spends: Spends;
   readonly role: Role;
   /** The pipeline block the run runs at. */
   readonly node: string;
@@ -57,9 +60,7 @@ export const newRunFor = (input: {
   // foreman holds about it.
   slice: input.task.title,
   kind: input.harness,
-  // An account foreman cannot name falls back to the harness, which is the same
-  // row a rung with no model would have anyway.
-  pool: input.provider === undefined ? input.harness : poolFor(input.provider),
+  pool: poolFor(input.spends, input.harness),
   model: input.model ?? input.harness,
   rung: input.rung,
   node: input.node,

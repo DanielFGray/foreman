@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Item } from "./records.ts";
 import { newRunFor, poolFor } from "./run-record.ts";
+import { spendsAccount, unread } from "./account.ts";
 
 const task = (overrides: Partial<Item> = {}) =>
   ({
@@ -18,7 +19,7 @@ const run = (overrides: Partial<Parameters<typeof newRunFor>[0]> = {}) => ({
   harness: "opencode",
   model: "opencode-go/deepseek-v4-flash",
   rung: "cheap",
-  provider: "opencode-go",
+  spends: spendsAccount({ vendor: "opencode", login: "go" }),
   role: "author" as const,
   node: "author",
   ...overrides,
@@ -26,16 +27,26 @@ const run = (overrides: Partial<Parameters<typeof newRunFor>[0]> = {}) => ({
 
 describe("poolFor", () => {
   test("names an account as the trials table spells it", () => {
-    expect(poolFor("openai")).toBe("OpenAI");
-    expect(poolFor("opencode-go")).toBe("OpenCode Go");
-    expect(poolFor("opencode")).toBe("OpenCode Zen");
-    expect(poolFor("claude")).toBe("Anthropic");
+    expect(poolFor(spendsAccount({ vendor: "openai", login: "subscription" }), "codex")).toBe(
+      "OpenAI",
+    );
+    expect(poolFor(spendsAccount({ vendor: "opencode", login: "go" }), "opencode")).toBe(
+      "OpenCode Go",
+    );
+    expect(poolFor(spendsAccount({ vendor: "opencode", login: "zen" }), "opencode")).toBe(
+      "OpenCode Zen",
+    );
+    expect(poolFor(spendsAccount({ vendor: "anthropic", login: "subscription" }), "claude")).toBe(
+      "Anthropic",
+    );
   });
 
   test("writes an account it has no name for as itself", () => {
     // A wrong pool name is worse than a key nobody recognises: it silently
     // splits one account's history into two.
-    expect(poolFor("brand-new")).toBe("brand-new");
+    expect(
+      poolFor(spendsAccount({ vendor: "other", provider: "brand-new", login: "key" }), "opencode"),
+    ).toBe("brand-new key");
   });
 });
 
@@ -76,9 +87,16 @@ describe("newRunFor", () => {
   });
 
   test("names the harness when the account cannot be read", () => {
-    // A rung with no derivable provider still ran; the harness is the honest
-    // pool rather than an account foreman invented.
-    expect(newRunFor(run({ provider: undefined, model: undefined }))).toMatchObject({
+    // A seat whose login was unread still ran; the harness is the honest pool
+    // rather than an account foreman invented.
+    expect(
+      newRunFor(
+        run({
+          spends: unread("opencode login", "no model names a provider", true),
+          model: undefined,
+        }),
+      ),
+    ).toMatchObject({
       pool: "opencode",
       model: "opencode",
     });

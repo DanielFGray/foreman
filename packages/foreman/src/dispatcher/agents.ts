@@ -1,5 +1,5 @@
 import { Effect, Option } from "effect";
-import { type Ladder, levelPeers, providerOf, type Seat } from "../ladder.ts";
+import { type Ladder, levelPeers, type Seat } from "../ladder.ts";
 import { Fleet, labelFor, type AgentRole, type SpawnOptions, type Worker } from "../fleet.ts";
 import type { AgentNode } from "../pipeline.ts";
 import { attemptsOf, type Item } from "../records.ts";
@@ -35,7 +35,7 @@ export const runFor = (task: Item, rung: Seat, block: AgentNode, commit?: string
     harness: rung.harness,
     model: rung.model,
     rung: rung.name,
-    provider: providerOf(rung),
+    spends: rung.spends,
     role: block.role,
     node: block.id,
     commit,

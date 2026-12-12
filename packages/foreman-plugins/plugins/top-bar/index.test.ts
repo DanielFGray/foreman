@@ -23,7 +23,7 @@ const reading = (over: Partial<FactoryView> = {}) =>
     running: 2,
     meters: [
       {
-        provider: "claude",
+        account: "anthropic subscription",
         plan: null,
         unreadable: null,
         windows: [
@@ -31,7 +31,7 @@ const reading = (over: Partial<FactoryView> = {}) =>
           { window: "7d", usedPercent: 12, resetsAt: null },
         ],
       },
-      { provider: "codex", plan: null, unreadable: "no login", windows: [] },
+      { account: "codex login", plan: null, unreadable: "codex is not signed in", windows: [] },
     ],
     heavy: HEAVY,
     ...over,
@@ -94,13 +94,13 @@ const mounted = async (view: FactoryView, refuse?: string) => {
 };
 
 describe("the top bar", () => {
-  test("it names the dispatcher, the slots, each provider's meter and the heavy queue", async () => {
+  test("it names the dispatcher, the slots, each account's meter and the heavy queue", async () => {
     const bar = await mounted(reading());
     const texts = bar.texts();
     expect(texts).toContain("fleet running");
     expect(texts).toContain("2 running / 3 slots");
-    expect(texts).toContain("claude 5h 42% · 7d 12%");
-    expect(texts).toContain("codex: no login");
+    expect(texts).toContain("anthropic subscription 5h 42% · 7d 12%");
+    expect(texts).toContain("codex login: codex is not signed in");
     expect(texts).toContain("author on · climb off · review on · publish ask · land on");
     expect(
       texts.some((line) => line.startsWith(`heavy ${HEAVY.running.length}/${HEAVY.slots}`)),

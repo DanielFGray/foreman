@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spendsUnder } from "./scratch-store.ts";
 import { Option } from "effect";
 import type { Ladder } from "./ladder.ts";
 import { type Pipeline, defaultExits } from "./pipeline.ts";
@@ -15,7 +16,7 @@ const RULES = {
       harness: "test",
       level: 0,
       model: undefined,
-      provider: undefined,
+      spends: spendsUnder("test"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -25,7 +26,7 @@ const RULES = {
       harness: "test",
       level: 1,
       model: undefined,
-      provider: undefined,
+      spends: spendsUnder("test"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -37,7 +38,7 @@ const RULES = {
       name: "dear",
       harness: "test",
       model: "m-dear",
-      provider: undefined,
+      spends: spendsUnder("test", "m-dear"),
       thinking: "high",
       unmetered: false,
     },

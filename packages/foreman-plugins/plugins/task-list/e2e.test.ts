@@ -7,7 +7,7 @@ import { SqlClient } from "effect/sql";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { idleFleet } from "foreman/idle-fleet";
 import { noQuota } from "foreman/offline-host";
-import { seedLadder } from "foreman/scratch-store";
+import { seedLadder, testLoginsLayer } from "foreman/scratch-store";
 import { PluginContract, type Op } from "../../src/contract.ts";
 import { foremanTrackerOn } from "../../src/foreman-tracker.ts";
 import { makePluginHost } from "../../src/plugin-host.ts";
@@ -28,7 +28,9 @@ describe("the task-list plugin in a real plugin host", () => {
   test("follows the canvas's focus, and creates a task through the Tracker service", async () => {
     const program = Effect.gen(function* () {
       const host = yield* makePluginHost;
-      yield* host.load(foremanTrackerOn(idleFleet, noQuota, connectionAt(world.tasksDb)));
+      yield* host.load(
+        foremanTrackerOn(idleFleet, noQuota, connectionAt(world.tasksDb), testLoginsLayer),
+      );
       yield* host.load(taskList);
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
       yield* Effect.sleep("300 millis");

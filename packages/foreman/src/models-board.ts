@@ -11,8 +11,8 @@
  * - Reviewers.
  * - Available: every disabled rung, every model that no rung and no reviewer
  *   names, and the catalog candidates the operator's logins could run, not yet
- *   in the registry (a drop registers one first), in one group per provider
- *   (the account the model bills), providers by name.
+ *   in the registry (a drop registers one first), in one group per catalog
+ *   provider, providers by name.
  *
  * A drop names a zone, a column or the gap before level `at` (the gap at the
  * count of levels is the one after the last), and the writes it sends, in
@@ -23,6 +23,8 @@
  * `packages/foreman-herdr/foreman/models-board.js` holds the same rules for the pane until the
  * pane retires.
  */
+
+import { AccountView } from "./account.ts";
 import { Schema as S } from "effect";
 
 /** A rung as the registry reads it, with its trial record. */
@@ -39,6 +41,8 @@ export const RungStatus = S.Struct({
   slices: S.Int,
   succeeded: S.Int,
   avgRounds: S.NullOr(S.Finite),
+  /** The account the rung spends, from its harness's login. */
+  account: AccountView,
 });
 export type RungStatus = typeof RungStatus.Type;
 
@@ -46,11 +50,13 @@ export type RungStatus = typeof RungStatus.Type;
 export const ModelEntry = S.Struct({
   model: S.String,
   harness: S.String,
-  /** The account it bills, as `foreman models add --provider` stored it. */
+  /** The catalog provider that names it, as `foreman models add --provider` stored it; not the account. */
   provider: S.String,
   /** The catalog identity (`provider/model`), which names the model across harnesses; null when none is recorded. */
   modelsDev: S.NullOr(S.String),
   retired: S.Boolean,
+  /** The account a seat on this model spends, from its harness's login. */
+  account: AccountView,
 });
 export type ModelEntry = typeof ModelEntry.Type;
 
@@ -59,7 +65,8 @@ export const BoardReviewer = S.Struct({
   model: S.String,
   harness: S.String,
   thinking: S.NullOr(S.String),
-  provider: S.NullOr(S.String),
+  /** The account the reviewer spends, from its harness's login. */
+  account: AccountView,
 });
 export type BoardReviewer = typeof BoardReviewer.Type;
 
@@ -68,7 +75,7 @@ export const Candidate = S.Struct({
   /** The id `foreman models add` registers, in the harness's own naming. */
   model: S.String,
   harness: S.String,
-  /** The account it bills, in the registry's naming. */
+  /** The catalog provider `foreman models add --provider` stores; not the account. */
   provider: S.String,
   /** Quota pool to create or join: the catalog's provider name. */
   pool: S.String,
@@ -384,7 +391,7 @@ const availableOf = (
   };
 };
 
-/** A model's provider: the catalog's, from its identity, else the account its first route bills. */
+/** A model's catalog provider: from its identity, else the one its first route's row names. */
 const providerOfIdentity = (identity: string, routes: ReadonlyArray<Route>): string =>
   identity.includes("/") && routes[0]?.modelsDev
     ? (identity.split("/")[0] ?? identity)

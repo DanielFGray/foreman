@@ -14,6 +14,7 @@
 import { Context, Effect, Layer } from "effect";
 import type { Fleet } from "foreman/fleet";
 import { HcFleet } from "foreman/hc";
+import { Logins } from "foreman/logins";
 import { Quota } from "foreman/quota";
 import { TaskBoard } from "foreman/task-board";
 import { SqlClient } from "effect/sql";
@@ -23,18 +24,20 @@ import { definePlugin, pluginService } from "./plugin-host.ts";
 /** The task board: what a project's tracker supports, its tasks, the writes, and dispatch. */
 export const Tracker = pluginService<TaskBoard["Service"]>("foreman/Tracker");
 
-/** The plugin over hc and the providers' own quota endpoints, as `foreman` runs. */
-export const foremanTracker = () => trackerOver(TaskBoard.layerOn(HcFleet, Quota.Default, store));
+/** The plugin over hc, the providers' own quota endpoints and this machine's logins, as `foreman` runs. */
+export const foremanTracker = () =>
+  trackerOver(TaskBoard.layerOn(HcFleet, Quota.Default, store, Logins.layer));
 
 /**
- * The plugin over a fleet and a quota of the caller's, for a host that must
- * start no agent and ask no provider (a test, a preview).
+ * The plugin over a fleet, a quota and logins of the caller's, for a host that
+ * must start no agent and ask no provider or harness (a test, a preview).
  */
 export const foremanTrackerOn = (
   fleet: Layer.Layer<Fleet>,
   quota: Layer.Layer<Quota>,
   sql: Layer.Layer<SqlClient.SqlClient, unknown>,
-) => trackerOver(TaskBoard.layerOn(fleet, quota, sql));
+  logins: Layer.Layer<Logins>,
+) => trackerOver(TaskBoard.layerOn(fleet, quota, sql, logins));
 
 const trackerOver = (board: Layer.Layer<TaskBoard, unknown>) =>
   definePlugin({

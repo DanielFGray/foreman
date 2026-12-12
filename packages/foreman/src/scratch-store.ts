@@ -5,8 +5,38 @@ import { Effect, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql";
 import { connectionAt, Runs } from "tasks";
 import { addModel, addReviewer, Registry, writeRows } from "./registry.ts";
-import { providerOf, type Rung } from "./ladder.ts";
+import type { Rung } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
+import { routeOf, spendsAccount, spendsOf, type LoginReading, type Spends } from "./account.ts";
+import { Logins, loginsOf } from "./logins.ts";
+
+/**
+ * The logins a test's harnesses hold: every program signed in to its vendor's
+ * subscription, and opencode connected to the providers the tests name. A
+ * test that needs another login builds its own reading with `loginsOf`.
+ */
+export const testLogins = loginsOf({
+  sole: [
+    ["claude", spendsAccount({ vendor: "anthropic", login: "subscription" })],
+    ["codex", spendsAccount({ vendor: "openai", login: "subscription" })],
+    ["cursor", spendsAccount({ vendor: "cursor", login: "subscription" })],
+  ],
+  opencode: [
+    ["opencode-go", "key"],
+    ["opencode", "oauth"],
+    ["openai", "oauth"],
+    ["anthropic", "oauth"],
+    ["github-copilot", "oauth"],
+    ["openrouter", "key"],
+  ],
+});
+
+/** The registry's login reading in tests: `testLogins`, with no program run. */
+export const testLoginsLayer = Logins.layerFixed(testLogins);
+
+/** The account a seat on `harness` running `model` spends under `testLogins`. */
+export const spendsUnder = (harness: string, model?: string): Spends =>
+  spendsOf(routeOf({ harness, model }), testLogins);
 
 /**
  * A task store in a temporary file, for tests: the migration makes the schema,
@@ -21,8 +51,11 @@ export const scratchStore = () => {
   return {
     file,
     layer: connectionAt(file),
-    /** The connection with the registry over it. */
-    registry: Registry.layerSql.pipe(Layer.provideMerge(connectionAt(file))),
+    /** The connection with the registry over it, and the logins it reads. */
+    registry: Registry.layerSql.pipe(
+      Layer.provideMerge(connectionAt(file)),
+      Layer.provideMerge(testLoginsLayer),
+    ),
     cleanup: () => rmSync(directory, { recursive: true, force: true }),
   };
 };
@@ -75,7 +108,12 @@ export const withStore = <A, E>(
   return seed(script)
     .pipe(
       Effect.andThen(effect),
-      Effect.provide(Registry.layerSql.pipe(Layer.provideMerge(Runs.layerAt(store.file)))),
+      Effect.provide(
+        Registry.layerSql.pipe(
+          Layer.provideMerge(Runs.layerAt(store.file)),
+          Layer.provide(testLoginsLayer),
+        ),
+      ),
       Effect.runPromise,
     )
     .finally(store.cleanup);
@@ -87,16 +125,29 @@ export const withStore = <A, E>(
  * from this layer, so a test changes the ladder with the same writes a command
  * makes. Each model is filed under a pool named for its harness.
  *
+ * The registry derives each seat's account from `logins`, as it would from the
+ * programs' answers; a seat's own `spends` is not stored. The layer provides
+ * those logins too, so a dispatcher built over it expires the same reading.
+ *
  * The store's directory is removed when the layer's scope closes. Two seats
  * naming one model with different harnesses fail the build: the model row
  * holds one harness, so the second would be dropped without a word.
  */
-export const registryOf = (rungs: ReadonlyArray<Rung>, reviewers: ReadonlyArray<Reviewer>) =>
+export const registryOf = (
+  rungs: ReadonlyArray<Rung>,
+  reviewers: ReadonlyArray<Reviewer>,
+  logins: LoginReading = testLogins,
+) =>
   Layer.unwrap(
     Effect.acquireRelease(Effect.sync(scratchStore), (store) => Effect.sync(store.cleanup)).pipe(
       Effect.map((store) =>
         Layer.effectDiscard(seeding(rungs, reviewers)).pipe(
-          Layer.provideMerge(Registry.layerSql.pipe(Layer.provideMerge(store.layer))),
+          Layer.provideMerge(
+            Registry.layerSql.pipe(
+              Layer.provideMerge(store.layer),
+              Layer.provideMerge(Logins.layerFixed(logins)),
+            ),
+          ),
         ),
       ),
     ),
@@ -130,7 +181,8 @@ const seeding = (rungs: ReadonlyArray<Rung>, reviewers: ReadonlyArray<Reviewer>)
         addModel({
           model,
           harness: seat.harness,
-          provider: providerOf(seat) ?? seat.harness,
+          // The catalog provider that names the model; the account is read from the login.
+          provider: model.includes("/") ? (model.split("/")[0] ?? seat.harness) : seat.harness,
           pool: seat.harness,
           limitScope: "model",
           modelsDev: Option.none(),
@@ -144,7 +196,6 @@ const seeding = (rungs: ReadonlyArray<Rung>, reviewers: ReadonlyArray<Reviewer>)
           name: reviewer.name,
           model: reviewer.model ?? reviewer.name,
           thinking: Option.fromNullishOr(reviewer.thinking),
-          provider: Option.fromNullishOr(reviewer.provider),
         }),
       { discard: true },
     );
@@ -155,7 +206,6 @@ const seeding = (rungs: ReadonlyArray<Rung>, reviewers: ReadonlyArray<Reviewer>)
         model: rung.model ?? rung.name,
         enabled: rung.enabled,
         author: rung.author,
-        provider: rung.provider ?? null,
         unmetered: rung.unmetered,
         note: null,
         thinking: null,
@@ -174,7 +224,14 @@ export const seedLadder = (file: string) =>
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{ n: number }>`SELECT count(*) AS n FROM ladder`;
     if (rows[0]?.n === 0) yield* scratchRung;
-  }).pipe(Effect.provide(Registry.layerSql.pipe(Layer.provideMerge(connectionAt(file)))));
+  }).pipe(
+    Effect.provide(
+      Registry.layerSql.pipe(
+        Layer.provideMerge(connectionAt(file)),
+        Layer.provide(testLoginsLayer),
+      ),
+    ),
+  );
 
 const scratchRung = seeding(
   [
@@ -183,7 +240,7 @@ const scratchRung = seeding(
       harness: "opencode",
       level: 0,
       model: "opencode/scratch-model",
-      provider: undefined,
+      spends: spendsUnder("opencode", "opencode/scratch-model"),
       enabled: true,
       author: true,
       unmetered: true,
