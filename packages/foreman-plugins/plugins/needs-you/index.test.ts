@@ -31,7 +31,7 @@ describe("needs you", () => {
       ...reading([boxOf("demo", [token({ key: "ts-1", terminal: "t1" }), token({ key: "ts-2" })])]),
       alerts: [
         alert({ scope: "task", key: "ts-1", project: "demo", text: "review stopped" }),
-        alert({ scope: "task", key: "ts-2", project: "demo", text: "landing returned" }),
+        alert({ scope: "task", key: "ts-2", project: "demo", text: "needs you: landing returned" }),
         alert({ scope: "line", project: "demo", text: "held: dirty" }),
         alert({}),
       ],
@@ -56,14 +56,14 @@ describe("needs you", () => {
       {
         mark: "status_blocked",
         project: "",
-        text: "beta / 1",
+        text: "blocked · beta / 1",
         since: 5,
         fly: { _tag: "Terminal", address: "t9" },
       },
       {
         mark: "status_blocked",
         project: "",
-        text: "demo / 1",
+        text: "blocked · demo / 1",
         since: 9,
         fly: { _tag: "Terminal", address: "t1" },
       },
@@ -77,7 +77,14 @@ describe("needs you", () => {
     };
     const commands: Array<unknown> = [];
     const patches: Array<Op> = [];
-    const wire = makeWireHost((ops) => patches.push(...ops));
+    const rendered = Promise.withResolvers<void>();
+    const navigated = Promise.withResolvers<void>();
+    const wire = makeWireHost((ops) => {
+      patches.push(...ops);
+      if (ops.some((op) => op._tag === "Prop" && op.name === "figure" && op.value !== "")) {
+        rendered.resolve();
+      }
+    });
     const scope = Scope.makeUnsafe();
     await Effect.runPromise(
       viewOf(
@@ -86,12 +93,16 @@ describe("needs you", () => {
         NeedsYouList(Stream.make(view), Stream.make([waiting("t9", 1)])),
       )
         .mount(wire, {
-          command: (command) => Effect.sync(() => void commands.push(command)),
+          command: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+              if (commands.length === 2) navigated.resolve();
+            }),
           ...NO_CANVAS,
         })
         .pipe(Effect.provideService(Scope.Scope, scope)),
     );
-    await Effect.runPromise(Effect.sleep("30 millis"));
+    await rendered.promise;
     const prop = (id: number, name: string) => {
       const found = patches.findLast(
         (op) => op._tag === "Prop" && op.id === id && op.name === name,
@@ -104,10 +115,10 @@ describe("needs you", () => {
     const lines = patches.flatMap((op) =>
       op._tag === "Create" && op.tag === "line" ? [op.id] : [],
     );
-    expect(lines.map((id) => [prop(id, "mark"), prop(id, "word"), prop(id, "text")])).toEqual([
-      ["status_blocked", "demo", "x"],
-      ["status_blocked", "", "dispatcher stopped"],
-      ["status_blocked", "", "t9"],
+    expect(lines.map((id) => [prop(id, "mark"), prop(id, "text"), prop(id, "wrap")])).toEqual([
+      ["status_blocked", "x · demo", true],
+      ["status_blocked", "dispatcher stopped", true],
+      ["status_blocked", "blocked · t9", true],
     ]);
     // The terminal has waited since 1 ms after the epoch: its age is in days.
     expect(String(prop(lines[2]!, "figure"))).toMatch(/^\d+d \d+h$/);
@@ -117,7 +128,7 @@ describe("needs you", () => {
     const buttons = [lines[0]!, lines[2]!];
     wire.event(buttons[0]!, "click", {});
     wire.event(buttons[1]!, "click", {});
-    await Effect.runPromise(Effect.sleep("30 millis"));
+    await navigated.promise;
     expect(commands).toEqual([
       { _tag: "PanToTask", project: "demo", id: "ts-2" },
       { _tag: "FocusTerminal", address: "t9" },

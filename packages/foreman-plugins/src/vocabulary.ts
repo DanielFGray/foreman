@@ -164,10 +164,10 @@ export const props = {
   /** A status as a coloured dot: `role` is its colour. `tip` shows on hover. */
   dot: { role: S.String, tip: S.String },
   /**
-   * One row of a list, on one line, left to right: a dot in the `mark` role,
+   * One row of a list, left to right: a dot in the `mark` role,
    * `lead` (a time or a count, muted, in the figures' face), `word` in the
    * `role` colour (a verb, a project), `text` (the row's subject, cut with an
-   * ellipsis where the row runs out), `detail` (muted: an id), and `figure`
+   * ellipsis where the row runs out, or wrapped with `wrap`), `detail` (muted: an id), and `figure`
    * at the row's right end (an age). An empty part is left out. It answers
    * `click` when the plugin listens.
    */
@@ -177,6 +177,7 @@ export const props = {
     word: S.String,
     role: S.String,
     text: S.String,
+    wrap: S.Boolean,
     detail: S.String,
     figure: S.String,
     tip: S.String,
@@ -519,7 +520,7 @@ export class DotElement<
   }
 }
 
-/** `line`: one row of a list on one line; its parts are props. */
+/** `line`: one row of a list; its parts are props. */
 export class LineElement<
   out Msg,
   out R = never,
@@ -544,6 +545,10 @@ export class LineElement<
   /** The row's subject, cut with an ellipsis where the row runs out. */
   text(text: string): this {
     return this.prop("text", text);
+  }
+  /** Let the subject take as many lines as it needs. */
+  wrap(wrap: boolean): this {
+    return this.prop("wrap", wrap);
   }
   /** A muted detail after the subject: an id. */
   detail(detail: string): this {

@@ -218,7 +218,7 @@ export const factory: FactoryView = {
   ],
   meters: [
     {
-      provider: "anthropic",
+      account: "anthropic",
       plan: null,
       unreadable: null,
       windows: [
@@ -227,7 +227,7 @@ export const factory: FactoryView = {
       ],
     },
     {
-      provider: "openai",
+      account: "openai",
       plan: "plus",
       unreadable: null,
       windows: [
@@ -236,7 +236,7 @@ export const factory: FactoryView = {
       ],
     },
     {
-      provider: "opencode",
+      account: "opencode",
       plan: null,
       unreadable: "no usage endpoint",
       windows: [],

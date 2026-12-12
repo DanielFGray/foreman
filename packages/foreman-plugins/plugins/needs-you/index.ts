@@ -4,8 +4,8 @@
  * hc terminals that wait for the operator (the `Waiting` service of
  * `agent-attention`) into one list, so it is active only while both run.
  *
- * A row is one line: a dot in the status's colour, the project in muted text,
- * what needs the operator (cut to the row with an ellipsis) and, for a
+ * A row shows a dot in the status's colour, why the operator is needed, the
+ * project when known and, for a
  * waiting terminal, how long it has waited. It flies to what it names: a task
  * alert to the task's dot, a line alert to its project, a waiting terminal to
  * its card. An alert that names no project (the dispatcher stopped, the
@@ -77,7 +77,7 @@ export const needsYou = (
         // waits on the operator.
         mark: token === undefined ? "status_blocked" : `token_${token.state}`,
         project: alert.project ?? "",
-        text: alert.text,
+        text: alertText(alert.text, alert.detail),
         since: null,
         fly,
       },
@@ -88,12 +88,15 @@ export const needsYou = (
     .map((terminal): Row => ({
       mark: terminal.urgency === "blocked" ? "status_blocked" : "status_done",
       project: "",
-      text: terminal.title,
+      text: `${terminal.urgency === "done" ? "finished" : "blocked"} · ${terminal.title}`,
       since: terminal.since > 0 ? terminal.since : null,
       fly: { _tag: "Terminal", address: terminal.address },
     }));
   return [...alerts, ...terminals];
 };
+
+const alertText = (title: string, detail: string | null): string =>
+  [detail, title.replace(/^needs you:\s*/u, "")].filter(Boolean).join(" · ");
 
 const Message = UiSchema.TaggedEnum({
   Updated: { rows: Schema.Array(Row) },
@@ -149,15 +152,16 @@ export const NeedsYouList = (
         .title(`needs you · ${model.rows.length}`)
         .children(
           model.rows.map((row) => {
+            const text = [row.text, row.project].filter(Boolean).join(" · ");
             const line = h
               .line()
               .mark(row.mark)
-              .word(row.project, "muted")
-              .text(row.text)
+              .text(text)
+              .wrap(true)
               .figure(
                 row.since === null || model.now === 0 ? "" : durationText(model.now - row.since),
               )
-              .tip(row.project === "" ? row.text : `${row.project}: ${row.text}`);
+              .tip(text);
             return row.fly === null ? line : line.on("click", Message.Clicked({ fly: row.fly }));
           }),
         )

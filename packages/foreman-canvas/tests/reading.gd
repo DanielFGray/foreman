@@ -27,6 +27,7 @@ func check(name: String, ok: bool, detail = "") -> void:
 
 
 func _init() -> void:
+	RenderingServer.render_loop_enabled = false
 	root.size = Vector2i(1600, 1000)
 	DirAccess.remove_absolute("user://settings.json")
 	canvas = make_canvas()
@@ -168,11 +169,14 @@ func press(code: Key) -> void:
 	root.push_input(e)
 
 
-## Long enough, in time as well as frames, for the camera to ease and snap.
+## Settle the camera in fixed steps and let the card slides and containers
+## finish before checking their geometry.
 func settle() -> void:
-	for i in 5:
+	canvas.rest_camera()
+	while not get_processed_tweens().is_empty():
 		await process_frame
-	await create_timer(1.2).timeout
+	await process_frame
+	await process_frame
 
 
 func _stub_feed() -> GDScript:
@@ -375,6 +379,11 @@ func edge_layout_tests() -> void:
 	var age: Label = parts.filter(func(l): return l.text == "34m")[0]
 	var full: float = subject.get_theme_font("font").get_string_size(subject.text, HORIZONTAL_ALIGNMENT_LEFT, -1, subject.get_theme_font_size("font_size")).x
 	check("a long line keeps one row, cuts its subject, and keeps its figure in the panel", subject.size.x > 40.0 and subject.size.x < full and subject.get_line_count() == 1 and row.get_global_rect().encloses(age.get_global_rect()) and row.size.x <= plugins.EDGE_WIDTH + 0.5, [subject.size, full, age.get_global_rect(), row.get_global_rect()])
+	plugins.views["row#1"].apply([{ "_tag": "Prop", "id": 1, "name": "wrap", "value": true }])
+	await settle()
+	var row_frame := row.get_global_rect()
+	var text_height := subject.get_theme_font("font").get_height(subject.get_theme_font_size("font_size"))
+	check("a wrapping line shows its subject and figure within the same width", subject.get_line_count() > 1 and subject.size.y >= 2.0 * text_height and row_frame.encloses(subject.get_global_rect()) and row_frame.encloses(age.get_global_rect()) and row.size.x <= plugins.EDGE_WIDTH + 0.5, [subject.size, age.get_global_rect(), row_frame])
 	plugins._close("row#1")
 	# Command cells in a flow stand as a grid: one width each, framed, their
 	# keys before their text, a long text cut; `keys` taken back makes a plain button.

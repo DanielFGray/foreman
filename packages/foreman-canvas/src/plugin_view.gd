@@ -63,7 +63,7 @@ const TAGS := {
 	"chip": { "make": "_make_chip", "set": "_set_chip", "props": ["role", "tip"] },
 	"meter": { "make": "_make_meter", "set": "_set_meter", "props": ["label", "value", "figure", "role", "wide", "tip"] },
 	"dot": { "make": "_make_dot", "set": "_set_dot", "props": ["role", "tip"] },
-	"line": { "make": "_make_line", "set": "_set_line", "props": ["mark", "lead", "word", "role", "text", "detail", "figure", "tip"] },
+	"line": { "make": "_make_line", "set": "_set_line", "props": ["mark", "lead", "word", "role", "text", "wrap", "detail", "figure", "tip"] },
 }
 
 ## A meter's track, in screen pixels: the ordinary one, and the `wide` one a
@@ -862,8 +862,8 @@ func _set_dot(n: PNode) -> void:
 	n.control.tooltip_text = _string(n.props.get("tip"))
 
 
-## `line`: one row of a list on one line. Its subject takes the width the row
-## has left and is cut with an ellipsis; the other parts keep their width.
+## A list row's subject takes the room between the other parts. It can wrap
+## when the reader needs the whole subject.
 func _make_line(n: PNode, _spec: Dictionary) -> Control:
 	var line := PanelContainer.new()
 	line.theme_type_variation = "HudLine"
@@ -899,6 +899,11 @@ func _set_line(n: PNode) -> void:
 		var label: Label = n.parts[part]
 		label.text = _string(n.props.get(part))
 		label.visible = label.text != ""
+	var subject: Label = n.parts["text"]
+	var wrap: bool = n.props.get("wrap") == true
+	subject.clip_text = not wrap
+	subject.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
+	subject.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING if wrap else TextServer.OVERRUN_TRIM_ELLIPSIS
 	var colour = _role_colour(n.props.get("role"))
 	if colour == null:
 		n.parts["word"].remove_theme_color_override("font_color")
