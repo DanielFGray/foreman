@@ -343,6 +343,13 @@ export class Records extends Context.Service<Records>()("Records", {
       countRound: (task: string) => runs.addRound(task).pipe(as(`count round ${task}`)),
 
       /**
+       * Records the usage wall a harness reported on the task's open run of
+       * this role (`foreman wall`); settle reads it to end the run `walled`.
+       */
+      recordWall: (task: string, role: AgentRole, reason: string) =>
+        runs.recordWall(task, role, reason).pipe(as(`record wall ${task}`)),
+
+      /**
        * Ends the task's open review run with a reason the reviewer did not
        * state itself; an exit the reviewer named stands.
        */

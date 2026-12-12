@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import { harnessLaunch, hitWall, launchArguments } from "./harness.ts";
@@ -71,6 +73,15 @@ describe("harnessLaunch", () => {
     // Deny the parent of the project checkout; allow the worktree last (last match wins).
     expect(config.permission.edit["/src/**"]).toBe("deny");
     expect(Object.entries(config.permission.edit).at(-1)).toEqual(["/w/t1/**", "allow"]);
+  });
+
+  test("loads foreman's opencode plugin into the session it launches", () => {
+    const launch = harnessLaunch({ ...base, kind: "opencode", repository: "/src/foreman" });
+    const [plugin] = JSON.parse(launch.env["OPENCODE_CONFIG_CONTENT"]!).plugin;
+    // opencode loads a local plugin only from a directory, through its `./server` export.
+    expect(plugin).toEndWith("/packages/opencode");
+    const manifest = JSON.parse(readFileSync(join(plugin, "package.json"), "utf8"));
+    expect(existsSync(join(plugin, manifest.exports["./server"]))).toBe(true);
   });
 
   test("opencode deny root follows FOREMAN_CHECKOUTS over the repository parent", () => {

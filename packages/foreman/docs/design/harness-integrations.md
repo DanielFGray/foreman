@@ -14,6 +14,64 @@ mechanism", "partial: what is missing" or "no".
 | Integration | opencode | Claude Code | Codex |
 | --- | --- | --- | --- |
 | Terminal status (`state`, `app`, `kind`, `title`, `msg`) | yes: OSC 7501 from its TUI: `state`, `app`, the session `title`, and `kind` and `msg` while blocked (read from source) | partial: `state`, `app` and `msg` seen live; `kind` and `title` never seen | partial: `state`, `app`, and `kind` while blocked (read from source); no `title` or `msg` |
+| Extension loaded per launch, inert outside a worker | yes: the `plugin` list in `OPENCODE_CONFIG_CONTENT` names `packages/opencode`; it does nothing without `FOREMAN_TASK` | not built: a plugin directory or settings passed at launch would carry hooks | not built: hooks in a config passed at launch |
+| Usage wall | yes: the plugin reads `session.execution.failed`, whose `error.type` names the limit, and runs `foreman wall` | partial: a Stop hook fires on every end of a turn and carries no reason, so a wall and a finished turn look the same to it; the screen shows the wall text, which foreman matches | partial: as Claude Code: the Stop hook carries no reason, and the screen shows the wall text |
+
+## Loading the plugin
+
+Foreman's opencode launch passes its config in `OPENCODE_CONFIG_CONTENT`
+(`opencodeConfig` in `src/harness.ts`), and that config's `plugin` list names
+the absolute path of `packages/opencode`. opencode loads it for that session
+only, so nothing is installed and the operator's own opencode config is never
+written. A session the operator starts by hand does not load it.
+
+The launch sets `FOREMAN_TASK` and `FOREMAN_ROLE` (`src/hc.ts`). The plugin
+reads `FOREMAN_TASK` once at setup, and without it registers no hook, so a
+copy of the config used outside foreman changes nothing.
+
+opencode 2.x loads plugins through its V2 API (a default export of
+`{ id, setup }`); the host supplies the hooks and the event stream, and the
+plugin imports no opencode package.
+
+## The channel: a fact on the caller's open run
+
+A harness extension tells foreman a fact by running a `foreman` command in the
+worker, the way an agent names its exit. The command finds the task's open
+run of the caller's role (`FOREMAN_ROLE`) and writes the fact on it. It does
+not close the run and moves no status: settle still decides how the run ends,
+from the fact and from what the terminal shows. A write to the task store
+wakes the dispatcher, so the next tick reads it.
+
+A fact lasts as long as its run. Settle closes the run, and the next run
+starts with no fact, so nothing has to clear it and a stale fact cannot leak
+into a later attempt. A command with no open run of the caller's role writes
+nothing and fails, so a fact cannot land on another role's run.
+
+Reading the plugin's output from hc instead would put the fact in the screen
+or the status record, which the harness owns and redraws.
+
+### `foreman wall`
+
+`foreman wall <task> <reason>` records that the caller's run stopped on its
+account's usage limit. The reason is the harness's own words, such as
+`provider.free-limit: Free usage limit reached`.
+
+The plugin decides what is a wall, because the words are opencode's: the
+error types `provider.free-limit`, `provider.go-limit`,
+`provider.budget-limit`, `provider.model-budget-limit`, `provider.quota` and
+`provider.chatgpt-limit`. `provider.rate-limit` is a throttle that opencode
+retries itself, so it is no wall.
+
+The report is a child process the plugin waits for, so it lands only while
+opencode keeps running. The TUI that foreman launches stays open after the
+failure. `opencode run` exits at once and loses the report, so a launch in
+that mode would have no wall but the screen.
+
+Settle reads a recorded wall before the screen (`onUsageWall`). The account
+is the stopped rung's (`providerOf`), as for a wall read off the screen, and
+the run ends `walled` through the same hand-off. A recorded wall also ends
+the stall grace at once: the grace waits for an operator who may steer an
+idle pane, and the harness has already said the run cannot go on.
 
 ## Terminal status
 

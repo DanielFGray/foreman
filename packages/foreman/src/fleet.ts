@@ -281,6 +281,13 @@ export type AgentRole = Schema.Schema.Type<typeof AgentRole>;
 export const ROLE_ENV = "FOREMAN_ROLE";
 
 /**
+ * The environment variable that names an agent's task to the programs its
+ * harness runs, such as a harness plugin that reports on the task's run. A
+ * process without it is no foreman agent.
+ */
+export const TASK_ENV = "FOREMAN_TASK";
+
+/**
  * A task's workspace, as the multiplexer currently sees it.
  *
  * Carries no role. The task store records author and active-reviewer labels;

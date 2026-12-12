@@ -38,6 +38,7 @@ export const authorRun = (rung: string | undefined, over: RunOver = {}): Run => 
     open: true,
     landed: false,
     startedAt: Option.none(),
+    wall: Option.none(),
     ...rest,
   };
 };

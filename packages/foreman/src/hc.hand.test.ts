@@ -104,6 +104,20 @@ describe("a live hand terminal over a finished foreman one", () => {
     expect(started).toBe(false);
   });
 
+  test("spawn names the task and the role in the agent's environment", async () => {
+    const calls = await withFakeHc([finishedForeman, liveHand], (fleet, calls) =>
+      Effect.gen(function* () {
+        const [worker] = yield* fleet.roster;
+        yield* Effect.exit(
+          fleet.spawn(worker!, { kind: "claude", model: undefined, prompt: "x", role: "review" }),
+        );
+        return calls;
+      }),
+    );
+    const run = calls.requests.find((request) => request.method === "terminal.run");
+    expect(run?.params.env).toMatchObject({ FOREMAN_TASK: "ts-1", FOREMAN_ROLE: "review" });
+  });
+
   test("close leaves the coordinator's workspace alone: no end of its terminal, no branch left", async () => {
     const calls = await withFakeHc([finishedForeman, liveHand], (fleet, state) =>
       fleet.close({ task: "ts-1", repository: "/build/proj" }).pipe(Effect.as(state)),

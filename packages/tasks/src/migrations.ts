@@ -252,6 +252,16 @@ export const MIGRATIONS = Migrator.fromRecord({
       `CREATE INDEX IF NOT EXISTS idx_heavy_runs_tree ON heavy_runs(tree, command, ended_at)`,
     );
   }),
+  // A run's usage wall, in the harness's own words, as its plugin reports it.
+  "0017_run_wall": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const columns = yield* sql.unsafe<{ name: string }>(
+      `SELECT name FROM pragma_table_info('runs')`,
+    );
+    if (!columns.some((column) => column.name === "wall")) {
+      yield* sql.unsafe(`ALTER TABLE runs ADD COLUMN wall TEXT`);
+    }
+  }),
 });
 
 /**

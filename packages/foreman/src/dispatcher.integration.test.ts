@@ -566,6 +566,8 @@ class World {
     }),
     children: () => Effect.succeed([]),
     countRound: () => this.write("records.countRound", () => 1),
+    // A wall comes from the harness's `foreman wall`, never from the dispatcher.
+    recordWall: () => Effect.die("the dispatcher does not record walls"),
     // The fake keeps no run times, so it has no history to read.
     history: () => Effect.succeed([]),
     // Hand runs come from `foreman runs record`, never from the dispatcher.
@@ -736,6 +738,7 @@ class World {
           open: true,
           landed: false,
           startedAt: Option.none(),
+          wall: Option.none(),
         },
       ],
     }));
@@ -2985,6 +2988,29 @@ describe("a usage wall", () => {
       roles: new Map([["author", { state: "settled", since }]]),
     });
   };
+
+  test("a wall the harness reported ends the run walled at once, though the screen shows none", async () => {
+    const world = stoppedOn("ts-reported", "all done\n  ctrl+p commands", true);
+    const task = world.tasks.get("ts-reported")!;
+    world.tasks.set("ts-reported", {
+      ...task,
+      runs: task.runs.map((run) => ({
+        ...run,
+        wall: Option.some("provider.free-limit: Free usage limit reached"),
+      })),
+    });
+    idleFor(world, "ts-reported", 1);
+
+    await tick(world);
+
+    const walled = world.tasks.get("ts-reported")!;
+    expect(walled.runs[0]).toMatchObject({ open: false, ending: Option.some("walled") });
+    expect(walledBy(walled, seats)).toEqual(["opencode"]);
+    expect(attemptsOf(walled, ["free"])).toBe(0);
+    expect(world.logs.map(([, message]) => message).join("\n")).toContain(
+      "provider.free-limit: Free usage limit reached",
+    );
+  });
 
   test("an author idle within the stall grace is left for the operator to steer", async () => {
     const world = stoppedOn("ts-idle", "all done\n  ctrl+p commands", true);

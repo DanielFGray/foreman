@@ -105,6 +105,18 @@
         "vitest": "5.1.0",
       },
     },
+    "packages/opencode": {
+      "name": "foreman-opencode",
+      "devDependencies": {
+        "@effect/tsgo": "0.63.0",
+        "@types/bun": "^1.3.14",
+        "npm-run-all": "^4.1.5",
+        "oxfmt": "^0.63.0",
+        "oxlint": "1.90.0",
+        "oxlint-tsgolint": "7.0.2005",
+        "typescript": "7.0.2",
+      },
+    },
     "packages/sessions": {
       "name": "sessions",
       "devDependencies": {
@@ -467,6 +479,8 @@
     "foreman-canvas-tools": ["foreman-canvas-tools@workspace:packages/foreman-canvas/tools"],
 
     "foreman-herdr": ["foreman-herdr@workspace:packages/foreman-herdr"],
+
+    "foreman-opencode": ["foreman-opencode@workspace:packages/opencode"],
 
     "foreman-plugins": ["foreman-plugins@workspace:packages/foreman-plugins"],
 

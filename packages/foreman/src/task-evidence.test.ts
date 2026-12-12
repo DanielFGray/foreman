@@ -73,6 +73,7 @@ describe("verdictsOf", () => {
         open: ending === undefined,
         landed: false,
         startedAt: Option.none(),
+        wall: Option.none(),
       }) as const;
     expect(
       verdictsOf([
