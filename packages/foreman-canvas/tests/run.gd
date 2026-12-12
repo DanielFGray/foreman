@@ -71,7 +71,7 @@ func strip_tests() -> void:
 	var sizes := Cell.sizes_of(all, 14)
 	var flat := FloorPlan.arrange_family(all, sizes)
 	var cards: Dictionary = flat["cards"]
-	check("a parent and its two sub-agents form one column", flat["columns"]["p"] == [["t1"], ["t4"]] and flat["root_of"]["t2"] == "t1" and flat["root_of"]["t3"] == "t1", flat["columns"])
+	check("a parent and its two sub-agents form one column", cards_of(flat["columns"]["p"]) == [["t1"], ["t4"]] and flat["root_of"]["t2"] == "t1" and flat["root_of"]["t3"] == "t1", flat["columns"])
 	check("flat, the column's windows stack top to bottom", cards["t1"].end.y < cards["t2"].position.y and cards["t2"].end.y < cards["t3"].position.y and cards["t4"].position.x > cards["t2"].end.x, cards)
 	check("flat, nothing is a deck", flat["decks"].is_empty())
 	var tilted := FloorPlan.arrange_family(all, sizes, FloorPlan.no_spots(), 1.6, {}, {}, [], true)
@@ -93,28 +93,60 @@ func strip_tests() -> void:
 
 	var key1 := Terminals.key_of(all["t1"])
 	var key4 := Terminals.key_of(all["t4"])
-	var saved := FloorPlan.arrange_family(all, sizes, { "projects": {}, "terminals": {}, "strips": { "p": [[key4], ["gone@1"], [key1]] } })
-	check("a saved strip orders the columns and drops the gone", saved["columns"]["p"] == [["t4"], ["t1"]], saved["columns"])
+	var saved := FloorPlan.arrange_family(all, sizes, { "projects": {}, "terminals": {}, "strips": { "p": [{ "cards": [key4], "width": "1/2" }, { "cards": ["gone@1"] }, { "cards": [key1] }] } })
+	check("a saved strip orders the columns and drops the gone", cards_of(saved["columns"]["p"]) == [["t4"], ["t1"]], saved["columns"])
+	check("a saved column keeps its width", saved["columns"]["p"].map(func(c): return c["width"]) == ["1/2", ""], saved["columns"])
 	check("so the saved first column stands first", saved["cards"]["t4"].position.x < saved["cards"]["t1"].position.x)
-	check("a terminal no column holds stands alone after the saved ones", FloorPlan.strip_columns(["t1", "t4"], all, [[key4]]) == [["t4"], ["t1"]])
-	var columns := [["a"], ["b", "c"], ["d"]]
-	check("a column moves left", FloorPlan.move_column(columns, "d", -1) == [["a"], ["d"], ["b", "c"]])
+	check("a terminal no column holds stands alone after the saved ones", cards_of(FloorPlan.strip_columns(["t1", "t4"], all, [{ "cards": [key4] }])) == [["t4"], ["t1"]])
+	var columns := columns_of([["a"], ["b", "c"], ["d"]])
+	check("a column moves left", cards_of(FloorPlan.move_column(columns, "d", -1)) == [["a"], ["d"], ["b", "c"]])
 	check("a column at the end stays", FloorPlan.move_column(columns, "a", -1) == columns)
-	check("a lone card is consumed into the column on its left", FloorPlan.consume_or_expel(columns, "d", -1) == [["a"], ["b", "c", "d"]])
-	check("a card sharing a column is expelled to its right", FloorPlan.consume_or_expel(columns, "b", 1) == [["a"], ["c"], ["b"], ["d"]])
-	check("a card sharing a column is expelled to its left", FloorPlan.consume_or_expel(columns, "c", -1) == [["a"], ["c"], ["b"], ["d"]])
+	check("a lone card is consumed into the column on its left", cards_of(FloorPlan.consume_or_expel(columns, "d", -1)) == [["a"], ["b", "c", "d"]])
+	check("a card sharing a column is expelled to its right", cards_of(FloorPlan.consume_or_expel(columns, "b", 1)) == [["a"], ["c"], ["b"], ["d"]])
+	check("a card sharing a column is expelled to its left", cards_of(FloorPlan.consume_or_expel(columns, "c", -1)) == [["a"], ["c"], ["b"], ["d"]])
 	check("a lone card at the end is not consumed", FloorPlan.consume_or_expel(columns, "a", -1) == columns)
-	check("a strip is saved as keys", FloorPlan.strip_keys([["t4"], ["t1"]], all) == [[key4], [key1]])
-	var edit := { "projects": {}, "terminals": {}, "strips": { "p": [[key4], [key1]] } }
+	var widths := []
+	var cycled := columns
+	for i in 4:
+		cycled = FloorPlan.cycle_width(cycled, "c")
+		widths.append(cycled[1]["width"])
+	check("a column's width cycles through a third, a half and two thirds", widths == ["1/3", "1/2", "2/3", "1/3"], widths)
+	check("only that column's width changes", cycled[0]["width"] == "" and cycled[2]["width"] == "")
+	var full := FloorPlan.maximise(columns, "b")
+	check("maximise gives the column the whole width", full[1]["width"] == "1")
+	check("maximise again takes it back", FloorPlan.maximise(full, "b")[1]["width"] == "")
+	check("cycling from the whole width starts at a third", FloorPlan.cycle_width(full, "b")[1]["width"] == "1/3")
+	var opened := FloorPlan.open_beside(columns_of([["a"], ["b"], ["c"], ["n1"], ["n2"]]), "a", ["n1", "n2"])
+	check("new terminals open right of the focused column, in order", cards_of(opened) == [["a"], ["n1"], ["n2"], ["b"], ["c"]], cards_of(opened))
+	check("with no focus in the strip the strip stays", FloorPlan.open_beside(columns, "zz", ["d"]) == columns)
+	check("a strip is saved as keys, with a width only where one is set", FloorPlan.strip_keys([{ "cards": ["t4"], "width": "1/2" }, { "cards": ["t1"], "width": "" }], all) == [{ "cards": [key4], "width": "1/2" }, { "cards": [key1] }])
+	var px := []
+	var grids := FloorPlan.strip_grids({ "p": [{ "cards": ["t1"], "width": "1/2" }, { "cards": ["t4"], "width": "" }] }, { "t1": ["t2", "t3"] }, all, Vector2(1600, 960), func(size: Vector2) -> Vector2i:
+		px.append(size)
+		return Vector2i(int(size.x), int(size.y)))
+	check("a column with a width holds each of its cards", grids.size() == 3 and grids.has(key1) and not grids.has(key4), grids)
+	check("at half the window less a gap, its cards sharing the height", px == [Vector2(800 - FloorPlan.GAP, (960 - FloorPlan.GAP * 2) / 3.0)], px)
+	var edit := { "projects": {}, "terminals": {}, "strips": { "p": [{ "cards": [key4], "width": "1/2" }, { "cards": [key1] }] } }
 	check("a strip edit fits the CanvasPlace schema", JsonSchema.check(edit, Contract.schema_of("CanvasPlace")) == "")
 	var spots := FloorPlan.no_spots()
 	FloorPlan.apply(spots, edit)
-	check("applying a strip edit sets the strip", spots["strips"] == { "p": [[key4], [key1]] })
+	check("applying a strip edit sets the strip", spots["strips"] == edit["strips"])
 	FloorPlan.apply(spots, { "projects": {}, "terminals": {}, "strips": { "p": null } })
 	check("a null strip forgets it", spots["strips"].is_empty())
-	var layout := { "cards": {}, "canvas": { "projects": {}, "terminals": {}, "strips": { "p": [[key1]] } } }
+	var layout := { "cards": {}, "canvas": { "projects": {}, "terminals": {}, "strips": { "p": [{ "cards": [key1], "width": "1" }] } } }
 	check("a FloorLayout with a strip fits the schema", JsonSchema.check(layout, Contract.schema_of("FloorLayout")) == "")
-	check("its strip is the canvas's", FloorPlan.spots_of(layout)["strips"] == { "p": [[key1]] })
+	check("its strip is the canvas's", FloorPlan.spots_of(layout)["strips"] == layout["canvas"]["strips"])
+	check("a width the schema does not know does not fit", JsonSchema.check({ "projects": {}, "terminals": {}, "strips": { "p": [{ "cards": [key1], "width": "3/4" }] } }, Contract.schema_of("CanvasPlace")) != "")
+
+
+## Strip columns with no width, from lists of cards.
+func columns_of(lists: Array) -> Array:
+	return lists.map(func(cards): return { "cards": cards, "width": "" })
+
+
+## The cards of each strip column.
+func cards_of(columns: Array) -> Array:
+	return columns.map(func(column): return column["cards"])
 
 
 ## Every script compiles, including the ones only the running canvas loads.

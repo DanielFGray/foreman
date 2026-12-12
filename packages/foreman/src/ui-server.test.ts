@@ -386,12 +386,12 @@ describe("UiContract handlers", () => {
         const forgot = yield* client.CanvasPlace({
           projects: {},
           terminals: { "a@1": null },
-          strips: { graphp: [["b@2"]] },
+          strips: { graphp: [{ cards: ["b@2"], width: "1" }] },
         });
         expect(forgot.canvas).toEqual({
           projects: { graphp: { x: 10, y: 20 } },
           terminals: { "b@2": { x: 3, y: 4 } },
-          strips: { graphp: [["b@2"]] },
+          strips: { graphp: [{ cards: ["b@2"], width: "1" }] },
         });
         expect(forgot.cards).toEqual({ graphp: { x: 40, y: 20 } });
       }).pipe(Effect.scoped),

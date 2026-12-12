@@ -27,11 +27,17 @@ export type CardPlace = typeof CardPlace.Type;
  *
  * A project's strip is its free terminals as columns, left to right: each
  * column lists the keys of the terminals that stand in it, top to bottom (a
- * terminal's sub-agents stand under it without being listed). A terminal in
+ * terminal's sub-agents stand under it without being listed). A column with a
+ * `width` holds its terminals at that share of the canvas's window; one
+ * without is as wide as its cards. A terminal in
  * no column stands in a column of its own after the listed ones. A file
  * written before the canvas had strips decodes with none.
  */
-export const StripColumns = S.Array(S.Array(S.String));
+export const StripColumn = S.Struct({
+  cards: S.Array(S.String),
+  width: S.optionalKey(S.Literals(["1/3", "1/2", "2/3", "1"])),
+});
+export const StripColumns = S.Array(StripColumn);
 export type StripColumns = typeof StripColumns.Type;
 
 export const CanvasLayout = S.Struct({

@@ -262,11 +262,11 @@ func _on_terminals(all: Dictionary) -> void:
 			fresh[address] = true
 			card.set_record(terminals[address])
 			card.badge = _badges.get(address, {})
-			card.held = held.get(Terminals.key_of(terminals[address]), Vector2i.ZERO)
 		else:
 			cards[address].set_record(terminals[address])
 	_forget_stale(terminals)
 	_relayout(terminals, fresh)
+	_open_beside_focus(fresh.keys())
 	plugins.set_terminals(all)
 	if _awaited != "" and cards.has(_awaited):
 		fly_to_card(_awaited)
@@ -325,28 +325,51 @@ func _on_pipeline(name: String, shown: Dictionary) -> void:
 ## line is as wide as the wider of its own agent cards side by side and its
 ## project's strip (the roots with their sub-agents' columns, less the floats
 ## and the cards of any line).
-func _belts_of(terminals: Dictionary) -> Dictionary:
+func _belts_of(terminals: Dictionary, holds: Dictionary) -> Dictionary:
 	var out := {}
 	if factory.is_empty():
 		return out
-	var sizes := Cell.sizes_of(terminals, font_size, held)
-	var on_lines := {}
-	for box in factory["boxes"]:
-		for token in box["tokens"]:
-			if token["terminal"] != null:
-				on_lines[token["terminal"]] = true
-	var family := FloorPlan.split_family(terminals, on_lines, spots)
-	var slots := FloorPlan.slot_sizes(sizes, family["kids"])
-	var rows := {}
-	for address in family["roots"]:
-		var record: Dictionary = terminals[address]
-		if not on_lines.has(address) and not spots["terminals"].has(Terminals.key_of(record)):
-			rows.get_or_add(Terminals.project_of(record), []).append(address)
+	var sizes := Cell.sizes_of(terminals, font_size, holds)
+	var strip := _strips_of(terminals)
+	var slots := FloorPlan.slot_sizes(sizes, strip["kids"])
 	for name in pipelines:
-		var belt := _belt_of(name, pipelines[name]["drawing"], sizes, FloorPlan.strip_width(rows.get(name, []), slots, terminals, spots["strips"].get(name, [])))
+		var belt := _belt_of(name, pipelines[name]["drawing"], sizes, FloorPlan.strip_width(strip["roots"].get(name, []), slots, terminals, spots["strips"].get(name, [])))
 		if not belt.is_empty():
 			out[name] = belt
 	return out
+
+
+## Each project's strip for the latest readings, before the floor is arranged
+## (the line's cards are the Factory's tokens' terminals): { kids, roots:
+## {project: [address]}, columns: {project: columns} }. A root on a line or
+## with a spot stands in no strip.
+func _strips_of(terminals: Dictionary) -> Dictionary:
+	var on_lines := {}
+	if not factory.is_empty():
+		for box in factory["boxes"]:
+			for token in box["tokens"]:
+				if token["terminal"] != null:
+					on_lines[token["terminal"]] = true
+	var family := FloorPlan.split_family(terminals, on_lines, spots)
+	var roots := {}
+	for address in family["roots"]:
+		var record: Dictionary = terminals[address]
+		if not on_lines.has(address) and not spots["terminals"].has(Terminals.key_of(record)):
+			roots.get_or_add(Terminals.project_of(record), []).append(address)
+	var columns := {}
+	for project in roots:
+		columns[project] = FloorPlan.strip_columns(roots[project], terminals, spots["strips"].get(project, []))
+	return { "kids": family["kids"], "roots": roots, "columns": columns }
+
+
+## The grid each card is held at (Terminals.key_of -> grid): the one the
+## operator resized it to, else, in a strip column with a width, the one that
+## width gives (`FloorPlan.strip_grids`). A width wins over a resize.
+func _holds(terminals: Dictionary) -> Dictionary:
+	var strip := _strips_of(terminals)
+	var window := get_viewport_rect().size * _screen_scale()
+	var grids := FloorPlan.strip_grids(strip["columns"], strip["kids"], terminals, window, func(px: Vector2) -> Vector2i: return Cell.fit_grid(px, font_size, Cell.TITLE_H))
+	return held.merged(grids, true)
 
 
 ## One project's line, or {} until its drawing has arrived: the scale that
@@ -378,7 +401,11 @@ func _belt_of(name: String, drawing: Dictionary, sizes: Dictionary, rows: float)
 ## stood somewhere slides, so a terminal joining a project visibly makes room.
 func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	terminals = attention.without_settled(terminals)
-	belts = _belts_of(terminals)
+	var holds := _holds(terminals)
+	for address in terminals:
+		if cards.has(address):
+			cards[address].held = holds.get(Terminals.key_of(terminals[address]), Vector2i.ZERO)
+	belts = _belts_of(terminals, holds)
 	var placed := _arranged(terminals, spots)
 	places = placed["cards"]
 	project_boxes = placed["projects"]
@@ -411,7 +438,7 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 ## out) with the operator's places `with`, for this window and the latest lines.
 func _arranged(terminals: Dictionary, with: Dictionary) -> Dictionary:
 	var screen := get_viewport_rect().size
-	return FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, held), with, screen.x / screen.y, belts, plugins.world_headers(), _known_projects(), tilt > 0.0)
+	return FloorPlan.arrange_family(terminals, Cell.sizes_of(terminals, font_size, _holds(terminals)), with, screen.x / screen.y, belts, plugins.world_headers(), _known_projects(), tilt > 0.0)
 
 
 ## Gives the floor shader and the HUD their colours from the theme.
@@ -1204,6 +1231,10 @@ func _run_action(action: String, card: String) -> void:
 			_edit_strip(card, func(columns, root): return FloorPlan.consume_or_expel(columns, root, 1))
 		"float":
 			toggle_float(card)
+		"cycle_width":
+			_edit_strip(card, func(columns, root): return FloorPlan.cycle_width(columns, root))
+		"maximise":
+			_edit_strip(card, func(columns, root): return FloorPlan.maximise(columns, root))
 		"zoom_in":
 			_zoom_at(1.25, get_viewport_rect().size * 0.5)
 		"zoom_out":
@@ -1504,6 +1535,15 @@ func _edit_strip(address: String, edit: Callable) -> void:
 	if changed == columns:
 		return
 	_edit_places({ "projects": {}, "terminals": {}, "strips": { project: FloorPlan.strip_keys(changed, feed.terminals) } })
+
+
+## New terminals of the selected card's project open just right of its
+## column, as niri opens a window right of the focused one, and the strip is
+## saved. With no card selected, they stand at the strip's end.
+func _open_beside_focus(fresh: Array) -> void:
+	if fresh.is_empty() or not cards.has(selected):
+		return
+	_edit_strip(selected, func(columns, root): return FloorPlan.open_beside(columns, root, fresh))
 
 
 ## Floats card `address` where it stands, or puts a float back into its

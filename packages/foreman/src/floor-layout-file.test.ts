@@ -43,21 +43,21 @@ describe("editCanvas", () => {
       canvas: {
         projects: { p: { x: 1, y: 1 } },
         terminals: { "t@1": { x: 5, y: 5 }, "u@2": { x: 6, y: 6 } },
-        strips: { p: [["u@2"]], r: [["w@4"]] },
+        strips: { p: [{ cards: ["u@2"] }], r: [{ cards: ["w@4"] }] },
       },
     };
     expect(
       editCanvas(before, {
         projects: { q: { x: 2, y: 2 } },
         terminals: { "t@1": null, "v@3": { x: 7, y: 7 } },
-        strips: { p: [["u@2", "x@5"], ["y@6"]], r: null },
+        strips: { p: [{ cards: ["u@2", "x@5"], width: "1/2" }, { cards: ["y@6"] }], r: null },
       }),
     ).toEqual({
       cards: { a: { x: 0, y: 0 } },
       canvas: {
         projects: { p: { x: 1, y: 1 }, q: { x: 2, y: 2 } },
         terminals: { "u@2": { x: 6, y: 6 }, "v@3": { x: 7, y: 7 } },
-        strips: { p: [["u@2", "x@5"], ["y@6"]] },
+        strips: { p: [{ cards: ["u@2", "x@5"], width: "1/2" }, { cards: ["y@6"] }] },
       },
     });
   });

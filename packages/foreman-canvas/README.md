@@ -141,9 +141,16 @@ not a fork build.
   move the selected card's column; Comma and Period take a card that stands
   alone into the column on that side, or put a card that shares its column out
   into a column of its own on that side; V floats the selected card where it
-  stands, or puts a float back in the strip. Each strip action saves the
-  project's whole strip, as columns of terminal keys, in the `strips` of
-  foreman's `FloorLayout`; a key whose terminal is gone is skipped. On the
+  stands, or puts a float back in the strip. A column is as wide as its cards
+  until the operator gives it a width: R cycles it through a third, a half
+  and two thirds of the window, and M gives it the whole width or takes the
+  width back. A column with a width holds each of its cards at the grid that
+  share of the window gives at the zoom where the font is drawn 1:1, its cards
+  sharing the window's height (`FloorPlan.strip_grids`), and that wins over a
+  corner drag. A new terminal of the selected card's project opens right of
+  its column. Each strip action saves the project's whole strip, as columns
+  of terminal keys with their widths, in the `strips` of foreman's
+  `FloorLayout`; a key whose terminal is gone is skipped. On the
   tilted floor each column of two or more cards is a deck
   (`FloorPlan.arrange_family` with `deck`): its cards lie at the column's place,
   each `DECK_STEP` past the one below; the top card is one that needs the
@@ -254,6 +261,7 @@ Keys below are the defaults of the keymap; `keys.json` rebinds any of them.
 | shift+left / shift+right       | move the selected card's column along its strip |
 | , / .                          | take the selected card into the column on the left / right, or put it out into a column of its own |
 | V                              | float the selected card, or put a float back in its strip |
+| R / M                          | the selected card's column: next width (1/3, 1/2, 2/3 of the window) / the whole width, or back to its cards' width |
 | drag a card's corner           | resize the terminal                     |
 | × in a title bar               | close the terminal (twice for running work) |
 | click a live card's screen     | type into it                            |

@@ -47,7 +47,7 @@ const Attention := preload("res://src/attention.gd")
 ## project's box, each of its cards stands at its offset there whatever its
 ## terminal's project, and the project's other cards flow below.
 ## Returns { cards: {address: Rect2}, projects: [{ name, rect, origin }],
-## project_of: {address: name}, columns: {project: [[address]]} }: `columns`
+## project_of: {address: name}, columns: {project: [{ cards, width }]} }: `columns`
 ## is each project's strip.
 static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belts := {}, headers := {}, also := []) -> Dictionary:
 	var on_belt := belt_cards(belts)
@@ -203,7 +203,7 @@ static func strip_width(members: Array, sizes: Dictionary, terminals: Dictionary
 	var width := 0.0
 	for column in strip_columns(members, terminals, saved):
 		var widest := 0.0
-		for address in column:
+		for address in column["cards"]:
 			widest = maxf(widest, sizes[address].x)
 		width += (GAP if width > 0.0 else 0.0) + widest
 	return width
@@ -324,7 +324,7 @@ static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, te
 	for column in columns:
 		var y := top
 		var widest := 0.0
-		for address in column:
+		for address in column["cards"]:
 			places[address] = Vector2(x, y)
 			y += sizes[address].y + GAP
 			widest = maxf(widest, sizes[address].x)
@@ -558,13 +558,13 @@ static func arrange_family(terminals: Dictionary, sizes: Dictionary, spots := no
 		for project in placed["columns"]:
 			for column in placed["columns"][project]:
 				var members := []
-				for root in column:
+				for root in column["cards"]:
 					members.append(root)
 					members.append_array(family["kids"].get(root, []))
 				if members.size() < 2:
 					continue
 				var order := deck_order(members, terminals)
-				var at: Vector2 = cards[column[0]].position
+				var at: Vector2 = cards[column["cards"][0]].position
 				var rect := Rect2(at, sizes[order[0]])
 				for i in order.size():
 					cards[order[i]] = Rect2(at + DECK_STEP * i, sizes[order[i]])
@@ -576,18 +576,24 @@ static func arrange_family(terminals: Dictionary, sizes: Dictionary, spots := no
 # --- the strip -----------------------------------------------------------------
 #
 # A project's free terminals (no line card, no float) stand in a strip of
-# columns, left to right, as niri tiles windows. A column lists roots
-# (`split_family`); each root's sub-agents stand under it in the same column.
-# The operator's strip (spots.strips) is saved as terminal keys.
+# columns, left to right, as niri tiles windows. A column is { cards, width }:
+# `cards` lists roots (`split_family`), each with its sub-agents under it, and
+# `width` is "" (as wide as its cards) or one of WIDTHS, a share of the window.
+# The operator's strip (spots.strips) is saved with terminal keys for cards.
 
 ## How far each card of a deck lies past the one below it.
 const DECK_STEP := Vector2(28, 28)
 
+## The widths a column cycles through, and what share of the window each is.
+const WIDTHS := ["1/3", "1/2", "2/3"]
+const FULL := "1"
+const SHARE := { "1/3": 1.0 / 3.0, "1/2": 0.5, "2/3": 2.0 / 3.0, "1": 1.0 }
 
-## `members`' columns: the `saved` strip's columns first, each keeping only its
-## keys that name a member, then each member no column holds alone in a column
-## of its own, in `flow_order`. An empty column is dropped, and a key listed
-## twice stands in its first column only.
+
+## `members`' columns: the `saved` strip's columns first, each keeping its
+## width and only its keys that name a member, then each member no column holds
+## alone in a column of its own, in `flow_order`. An empty column is dropped,
+## and a key listed twice stands in its first column only.
 static func strip_columns(members: Array, terminals: Dictionary, saved := []) -> Array:
 	var by_key := {}
 	for address in members:
@@ -596,15 +602,38 @@ static func strip_columns(members: Array, terminals: Dictionary, saved := []) ->
 	var out := []
 	for column in saved:
 		var kept := []
-		for key in column:
+		for key in column.get("cards", []):
 			if by_key.has(key) and not used.has(key):
 				kept.append(by_key[key])
 				used[key] = true
 		if not kept.is_empty():
-			out.append(kept)
+			out.append({ "cards": kept, "width": column.get("width", "") })
 	for address in flow_order(members, terminals):
 		if not used.has(Terminals.key_of(terminals[address])):
-			out.append([address])
+			out.append({ "cards": [address], "width": "" })
+	return out
+
+
+## The grid each card of a column with a width is held at, by terminal key:
+## the column takes its share of `window` (world units at the zoom where the
+## font is drawn 1:1) less a GAP when it is not the whole width, and its cards
+## (roots and their sub-agents) split the window's height. `grid_for(px)` is
+## the grid whose card fits `px` (`Cell.fit_grid` at the canvas's font).
+static func strip_grids(strips: Dictionary, kids: Dictionary, terminals: Dictionary, window: Vector2, grid_for: Callable) -> Dictionary:
+	var out := {}
+	for project in strips:
+		for column in strips[project]:
+			if column["width"] == "":
+				continue
+			var members := []
+			for root in column["cards"]:
+				members.append(root)
+				members.append_array(kids.get(root, []))
+			var share: float = SHARE[column["width"]]
+			var px := Vector2(window.x * share - (GAP if share < 1.0 else 0.0), (window.y - GAP * (members.size() - 1)) / members.size())
+			var grid: Vector2i = grid_for.call(px)
+			for address in members:
+				out[Terminals.key_of(terminals[address])] = grid
 	return out
 
 
@@ -628,48 +657,99 @@ static func deck_order(cards: Array, terminals: Dictionary) -> Array:
 	return out
 
 
-## `columns` (address lists) with the column holding `address` swapped with
-## the one `step` away (-1 left, 1 right); unchanged at the strip's end.
+## `columns` with the column holding `address` swapped with the one `step`
+## away (-1 left, 1 right); unchanged at the strip's end.
 static func move_column(columns: Array, address: String, step: int) -> Array:
 	var at := _column_at(columns, address)
 	var to := at + step
 	if at < 0 or to < 0 or to >= columns.size():
 		return columns
 	var out := columns.duplicate(true)
-	var held: Array = out[at]
+	var moved: Dictionary = out[at]
 	out[at] = out[to]
-	out[to] = held
+	out[to] = moved
 	return out
 
 
 ## niri's consume-or-expel toward `step` (-1 left, 1 right): `address` alone in
 ## its column joins the foot of the column on that side; `address` sharing its
-## column leaves it for a new column of its own on that side. Unchanged when
-## a lone card has no column on that side.
+## column leaves it for a new column of its own, with no width, on that side.
+## Unchanged when a lone card has no column on that side.
 static func consume_or_expel(columns: Array, address: String, step: int) -> Array:
 	var at := _column_at(columns, address)
 	if at < 0:
 		return columns
 	var out := columns.duplicate(true)
-	if out[at].size() > 1:
-		out[at].erase(address)
-		out.insert(at + 1 if step > 0 else at, [address])
+	if out[at]["cards"].size() > 1:
+		out[at]["cards"].erase(address)
+		out.insert(at + 1 if step > 0 else at, { "cards": [address], "width": "" })
 		return out
 	var to := at + step
 	if to < 0 or to >= out.size():
 		return columns
-	out[to].append(address)
+	out[to]["cards"].append(address)
 	out.remove_at(at)
 	return out
 
 
-## `columns` as a saved strip: each address as its terminal's key.
+## `columns` with the width of the column holding `address` at the next of
+## WIDTHS: none and the whole width go to the first.
+static func cycle_width(columns: Array, address: String) -> Array:
+	var at := _column_at(columns, address)
+	if at < 0:
+		return columns
+	var out := columns.duplicate(true)
+	var now := WIDTHS.find(out[at]["width"])
+	out[at]["width"] = WIDTHS[(now + 1) % WIDTHS.size()]
+	return out
+
+
+## `columns` with the column holding `address` at the whole width, or, when it
+## is there already, back to as wide as its cards.
+static func maximise(columns: Array, address: String) -> Array:
+	var at := _column_at(columns, address)
+	if at < 0:
+		return columns
+	var out := columns.duplicate(true)
+	out[at]["width"] = "" if out[at]["width"] == FULL else FULL
+	return out
+
+
+## `columns` with the `fresh` roots that stand alone in a column of their own
+## moved, in their order, to just right of the column holding `focus`, as niri
+## opens a window right of the focused column. Unchanged when no column holds
+## `focus`.
+static func open_beside(columns: Array, focus: String, fresh: Array) -> Array:
+	if _column_at(columns, focus) < 0:
+		return columns
+	var moving := []
+	var out := []
+	for column in columns:
+		if column["cards"].size() == 1 and fresh.has(column["cards"][0]) and column["cards"][0] != focus:
+			moving.append(column)
+		else:
+			out.append(column)
+	if moving.is_empty():
+		return columns
+	var at := _column_at(out, focus) + 1
+	for column in moving:
+		out.insert(at, column)
+		at += 1
+	return out
+
+
+## `columns` as a saved strip: each card as its terminal's key, and the width
+## only when it has one.
 static func strip_keys(columns: Array, terminals: Dictionary) -> Array:
-	return columns.map(func(column): return column.map(func(address): return Terminals.key_of(terminals[address])))
+	return columns.map(func(column):
+		var saved := { "cards": column["cards"].map(func(address): return Terminals.key_of(terminals[address])) }
+		if column["width"] != "":
+			saved["width"] = column["width"]
+		return saved)
 
 
 static func _column_at(columns: Array, address: String) -> int:
 	for i in columns.size():
-		if columns[i].has(address):
+		if columns[i]["cards"].has(address):
 			return i
 	return -1

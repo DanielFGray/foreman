@@ -75,6 +75,8 @@ const TABLE := [
 	{ "name": "move_column_right", "applies": "card", "keys": ["shift+right"], "description": "move the selected card's column right in its strip" },
 	{ "name": "consume_left", "applies": "card", "keys": ["comma"], "description": "move the selected card into the column on its left, or out of its column to the left" },
 	{ "name": "consume_right", "applies": "card", "keys": ["period"], "description": "move the selected card into the column on its right, or out of its column to the right" },
+	{ "name": "cycle_width", "applies": "card", "keys": ["r"], "description": "set the selected card's column to the next width: 1/3, 1/2, 2/3 of the window" },
+	{ "name": "maximise", "applies": "card", "keys": ["m"], "description": "give the selected card's column the whole window's width, or take it back" },
 	{ "name": "float", "applies": "card", "keys": ["v"], "description": "float the selected card, or put it back into its strip" },
 	{ "name": "zoom_in", "keys": ["equal", "plus"], "description": "zoom in" },
 	{ "name": "zoom_out", "keys": ["minus"], "description": "zoom out" },
