@@ -220,6 +220,10 @@ func _ready() -> void:
 	plugins.world = $Flat/PluginWorld
 	plugins.to_flat = flat_of
 	plugins.dock_status(hud, notes)
+	plugins.top_height_changed.connect(func():
+		if not _zoomed.is_empty():
+			_relayout(feed.terminals)
+			_frame_zoomed(), CONNECT_DEFERRED)
 	_make_tip()
 	plugins.connect_to($PluginClient)
 	plugins.route_input = route_plugin_key
@@ -1979,37 +1983,25 @@ func first_key(action: String) -> String:
 	return "unbound"
 
 
-## The HUD's two texts. The status is one line of the canvas's own state:
-## what is not connected (hc, serve, plugins), a prefix key waiting, who needs
-## the operator, and the floor's counts, zoom, font and selection. The fleet's
-## state (running, slots) is the top bar's. The notes are what to read now
-## and then stop showing: a font size just changed, keys.json's bad entries.
+## Status shows connection problems, pending keys, waiting work and how to
+## leave a terminal mode. Notes show font changes and key binding errors.
 func _update_hud() -> void:
-	var live := 0
-	for address in cards:
-		if cards[address].is_live():
-			live += 1
 	var status := []
-	if feed_note != "":
-		status.append(feed_note)
-	elif cards.is_empty():
-		status.append("waiting for hc…")
-	for note in [factory_note, plugins.note, attention.summary()]:
+	for note in [feed_note, factory_note, plugins.note, attention.summary()]:
 		if note != "":
 			status.append(note)
 	if prefix_pending:
-		status.append("%s …  (a key for the prefix; %s again types it)" % [keymap["prefix"]["chord"], keymap["prefix"]["chord"]])
-	status.append("%d terminals in %d projects   %d live   %d%%   font %d%s" % [
-		feed.terminals.size(), project_boxes.size(), live, roundi(zoom * 100.0), font_size, "   CRT" if crt else ""])
+		var prefix: String = keymap["prefix"]["chord"]
+		var pending := "%s … waiting for a command key" % prefix
+		if typing_card != "":
+			pending += " (%s again types it)" % prefix
+		status.append(pending)
 	if not _zoomed.is_empty():
-		status.append("zoomed  (%s back)" % first_key("zoom_card"))
+		status.append("zoomed terminal (%s to return)" % first_key("zoom_card"))
 	if typing_card != "":
-		status.append("typing into %s" % Terminals.title_of(cards[typing_card].record))
-	elif cards.has(selected):
-		status.append("selected %s" % Terminals.title_of(cards[selected].record))
-	elif selection.get("_tag") == "Task":
-		status.append("selected task %s" % selection["id"])
+		status.append("typing into %s (%s to stop)" % [Terminals.title_of(cards[typing_card].record), first_key("stop_typing")])
 	hud.text = "   ·   ".join(status)
+	hud.visible = not status.is_empty()
 
 	var lines: Array = keys_errors.duplicate()
 	if Time.get_ticks_msec() < _font_note_until:

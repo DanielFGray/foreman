@@ -38,9 +38,8 @@ func _init() -> void:
 	await settle()
 	check("the first sight of a terminal leaves its grid", canvas.cards["r1"].held == Vector2i.ZERO, canvas.cards["r1"].held)
 	check("the font size starts at the layout's", canvas.font_size == Cell.FONT_SIZE)
-	check("the HUD shows the font size", "font 14" in canvas.hud.text, canvas.hud.text)
+	check("the status omits the terminal totals, zoom percentage and font size", not ("terminals in" in canvas.hud.text or "%" in canvas.hud.text or "font " in canvas.hud.text), canvas.hud.text)
 	check("the HUD carries no key help; the command card lists the keys", not ("ctrl+=" in canvas.hud.text), canvas.hud.text)
-	check("the status is one line, in the top bar's right end", not ("\n" in canvas.hud.text) and canvas.hud.get_global_rect().position.y < 40, canvas.hud.text)
 	await edge_layout_tests()
 	await edge_grip_tests()
 	await zoom_tests(terminals)
@@ -109,6 +108,8 @@ func _init() -> void:
 
 	# Keys go to a typing card, but not Ctrl+=.
 	canvas.type_into("r0")
+	canvas._update_hud()
+	check("the status names the typing terminal and how to leave it", "typing into r0" in canvas.hud.text and "shift+esc to stop" in canvas.hud.text, canvas.hud.text)
 	var card = canvas.cards["r0"]
 	var at_was: Vector2 = canvas.goal_pos
 	var goal_was: float = canvas.goal_zoom

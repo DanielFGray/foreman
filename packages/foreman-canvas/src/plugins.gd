@@ -66,6 +66,7 @@ signal keys_changed
 ## The operator dragged an edge list's grip to a new width: slot -> width, as
 ## `edge_widths` holds them, for the canvas to keep.
 signal edges_changed(widths: Dictionary)
+signal top_height_changed
 
 ## Each edge list's width, as the operator set it with its grip; `slot_rects`
 ## keeps it between EDGE_MIN and EDGE_SHARE of the window.
@@ -103,9 +104,7 @@ var client: Node
 var _slots := {}
 ## The container each slot's views go in: the list inside the slot.
 var _lists := {}
-## The canvas's own status at the foot of the top bar, and its notes,
-## which stand under the top bar over the floor (`dock_status`).
-var _status: Label
+## The canvas's notes stand under the top bar over the floor.
 var _notes: Label
 ## The world a world slot's views stand in: a node in world space, under the
 ## camera. The canvas sets it; without it a world slot has nowhere to go.
@@ -169,7 +168,6 @@ func _ready() -> void:
 ## The status has the bar's width below its views. The notes stand over the
 ## floor between the edge lists.
 func dock_status(status: Label, notes: Label) -> void:
-	_status = status
 	_notes = notes
 	status.reparent(_slots["hud.top"].get_child(0), false)
 	status.theme_type_variation = "HudStatus"
@@ -715,6 +713,7 @@ func _layout() -> void:
 	var shown := bottom_list.get_children().any(func(c): return c is Control and c.visible)
 	var bottom_wants := bottom_list.get_combined_minimum_size().y if shown else 0.0
 	var top: Control = _slots["hud.top"]
+	var previous_top := top.size.y
 	var rects := slot_rects(window, top.get_combined_minimum_size().y, bottom_wants, edge_widths["hud.left"], edge_widths["hud.right"])
 	_place(top, rects["hud.top"])
 	for name in ["hud.left", "hud.right", "hud.bottom"]:
@@ -736,6 +735,8 @@ func _layout() -> void:
 		var frame := _notes.get_theme_stylebox("normal").get_minimum_size()
 		_notes.size = Vector2(minf(room.size.x, ceilf(lines.x + frame.x) + 1.0), 0.0)
 		_notes.position = Vector2(room.get_center().x - _notes.size.x * 0.5, room.position.y)
+	if not is_equal_approx(top.size.y, previous_top):
+		top_height_changed.emit()
 
 
 ## Stands a slot at `rect`, by its offsets from the window's top-left corner.

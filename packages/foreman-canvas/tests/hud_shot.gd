@@ -92,8 +92,9 @@ func layout_faults() -> Array:
 	var plugins = canvas.plugins
 	var parts := {
 		"top bar": plugins._lists["hud.top"].get_global_rect(),
-		"status": canvas.hud.get_global_rect(),
 	}
+	if canvas.hud.visible:
+		parts["status"] = canvas.hud.get_global_rect()
 	for name in ["hud.left", "hud.right", "hud.bottom"]:
 		if plugins._slots[name].visible and plugins._lists[name].get_child_count() > 0:
 			parts[name] = plugins._slots[name].get_global_rect()
