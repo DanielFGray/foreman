@@ -154,6 +154,20 @@ describe("the policy gate on dispatch", () => {
 
       expect(dispatches).toEqual([]);
     });
+
+    test("does not count a claim made outside foreman, which runs no agent of the block's", () => {
+      const queue = [task("ts-b", [], "open")];
+      const handClaim = task("ts-a", [], "in_progress");
+      const dispatches = dispatchesFor(
+        dispatchState(allowing({ author: "on" }), {
+          pipelines,
+          queue,
+          placed: placedIn(handClaim, ...queue),
+        }),
+      );
+
+      expect(planned(dispatches)).toEqual(["author:ts-b"]);
+    });
   });
 
   test("a command takes no slot and runs once its gate permits it", () => {
