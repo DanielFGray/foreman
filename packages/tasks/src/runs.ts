@@ -66,6 +66,11 @@ export const Run = S.Struct({
   landed: S.Boolean,
   /** Absent for a run recorded before starts were kept. */
   startedAt: S.Option(S.Date),
+  /**
+   * The usage wall the run's harness reported, in its own words. It lasts as
+   * long as the run: settle reads it to end the run `walled`.
+   */
+  wall: S.Option(S.String),
 });
 export type Run = typeof Run.Type;
 
@@ -230,6 +235,7 @@ const RunRow = S.Struct({
   outcome: S.OptionFromNullOr(Outcome),
   started_at: S.OptionFromNullOr(S.String),
   closed_at: S.OptionFromNullOr(S.String),
+  wall: S.OptionFromNullOr(S.String),
 });
 
 const runOf = (row: typeof RunRow.Type): Run => ({
@@ -248,6 +254,7 @@ const runOf = (row: typeof RunRow.Type): Run => ({
     (outcome) => outcome === "committed" || outcome === "answered",
   ),
   startedAt: Option.flatMap(row.started_at, parseStored),
+  wall: row.wall,
 });
 
 /**
@@ -280,6 +287,20 @@ export const RunRecord = S.Struct({
   tokens: S.OptionFromNullOr(S.Int),
 });
 export type RunRecord = typeof RunRecord.Type;
+
+/**
+ * What one agent run spent, as its harness counted it. A subscription route
+ * reports a cost of 0 and still counts its tokens.
+ */
+export const Usage = S.Struct({
+  input: S.Int,
+  output: S.Int,
+  reasoning: S.Int,
+  cacheRead: S.Int,
+  cacheWrite: S.Int,
+  costUsd: S.Finite,
+});
+export type Usage = typeof Usage.Type;
 
 /** How long a closed run took, in milliseconds; absent without both times. */
 export const durationOf = (run: RunRecord): Option.Option<number> =>
@@ -481,6 +502,40 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       });
 
     /**
+     * Writes the usage wall a harness reported on the task's open run of this
+     * role, and nothing else: settle decides how the run ends. A second report
+     * replaces the first. Fails when no run of the role is open, so a report
+     * never lands on another role's run.
+     */
+    const recordWall = (task: string, role: Role, reason: string) =>
+      Effect.gen(function* () {
+        const changed = yield* sql`UPDATE runs SET wall = ${reason}
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
+                        AND ${ofRole(role)})
+          RETURNING id`;
+        if (changed.length === 0)
+          return yield* new TaskError({ id: task, detail: `${task} has no open ${role} run` });
+      });
+
+    /**
+     * Writes a run's token counts and cost, as the harness's totals for the
+     * whole run, over any it reported before. It lands on the latest run of
+     * the role, open or closed: a harness reports after the agent's last
+     * turn, and settle may close the run first.
+     */
+    const recordUsage = (task: string, role: Role, usage: Usage) =>
+      Effect.gen(function* () {
+        const changed = yield* sql`UPDATE runs
+          SET input_tokens = ${usage.input}, output_tokens = ${usage.output},
+            reasoning_tokens = ${usage.reasoning}, cache_read_tokens = ${usage.cacheRead},
+            cache_write_tokens = ${usage.cacheWrite}, actual_cost_usd = ${usage.costUsd}
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)})
+          RETURNING id`;
+        if (changed.length === 0)
+          return yield* new TaskError({ id: task, detail: `${task} has no ${role} run` });
+      });
+
+    /**
      * Writes the exit, its commit and its notes on the task's open agent run,
      * and nothing else: the caller makes the status move, in the same
      * transaction when it wants the two together. The notes are replaced, not
@@ -548,7 +603,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         const grouped = new Map<string, Array<Run>>();
         if (ids.length === 0) return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
         const rows =
-          yield* sql`SELECT id, task, work, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at
+          yield* sql`SELECT id, task, work, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at, wall
           FROM runs WHERE ${sql.in("task", ids)} ORDER BY id`.pipe(Effect.flatMap(rowsOf(RunRow)));
         for (const row of rows) pushTo(grouped, row.task, runOf(row));
         return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
@@ -739,6 +794,8 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       closeRun,
       deleteOpenRun,
       addRound,
+      recordWall,
+      recordUsage,
       recordExit,
       nameExit,
       landAuthorRun,

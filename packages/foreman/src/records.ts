@@ -12,6 +12,7 @@ import {
   type Role,
   type FleetEventRecord,
   type Run,
+  type Usage,
 } from "tasks";
 import type { AgentIdentity, AgentRole } from "./fleet.ts";
 import { accountOf, type Seat } from "./ladder.ts";
@@ -341,6 +342,15 @@ export class Records extends Context.Service<Records>()("Records", {
        * answers the new count.
        */
       countRound: (task: string) => runs.addRound(task).pipe(as(`count round ${task}`)),
+
+      /**
+       * Records the usage wall a harness reported on the task's open run of
+       * this role (`foreman wall`); settle reads it to end the run `walled`.
+       */
+      recordWall: (task: string, role: AgentRole, reason: string) =>
+        runs.recordWall(task, role, reason).pipe(as(`record wall ${task}`)),
+      recordUsage: (task: string, role: AgentRole, usage: Usage) =>
+        runs.recordUsage(task, role, usage).pipe(as(`record usage ${task}`)),
 
       /**
        * Ends the task's open review run with a reason the reviewer did not

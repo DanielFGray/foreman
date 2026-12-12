@@ -4,6 +4,7 @@
  */
 
 import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Option } from "effect";
 import { accountOf, type Seat } from "./ladder.ts";
 
@@ -102,19 +103,20 @@ export const launchArguments = (options: {
  * checkout and must be able to salvage what it finds; its own directory is
  * last, so it wins over the checkout rule above it.
  *
- * What this cannot reach is `bash`, where any command can write anywhere. The
- * denials that matter there are the ones a command *names*, and only pushing
- * is named. The prompts carry the rest, and that gap is deliberate rather than
- * hidden: a deny list over arbitrary shell would have to enumerate every way to
- * write a file.
+ * What this cannot reach is the shell, where any command can write anywhere.
+ * The commands a rule *names* (pushing, and the verbs that revert work in the
+ * operator's checkout) are judged by foreman's plugin through `agent-rules`,
+ * which gives the agent the reason. The prompts carry the rest, and that gap
+ * is deliberate rather than hidden: a deny list over arbitrary shell would
+ * have to enumerate every way to write a file.
  */
 export const opencodeConfig = (options: {
   readonly model: string | undefined;
   readonly workspace: string;
   readonly checkouts: string;
 }): Record<string, unknown> => ({
+  plugin: [OPENCODE_PLUGIN],
   permission: {
-    bash: { "git push*": "deny" },
     external_directory: { "*": "allow" },
     edit: {
       "*": "allow",
@@ -124,6 +126,15 @@ export const opencodeConfig = (options: {
   },
   ...(options.model === undefined ? {} : { model: options.model }),
 });
+
+/**
+ * Foreman's opencode plugin (`packages/opencode`), which reports the session's
+ * facts to foreman. opencode loads it from this path for the sessions foreman
+ * launches only, so nothing is installed into the operator's own config. A
+ * local plugin is a directory: opencode refuses a file path, and finds the
+ * entry through the package's `./server` export.
+ */
+const OPENCODE_PLUGIN = fileURLToPath(new URL("../../opencode", import.meta.url));
 
 /**
  * Where the operators' project checkouts live, which opencode may not write to.

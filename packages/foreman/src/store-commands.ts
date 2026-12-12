@@ -121,7 +121,7 @@ const minutesOf = (run: RunRecord): string => {
 };
 
 /** The run table: one row per run, oldest first, columns aligned to the widest cell. */
-const runTable = (runs: ReadonlyArray<RunRecord>): ReadonlyArray<string> => {
+export const runTable = (runs: ReadonlyArray<RunRecord>): ReadonlyArray<string> => {
   const rows = runs.map((run) => [
     String(run.id),
     run.work,
@@ -131,8 +131,21 @@ const runTable = (runs: ReadonlyArray<RunRecord>): ReadonlyArray<string> => {
     minutesOf(run),
     Option.getOrElse(run.ending, () => "-"),
     Option.match(run.rounds, { onNone: () => "-", onSome: String }),
+    Option.match(run.tokens, { onNone: () => "-", onSome: String }),
+    Option.match(run.costUsd, { onNone: () => "-", onSome: (usd) => `$${usd.toFixed(2)}` }),
   ]);
-  const header = ["id", "work", "rung", "node", "started", "minutes", "ending", "rounds"];
+  const header = [
+    "id",
+    "work",
+    "rung",
+    "node",
+    "started",
+    "minutes",
+    "ending",
+    "rounds",
+    "tokens",
+    "cost",
+  ];
   const widths = header.map((cell, column) =>
     Math.max(cell.length, ...rows.map((row) => (row[column] ?? "").length)),
   );

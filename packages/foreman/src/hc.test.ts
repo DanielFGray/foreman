@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Schema as S } from "effect";
-import { placementOf, resolveOpen, stateOf, type Terminal, WaitReply, workersOf } from "./hc.ts";
+import { placementOf, resolveOpen, stateOf, Terminal, WaitReply, workersOf } from "./hc.ts";
 
 const terminal = (
   overrides: Partial<Terminal> & { labels?: Record<string, string> },
@@ -18,6 +18,46 @@ const terminal = (
     "fm.repo": "/build/proj",
     ...overrides.labels,
   },
+});
+
+describe("a status record", () => {
+  test("decodes every field hc's status carries onto the pane's report", () => {
+    // Captured from `terminal.list`, with the words replaced by placeholders.
+    const decoded = S.decodeSync(Terminal)({
+      address: "t1",
+      cwd: "/state/worktrees/proj/ts-1",
+      state: "live",
+      created_ms: 1,
+      labels: {
+        "fm.fleet": "foreman",
+        "fm.task": "ts-1",
+        "fm.role": "author",
+        "fm.repo": "/build/proj",
+      },
+      status: {
+        app: "opencode",
+        state: "blocked",
+        kind: "question",
+        title: "A session title",
+        msg: "Which file?",
+        progress: 40,
+      },
+      status_ms: 2,
+    });
+    const [worker] = workersOf([decoded]);
+    expect(worker?.roles.get("author")).toEqual({
+      address: "t1",
+      state: "blocked",
+      since: 2,
+      report: {
+        app: "opencode",
+        kind: "question",
+        title: "A session title",
+        message: "Which file?",
+        progress: 40,
+      },
+    });
+  });
 });
 
 describe("stateOf", () => {

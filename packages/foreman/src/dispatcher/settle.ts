@@ -2,7 +2,7 @@ import { DateTime, Effect, Match, Metric, Option } from "effect";
 import { Settings } from "../config.ts";
 import { type PerRole, taskWalls } from "../agent-rung.ts";
 import { Fleet, labelFor, type AgentRole, type Worker } from "../fleet.ts";
-import { authorFor, type Seat, rungsOn } from "../ladder.ts";
+import { accountOf, authorFor, type Seat, rungsOn } from "../ladder.ts";
 import { type Seats, seatOf } from "../reviewers.ts";
 import { hitWall, wallAccountOf } from "../harness.ts";
 import { isOnboarding, diagnosticIntent, failuresOf, type Item, Records } from "../records.ts";
@@ -11,7 +11,7 @@ import { phaseOf } from "../task-phase.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { Repository } from "../repository.ts";
 import { pacedSeats, walledSeats } from "../quota.ts";
-import { reviewedBy, authoredBy } from "../lap.ts";
+import { reviewedBy, authoredBy, reportedWall } from "../lap.ts";
 import { stoppedAt } from "../run-step.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents, runAttributes } from "./agents.ts";
@@ -47,15 +47,20 @@ export const makeSettle = Effect.gen(function* () {
   const { stopAgents } = yield* makeAgents;
 
   /**
-   * The account a stopped author ran on, when its screen ends on that account's
-   * usage wall. The screen is the only place a harness shows it. A screen that
-   * cannot be read is no wall, so the ordinary retry path runs.
+   * The account a stopped agent ran on, when it stopped on that account's
+   * usage wall. A wall the harness reported on the run comes first; else the
+   * screen, when it ends on the harness's wall text. A screen that cannot be
+   * read is no wall, so the ordinary retry path runs.
    */
   const onUsageWall = (
+    task: Item,
     worker: Worker,
     rung: Seat,
     role: AgentRole,
   ): Effect.Effect<Option.Option<UsageWall>> => {
+    const reported = reportedWall(task, role);
+    if (reported !== undefined)
+      return Effect.succeed(Option.some({ provider: accountOf(rung), text: reported }));
     const provider = wallAccountOf(rung);
     if (provider === undefined) return Effect.succeed(Option.none());
     return fleet.screen(worker, role, WALL_READ_LINES).pipe(
@@ -312,11 +317,14 @@ export const makeSettle = Effect.gen(function* () {
       ({ task, worker, kind }) =>
         Effect.gen(function* () {
           const reviewer = reviewedBy(task);
-          // A harness that reports no time for its idle turn gets no grace.
+          // A harness that reports no time for its idle turn gets no grace,
+          // and neither does a run whose harness reported a usage wall: the
+          // grace waits for an operator to steer, and the run cannot go on.
           const stalled =
             worker.state === "settled" &&
-            (worker.since === undefined || worker.since <= stallCutoff) &&
-            !heavyUnder(heavyFolders, worker.directory);
+            (reportedWall(task, reviewer === undefined ? "author" : "review") !== undefined ||
+              ((worker.since === undefined || worker.since <= stallCutoff) &&
+                !heavyUnder(heavyFolders, worker.directory)));
           const holdsWork =
             (worker.state === "gone" || stalled) && !isOnboarding(task)
               ? yield* repository.holdsWork(worker.directory, labelFor(task.id))
@@ -350,7 +358,7 @@ export const makeSettle = Effect.gen(function* () {
           const wall =
             rung === undefined || isOnboarding(task) || !(stoppedAuthor || stoppedReviewer)
               ? Option.none<UsageWall>()
-              : yield* onUsageWall(worker, rung, role);
+              : yield* onUsageWall(task, worker, rung, role);
           if (rung) {
             const attributes = runAttributes(task, rung, role, seats.ladder);
             yield* Effect.annotateCurrentSpan({

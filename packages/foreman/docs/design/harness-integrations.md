@@ -1,0 +1,139 @@
+# Harness integrations
+
+Foreman learns what an agent does from the agent's hc terminal: the status
+the harness reports, and the screen. Each harness also has an extension
+surface that can report facts directly and enforce rules in code. This
+record says which facts and rules each harness gives foreman, and through
+which mechanism.
+
+## The matrix
+
+One row per integration, one column per harness. A cell is "yes: the
+mechanism", "partial: what is missing" or "no".
+
+| Integration                                                                                                               | opencode                                                                                                                                                                                                                                                                                                                                                                      | Claude Code                                                                                                                                                                       | Codex                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Terminal status (`state`, `app`, `kind`, `title`, `msg`)                                                                  | yes: OSC 7501 from its TUI: `state`, `app`, the session `title`, and `kind` and `msg` while blocked (read from source)                                                                                                                                                                                                                                                        | partial: `state`, `app` and `msg` seen live; `kind` and `title` never seen                                                                                                        | partial: `state`, `app`, and `kind` while blocked (read from source); no `title` or `msg`                                                                                                                                                                                 |
+| Extension loaded per launch, inert outside a worker                                                                       | yes: the `plugin` list in `OPENCODE_CONFIG_CONTENT` names `packages/opencode`; it does nothing without `FOREMAN_TASK`                                                                                                                                                                                                                                                         | not built: a plugin directory or settings passed at launch would carry hooks                                                                                                      | not built: hooks in a config passed at launch                                                                                                                                                                                                                             |
+| Agent shell environment (`GIT_OPTIONAL_LOCKS=0`, `FOREMAN_TASK`, `FOREMAN_ROLE`)                                          | yes: the launch environment; its shells inherit it (seen live)                                                                                                                                                                                                                                                                                                                | yes: the launch environment, which its Bash tool inherits (`foreman exit` already relies on it); a SessionStart hook writing `CLAUDE_ENV_FILE` is not needed                      | yes: the launch environment; `shell_environment_policy` inherits everything by default (read from source)                                                                                                                                                                 |
+| Usage wall                                                                                                                | yes: the plugin reads `session.execution.failed`, whose `error.type` names the limit, and runs `foreman wall`                                                                                                                                                                                                                                                                 | partial: a Stop hook fires on every end of a turn and carries no reason, so a wall and a finished turn look the same to it; the screen shows the wall text, which foreman matches | partial: as Claude Code: the Stop hook carries no reason, and the screen shows the wall text                                                                                                                                                                              |
+| Agent rules on shell commands (heavy runs queued, `git push` refused, reverting verbs refused in the operator's checkout) | yes: the plugin's `tool` hook `execute.before` judges each shell call with `agent-rules`; it replaces the input with the queued command, or throws, and the agent reads the reason as the tool's error (seen live)                                                                                                                                                            | possible, not built: a PreToolUse hook on Bash can answer `permissionDecision: "deny"` with a reason, or `updatedInput` with the queued command; it would call the same `judge`   | possible, not built: a PreToolUse hook can answer `permissionDecision: "deny"` with a reason, or `updatedInput` with `permissionDecision: "allow"`, which Codex applies to the call (read from source: `hooks/src/engine/output_parser.rs`, `core/src/tools/registry.rs`) |
+| Tokens and cost per run                                                                                                   | yes: the plugin keeps each session's latest `session.usage.updated` totals, sums them, and runs `foreman usage` after each execution ends. A step adds only to its own session's totals, and a fork starts at 0, so a subagent's session is summed without counting twice (read from source: `session/projector.ts`). A $0 route still counts tokens (seen live, one session) | possible, not built: the session transcript records each assistant message's `usage`; a Stop hook could sum it and run `foreman usage`                                            | possible, not built: the rollout file records `token_count` events with running totals; a hook or a reader at settle could report the last one                                                                                                                            |
+
+## The agent's environment
+
+`agentEnv` in `src/fleet.ts` is the environment every agent is launched
+with: `FOREMAN_ROLE`, `FOREMAN_TASK`, `GIT_OPTIONAL_LOCKS=0`, and
+`FOREMAN_CHECKOUT` when the task has a checkout. Each harness
+passes its environment on to the shells it runs, so one launch variable
+reaches every command of every harness, and no plugin hook repeats it.
+`GIT_OPTIONAL_LOCKS=0` keeps an agent's read-only git from taking
+`index.lock` in a checkout that a landing writes.
+
+## The agent rules
+
+`packages/agent-rules` is the one list of rules foreman holds every agent to
+on the shell, as a pure function: `judge(command, where)` answers `Run`,
+`Rewrite` (the command to run instead) or `Deny` (the reason to show). A
+command the agent already queues with `foreman heavy` is not queued again,
+and the command after its `--` is judged like any other. It
+imports nothing from a harness, so a Claude Code or Codex PreToolUse hook can
+call it as opencode's plugin does.
+
+- A full test suite, `scripts/verify`, a whole-project typecheck or build is
+  queued through `foreman heavy --label <task>-<kind>`. A run named with a
+  file or filter is targeted and runs as it is. A command line with several
+  commands is queued whole, in `sh -c`.
+- `git push` is refused everywhere: foreman lands, the operator publishes.
+- `git stash`, `reset`, `clean` and `checkout -- <path>` are refused in the
+  operator's checkout, which the launch names in `FOREMAN_CHECKOUT`, also when
+  the agent reaches it with `cd` or `git -C`. In the agent's own worktree they
+  run.
+
+The parse splits words and the operators `&&`, `||`, `;`, `|` and `&` outside
+quotes, and leaves out redirections. A command built at run time escapes it;
+the prompts carry what the parse cannot see.
+
+## Tokens and cost
+
+`foreman usage <task> --input --output --reasoning --cache-read --cache-write
+--cost` writes the caller's run's totals to the runs table's token and cost
+columns, the ones a hand-recorded run fills; `foreman show` prints the total
+tokens and the cost of each run. Each report replaces the last, so a lost one
+is made good by the next. It lands on the latest run of the role, open or
+closed, because the harness reports after the agent's last turn and settle may
+close the run first. The cost is what the harness reports: 0 on a
+subscription, with the tokens still counted.
+
+## Loading the plugin
+
+Foreman's opencode launch passes its config in `OPENCODE_CONFIG_CONTENT`
+(`opencodeConfig` in `src/harness.ts`), and that config's `plugin` list names
+the absolute path of `packages/opencode`. opencode loads it for that session
+only, so nothing is installed and the operator's own opencode config is never
+written. A session the operator starts by hand does not load it.
+
+The launch sets `FOREMAN_TASK` and `FOREMAN_ROLE` (`src/hc.ts`). The plugin
+reads `FOREMAN_TASK` once at setup, and without it registers no hook, so a
+copy of the config used outside foreman changes nothing.
+
+opencode 2.x loads plugins through its V2 API (a default export of
+`{ id, setup }`); the host supplies the hooks and the event stream, and the
+plugin imports no opencode package.
+
+## The channel: a fact on the caller's open run
+
+A harness extension tells foreman a fact by running a `foreman` command in the
+worker, the way an agent names its exit. The command finds the task's open
+run of the caller's role (`FOREMAN_ROLE`) and writes the fact on it. It does
+not close the run and moves no status: settle still decides how the run ends,
+from the fact and from what the terminal shows. A write to the task store
+wakes the dispatcher, so the next tick reads it.
+
+A fact lasts as long as its run. Settle closes the run, and the next run
+starts with no fact, so nothing has to clear it and a stale fact cannot leak
+into a later attempt. A command with no open run of the caller's role writes
+nothing and fails, so a fact cannot land on another role's run.
+
+Reading the plugin's output from hc instead would put the fact in the screen
+or the status record, which the harness owns and redraws.
+
+### `foreman wall`
+
+`foreman wall <task> <reason>` records that the caller's run stopped on its
+account's usage limit. The reason is the harness's own words, such as
+`provider.free-limit: Free usage limit reached`.
+
+The plugin decides what is a wall, because the words are opencode's: the
+error types `provider.free-limit`, `provider.go-limit`,
+`provider.budget-limit`, `provider.model-budget-limit`, `provider.quota` and
+`provider.chatgpt-limit`. `provider.rate-limit` is a throttle that opencode
+retries itself, so it is no wall.
+
+The report is a child process the plugin waits for, so it lands only while
+opencode keeps running. The TUI that foreman launches stays open after the
+failure. `opencode run` exits at once and loses the report, so a launch in
+that mode would have no wall but the screen.
+
+Settle reads a recorded wall before the screen (`onUsageWall`). The account
+is the stopped rung's (`accountOf`), as for a wall read off the screen, and
+the run ends `walled` through the same hand-off. A recorded wall also ends
+the stall grace at once: the grace waits for an operator who may steer an
+idle pane, and the harness has already said the run cannot go on.
+
+## Terminal status
+
+Every harness above writes its own status to the terminal as an OSC 7501
+record, and hc keeps the last one per terminal (`status` in `terminal.list`).
+`AgentStatus` in `src/hc.ts` decodes every field the record has: `state`
+(idle, working, done, blocked or error), `app`, `kind` (permission, question
+or auth, only while blocked), `title`, `msg` and `progress`. Each pane of a
+worker carries the words as its `report` (`src/fleet.ts`).
+
+A blocked agent holds its slot until a person answers it, so the attention
+view lists it as a `blocked` row, and the row's detail says what it asks
+(`askOf`): the kind, then the message. A harness that reports neither still
+gets the row, with "waiting for input".
+
+This needs no plugin, so it is the base the plugins build on: a plugin adds
+only a fact the status cannot carry.

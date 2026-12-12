@@ -281,6 +281,38 @@ export type AgentRole = Schema.Schema.Type<typeof AgentRole>;
 export const ROLE_ENV = "FOREMAN_ROLE";
 
 /**
+ * The environment variable that names an agent's task to the programs its
+ * harness runs, such as a harness plugin that reports on the task's run. A
+ * process without it is no foreman agent.
+ */
+export const TASK_ENV = "FOREMAN_TASK";
+
+/**
+ * The environment every agent is launched with, on top of its harness's own.
+ * opencode, Claude Code and Codex pass their environment on to the shells
+ * they run (Codex's `shell_environment_policy` inherits everything by
+ * default), so this reaches every command the agent runs. `GIT_OPTIONAL_LOCKS=0` keeps the agent's
+ * read-only git (`status`, `diff`) from refreshing an index and taking
+ * `index.lock`, which collides with a landing in the operator's checkout.
+ * `FOREMAN_CHECKOUT` tells a harness adapter's agent rules where that
+ * checkout is.
+ */
+export const agentEnv = (
+  task: string,
+  role: AgentRole,
+  checkout: string | undefined,
+): Readonly<Record<string, string>> => ({
+  [ROLE_ENV]: role,
+  [TASK_ENV]: task,
+  GIT_OPTIONAL_LOCKS: "0",
+  // The agent rules refuse the verbs that revert work in this checkout.
+  ...(checkout === undefined ? {} : { [CHECKOUT_ENV]: checkout }),
+});
+
+/** The environment variable that names the operator's checkout of the task's project. */
+export const CHECKOUT_ENV = "FOREMAN_CHECKOUT";
+
+/**
  * A task's workspace, as the multiplexer currently sees it.
  *
  * Carries no role. The task store records author and active-reviewer labels;
@@ -360,7 +392,39 @@ export interface Pane {
   readonly address?: string;
   readonly state: WorkerState;
   readonly since: number | undefined;
+  /** What the agent last said about itself, when its harness reports a status. */
+  readonly report?: AgentReport;
 }
+
+/**
+ * An agent's report of itself, in its harness's words. Which harness fills
+ * which field is in docs/design/harness-integrations.md.
+ */
+export interface AgentReport {
+  /** The program that reported: `opencode`, `codex`, `claude-code`. */
+  readonly app: string | undefined;
+  /** What a blocked agent waits for: `permission`, `question` or `auth`. */
+  readonly kind: string | undefined;
+  /** The session's title. */
+  readonly title: string | undefined;
+  /** One line on what it is doing or asking. */
+  readonly message: string | undefined;
+  /** 0 to 100, when the harness counts its progress. */
+  readonly progress: number | undefined;
+}
+
+/**
+ * What a blocked worker waits for, in one line: the ask's kind, then its
+ * message. Undefined while no role of the worker is blocked.
+ */
+export const askOf = (worker: Worker | undefined): string | undefined => {
+  const blocked = [...(worker?.roles.values() ?? [])].find((pane) => pane.state === "blocked");
+  if (blocked === undefined) return undefined;
+  const words = [blocked.report?.kind, blocked.report?.message].filter(
+    (part) => part !== undefined && part !== "",
+  );
+  return words.length === 0 ? "waiting for input" : words.join(": ");
+};
 
 /**
  * `settled` covers both success and failure: an agent that stopped tells you
