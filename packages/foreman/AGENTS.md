@@ -592,27 +592,27 @@ which stays true however the ladder is edited afterwards.
 
 ### An allowance belongs to an account, not to a rung
 
-`Quota` (`src/quota.ts`) reads how much of each provider's allowance is already
-spent. A rung with nothing left is not chosen: the author search takes a peer
-in the same level that can pay, else steps up to the next level, and the
-reviewer search takes another reviewer that can pay. Nothing is recorded
-and no attempt is counted — an allowance is evidence about a wallet, never about
-a model — so the ordinary rung is chosen again once the account resets.
+`Quota` (`src/quota.ts`) reads how much of each account's allowance is already
+spent. A rung with nothing left is not chosen: the author search takes a peer in
+the same level that can pay, else steps up to the next level, and the reviewer
+search takes another reviewer that can pay. Nothing is recorded and no attempt
+is counted — an allowance is evidence about a wallet, never about a model — so
+the ordinary rung is chosen again once the account resets.
 
-- **Keyed by provider, because that is what has the allowance.** Several rungs
-  naming one model share one, so climbing inside a spent account buys nothing —
-  it spends a rung to meet the same wall. A seat spends the account it names;
-  otherwise it spends its model's provider from the registry's `models` table,
-  so each account is stated once. The registry's `openai-codex` reads the
-  OpenAI quota.
-  The claude harness is the one default that is not in doubt — the `claude`
-  binary is always signed into an Anthropic account, however it picks its
-  model — so a rung on it spends `anthropic` even when it names no model. Any
-  other rung that names no model, or names one without a provider prefix, has
-  to be told; it is warned about at config load and dispatched blind, exactly
-  as before this was read at all.
-- **Unreadable is not spent.** A provider foreman could not reach is carried to
-  the quota view with `unreadable` set and empty `allowances`, so the operator
+- **Keyed by account, and the account is derived from the login.** An account is
+  a vendor and a login kind (`anthropic subscription`, `opencode go`); several
+  seats on one login share one allowance, so climbing inside a spent account
+  buys nothing. Nobody states a seat's account: `routeOf` in `src/account.ts`
+  names who holds the seat's login (its harness's program, the claude login for
+  opencode `claude-agent/*`, opencode's connection for the model's provider id),
+  and `Logins` (`src/logins.ts`) reads it from that program's status command,
+  once per tick, never from a credential file. A stated account goes stale when
+  the operator signs in elsewhere, and cannot tell a subscription from a key. A
+  login foreman cannot read is unread, keyed by its holder, and never gated.
+  Design: docs/design/accounts.md.
+- **Unreadable is not spent.** An account foreman could not read, or a login it
+  could not read, is carried to the quota view with `unreadable` set and empty
+  `allowances`, so the operator
   sees why the account is absent while the gate reads it as neither spent nor a
   wall — treating silence as a wall would stop the fleet on foreman's own
   network trouble, which is the opposite of what the gate is for. A read that
@@ -642,11 +642,12 @@ a model — so the ordinary rung is chosen again once the account resets.
   published on each account (`onBreak`), the quota column shows "on break
   until <time>" with the windows behind it, and `foreman queue` prints the
   line when the break holds the next author back.
-- **Every probe has 30 seconds.** The tick waits for every provider's reading,
-  so one probe that never answers stops the fleet: `codex app-server` has
-  waited all night for a reply after the machine slept. `boundedBy` interrupts
-  a probe at its limit, which kills its process, and the provider reads as
-  unreadable (transient) until the next tick.
+- **Every probe and every login read has 30 seconds.** The tick waits for every
+  account's reading and every login, so one command that never answers stops the
+  fleet: `codex app-server` has waited all night for a reply after the machine
+  slept. `boundedBy` interrupts a probe at its limit, which kills its process,
+  and the account reads as unreadable (transient) until the next tick; a login
+  command past its limit reads as an unread login, the same way.
 - **Read once per tick and handed to both observations.** A tick observes twice
   — before it acts and again before it fills — while an allowance moves on the
   order of hours, so a probe per observation is a request every few seconds for
@@ -662,23 +663,27 @@ a model — so the ordinary rung is chosen again once the account resets.
   the allowance is the account's, not the key's — which is how a zen key reads
   as go and the two get conflated. The zen account's quota is a pay-as-you-go
   balance and per-model free tiers, and no path on the public host answers for
-  either (`/zen/v1/usage` is not served), so `opencode` is carried to the quota
-  view as `unreadable` and never gated: its rungs always dispatch, and an agent
-  meets a genuinely exhausted balance itself.
-- **The key is read where the harness keeps it.** A credential copied into
-  foreman's config is one more place for it to go stale, and the harness whose
-  key it is renews it.
+  either (`/zen/v1/usage` is not served), so `opencode zen` is carried to the
+  quota view as `unreadable` and never gated: its seats always dispatch, and an
+  agent meets a genuinely exhausted balance itself. The same holds for every key
+  account, `github-copilot`, `openrouter` and `zai`: foreman reads no allowance
+  for them.
+- **The login is asked of the harness.** Foreman runs the harness's own status
+  command and decodes only the fields the derivation needs; it never prints,
+  logs or stores a token, and a failure's reason is a fixed string, never the
+  command's output. A credential copied into foreman's config is one more place
+  for it to go stale, and the harness whose login it is renews it.
 - **A rung the allowance does not describe is marked `unmetered`.** A model on
   promotional access draws on a pool the account's percentage does not measure,
   so walling it on that percentage is the one false wall there is: work the
-  account can still pay for gets passed over, and the task waits for a reset that
-  was never going to matter. `rungsOn` leaves those rungs off the wall and
-  `providersOf` stops asking about an account whose every rung is such a one,
+  account can still pay for gets passed over, and the task waits for a reset
+  that was never going to matter. `rungsOn` leaves those rungs off the wall and
+  `accountsOf` stops asking about an account whose every seat is such a one,
   which is a request saved per tick. Stated rather than derived, because only
   the operator knows what a provider is currently sponsoring — and getting it
   wrong that way is the safe direction, since a metered rung left out meets the
-  wall itself, which is where the fleet stood before any of this was read.
-  A config field the schema does not name is dropped in silence, so the flag is
+  wall itself, which is where the fleet stood before any of this was read. A
+  config field the schema does not name is dropped in silence, so the flag is
   covered by a test that decodes a config and reads the rung back.
 - **`foreman quota` and the published quota view are two callers of one
   reading.** The view shows the accounts, which is what an operator can act
@@ -760,30 +765,31 @@ the project's `scripts/verify` into the prompt; a project with none has no landi
 gate, and there the full run is the reviewer's after all.
 
 **The ladder is the registry's.** `src/registry.ts` reads the `ladder` and
-`models` tables of the task store (`TASKS_DB`, else `~/.tasks/tasks.db`), through
-the SqlClient the process shares with `Records`; `config.jsonc` has no ladder. The
-tick reads the ladder and reviewers again on every pass, so `foreman ladder disable`
-takes effect on the next one with no restart. A store with no rungs, or with none
-enabled, holds every open project with the reason on its held row, and dispatches
-nothing; there is no fallback ladder, because a fallback is a second ladder that can
-drift. The model row carries the harness.
-Each ladder row and each reviewer row carries its own thinking level, and
+`models` tables of the task store (`TASKS_DB`, else `~/.tasks/tasks.db`),
+through the SqlClient the process shares with `Records`; `config.jsonc` has no
+ladder. The tick reads the ladder and reviewers again on every pass, so `foreman
+ladder disable` takes effect on the next one with no restart. A store with no
+rungs, or with none enabled, holds every open project with the reason on its
+held row, and dispatches nothing; there is no fallback ladder, because a
+fallback is a second ladder that can drift. The model row carries the harness.
+Its `provider` is the model's catalog provider only, never an account. Each
+ladder row and each reviewer row carries its own thinking level, and
 `launchArguments` in `src/harness.ts` turns it into the harness's flag; the
 model has none, so a seat's level has one source. An absent level passes no
 flag, and the harness's own default applies. Each ladder row stores its `level`
 and its `rank`, and readers sort by (level, rank). Every ladder write (`foreman
 ladder edit`, `move`, `add`, `level`, `thinking`) validates the whole ladder,
-rewrites the ranks from that order, and writes it in one transaction.
-The reviewers are the `reviewers` table, apart from the ladder: each row is a
-name, a model, its own thinking level and an optional provider, so a model is a
-rung, a reviewer, both or neither, and one model can be a low-thinking rung and
-a high-thinking reviewer. A review run records the reviewer's name in the
-run's `rung` column, and the run's role says which list the name is in
-(`seatOf` in `src/reviewers.ts`), so a reviewer may share a rung's name.
-`foreman reviewers add|remove|thinking` changes the list, and `foreman reviewers --json`
-prints each reviewer with its harness, provider and `launchArguments`.
-`foreman ladder --json` prints the rungs, every model and the reviewers in one
-read, for a front end that draws both lists.
+rewrites the ranks from that order, and writes it in one transaction. The
+reviewers are the `reviewers` table, apart from the ladder: each row is a name,
+a model and its own thinking level, so a model is a rung, a reviewer, both or
+neither, and one model can be a low-thinking rung and a high-thinking reviewer.
+A review run records the reviewer's name in the run's `rung` column, and the
+run's role says which list the name is in (`seatOf` in `src/reviewers.ts`), so a
+reviewer may share a rung's name. `foreman reviewers add|remove|thinking`
+changes the list, and `foreman reviewers --json` prints each reviewer with its
+harness, account and `launchArguments`. `foreman ladder --json` prints the
+rungs, every model and the reviewers in one read, for a front end that draws
+both lists.
 
 **Two correction rounds, counted.** A reviewer sends mechanical findings to the
 live author with `foreman correct`, which refuses a third round and counts each
@@ -1059,8 +1065,9 @@ host provides it to plugins as the Tracker service.
 `Repository` (`src/repository.ts`) answers what foreman needs to know about a
 project's git checkout. Nothing above that file runs `git`.
 
-`Quota` (`src/quota.ts`) answers what a provider has left of its allowance.
-Nothing above that file knows which endpoint or which client says so.
+`Quota` (`src/quota.ts`) answers what an account has left of its allowance.
+`Logins` (`src/logins.ts`) answers which login each harness holds. Nothing
+above those files runs a status command or knows which endpoint answers.
 
 ## Forking for your own workflow
 
