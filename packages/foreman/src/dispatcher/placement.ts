@@ -79,24 +79,29 @@ export const returnedWhy = (
  * stand: a block's id names it only inside its own project's pipeline.
  */
 export const runningAt = (placed: DispatchState["placed"]) => {
-  const counts = new Map<string, number>();
+  const occupants = new Map<string, string[]>();
   const key = (project: string, node: AgentNode) => JSON.stringify([project, node.id]);
-  const add = (project: string, node: AgentNode) =>
-    void counts.set(key(project, node), (counts.get(key(project, node)) ?? 0) + 1);
+  const holders = (project: string, node: AgentNode) => occupants.get(key(project, node)) ?? [];
+  const add = (task: Item, node: AgentNode) => {
+    const ids = holders(task.project, node);
+    ids.push(task.id);
+    occupants.set(key(task.project, node), ids);
+  };
   for (const { task, placement } of placed) {
     if (
       placement._tag === "At" &&
       placement.state === "running" &&
       placement.node.kind === "agent"
     ) {
-      add(task.project, placement.node);
+      add(task, placement.node);
     }
   }
   return {
     add,
+    holders,
     /** Whether the block may start one more task: it has no cap, or room under it. */
     roomAt: (project: string, node: AgentNode) =>
-      node.slots === undefined || (counts.get(key(project, node)) ?? 0) < node.slots,
+      node.slots === undefined || holders(project, node).length < node.slots,
   };
 };
 

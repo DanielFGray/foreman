@@ -34,9 +34,10 @@ import type {
 export const planFrom = (
   current: DispatchState,
   failed: ReadonlySet<string> = new Set(),
-  stale: ReadonlySet<string> = new Set(),
+  branchHolds: ReadonlyMap<string, string> = new Map(),
 ): Plan => {
   let free = freeSlots(current);
+  const reviewHolds = new Map<string, string>();
   let authorAsks = 0;
   const running = runningAt(current.placed);
 
@@ -88,7 +89,13 @@ export const planFrom = (
     if ((node.kind === "land" || node.kind === "done") && held(task)) continue;
     if (node.kind === "agent") {
       if (held(task) || !enters(task)) continue;
-      if (failed.has(task.id) || stale.has(task.id) || current.outOfQuota.has(task.id)) continue;
+      if (failed.has(task.id)) continue;
+      const branchHold = branchHolds.get(task.id);
+      if (node.role === "review" && branchHold !== undefined) {
+        reviewHolds.set(task.id, branchHold);
+        continue;
+      }
+      if (current.outOfQuota.has(task.id)) continue;
       if (worker && isBusy(worker)) continue;
     }
     // A check runs on the branch tip, so a live pane that can still commit
@@ -171,13 +178,24 @@ export const planFrom = (
       checks.push({ task, block: node });
     } else if (free > 0 && running.roomAt(task.project, node)) {
       free -= 1;
-      running.add(task.project, node);
+      running.add(task, node);
       if (intoCheckout(current.pipelines, task)) taken.set(task.project, task.id);
       dispatches.push({ role: node.role, task, block: node });
+    } else if (node.role === "review") {
+      const holders =
+        free > 0
+          ? running.holders(task.project, node)
+          : [
+              ...current.workers.filter(isBusy).map((worker) => worker.task),
+              ...dispatches.map(({ task }) => task.id),
+            ];
+      const limit = free > 0 ? ` at ${node.id}` : "";
+      const takenBy = holders.length ? ` (taken by ${holders.join(", ")})` : "";
+      reviewHolds.set(task.id, `no free slot${limit}${takenBy}`);
     }
   }
 
-  return { dispatches, lands, checks, asks };
+  return { dispatches, lands, checks, asks, reviewHolds };
 };
 
 /**

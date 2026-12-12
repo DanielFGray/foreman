@@ -314,6 +314,7 @@ export const noSeat = (
 
 /** A task and the workspace running it, if the multiplexer still has one. */
 export interface Active {
+  readonly reviewHold?: string;
   readonly task: Item;
   readonly worker: Worker | undefined;
   readonly kind: string | undefined;
@@ -469,6 +470,7 @@ export interface DispatchState {
 
 /** What one tick would start, land, check, and hold for the operator's approval. */
 export interface Plan {
+  readonly reviewHolds: ReadonlyMap<string, string>;
   readonly dispatches: ReadonlyArray<PlannedDispatch>;
   readonly checks: ReadonlyArray<PlannedCheck>;
   readonly lands: ReadonlyArray<PlannedLanding>;

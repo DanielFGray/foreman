@@ -1399,7 +1399,12 @@ describe("Repository landing onto a named branch", () => {
       detail: "develop, the branch this project's work lands on, does not exist",
     });
     // Nothing can be measured against a missing target, so the branch reads as work.
-    expect(await branchOf(here)).toMatchObject({ merged: false, empty: false, stale: undefined });
+    expect(await branchOf(here)).toMatchObject({
+      merged: false,
+      empty: false,
+      stale: undefined,
+      targetError: "develop, the branch this project's work lands on, does not exist",
+    });
     await rm(root, { recursive: true, force: true });
   });
 
@@ -1460,7 +1465,12 @@ describe("Repository landing onto a named branch", () => {
     );
     expect(refused.detail).toBe(reason);
     // Nothing can be measured against no target, so the branch reads as work.
-    expect(await branchOf(here)).toMatchObject({ merged: false, empty: false, stale: undefined });
+    expect(await branchOf(here)).toMatchObject({
+      merged: false,
+      empty: false,
+      stale: undefined,
+      targetError: reason,
+    });
     await rm(root, { recursive: true, force: true });
   });
 

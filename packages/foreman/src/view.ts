@@ -416,7 +416,7 @@ const yoursRow = (task: Item, state: FleetState): ColumnRow => ({
 // The kind is shown rather than the project: in the middle columns the question
 // is which model is on the work, and the project is already visible upstream.
 const activeRow = (
-  { task, worker, kind }: Active,
+  { task, worker, kind, reviewHold }: Active,
   column: "working" | "review",
   state: FleetState,
 ): ColumnRow => {
@@ -442,6 +442,7 @@ const activeRow = (
           ? undefined
           : `at ${step}`,
       worker === undefined ? idleOf(task, state) : undefined,
+      reviewHold,
       holdOf(task, state),
     ]),
     task,

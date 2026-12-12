@@ -895,6 +895,39 @@ const exit = (world: World, id: string, name: string, role?: AgentRole) =>
   );
 
 describe("Dispatcher tick", () => {
+  test("waiting reviews name the missing target, conflict or worker taking the last slot", async () => {
+    const tasks = ["missing", "stale", "waiting"].map((id) =>
+      item(id, "in_progress", [], "test", [authorDone("cheap")]),
+    );
+    const world = new World(...tasks, item("manual", "in_progress", []));
+    for (const { id } of tasks) {
+      const branch = `foreman/${id}`;
+      world.branches.set(branch, {
+        branch,
+        tip: "c1",
+        merged: false,
+        empty: false,
+        stale: id === "stale" ? { paths: ["bun.lock"], modifyDelete: false } : undefined,
+        ...(id === "missing" ? { targetError: "base branch is missing" } : {}),
+      });
+    }
+    world.workers.set("manual", { ...worker("manual", "author", "working"), owner: "hand" });
+    const state = await Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(layerFor(world))),
+    );
+    const detail = (id: string) =>
+      rowsForView("review", state).find((row) => row.key === id)?.detail;
+    expect(detail("missing")).toContain("base branch is missing");
+    expect(detail("stale")).toContain("bun.lock");
+    expect(detail("waiting")).toContain("no free slot");
+    expect(detail("waiting")).toContain("manual");
+    world.workers.clear();
+    await tick(world);
+    expect(world.spawned).toEqual([["waiting", "review"]]);
+  });
+
   test("kills a live attempt, logs the reason, and requeues without climbing", async () => {
     const task = item("ts-kill", "in_progress", [], "test", [
       stoppedRun("cheap"),

@@ -244,6 +244,15 @@ export const dispatchFrom = (
 
   // Planned here, from the reading the gates read, so the asks a reading
   // shows and the dispatches fill makes are the same plan by construction.
+  const branchHolds = new Map<string, string>();
+  for (const { task, targetError } of branches) {
+    const item = underReview.get(task);
+    if (item && targetError !== undefined && workspaceOf(pipelines, item) !== "none")
+      branchHolds.set(task, targetError);
+  }
+  for (const row of stale) {
+    branchHolds.set(row.task.id, `stale branch conflicts in ${row.paths.join(", ")}`);
+  }
   const plan = planFrom(
     {
       workers,
@@ -259,7 +268,7 @@ export const dispatchFrom = (
       pullRequests,
     },
     failedIds,
-    new Set(stale.map((row) => row.task.id)),
+    branchHolds,
   );
 
   return {
@@ -276,7 +285,11 @@ export const dispatchFrom = (
     queue: ordered,
     yours,
     working: claimedActive,
-    ...reviews,
+    unbacked: reviews.unbacked,
+    review: reviews.review.map((active): Active => {
+      const reviewHold = plan.reviewHolds.get(active.task.id);
+      return reviewHold === undefined ? active : { ...active, reviewHold };
+    }),
     dispatches: plan.dispatches,
     lands: plan.lands,
     merging: new Set(
