@@ -116,7 +116,7 @@ failure. `opencode run` exits at once and loses the report, so a launch in
 that mode would have no wall but the screen.
 
 Settle reads a recorded wall before the screen (`onUsageWall`). The account
-is the stopped rung's (`providerOf`), as for a wall read off the screen, and
+is the stopped rung's (`accountOf`), as for a wall read off the screen, and
 the run ends `walled` through the same hand-off. A recorded wall also ends
 the stall grace at once: the grace waits for an operator who may steer an
 idle pane, and the harness has already said the run cannot go on.

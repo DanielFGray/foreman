@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Layer, Option } from "effect";
 import { LadderBoard } from "./ladder-board.ts";
-import { scratchStore, seed } from "./scratch-store.ts";
+import { scratchStore, seed, testLoginsLayer } from "./scratch-store.ts";
 
 const rig = readFileSync(join(import.meta.dir, "..", "e2e", "registry.sql"), "utf8");
 
@@ -15,7 +15,7 @@ afterAll(store.cleanup);
 const onBoard = <A, E>(use: (board: LadderBoard["Service"]) => Effect.Effect<A, E>) =>
   Effect.runPromise(
     Effect.scoped(
-      Layer.build(LadderBoard.layerOn(store.layer)).pipe(
+      Layer.build(LadderBoard.layerOn(store.layer, testLoginsLayer)).pipe(
         Effect.flatMap((context) => LadderBoard.use(use).pipe(Effect.provideContext(context))),
       ),
     ),

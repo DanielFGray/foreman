@@ -28,8 +28,6 @@ export interface DispatcherStateShape {
   readonly wake: Queue.Queue<void>;
   /** Why `gh` is not signed in, asked once when `run` starts. */
   readonly signedOut: Ref.Ref<Option.Option<string>>;
-  /** The blind-seat warning last logged. */
-  readonly lastBlind: Ref.Ref<string | undefined>;
   /** The GitHub repo of each project, cached per checkout. */
   readonly repoOf: Repos["repoOf"];
   /** The GitHub repo of a checkout, cached. */
@@ -59,7 +57,6 @@ export const makeDispatcherState = Effect.gen(function* () {
   const everProbed = yield* Ref.make(false);
   const wake = yield* Queue.sliding<void>(1);
   const signedOut = yield* Ref.make(Option.none<string>());
-  const lastBlind = yield* Ref.make<string | undefined>(undefined);
   return {
     fleet: fleetState,
     dispatchFailures,
@@ -67,7 +64,6 @@ export const makeDispatcherState = Effect.gen(function* () {
     everProbed,
     wake,
     signedOut,
-    lastBlind,
     repoOf,
     repoAt,
     platform,

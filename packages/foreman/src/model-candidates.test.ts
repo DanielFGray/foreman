@@ -30,10 +30,4 @@ describe("candidatesFrom", () => {
   test("a provider with no login offers nothing", () => {
     expect(candidatesFrom(catalog, [])).toEqual([]);
   });
-
-  test("codex bills the registry's openai-codex account", () => {
-    const openai: Catalog = { openai: { name: "OpenAI", models: { g: { tool_call: true } } } };
-    const [one] = candidatesFrom(openai, [{ harness: "codex", catalogProvider: "openai" }]);
-    expect([one?.provider, one?.modelsDev, one?.name]).toEqual(["openai-codex", "openai/g", "g"]);
-  });
 });

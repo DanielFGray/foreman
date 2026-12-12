@@ -5,7 +5,7 @@ import { connectionAt } from "tasks";
 import { idleFleet } from "./idle-fleet.ts";
 import { noQuota } from "./offline-host.ts";
 import { setProjectStep } from "./policy.ts";
-import { seedLadder } from "./scratch-store.ts";
+import { seedLadder, testLoginsLayer } from "./scratch-store.ts";
 import { movesFrom, TaskBoard } from "./task-board.ts";
 
 beforeAll(() => Effect.runPromise(seedLadder(world.tasksDb)));
@@ -14,9 +14,9 @@ beforeAll(() => Effect.runPromise(seedLadder(world.tasksDb)));
 const onBoard = <A, E>(use: (board: TaskBoard["Service"]) => Effect.Effect<A, E>) =>
   Effect.runPromise(
     Effect.scoped(
-      Layer.build(TaskBoard.layerOn(idleFleet, noQuota, connectionAt(world.tasksDb))).pipe(
-        Effect.flatMap((context) => TaskBoard.use(use).pipe(Effect.provideContext(context))),
-      ),
+      Layer.build(
+        TaskBoard.layerOn(idleFleet, noQuota, connectionAt(world.tasksDb), testLoginsLayer),
+      ).pipe(Effect.flatMap((context) => TaskBoard.use(use).pipe(Effect.provideContext(context)))),
     ),
   );
 

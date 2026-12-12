@@ -10,6 +10,7 @@
  * `version` and is encoded through a schema rather than whatever
  * `JSON.stringify` makes of the state.
  */
+import { accountView } from "./account.ts";
 import { DateTime, Effect, FileSystem, Option, Path, Schema as S } from "effect";
 import type { FleetState } from "./dispatcher/index.ts";
 import type { EpicProgress, Item } from "./records.ts";
@@ -75,7 +76,9 @@ export const publishedOf = (
       steps: stepModesFor(state.policy, name),
     })),
     accounts: state.providers.map((account) => ({
-      provider: account.provider,
+      account: account.account,
+      vendor: accountView(account.spends).vendor,
+      login: accountView(account.spends).login,
       plan: account.plan ?? null,
       unreadable: account.unreadable ?? null,
       windows: account.allowances.map(({ window, usedPercent, resetsAt }) => ({

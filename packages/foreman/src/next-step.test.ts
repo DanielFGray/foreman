@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spendsUnder } from "./scratch-store.ts";
 import { Option } from "effect";
 import type { Run } from "tasks";
 import { planFrom, reviewable } from "./dispatcher/index.ts";
@@ -36,7 +37,7 @@ const LADDER: Ladder = [
     harness: "test",
     level: 0,
     model: undefined,
-    provider: undefined,
+    spends: spendsUnder("test"),
     enabled: true,
     author: true,
     unmetered: false,
@@ -46,7 +47,7 @@ const LADDER: Ladder = [
     harness: "test",
     level: 1,
     model: undefined,
-    provider: undefined,
+    spends: spendsUnder("test"),
     enabled: true,
     author: true,
     unmetered: false,

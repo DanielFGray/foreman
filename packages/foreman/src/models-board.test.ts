@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { accountView, spendsAccount } from "./account.ts";
 import {
   columnsOf,
   dropsOf,
@@ -26,7 +27,12 @@ const rung = (name: string, level: number, enabled: boolean): RungStatus => ({
   slices: 0,
   succeeded: 0,
   avgRounds: null,
+  account: keyOf("p"),
 });
+
+/** A model on a key of `provider`, an account foreman has no name for. */
+const keyOf = (provider: string) =>
+  accountView(spendsAccount({ vendor: "other", provider, login: "key" }));
 
 const model = (id: string, provider: string, over: Partial<ModelEntry> = {}): ModelEntry => ({
   model: id,
@@ -34,6 +40,7 @@ const model = (id: string, provider: string, over: Partial<ModelEntry> = {}): Mo
   provider,
   modelsDev: null,
   retired: false,
+  account: keyOf(provider),
   ...over,
 });
 
@@ -48,7 +55,9 @@ const board: ModelBoard = {
     model("free", "q"),
     model("old", "q", { retired: true }),
   ],
-  reviewers: [{ name: "rev", model: "m/rev", harness: "pi", thinking: "high", provider: "q" }],
+  reviewers: [
+    { name: "rev", model: "m/rev", harness: "pi", thinking: "high", account: keyOf("q") },
+  ],
 };
 const columns = columnsOf(board);
 

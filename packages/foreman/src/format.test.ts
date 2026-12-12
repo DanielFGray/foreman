@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { quotaJson, resetsLabel, usedLabel, type QuotaReading } from "./format.ts";
 import type { Usage } from "./quota.ts";
+import { spendsAccount, unread } from "./account.ts";
 
 describe("resetsLabel", () => {
   // A fixed local noon, so an offset of hours never crosses midnight by chance.
@@ -31,18 +32,20 @@ describe("usedLabel", () => {
   });
 });
 
+const openai = spendsAccount({ vendor: "openai", login: "subscription" });
+
 const usage = (allowances: Usage["allowances"], plan?: string): Usage => ({
-  provider: "openai",
+  account: "openai subscription",
   plan,
   allowances,
 });
 
 describe("quotaJson", () => {
-  test("absolute resets only, with rungs, freeAt, unreadable and blind intact", () => {
+  test("names each account's vendor and login, with absolute resets, rungs and freeAt", () => {
     const readings: ReadonlyArray<QuotaReading> = [
       {
         _tag: "usage",
-        provider: "openai",
+        spends: openai,
         usage: usage(
           [
             { window: "rolling", usedPercent: 100, resetsAt: new Date("2026-09-07T04:30:00.000Z") },
@@ -51,28 +54,49 @@ describe("quotaJson", () => {
           "plus",
         ),
       },
-      { _tag: "unreadable", provider: "anthropic", detail: "oauth token expired" },
+      {
+        _tag: "unreadable",
+        spends: spendsAccount({ vendor: "anthropic", login: "subscription" }),
+        detail: "oauth token expired",
+      },
+      {
+        _tag: "unreadable",
+        spends: unread("codex login", "codex is not signed in", true),
+        detail: "codex is not signed in",
+      },
     ];
-    const report = JSON.parse(quotaJson(["mystery"], readings, (provider) => [provider]));
+    const report = JSON.parse(quotaJson(readings, (account) => [account]));
 
-    expect(report.blind).toEqual(["mystery"]);
-    expect(report.providers).toHaveLength(2);
+    expect(report.accounts).toHaveLength(3);
 
-    const openai = report.providers[0];
-    expect(openai.provider).toBe("openai");
-    expect(openai.plan).toBe("plus");
-    expect(openai.exhausted).toBe(true);
-    expect(openai.rungs).toEqual(["openai"]);
+    const first = report.accounts[0];
+    expect(first).toMatchObject({
+      account: "openai subscription",
+      vendor: "openai",
+      login: "subscription",
+      plan: "plus",
+      exhausted: true,
+      rungs: ["openai subscription"],
+    });
     // A spent account's freeAt is the last window to free it.
-    expect(openai.freeAt).toBe("2026-09-07T04:30:00.000Z");
-    expect(openai.allowances).toEqual([
+    expect(first.freeAt).toBe("2026-09-07T04:30:00.000Z");
+    expect(first.allowances).toEqual([
       { window: "rolling", usedPercent: 100, resetsAt: "2026-09-07T04:30:00.000Z" },
       { window: "monthly", usedPercent: 20, resetsAt: "2026-09-30T04:30:00.000Z" },
     ]);
 
-    expect(report.providers[1]).toEqual({
-      provider: "anthropic",
+    expect(report.accounts[1]).toEqual({
+      account: "anthropic subscription",
+      vendor: "anthropic",
+      login: "subscription",
       unreadable: "oauth token expired",
+    });
+    // An unread login names who holds it and why, and no vendor it cannot know.
+    expect(report.accounts[2]).toEqual({
+      account: "codex login",
+      vendor: null,
+      login: null,
+      unreadable: "codex is not signed in",
     });
   });
 
@@ -80,15 +104,13 @@ describe("quotaJson", () => {
     const readings: ReadonlyArray<QuotaReading> = [
       {
         _tag: "usage",
-        provider: "openai",
+        spends: openai,
         usage: usage([
           { window: "rolling", usedPercent: 20, resetsAt: new Date("2026-09-07T04:30:00.000Z") },
         ]),
       },
     ];
-    const report = JSON.parse(quotaJson([], readings, () => []));
-    const row = report.providers[0] as Record<string, unknown>;
-    expect(row.exhausted).toBe(false);
-    expect(row.freeAt).toBeNull();
+    const report = JSON.parse(quotaJson(readings, () => []));
+    expect(report.accounts[0]).toMatchObject({ exhausted: false, freeAt: null });
   });
 });

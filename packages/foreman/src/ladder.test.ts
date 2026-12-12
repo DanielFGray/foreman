@@ -1,28 +1,31 @@
 import { describe, expect, test } from "bun:test";
+import { spendsUnder } from "./scratch-store.ts";
 import { Array as Arr } from "effect";
+import { spendsName } from "./account.ts";
 import {
   authorFor,
   dispatchable,
   floorFor,
   highestFailure,
   type Ladder,
-  providerOf,
-  providersOf,
+  accountOf,
+  accountsOf,
   rankOf,
   levelSpent,
   rungsOn,
 } from "./ladder.ts";
 
+/** A rung spending the account its harness and model reach on the test logins. */
 const rung = (name: string, extra: Partial<Ladder[number]> = {}): Ladder[number] => ({
   name,
   harness: "opencode",
   model: undefined,
-  provider: undefined,
   level: 0,
   enabled: true,
   author: true,
   unmetered: false,
   ...extra,
+  spends: spendsUnder(extra.harness ?? "opencode", extra.model),
 });
 
 /** The rungs, each alone in its level, cheapest first: the ladder before levels. */
@@ -52,7 +55,7 @@ describe("authorFor", () => {
   test("steps over an account this same tick is already spending", () => {
     // The two cheapest rungs share one account and the third does not, so a burst
     // that took the cheapest again would run the whole tick off one wallet.
-    expect(authorFor(ladder, [], new Set(), new Set(["opencode"]))).toEqual({
+    expect(authorFor(ladder, [], new Set(), new Set(["opencode zen"]))).toEqual({
       _tag: "Dispatch",
       rung: top,
     });
@@ -219,46 +222,27 @@ describe("levelSpent", () => {
   });
 });
 
-describe("providerOf", () => {
-  test("reads the account off the model's provider prefix", () => {
-    expect(providerOf(cheap)).toBe("opencode");
+describe("accountOf", () => {
+  test("names the account the seat's login spends", () => {
+    expect(accountOf(cheap)).toBe("opencode zen");
+    expect(accountOf(top)).toBe("anthropic subscription");
   });
 
-  test("prefers what the config states over what the model implies", () => {
-    // The two can legitimately disagree: a gateway serves another vendor's
-    // model under its own account, and it is the account that has the quota.
-    expect(
-      providerOf(
-        rung("gateway", { model: "openrouter/gpt-5.6-luna", provider: "openrouter-work" }),
-      ),
-    ).toBe("openrouter-work");
-  });
-
-  test("names no account for a rung that is only a generic harness", () => {
-    // `opencode` running whatever it defaults to could be signed in to
-    // anything, so its account stays unnamed.
-    expect(providerOf(rung("top"))).toBeUndefined();
-  });
-
-  test("reads the claude account from the claude harness", () => {
-    // The claude binary is always signed into the claude.ai account, however
-    // it picks its model, so the harness names the account where the model
-    // does not.
-    expect(providerOf(rung("top", { harness: "claude" }))).toBe("anthropic");
-    expect(providerOf(rung("sonnet", { harness: "claude", model: "sonnet" }))).toBe("anthropic");
-  });
-
-  test("names no account for a model with no provider on the front", () => {
-    // A bare model id is the harness's own default provider, which the harness
-    // never tells us. Reading it as a provider called "gpt-5" would ask a
-    // question no probe can answer.
-    expect(providerOf(rung("bare", { model: "gpt-5" }))).toBeUndefined();
+  test("keys a seat whose login is unread by the login that holds it", () => {
+    // opencode running whatever it defaults to could be signed in to anything,
+    // so it is one unread key, never a guess at a vendor.
+    expect(accountOf(rung("bare"))).toBe("opencode login");
   });
 });
 
-describe("providersOf", () => {
+describe("accountsOf", () => {
+  const names = (ladder: Ladder) => accountsOf(ladder).map(spendsName);
+
   test("names each account once, however many rungs draw on it", () => {
-    expect(providersOf(ladder)).toEqual(["opencode", "anthropic"]);
+    expect(names([...ladder, rung("again", { model: "opencode/other", level: 3 })])).toEqual([
+      "opencode zen",
+      "anthropic subscription",
+    ]);
   });
 
   test("leaves out an account only a retired rung spends", () => {
@@ -269,7 +253,7 @@ describe("providersOf", () => {
       middle,
       rung("top", { harness: "claude", enabled: false }),
     ]);
-    expect(providersOf(retired)).toEqual(["opencode"]);
+    expect(names(retired)).toEqual(["opencode zen"]);
   });
 
   test("leaves out an account whose every rung is fed by a promotional pool", () => {
@@ -278,7 +262,7 @@ describe("providersOf", () => {
       rung("promo", { model: "opencode-go/ox-alpha-free", unmetered: true }),
       rung("sponsored", { model: "opencode-go/kimi-free", unmetered: true }),
     ]);
-    expect(providersOf(promo)).toEqual([]);
+    expect(names(promo)).toEqual([]);
   });
 
   test("still names an account that also has a metered rung", () => {
@@ -287,7 +271,7 @@ describe("providersOf", () => {
       rung("promo", { model: "opencode-go/ox-alpha-free", unmetered: true }),
       rung("metered", { model: "opencode-go/kimi-k2.5" }),
     ]);
-    expect(providersOf(mixed)).toEqual(["opencode-go"]);
+    expect(names(mixed)).toEqual(["opencode go"]);
   });
 });
 
@@ -295,8 +279,8 @@ describe("rungsOn", () => {
   test("names every rung a spent account stops", () => {
     // The point of the whole reading: one exhausted account takes out every
     // rung behind it, so climbing within it buys nothing.
-    expect(rungsOn(ladder, "opencode")).toEqual(["cheap", "middle"]);
-    expect(rungsOn(ladder, "anthropic")).toEqual(["top"]);
+    expect(rungsOn(ladder, "opencode zen")).toEqual(["cheap", "middle"]);
+    expect(rungsOn(ladder, "anthropic subscription")).toEqual(["top"]);
   });
 
   test("leaves out a rung the account's percentage does not describe", () => {
@@ -307,24 +291,21 @@ describe("rungsOn", () => {
       rung("promo", { model: "opencode-go/ox-alpha-free", unmetered: true }),
       rung("metered", { model: "opencode-go/kimi-k2.5" }),
     ]);
-    expect(rungsOn(promo, "opencode-go")).toEqual(["metered"]);
+    expect(rungsOn(promo, "opencode go")).toEqual(["metered"]);
   });
 
   test("stops nothing on an account whose rungs are all unmetered", () => {
     expect(
       rungsOn(
         [rung("promo", { model: "opencode-go/ox-alpha-free", unmetered: true })],
-        "opencode-go",
+        "opencode go",
       ),
     ).toEqual([]);
   });
 });
 
 describe("authorFor break", () => {
-  const peers = (): Ladder => [
-    rung("a", { model: "acct-a/m", provider: "acct-a" }),
-    rung("b", { model: "acct-b/m", provider: "acct-b" }),
-  ];
+  const peers = (): Ladder => [rung("a", { model: "acct-a/m" }), rung("b", { model: "acct-b/m" })];
   const pick = (ladder: Ladder, paced: string[]) => {
     const choice = authorFor(ladder, [], new Set(), new Set(), new Map(), new Set(paced));
     return choice._tag === "Dispatch" ? choice.rung.name : choice._tag;

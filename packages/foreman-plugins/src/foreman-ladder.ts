@@ -11,18 +11,21 @@
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { LadderBoard } from "foreman/ladder-board";
+import { Logins } from "foreman/logins";
 import { store } from "tasks";
 import { definePlugin, pluginService } from "./plugin-host.ts";
 
 /** The ladder board: the ladder and reviewers to read, and the verbs that edit them. */
 export const LadderEditor = pluginService<LadderBoard["Service"]>("foreman/LadderEditor");
 
-/** The plugin over the operator's task store, as `foreman` runs. */
-export const foremanLadder = () => ladderOver(LadderBoard.layerOn(store));
+/** The plugin over the operator's task store and this machine's logins, as `foreman` runs. */
+export const foremanLadder = () => ladderOver(LadderBoard.layerOn(store, Logins.layer));
 
-/** The plugin over a task store of the caller's (a test, a preview). */
-export const foremanLadderOn = (sql: Layer.Layer<SqlClient.SqlClient, unknown>) =>
-  ladderOver(LadderBoard.layerOn(sql));
+/** The plugin over a task store and logins of the caller's (a test, a preview). */
+export const foremanLadderOn = (
+  sql: Layer.Layer<SqlClient.SqlClient, unknown>,
+  logins: Layer.Layer<Logins>,
+) => ladderOver(LadderBoard.layerOn(sql, logins));
 
 const ladderOver = (board: Layer.Layer<LadderBoard, unknown>) =>
   definePlugin({

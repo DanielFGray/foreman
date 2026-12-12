@@ -47,6 +47,12 @@ describe("foreman models add", () => {
             provider: "opencode",
             modelsDev: null,
             retired: false,
+            account: {
+              name: "opencode zen",
+              vendor: "opencode",
+              login: "zen",
+              unreadable: null,
+            },
           },
         ]);
 

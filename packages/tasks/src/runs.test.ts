@@ -568,8 +568,8 @@ describe("the reviewers migration", () => {
         yield* sql.unsafe(`ALTER TABLE models ADD COLUMN council INTEGER NOT NULL DEFAULT 0`);
         yield* sql.unsafe(`UPDATE models SET council = 1 WHERE model IN ('m1', 'm2')`);
         yield* sql.unsafe(`ALTER TABLE ladder ADD COLUMN review INTEGER NOT NULL DEFAULT 1`);
-        yield* sql.unsafe(`INSERT INTO ladder (rank, level, rung, model, provider, review) VALUES
-          (1, 1, 'cheap', 'm3', NULL, 1), (2, 2, 'dear', 'm1', 'acct', 0), (3, 3, 'dearer', 'm1', NULL, 1)`);
+        yield* sql.unsafe(`INSERT INTO ladder (rank, level, rung, model, review) VALUES
+          (1, 1, 'cheap', 'm3', 1), (2, 2, 'dear', 'm1', 0), (3, 3, 'dearer', 'm1', 1)`);
         yield* sql.unsafe(`DROP TABLE reviewers`);
         yield* sql.unsafe(rewindTo("reviewers"));
       }),
@@ -581,8 +581,7 @@ describe("the reviewers migration", () => {
           reviewer: string;
           model: string;
           thinking: string;
-          provider: string | null;
-        }>`SELECT reviewer, model, thinking, provider FROM reviewers ORDER BY reviewer`;
+        }>`SELECT reviewer, model, thinking FROM reviewers ORDER BY reviewer`;
         const columns = yield* sql<{ name: string }>`
           SELECT name FROM pragma_table_info('models')
           UNION ALL SELECT name FROM pragma_table_info('ladder')`;
@@ -591,8 +590,8 @@ describe("the reviewers migration", () => {
       }),
     );
     expect(after.reviewers).toEqual([
-      { reviewer: "dear", model: "m1", thinking: "low", provider: "acct" },
-      { reviewer: "m2", model: "m2", thinking: "medium", provider: null },
+      { reviewer: "dear", model: "m1", thinking: "low" },
+      { reviewer: "m2", model: "m2", thinking: "medium" },
     ]);
     expect(after.columns).not.toContain("council");
     expect(after.columns).not.toContain("review");
@@ -641,6 +640,57 @@ describe("the price class migration", () => {
       { model: "m2", rung: null },
     ]);
     expect(after.reviewers).toEqual([{ reviewer: "dear" }]);
+  });
+});
+
+describe("the seat provider migration", () => {
+  test("drops the provider a rung or reviewer stated, and keeps the seats and the model's", async () => {
+    const file = join(dir, `store-${++files}.db`);
+    const at = <A, E>(use: Effect.Effect<A, E, SqlClient>) =>
+      Effect.runPromise(use.pipe(Effect.provide(connectionAt(file))));
+    await at(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient;
+        // The store as migration 0016 left it: a hand-typed account on each seat.
+        yield* sql.unsafe(`ALTER TABLE ladder ADD COLUMN provider TEXT`);
+        yield* sql.unsafe(`ALTER TABLE reviewers ADD COLUMN provider TEXT`);
+        yield* sql.unsafe(
+          `INSERT INTO pools (pool, harness, provider_default) VALUES ('P', 'codex', 'openai')`,
+        );
+        yield* sql.unsafe(`INSERT INTO models (model, provider, pool, harness, limit_scope)
+          VALUES ('m1', 'openai', 'P', 'codex', 'pool')`);
+        yield* sql.unsafe(`INSERT INTO ladder (rank, level, rung, model, provider)
+          VALUES (1, 1, 'cheap', 'm1', 'openai-codex')`);
+        yield* sql.unsafe(`INSERT INTO reviewers (reviewer, model, provider)
+          VALUES ('deep', 'm1', 'openai-codex')`);
+        yield* sql.unsafe(rewindTo("no_seat_provider"));
+      }),
+    );
+    const after = await at(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient;
+        const columnsOf = (table: string) =>
+          sql<{ name: string }>`SELECT name FROM pragma_table_info(${table})`.pipe(
+            Effect.map((rows) => rows.map((row) => row.name)),
+          );
+        return {
+          ladder: yield* columnsOf("ladder"),
+          reviewers: yield* columnsOf("reviewers"),
+          status: yield* columnsOf("model_status"),
+          rungs: yield* sql<{ rung: string }>`SELECT rung FROM ladder`,
+          readers: yield* sql<{ reviewer: string }>`SELECT reviewer FROM reviewers`,
+          models: yield* sql<{ model: string; provider: string }>`
+            SELECT model, provider FROM model_status`,
+        };
+      }),
+    );
+    expect(after.ladder).not.toContain("provider");
+    expect(after.reviewers).not.toContain("provider");
+    expect(after.status).not.toContain("rung_provider");
+    expect(after.rungs).toEqual([{ rung: "cheap" }]);
+    expect(after.readers).toEqual([{ reviewer: "deep" }]);
+    // The model's provider is its catalog identity, which herd reads; it stays.
+    expect(after.models).toEqual([{ model: "m1", provider: "openai" }]);
   });
 });
 

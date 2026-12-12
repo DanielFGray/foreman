@@ -9,7 +9,6 @@
  * model id.
  */
 
-import { CODEX_ACCOUNT } from "./provider.ts";
 import { Context, Effect, FileSystem, Layer, Option, Schema as S } from "effect";
 import { HttpClient } from "effect/http";
 import { catalogLayer, loadCatalog, type Catalog } from "./model-advice-catalog.ts";
@@ -71,7 +70,7 @@ export const candidatesFrom = (
         {
           model,
           harness: login.harness,
-          provider: registryProviderOf(login),
+          provider: login.catalogProvider,
           pool: provider.name ?? login.catalogProvider,
           modelsDev: `${login.catalogProvider}/${bare}`,
           name: entry.name ?? bare,
@@ -79,10 +78,6 @@ export const candidatesFrom = (
       ];
     });
   });
-
-/** The registry names codex's openai account `openai-codex`; every other provider keeps its catalog id. */
-const registryProviderOf = (login: Login): string =>
-  login.harness === "codex" ? CODEX_ACCOUNT.registry : login.catalogProvider;
 
 /**
  * The accounts the operator is signed in to. opencode names each integration
@@ -104,6 +99,6 @@ export const readLogins = (
     return [
       ...held.map((catalogProvider) => ({ harness: "opencode", catalogProvider })),
       ...(claude ? [{ harness: "claude", catalogProvider: "anthropic" }] : []),
-      ...(codex ? [{ harness: "codex", catalogProvider: CODEX_ACCOUNT.quota }] : []),
+      ...(codex ? [{ harness: "codex", catalogProvider: "openai" }] : []),
     ];
   });

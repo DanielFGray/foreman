@@ -103,7 +103,7 @@ describe("the reviewers", () => {
             model: "opencode/claude-sonnet-5",
             harness: "opencode",
             thinking: "high",
-            provider: "opencode",
+            account: { name: "opencode zen", vendor: "opencode", login: "zen", unreadable: null },
             args: ["--model", "opencode/claude-sonnet-5"],
           },
         ]);

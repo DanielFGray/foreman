@@ -645,13 +645,13 @@ const heldRow = (held: Held): ColumnRow => ({
  * One account and what it has left, spent or healthy or unreadable.
  *
  * The label names the state when the state is news — out of quota, unreadable —
- * and is otherwise just the provider, because an account with room is the
+ * and is otherwise just the account, because an account with room is the
  * ordinary case rather than anything to say. The second line is the full
  * accounting: every window with its own reset, and the rungs a spent account
  * stops, which is the answer to "what do I move off this account".
  */
 const quotaRow = (provider: Provider): ColumnRow => {
-  const name = `${provider.provider}${provider.plan === undefined ? "" : ` [${provider.plan}]`}`;
+  const name = `${provider.account}${provider.plan === undefined ? "" : ` [${provider.plan}]`}`;
   const news =
     provider.unreadable !== undefined
       ? "unreadable"
@@ -665,7 +665,7 @@ const quotaRow = (provider: Provider): ColumnRow => {
   const stopped = exhausted(provider) && seats.length > 0 ? `  ·  stops: ${seats.join(", ")}` : "";
   return {
     column: "quota",
-    key: provider.provider,
+    key: provider.account,
     label: news.length > 0 ? `${news}  ${name}` : name,
     detail:
       provider.unreadable ??

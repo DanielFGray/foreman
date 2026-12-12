@@ -8,7 +8,7 @@ import type { TraceRequest } from "./trace-request.ts";
 import type { Run } from "tasks";
 import { type BlockSeat, NO_SEATS, seatAt } from "./agent-rung.ts";
 import { wallAccountOf } from "./harness.ts";
-import { providerOf, type Seat } from "./ladder.ts";
+import type { Seat } from "./ladder.ts";
 import {
   type AgentNode,
   type CommandNode,
@@ -256,7 +256,7 @@ const startOf = (
     harness: rung.harness,
     model: rung.model,
     rung: rung.name,
-    provider: providerOf(rung),
+    spends: rung.spends,
     role: block.role,
     node: block.id,
     commit: block.role === "review" ? task.tip : undefined,

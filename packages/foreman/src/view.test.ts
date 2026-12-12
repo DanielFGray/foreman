@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spendsAccount, spendsName, type Spends } from "./account.ts";
 import type { Active, FleetState, Held, Provider } from "./dispatcher/index.ts";
 import type { Usage } from "./quota.ts";
 import type { Worker, WorkerState } from "./fleet.ts";
@@ -93,12 +94,25 @@ const held = (project: string, reason: Held["reason"], detail: string): Held => 
   detail,
 });
 
+/** The reading of the account `spends` names, as the tick folds it for the view. */
 const provider = (
-  usage: Usage,
+  spends: Spends,
+  usage: Omit<Usage, "account">,
   rungs: ReadonlyArray<string> = [],
   unreadable: string | undefined = undefined,
   reviewers: ReadonlyArray<string> = [],
-): Provider => ({ ...usage, rungs, reviewers, unreadable, onBreak: undefined });
+): Provider => ({
+  account: spendsName(spends),
+  spends,
+  ...usage,
+  rungs,
+  reviewers,
+  unreadable,
+  onBreak: undefined,
+});
+
+const GO = spendsAccount({ vendor: "opencode", login: "go" });
+const OPENAI = spendsAccount({ vendor: "openai", login: "subscription" });
 
 // A real description is several paragraphs, and the pane wraps and scrolls
 // rather than truncating, so the assertion is that every line survives.
@@ -503,22 +517,20 @@ describe("actionsFor", () => {
 });
 
 describe("quota view and accounts", () => {
-  const spent: Usage = {
-    provider: "opencode-go",
+  const spent: Omit<Usage, "account"> = {
     plan: undefined,
     allowances: [
       { window: "rolling", usedPercent: 0, resetsAt: new Date(Date.now() + 3_600_000) },
       { window: "monthly", usedPercent: 100, resetsAt: new Date(Date.now() + 2 * 86_400_000) },
     ],
   };
-  const spare: Usage = {
-    provider: "openai",
+  const spare: Omit<Usage, "account"> = {
     plan: "plus",
     allowances: [{ window: "primary (1w)", usedPercent: 29, resetsAt: undefined }],
   };
   const withQuota: FleetState = {
     ...state,
-    providers: [provider(spent, ["pro", "sonnet"]), provider(spare, ["plus"])],
+    providers: [provider(GO, spent, ["pro", "sonnet"]), provider(OPENAI, spare, ["plus"])],
   };
 
   test("a spent account is the last thing in attention", () => {
@@ -531,7 +543,7 @@ describe("quota view and accounts", () => {
   test("an account with room is not an attention row", () => {
     expect(
       rowsForView("attention", withQuota).some(
-        (each) => each.column === "quota" && each.key === "openai",
+        (each) => each.column === "quota" && each.key === "openai subscription",
       ),
     ).toBe(false);
   });
@@ -541,10 +553,10 @@ describe("quota view and accounts", () => {
     // out, or to move the work onto a rung spending a different account — and
     // which rungs those are.
     const row = rowsForView("attention", withQuota).find(
-      (each) => each.column === "quota" && each.key === "opencode-go",
+      (each) => each.column === "quota" && each.key === "opencode go",
     );
     expect(row?.label).toContain("out of quota");
-    expect(row?.label).toContain("opencode-go");
+    expect(row?.label).toContain("opencode go");
     expect(row?.detail).toContain("monthly 100%");
     expect(row?.detail).toContain("resets in 2d");
     expect(row?.detail).toContain("stops: pro, sonnet");
@@ -553,7 +565,7 @@ describe("quota view and accounts", () => {
   test("a spent account names the reviewers it stops as reviewers", () => {
     const reading: FleetState = {
       ...withQuota,
-      providers: [provider(spent, ["sonnet"], undefined, ["sonnet"])],
+      providers: [provider(GO, spent, ["sonnet"], undefined, ["sonnet"])],
     };
     const row = rowsForView("attention", reading).find((each) => each.column === "quota");
     expect(row?.detail).toContain("stops: sonnet, reviewer sonnet");
@@ -567,10 +579,10 @@ describe("quota view and accounts", () => {
     };
     const resting: FleetState = {
       ...state,
-      providers: [{ ...provider(spare, ["plus"]), onBreak }],
+      providers: [{ ...provider(OPENAI, spare, ["plus"]), onBreak }],
     };
     const [row] = rowsForView("quota", resting);
-    expect(row?.label).toBe("on break  openai [plus]");
+    expect(row?.label).toBe("on break  openai subscription [plus]");
     expect(row?.detail).toContain("on break until");
     expect(row?.detail).toContain("seven_day 12% used, 5% elapsed");
     // It interrupts: attention carries it as it carries a spent account.
@@ -579,16 +591,17 @@ describe("quota view and accounts", () => {
 
   test("the quota view lists every account, healthy and spent", () => {
     const rows = rowsForView("quota", withQuota);
-    expect(rows.map((each) => each.key)).toEqual(["opencode-go", "openai"]);
+    expect(rows.map((each) => each.key)).toEqual(["opencode go", "openai subscription"]);
     expect(rows[0]?.label).toContain("out of quota");
     // An account with room is just itself: the windows carry the story.
-    expect(rows[1]?.label).toBe("openai [plus]");
+    expect(rows[1]?.label).toBe("openai subscription [plus]");
     expect(rows[1]?.detail).toContain("primary (1w) 29%");
   });
 
   test("an unreadable account is a quota-view row that attention passes over", () => {
     const broken = provider(
-      { provider: "anthropic", plan: undefined, allowances: [] },
+      spendsAccount({ vendor: "anthropic", login: "subscription" }),
+      { plan: undefined, allowances: [] },
       ["claude"],
       "oauth token expired — run claude once",
     );

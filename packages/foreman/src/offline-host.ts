@@ -2,10 +2,12 @@ import { Effect, Layer } from "effect";
 import { Machine } from "./machine.ts";
 import { Prompts } from "./prompt.ts";
 import { Quota } from "./quota.ts";
+import { spendsName, type Spends } from "./account.ts";
 
 /** A Quota that reports no allowance and asks no provider, so a test never reaches the network. */
 export const noQuota = Layer.succeed(Quota, {
-  usage: (provider: string) => Effect.succeed({ provider, plan: undefined, allowances: [] }),
+  usage: (spends: Spends) =>
+    Effect.succeed({ account: spendsName(spends), plan: undefined, allowances: [] }),
 });
 
 /**

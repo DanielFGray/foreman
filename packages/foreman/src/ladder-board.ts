@@ -27,6 +27,7 @@ import {
 import { Refused } from "./errors.ts";
 import { BoardReviewer, ModelEntry, RungStatus, type RungPlace } from "./models-board.ts";
 import { readRows, Registry, writeRows } from "./registry.ts";
+import type { Logins } from "./logins.ts";
 import { reviewersAdd, reviewersRemove, reviewersThinking } from "./reviewers-command.ts";
 
 /** A ladder write was refused or failed: the verb's own reason, which names what to fix. */
@@ -67,12 +68,12 @@ export class LadderBoard extends Context.Service<LadderBoard>()("LadderBoard", {
         rungs: document.rungs,
         models: document.models,
         reviewers: document.reviewers.map(
-          ({ name, model, harness, thinking, provider }): BoardReviewer => ({
+          ({ name, model, harness, thinking, account }): BoardReviewer => ({
             name,
             model,
             harness,
             thinking,
-            provider,
+            account,
           }),
         ),
       })),
@@ -156,7 +157,7 @@ export class LadderBoard extends Context.Service<LadderBoard>()("LadderBoard", {
       readonly name: string;
       readonly model: string;
       readonly thinking: Option.Option<string>;
-    }) => reviewersAdd({ ...input, provider: Option.none() }).pipe(Effect.asVoid, failing);
+    }) => reviewersAdd(input).pipe(Effect.asVoid, failing);
 
     /** `foreman reviewers remove`. */
     const removeReviewer = (name: string) => reviewersRemove({ name }).pipe(Effect.asVoid, failing);
@@ -181,7 +182,14 @@ export class LadderBoard extends Context.Service<LadderBoard>()("LadderBoard", {
     };
   }),
 }) {
-  /** Over the task store `sql` names; a test passes a scratch store. */
-  static readonly layerOn = <E, R>(sql: Layer.Layer<SqlClient.SqlClient, E, R>) =>
-    Layer.effect(this, this.make).pipe(Layer.provide(Registry.layerSql), Layer.provide(sql));
+  /** Over the task store `sql` names and the logins `logins` reads; a test passes scratch ones. */
+  static readonly layerOn = <E, R, LE, LR>(
+    sql: Layer.Layer<SqlClient.SqlClient, E, R>,
+    logins: Layer.Layer<Logins, LE, LR>,
+  ) =>
+    Layer.effect(this, this.make).pipe(
+      Layer.provide(Registry.layerSql),
+      Layer.provide(sql),
+      Layer.provide(logins),
+    );
 }

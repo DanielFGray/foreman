@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spendsAccount } from "./account.ts";
 import { DateTime, Option, Schema as S } from "effect";
 import type { BoardColumn } from "./board-columns.ts";
 import { EMPTY_FLEET, placementIn, type FleetState } from "./dispatcher/index.ts";
@@ -195,7 +196,8 @@ describe("the task board", () => {
     const published = board([], {
       providers: [
         {
-          provider: "anthropic",
+          account: "anthropic subscription",
+          spends: spendsAccount({ vendor: "anthropic", login: "subscription" }),
           plan: "max",
           allowances: [
             { window: "5h", usedPercent: 40, resetsAt: new Date("2026-11-03T12:00:00Z") },
@@ -210,7 +212,9 @@ describe("the task board", () => {
     });
     expect(published.accounts).toEqual([
       {
-        provider: "anthropic",
+        account: "anthropic subscription",
+        vendor: "anthropic",
+        login: "subscription",
         plan: "max",
         unreadable: null,
         windows: [

@@ -1,16 +1,10 @@
 import { DateTime, Effect, Fiber, Option, Ref, SubscriptionRef } from "effect";
 import { Registry } from "../registry.ts";
 import { breakOf, Quota } from "../quota.ts";
-import {
-  dispatchable as dispatchableRungs,
-  ladderProblem,
-  type Ladder,
-  providerOf,
-  providersOf,
-  rungsOn,
-  seatsOn,
-} from "../ladder.ts";
-import { type Reviewer, type Seats } from "../reviewers.ts";
+import { accountsOf, ladderProblem, rungsOn, seatsOn } from "../ladder.ts";
+import { type Seats } from "../reviewers.ts";
+import { spendsName } from "../account.ts";
+import { Logins } from "../logins.ts";
 import { Settings } from "../config.ts";
 import { Records } from "../records.ts";
 import { Repository } from "../repository.ts";
@@ -56,13 +50,13 @@ export const makeReading = Effect.gen(function* () {
   const fleet = yield* Fleet;
   const quota = yield* Quota;
   const registry = yield* Registry;
+  const logins = yield* Logins;
   const dispatcherState = yield* DispatcherState;
   const state = dispatcherState.fleet;
   const repoAt = dispatcherState.repoAt;
   const everProbed = dispatcherState.everProbed;
   const dispatchFailures = dispatcherState.dispatchFailures;
   const landingHolds = dispatcherState.landingHolds;
-  const lastBlind = dispatcherState.lastBlind;
   const { publishPolicy } = yield* makePolicyModule;
   const { observe } = yield* makeWorld;
   const { eachProject } = yield* makeWorkspaces;
@@ -98,8 +92,7 @@ export const makeReading = Effect.gen(function* () {
       // network request every poll to explain a halt that has another cause.
       // The policy is the previous reading's: a pause takes one poll to stop
       // the probes, and the probe is all that lags.
-      const previousPolicy = (yield* SubscriptionRef.get(state)).policy;
-      const wanted = modeOf(previousPolicy) === "running" || !(yield* Ref.get(everProbed));
+      const wanted = yield* probeWanted;
       if (wanted) yield* Ref.set(everProbed, true);
       const probing = yield* Effect.forkChild(
         wanted ? readProviders(seats) : Effect.succeed<ReadonlyArray<Provider>>([]),
@@ -125,26 +118,14 @@ export const makeReading = Effect.gen(function* () {
     });
 
   /**
-   * A rung or reviewer whose account cannot be named is dispatched blind:
-   * foreman cannot ask whether it has room left, so the fleet learns it is
-   * out of quota by spending a run on it. Not an error, and the operator is
-   * the one who can say which plan a bare harness is signed in to, so the
-   * warning names the seats. Logged when the set changes, not every poll.
+   * Whether this tick reads the accounts: while the fleet runs, and once at
+   * the start so the first reading has them. The policy is the previous
+   * reading's, so a pause takes one poll to stop the probes.
    */
-  const warnBlind = (ladder: Ladder, reviewers: ReadonlyArray<Reviewer>) =>
-    Effect.gen(function* () {
-      const blind = [...dispatchableRungs(ladder), ...reviewers]
-        .filter((seat) => providerOf(seat) === undefined)
-        .map((seat) => `"${seat.name}"`);
-      const note = blind.length === 0 ? undefined : blind.join(", ");
-      if (note === (yield* Ref.get(lastBlind))) return;
-      yield* Ref.set(lastBlind, note);
-      if (note !== undefined) {
-        yield* Effect.logWarning(
-          `no provider derivable for ${note} in the registry — set "provider" on each so foreman can read its remaining quota before dispatching`,
-        );
-      }
-    });
+  const probeWanted = Effect.gen(function* () {
+    const previousPolicy = (yield* SubscriptionRef.get(state)).policy;
+    return modeOf(previousPolicy) === "running" || !(yield* Ref.get(everProbed));
+  });
 
   /** A registry that cannot be read refuses as an unusable ladder does, naming the read. */
   const registryUnreadable = (error: RegistryError) =>
@@ -170,8 +151,13 @@ export const makeReading = Effect.gen(function* () {
    * reviewer edit reach the next dispatch with no restart, and serve keeps
    * running when the ladder cannot dispatch.
    */
-  const readSeats = seatsNow.pipe(
-    Effect.tap(({ ladder, reviewers }) => warnBlind(ladder, reviewers)),
+  const readSeats = Effect.gen(function* () {
+    // The logins are read with the allowances, once per tick that reads them:
+    // a login changes on the order of days, so a tick that does not probe
+    // keeps the accounts the last probing tick derived.
+    if (yield* probeWanted) yield* logins.expire;
+    return yield* seatsNow;
+  }).pipe(
     Effect.map((seats): SeatsReading => ({ _tag: "Usable", seats })),
     Effect.catchTag("Refused", (refused) =>
       Effect.succeed<SeatsReading>({ _tag: "Unusable", reason: refused.detail }),
@@ -204,22 +190,24 @@ export const makeReading = Effect.gen(function* () {
   /**
    * What each account behind the ladder has left of its allowance.
    *
-   * A provider foreman could not read is carried to the dashboard but never
-   * counted as spent: an unreachable usage endpoint is foreman's own network
-   * trouble, and stopping the fleet on it would be the opposite of what the
-   * gate is for. Its rungs stay dispatchable and an agent meets the wall
-   * itself.
+   * An account foreman could not read, its login included, is carried to the
+   * dashboard but never counted as spent: an unreachable usage endpoint is
+   * foreman's own network trouble, and stopping the fleet on it would be the
+   * opposite of what the gate is for. Its rungs stay dispatchable and an
+   * agent meets the wall itself.
    */
   const readProviders = (seats: Seats) =>
     Effect.flatMap(DateTime.now, (stamp) => {
       const now = DateTime.toDate(stamp);
       return Effect.forEach(
-        providersOf(seats.ladder, seats.reviewers),
-        (provider) =>
-          quota.usage(provider).pipe(
+        accountsOf(seats.ladder, seats.reviewers),
+        (spends) => {
+          const provider = spendsName(spends);
+          return quota.usage(spends).pipe(
             Effect.map((usage): Provider => ({
               onBreak: breakOf(usage, now),
-              provider,
+              account: provider,
+              spends,
               plan: usage.plan,
               allowances: usage.allowances,
               rungs: rungsOn(seats.ladder, provider),
@@ -236,7 +224,8 @@ export const makeReading = Effect.gen(function* () {
                 : Effect.logWarning(`quota unreadable for ${provider}: ${error.detail}`)
               ).pipe(
                 Effect.as<Provider>({
-                  provider,
+                  account: provider,
+                  spends,
                   plan: undefined,
                   allowances: [],
                   rungs: rungsOn(seats.ladder, provider),
@@ -246,7 +235,8 @@ export const makeReading = Effect.gen(function* () {
                 }),
               ),
             ),
-          ),
+          );
+        },
         { concurrency: "unbounded" },
       );
     });

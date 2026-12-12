@@ -6,7 +6,7 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Option } from "effect";
-import { providerOf, type Seat } from "./ladder.ts";
+import { accountOf, type Seat } from "./ladder.ts";
 
 /** A program to start: its argv and the environment it needs on top. */
 export interface Launch {
@@ -164,7 +164,7 @@ export const hitWall = (kind: string, screen: string): Option.Option<string> => 
  * below. On any other rung a wall reads as an ordinary stop.
  */
 export const wallAccountOf = (rung: Seat): string | undefined =>
-  wallTexts(rung.harness).length > 0 ? providerOf(rung) : undefined;
+  wallTexts(rung.harness).length > 0 ? accountOf(rung) : undefined;
 
 /**
  * How many non-blank lines at the bottom of a screen are read for a wall. A

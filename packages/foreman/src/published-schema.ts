@@ -14,7 +14,7 @@ import { VIEWS } from "./view-names.ts";
  * Bumped whenever a field a reader relies on changes meaning or goes away.
  * The herdr-app Foreman pane (`packages/foreman-herdr/foreman/main.js`) checks it.
  */
-export const PUBLISHED_VERSION = 9;
+export const PUBLISHED_VERSION = 10;
 
 /**
  * The views the file carries: foreman's own. The queue is read on demand, not
@@ -171,13 +171,18 @@ export const Published = S.Struct({
     }),
   ),
   /**
-   * Each account the ladder and the reviewers draw on, with the rungs and the
-   * reviewers it pays for. The quota rows describe the same accounts by
-   * `provider`.
+   * Each account the ladder and the reviewers draw on, derived from the
+   * harnesses' logins, with the rungs and the reviewers it pays for. The quota
+   * rows describe the same accounts by `account`.
    */
   accounts: S.Array(
     S.Struct({
-      provider: S.String,
+      /** The account's name, such as `anthropic subscription`, or the login that could not be read. */
+      account: S.String,
+      /** The vendor, or the provider id opencode names; null when the login could not be read. */
+      vendor: S.NullOr(S.String),
+      /** The kind of login (`subscription`, `key`, `go`, ...); null when the login could not be read. */
+      login: S.NullOr(S.String),
       plan: S.NullOr(S.String),
       /** Why the account's usage could not be read; its windows are then empty. */
       unreadable: S.NullOr(S.String),

@@ -137,8 +137,8 @@ export const factoryOf = (
     boxes,
     links,
     alerts: alertsOf(reading, new Set(tokens.map((token) => token.key))),
-    meters: reading.accounts.map(({ provider, plan, unreadable, windows }) => ({
-      provider,
+    meters: reading.accounts.map(({ account, plan, unreadable, windows }) => ({
+      account,
       plan,
       unreadable,
       windows: [...windows],

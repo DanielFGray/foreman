@@ -9,7 +9,9 @@ import { settingsLayer, Settings } from "./config.ts";
 import { Paths } from "./paths.ts";
 import { Registry, readLadder, readReviewers } from "./registry.ts";
 import { breakLabel, resetsLabel, quotaJson, usedLabel } from "./format.ts";
-import { dispatchable, providerOf, providersOf, rungsOn } from "./ladder.ts";
+import { accountsOf, rungsOn } from "./ladder.ts";
+import { spendsName } from "./account.ts";
+import { Logins } from "./logins.ts";
 import { breakOf, exhausted, freeAt, Quota } from "./quota.ts";
 import { VERSION } from "./telemetry.ts";
 import { doctorCommand } from "./doctor-command.ts";
@@ -62,20 +64,17 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     const reviewers = yield* readReviewers;
     const quota = yield* Quota;
 
-    const blind = dispatchable(ladder)
-      .filter((rung) => providerOf(rung) === undefined)
-      .map((rung) => rung.name);
-    const rungsOf = (provider: string) => rungsOn(ladder, provider);
+    const rungsOf = (account: string) => rungsOn(ladder, account);
 
     const readings = yield* Effect.forEach(
-      providersOf(ladder, reviewers),
-      (provider) =>
-        quota.usage(provider).pipe(
-          Effect.map((usage) => ({ _tag: "usage", provider, usage }) as const),
+      accountsOf(ladder, reviewers),
+      (spends) =>
+        quota.usage(spends).pipe(
+          Effect.map((usage) => ({ _tag: "usage", spends, usage }) as const),
           Effect.catchTag("QuotaError", (error) =>
             Effect.succeed({
               _tag: "unreadable",
-              provider,
+              spends,
               detail: error.detail,
             } as const),
           ),
@@ -84,26 +83,20 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     );
 
     if (json) {
-      yield* Console.log(quotaJson(blind, readings, rungsOf));
+      yield* Console.log(quotaJson(readings, rungsOf));
       return;
-    }
-
-    if (blind.length > 0) {
-      yield* Console.log(
-        `no provider derivable for ${blind.join(", ")} — add "provider" to each rung to have its quota read`,
-      );
     }
 
     for (const reading of readings) {
       if (reading._tag === "usage") {
         const resets = freeAt(reading.usage);
         const onBreak = breakOf(reading.usage, new Date());
-        const width = Math.max(...reading.usage.allowances.map((a) => a.window.length));
+        const width = Math.max(...reading.usage.allowances.map((one) => one.window.length));
         yield* Console.log(
           [
             // The rungs are named only when the account stops them: that list
             // is what to move off it, and an account with room stops nothing.
-            `${reading.provider}${reading.usage.plan === undefined ? "" : ` [${reading.usage.plan}]`}  ${exhausted(reading.usage) ? `OUT OF QUOTA — resets ${resets === undefined ? "unknown" : resetsLabel(resets)}  stops ${rungsOf(reading.provider).join(", ")}` : onBreak === undefined ? "ok" : breakLabel(onBreak)}`,
+            `${reading.usage.account}${reading.usage.plan === undefined ? "" : ` [${reading.usage.plan}]`}  ${exhausted(reading.usage) ? `OUT OF QUOTA — resets ${resets === undefined ? "unknown" : resetsLabel(resets)}  stops ${rungsOf(reading.usage.account).join(", ")}` : onBreak === undefined ? "ok" : breakLabel(onBreak)}`,
             ...reading.usage.allowances.map(
               (allowance) =>
                 `    ${allowance.window.padEnd(width)}  ${usedLabel(allowance.usedPercent).padStart(4)} used   resets ${allowance.resetsAt === undefined ? "unknown" : resetsLabel(allowance.resetsAt)}`,
@@ -113,7 +106,7 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
       } else {
         // Unreadable is not spent. The dispatcher dispatches such a rung anyway,
         // so this must say the same thing rather than read as a wall.
-        yield* Console.log(`${reading.provider}  unreadable: ${reading.detail}`);
+        yield* Console.log(`${spendsName(reading.spends)}  unreadable: ${reading.detail}`);
       }
     }
   }).pipe(
@@ -121,12 +114,13 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
       Layer.mergeAll(Quota.Default, settingsLayer, Registry.layerSql).pipe(
         Layer.provide(Paths.layer),
         Layer.provide(store),
+        Layer.provide(Logins.layer),
       ),
     ),
   ),
 ).pipe(
   Command.withDescription(
-    "Report how much of each provider's allowance the ladder has left, and which rungs are stopped",
+    "Report how much of each account's allowance the ladder has left, and which rungs are stopped",
   ),
 );
 
@@ -159,7 +153,10 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     serveCommand,
     quotaCommand,
     doctorCommand,
-    Command.provide(ladderCommand, Registry.layerSql.pipe(Layer.provideMerge(Runs.layer))),
+    Command.provide(
+      ladderCommand,
+      Registry.layerSql.pipe(Layer.provideMerge(Runs.layer), Layer.provide(Logins.layer)),
+    ),
     Command.provide(modelsCommand, Registry.layer),
     Command.provide(reviewersCommand, Registry.layer),
     Command.provide(statsCommand, storeServices),

@@ -31,14 +31,14 @@ import {
   type Ladder,
   type LastStarts,
   mayAuthor,
-  providerOf,
-  providersOf,
+  accountsOf,
   rungsOn,
 } from "./ladder.ts";
 import { breakOf, pacedSeats, Quota, QuotaError, type Usage, walledSeats } from "./quota.ts";
 import { Registry } from "./registry.ts";
 import { RegistryError } from "./errors.ts";
-import { seed } from "./scratch-store.ts";
+import { seed, spendsUnder, testLoginsLayer } from "./scratch-store.ts";
+import { spendsAccount, spendsName, unread, type Spends } from "./account.ts";
 import { connectionAt, Runs } from "tasks";
 import { SqlClient } from "effect/sql";
 
@@ -80,7 +80,7 @@ const row = (
   partial: Partial<RawCandidate> & Pick<RawCandidate, "rung" | "model">,
 ): RawCandidate => ({
   pool: partial.pool ?? "Test",
-  account: partial.account ?? Option.none(),
+  account: partial.account ?? unread("test login", "the test names no account", true),
   rank: partial.rank ?? 1,
   level: partial.level ?? partial.rank ?? 1,
   author: partial.author ?? true,
@@ -211,7 +211,7 @@ describe("quotaStatusOf", () => {
       quotaStatusOf(
         Option.some({
           _tag: "usage",
-          usage: { provider: "x", plan: "p", allowances: [] },
+          usage: { account: "x", plan: "p", allowances: [] },
         }),
       ),
     ).toMatchObject({ _tag: "no-windows" });
@@ -222,7 +222,7 @@ describe("quotaStatusOf", () => {
       Option.some({
         _tag: "usage",
         usage: {
-          provider: "openai",
+          account: "openai subscription",
           plan: "pro",
           allowances: exhaustedMulti.allowances,
         },
@@ -237,8 +237,10 @@ describe("quotaStatusOf", () => {
 
 describe("billingOf", () => {
   test("catalog rates do not make billing list-price", () => {
-    expect(billingOf(Option.some("opencode"))).toBe("unknown");
-    expect(billingOf(Option.some("cursor"))).toBe("subscription");
+    expect(billingOf(spendsAccount({ vendor: "opencode", login: "zen" }))).toBe("unknown");
+    expect(billingOf(spendsAccount({ vendor: "cursor", login: "subscription" }))).toBe(
+      "subscription",
+    );
   });
 });
 
@@ -250,7 +252,7 @@ const rowsOf = (ladder: Ladder): ReadonlyArray<RawCandidate> =>
       model: rung.model ?? rung.name,
       rank,
       level: rung.level,
-      account: Option.fromNullishOr(providerOf(rung)),
+      account: rung.spends,
       enabled: isEnabled(rung),
       author: mayAuthor(rung),
       unmetered: !isMetered(rung),
@@ -259,8 +261,12 @@ const rowsOf = (ladder: Ladder): ReadonlyArray<RawCandidate> =>
 
 const NOW = new Date("2026-10-25T00:00:00Z");
 
-const usage = (provider: string, used: number): Usage => ({
-  provider,
+/** An OAuth login of `provider`, an account foreman has no name for, keyed "<provider> oauth". */
+const signedIn = (provider: string): Spends =>
+  spendsAccount({ vendor: "other", provider, login: "oauth" });
+
+const usage = (account: string, used: number): Usage => ({
+  account,
   plan: "pro",
   allowances: [{ window: "weekly", usedPercent: used, resetsAt: new Date("2026-11-01T00:00:00Z") }],
 });
@@ -272,7 +278,7 @@ const suggested = (
   readings: ReadonlyMap<string, Usage>,
   starts: LastStarts,
 ) => {
-  const usageOf = (provider: string) => Option.fromNullishOr(readings.get(provider));
+  const usageOf = (account: string) => Option.fromNullishOr(readings.get(account));
   return advise(
     rowsOf(ladder),
     { level: floorFor(ladder, failures), label: Option.fromNullishOr(failures[0]) },
@@ -280,7 +286,7 @@ const suggested = (
     budget(),
     (account) =>
       quotaStatusOf(
-        Option.map(Option.flatMap(account, usageOf), (found) => ({
+        Option.map(usageOf(account), (found) => ({
           _tag: "usage" as const,
           usage: found,
         })),
@@ -296,14 +302,15 @@ const dispatched = (
   readings: ReadonlyMap<string, Usage>,
   starts: LastStarts,
 ) => {
-  const providers = providersOf(ladder).flatMap((provider) => {
-    const found = readings.get(provider);
+  const providers = accountsOf(ladder).flatMap((spends) => {
+    const found = readings.get(spendsName(spends));
     return found === undefined
       ? []
       : [
           {
             ...found,
-            rungs: rungsOn(ladder, provider),
+            spends,
+            rungs: rungsOn(ladder, spendsName(spends)),
             reviewers: [],
             onBreak: breakOf(found, NOW),
           },
@@ -328,7 +335,7 @@ describe("ladder suggest picks as dispatch does", () => {
     {
       name: "off",
       harness: "pi",
-      provider: undefined,
+      spends: signedIn("acct-a"),
       level: 1,
       model: "acct-a/m0",
       author: false,
@@ -338,7 +345,7 @@ describe("ladder suggest picks as dispatch does", () => {
     {
       name: "peer-a",
       harness: "pi",
-      provider: undefined,
+      spends: signedIn("acct-a"),
       level: 1,
       model: "acct-a/m1",
       enabled: true,
@@ -348,7 +355,7 @@ describe("ladder suggest picks as dispatch does", () => {
     {
       name: "peer-b",
       harness: "pi",
-      provider: undefined,
+      spends: signedIn("acct-a"),
       level: 1,
       model: "acct-a/m2",
       enabled: true,
@@ -358,7 +365,7 @@ describe("ladder suggest picks as dispatch does", () => {
     {
       name: "spent",
       harness: "pi",
-      provider: undefined,
+      spends: signedIn("spent-acct"),
       level: 2,
       model: "spent-acct/m3",
       enabled: true,
@@ -368,7 +375,7 @@ describe("ladder suggest picks as dispatch does", () => {
     {
       name: "promo",
       harness: "pi",
-      provider: undefined,
+      spends: signedIn("spent-acct"),
       level: 3,
       model: "spent-acct/m4",
       unmetered: true,
@@ -378,7 +385,7 @@ describe("ladder suggest picks as dispatch does", () => {
     {
       name: "top",
       harness: "pi",
-      provider: undefined,
+      spends: signedIn("spent-acct"),
       level: 4,
       model: "spent-acct/m5",
       enabled: true,
@@ -387,8 +394,8 @@ describe("ladder suggest picks as dispatch does", () => {
     },
   ];
   const readings = new Map([
-    ["acct-a", usage("acct-a", 10)],
-    ["spent-acct", usage("spent-acct", 100)],
+    ["acct-a oauth", usage("acct-a oauth", 10)],
+    ["spent-acct oauth", usage("spent-acct oauth", 100)],
   ]);
   const starts: LastStarts = new Map([
     ["peer-a", new Date("2026-10-02T00:00:00Z")],
@@ -431,7 +438,7 @@ describe("ladder suggest prefers an on-pace account as dispatch does", () => {
   const peer = (name: string, account: string): Ladder[number] => ({
     name,
     harness: "pi",
-    provider: undefined,
+    spends: signedIn(account),
     level: 0,
     model: `${account}/m`,
     enabled: true,
@@ -440,8 +447,8 @@ describe("ladder suggest prefers an on-pace account as dispatch does", () => {
   });
   const ladder: Ladder = [peer("hot", "acct-hot"), peer("cool", "acct-cool")];
   // Half through a 24h window: 80% used is over pace, 20% is not.
-  const day = (provider: string, used: number): Usage => ({
-    provider,
+  const day = (account: string, used: number): Usage => ({
+    account,
     plan: undefined,
     allowances: [
       {
@@ -457,8 +464,8 @@ describe("ladder suggest prefers an on-pace account as dispatch does", () => {
 
   test("passes over the account on break, as dispatch does", () => {
     const readings = new Map([
-      ["acct-hot", day("acct-hot", 80)],
-      ["acct-cool", day("acct-cool", 20)],
+      ["acct-hot oauth", day("acct-hot oauth", 80)],
+      ["acct-cool oauth", day("acct-cool oauth", 20)],
     ]);
     const choice = dispatched(ladder, [], readings, starts);
     expect(choice._tag === "Dispatch" ? choice.rung.name : choice._tag).toBe("cool");
@@ -468,8 +475,8 @@ describe("ladder suggest prefers an on-pace account as dispatch does", () => {
 
   test("recommends nothing when every rung with room is on break, as dispatch waits", () => {
     const readings = new Map([
-      ["acct-hot", day("acct-hot", 80)],
-      ["acct-cool", day("acct-cool", 60)],
+      ["acct-hot oauth", day("acct-hot oauth", 80)],
+      ["acct-cool oauth", day("acct-cool oauth", 60)],
     ]);
     expect(dispatched(ladder, [], readings, starts)._tag).toBe("Waiting");
     const report = suggested(ladder, [], readings, starts);
@@ -487,7 +494,7 @@ describe("advise unmetered applicability", () => {
         level: 1,
         model: "opencode-go/ox-alpha-free",
         unmetered: true,
-        provider: undefined,
+        spends: spendsUnder("opencode", "opencode-go/ox-alpha-free"),
         enabled: true,
         author: true,
       },
@@ -496,7 +503,7 @@ describe("advise unmetered applicability", () => {
         harness: "codex",
         level: 2,
         model: "gpt-6-luna",
-        provider: "openai",
+        spends: spendsUnder("codex", "gpt-6-luna"),
         enabled: true,
         author: true,
         unmetered: false,
@@ -506,8 +513,8 @@ describe("advise unmetered applicability", () => {
       ladder,
       [],
       new Map([
-        ["opencode-go", usage("opencode-go", 100)],
-        ["openai", usage("openai", 10)],
+        ["opencode go", usage("opencode go", 100)],
+        ["openai subscription", usage("openai subscription", 10)],
       ]),
       new Map(),
     );
@@ -524,7 +531,7 @@ describe("advise unmetered applicability", () => {
         harness: "codex",
         level: 1,
         model: "m1",
-        provider: "openai",
+        spends: spendsUnder("codex", "m1"),
         enabled: true,
         author: true,
         unmetered: false,
@@ -534,13 +541,18 @@ describe("advise unmetered applicability", () => {
         harness: "codex",
         level: 2,
         model: "m2",
-        provider: "openai",
+        spends: spendsUnder("codex", "m2"),
         enabled: true,
         author: true,
         unmetered: false,
       },
     ];
-    const report = suggested(ladder, ["a"], new Map([["openai", usage("openai", 10)]]), new Map());
+    const report = suggested(
+      ladder,
+      ["a"],
+      new Map([["openai subscription", usage("openai subscription", 10)]]),
+      new Map(),
+    );
     expect(report.candidates.find((c) => c.rung === "a")?.eligibility).toBe("below-floor");
     expect(Option.getOrNull(report.recommendation)?.rung).toBe("b");
   });
@@ -724,10 +736,10 @@ const seedAdviceRegistry = async (dir: string): Promise<string> => {
       ('gpt-6-luna', 'openai', 'OpenAI', 'codex', 'openai/gpt-6-luna', 'pool'),
       ('opencode-go/ox-alpha-free', 'opencode-go', 'OpenCode Go', 'opencode', 'opencode-go/ox-alpha-free', 'pool'),
       ('auto', 'cursor', 'Cursor', 'cursor', NULL, 'pool');
-    INSERT INTO ladder(rank, level, rung, model, provider, unmetered, enabled) VALUES
-      (1, 1, 'promo', 'opencode-go/ox-alpha-free', 'opencode-go', 1, 1),
-      (2, 2, 'codex-luna', 'gpt-6-luna', 'openai', 0, 1),
-      (3, 3, 'cursor-agent', 'auto', 'cursor', 0, 1);
+    INSERT INTO ladder(rank, level, rung, model, unmetered, enabled) VALUES
+      (1, 1, 'promo', 'opencode-go/ox-alpha-free', 1, 1),
+      (2, 2, 'codex-luna', 'gpt-6-luna', 0, 1),
+      (3, 3, 'cursor-agent', 'auto', 0, 1);
     INSERT INTO runs(project, task, slice, kind, pool, model, work, outcome,
                      input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, size)
     VALUES
@@ -768,13 +780,14 @@ const writeCatalog = (dir: string): string => {
 
 const quotaLayerFor = (readings: ReadonlyMap<string, Usage>): Layer.Layer<Quota> =>
   Layer.succeed(Quota, {
-    usage: (provider: string) => {
-      const usage = readings.get(provider);
+    usage: (spends: Spends) => {
+      const account = spendsName(spends);
+      const usage = readings.get(account);
       if (usage === undefined) {
         return Effect.fail(
           new QuotaError({
-            provider,
-            detail: `no fixture for ${provider}`,
+            account,
+            detail: `no fixture for ${account}`,
             permanent: true,
           }),
         );
@@ -788,10 +801,13 @@ describe("runSuggest I/O boundary", () => {
     const dir = scratchDir();
     const registry = await seedAdviceRegistry(dir);
     const catalog = writeCatalog(dir);
-    const storeLayer = Registry.layerSql.pipe(Layer.provideMerge(Runs.layerAt(registry)));
+    const storeLayer = Registry.layerSql.pipe(
+      Layer.provideMerge(Runs.layerAt(registry)),
+      Layer.provide(testLoginsLayer),
+    );
 
-    const room = (provider: string, used: number): Usage => ({
-      provider,
+    const room = (account: string, used: number): Usage => ({
+      account,
       plan: "plus",
       allowances: [
         { window: "weekly", usedPercent: used, resetsAt: new Date("2026-11-01T00:00:00Z") },
@@ -799,17 +815,17 @@ describe("runSuggest I/O boundary", () => {
     });
     const spent = new Map<string, Usage>([
       [
-        "opencode-go",
+        "opencode go",
         {
-          provider: "opencode-go",
+          account: "opencode go",
           plan: "go",
           allowances: [
             { window: "weekly", usedPercent: 100, resetsAt: new Date("2026-11-01T00:00:00Z") },
           ],
         },
       ],
-      ["openai", room("openai", 10)],
-      ["cursor", room("cursor", 5)],
+      ["openai subscription", room("openai subscription", 10)],
+      ["cursor subscription", room("cursor subscription", 5)],
     ]);
 
     const text = await Effect.runPromise(
@@ -831,7 +847,7 @@ describe("runSuggest I/O boundary", () => {
     expect(decoded.recommendation?.unmetered).toBe(true);
     expect(decoded.recommendation?.eligibility).toBe("eligible");
     expect(decoded.recommendation?.quota.status).toBe("exhausted");
-    // Account is opencode-go (subscription probe target); catalog rates do not change that.
+    // The account is the opencode go subscription; catalog rates do not change that.
     expect(decoded.recommendation?.billing).toBe("subscription");
     expect(decoded.budget.source).toBe("mixed");
     expect(decoded.budget.basis).toContain("size=2");
@@ -852,7 +868,10 @@ describe("runSuggest I/O boundary", () => {
     const dir = scratchDir();
     const registry = await seedAdviceRegistry(dir);
     const catalog = writeCatalog(dir);
-    const storeLayer = Registry.layerSql.pipe(Layer.provideMerge(Runs.layerAt(registry)));
+    const storeLayer = Registry.layerSql.pipe(
+      Layer.provideMerge(Runs.layerAt(registry)),
+      Layer.provide(testLoginsLayer),
+    );
 
     const text = await Effect.runPromise(
       runSuggest({
@@ -871,9 +890,9 @@ describe("runSuggest I/O boundary", () => {
             quotaLayerFor(
               new Map([
                 [
-                  "opencode-go",
+                  "opencode go",
                   {
-                    provider: "opencode-go",
+                    account: "opencode go",
                     plan: "go",
                     allowances: [
                       {
@@ -885,9 +904,9 @@ describe("runSuggest I/O boundary", () => {
                   },
                 ],
                 [
-                  "openai",
+                  "openai subscription",
                   {
-                    provider: "openai",
+                    account: "openai subscription",
                     plan: "plus",
                     allowances: [
                       {
@@ -899,9 +918,9 @@ describe("runSuggest I/O boundary", () => {
                   },
                 ],
                 [
-                  "cursor",
+                  "cursor subscription",
                   {
-                    provider: "cursor",
+                    account: "cursor subscription",
                     plan: "pro",
                     allowances: [
                       {
@@ -937,7 +956,7 @@ describe("runSuggest I/O boundary", () => {
     const broken = Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`DROP TABLE ladder`;
-      return yield* Effect.result(readCandidates);
+      return yield* Effect.result(readCandidates([]));
     }).pipe(Effect.provide(connectionAt(path)));
 
     const result = await Effect.runPromise(broken);
@@ -965,7 +984,10 @@ describe("runSuggest I/O boundary", () => {
         },
       }),
     );
-    const storeLayer = Registry.layerSql.pipe(Layer.provideMerge(Runs.layerAt(registry)));
+    const storeLayer = Registry.layerSql.pipe(
+      Layer.provideMerge(Runs.layerAt(registry)),
+      Layer.provide(testLoginsLayer),
+    );
 
     // `--after promo` puts the floor above level 1, so codex-luna is the pick,
     // with room on openai.
@@ -986,9 +1008,9 @@ describe("runSuggest I/O boundary", () => {
             quotaLayerFor(
               new Map([
                 [
-                  "openai",
+                  "openai subscription",
                   {
-                    provider: "openai",
+                    account: "openai subscription",
                     plan: "plus",
                     allowances: [
                       {
@@ -1000,9 +1022,9 @@ describe("runSuggest I/O boundary", () => {
                   },
                 ],
                 [
-                  "cursor",
+                  "cursor subscription",
                   {
-                    provider: "cursor",
+                    account: "cursor subscription",
                     plan: "pro",
                     allowances: [
                       {

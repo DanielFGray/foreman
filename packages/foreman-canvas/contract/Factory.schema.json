@@ -934,7 +934,7 @@
     "items": {
      "type": "object",
      "properties": {
-      "provider": {
+      "account": {
        "type": "string"
       },
       "plan": {
@@ -989,7 +989,7 @@
       }
      },
      "required": [
-      "provider",
+      "account",
       "plan",
       "unreadable",
       "windows"

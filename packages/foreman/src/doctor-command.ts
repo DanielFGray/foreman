@@ -1,4 +1,5 @@
 import { Command, Flag } from "effect/cli";
+import { Logins } from "./logins.ts";
 import { BunServices } from "@effect/platform-bun";
 import { Console, Effect, FileSystem, Layer } from "effect";
 import { store } from "tasks";
@@ -101,6 +102,7 @@ export const doctorCommand = Command.make("doctor", { json }, ({ json }) =>
       Layer.provideMerge(Paths.layer),
       Layer.provideMerge(BunServices.layer),
       Layer.provide(store),
+      Layer.provide(Logins.layer),
     ),
   ),
 );

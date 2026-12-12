@@ -2,7 +2,7 @@ import { DateTime, Effect, Match, Metric, Option } from "effect";
 import { Settings } from "../config.ts";
 import { type PerRole, taskWalls } from "../agent-rung.ts";
 import { Fleet, labelFor, type AgentRole, type Worker } from "../fleet.ts";
-import { authorFor, providerOf, type Seat, rungsOn } from "../ladder.ts";
+import { accountOf, authorFor, type Seat, rungsOn } from "../ladder.ts";
 import { type Seats, seatOf } from "../reviewers.ts";
 import { hitWall, wallAccountOf } from "../harness.ts";
 import { isOnboarding, diagnosticIntent, failuresOf, type Item, Records } from "../records.ts";
@@ -59,12 +59,8 @@ export const makeSettle = Effect.gen(function* () {
     role: AgentRole,
   ): Effect.Effect<Option.Option<UsageWall>> => {
     const reported = reportedWall(task, role);
-    if (reported !== undefined) {
-      const provider = providerOf(rung);
-      return Effect.succeed(
-        provider === undefined ? Option.none() : Option.some({ provider, text: reported }),
-      );
-    }
+    if (reported !== undefined)
+      return Effect.succeed(Option.some({ provider: accountOf(rung), text: reported }));
     const provider = wallAccountOf(rung);
     if (provider === undefined) return Effect.succeed(Option.none());
     return fleet.screen(worker, role, WALL_READ_LINES).pipe(

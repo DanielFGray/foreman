@@ -26,9 +26,10 @@ import { readPolicy } from "./policy-file.ts";
 import { Machine } from "./machine.ts";
 import { breakLabel } from "./format.ts";
 import { breakOf, pacedSeats, Quota, walledSeats } from "./quota.ts";
-import { authorFor, providersOf, rungsOn } from "./ladder.ts";
+import { authorFor, accountsOf, rungsOn } from "./ladder.ts";
 import { queueFrom } from "./queue.ts";
 import { Registry, readLadder } from "./registry.ts";
+import { Logins } from "./logins.ts";
 import { Repository } from "./repository.ts";
 import { RepositoryError } from "./errors.ts";
 import { Signals } from "./signals.ts";
@@ -66,7 +67,7 @@ export const services = Layer.provideMerge(
     Signals.live,
     logging(),
     telemetry.pipe(Layer.provide(settingsLayer)),
-  ).pipe(Layer.provideMerge(Paths.layer)),
+  ).pipe(Layer.provideMerge(Paths.layer), Layer.provideMerge(Logins.layer)),
 ).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
 
 /** What `foreman intake` needs: the policy's registry, the multiplexer, the instructions and the model. */
@@ -83,6 +84,7 @@ export const storeServices = Layer.mergeAll(Records.layer, settingsLayer, Regist
   Layer.provideMerge(Paths.layer),
   Layer.provideMerge(BunServices.layer),
   Layer.provide(store),
+  Layer.provide(Logins.layer),
 );
 
 /**
@@ -94,10 +96,11 @@ export const storeServices = Layer.mergeAll(Records.layer, settingsLayer, Regist
  * provideMerged so SqlClient and Registry stay visible to verb Effects that
  * yield them (the page tests build the same shape).
  */
-export const uiServicesOn = <E, R, QE, QR, SE, SR>(
+export const uiServicesOn = <E, R, QE, QR, SE, SR, LE, LR>(
   fleet: Layer.Layer<Fleet, E, R>,
   quota: Layer.Layer<Quota, QE, QR>,
   sql: Layer.Layer<SqlClient.SqlClient, SE, SR>,
+  logins: Layer.Layer<Logins, LE, LR>,
 ) =>
   Layer.mergeAll(
     Records.layer,
@@ -113,10 +116,11 @@ export const uiServicesOn = <E, R, QE, QR, SE, SR>(
     Layer.provideMerge(Paths.layer),
     Layer.provideMerge(BunServices.layer),
     Layer.provideMerge(sql),
+    Layer.provideMerge(logins),
   );
 
-/** The services of `uiServicesOn` over hc and the providers' own quota endpoints. */
-export const uiServices = uiServicesOn(HcFleet, Quota.Default, store);
+/** The services of `uiServicesOn` over hc, the providers' own quota endpoints and this machine's logins. */
+export const uiServices = uiServicesOn(HcFleet, Quota.Default, store, Logins.layer);
 
 /**
  * The queue in the order the fleet would dispatch it, for one project or for
@@ -165,12 +169,12 @@ export const breakNotes = Effect.gen(function* () {
   const quota = yield* Quota;
   const now = new Date();
   const accounts = yield* Effect.forEach(
-    providersOf(ladder),
-    (provider) =>
-      quota.usage(provider).pipe(
+    accountsOf(ladder),
+    (spends) =>
+      quota.usage(spends).pipe(
         Effect.map((usage) => ({
           ...usage,
-          rungs: rungsOn(ladder, provider),
+          rungs: rungsOn(ladder, usage.account),
           reviewers: [],
           onBreak: breakOf(usage, now),
         })),
@@ -187,9 +191,9 @@ export const breakNotes = Effect.gen(function* () {
     pacedSeats(accounts).author,
   );
   if (next._tag !== "Waiting" || next.onBreak.length === 0) return [];
-  return accounts.flatMap(({ provider, onBreak, rungs }) =>
+  return accounts.flatMap(({ account, onBreak, rungs }) =>
     onBreak !== undefined && rungs.some((rung) => next.onBreak.includes(rung))
-      ? [`no author starts: ${provider} ${breakLabel(onBreak, now)}`]
+      ? [`no author starts: ${account} ${breakLabel(onBreak, now)}`]
       : [],
   );
 });
