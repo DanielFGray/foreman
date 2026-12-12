@@ -202,11 +202,12 @@ func tree_button(title: String):
 
 
 func tree_check() -> void:
-	var trigger = await wait_for(func(): return tree_button("Tech tree"))
-	check("tree launcher", trigger != null)
+	var trigger = await wait_for(func(): return tree_button("task graph"))
+	check("the task graph's button stands in the top bar", trigger != null and canvas.plugins._slots["hud.top"].is_ancestor_of(trigger))
 	if not trigger:
 		return
 	check("launcher inside window", window().encloses(trigger.get_global_rect()), trigger.get_global_rect())
+	check("closed, the task graph leaves no frame on the floor", not tree_shown())
 	click(trigger)
 	for title in ["Priority", "Epic lanes", "Dock", "Float"]:
 		var target = await wait_for(func(): return tree_button(title))
@@ -227,6 +228,13 @@ func tree_check() -> void:
 		click(target)
 	var dock = await wait_for(func(): return tree_button("Dock"))
 	check("returns to overlay", dock != null and canvas.plugins._lists["hud.overlay"].is_ancestor_of(dock))
+	click(tree_button("Close"))
+	check("Close hides the task graph", await wait_for(func(): return true if not tree_shown() else null) != null)
+
+
+## Whether the task graph's view draws anything, docked or floating.
+func tree_shown() -> bool:
+	return canvas.plugins.views.keys().any(func(id): return id.begins_with("tech-tree/tech-tree#") and canvas.plugins.views[id].root.visible)
 
 
 func finish() -> void:

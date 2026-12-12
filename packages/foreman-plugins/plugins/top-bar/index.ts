@@ -3,7 +3,9 @@
  * paused, idle, failed), a pause or resume button, running agents against
  * slots with a button each to take one away or add one, the fleet-wide mode of
  * each step (author, climb, review, publish, land), a meter per provider's
- * quota, and the machine-wide heavy queue. The RAM meter is the `power`
+ * quota, and the machine-wide heavy queue. It leads with a button for each
+ * panel another plugin lists on its `Panels` board (`panels.ts`), such as the
+ * ladder and the task graph. The RAM meter is the `power`
  * plugin's, in the same slot. The bar flows: where the screen runs out it
  * wraps to a second line.
  *
@@ -11,7 +13,7 @@
  * sent as policy verbs through the `Fleet` service; the bar never sends one on
  * its own. A verb foreman refuses shows its reason in the bar.
  */
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -21,6 +23,7 @@ import { Factory, Fleet, FleetPolicy, type FleetControl } from "../../src/forema
 import { definePlugin } from "../../src/plugin-host.ts";
 import { viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
+import { makePanelBoard, Panels, type Panel } from "./panels.ts";
 import {
   fleetState,
   heavyMeter,
@@ -47,10 +50,13 @@ const Reading = Schema.Struct({
 });
 
 const Chip = Schema.Struct({ step: Schema.String, mode: Schema.String, role: Schema.String });
+const PanelButton = Schema.Struct({ key: Schema.String, label: Schema.String });
 
 const Message = UiSchema.TaggedEnum({
   Read: { reading: Schema.NullOr(Reading) },
   Steps: { steps: Schema.Array(Chip) },
+  Panels: { panels: Schema.Array(PanelButton) },
+  Flip: { key: Schema.String },
   Pause: {},
   Resume: {},
   Slots: { count: Schema.Int },
@@ -67,11 +73,15 @@ const readingOf = (view: FactoryView): typeof Reading.Type => ({
   heavy: heavyMeter(view),
 });
 
-/** The bar's view: `factory` feeds it, `fleet` is what the operator's clicks call. */
+/**
+ * The bar's view: `factory` feeds it, `fleet` is what the operator's clicks
+ * call, and `panels` are the panels its buttons open.
+ */
 export const TopBar = (sources: {
   readonly factory: Stream.Stream<FactoryView>;
   readonly fleet: FleetControl;
   readonly policy: Stream.Stream<Policy, string>;
+  readonly panels: SubscriptionRef.SubscriptionRef<ReadonlyArray<Panel>>;
 }) => {
   const ask = (verb: Effect.Effect<void, { readonly detail: string }>) =>
     verb.pipe(
@@ -83,6 +93,17 @@ export const TopBar = (sources: {
   const SetSlots = Command.make("SetSlots", { args: { count: Schema.Int } }, ({ count }) =>
     ask(sources.fleet.setSlots(count)),
   );
+  const FlipPanel = Command.make("FlipPanel", { args: { key: Schema.String } }, ({ key }) =>
+    SubscriptionRef.get(sources.panels).pipe(
+      Effect.flatMap((panels) => {
+        const panel = panels.find((one) => one.key === key);
+        return panel === undefined
+          ? Effect.void
+          : SubscriptionRef.update(panel.open, (was) => !was);
+      }),
+      Effect.as(Message.Done()),
+    ),
+  );
 
   return component({
     name: "TopBar",
@@ -90,16 +111,19 @@ export const TopBar = (sources: {
     model: Schema.Struct({
       reading: Schema.NullOr(Reading),
       steps: Schema.NullOr(Schema.Array(Chip)),
+      panels: Schema.Array(PanelButton),
       failure: Schema.NullOr(Schema.String),
     }),
     message: Message,
     events: Schema.Never,
   }).make({
-    init: () => ({ reading: null, steps: null, failure: null }),
+    init: () => ({ reading: null, steps: null, panels: [], failure: null }),
     update: ($, message) =>
       Message.match(message, {
         Read: ({ reading }) => $.evolve({ reading }),
         Steps: ({ steps }) => $.evolve({ steps }),
+        Panels: ({ panels }) => $.evolve({ panels }),
+        Flip: ({ key }) => $.run(FlipPanel.make({ key })),
         Pause: () => $.evolve({ failure: null }).run(Pause.make({})),
         Resume: () => $.evolve({ failure: null }).run(Resume.make({})),
         Slots: ({ count }) =>
@@ -108,6 +132,14 @@ export const TopBar = (sources: {
         Done: () => $.model,
       }),
     subscriptions: () => [
+      Subscription.make(
+        "panels",
+        SubscriptionRef.changes(sources.panels).pipe(
+          Stream.map((panels) =>
+            Message.Panels({ panels: panels.map(({ key, label }) => ({ key, label })) }),
+          ),
+        ),
+      ),
       Subscription.make(
         "factory",
         sources.factory.pipe(
@@ -126,7 +158,21 @@ export const TopBar = (sources: {
     ],
     view: (h, model) => {
       const reading = model.reading;
-      if (reading === null) return h.flow(h.text("fleet: waiting for foreman").role("muted"));
+      const panels =
+        model.panels.length === 0
+          ? null
+          : h
+              .row(
+                model.panels.map((panel) =>
+                  h
+                    .button()
+                    .on("click", Message.Flip({ key: panel.key }))
+                    .children(panel.label),
+                ),
+              )
+              .gap(8);
+      if (reading === null)
+        return h.flow(panels, h.text("fleet: waiting for foreman").role("muted")).gap(16);
       // The slots and the heavy queue fill as work runs, which is no warning,
       // so they name their role; a quota fills toward a wall, so the canvas
       // colours it by how full it is.
@@ -141,6 +187,7 @@ export const TopBar = (sources: {
       return h
         .flow(
           // A flow wraps where the bar runs out; each group stays on one line.
+          panels,
           h
             .row(
               h.dot().role(reading.fleet.role).tip(reading.fleet.tip),
@@ -184,6 +231,11 @@ export const TopBar = (sources: {
 export default definePlugin({
   id: "top-bar",
   inject: { factory: Factory, fleet: Fleet, policy: FleetPolicy },
+  provide: [Panels],
   activate: (context, { factory, fleet, policy }) =>
-    context.view(viewOf("bar", "hud.top", TopBar({ factory, fleet, policy }))).pipe(Effect.asVoid),
+    Effect.gen(function* () {
+      const { board, panels } = yield* makePanelBoard;
+      yield* context.view(viewOf("bar", "hud.top", TopBar({ factory, fleet, policy, panels })));
+      yield* context.provide(Panels, board);
+    }),
 });

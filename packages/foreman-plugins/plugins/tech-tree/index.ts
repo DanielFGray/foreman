@@ -1,10 +1,11 @@
-import { Effect, Option, Schema as S, Stream } from "effect";
+import { Effect, Option, Schema as S, Stream, SubscriptionRef } from "effect";
 import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { TaskBoard } from "foreman/task-board";
 import { Graph, TaskGraphs } from "../../src/foreman-client.ts";
 import { Tracker } from "../../src/foreman-tracker.ts";
+import { Panels } from "../top-bar/panels.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { PanToTask, viewFor, type CanvasSink } from "../../src/views.ts";
 import { component, type Tags } from "../../src/vocabulary.ts";
@@ -38,8 +39,9 @@ const Detail = S.Struct({
   hold: S.NullOr(S.String),
 });
 const Message = UiSchema.TaggedEnum({
-  Open: {},
-  Close: {},
+  Visible: { open: S.Boolean },
+  Hide: {},
+  Settled: {},
   Dock: {},
   Mode: {},
   Graph: { graph: Graph, focus: S.NullOr(S.String) },
@@ -74,11 +76,20 @@ type Board = Pick<
   "tasks" | "logs" | "supports" | "hold" | "dispatch" | "setPriority"
 >;
 
+/**
+ * The task graph: tasks and epics by what blocks them, with each task's place
+ * in the dispatch queue. A panel in `hud.right` only while `open`, which the
+ * top bar's "task graph" button flips.
+ */
 export function TechTree(
   graph: Stream.Stream<typeof Graph.Type, string>,
   board: Board,
   focus: CanvasSink["focus"],
+  open: SubscriptionRef.SubscriptionRef<boolean>,
 ) {
+  const Shut = Command.make("TreeShut", { args: {} }, () =>
+    SubscriptionRef.set(open, false).pipe(Effect.as(Message.Settled())),
+  );
   const Load = Command.make(
     "TreeDetail",
     { args: { id: S.String, project: S.String, queued: S.Boolean } },
@@ -139,14 +150,14 @@ export function TechTree(
       const m = $.model;
       const task = m.graph.find((t) => t.id === m.selected);
       return Message.match(msg, {
-        Open: () =>
-          $.evolve({
-            open: true,
-            filter: initial,
-            offset: origin,
-            error: "",
-          }),
-        Close: () => $.evolve({ ...cleared, open: false, graph: [] }),
+        Visible: ({ open }) =>
+          open === m.open
+            ? m
+            : open
+              ? $.evolve({ open: true, filter: initial, offset: origin, error: "" })
+              : $.evolve({ ...cleared, open: false, graph: [] }),
+        Hide: () => $.run(Shut.make({})),
+        Settled: () => m,
         Dock: () => $.evolve({ floating: !m.floating }),
         Mode: () => $.evolve({ priority: !m.priority, offset: origin }),
 
@@ -182,6 +193,7 @@ export function TechTree(
           task
             ? $.evolve({ ...cleared, open: false, graph: [] }).run(
                 PanToTask.make({ project: task.project, id: task.id }),
+                Shut.make({}),
               )
             : m,
         Loaded: ({ id, detail }) => (id === m.selected ? $.evolve({ detail }) : m),
@@ -204,6 +216,10 @@ export function TechTree(
       });
     },
     subscriptions: ({ model }) => [
+      Subscription.make(
+        "open",
+        SubscriptionRef.changes(open).pipe(Stream.map((open) => Message.Visible({ open }))),
+      ),
       model.open &&
         Subscription.make(
           "tasks",
@@ -220,16 +236,12 @@ export function TechTree(
     ],
     view: (h, m) => {
       const button = buttons(h);
-      if (!m.open) return button("Tech tree", Message.Open());
+      if (!m.open) return h.stack();
       const task = m.graph.find((t) => t.id === m.selected);
       const header = h
-        .row(
-          h.text("TECH TREE").role("token_landed"),
-          button(m.floating ? "Dock" : "Float", Message.Dock()),
-          button("Close", Message.Close()),
-        )
+        .row(button(m.floating ? "Dock" : "Float", Message.Dock()), button("Close", Message.Hide()))
         .gap(20);
-      const panel = h.panel().floating(m.floating).gap(10);
+      const panel = h.panel().title("task graph").floating(m.floating).gap(10);
       if (m.error) return panel.children(header, h.text(short(m.error, 44)));
       return panel.children(header, task ? taskCard(h, m, task) : treeView(h, m));
     },
@@ -413,9 +425,13 @@ const unique = (items: string[]) => [...new Set(items)].sort();
 
 export default definePlugin({
   id: "tech-tree",
-  inject: { graph: TaskGraphs, board: Tracker },
-  activate: (context, { graph, board }) =>
-    context.view(
-      viewFor("tech-tree", "hud.right", (canvas) => TechTree(graph, board, canvas.focus)),
-    ),
+  inject: { graph: TaskGraphs, board: Tracker, panels: Panels },
+  activate: (context, { graph, board, panels }) =>
+    Effect.gen(function* () {
+      const open = yield* SubscriptionRef.make(false);
+      yield* context.view(
+        viewFor("tech-tree", "hud.right", (canvas) => TechTree(graph, board, canvas.focus, open)),
+      );
+      yield* panels.list({ key: "tech-tree", label: "task graph", open });
+    }),
 });

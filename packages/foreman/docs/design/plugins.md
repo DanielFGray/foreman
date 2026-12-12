@@ -152,8 +152,13 @@ in the same way over the task store. It reads what `foreman ladder --json` print
 through the exported verbs of `foreman ladder` and `foreman reviewers`; the two edits those
 commands leave to `ladder edit` (drop a rung, swap two levels) go through `writeRows`, the
 write `ladder edit` applies. Every write validates the whole ladder, so a refusal reaches the
-panel with the verb's own words. The `ladder-editor` plugin draws it, and opens from a button
-and from a palette command.
+panel with the verb's own words. The `ladder-editor` plugin draws it, and opens from its
+button in the top bar and from a palette command. A panel that opens from the top bar docks in
+its edge list only while open: the plugin keeps one open state (a `SubscriptionRef`) that the
+panel and any palette command share, and lists it on the top bar's `Panels` board
+(`plugins/top-bar/panels.ts`). The top bar draws one button per panel inside its own flow, so
+the buttons wrap with the bar and take no width from it. The closed panel draws an empty stack,
+which leaves no frame.
 
 An action that changes foreman (pause, set a policy mode, file a task, send keys to a
 terminal) leaves the boundary of what the host can undo (§6.1). Unloading the
