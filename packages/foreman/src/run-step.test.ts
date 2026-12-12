@@ -1,10 +1,8 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { afterAll, describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option } from "effect";
-import { connectionAt } from "tasks";
 import type { CommandNode } from "./pipeline.ts";
 import { place, QUEUE } from "./pipeline.ts";
 import { Paths } from "./paths.ts";
@@ -17,6 +15,10 @@ import { applyRow, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import type { EventKind } from "./fleet-events.ts";
+import { scratchStore } from "./scratch-store.ts";
+
+const store = scratchStore();
+afterAll(store.cleanup);
 
 // ProjectTracker reads the policy file; a path with no file is the default, every project on tasks.
 process.env["FOREMAN_POLICY"] = join(tmpdir(), "foreman-test-no-policy", "policy.json");
@@ -273,10 +275,7 @@ const run = <A, E>(
       Effect.provide(
         Records.layer.pipe(
           Layer.provide(
-            Layer.mergeAll(
-              connectionAt(process.env.TASKS_DB!),
-              Paths.layer.pipe(Layer.provideMerge(BunServices.layer)),
-            ),
+            Layer.mergeAll(store.layer, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
           ),
         ),
       ),
@@ -284,20 +283,8 @@ const run = <A, E>(
   );
 
 describe("applyRow agrees with the store", () => {
-  let directory: string;
   /** Each part of a row some scenario wrote, so a part no scenario reaches fails the last test. */
   const written = new Set<string>();
-
-  beforeAll(async () => {
-    directory = await mkdtemp(join(tmpdir(), "foreman-step-"));
-    process.env.TASKS_DB = join(directory, "tasks.db");
-    await Effect.runPromise(Effect.void.pipe(Effect.provide(connectionAt(process.env.TASKS_DB))));
-  });
-
-  afterAll(async () => {
-    delete process.env.TASKS_DB;
-    await rm(directory, { recursive: true, force: true });
-  });
 
   for (const [name, events] of Object.entries(scenarios)) {
     test(name, async () => {

@@ -1,11 +1,10 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { afterAll, describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option } from "effect";
 import type { Run } from "tasks";
-import { connectionAt, Runs } from "tasks";
+import { Runs } from "tasks";
 import {
   authoredBy,
   authorClaim,
@@ -27,6 +26,11 @@ import { Tracker } from "./tracker.ts";
 import { type RunEvent, stepOf } from "./run-step.ts";
 import { newRunFor } from "./run-record.ts";
 import { authorRun, authorDone, reviewRun } from "./task-fixture.ts";
+import { scratchStore } from "./scratch-store.ts";
+
+const store = scratchStore();
+afterAll(store.cleanup);
+const env = { ...process.env, TASKS_DB: store.file };
 
 // ProjectTracker reads the policy file; a path with no file is the default, every project on tasks.
 process.env["FOREMAN_POLICY"] = join(tmpdir(), "foreman-test-no-policy", "policy.json");
@@ -158,21 +162,8 @@ describe("a task's lap", () => {
 });
 
 describe("the readers against a scratch store", () => {
-  let directory: string;
-
-  beforeAll(async () => {
-    directory = await mkdtemp(join(tmpdir(), "foreman-lap-"));
-    process.env.TASKS_DB = join(directory, "tasks.db");
-    await Effect.runPromise(Effect.void.pipe(Effect.provide(connectionAt(process.env.TASKS_DB))));
-  });
-
-  afterAll(async () => {
-    delete process.env.TASKS_DB;
-    await rm(directory, { recursive: true, force: true });
-  });
-
   test("read the runs a dispatch and a named exit wrote", async () => {
-    const id = (await Bun.$`tasks add "lap" -p foreman`.text()).trim();
+    const id = (await Bun.$`tasks add "lap" -p foreman`.env(env).text()).trim();
     const dispatch = (role: "author" | "review", rung: string, commit?: string) =>
       newRunFor({
         task: { id, title: id, project: "foreman", labels: [] },
@@ -196,7 +187,7 @@ describe("the readers against a scratch store", () => {
             Records.layer.pipe(
               Layer.provide(
                 Layer.mergeAll(
-                  connectionAt(process.env.TASKS_DB!),
+                  store.layer,
                   Paths.layer.pipe(Layer.provideMerge(BunServices.layer)),
                 ),
               ),
@@ -234,7 +225,7 @@ describe("the readers against a scratch store", () => {
     await started({ _tag: "ReviewStarted", run: dispatch("review", "mid", "c1") });
     await Effect.runPromise(
       Runs.use((runs) => runs.nameExit(id, { ending: "approved", commit: "c1" })).pipe(
-        Effect.provide(Runs.layerAt(process.env.TASKS_DB!)),
+        Effect.provide(Runs.layerAt(store.file)),
       ),
     );
 

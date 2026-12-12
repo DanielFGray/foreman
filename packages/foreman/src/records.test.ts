@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { afterAll, describe, expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option } from "effect";
-import { connectionAt, type Run } from "tasks";
+import type { Run } from "tasks";
 import { PathsError } from "./errors.ts";
 import { Paths, resolve } from "./paths.ts";
 import { DEFAULT_POLICY, setProjectTracker } from "./policy.ts";
@@ -16,6 +16,11 @@ import type { Seats } from "./reviewers.ts";
 import { newRunFor } from "./run-record.ts";
 import { NO_WRITES, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { authorRun, authoredOn, charged, reviewRun, stoppedRun, withRuns } from "./task-fixture.ts";
+import { scratchStore } from "./scratch-store.ts";
+
+const store = scratchStore();
+afterAll(store.cleanup);
+const env = { ...process.env, TASKS_DB: store.file };
 
 // ProjectTracker reads the policy file; a path with no file is the default, every project on tasks.
 process.env["FOREMAN_POLICY"] = join(tmpdir(), "foreman-test-no-policy", "policy.json");
@@ -77,10 +82,7 @@ const run = <A, E>(
       Effect.provide(
         Records.layer.pipe(
           Layer.provide(
-            Layer.mergeAll(
-              connectionAt(process.env.TASKS_DB!),
-              paths.pipe(Layer.provideMerge(BunServices.layer)),
-            ),
+            Layer.mergeAll(store.layer, paths.pipe(Layer.provideMerge(BunServices.layer))),
           ),
         ),
       ),
@@ -294,23 +296,10 @@ describe("a stop at a level of peers", () => {
 });
 
 describe("Records against a scratch store", () => {
-  let directory: string;
-
-  beforeAll(async () => {
-    directory = await mkdtemp(join(tmpdir(), "foreman-tasks-"));
-    process.env.TASKS_DB = join(directory, "tasks.db");
-    await Effect.runPromise(Effect.void.pipe(Effect.provide(connectionAt(process.env.TASKS_DB))));
-  });
-
-  afterAll(async () => {
-    delete process.env.TASKS_DB;
-    await rm(directory, { recursive: true, force: true });
-  });
-
   test("the tracker reads the policy file from the Paths service, not the environment", async () => {
-    const injected = join(directory, "injected-policy.json");
+    const injected = join(dirname(store.file), "injected-policy.json");
     const saved = process.env["FOREMAN_POLICY"];
-    process.env["FOREMAN_POLICY"] = join(directory, "environment-policy.json");
+    process.env["FOREMAN_POLICY"] = join(dirname(store.file), "environment-policy.json");
     try {
       await writeFile(
         injected,
@@ -335,7 +324,7 @@ describe("Records against a scratch store", () => {
   });
 
   test("a returned review starts its next author without reopening the task", async () => {
-    const id = (await Bun.$`tasks add "review cycle" -p foreman`.text()).trim();
+    const id = (await Bun.$`tasks add "review cycle" -p foreman`.env(env).text()).trim();
     await run((_, tracker) => tracker.claim(id));
     await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
     await run((_, tracker) => tracker.claim(id));
@@ -359,7 +348,7 @@ describe("Records against a scratch store", () => {
   // task closes the review run, so no open run outlives the review that
   // opened it and the requeued task is not read as still under review.
   test("release closes the review run and requeues the task", async () => {
-    const id = (await Bun.$`tasks add "returned approval" -p foreman`.text()).trim();
+    const id = (await Bun.$`tasks add "returned approval" -p foreman`.env(env).text()).trim();
     await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
     await run((_, tracker) => tracker.claim(id));
     await record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "dear", "c1") });
@@ -376,7 +365,7 @@ describe("Records against a scratch store", () => {
 
   // A retried review replaces a reviewer that vanished, so the lap holds one open review run.
   test("assigning a reviewer ends the review run it replaces as released", async () => {
-    const id = (await Bun.$`tasks add "vanished reviewer" -p foreman`.text()).trim();
+    const id = (await Bun.$`tasks add "vanished reviewer" -p foreman`.env(env).text()).trim();
     await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
     await run((_, tracker) => tracker.claim(id));
     await record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "cheap", "c1") });
@@ -400,9 +389,13 @@ describe("Records against a scratch store", () => {
   // One status the schema does not name fails the decode of the whole list,
   // which drops every epic's progress for that project.
   test("reads an epic's children whatever status they were filed at", async () => {
-    const epic = (await Bun.$`tasks add "epic" -p foreman -e`.text()).trim().split("\n")[0]!;
+    const epic = (await Bun.$`tasks add "epic" -p foreman -e`.env(env).text())
+      .trim()
+      .split("\n")[0]!;
     for (const status of ["proposed", "draft", "open"]) {
-      await Bun.$`tasks add ${status} -p foreman --parent ${epic} --status ${status}`.quiet();
+      await Bun.$`tasks add ${status} -p foreman --parent ${epic} --status ${status}`
+        .env(env)
+        .quiet();
     }
 
     const children = await run((records) => records.children(epic));
@@ -413,7 +406,7 @@ describe("Records against a scratch store", () => {
   // A correction round counts against the author who received it, so the next
   // author's trial row must not inherit it.
   test("counts correction rounds on the author run, even after its handoff, and a new author starts at none", async () => {
-    const id = (await Bun.$`tasks add "round" -p foreman`.text()).trim().split("\n")[0]!;
+    const id = (await Bun.$`tasks add "round" -p foreman`.env(env).text()).trim().split("\n")[0]!;
     await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
 
     expect(await run((records) => records.countRound(id))).toBe(1);
@@ -451,8 +444,8 @@ describe("Records against a scratch store", () => {
   });
 
   test("claims a done task with an unread branch back into the pipeline", async () => {
-    const id = (await Bun.$`tasks add "unread branch" -p foreman`.text()).trim();
-    await Bun.$`tasks done ${id}`.quiet();
+    const id = (await Bun.$`tasks add "unread branch" -p foreman`.env(env).text()).trim();
+    await Bun.$`tasks done ${id}`.env(env).quiet();
 
     await run((_, tracker) => tracker.claim(id));
     const after = await run((records) => records.show(id));

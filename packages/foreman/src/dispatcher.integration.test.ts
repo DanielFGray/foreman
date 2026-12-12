@@ -850,6 +850,19 @@ afterAll(() => {
   else process.env["FOREMAN_PIPELINES"] = operatorPipelines;
 });
 
+/** A Quota where each named provider is spent and every other has room. */
+const quotaSpending = (spent: ReadonlyArray<string>) =>
+  Layer.succeed(Quota, {
+    usage: (provider: string) =>
+      Effect.succeed({
+        provider,
+        plan: undefined,
+        allowances: spent.includes(provider)
+          ? [{ window: "monthly", usedPercent: 100, resetsAt: undefined }]
+          : [],
+      }),
+  });
+
 const layerFor = (
   world: World,
   // A reviewer with the rung's name, on no account either.
@@ -869,10 +882,7 @@ const layerFor = (
       Layer.succeed(Tracker, world.tracker),
       Layer.succeed(Repository, world.repository),
       world.github,
-      // Every rung in the test ladder names a bare harness, so no provider is
-      // derivable and the gate has nothing to ask about — which is the point:
-      // a ladder foreman cannot read quota for dispatches exactly as before.
-      Quota.Default,
+      quotaSpending([]),
       fakeMachine,
       Layer.merge(promptText, paths),
       signals,
@@ -2081,19 +2091,6 @@ describe("quota probing", () => {
 });
 
 describe("a spent account and the reviewers", () => {
-  /** A Quota where each named provider is spent and every other has room. */
-  const quotaSpending = (spent: ReadonlyArray<string>) =>
-    Layer.succeed(Quota, {
-      usage: (provider: string) =>
-        Effect.succeed({
-          provider,
-          plan: undefined,
-          allowances: spent.includes(provider)
-            ? [{ window: "monthly", usedPercent: 100, resetsAt: undefined }]
-            : [],
-        }),
-    });
-
   /** Two rungs on two accounts, so a wall on one leaves the other spendable. */
   const layerFor = (world: World, spent: ReadonlyArray<string>) =>
     layerOn(world, quotaSpending(spent));
