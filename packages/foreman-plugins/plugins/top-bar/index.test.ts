@@ -6,7 +6,12 @@ import type { Op } from "../../src/contract.ts";
 import { TaskActionFailed, type FleetControl } from "../../src/foreman-client.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
+import type { Policy } from "foreman/policy";
 import { TopBar } from "./index.ts";
+
+const policy = {
+  default: { author: "on", climb: "off", review: "on", publish: "ask", land: "on" },
+} as unknown as Policy;
 
 const settle = Effect.sleep("30 millis");
 
@@ -48,7 +53,11 @@ const mounted = async (view: FactoryView, refuse?: string) => {
   const wire = makeWireHost((sent) => ops.push(...sent));
   const scope = Scope.makeUnsafe();
   await Effect.runPromise(
-    viewOf("bar", "hud.top", TopBar({ factory: Stream.make(view), fleet }))
+    viewOf(
+      "bar",
+      "hud.top",
+      TopBar({ factory: Stream.make(view), fleet, policy: Stream.make(policy) }),
+    )
       .mount(wire, { command: () => Effect.void, ...NO_CANVAS })
       .pipe(Effect.provideService(Scope.Scope, scope)),
   );
@@ -92,6 +101,7 @@ describe("the top bar", () => {
     expect(texts).toContain("2 running / 3 slots");
     expect(texts).toContain("claude 5h 42% · 7d 12%");
     expect(texts).toContain("codex: no login");
+    expect(texts).toContain("author on · climb off · review on · publish ask · land on");
     expect(
       texts.some((line) => line.startsWith(`heavy ${HEAVY.running.length}/${HEAVY.slots}`)),
     ).toBe(true);

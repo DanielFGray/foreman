@@ -26,6 +26,7 @@ import {
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import type { FactoryView } from "foreman/factory-view";
 import type { FleetEvent } from "foreman/fleet-events";
+import type { Policy } from "foreman/policy";
 import type { ProductionQuery, ProductionView } from "foreman/production-view";
 import { type RowAction, TaskGraph, UiContract } from "foreman/ui-contract";
 import { definePlugin, pluginService } from "./plugin-host.ts";
@@ -49,6 +50,13 @@ export const TaskGraphs =
  * failure is its reason in words.
  */
 export const FleetEvents = pluginService<Stream.Stream<FleetEvent, string>>("foreman/FleetEvents");
+
+/**
+ * The policy the dispatcher decides from (the `policy` of the contract's
+ * `Readings`): the latest at once, then each change. Read-only; the `Fleet`
+ * service holds the verbs that write it.
+ */
+export const FleetPolicy = pluginService<Stream.Stream<Policy, string>>("foreman/FleetPolicy");
 
 /** Asks `foreman serve` for the production reading under a query; the failure is its reason in words. */
 export type AskProduction = (query: ProductionQuery) => Effect.Effect<ProductionView, string>;
@@ -96,6 +104,7 @@ interface Connection {
   readonly graph: Stream.Stream<typeof Graph.Type, string>;
   readonly factory: Stream.Stream<FactoryView>;
   readonly events: Stream.Stream<FleetEvent, string>;
+  readonly policy: Stream.Stream<Policy, string>;
   readonly production: AskProduction;
   readonly actions: TaskActionRunner;
   readonly fleet: FleetControl;
@@ -111,7 +120,7 @@ export interface ForemanClientOptions {
 export const foremanClient = (options: ForemanClientOptions = {}) =>
   definePlugin({
     id: "foreman-client",
-    provide: [Factory, TaskGraphs, FleetEvents, Production, TaskActions, Fleet],
+    provide: [Factory, TaskGraphs, FleetEvents, FleetPolicy, Production, TaskActions, Fleet],
     activate: (context) =>
       keepConnected(options, (connection) =>
         context
@@ -119,6 +128,7 @@ export const foremanClient = (options: ForemanClientOptions = {}) =>
           .pipe(
             Effect.andThen(context.provide(TaskGraphs, connection.graph)),
             Effect.andThen(context.provide(FleetEvents, connection.events)),
+            Effect.andThen(context.provide(FleetPolicy, connection.policy)),
             Effect.andThen(context.provide(Production, connection.production)),
             Effect.andThen(context.provide(TaskActions, connection.actions)),
             Effect.andThen(context.provide(Fleet, connection.fleet)),
@@ -184,6 +194,11 @@ const connectOnce = (
           factory: stream,
           graph: client.TaskGraph({ projects: [] }).pipe(Stream.mapError((error) => error.message)),
           events: client.Events().pipe(Stream.mapError((error) => error.message)),
+          policy: client.Readings().pipe(
+            Stream.map((reading) => reading.policy),
+            Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+            Stream.mapError((error) => (error instanceof Error ? error.message : String(error))),
+          ),
           production: (query) =>
             client
               .Production(query)

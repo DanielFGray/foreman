@@ -1,10 +1,11 @@
 /**
  * What the top bar says, as plain functions of foreman's factory reading: the
- * dispatcher's state, the slots, one line per provider's quota meter, and the
- * machine-wide heavy queue. The fleet's state and slots text are the herdr
+ * dispatcher's state, the slots, the step modes, one line per provider's quota
+ * meter, and the machine-wide heavy queue. The fleet's state and slots text are the herdr
  * floor's own, shared through `foreman-herdr/chrome-rules`.
  */
 import type { FactoryMeter, FactoryView } from "foreman/factory-view";
+import { type Policy, STEPS } from "foreman/policy";
 import { fleetChip, slotsChip } from "foreman-herdr/chrome-rules";
 
 /** The dispatcher's state as the bar names it. */
@@ -35,3 +36,11 @@ export const heavyTip = (view: FactoryView): ReadonlyArray<string> => [
   ...view.heavy.running.map((run) => `slot ${run.slot}: ${run.label ?? run.command}`),
   ...view.heavy.waiting.map((run) => `waiting: ${run.label ?? run.command}`),
 ];
+
+/**
+ * The fleet-wide mode of each spending step, in pipeline order: "author on ·
+ * climb off · …". A project, epic or task may set its own; `foreman policy`
+ * lists those.
+ */
+export const stepModesText = (policy: Policy): string =>
+  STEPS.map((step) => `${step} ${policy.default[step]}`).join(" · ");

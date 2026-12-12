@@ -1,7 +1,8 @@
 /**
  * top-bar: the fleet's state in slot `hud.top`: the dispatcher (running,
  * paused, idle, failed), a pause or resume button, running agents against
- * slots with a button each to take one away or add one, a meter per provider's
+ * slots with a button each to take one away or add one, the fleet-wide mode of
+ * each step (author, climb, review, publish, land), a meter per provider's
  * quota, and the machine-wide heavy queue. The RAM meter is the `power`
  * plugin's, in the same slot.
  *
@@ -14,11 +15,12 @@ import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
-import { Factory, Fleet, type FleetControl } from "../../src/foreman-client.ts";
+import type { Policy } from "foreman/policy";
+import { Factory, Fleet, FleetPolicy, type FleetControl } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
-import { fleetText, heavyText, heavyTip, meterText, slotsText } from "./state.ts";
+import { fleetText, heavyText, heavyTip, meterText, slotsText, stepModesText } from "./state.ts";
 
 const Reading = Schema.Struct({
   fleet: Schema.String,
@@ -32,6 +34,7 @@ const Reading = Schema.Struct({
 
 const Message = UiSchema.TaggedEnum({
   Read: { reading: Schema.NullOr(Reading) },
+  Steps: { steps: Schema.String },
   Pause: {},
   Resume: {},
   Slots: { count: Schema.Int },
@@ -53,6 +56,7 @@ const readingOf = (view: FactoryView): typeof Reading.Type => ({
 export const TopBar = (sources: {
   readonly factory: Stream.Stream<FactoryView>;
   readonly fleet: FleetControl;
+  readonly policy: Stream.Stream<Policy, string>;
 }) => {
   const ask = (verb: Effect.Effect<void, { readonly detail: string }>) =>
     verb.pipe(
@@ -70,15 +74,17 @@ export const TopBar = (sources: {
     props: Schema.Struct({}),
     model: Schema.Struct({
       reading: Schema.NullOr(Reading),
+      steps: Schema.NullOr(Schema.String),
       failure: Schema.NullOr(Schema.String),
     }),
     message: Message,
     events: Schema.Never,
   }).make({
-    init: () => ({ reading: null, failure: null }),
+    init: () => ({ reading: null, steps: null, failure: null }),
     update: ($, message) =>
       Message.match(message, {
         Read: ({ reading }) => $.evolve({ reading }),
+        Steps: ({ steps }) => $.evolve({ steps }),
         Pause: () => $.evolve({ failure: null }).run(Pause.make({})),
         Resume: () => $.evolve({ failure: null }).run(Resume.make({})),
         Slots: ({ count }) =>
@@ -92,6 +98,13 @@ export const TopBar = (sources: {
         sources.factory.pipe(
           Stream.map((view) => Message.Read({ reading: readingOf(view) })),
           // A reading that stops flowing is the plugin deactivating, not a failure to show.
+          Stream.catchCause(() => Stream.empty),
+        ),
+      ),
+      Subscription.make(
+        "policy",
+        sources.policy.pipe(
+          Stream.map((policy) => Message.Steps({ steps: stepModesText(policy) })),
           Stream.catchCause(() => Stream.empty),
         ),
       ),
@@ -114,6 +127,7 @@ export const TopBar = (sources: {
             .button()
             .on("click", Message.Slots({ count: reading.slots + 1 }))
             .children("+"),
+          model.steps === null ? null : h.text(model.steps),
           reading.meters.map((meter) => h.text(meter)),
           h.text(reading.heavy),
           model.failure === null ? null : h.text(model.failure),
@@ -125,7 +139,7 @@ export const TopBar = (sources: {
 
 export default definePlugin({
   id: "top-bar",
-  inject: { factory: Factory, fleet: Fleet },
-  activate: (context, { factory, fleet }) =>
-    context.view(viewOf("bar", "hud.top", TopBar({ factory, fleet }))).pipe(Effect.asVoid),
+  inject: { factory: Factory, fleet: Fleet, policy: FleetPolicy },
+  activate: (context, { factory, fleet, policy }) =>
+    context.view(viewOf("bar", "hud.top", TopBar({ factory, fleet, policy }))).pipe(Effect.asVoid),
 });

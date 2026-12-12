@@ -128,7 +128,9 @@ interface is asynchronous and can be cancelled.
 
 `foreman-client` provides `Factory`, `TaskGraphs`, `FleetEvents` (the
 contract's `Events` stream: each subscription replays the newest events,
-then follows), `Production`, `TaskActions` and `Fleet`. The `alert-feed`
+then follows), `FleetPolicy` (the `policy` of the contract's `Readings`,
+read-only), `Production`, `TaskActions` and `Fleet`. The top bar shows
+`FleetPolicy`'s fleet-wide mode for each step. The `alert-feed`
 plugin lists `FleetEvents` on the right edge, newest first, and a row flies
 to its task.
 
