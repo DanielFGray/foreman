@@ -18,9 +18,10 @@ import { makeAgents, runAttributes } from "./agents.ts";
 import { awaitingLanding, endedAt, handoffExpired, isBusy, runningPipeline } from "./placement.ts";
 import { makeDispatch } from "./dispatch.ts";
 import { makeLanding } from "./landing.ts";
-import { makePolicyModule } from "./policy.ts";
 import { breakEndFor, type Interpretation } from "./model.ts";
 import { clockLabel } from "../format.ts";
+import { heavyUnder } from "../heavy.ts";
+import { readQueue, runtimeDir } from "../heavy-queue.ts";
 import { makeRunActions } from "./run-actions.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 
@@ -147,6 +148,24 @@ export const makeSettle = Effect.gen(function* () {
     const stallCutoff = DateTime.toEpochMillis(
       DateTime.subtract(yield* DateTime.now, { minutes: settings.stallGrace }),
     );
+    // A heavy command (the project's gate, say) that runs, waits for a slot or
+    // ended inside the grace in an agent's worktree is work the agent waits
+    // on: a harness can end its turn while the command runs, and that pane
+    // reads idle with nothing stopped.
+    const heavy = readQueue(runtimeDir(), current.policy.heavy.slots, []);
+    const heavyFolders = [
+      ...heavy.running.map((holder) => holder.cwd),
+      ...heavy.waiting.map((waiter) => waiter.cwd),
+      ...(yield* records
+        .heavyEndedSince(new Date(stallCutoff))
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(`reading heavy runs failed: ${error}`).pipe(
+              Effect.as<ReadonlyArray<string>>([]),
+            ),
+          ),
+        )),
+    ];
     const walledNow = walledSeats(current.providers);
     const pacedNow = pacedSeats(current.providers);
     const breakEndNow = breakEndFor(current.providers, "ladder");
@@ -285,7 +304,8 @@ export const makeSettle = Effect.gen(function* () {
           // A harness that reports no time for its idle turn gets no grace.
           const stalled =
             worker.state === "settled" &&
-            (worker.since === undefined || worker.since <= stallCutoff);
+            (worker.since === undefined || worker.since <= stallCutoff) &&
+            !heavyUnder(heavyFolders, worker.directory);
           const holdsWork =
             (worker.state === "gone" || stalled) && !isOnboarding(task)
               ? yield* repository.holdsWork(worker.directory, labelFor(task.id))

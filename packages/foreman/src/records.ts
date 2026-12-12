@@ -1,5 +1,6 @@
 import { Context, Effect, Layer, Option, Schema as S } from "effect";
 import { SqlClient } from "effect/sql";
+import { heavyEndedSince } from "./heavy-records.ts";
 import {
   Runs,
   Tasks,
@@ -249,6 +250,13 @@ export class Records extends Context.Service<Records>()("Records", {
 
       /** The runs of these tasks, with their times, oldest first, in one read. */
       history: (tasks: ReadonlyArray<string>) => runs.recordsOf(tasks).pipe(as("read run history")),
+
+      /** The folders of the heavy commands that ended at or after `since`. */
+      heavyEndedSince: (since: Date) =>
+        heavyEndedSince(since).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          as("read heavy runs"),
+        ),
 
       /** The runs that closed at or after `since`: see `Runs.closedSince`. */
       closedSince: (since: Date) => runs.closedSince(since).pipe(as("read closed runs")),

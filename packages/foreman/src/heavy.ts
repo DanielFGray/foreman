@@ -243,6 +243,13 @@ export const summarizeRuns = (
     .sort((a, b) => (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : 0));
 };
 
+/**
+ * Whether a heavy command in one of `folders` ran inside `directory`: in it,
+ * or in a folder below it.
+ */
+export const heavyUnder = (folders: ReadonlyArray<string>, directory: string): boolean =>
+  folders.some((folder) => folder === directory || folder.startsWith(`${directory}/`));
+
 /** The queue as the floor reads it, from the slot holders, the tickets and the recorded runs. */
 export const viewOf = (input: {
   readonly slots: number;

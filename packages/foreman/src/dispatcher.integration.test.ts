@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -18,6 +18,7 @@ import {
 import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { publishedOf } from "./published.ts";
+import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Published } from "./published-schema.ts";
 import { Command } from "effect/cli";
 import { SqlClient } from "effect/sql";
@@ -218,6 +219,8 @@ class World {
   readonly rows: Row[] = [];
   /** Closed runs `closedSince` answers, oldest first. */
   readonly closedRuns: RunRecord[] = [];
+  /** Heavy commands `heavyEndedSince` answers, by folder and end time. */
+  readonly heavyEnded: Array<{ readonly cwd: string; readonly endedAt: Date }> = [];
   /** How many times a tick read the roster. */
   rosterReads = 0;
   /** How many tasks `tracker.add` has filed in this world. */
@@ -571,6 +574,12 @@ class World {
     // The dispatcher writes events through `write` and `park` and never reads them.
     newestEvents: () => Effect.succeed([]),
     eventsAfter: () => Effect.succeed([]),
+    heavyEndedSince: (since: Date) =>
+      Effect.sync(() =>
+        this.heavyEnded
+          .filter((run) => run.endedAt.getTime() >= since.getTime())
+          .map((run) => run.cwd),
+      ),
     closedSince: (since: Date) =>
       Effect.sync(() =>
         this.closedRuns.filter((run) =>
@@ -3028,6 +3037,65 @@ describe("a usage wall", () => {
       open: false,
       ending: Option.some("stopped"),
     });
+  });
+
+  test("an idle author whose heavy gate run waits for a slot in its worktree is not stalled", async () => {
+    const world = stoppedOn("ts-gate-queued", "verify is running\n  ctrl+p commands", true);
+    idleFor(world, "ts-gate-queued", 10);
+    const runtime = mkdtempSync(join(tmpdir(), "foreman-heavy-"));
+    const queue = join(runtime, HEAVY_FOLDER, "queue");
+    mkdirSync(queue, { recursive: true });
+    writeFileSync(
+      join(queue, ticketName(Date.now(), process.pid, "abc123")),
+      holderText({
+        pid: process.pid,
+        cwd: "/worktree/ts-gate-queued/packages/app",
+        since: new Date().toISOString(),
+        command: "./scripts/verify",
+        label: "verify",
+      }),
+    );
+    const before = process.env["XDG_RUNTIME_DIR"];
+    process.env["XDG_RUNTIME_DIR"] = runtime;
+    try {
+      await tick(world);
+    } finally {
+      if (before === undefined) delete process.env["XDG_RUNTIME_DIR"];
+      else process.env["XDG_RUNTIME_DIR"] = before;
+      rmSync(runtime, { recursive: true, force: true });
+    }
+
+    expect(world.stopped).toEqual([]);
+    expect(world.tasks.get("ts-gate-queued")?.runs[0]).toMatchObject({ open: true });
+  });
+
+  test("an idle author whose heavy gate run ended inside the stall grace is not stalled", async () => {
+    const world = stoppedOn("ts-gate-ended", "verify passed\n  ctrl+p commands", true);
+    idleFor(world, "ts-gate-ended", 10);
+    world.heavyEnded.push({
+      cwd: "/worktree/ts-gate-ended",
+      endedAt: new Date(Date.now() - 60_000),
+    });
+    // A run in another task's worktree says nothing about this one.
+    world.heavyEnded.push({ cwd: "/worktree/ts-gate-ended-2", endedAt: new Date() });
+
+    await tick(world);
+
+    expect(world.stopped).toEqual([]);
+    expect(world.tasks.get("ts-gate-ended")?.runs[0]).toMatchObject({ open: true });
+  });
+
+  test("an idle author whose heavy gate run ended before the stall grace is stalled", async () => {
+    const world = stoppedOn("ts-gate-old", "verify passed\n  ctrl+p commands", true);
+    idleFor(world, "ts-gate-old", 10);
+    world.heavyEnded.push({
+      cwd: "/worktree/ts-gate-old",
+      endedAt: new Date(Date.now() - 8 * 60_000),
+    });
+
+    await tick(world);
+
+    expect(world.stopped).toContainEqual(["ts-gate-old", "author"]);
   });
 
   test("past the stall grace an empty worktree is removed", async () => {
