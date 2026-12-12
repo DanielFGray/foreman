@@ -654,8 +654,10 @@ the ordinary rung is chosen again once the account resets.
   account's reading and every login, so one command that never answers stops the
   fleet: `codex app-server` has waited all night for a reply after the machine
   slept. `boundedBy` interrupts a probe at its limit, which kills its process,
-  and the account reads as unreadable (transient) until the next tick; a login
-  command past its limit reads as an unread login, the same way.
+  and the account reads as unreadable (transient). A provider whose read failed
+  is not asked again for two minutes, so a rate-limited endpoint is not hit on
+  every tick; a login command past its limit reads as an unread login, the same
+  way.
 - **Read once per tick and handed to both observations.** A tick observes twice
   — before it acts and again before it fills — while an allowance moves on the
   order of hours, so a probe per observation is a request every few seconds for
@@ -1145,7 +1147,9 @@ fact it does not read from the world. The pane's fleet controls
 (`packages/foreman-herdr/foreman/fleet.js`) call it on demand and after each change to
 the draft, and draw the frames on the board up to a time the operator picks. Both act through
 `foreman <action> <id>` and `foreman policy`. Neither runs `tasks`. `state.json`
-is a view, not a memory: nothing in foreman reads it back.
+is a view, not a memory: nothing in foreman decides from it. Serve reads it
+back once at start, only to show the last reading in the UI until its first
+tick ends.
 
 `src/view.ts` is a total function from a reading (`FleetState`) to rows and the
 actions each row takes, with no renderer, which is why its test is plain
