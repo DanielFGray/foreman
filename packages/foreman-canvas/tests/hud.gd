@@ -113,6 +113,11 @@ func run() -> void:
 ## key opens and closes it; it lists the rebound key beside its action and
 ## fits the window, also once the window narrows.
 func keys_check() -> void:
+	# The last selection rebuilds the command card over the wire, and its
+	# cells move as they arrive: click once the card is the selection's.
+	var title := "card %s" % canvas.plugins._selection.get("address")
+	check("the command card names the selected card", await wait_for(func(): return label(title)) != null, title)
+	await settle_layout()
 	click(button("keys"))
 	var opened = await wait_for(func(): return key_label("ctrl+a x"))
 	check("? opens the keys overlay with the rebound key and its prefix", opened != null, key_labels())
