@@ -305,6 +305,9 @@ func _place_panel(id: String) -> void:
 	var view = views[id]
 	var place: String = "hud.overlay" if view.floating() else view.slot
 	var list: Control = _lists[place]
+	# A floating frame is its own input boundary. Docked frames pass wheel
+	# events up to the slot, which owns their scrollbars.
+	view.root.mouse_force_pass_scroll_events = place != "hud.overlay"
 	if view.root.get_parent() != list:
 		view.wraps = place in EDGES
 		view.root.reparent(list, false)
@@ -605,6 +608,8 @@ func _make_slot(name: String) -> Control:
 		"hud.top":
 			slot = PanelContainer.new()
 			slot.theme_type_variation = "HudBar"
+			slot.mouse_filter = Control.MOUSE_FILTER_STOP
+			slot.mouse_force_pass_scroll_events = false
 			slot.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", int(GAP) * 2)
@@ -625,7 +630,7 @@ func _make_slot(name: String) -> Control:
 		_:
 			slot = CenterContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return slot
 
 
@@ -735,15 +740,30 @@ func _place(slot: Control, rect: Rect2) -> void:
 ## word longer than the slot) scrolls rather than widening the slot past the
 ## window.
 func _scrolling(list: BoxContainer, down: ScrollContainer.ScrollMode) -> Control:
-	var scroll := ScrollContainer.new()
+	var scroll := HudScroll.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.vertical_scroll_mode = down
-	# The scroll takes the pointer over the list; the floor under it still pans
-	# where no list covers it.
-	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	scroll.mouse_force_pass_scroll_events = false
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(list)
 	return scroll
+
+
+## The slot clips to its full rectangle but only claims pointer input over a
+## visible panel or scrollbar. Empty space in the slot belongs to the floor.
+class HudScroll extends ScrollContainer:
+	func _has_point(at: Vector2) -> bool:
+		if not Rect2(Vector2.ZERO, size).has_point(at):
+			return false
+		for bar in [get_h_scroll_bar(), get_v_scroll_bar()]:
+			if bar.visible and bar.get_rect().has_point(at):
+				return true
+		var list := get_child(0) as BoxContainer
+		for panel: Control in list.get_children():
+			if panel.visible and panel.get_rect().has_point(at - list.position):
+				return true
+		return false
 
 
 ## The container a slot's views go in.

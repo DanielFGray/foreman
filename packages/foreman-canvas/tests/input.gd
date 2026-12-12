@@ -84,6 +84,8 @@ func _init() -> void:
 	await settle()
 	check("quick notches add up", absf((canvas.pos - at).y * canvas.zoom - 3.0 * canvas.PAN_STEP) < 0.5, (canvas.pos - at).y * canvas.zoom)
 
+	await hud_wheel_tests()
+
 	# Fit everything, then drag a title bar.
 	canvas.fit(canvas._all_bounds(), true)
 	await settle()
@@ -305,6 +307,44 @@ func _init() -> void:
 
 	print("input: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
+
+
+func hud_wheel_tests() -> void:
+	var plugins = canvas.plugins
+	var slot: ScrollContainer = plugins._slots["hud.left"]
+	var patch := [
+		{ "_tag": "Create", "id": 1, "tag": "button" },
+		{ "_tag": "Text", "id": 2, "text": "HUD wheel target" },
+		{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	]
+	for name in ["hud.left", "hud.right", "hud.bottom", "hud.top", "hud.overlay"]:
+		plugins._open("wheel#1", name)
+		var view = plugins.views["wheel#1"]
+		view.apply(patch)
+		await settle()
+		var point: Vector2 = view._nodes[1].control.get_global_rect().get_center()
+		var zoom_before: float = canvas.goal_zoom
+		send(wheel(point, MOUSE_BUTTON_WHEEL_UP, true))
+		check("%s consumes Ctrl+wheel without overflow" % name, is_equal_approx(canvas.goal_zoom, zoom_before))
+		plugins._close("wheel#1")
+
+	plugins._open("wheel#1", "hud.left")
+	var tall = plugins.views["wheel#1"]
+	tall.apply(patch)
+	tall.root.custom_minimum_size.y = float(root.size.y) * 2.0
+	await settle()
+	var point: Vector2 = tall._nodes[1].control.get_global_rect().get_center()
+	var position_before: Vector2 = canvas.pos
+	send(wheel(point, MOUSE_BUTTON_WHEEL_DOWN))
+	await settle()
+	check("wheel over a panel with overflow scrolls its slot", slot.scroll_vertical > 0)
+	check("wheel over a scrolling HUD panel leaves the floor still", canvas.pos.is_equal_approx(position_before))
+	plugins._close("wheel#1")
+	await settle()
+	var zoom_before: float = canvas.goal_zoom
+	send(wheel(slot.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_UP, true))
+	check("Ctrl+wheel over an empty edge slot zooms the floor", canvas.goal_zoom > zoom_before)
 
 
 ## What a plugin's views see of the operator's keys and of the floor: a key
