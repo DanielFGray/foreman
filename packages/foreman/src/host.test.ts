@@ -58,6 +58,11 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"terminals":[],"value":null}}'
       { mode: 0o755 },
     );
 
+    // The rig's seats run on opencode, so each tick reads opencode's login. The
+    // machine's own opencode, under this empty HOME, takes longer to fail than
+    // the wait below allows; serve reads no connection either way.
+    await writeFile(join(fakeBin, "opencode"), "#!/bin/sh\nprintf '[]\\n'\n", { mode: 0o755 });
+
     const environment = {
       ...process.env,
       HOME: root,

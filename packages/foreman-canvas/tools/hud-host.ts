@@ -15,7 +15,7 @@ import { Effect, Layer, Stream } from "effect";
 import { idleFleet } from "foreman/idle-fleet";
 import { noQuota } from "foreman/offline-host";
 import { scratchWorld } from "foreman/scratch-world";
-import { seedLadder } from "foreman/scratch-store";
+import { seedLadder, testLoginsLayer } from "foreman/scratch-store";
 import { connectionAt } from "tasks";
 import { Waiting } from "../../foreman-plugins/plugins/agent-attention/attention.ts";
 import { DEFAULT_PLUGINS, definitionOf } from "../../foreman-plugins/src/configured.ts";
@@ -87,8 +87,8 @@ export const serveFixedHud = (port: number) =>
     const replaced: Record<string, PluginDefinition<any>> = {
       "foreman-client": fixedForeman,
       "agent-attention": fixedAttention,
-      "foreman-tracker": foremanTrackerOn(idleFleet, noQuota, sql),
-      "foreman-ladder": foremanLadderOn(sql),
+      "foreman-tracker": foremanTrackerOn(idleFleet, noQuota, sql, testLoginsLayer),
+      "foreman-ladder": foremanLadderOn(sql, testLoginsLayer),
     };
     const host = yield* makePluginHost;
     for (const name of DEFAULT_PLUGINS) {
