@@ -194,6 +194,18 @@ not a fork build.
   time, so a later terminal at the same address starts at its own size. When another client sizes the
   terminal, such as a herdr-app pane the operator typed in, the card lets go
   and follows the terminal again.
+- **Zoom.** `<prefix> z` (`zoom_card`) zooms the card that types, else the
+  selected one, as tmux zooms a pane. The card's terminal takes the grid that
+  fills the window under the top bar, and the camera stands at 1:1 with the
+  card's corner under the bar. The edge lists, their grips and the bottom
+  strip hide; the top bar, its status (which says `zoomed`), the notes and the
+  overlay stay. The zoom wins over a column width and a hold, and it is not
+  saved, so a restart ends it. A window or font change fits the card again.
+  `<prefix> z` again puts back the card's size (at the font size now), its
+  place, the camera and the HUD. A card that followed its terminal is then
+  held at its old grid, because only a plain attach sizes the terminal back.
+  The zoom ends without a hold when the card leaves the floor or another
+  client sizes its terminal.
 - **Close.** The × in a title bar runs `hc kill` and `hc rm`. When the
   terminal runs an agent, or its foreground program is not the one it
   started (a shell running a command), the first click only arms the × for

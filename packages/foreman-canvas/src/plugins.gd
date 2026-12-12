@@ -70,6 +70,12 @@ signal edges_changed(widths: Dictionary)
 ## Each edge list's width, as the operator set it with its grip; `slot_rects`
 ## keeps it between EDGE_MIN and EDGE_SHARE of the window.
 var edge_widths := { "hud.left": EDGE_WIDTH, "hud.right": EDGE_WIDTH }
+## A card fills the window (the canvas's zoom): the edge lists, their grips
+## and the bottom strip hide, and the top bar and the overlay stay.
+var zoomed := false:
+	set(value):
+		zoomed = value
+		_layout()
 ## The grip on each edge list's inner side: slot -> Grip.
 var _grips := {}
 
@@ -672,7 +678,12 @@ func _reset_edge(edge: String) -> void:
 
 
 func _show_grip(edge: String) -> void:
-	_grips[edge].visible = _lists[edge].get_children().any(func(c): return c is Control and c.visible)
+	_grips[edge].visible = not zoomed and _lists[edge].get_children().any(func(c): return c is Control and c.visible)
+
+
+## How tall the top bar stands, in canvas units.
+func top_height() -> float:
+	return _slots["hud.top"].size.y
 
 
 ## Gives every slot its place from `slot_rects`: called when the window, the
@@ -687,6 +698,9 @@ func _layout() -> void:
 	var rects := slot_rects(window, _slots["hud.top"].size.y, bottom_wants, edge_widths["hud.left"], edge_widths["hud.right"])
 	for name in ["hud.left", "hud.right", "hud.bottom"]:
 		_place(_slots[name], rects[name])
+		_slots[name].visible = not zoomed
+	for edge in EDGES:
+		_show_grip(edge)
 	# Each grip fills the gap on its list's inner side.
 	var left: Rect2 = rects["hud.left"]
 	var right: Rect2 = rects["hud.right"]

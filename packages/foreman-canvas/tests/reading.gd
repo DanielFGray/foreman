@@ -10,6 +10,7 @@ extends SceneTree
 
 const Cell := preload("res://src/cell.gd")
 const PluginView := preload("res://src/plugin_view.gd")
+const Terminals := preload("res://src/terminals.gd")
 const Bands := preload("res://src/bands.gd")
 
 var failures := 0
@@ -41,6 +42,7 @@ func _init() -> void:
 	check("the status is one line, in the top bar's right end", not ("\n" in canvas.hud.text) and canvas.hud.get_global_rect().position.y < 40, canvas.hud.text)
 	await edge_layout_tests()
 	await edge_grip_tests()
+	await zoom_tests(terminals)
 	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
 	await settle()
 	var zoom_was: float = canvas.zoom
@@ -259,6 +261,55 @@ func mouse_button(at: Vector2, down: bool) -> InputEventMouseButton:
 	e.position = at
 	e.global_position = at
 	return e
+
+
+## Zoom: a card fills the window under the top bar, its terminal takes the
+## grid that fits there, and the HUD keeps only the top bar; zoom again and
+## the card, its place, the camera and the HUD come back. A card that showed
+## its terminal's own grid is held at it after, so the terminal goes back too.
+## A font change while zoomed keeps no hold of the zoom's; another client
+## sizing the zoomed terminal ends the zoom.
+func zoom_tests(terminals: Dictionary) -> void:
+	var plugins = canvas.plugins
+	var r0: Node2D = canvas.cards["r0"]
+	var key: String = Terminals.key_of(r0.record)
+	var before: Vector2i = r0.grid()
+	var place: Vector2 = canvas.places["r0"].position
+	var camera := [canvas.goal_zoom, canvas.goal_pos]
+	canvas.run_command("zoom_card", { "_tag": "Card", "address": "r0" })
+	await settle()
+	var top: float = plugins.top_height()
+	var window: Vector2 = canvas.get_viewport_rect().size
+	var shown := Rect2(canvas.world_to_screen(r0.position), canvas.world_to_screen(r0.position + r0.size()) - canvas.world_to_screen(r0.position))
+	var cell: Vector2 = Cell.cell_px(canvas.font_size) + Cell.PAD
+	check("zoomed, the card's terminal takes more cols and rows", r0.grid().x > before.x and r0.grid().y > before.y and r0.held == r0.grid(), [before, r0.grid()])
+	check("zoomed, the card fills the window under the top bar", top > 0.0 and absf(shown.position.x) < 1.0 and absf(shown.position.y - top) < 1.0 and shown.end.x <= window.x + 0.5 and shown.end.y <= window.y + 0.5 and shown.end.x > window.x - cell.x and shown.end.y > window.y - cell.y, [shown, top, window])
+	var hidden: bool = ["hud.left", "hud.right", "hud.bottom"].all(func(n): return not plugins._slots[n].visible) and plugins._grips.values().all(func(g): return not g.visible)
+	check("zoomed, the HUD keeps only the top bar", hidden and plugins._slots["hud.top"].visible and "zoomed" in canvas.hud.text, canvas.hud.text)
+	check("the zoom keeps no hold of its own", not canvas.held.has(key))
+	canvas.set_font_size(canvas.font_size + 1)
+	await settle()
+	check("a font change while zoomed fits the card again and keeps no hold", not canvas.held.has(key) and r0.grid() == canvas._zoom_grid() and absf(canvas.world_to_screen(r0.position).y - top) < 1.0, [r0.grid(), canvas._zoom_grid()])
+	canvas.set_font_size(Cell.FONT_SIZE)
+	await settle()
+	canvas.run_command("zoom_card", { "_tag": "Card", "address": "r0" })
+	await settle()
+	check("unzoomed, the card has its grid back, held so its terminal goes back too", r0.grid() == before and canvas.held.get(key) == before, [r0.grid(), canvas.held.get(key)])
+	check("unzoomed, the card stands where it stood and the camera too", canvas.places["r0"].position == place and canvas.goal_zoom == camera[0] and canvas.goal_pos == camera[1], [canvas.places["r0"].position, place])
+	check("unzoomed, the HUD is back", ["hud.left", "hud.right", "hud.bottom"].all(func(n): return plugins._slots[n].visible) and not ("zoomed" in canvas.hud.text))
+	# Another client sizes the zoomed terminal: the last to size it wins.
+	canvas.run_command("zoom_card", { "_tag": "Card", "address": "r0" })
+	await settle()
+	var resized := terminals.duplicate()
+	resized["r0"] = record("r0", 90, 30)
+	stub.terminals = resized
+	stub.changed.emit(resized)
+	await settle()
+	check("another client sizing the zoomed terminal ends the zoom, holding nothing", not plugins.zoomed and r0.grid() == Vector2i(90, 30) and not canvas.held.has(key), [r0.grid(), canvas.held.get(key)])
+	stub.terminals = terminals
+	stub.changed.emit(terminals)
+	canvas._kept.clear()
+	await settle()
 
 
 func edge_layout_tests() -> void:

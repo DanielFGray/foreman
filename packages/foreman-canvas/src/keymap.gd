@@ -78,6 +78,7 @@ const TABLE := [
 	{ "name": "cycle_width", "applies": "card", "keys": ["r"], "description": "next column width: 1/3, 1/2, 2/3" },
 	{ "name": "maximise", "applies": "card", "keys": ["m"], "description": "whole width for its column, or back" },
 	{ "name": "float", "applies": "card", "keys": ["v"], "description": "float it, or put it back" },
+	{ "name": "zoom_card", "applies": "card", "keys": ["<prefix> z"], "description": "fill the window with it, or back" },
 	{ "name": "zoom_in", "keys": ["equal", "plus"], "description": "zoom in" },
 	{ "name": "zoom_out", "keys": ["minus"], "description": "zoom out" },
 	{ "name": "zoom_100", "keys": ["1"], "description": "zoom to 100%" },
