@@ -60,7 +60,7 @@ its Schemas are foreman's: `Published`, `PipelineChange`, `Drawing`,
 The procedures are of two kinds:
 
 - **Streams**, which send a value at once and again at each change:
-  - `Readings`: each new `Published` value.
+  - `Readings`: each new `Published` value with the current alert options.
   - `Factory`: the factory floor's view of each reading (`src/factory.ts`).
   - `Hud`: what the factory mod's window bar shows of the fleet (`src/hud-view.ts`,
     built by `hudOf` in `src/factory.ts`): the dispatcher's state, running
@@ -232,7 +232,8 @@ the page's files. `foreman serve` provides it beside `supervise`.
 ## The status page
 
 - **One view.** The dashboard below, at every path. The page keeps no state of
-  its own besides an open action form.
+  its own besides an open action form, the notification permission request
+  and the previous reading’s Landed keys.
 - **Theme.** The page follows the browser's light or dark setting, with colour
   tokens in CSS.
 
@@ -251,6 +252,12 @@ The status page shows the whole fleet, in the order the operator acts on it
   Review, Landed and Quota. The first three are open; Landed and Quota are
   folded. Each row shows its project, label, detail, task page and pull
   request.
+- **Notifications.** Select **Enable landing notifications** to let the browser
+  ask once for permission. Each connection starts with the first completed
+  reading. Later readings alert once for each new Landed key. The dashboard
+  uses `alerts.notifications` and `alerts.sounds` from `options.json` beside
+  `plugins.json`. Both default to true. Browser audio depends on permission
+  to play sound on the page.
 - **Row actions.** Each row shows a button for each action its `actions`
   lists. An action that takes only the key runs on a tap, except `release`
   and `close`, which show one button to send first, because a stray tap on a

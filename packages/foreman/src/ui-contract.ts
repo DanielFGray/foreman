@@ -56,8 +56,14 @@ import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
 const flowField = Flow.pipe(S.withDecodingDefault(Effect.succeed("across" as const)));
 
 /** Streams that push a value at once and again at each change. */
+export const DashboardReading = S.Struct({
+  ...Published.fields,
+  alerts: S.Struct({ notifications: S.Boolean, sounds: S.Boolean }),
+});
+export type DashboardReading = typeof DashboardReading.Type;
+
 export const Readings = Rpc.make("Readings", {
-  success: Published,
+  success: DashboardReading,
   stream: true,
 });
 

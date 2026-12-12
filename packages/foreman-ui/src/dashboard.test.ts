@@ -1,3 +1,5 @@
+import { vi } from "vitest";
+import { landingAlerts } from "./landing-alerts.ts";
 import { assert, describe, it } from "@effect/vitest";
 import type { Published, PublishedPlacement, PublishedRow } from "foreman/published-schema";
 import { bytesLabel, dashboardOf, STALE_MS } from "./dashboard.ts";
@@ -117,4 +119,67 @@ describe("dashboardOf", () => {
     assert.strictEqual(bytesLabel(7.8 * 1024 ** 3), "7.8G");
     assert.strictEqual(bytesLabel(700 * 1024 ** 2), "700M");
   });
+});
+
+describe("Landed alerts", () => {
+  it("baselines each connection after startup and consumes muted arrivals", () => {
+    const posted: string[] = [];
+    const connect = () =>
+      landingAlerts((item, options) => posted.push(item.key + ":" + options.sounds));
+    const frame = (keys: string[], notifications = true, sounds = false) => ({
+      ...reading({ rows: keys.map((key) => row("landed", key)) }),
+      alerts: { notifications, sounds },
+    });
+    const receive = connect();
+    receive({ ...frame([]), observedAt: null });
+    receive(frame(["a"]));
+    receive(frame(["a", "b", "b"]));
+    receive(frame(["b", "a"]));
+    receive(frame(["a", "b", "c"], false));
+    receive(frame(["a", "b", "c"]));
+    const reconnect = connect();
+    reconnect(frame(["a", "b", "c"]));
+    reconnect(frame(["a", "b", "c", "d"], true, true));
+    assert.deepStrictEqual(posted, ["b:false", "d:true"]);
+  });
+});
+
+it("posts a silent notification and handles sound alone without permission", () => {
+  const notices: Array<[string, NotificationOptions]> = [];
+  let tones = 0;
+  vi.stubGlobal(
+    "Notification",
+    class {
+      static permission = "granted";
+      constructor(title: string, options: NotificationOptions) {
+        notices.push([title, options]);
+      }
+    },
+  );
+  vi.stubGlobal(
+    "AudioContext",
+    class {
+      constructor() {
+        tones++;
+        throw new Error("audio unavailable");
+      }
+    },
+  );
+  try {
+    const receive = landingAlerts();
+    const frame = (key: string, notifications: boolean) => ({
+      ...reading({ rows: [row("landed", key)] }),
+      alerts: { notifications, sounds: !notifications },
+    });
+    receive(frame("old", true));
+    receive(frame("sound", false));
+    receive(frame("new", true));
+    receive(frame("new", true));
+    assert.strictEqual(tones, 1);
+    assert.deepStrictEqual(notices, [
+      ["Landed new", { body: "new", tag: "foreman-landed-new", silent: true }],
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

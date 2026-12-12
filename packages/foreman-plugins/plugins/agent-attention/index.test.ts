@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { Effect, Exit, Scope, Stream } from "effect";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -5,7 +8,7 @@ import type { Op } from "../../src/contract.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import type { Item } from "./attention.ts";
-import { AttentionList, watch, type Announcer } from "./index.ts";
+import { AttentionList, desktopAnnouncer, watch, type Announcer } from "./index.ts";
 
 const settle = Effect.sleep("30 millis");
 
@@ -106,4 +109,32 @@ describe("watching hc events", () => {
     );
     expect(raised).toEqual(["t1"]);
   });
+});
+
+test("desktop channels follow edits independently on the next arrival", () => {
+  const dir = mkdtempSync(join(tmpdir(), "alert-options-"));
+  try {
+    const calls: string[][] = [];
+    const desktop = desktopAnnouncer((args) => calls.push(args), dir);
+    const raise = () => {
+      desktop.raise({ address: "t1", urgency: "done", title: "test", since: 1 });
+      return calls.splice(0);
+    };
+    const edit = (options: string) => writeFileSync(join(dir, "options.json"), options);
+    expect(raise().map((args) => args[0])).toEqual(["notify-send", "canberra-gtk-play"]);
+    edit('{"alerts.notifications":false}');
+    expect(raise()).toEqual([["canberra-gtk-play", "--id", "complete"]]);
+    edit('{"alerts.sounds":false}');
+    const notice = raise();
+    expect(notice).toHaveLength(1);
+    expect(notice[0]).toContain("--hint=boolean:suppress-sound:true");
+    edit('{"alerts.notifications":false,"alerts.sounds":false}');
+    expect(raise()).toEqual([]);
+    edit("{");
+    expect(raise()).toEqual([]);
+    edit("{}");
+    expect(raise()).toHaveLength(2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

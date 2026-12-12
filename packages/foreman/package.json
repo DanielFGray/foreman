@@ -32,6 +32,7 @@
     "./models-board": "./src/models-board.ts",
     "./ui-serialization": "./src/ui-serialization.ts",
     "./plugin-status": "./src/plugin-status.ts",
+    "./alerts": "./src/alerts.ts",
     "./paths": "./src/paths.ts",
     "./harness": "./src/harness.ts",
     "./host": "./src/host.ts",
