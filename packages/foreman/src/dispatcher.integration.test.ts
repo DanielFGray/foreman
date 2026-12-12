@@ -26,6 +26,7 @@ import { projectRemove } from "./project-command.ts";
 import { Dispatcher, type DecisionCause } from "./dispatcher/index.ts";
 import { performCancel, performIntervene, performRequeueFresh, rowFor } from "./actions.ts";
 import { rowsForView, type ColumnRow } from "./view.ts";
+import type { FleetState } from "./dispatcher/model.ts";
 import type { Action } from "./view-names.ts";
 import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
 import { FleetError, PathsError, RepositoryError } from "./errors.ts";
@@ -1350,6 +1351,126 @@ describe("Dispatcher tick", () => {
 
     expect(world.merged).toEqual([]);
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
+  });
+
+  test("a held landing says why in the reading, and says nothing once it lands", async () => {
+    const task = item("ts-stuck", "in_progress", [], "test", [
+      authorDone("cheap"),
+      reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+    ]);
+    const world = new World(task);
+    world.branches.set(`foreman/${task.id}`, {
+      branch: `foreman/${task.id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    // The reading is taken before the landing step, so each shows the last tick's attempt.
+    const { held, status, landed } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        world.landing = {
+          _tag: "Held",
+          detail: "untracked working tree files would be overwritten by merge",
+        } satisfies Landing;
+        yield* dispatcher.tick;
+        yield* dispatcher.tick;
+        const held = yield* SubscriptionRef.get(dispatcher.state);
+        world.landing = { _tag: "Merged", verified: false };
+        yield* dispatcher.tick;
+        const status = world.tasks.get(task.id)?.status;
+        yield* dispatcher.tick;
+        return { held, status, landed: yield* SubscriptionRef.get(dispatcher.state) };
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+
+    expect(held.landingHolds.get(task.id)).toContain("would be overwritten by merge");
+    expect(status).toBe("done");
+    expect(landed.landingHolds.has(task.id)).toBe(false);
+  });
+
+  test("a held landing's reason goes when the task leaves the landing, and does not return with it", async () => {
+    const approvedAt = (commit: string) =>
+      reviewRun("cheap", { ending: "approved", commit, open: false });
+    const task = item("ts-left", "in_progress", [], "test", [
+      authorDone("cheap"),
+      approvedAt("c1"),
+    ]);
+    const world = new World(task);
+    const tipAt = (tip: string) =>
+      world.branches.set(`foreman/${task.id}`, {
+        branch: `foreman/${task.id}`,
+        merged: false,
+        empty: false,
+        stale: undefined,
+        tip,
+      });
+    tipAt("c1");
+    world.landing = { _tag: "Held", detail: "untracked files" } satisfies Landing;
+    const { held, left, back } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        yield* dispatcher.tick;
+        yield* dispatcher.tick;
+        const held = yield* SubscriptionRef.get(dispatcher.state);
+        // A new commit voids the approval: the task goes back to review.
+        tipAt("c2");
+        yield* dispatcher.tick;
+        const left = yield* SubscriptionRef.get(dispatcher.state);
+        // Approved again at the new tip, it waits at the landing before any new attempt.
+        world.tasks.set(
+          task.id,
+          item(task.id, "in_progress", [], "test", [
+            authorDone("cheap"),
+            approvedAt("c1"),
+            approvedAt("c2"),
+          ]),
+        );
+        world.workers.set(task.id, worker(task.id, "review", "settled"));
+        yield* dispatcher.tick;
+        return { held, left, back: yield* SubscriptionRef.get(dispatcher.state) };
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+    const detail = (state: FleetState) =>
+      rowsForView("review", state).find((row) => row.key === task.id)?.detail;
+
+    expect(detail(held)).toContain("landing held: untracked files");
+    expect(left.landingHolds.has(task.id)).toBe(false);
+    expect(detail(left)).toContain("at review");
+    expect(detail(left)).not.toContain("landing held");
+    expect(detail(back)).toContain("at land");
+    expect(back.landingHolds.has(task.id)).toBe(false);
+  });
+
+  test("a held landing's reason goes when the task is closed by hand", async () => {
+    const task = item("ts-closed", "in_progress", [], "test", [
+      authorDone("cheap"),
+      reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+    ]);
+    const world = new World(task);
+    world.branches.set(`foreman/${task.id}`, {
+      branch: `foreman/${task.id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    world.landing = { _tag: "Held", detail: "untracked files" } satisfies Landing;
+    const { held, closed } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        yield* dispatcher.tick;
+        yield* dispatcher.tick;
+        const held = yield* SubscriptionRef.get(dispatcher.state);
+        world.tasks.set(task.id, { ...world.tasks.get(task.id)!, status: "done" });
+        yield* dispatcher.tick;
+        return { held, closed: yield* SubscriptionRef.get(dispatcher.state) };
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+
+    expect(held.landingHolds.get(task.id)).toBe("untracked files");
+    expect(closed.landingHolds.has(task.id)).toBe(false);
   });
 
   test("a landing merges the approved commit and closes the lap's runs", async () => {
