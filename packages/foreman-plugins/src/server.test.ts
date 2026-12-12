@@ -10,7 +10,9 @@ import { type Frame, PluginContract } from "./contract.ts";
 import { foremanClient } from "./foreman-client.ts";
 import { makePluginHost, type PluginHost } from "./plugin-host.ts";
 import { pluginServer } from "./server.ts";
+import { Waiting } from "../plugins/agent-attention/attention.ts";
 import needsYou from "../plugins/needs-you/index.ts";
+import { definePlugin } from "./plugin-host.ts";
 
 // Ports far from foreman serve's (7341) and the plugin host's (7342): a live
 // serve may be listening there.
@@ -77,6 +79,14 @@ describe("the plugin host against a serve that goes away and comes back", () => 
         }),
       );
       yield* host.load(needsYou);
+      // No terminal waits: needs-you lists foreman's alerts alone.
+      yield* host.load(
+        definePlugin({
+          id: "no-terminals",
+          provide: [Waiting],
+          activate: (context) => context.provide(Waiting, Stream.make([])),
+        }),
+      );
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, PLUGIN_PORT)));
 
       yield* Effect.sleep("300 millis");
@@ -98,7 +108,11 @@ describe("the plugin host against a serve that goes away and comes back", () => 
 
       // Serve is down: the plugin waits, and the canvas has no view.
       yield* Effect.sleep("300 millis");
-      expect(yield* phases(host)).toEqual({ "foreman-client": "active", "needs-you": "waiting" });
+      expect(yield* phases(host)).toEqual({
+        "foreman-client": "active",
+        "needs-you": "waiting",
+        "no-terminals": "active",
+      });
       expect(yield* Queue.size(frames)).toBe(0);
 
       // Serve comes up: the view opens and fills with foreman's list.
@@ -122,12 +136,12 @@ describe("the plugin host against a serve that goes away and comes back", () => 
         }
       }).pipe(Effect.timeout(Duration.seconds(8)));
 
-      // A click on the row of project "foreman" sends PanTo to this client.
+      // A click on the row of task t0 in project "foreman" sends PanToTask to this client.
       expect(
         yield* client.Event({ view: opened.view, node: button, event: "click", payload: {} }),
       ).toBe(true);
       const command = yield* until((f) => (f._tag === "Command" ? f.command : undefined));
-      expect(command).toEqual({ _tag: "PanTo", project: "foreman" });
+      expect(command).toEqual({ _tag: "PanToTask", project: "foreman", id: "t0" });
       // An event for a node that does not exist is not an error.
       expect(
         yield* client.Event({ view: opened.view, node: 9999, event: "click", payload: {} }),
@@ -137,7 +151,11 @@ describe("the plugin host against a serve that goes away and comes back", () => 
       yield* Fiber.interrupt(firstServe);
       const closed = yield* until((f) => (f._tag === "Closed" ? f : undefined));
       expect(closed.view).toBe(opened.view);
-      expect(yield* phases(host)).toEqual({ "foreman-client": "active", "needs-you": "waiting" });
+      expect(yield* phases(host)).toEqual({
+        "foreman-client": "active",
+        "needs-you": "waiting",
+        "no-terminals": "active",
+      });
       expect(
         yield* client.Event({ view: opened.view, node: button, event: "click", payload: {} }),
       ).toBe(false);
@@ -151,7 +169,11 @@ describe("the plugin host against a serve that goes away and comes back", () => 
           ? true
           : undefined,
       );
-      expect(yield* phases(host)).toEqual({ "foreman-client": "active", "needs-you": "active" });
+      expect(yield* phases(host)).toEqual({
+        "foreman-client": "active",
+        "needs-you": "active",
+        "no-terminals": "active",
+      });
       yield* Fiber.interrupt(secondServe);
     }).pipe(Effect.scoped, Effect.timeout(Duration.seconds(40)));
     await Effect.runPromise(program);
