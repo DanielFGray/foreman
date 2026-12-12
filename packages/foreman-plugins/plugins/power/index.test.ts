@@ -6,13 +6,12 @@ import type { Op } from "../../src/contract.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import { endLeftover, leftoverOffers, PowerView, type Ran, type RunProgram } from "./index.ts";
-import { BAR_W, ramBar } from "./state.ts";
 
 const settle = Effect.sleep("30 millis");
 const GiB = 1024 ** 3;
 
 const reading = { power: POWER, availableMemory: 2 * GiB } as unknown as FactoryView;
-const METER = "power  cpu 42%  no power  13 GB/15 GB  load 9.80";
+const METER = "cpu 42%  no power  load 9.80";
 
 /** A runner that records what it was asked to run and answers `answer`; nothing runs. */
 const recording = (answer: Ran = { code: 0, stderr: "" }) => {
@@ -70,8 +69,9 @@ const mounted = async () => {
     wire.event(target ?? -1, "click", {});
     await Effect.runPromise(settle);
   };
-  const badges = () =>
-    ops.flatMap((op) => (op._tag === "Create" && op.tag === "badge" ? [op.id] : []));
+  const created = (tagName: string) =>
+    ops.flatMap((op) => (op._tag === "Create" && op.tag === tagName ? [op.id] : []));
+  const badges = () => created("badge");
   const prop = (id: number, name: string) => {
     const found = ops.findLast((op) => op._tag === "Prop" && op.id === id && op.name === name);
     return found?._tag === "Prop" ? found.value : undefined;
@@ -80,13 +80,19 @@ const mounted = async () => {
     const { parent, tag } = live();
     return [...tag].filter(([id, name]) => name === "button" && parent.has(id)).length;
   };
-  return { click, texts, badges, prop, buttons };
+  return { click, texts, badges, created, prop, buttons };
 };
 
 describe("the power view", () => {
   test("the meter says what the machine holds, with the pressure state in words", async () => {
     const view = await mounted();
     expect(view.texts()).toContain(METER);
+    const [ram] = view.created("meter");
+    expect(view.prop(ram ?? -1, "label")).toBe("ram");
+    expect(view.prop(ram ?? -1, "figure")).toBe("13 GB/15 GB");
+    expect(view.prop(ram ?? -1, "role")).toBe("status_blocked");
+    expect(view.prop(ram ?? -1, "wide")).toBe(true);
+    expect(view.created("shapes")).toEqual([]);
   });
 
   test("each terminal gets a figure in the colour of its share, with its processes as the tip", async () => {
@@ -112,19 +118,6 @@ describe("the power view", () => {
     const view = await mounted();
     await view.click(METER);
     expect(view.buttons()).toBe(1);
-  });
-});
-
-describe("the RAM bar", () => {
-  test("its fill is the share of RAM in use, in the grid state's colour, with the tip on it", () => {
-    const shapes = ramBar(POWER as never, 2 * GiB);
-    expect(shapes).not.toBeNull();
-    const [track, used] = shapes ?? [];
-    expect(track).toMatchObject({ _tag: "Rect", x: 0, w: BAR_W, stroke: "muted" });
-    const total = POWER.machine.total;
-    expect(used).toMatchObject({ _tag: "Rect", x: 0, fill: "status_blocked" });
-    expect((used as { w: number }).w).toBeCloseTo((BAR_W * (total - 2 * GiB)) / total);
-    expect(ramBar(null, 2 * GiB)).toBeNull();
   });
 });
 

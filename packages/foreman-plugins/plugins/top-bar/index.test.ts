@@ -90,21 +90,53 @@ const mounted = async (view: FactoryView, refuse?: string) => {
     wire.event(target ?? -1, "click", {});
     await Effect.runPromise(settle);
   };
-  return { calls, texts, click };
+  /** Each live element of `tagName`, as its props by name. */
+  const elements = (tagName: string) => {
+    const { parent, tag } = live();
+    return [...tag].flatMap(([id, name]) => {
+      if (name !== tagName || !parent.has(id)) return [];
+      const props: Record<string, unknown> = {};
+      for (const op of ops) if (op._tag === "Prop" && op.id === id) props[op.name] = op.value;
+      return [props];
+    });
+  };
+  return { calls, texts, elements, click };
 };
 
 describe("the top bar", () => {
   test("it names the dispatcher, the slots, each provider's meter and the heavy queue", async () => {
     const bar = await mounted(reading());
-    const texts = bar.texts();
-    expect(texts).toContain("fleet running");
-    expect(texts).toContain("2 running / 3 slots");
-    expect(texts).toContain("claude 5h 42% · 7d 12%");
-    expect(texts).toContain("codex: no login");
-    expect(texts).toContain("author on · climb off · review on · publish ask · land on");
-    expect(
-      texts.some((line) => line.startsWith(`heavy ${HEAVY.running.length}/${HEAVY.slots}`)),
-    ).toBe(true);
+    expect(bar.texts()).toContain("fleet running");
+    expect(bar.elements("dot")).toEqual([expect.objectContaining({ role: "status_working" })]);
+    const meters = bar.elements("meter");
+    expect(meters.map((meter) => [meter.label, meter.value, meter.figure])).toEqual([
+      ["slots", 2 / 3, "2/3"],
+      ["claude", expect.closeTo(0.416), "42% · 12%"],
+      ["codex", null, "no login"],
+      [
+        "heavy",
+        HEAVY.running.length / HEAVY.slots,
+        `${HEAVY.running.length}/${HEAVY.slots} · ${HEAVY.waiting.length} waiting`,
+      ],
+    ]);
+    // The slots and the heavy queue fill with work, which is no warning; a
+    // quota is coloured by the canvas from how full it is.
+    expect(meters.map((meter) => meter.role)).toEqual(["status_working", "", "", "status_working"]);
+    expect(String(meters[1]?.tip)).toContain("5h 42% used");
+  });
+
+  test("each step is a chip coloured by its mode", async () => {
+    const bar = await mounted(reading());
+    expect(bar.texts()).toEqual(
+      expect.arrayContaining(["author", "climb", "review", "publish", "land"]),
+    );
+    expect(bar.elements("chip").map((chip) => [chip.role, chip.tip])).toEqual([
+      ["status_done", "author: on"],
+      ["status_blocked", "climb: off"],
+      ["status_done", "review: on"],
+      ["status_working", "publish: ask"],
+      ["status_done", "land: on"],
+    ]);
   });
 
   test("nothing is sent until the operator clicks, and each click sends one verb", async () => {

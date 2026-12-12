@@ -21,21 +21,36 @@ import { Factory, Fleet, FleetPolicy, type FleetControl } from "../../src/forema
 import { definePlugin } from "../../src/plugin-host.ts";
 import { viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
-import { fleetText, heavyText, heavyTip, meterText, slotsText, stepModesText } from "./state.ts";
+import {
+  fleetState,
+  heavyMeter,
+  type MeterParts,
+  quotaMeter,
+  slotsMeter,
+  stepChips,
+} from "./state.ts";
+
+const Meter = Schema.Struct({
+  label: Schema.String,
+  value: Schema.NullOr(Schema.Finite),
+  figure: Schema.String,
+  tip: Schema.String,
+});
 
 const Reading = Schema.Struct({
-  fleet: Schema.String,
+  fleet: Schema.Struct({ text: Schema.String, role: Schema.String, tip: Schema.String }),
   paused: Schema.Boolean,
   slots: Schema.Int,
-  slotsText: Schema.String,
-  meters: Schema.Array(Schema.String),
-  heavy: Schema.String,
-  heavyTip: Schema.Array(Schema.String),
+  slotsMeter: Meter,
+  meters: Schema.Array(Meter),
+  heavy: Meter,
 });
+
+const Chip = Schema.Struct({ step: Schema.String, mode: Schema.String, role: Schema.String });
 
 const Message = UiSchema.TaggedEnum({
   Read: { reading: Schema.NullOr(Reading) },
-  Steps: { steps: Schema.String },
+  Steps: { steps: Schema.Array(Chip) },
   Pause: {},
   Resume: {},
   Slots: { count: Schema.Int },
@@ -44,13 +59,12 @@ const Message = UiSchema.TaggedEnum({
 });
 
 const readingOf = (view: FactoryView): typeof Reading.Type => ({
-  fleet: fleetText(view).text,
+  fleet: fleetState(view),
   paused: view.paused,
   slots: view.slots,
-  slotsText: slotsText(view),
-  meters: view.meters.map(meterText),
-  heavy: heavyText(view),
-  heavyTip: heavyTip(view),
+  slotsMeter: slotsMeter(view),
+  meters: view.meters.map(quotaMeter),
+  heavy: heavyMeter(view),
 });
 
 /** The bar's view: `factory` feeds it, `fleet` is what the operator's clicks call. */
@@ -75,7 +89,7 @@ export const TopBar = (sources: {
     props: Schema.Struct({}),
     model: Schema.Struct({
       reading: Schema.NullOr(Reading),
-      steps: Schema.NullOr(Schema.String),
+      steps: Schema.NullOr(Schema.Array(Chip)),
       failure: Schema.NullOr(Schema.String),
     }),
     message: Message,
@@ -105,28 +119,40 @@ export const TopBar = (sources: {
       Subscription.make(
         "policy",
         sources.policy.pipe(
-          Stream.map((policy) => Message.Steps({ steps: stepModesText(policy) })),
+          Stream.map((policy) => Message.Steps({ steps: stepChips(policy) })),
           Stream.catchCause(() => Stream.empty),
         ),
       ),
     ],
     view: (h, model) => {
       const reading = model.reading;
-      if (reading === null) return h.flow(h.text("fleet: waiting for foreman"));
+      if (reading === null) return h.flow(h.text("fleet: waiting for foreman").role("muted"));
+      // The slots and the heavy queue fill as work runs, which is no warning,
+      // so they name their role; a quota fills toward a wall, so the canvas
+      // colours it by how full it is.
+      const meter = (parts: MeterParts, role = "") =>
+        h
+          .meter()
+          .label(parts.label)
+          .value(parts.value)
+          .figure(parts.figure)
+          .role(role)
+          .tip(parts.tip);
       return h
         .flow(
           // A flow wraps where the bar runs out; each group stays on one line.
           h
             .row(
-              h.text(`fleet ${reading.fleet}`),
+              h.dot().role(reading.fleet.role).tip(reading.fleet.tip),
+              h.text(`fleet ${reading.fleet.text}`),
               reading.paused
                 ? h.button().on("click", Message.Resume()).children("resume")
                 : h.button().on("click", Message.Pause()).children("pause"),
             )
-            .gap(10),
+            .gap(8),
           h
             .row(
-              h.text(reading.slotsText),
+              meter(reading.slotsMeter, "status_working"),
               h
                 .button()
                 .on("click", Message.Slots({ count: reading.slots - 1 }))
@@ -136,13 +162,21 @@ export const TopBar = (sources: {
                 .on("click", Message.Slots({ count: reading.slots + 1 }))
                 .children("+"),
             )
-            .gap(10),
-          model.steps === null ? null : h.text(model.steps),
-          reading.meters.map((meter) => h.text(meter)),
-          h.text(reading.heavy),
-          model.failure === null ? null : h.text(model.failure),
+            .gap(6),
+          model.steps === null
+            ? null
+            : h
+                .row(
+                  model.steps.map((chip) =>
+                    h.chip().role(chip.role).tip(`${chip.step}: ${chip.mode}`).children(chip.step),
+                  ),
+                )
+                .gap(6),
+          reading.meters.map((one) => meter(one)),
+          meter(reading.heavy, "status_working"),
+          model.failure === null ? null : h.text(model.failure).role("status_error"),
         )
-        .gap(10);
+        .gap(16);
     },
   });
 };

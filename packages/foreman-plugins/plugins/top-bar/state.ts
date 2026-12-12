@@ -1,46 +1,93 @@
 /**
- * What the top bar says, as plain functions of foreman's factory reading: the
- * dispatcher's state, the slots, the step modes, one line per provider's quota
- * meter, and the machine-wide heavy queue. The fleet's state and slots text are the herdr
- * floor's own, shared through `foreman-herdr/chrome-rules`.
+ * What the top bar shows, as plain functions of foreman's factory reading and
+ * policy: the dispatcher's state, the slots, the step modes, one meter per
+ * provider's quota, and the machine-wide heavy queue. The fleet's state and
+ * slots tip are the herdr floor's own, shared through `foreman-herdr/chrome-rules`.
  */
 import type { FactoryMeter, FactoryView } from "foreman/factory-view";
-import { type Policy, STEPS } from "foreman/policy";
+import { type Policy, STEPS, type StepMode } from "foreman/policy";
 import { fleetChip, slotsChip } from "foreman-herdr/chrome-rules";
 
-/** The dispatcher's state as the bar names it. */
-export const fleetText = (view: FactoryView): { text: string; tip: string } =>
-  fleetChip(view, "live");
+/** A meter's parts, as the `meter` element takes them. */
+export interface MeterParts {
+  readonly label: string;
+  /** How full, 0 to 1; null when it cannot be read. */
+  readonly value: number | null;
+  readonly figure: string;
+  readonly tip: string;
+}
 
-/** "2 running / 3 slots". */
-export const slotsText = (view: FactoryView): string => slotsChip(view).text;
-
-/** One provider's meter: "claude 5h 42% · 7d 12%", or why it cannot be read. */
-export const meterText = (meter: FactoryMeter): string => {
-  if (meter.unreadable !== null) return `${meter.provider}: ${meter.unreadable}`;
-  if (meter.windows.length === 0) return `${meter.provider}: no usage`;
-  return `${meter.provider} ${meter.windows
-    .map((one) => `${one.window} ${Math.round(one.usedPercent)}%`)
-    .join(" · ")}`;
+/** The dispatcher's state: its word, the status role of its dot, and the hover text. */
+export const fleetState = (view: FactoryView) => {
+  const chip = fleetChip(view, "live");
+  return {
+    text: chip.text as string,
+    role: chip.tone === "muted" ? "muted" : `status_${chip.tone}`,
+    tip: chip.tip as string,
+  };
 };
 
-/** The heavy queue: slots held against slots, and who waits. */
-export const heavyText = (view: FactoryView): string => {
-  const heavy = view.heavy;
-  const base = `heavy ${heavy.running.length}/${heavy.slots}`;
-  return heavy.waiting.length === 0 ? base : `${base} · ${heavy.waiting.length} waiting`;
-};
-
-/** The heavy queue's runs, for the hover: what holds a slot, then who waits. */
-export const heavyTip = (view: FactoryView): ReadonlyArray<string> => [
-  ...view.heavy.running.map((run) => `slot ${run.slot}: ${run.label ?? run.command}`),
-  ...view.heavy.waiting.map((run) => `waiting: ${run.label ?? run.command}`),
-];
+/** Agents running against the slots the policy allows: "2/3". */
+export const slotsMeter = (view: FactoryView): MeterParts => ({
+  label: "slots",
+  value: view.slots > 0 ? Math.min(1, view.running / view.slots) : null,
+  figure: `${view.running}/${view.slots}`,
+  tip: slotsChip(view).tip,
+});
 
 /**
- * The fleet-wide mode of each spending step, in pipeline order: "author on ·
- * climb off · …". A project, epic or task may set its own; `foreman policy`
- * lists those.
+ * One provider's quota: filled to its fullest window, with each window's
+ * share beside the track ("6% · 52%") and named in the tip; or why it
+ * cannot be read.
  */
-export const stepModesText = (policy: Policy): string =>
-  STEPS.map((step) => `${step} ${policy.default[step]}`).join(" · ");
+export const quotaMeter = (meter: FactoryMeter): MeterParts => {
+  if (meter.unreadable !== null)
+    return { label: meter.provider, value: null, figure: meter.unreadable, tip: meter.unreadable };
+  if (meter.windows.length === 0)
+    return { label: meter.provider, value: null, figure: "no usage", tip: "no window reported" };
+  return {
+    label: meter.provider,
+    value: Math.min(1, Math.max(...meter.windows.map((one) => one.usedPercent)) / 100),
+    figure: meter.windows.map((one) => `${Math.round(one.usedPercent)}%`).join(" · "),
+    tip: meter.windows
+      .map(
+        (one) =>
+          `${one.window} ${Math.round(one.usedPercent)}% used` +
+          (one.resetsAt === null ? "" : `, resets ${one.resetsAt}`),
+      )
+      .join("\n"),
+  };
+};
+
+/** The heavy queue: slots held against slots, who waits, and each run in the tip. */
+export const heavyMeter = (view: FactoryView): MeterParts => {
+  const heavy = view.heavy;
+  const held = `${heavy.running.length}/${heavy.slots}`;
+  return {
+    label: "heavy",
+    value: heavy.slots > 0 ? Math.min(1, heavy.running.length / heavy.slots) : null,
+    figure: heavy.waiting.length === 0 ? held : `${held} · ${heavy.waiting.length} waiting`,
+    tip: [
+      ...heavy.running.map((run) => `slot ${run.slot}: ${run.label ?? run.command}`),
+      ...heavy.waiting.map((run) => `waiting: ${run.label ?? run.command}`),
+    ].join("\n"),
+  };
+};
+
+/** The status role of each step mode: `on` runs, `ask` waits on the operator, `off` stops. */
+export const MODE_ROLE = {
+  on: "status_done",
+  ask: "status_working",
+  off: "status_blocked",
+} as const satisfies Record<StepMode, string>;
+
+/**
+ * One chip per spending step, in pipeline order, coloured by its fleet-wide
+ * mode. A project, epic or task may set its own; `foreman policy` lists those.
+ */
+export const stepChips = (policy: Policy) =>
+  STEPS.map((step) => ({
+    step,
+    mode: policy.default[step],
+    role: MODE_ROLE[policy.default[step]],
+  }));
