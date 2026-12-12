@@ -160,7 +160,7 @@ export const makeSettle = Effect.gen(function* () {
         .heavyEndedSince(new Date(stallCutoff))
         .pipe(
           Effect.catch((error) =>
-            Effect.logWarning(`reading heavy runs failed: ${error}`).pipe(
+            Effect.logWarning(`reading heavy runs failed: ${String(error)}`).pipe(
               Effect.as<ReadonlyArray<string>>([]),
             ),
           ),
@@ -228,7 +228,34 @@ export const makeSettle = Effect.gen(function* () {
       ({ task }) =>
         record(task, { _tag: "HandedOff", tip: task.tip }, pipelineOf(task)).pipe(
           Effect.catch((error) =>
-            Effect.logWarning(`closing the handoff of ${task.id} failed: ${error}`),
+            Effect.logWarning(`closing the handoff of ${task.id} failed: ${String(error)}`),
+          ),
+        ),
+      { discard: true },
+    );
+
+    // A closed run wired onward leaves its task waiting for the next block,
+    // with no agent at work: the next block starts a new terminal for its
+    // role. So its live panes are settled agents nothing will end, each
+    // holding its model's memory, and they are ended here. An author that
+    // handed off keeps its pane for the coach window, so a reviewer can still
+    // send it a correction.
+    yield* Effect.forEach(
+      current.owned.flatMap(({ task, worker }) => {
+        const pipeline = pipelineOf(task);
+        if (worker.owner !== "foreman" || pipeline === undefined || !waitsOnward(pipeline, task)) {
+          return [];
+        }
+        const coached = task.runs.at(-1)?.role === "author" && !handoffExpired(task, coachCutoff);
+        const spent = [...worker.roles].flatMap(([role, pane]) =>
+          pane.state === "gone" || (coached && role === "author") ? [] : [role],
+        );
+        return spent.length === 0 ? [] : [{ worker, spent }];
+      }),
+      ({ worker, spent }) =>
+        Effect.forEach(spent, (role) => fleet.stop(worker, role), { discard: true }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(`ending the idle agents of ${worker.task} failed: ${String(error)}`),
           ),
         ),
       { discard: true },
@@ -263,16 +290,6 @@ export const makeSettle = Effect.gen(function* () {
         // A hand worker is never settled: its turn ending is not the end of the task.
         if (worker.owner !== "foreman") return false;
         const pipeline = pipelineOf(task);
-        const run = task.runs.at(-1);
-        const block = pipeline?.nodes.find(
-          (node) => run !== undefined && Option.contains(run.node, node.id),
-        );
-        const exit =
-          block?.kind === "agent" || block?.kind === "command"
-            ? block.exits.find(
-                (candidate) => run !== undefined && Option.contains(run.ending, candidate.id),
-              )
-            : undefined;
         const placement = pipeline && place(pipeline, factsOf(task, pipeline));
         return (
           pipeline !== undefined &&
@@ -284,15 +301,9 @@ export const makeSettle = Effect.gen(function* () {
           !awaitingLanding(pipeline, task) &&
           // An agent that named its exit finished; the step above closes its run.
           !endedAt(pipeline, task) &&
-          // A closed run wired onward is waiting for its next block, even
-          // when stopping its agent left the workspace with no live pane.
-          !(
-            run?.open === false &&
-            exit !== undefined &&
-            exit.to !== QUEUE &&
-            placement?._tag === "At" &&
-            placement.state === "waiting"
-          ) &&
+          // Handled by the step above: its agents are ended, and its task
+          // waits for the block its exit leads to.
+          !waitsOnward(pipeline, task) &&
           // A canceled task's agent has no work left to finish: the operator
           // ended the task, so a live pane is torn down with its workspace.
           (worker.state !== "working" || task.status === "canceled")
@@ -545,3 +556,24 @@ interface UsageWall {
   readonly provider: string;
   readonly text: string;
 }
+
+/**
+ * Whether the task's last run closed on an exit wired to a block, and the
+ * drawing places the task waiting there: between two blocks, with no run open.
+ */
+const waitsOnward = (pipeline: Pipeline, task: Item): boolean => {
+  const run = task.runs.at(-1);
+  if (run === undefined || run.open) return false;
+  const block = pipeline.nodes.find((node) => Option.contains(run.node, node.id));
+  const exit =
+    block?.kind === "agent" || block?.kind === "command"
+      ? block.exits.find((candidate) => Option.contains(run.ending, candidate.id))
+      : undefined;
+  const placement = place(pipeline, factsOf(task, pipeline));
+  return (
+    exit !== undefined &&
+    exit.to !== QUEUE &&
+    placement._tag === "At" &&
+    placement.state === "waiting"
+  );
+};
