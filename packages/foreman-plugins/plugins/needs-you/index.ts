@@ -4,17 +4,19 @@
  * hc terminals that wait for the operator (the `Waiting` service of
  * `agent-attention`) into one list, so it is active only while both run.
  *
- * A row names what needs the operator and flies to it: a task alert to the
- * task's dot, a line alert to its project, a waiting terminal to its card. An
- * alert that names no project (the dispatcher stopped, the policy file is
- * unreadable) is a plain row with no click. Answers live on the command card,
- * not here.
+ * A row is one line: a dot in the status's colour, the project in muted text,
+ * what needs the operator (cut to the row with an ellipsis) and, for a
+ * waiting terminal, how long it has waited. It flies to what it names: a task
+ * alert to the task's dot, a line alert to its project, a waiting terminal to
+ * its card. An alert that names no project (the dispatcher stopped, the
+ * policy file is unreadable) has no click. The panel's title carries the
+ * count. Answers live on the command card, not here.
  *
  * Order: foreman's alerts first, in the order foreman ranks them, then the
  * terminals oldest first. A `FactoryAlert` carries no time, so the two cannot
  * share one oldest-first order.
  */
-import { Effect, Schema, Stream } from "effect";
+import { Clock, Effect, Schema, Stream } from "effect";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
@@ -23,6 +25,7 @@ import { definePlugin } from "../../src/plugin-host.ts";
 import { FocusTerminal, PanTo, PanToTask, viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
 import { Waiting, type Item as WaitingTerminal } from "../agent-attention/attention.ts";
+import { durationText } from "../task-card/card.ts";
 
 /** Where a row's click flies the camera. */
 export const Fly = Schema.Union([
@@ -32,8 +35,18 @@ export const Fly = Schema.Union([
 ]);
 export type Fly = typeof Fly.Type;
 
-/** A row, with where its click flies, or null for a row with nowhere to go. */
-export const Row = Schema.Struct({ text: Schema.String, fly: Schema.NullOr(Fly) });
+/**
+ * A row: its dot's colour role, its project ("" for none), its text, when it
+ * began waiting (ms since the epoch, or null when nothing says), and where its
+ * click flies, or null for a row with nowhere to go.
+ */
+export const Row = Schema.Struct({
+  mark: Schema.String,
+  project: Schema.String,
+  text: Schema.String,
+  since: Schema.NullOr(Schema.Finite),
+  fly: Schema.NullOr(Fly),
+});
 export type Row = typeof Row.Type;
 
 /**
@@ -46,27 +59,37 @@ export const needsYou = (
   waiting: ReadonlyArray<WaitingTerminal>,
 ): ReadonlyArray<Row> => {
   const waitingAddresses = new Set(waiting.map((terminal) => terminal.address));
-  const terminalOf = new Map(
-    view.boxes.flatMap((box) => box.tokens.map((token) => [token.key, token.terminal] as const)),
+  const tokenOf = new Map(
+    view.boxes.flatMap((box) => box.tokens.map((token) => [token.key, token] as const)),
   );
   const alerts = view.alerts.flatMap((alert): ReadonlyArray<Row> => {
-    if (alert.scope === "task" && alert.key !== null) {
-      const terminal = terminalOf.get(alert.key);
-      if (terminal != null && waitingAddresses.has(terminal)) return [];
-    }
-    const text = alert.project === null ? alert.text : `${alert.project}: ${alert.text}`;
+    const token = alert.scope === "task" && alert.key !== null ? tokenOf.get(alert.key) : undefined;
+    if (token?.terminal != null && waitingAddresses.has(token.terminal)) return [];
     const fly: Fly | null =
       alert.project === null
         ? null
         : alert.scope === "task" && alert.key !== null
           ? { _tag: "Task", project: alert.project, id: alert.key }
           : { _tag: "Project", project: alert.project };
-    return [{ text, fly }];
+    return [
+      {
+        // A task's dot wears its token's colour on the floor; anything else
+        // waits on the operator.
+        mark: token === undefined ? "status_blocked" : `token_${token.state}`,
+        project: alert.project ?? "",
+        text: alert.text,
+        since: null,
+        fly,
+      },
+    ];
   });
   const terminals = [...waiting]
     .sort((a, b) => a.since - b.since || a.address.localeCompare(b.address))
     .map((terminal): Row => ({
-      text: `${terminal.title}: ${terminal.urgency}`,
+      mark: terminal.urgency === "blocked" ? "status_blocked" : "status_done",
+      project: "",
+      text: terminal.title,
+      since: terminal.since > 0 ? terminal.since : null,
       fly: { _tag: "Terminal", address: terminal.address },
     }));
   return [...alerts, ...terminals];
@@ -74,6 +97,7 @@ export const needsYou = (
 
 const Message = UiSchema.TaggedEnum({
   Updated: { rows: Schema.Array(Row) },
+  Ticked: { now: Schema.Finite },
   Clicked: { fly: Fly },
 });
 
@@ -85,14 +109,15 @@ export const NeedsYouList = (
   component({
     name: "NeedsYou",
     props: Schema.Struct({}),
-    model: Schema.Struct({ rows: Schema.Array(Row) }),
+    model: Schema.Struct({ rows: Schema.Array(Row), now: Schema.Finite }),
     message: Message,
     events: Schema.Never,
   }).make({
-    init: () => ({ rows: [] }),
+    init: () => ({ rows: [], now: 0 }),
     update: ($, message) =>
       Message.match(message, {
-        Updated: ({ rows }) => ({ rows }),
+        Updated: ({ rows }) => $.evolve({ rows }),
+        Ticked: ({ now }) => $.evolve({ now }),
         Clicked: ({ fly }) =>
           fly._tag === "Task"
             ? $.run(PanToTask.make({ project: fly.project, id: fly.id }))
@@ -109,21 +134,34 @@ export const NeedsYouList = (
           Stream.catchCause(() => Stream.empty),
         ),
       ),
+      // The ages count up while nothing else changes.
+      Subscription.make(
+        "clock",
+        Stream.tick("30 seconds").pipe(
+          Stream.mapEffect(() => Clock.currentTimeMillis),
+          Stream.map((now) => Message.Ticked({ now })),
+        ),
+      ),
     ],
     view: (h, model) =>
       h
-        .stack(
-          h.text(`needs you: ${model.rows.length}`),
-          model.rows.map((row) =>
-            row.fly === null
-              ? h.text(row.text)
-              : h
-                  .button()
-                  .on("click", Message.Clicked({ fly: row.fly }))
-                  .children(row.text),
-          ),
+        .panel()
+        .title(`needs you · ${model.rows.length}`)
+        .children(
+          model.rows.map((row) => {
+            const line = h
+              .line()
+              .mark(row.mark)
+              .word(row.project, "muted")
+              .text(row.text)
+              .figure(
+                row.since === null || model.now === 0 ? "" : durationText(model.now - row.since),
+              )
+              .tip(row.project === "" ? row.text : `${row.project}: ${row.text}`);
+            return row.fly === null ? line : line.on("click", Message.Clicked({ fly: row.fly }));
+          }),
         )
-        .gap(4),
+        .gap(2),
   });
 
 export default definePlugin({
