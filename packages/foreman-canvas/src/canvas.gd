@@ -1895,6 +1895,9 @@ func _update_hud() -> void:
 	elif selection.get("_tag") == "Task":
 		status.append("selected task %s" % selection["id"])
 	hud.text = "   ·   ".join(status)
+	# The status label grows leftward from its right anchor; the plugins'
+	# part of the top bar ends a gap before its text.
+	plugins.reserve_top(-hud.offset_right + hud.get_minimum_size().x + 16.0)
 
 	var lines: Array = keys_errors.duplicate()
 	if Time.get_ticks_msec() < _font_note_until:

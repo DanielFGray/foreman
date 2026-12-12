@@ -538,11 +538,20 @@ func _make_slot(name: String) -> Control:
 			slot.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
 			slot.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 		"hud.top":
-			slot = HBoxContainer.new()
-			slot.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 			# The top edge is one bar: the plugins' part on the left, the
-			# canvas's own status on the right (its label is anchored there).
-			slot.anchor_right = 0.55
+			# canvas's own status at the right end (its label is anchored
+			# there). The plugins' part ends where the status begins
+			# (`reserve_top`) and clips what does not fit, so the status
+			# always reads; it is as tall as its views.
+			slot = Control.new()
+			slot.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+			slot.clip_contents = true
+			var bar := HBoxContainer.new()
+			bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			bar.minimum_size_changed.connect(func():
+				bar.size = bar.get_combined_minimum_size()
+				slot.custom_minimum_size.y = bar.size.y)
+			slot.add_child(bar)
 		"hud.bottom":
 			slot = HBoxContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -556,6 +565,12 @@ func _make_slot(name: String) -> Control:
 			slot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return slot
+
+
+## Keeps the right `width` pixels of the top edge for the canvas's status:
+## the top slot ends there.
+func reserve_top(width: float) -> void:
+	_slots["hud.top"].offset_right = -width
 
 
 ## A scrolling container for a list of views: the list is as long as it is, and
@@ -573,9 +588,9 @@ func _scrolling(list: VBoxContainer) -> Control:
 	return scroll
 
 
-## The container a slot's views go in: the list inside the scroll, where the
-## slot scrolls, and the slot itself where it does not.
+## The container a slot's views go in: the list inside the scroll or the
+## clipping strip, and the slot itself where it is the container.
 func _list_of(slot: Control) -> Control:
-	if slot is ScrollContainer:
-		return (slot as ScrollContainer).get_child(0)
+	if slot is ScrollContainer or not (slot is Container):
+		return slot.get_child(0)
 	return slot

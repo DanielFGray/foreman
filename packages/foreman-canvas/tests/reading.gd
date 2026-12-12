@@ -38,6 +38,14 @@ func _init() -> void:
 	check("the HUD shows the font size", "font 14" in canvas.hud.text, canvas.hud.text)
 	check("the HUD carries no key help; the command card lists the keys", not ("ctrl+=" in canvas.hud.text), canvas.hud.text)
 	check("the status is one line, in the top bar's right end", not ("\n" in canvas.hud.text) and canvas.hud.get_global_rect().position.y < 40, canvas.hud.text)
+	var wide := Label.new()
+	wide.text = "x".repeat(400)
+	canvas.plugins._lists["hud.top"].add_child(wide)
+	await settle()
+	var bar: Rect2 = canvas.plugins._slots["hud.top"].get_global_rect()
+	var status_left: float = canvas.hud.get_global_rect().end.x - canvas.hud.get_minimum_size().x
+	check("a top bar wider than the screen ends where the status begins", bar.end.x <= status_left and canvas.plugins._slots["hud.top"].clip_contents and bar.size.y >= wide.get_minimum_size().y, [bar, status_left])
+	wide.queue_free()
 	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
 	await settle()
 	var zoom_was: float = canvas.zoom
