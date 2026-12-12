@@ -603,11 +603,12 @@ func pan_to_project(name: String) -> bool:
 	return false
 
 
-## Only the displayed pipeline has dots. Other tasks belong to their project box.
+## A task with no dot on its project's line (not yet in the pipeline) is shown
+## by its project's box.
 func pan_to_task(name: String, id: String) -> void:
 	apply_selection({ "_tag": "Task", "project": name, "id": id })
 	var point := token_world_position(id)
-	if name == project and point.is_finite():
+	if point.is_finite():
 		fit(Rect2(point, Vector2.ZERO).grow(500.0))
 	else:
 		pan_to_project(name)
