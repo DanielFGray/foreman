@@ -214,7 +214,7 @@ func crowded_views(terminals: Dictionary) -> void:
 			terminals["%s%d" % [name, i]] = { "address": "%s%d" % [name, i], "cols": 80, "rows": 24, "cwd": "/w/" + name }
 	stub.terminals = terminals
 	stub.changed.emit(terminals)
-	canvas.spots = { "projects": {}, "terminals": {} }
+	canvas.spots = preload("res://src/floor_plan.gd").no_spots()
 	await settle()
 	for name in names:
 		var id := "facts/%s#1" % name

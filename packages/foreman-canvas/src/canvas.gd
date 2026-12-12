@@ -97,6 +97,7 @@ var stacked := {}          # address -> Rect2, each card's place on the flat flo
 var spots := FloorPlan.no_spots()   # the operator's places, from foreman's FloorLayout
 var _spots_seen := false   # the FloorLayout stream has answered
 var held := {}             # Terminals.key_of -> Vector2i, grids the operator resized terminals to
+var _released := []       # addresses another client resized during this feed event
 var _kept := {}            # Terminals.key_of -> Vector2, the world size a card keeps through font changes
 var crt := false
 ## The world font size: a terminal's cells are that font's cells against the
@@ -180,6 +181,8 @@ func _ready() -> void:
 	_load_settings()
 	_set_tilt()
 	feed.changed.connect(_on_terminals)
+	# A strip column's width is a share of the window, so its holds follow it.
+	get_viewport().size_changed.connect(func(): _relayout(feed.terminals))
 	feed.down.connect(func(reason): feed_note = reason)
 	ui.state.connect(func(text): factory_note = "" if text == "live" else "foreman: " + text)
 	ui.stream("Factory", null, _on_factory, func(why): factory_note = "Factory: " + why)
@@ -265,8 +268,11 @@ func _on_terminals(all: Dictionary) -> void:
 		else:
 			cards[address].set_record(terminals[address])
 	_forget_stale(terminals)
+	var released := _released
+	_released = []
+	_let_go_widths(released)
 	_relayout(terminals, fresh)
-	_open_beside_focus(fresh.keys())
+	_open_beside_focus(fresh.keys().filter(func(address): return not _in_saved_strip(terminals[address])))
 	plugins.set_terminals(all)
 	if _awaited != "" and cards.has(_awaited):
 		fly_to_card(_awaited)
@@ -1546,6 +1552,14 @@ func _open_beside_focus(fresh: Array) -> void:
 	_edit_strip(selected, func(columns, root): return FloorPlan.open_beside(columns, root, fresh))
 
 
+## Whether a terminal's key stands in its project's saved strip: such a
+## terminal has a column already, though its card is new (it came back from
+## settled, or the feed reconnected).
+func _in_saved_strip(record: Dictionary) -> bool:
+	var key := Terminals.key_of(record)
+	return spots["strips"].get(Terminals.project_of(record), []).any(func(column): return column.get("cards", []).has(key))
+
+
 ## Floats card `address` where it stands, or puts a float back into its
 ## project's strip. A float's spot is an offset from its project's placed
 ## origin, so floating places the project where it stands, as a drag does.
@@ -1634,11 +1648,22 @@ func _finish_resize() -> void:
 
 
 ## Another client sized the terminal after the card did; the card follows
-## it. This runs inside `_on_terminals`, whose relayout places the card.
+## it, and its strip column lets go of its width (`_let_go_widths`). This
+## runs inside `_on_terminals`, whose relayout places the card.
 func _on_released(address: String) -> void:
 	held.erase(Terminals.key_of(cards[address].record))
 	_kept.erase(Terminals.key_of(cards[address].record))
+	_released.append(address)
 	_save_view()
+
+
+## The columns of `addresses`, which another client resized, go back to as
+## wide as their cards, and the strip is saved: the last client to size a
+## terminal wins, a width included.
+func _let_go_widths(addresses: Array) -> void:
+	for address in addresses:
+		if cards.has(address):
+			_edit_strip(address, func(columns, root): return FloorPlan.with_width(columns, root, ""))
 
 
 ## Closes a terminal: `hc kill`, then `hc rm`, without waiting; the card goes

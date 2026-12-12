@@ -698,10 +698,7 @@ static func cycle_width(columns: Array, address: String) -> Array:
 	var at := _column_at(columns, address)
 	if at < 0:
 		return columns
-	var out := columns.duplicate(true)
-	var now := WIDTHS.find(out[at]["width"])
-	out[at]["width"] = WIDTHS[(now + 1) % WIDTHS.size()]
-	return out
+	return with_width(columns, address, WIDTHS[(WIDTHS.find(columns[at]["width"]) + 1) % WIDTHS.size()])
 
 
 ## `columns` with the column holding `address` at the whole width, or, when it
@@ -710,8 +707,17 @@ static func maximise(columns: Array, address: String) -> Array:
 	var at := _column_at(columns, address)
 	if at < 0:
 		return columns
+	return with_width(columns, address, "" if columns[at]["width"] == FULL else FULL)
+
+
+## `columns` with the column holding `address` at `width` ("" for as wide as
+## its cards).
+static func with_width(columns: Array, address: String, width: String) -> Array:
+	var at := _column_at(columns, address)
+	if at < 0 or columns[at]["width"] == width:
+		return columns
 	var out := columns.duplicate(true)
-	out[at]["width"] = "" if out[at]["width"] == FULL else FULL
+	out[at]["width"] = width
 	return out
 
 

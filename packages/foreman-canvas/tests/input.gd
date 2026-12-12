@@ -216,7 +216,43 @@ func _init() -> void:
 	await settle()
 	var after: Array = canvas.strips["demo"].map(func(c): return c["cards"])
 	check("a new terminal opens right of the selected card's column", after.find(["s8"]) == after.find(after.filter(func(c): return c.has(mover))[0]) + 1, after)
+	# A terminal back with a column in the saved strip keeps its place.
+	var listed: Array = canvas.strips["demo"].map(func(c): return c["cards"])
+	var s8_at := listed.find(["s8"])
+	var elsewhere: Array = listed.filter(func(c): return not c.has("s8") and listed.find(c) != s8_at - 1)
+	canvas.select(elsewhere[-1][0])
+	var saved_before: Array = canvas.spots["strips"]["demo"].duplicate(true)
+	var back: Dictionary = grown["s8"]
 	grown.erase("s8")
+	stub.terminals = grown
+	stub.changed.emit(grown)
+	await settle()
+	grown["s8"] = back
+	stub.terminals = grown
+	stub.changed.emit(grown)
+	await settle()
+	check("a terminal whose card comes back keeps its saved column", canvas.spots["strips"]["demo"] == saved_before, [canvas.spots["strips"]["demo"], saved_before])
+	# A new terminal of another project leaves this strip alone.
+	grown["o9"] = { "address": "o9", "cols": 80, "rows": 24, "cwd": "/w/other" }
+	stub.terminals = grown
+	stub.changed.emit(grown)
+	await settle()
+	check("a new terminal of another project saves no strip", canvas.spots["strips"]["demo"] == saved_before and not canvas.spots["strips"].has("other"), canvas.spots["strips"])
+	# Another client resizing a card whose column has a width wins: the width goes.
+	canvas.select(mover)
+	tap(KEY_R)
+	await settle()
+	check("R set a width again", canvas.cards[mover].held != Vector2i.ZERO)
+	var resized: Dictionary = grown[mover].duplicate()
+	resized["cols"] = 101
+	grown[mover] = resized
+	stub.terminals = grown
+	stub.changed.emit(grown)
+	await settle()
+	var mover_column: Dictionary = canvas.strips["demo"].filter(func(c): return c["cards"].has(mover))[0]
+	check("another client's resize takes the column's width away", mover_column["width"] == "" and canvas.cards[mover].held == Vector2i.ZERO and canvas.cards[mover].grid().x == 101, [mover_column, canvas.cards[mover].held])
+	grown.erase("s8")
+	grown.erase("o9")
 	stub.terminals = grown
 	stub.changed.emit(grown)
 	canvas._on_layout({ "cards": {} })

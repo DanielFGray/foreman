@@ -115,6 +115,7 @@ func strip_tests() -> void:
 	var full := FloorPlan.maximise(columns, "b")
 	check("maximise gives the column the whole width", full[1]["width"] == "1")
 	check("maximise again takes it back", FloorPlan.maximise(full, "b")[1]["width"] == "")
+	check("with_width sets one column's width", FloorPlan.with_width(full, "b", "")[1]["width"] == "" and FloorPlan.with_width(columns, "zz", "1") == columns)
 	check("cycling from the whole width starts at a third", FloorPlan.cycle_width(full, "b")[1]["width"] == "1/3")
 	var opened := FloorPlan.open_beside(columns_of([["a"], ["b"], ["c"], ["n1"], ["n2"]]), "a", ["n1", "n2"])
 	check("new terminals open right of the focused column, in order", cards_of(opened) == [["a"], ["n1"], ["n2"], ["b"], ["c"]], cards_of(opened))

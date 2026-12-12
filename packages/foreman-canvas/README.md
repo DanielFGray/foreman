@@ -146,8 +146,10 @@ not a fork build.
   and two thirds of the window, and M gives it the whole width or takes the
   width back. A column with a width holds each of its cards at the grid that
   share of the window gives at the zoom where the font is drawn 1:1, its cards
-  sharing the window's height (`FloorPlan.strip_grids`), and that wins over a
-  corner drag. A new terminal of the selected card's project opens right of
+  sharing the window's height (`FloorPlan.strip_grids`); that wins over a
+  corner drag, and follows the window when it changes size. Another client
+  resizing one of those terminals wins, as with any hold: the column lets go
+  of its width. A new terminal of the selected card's project opens right of
   its column. Each strip action saves the project's whole strip, as columns
   of terminal keys with their widths, in the `strips` of foreman's
   `FloorLayout`; a key whose terminal is gone is skipped. On the
