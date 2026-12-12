@@ -33,6 +33,37 @@ export const meterText = (power: Power | null, available: number | null) => {
   };
 };
 
+/** The RAM bar's size, in its own units. */
+export const BAR_W = 120;
+export const BAR_H = 10;
+
+/**
+ * RAM in use as a bar: a track the width of the machine's RAM and a fill the
+ * share in use, in the grid state's colour, each carrying the meter's tip.
+ * Null while nothing says what is used.
+ */
+export const ramBar = (
+  power: Power | null,
+  available: number | null,
+): ReadonlyArray<Shape> | null => {
+  const meter = power === null ? null : meterOf(power.machine, available);
+  if (meter === null) return null;
+  const tip = meter.tip as string;
+  const share = Math.min(1, Math.max(0, meter.share as number));
+  return [
+    { _tag: "Rect", x: 0, y: 0, w: BAR_W, h: BAR_H, stroke: "muted", tip },
+    {
+      _tag: "Rect",
+      x: 0,
+      y: 0,
+      w: BAR_W * share,
+      h: BAR_H,
+      fill: stateRole(meter.state as string),
+      tip,
+    },
+  ];
+};
+
 /** One card's figure: address, text, colour role and the hover text. */
 export interface CardFigure {
   readonly address: string;

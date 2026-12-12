@@ -6,6 +6,7 @@ import type { Op } from "../../src/contract.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import { endLeftover, leftoverOffers, PowerView, type Ran, type RunProgram } from "./index.ts";
+import { BAR_W, ramBar } from "./state.ts";
 
 const settle = Effect.sleep("30 millis");
 const GiB = 1024 ** 3;
@@ -114,6 +115,19 @@ describe("the power view", () => {
   });
 });
 
+describe("the RAM bar", () => {
+  test("its fill is the share of RAM in use, in the grid state's colour, with the tip on it", () => {
+    const shapes = ramBar(POWER as never, 2 * GiB);
+    expect(shapes).not.toBeNull();
+    const [track, used] = shapes ?? [];
+    expect(track).toMatchObject({ _tag: "Rect", x: 0, w: BAR_W, stroke: "muted" });
+    const total = POWER.machine.total;
+    expect(used).toMatchObject({ _tag: "Rect", x: 0, fill: "status_blocked" });
+    expect((used as { w: number }).w).toBeCloseTo((BAR_W * (total - 2 * GiB)) / total);
+    expect(ramBar(null, 2 * GiB)).toBeNull();
+  });
+});
+
 describe("ending a leftover from the command card", () => {
   test("each leftover is an offer on its task, asking twice, that runs the floor's guarded command", async () => {
     const { ran, run } = recording();
@@ -127,6 +141,22 @@ describe("ending a leftover from the command card", () => {
     expect(program).toBe("sh");
     // The pid and the name it was read with are positional arguments, never the script.
     expect(args.slice(0, 2)).toEqual(["-c", expect.stringContaining("/proc/$1/comm")]);
+  });
+
+  test("only an orphan is offered: a heavy run ends by itself, and a running one is its owner's", () => {
+    const { run } = recording();
+    const [orphan] = POWER.leftovers;
+    const power = {
+      ...POWER,
+      leftovers: [
+        orphan,
+        { ...orphan, pid: 1, kind: "heavy" },
+        { ...orphan, pid: 2, kind: "running" },
+      ],
+    };
+    expect(leftoverOffers(power as never, run).map((offer) => offer.key)).toEqual([
+      `power:${orphan?.pid}`,
+    ]);
   });
 
   test("a guard that refuses (exit 3) reads as already gone, not as a failure", async () => {

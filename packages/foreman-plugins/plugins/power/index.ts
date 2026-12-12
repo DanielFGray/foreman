@@ -1,7 +1,7 @@
 /**
  * power: RAM as power, from foreman's factory reading (`power`). A machine
  * meter in slot `hud.top` (CPU, RAM used of total, load, and "no power" while
- * the machine is under memory pressure), a RAM figure on each terminal's card
+ * the machine is under memory pressure) above a bar of the RAM in use, a RAM figure on each terminal's card
  * with the processes behind it on hover, and a panel the meter opens: the RAM
  * history at its levels, the leftover processes in checkouts, and what each
  * project line, task and terminal holds.
@@ -9,7 +9,7 @@
  * Every rule (the thresholds, the sizes' text, the ranking, the pressure
  * states, the command that ends a leftover) is the herdr floor's own, shared
  * through `foreman-herdr/power-rules`. The panel shows facts: ending a
- * leftover is an action on the command card (`Offers`), on the leftover's task
+ * an orphan leftover is an action on the command card (`Offers`), on its task
  * when its folder is a task's worktree, else on its project. It asks for a
  * second click, and the command signals a pid only while it still carries the
  * name it was read with.
@@ -27,6 +27,8 @@ import { viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
 import { Offers, type Offer } from "../command-card/offers.ts";
 import {
+  BAR_H,
+  BAR_W,
   GRAPH_H,
   GRAPH_W,
   cardFigures,
@@ -36,6 +38,7 @@ import {
   levelNames,
   meterText,
   panelRows,
+  ramBar,
   type Consumer,
   type Leftover,
 } from "./state.ts";
@@ -85,15 +88,17 @@ export const endLeftover = (
 };
 
 /**
- * The command-card offers to end leftovers: one per leftover with a project,
- * on its task when its folder is a task's worktree, else on its project.
+ * The command-card offers to end leftovers: one per orphan (its folder was
+ * removed, so nothing will use it) with a project, on its task when its folder
+ * was a task's worktree, else on its project. A heavy run ends by itself, and
+ * only its owner can say a running leftover is done, so neither is offered.
  */
 export const leftoverOffers = (
   power: typeof Power.Type | null,
   run: RunProgram,
 ): ReadonlyArray<Offer> =>
   (power?.leftovers ?? []).flatMap((one): ReadonlyArray<Offer> =>
-    one.project === null
+    one.project === null || one.kind !== "orphan"
       ? []
       : [
           {
@@ -241,11 +246,13 @@ export const PowerView = (sources: {
           .gap(6);
       };
 
+      const bar = ramBar(model.power, model.available);
       return h.stack(
         h
           .button()
           .on("click", Message.Toggle())
           .children(meter === null ? "power: no reading" : `power  ${meter.line}`),
+        bar === null ? null : h.shapes().size(BAR_W, BAR_H).shapes(bar),
         figures,
         model.open && power !== null && meter !== null
           ? panel(power, meter.tip, meter.state)

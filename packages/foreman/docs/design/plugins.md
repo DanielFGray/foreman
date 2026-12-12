@@ -410,9 +410,10 @@ its target, whether it ends work (the first click arms it, the second runs
 it) and whether it takes the operator's notes (the card then shows a notes
 field). The card draws a button for each offer whose target is the
 selection, beside the keymap's, and a `deselect` button while anything is
-selected. `task-card` offers row actions; `power` offers to end a leftover,
-on the leftover's task when its folder is a task's worktree, else on its
-project. A plugin that offers actions waits while no command card is loaded,
+selected. `task-card` offers row actions; `power` offers to end an orphan
+leftover (its folder was removed), on its task when the folder was a task's
+worktree, else on its project; a heavy run ends by itself, and a running
+leftover is its owner's to end. A plugin that offers actions waits while no command card is loaded,
 so no action is reachable from anywhere but the card.
 
 The `terminal` element holds a second card for its address inside the view's
@@ -568,10 +569,11 @@ the production line first: a plugin reads `Pipeline`, and a mod draws the
 line.
 
 The `power` plugin (`plugins/power`) is the floor's RAM view: a machine meter
-in `hud.top` that opens a panel (history, the leftover processes with a
-two-click end button that runs the floor's own guarded `kill` command on the
-plugin host's machine, and what each line, task and terminal holds), and a
-`badge` per terminal card. The `production` plugin (`plugins/production`) is the
+and a bar of the RAM in use in `hud.top`, the meter opening a panel
+(history, the leftover processes, and what each line, task and terminal
+holds), and a `badge` per terminal card. Ending an orphan leftover is a
+command-card offer that runs the floor's own guarded `kill` command on the
+plugin host's machine. The `production` plugin (`plugins/production`) is the
 floor's production tab as an overlay, over the `Production` call that
 `foreman-client` provides as a service; Alt+P or the palette shows it. The
 `top-bar` plugin (`plugins/top-bar`) is the fleet in `hud.top` beside the power
