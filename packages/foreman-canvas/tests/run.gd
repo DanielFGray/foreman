@@ -897,12 +897,13 @@ func plugin_tests() -> void:
 	var button := find_button(clicking.root)
 	button.pressed.emit()
 	check("a click is an Event on the button's node", events == [["spike/counter#1", 4, "click", {}]], events)
-	# A button is a clickable label, not a box: in the HUD's theme, which every
-	# slot carries, it has no chrome of its own, so a card of them does not
-	# look like a row of buttons.
+	# A button wears a quiet frame in the HUD's theme, which every slot
+	# carries, so it reads as something to click beside the labels and
+	# figures around it; the pointer over it fills it.
 	var normal := PluginView.hud_theme().get_stylebox("normal", "Button") as StyleBoxFlat
-	check("a button has no background", normal != null and normal.bg_color == Colours.role("clear"), normal)
-	check("a button has no border", normal != null and normal.get_border_width(SIDE_LEFT) == 0 and normal.get_border_width(SIDE_TOP) == 0, normal)
+	var hover := PluginView.hud_theme().get_stylebox("hover", "Button") as StyleBoxFlat
+	check("a button has no fill until the pointer is over it", normal != null and normal.bg_color == Colours.role("clear") and hover != null and hover.bg_color == Colours.role("raised"), [normal, hover])
+	check("a button is framed by the border", normal != null and normal.get_border_width(SIDE_LEFT) == 1 and normal.get_border_width(SIDE_TOP) == 1 and normal.border_color == Colours.role("border"), normal)
 	clicking.apply([{ "_tag": "Listen", "id": 4, "events": [] }])
 	button.pressed.emit()
 	check("a node that stopped listening sends nothing", events.size() == 1, events)

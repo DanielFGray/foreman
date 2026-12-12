@@ -84,6 +84,9 @@ const COMMAND_ACROSS := 10
 const COMMAND_DOWN := 6
 const CHIP_ACROSS := 6
 const CHIP_DOWN := 1
+## A plain button's padding inside its frame.
+const BUTTON_ACROSS := 8
+const BUTTON_DOWN := 2
 
 const DEFAULT_GAP := 4
 
@@ -193,10 +196,12 @@ static func hud_theme() -> Theme:
 	_variation(t, "HudNote", "Label", null, Fonts.BODY, "label")
 	t.set_stylebox("normal", "HudNote", _box("panel", "border", 12, 8))
 
-	# A button is a clickable label, not a box: it reads as text until the
-	# pointer is over it, so a card of them does not look like a row of buttons.
-	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
-		t.set_stylebox(state, "Button", _box("clear", "", 0, 0))
+	# A button wears a quiet frame, so it reads as something to click beside
+	# the labels and figures around it; the pointer over it fills it.
+	for state in ["normal", "focus", "disabled"]:
+		t.set_stylebox(state, "Button", _box("clear", "border", BUTTON_ACROSS, BUTTON_DOWN))
+	for state in ["hover", "pressed"]:
+		t.set_stylebox(state, "Button", _box("raised", "border", BUTTON_ACROSS, BUTTON_DOWN))
 	t.set_color("font_color", "Button", Colours.role("text"))
 	t.set_color("font_hover_color", "Button", Colours.role("text_bright"))
 	t.set_color("font_pressed_color", "Button", Colours.role("text_bright"))
