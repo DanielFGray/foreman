@@ -338,14 +338,28 @@ export const scopeChainOf = <E>(
     return chain;
   });
 
-/** Each task's scope chain (`scopeChainOf`). */
+/**
+ * Each task's scope chain (`scopeChainOf`).
+ *
+ * Tasks share their epics, so each epic is asked of the tracker once for the
+ * whole set: a queue of thousands of tasks under a few hundred epics would
+ * otherwise read the same epic once per task.
+ */
 export const scopeChainsOf = <E>(
   items: ReadonlyArray<Pick<Item, "id" | "parent">>,
   lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
-): Effect.Effect<ScopeChains, E> =>
-  Effect.forEach(items, (item) =>
-    Effect.map(scopeChainOf(item, lookup), (chain) => [item.id, chain] as const),
+): Effect.Effect<ScopeChains, E> => {
+  const answered = new Map<string, Option.Option<Item>>();
+  const once = (id: string) => {
+    const known = answered.get(id);
+    return known !== undefined
+      ? Effect.succeed(known)
+      : Effect.tap(lookup(id), (found) => Effect.sync(() => answered.set(id, found)));
+  };
+  return Effect.forEach(items, (item) =>
+    Effect.map(scopeChainOf(item, once), (chain) => [item.id, chain] as const),
   ).pipe(Effect.map((entries): ScopeChains => new Map(entries)));
+};
 
 const FINISHED: ReadonlySet<string> = new Set(["done", "canceled"]);
 
