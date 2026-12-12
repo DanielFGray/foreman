@@ -201,9 +201,8 @@ const DECISION_ACTIONS: Record<DecisionKind, ReadonlyArray<Action>> = {
   "author vanished": ["retry", "takeOver", "intervene", "release"],
   "reviewer vanished": ["retry", "takeOver", "intervene", "release"],
   "orphaned workspace": ["intervene", "close", "unassign"],
-  // Nothing to take over or release: the agent never started. The one answer
-  // is to clear the cause and retry.
-  "dispatch failed": ["retry"],
+  // A one-shot action cannot clear the running dispatcher's failure tally.
+  "dispatch failed": [],
   // No retry: nothing says which block the task would go to. The operator
   // releases it to the queue, or sends an agent at it by hand.
   "exit gone": ["release", "intervene"],
@@ -324,6 +323,9 @@ export const rowsForView = (view: ViewName, state: FleetState): ReadonlyArray<Co
     ...rowsFor("stale", state),
     ...rowsFor("unreviewed", state),
     ...rowsFor("orphans", state),
+    ...state.review
+      .filter(({ task }) => state.landingHolds.has(task.id))
+      .map((active) => activeRow(active, "review", state)),
     ...rowsFor("held", state),
     ...rowsFor("quota", state),
   ];
@@ -413,7 +415,7 @@ const yoursRow = (task: Item, state: FleetState): ColumnRow => ({
 // The kind is shown rather than the project: in the middle columns the question
 // is which model is on the work, and the project is already visible upstream.
 const activeRow = (
-  { task, worker, kind }: Active,
+  { task, worker, kind, reviewHold }: Active,
   column: "working" | "review",
   state: FleetState,
 ): ColumnRow => {
@@ -439,6 +441,8 @@ const activeRow = (
           ? undefined
           : `at ${step}`,
       worker === undefined ? idleOf(task, state) : undefined,
+      reviewHold,
+      holdOf(task, state),
     ]),
     task,
     ready: undefined,
@@ -526,6 +530,14 @@ const decisionWhy = (
   (task.status === "done" || task.status === "canceled" || task.status === "open"
     ? task.status
     : kind);
+
+/** Why a task at a landing did not land, in one line, when its last attempt said. */
+const holdOf = (task: Item, state: FleetState): string | undefined => {
+  const why = state.landingHolds.get(task.id);
+  if (why === undefined) return undefined;
+  const line = why.trim().replace(/\s+/g, " ");
+  return `landing held: ${line.length > 240 ? `${line.slice(0, 239)}…` : line}`;
+};
 
 const idleOf = (task: Item, state: FleetState): string | undefined =>
   state.observedAt === undefined

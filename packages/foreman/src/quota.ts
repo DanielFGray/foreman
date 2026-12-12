@@ -1,3 +1,4 @@
+import { CODEX_ACCOUNT } from "./provider.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
@@ -50,7 +51,7 @@ export class Quota extends Context.Service<Quota>()("Quota", {
       Match.value(provider).pipe(
         Match.when("anthropic", () => claude(provider)),
         Match.when("cursor", () => cursor(provider)),
-        Match.when("openai", () => codex(provider)),
+        Match.when(CODEX_ACCOUNT.quota, () => codex(provider)),
         Match.when("opencode-go", () => go(provider)),
         Match.when(
           () => provider.startsWith("opencode"),

@@ -1,4 +1,4 @@
-import { Effect, Option, Ref, SubscriptionRef } from "effect";
+import { Effect, Option, SubscriptionRef } from "effect";
 import { type AgentRole, type CloseOptions, labelFor, Fleet } from "../fleet.ts";
 import { dispatchable as dispatchableRungs } from "../ladder.ts";
 import { Prompts } from "../prompt.ts";
@@ -17,7 +17,7 @@ import { killLogLine, makeAgents, runFor, spawnAs } from "./agents.ts";
 import type { Ask, Authored, InterventionTarget, Unreviewed } from "./model.ts";
 import type { Climbing } from "./fleet-state.ts";
 import { makeDispatch } from "./dispatch.ts";
-import { DispatcherState, makeFailures } from "./state.ts";
+import { DispatcherState } from "./state.ts";
 import { makeIntervention } from "./intervention.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeReading } from "./reading.ts";
@@ -40,7 +40,6 @@ export const makeCommands = Effect.gen(function* () {
   const dispatcherState = yield* DispatcherState;
   const state = dispatcherState.fleet;
   const platform = dispatcherState.platform;
-  const dispatchFailures = dispatcherState.dispatchFailures;
   const { commanded } = yield* makePolicyModule;
   const {
     projectFor,
@@ -60,7 +59,6 @@ export const makeCommands = Effect.gen(function* () {
   const { dispatchDiagnostic, dispatchFormalReview, dispatchContinuation } =
     yield* makeIntervention;
   const { stopAgents } = yield* makeAgents;
-  const { clearFailure, recordFailure } = yield* makeFailures;
   const { seatsNow, readWorld } = yield* makeReading;
 
   return {
@@ -148,44 +146,12 @@ export const makeCommands = Effect.gen(function* () {
     retry: (task: Item) =>
       commanded(
         Effect.gen(function* () {
-          // A dispatch that failed is not a claim: the failure happened
-          // before the claim, so the task is still open (or still reviewing,
-          // when the review dispatch failed). Retrying clears the failure and
-          // dispatches fresh, which claims it on the way; a failed retry
-          // starts a new tally instead of restoring the previous one. The
-          // threshold, not mere presence, is the test: a task can carry a
-          // single remembered failure and still be claimed, and that is an
-          // author to retry, not a dispatch to re-attempt.
-          if (((yield* Ref.get(dispatchFailures)).get(task.id)?.count ?? 0) >= 2) {
-            yield* clearFailure(task.id);
-            if (isOnboarding(task)) {
-              const project = yield* projectFor(task.project);
-              if (project) {
-                yield* dispatchOnboard(task, project).pipe(
-                  Effect.catch((error) => recordFailure(task.id, error)),
-                );
-              }
-              return;
-            }
-            const pipeline = runningPipeline(
-              (yield* SubscriptionRef.get(state)).pipelines,
-              task.project,
-            );
-            const atReview =
-              pipeline !== undefined && isUnderReview(place(pipeline, factsOf(task, pipeline)));
-            return yield* (atReview ? handReview(task) : handAuthor(task)).pipe(
-              Effect.catch((error) => recordFailure(task.id, error)),
-            );
-          }
-
-          {
-            const pipeline = runningPipeline(
-              (yield* SubscriptionRef.get(state)).pipelines,
-              task.project,
-            );
-            if (pipeline !== undefined && isUnderReview(place(pipeline, factsOf(task, pipeline)))) {
-              return yield* handReview(task);
-            }
+          const pipeline = runningPipeline(
+            (yield* SubscriptionRef.get(state)).pipelines,
+            task.project,
+          );
+          if (pipeline !== undefined && isUnderReview(place(pipeline, factsOf(task, pipeline)))) {
+            return yield* handReview(task);
           }
 
           // A salvage run that stopped is retried as a salvage run. Sending an

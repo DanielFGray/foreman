@@ -161,7 +161,7 @@ export const taskComplete = (input: { readonly id: string; readonly reason: stri
     performComplete(dispatcher, row, input.reason),
   );
 
-/** Start a fresh agent where a worker vanished or a dispatch failed. */
+/** Start a fresh agent where a worker vanished. */
 export const taskRetry = (input: { readonly id: string }) =>
   runAction("retry", input.id, performRetry);
 

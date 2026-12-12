@@ -277,10 +277,10 @@ reopened, and a queued one is dispatched again into a fresh workspace.
 
 A task whose dispatch fails twice with the same error stops being offered and
 appears under **Attention** as a dispatch failure, with the error on the row.
-The failure is a fact about the world — the worktree or workspace that refused
-it is still there next tick — so waiting changes nothing. Clear the cause and
-press `r` to retry; the log records the failure once with a count rather than a
-line every poll.
+Fix the cause, then restart the dispatcher. For the supplied systemd unit,
+run `systemctl --user restart foreman.service`. This clears the failure counts
+for all tasks. The `retry` command starts a replacement for a vanished worker.
+It cannot clear the running dispatcher's memory.
 
 A task whose last exit or block is absent from the drawing appears under
 **Attention** as `exit gone`, with the reason. The run records the exit id, and

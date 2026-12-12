@@ -7,19 +7,21 @@ import { type DispatchFailure, nextFailure } from "./fleet-state.ts";
 import { EMPTY_FLEET, type FleetState } from "./model.ts";
 
 /**
- * The one piece of state the dispatcher keeps in its own process.
- *
- * The world records the work, so everything a tick decides is read back from
- * it. Three things are not in the world because foreman made them: how a
- * dispatch attempt failed, the wake queue that ends a poll early, and the
- * published reading itself. They are a service so each dispatcher module reaches them
- * through Context, the same way it reaches `Fleet` or `Records`.
+ * Dispatcher-local observations and services. The world records the work,
+ * but only this dispatcher knows why its last dispatch or landing failed.
  */
 export interface DispatcherStateShape {
   /** The dashboard state, replaced as a whole on every tick. */
   readonly fleet: SubscriptionRef.SubscriptionRef<FleetState>;
   /** How a dispatch attempt failed, remembered across ticks. */
   readonly dispatchFailures: Ref.Ref<ReadonlyMap<string, DispatchFailure>>;
+  /**
+   * Why each task at a landing did not land on its last attempt, by task id.
+   * A landing that is refused or held writes nothing to the world, so without
+   * this the reading would show only a task waiting. Each reading keeps an
+   * entry only for a task its plan lands.
+   */
+  readonly landingHolds: Ref.Ref<ReadonlyMap<string, string>>;
   /** Whether the accounts have been read at all yet. */
   readonly everProbed: Ref.Ref<boolean>;
   /** The queue that wakes the loop after a command. */
@@ -53,6 +55,7 @@ export const makeDispatcherState = Effect.gen(function* () {
   );
   const fleetState = yield* SubscriptionRef.make<FleetState>(EMPTY_FLEET);
   const dispatchFailures = yield* Ref.make<ReadonlyMap<string, DispatchFailure>>(new Map());
+  const landingHolds = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
   const everProbed = yield* Ref.make(false);
   const wake = yield* Queue.sliding<void>(1);
   const signedOut = yield* Ref.make(Option.none<string>());
@@ -60,6 +63,7 @@ export const makeDispatcherState = Effect.gen(function* () {
   return {
     fleet: fleetState,
     dispatchFailures,
+    landingHolds,
     everProbed,
     wake,
     signedOut,
@@ -94,7 +98,7 @@ export const makeFailures = Effect.gen(function* () {
           ? Effect.logWarning(`dispatching ${task} failed: ${detail}`)
           : report === "repeat"
             ? Effect.logWarning(
-                `dispatching ${task} failed ${count} times: ${detail} — stopped retrying; retry once the cause is cleared`,
+                `dispatching ${task} failed ${count} times: ${dispatchFailureDetail(detail)}`,
               )
             : Effect.void;
       return [log, next] as const;
@@ -111,5 +115,9 @@ export const makeFailures = Effect.gen(function* () {
 
   return { recordFailure, clearFailure };
 });
+
+/** A one-shot command has no access to the running dispatcher's tally. */
+export const dispatchFailureDetail = (detail: string) =>
+  `${detail} — dispatch stopped. After fixing the cause, restart the dispatcher to clear all dispatch failures (systemd: systemctl --user restart foreman.service).`;
 
 type Repos = Effect.Success<ReturnType<typeof checkoutRepos>>;

@@ -311,6 +311,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             branch,
             tip,
             merged: false,
+            targetError: target === "" ? noTarget(branch) : missingTarget(target),
             empty: false,
             stale: undefined,
           }));
@@ -1659,6 +1660,8 @@ export type Checked =
 
 /** One of foreman's branches, as git sees it against the branch it lands on. */
 export interface Branch {
+  /** Why git could not measure this branch against its landing target. */
+  readonly targetError?: string;
   readonly branch: string;
 
   /** The commit the branch points at. */

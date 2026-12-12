@@ -41,6 +41,8 @@ export interface FleetState {
   readonly decisions: ReadonlyArray<Active>;
   readonly committed: ReadonlySet<string>;
   readonly resumable: ReadonlySet<string>;
+  /** Why a task at a landing did not land on its last attempt, by task id. */
+  readonly landingHolds: ReadonlyMap<string, string>;
 
   /**
    * Branches holding commits the project never took, that no reviewer is
@@ -312,6 +314,7 @@ export const noSeat = (
 
 /** A task and the workspace running it, if the multiplexer still has one. */
 export interface Active {
+  readonly reviewHold?: string;
   readonly task: Item;
   readonly worker: Worker | undefined;
   readonly kind: string | undefined;
@@ -420,6 +423,7 @@ export const EMPTY_FLEET: FleetState = {
   decisions: [],
   committed: new Set(),
   resumable: new Set(),
+  landingHolds: new Map(),
   unreviewed: [],
   stale: [],
   orphans: [],
@@ -466,6 +470,7 @@ export interface DispatchState {
 
 /** What one tick would start, land, check, and hold for the operator's approval. */
 export interface Plan {
+  readonly reviewHolds: ReadonlyMap<string, string>;
   readonly dispatches: ReadonlyArray<PlannedDispatch>;
   readonly checks: ReadonlyArray<PlannedCheck>;
   readonly lands: ReadonlyArray<PlannedLanding>;

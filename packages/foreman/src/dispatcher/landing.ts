@@ -1,4 +1,4 @@
-import { Effect, Match, SubscriptionRef } from "effect";
+import { Effect, Match, Ref, SubscriptionRef } from "effect";
 import { Fleet, labelFor, type Worker } from "../fleet.ts";
 import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
 import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
@@ -222,6 +222,13 @@ export const makeLanding = Effect.gen(function* () {
         ),
       );
 
+  /**
+   * Says why a task's landing did not happen. The next reading keeps it only
+   * while the plan still lands the task.
+   */
+  const holdLanding = (task: Item, why: string) =>
+    Ref.update(dispatcherState.landingHolds, (current) => new Map(current).set(task.id, why));
+
   const land = Effect.fn("foreman.land")(function* (
     task: Item,
     worker: Worker | undefined,
@@ -233,6 +240,15 @@ export const makeLanding = Effect.gen(function* () {
       const project = yield* projectFor(task.project);
       if (!project) return;
 
+      // A successful publish can leave the PR in the plan for many ticks.
+      // Only this attempt can supply the next reading's hold.
+      yield* Ref.update(dispatcherState.landingHolds, (holds) => {
+        if (!holds.has(task.id)) return holds;
+        const next = new Map(holds);
+        next.delete(task.id);
+        return next;
+      });
+
       // A done block ends a route with no branch: the author committed onto
       // the operator's branch, and the reviewer approved what it read there.
       // Nothing is left to merge or prove, but the approval holds only while
@@ -242,6 +258,7 @@ export const makeLanding = Effect.gen(function* () {
         const approved = routedCommit(task);
         const head = yield* repository.head(project.directory);
         if (approved === undefined || head !== approved) {
+          yield* holdLanding(task, "the checkout moved after its approval");
           return yield* Effect.logWarning(
             `completing ${task.id} (${project.name}) refused: the checkout moved after its approval`,
           );
@@ -270,6 +287,7 @@ export const makeLanding = Effect.gen(function* () {
       const approved = routedCommit(task);
       const tip = yield* repository.tip(project.directory, labelFor(task.id));
       if (approved === undefined || tip !== approved) {
+        yield* holdLanding(task, `${labelFor(task.id)} moved after its approval`);
         return yield* Effect.logWarning(
           `landing ${task.id} (${project.name}) refused: ${labelFor(task.id)} moved after its approval`,
         );
@@ -300,6 +318,10 @@ export const makeLanding = Effect.gen(function* () {
       // The approval is a run that names the commit it read, so a later tick
       // lands from it with no pane at all — and a project can stay dirty for hours.
       if (result._tag === "Held") {
+        yield* holdLanding(
+          task,
+          result.detail ?? `${project.name}'s checkout is not ready (${result.reason})`,
+        );
         // An operator editing, or another task's branch out in the checkout,
         // clears itself and is not worth a line every poll. Any other hold — a missing landing target, a machine foreman
         // could not run — never clears and must not retry in silence.
@@ -386,7 +408,13 @@ export const makeLanding = Effect.gen(function* () {
       yield* record(task, { _tag: "Landed" }, undefined);
       yield* fleet.notify("Task landed", `${task.id} ${task.title}`);
       yield* teardown(task);
-    }).pipe(Effect.catch((error) => Effect.logWarning(`landing ${task.id} failed: ${error}`)));
+    }).pipe(
+      Effect.catch((error) =>
+        holdLanding(task, `landing failed: ${error}`).pipe(
+          Effect.andThen(Effect.logWarning(`landing ${task.id} failed: ${error}`)),
+        ),
+      ),
+    );
   });
 
   /**

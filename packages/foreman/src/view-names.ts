@@ -60,7 +60,7 @@ export const KEY_ONLY_ACTIONS = [
  */
 export const ACTION_HELP: Record<Action, string> = {
   complete: "Close a queued task by hand, without a workspace or a landing",
-  retry: "Start a fresh agent where a worker vanished or a dispatch failed",
+  retry: "Start a fresh agent where a worker vanished",
   release:
     "Hand a claimed task back to the queue and end its agents: commits stay on its branch, and a worktree of its own is removed with any uncommitted edits in it",
   requeueFresh:
