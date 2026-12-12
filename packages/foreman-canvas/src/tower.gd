@@ -12,6 +12,10 @@ const Heights := preload("res://src/heights.gd")
 
 ## How wide an outline is, in flat-plane units.
 const EDGE_WIDTH := 1.5
+## How far each card of a dot's deck lies above the one below it, as a share
+## of the dot's side, up and to the right on screen whatever the tilt, so the
+## count shows on the flat floor too.
+const DECK_RISE := Vector2(0.3, -0.45)
 
 ## The floor_scene tower this shape is.
 var data := {}
@@ -23,7 +27,7 @@ var visible := true
 
 var _base := PackedVector2Array()   # footprint corners, relative to position
 var _lift := 0.0
-var _dots := {}                     # token key -> { at, side, state, corners }
+var _dots := {}                     # token key -> { at, side, state, corners, deck }
 
 
 ## Takes `next` (a `FloorScene` tower) under the floor transform `xf` at `tilt`.
@@ -45,7 +49,7 @@ func show_tower(next: Dictionary, xf: Transform2D, tilt: float) -> void:
 		var corners := PackedVector2Array()
 		for c in [Vector2(-half, -half), Vector2(half, -half), Vector2(half, half), Vector2(-half, half)]:
 			corners.append(xf.basis_xform(c))
-		_dots[token["key"]] = { "at": xf * token["at"] - centre, "side": token["side"], "state": token["state"], "corners": corners }
+		_dots[token["key"]] = { "at": xf * token["at"] - centre, "side": token["side"], "state": token["state"], "corners": corners, "deck": token.get("deck", []) }
 
 
 ## Whether flat point `point` is on the shape: its footprint or the walls
@@ -60,12 +64,22 @@ func hit(point: Vector2) -> bool:
 
 
 ## Each token on top as drawn: { key: { at, side } }, `at` in the flat plane,
-## for `Line.token_at`.
+## for `Line.token_at`. A token with a deck is aimed at by its deck's top card.
 func drawn_tokens() -> Dictionary:
 	var out := {}
 	for key in _dots:
-		out[key] = { "at": position + _dots[key]["at"] - Vector2(0, _lift), "side": _dots[key]["side"] }
+		var dot: Dictionary = _dots[key]
+		var base: Vector2 = position + dot["at"] - Vector2(0, _lift)
+		var centres := [base]
+		for i in dot["deck"].size():
+			centres.append(base + _rise(dot, i + 1))
+		out[key] = { "at": centres.back(), "base": base, "centres": centres, "side": dot["side"] }
 	return out
+
+
+## How far above its dot the `i`th card of a deck lies (0 for the dot itself).
+static func _rise(dot: Dictionary, i: int) -> Vector2:
+	return DECK_RISE * dot["side"] * i
 
 
 func lift() -> float:
@@ -100,11 +114,23 @@ func append_to(vertices: PackedVector2Array, colours: PackedColorArray) -> void:
 		edges.append_array([top[i], top[(i + 1) % 4]])
 	for i in range(0, edges.size(), 2):
 		_segment(vertices, colours, edges[i], edges[i + 1], edge_colour)
+	_append_tokens(vertices, colours, up, edge_colour)
+
+
+func _append_tokens(vertices: PackedVector2Array, colours: PackedColorArray, up: Vector2, edge_colour: Color) -> void:
 	for key in _dots:
 		var dot: Dictionary = _dots[key]
 		var c: PackedVector2Array = dot["corners"]
 		var at: Vector2 = position + dot["at"] + up
 		_quad(vertices, colours, [at + c[0], at + c[1], at + c[2], at + c[3]], Colours.pick("token_", dot["state"]))
+		# The deck: each agent's card a square above the dot, bottom to top,
+		# coloured by its terminal's state and edged so each one shows.
+		for i in dot["deck"].size():
+			var card := at + _rise(dot, i + 1)
+			var square := [card + c[0], card + c[1], card + c[2], card + c[3]]
+			_quad(vertices, colours, square, Colours.pick("status_", dot["deck"][i]["state"]))
+			for j in 4:
+				_segment(vertices, colours, square[j], square[(j + 1) % 4], edge_colour)
 
 
 static func _quad(vertices: PackedVector2Array, colours: PackedColorArray, corners: Array, colour: Color) -> void:

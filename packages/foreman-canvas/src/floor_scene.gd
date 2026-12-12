@@ -24,7 +24,6 @@ const P_DECK := 75
 const P_PROJECT := 70
 const P_STATS := 60
 const P_BLOCK := 50
-const P_GROUP := 40
 const P_CARD := 30
 
 
@@ -37,8 +36,9 @@ const P_CARD := 30
 ## - terminals: address -> hc record the cards show; places: address -> Rect2
 ## - live: address -> true for a card that draws its own title
 ## - selected: the selected card's address, "" for none
-## - groups: `FloorPlan.task_groups`
 ## - decks: `FloorPlan.arrange_family`'s decks (none on the flat floor)
+## - dots: token key -> its agents bottom to top (`Line.dot_agents` in
+##   `FloorPlan.deck_order`): each stands as a deck on its dot
 ## Returns { towers, belts, labels }.
 static func build(model: Dictionary) -> Dictionary:
 	var states := Attention.project_states(model["terminals"])
@@ -66,14 +66,13 @@ static func build(model: Dictionary) -> Dictionary:
 		if stats != "":
 			labels.append({ "id": "stats:" + name, "text": stats, "area": rect, "dy": 18.0, "px": 12.0, "priority": P_STATS, "kind": "stats" })
 	for project in model["lines"]:
-		for tower in _block_towers(project, model["lines"][project]):
+		for tower in _block_towers(project, model["lines"][project], model.get("dots", {}), model["terminals"]):
 			towers.append(tower)
 			# A block's id shows once the block is as wide on screen as the id:
 			# a line far off is its stacks alone, and its ids rise as the
 			# camera nears.
 			labels.append({ "id": tower["id"], "text": tower["block"], "at": tower["rect"].position, "dy": -2.0, "px": 12.0, "priority": P_BLOCK, "kind": "block", "within": tower["rect"] })
-	for group in model["groups"]:
-		labels.append({ "id": "group:%s:%s" % [group["project"], group["task"]], "text": group["task"], "at": group["anchor"].position, "dy": -4.0, "px": 12.0, "priority": P_GROUP, "kind": "group" })
+	labels.append_array(_dot_counts(model.get("dots", {})))
 	# A deck names its top card and counts its cards; the cards under it are hidden.
 	var under := {}
 	for deck in model.get("decks", []):
@@ -107,9 +106,19 @@ static func stats_text(fbox: Variant) -> String:
 	return " · ".join(parts)
 
 
+## The renderer anchors each count at the top card after lifting the tower.
+static func _dot_counts(dots: Dictionary) -> Array:
+	var labels := []
+	for key in dots:
+		if dots[key].size() > 1:
+			labels.append({ "id": "dot:" + key, "text": str(dots[key].size()), "dot": key, "dy": -8.0, "px": 12.0, "priority": P_DECK, "kind": "deck" })
+	return labels
+
+
 ## A stack on each block of `project`'s line that holds tokens, as towers
-## whose tokens stand on top.
-static func _block_towers(project: String, line: Dictionary) -> Array:
+## whose tokens stand on top. Each token carries its deck: its agents' states
+## and addresses, bottom to top (`dots`), empty for a task with no agent.
+static func _block_towers(project: String, line: Dictionary, dots: Dictionary, terminals: Dictionary) -> Array:
 	var drawing: Dictionary = line["drawing"]
 	var scale: float = line["scale"]
 	var by_block := {}
@@ -122,6 +131,7 @@ static func _block_towers(project: String, line: Dictionary) -> Array:
 			"at": line["origin"] + place["at"] * scale,
 			"side": place["side"] * scale,
 			"state": place["state"],
+			"deck": dots.get(key, []).map(func(address): return { "address": address, "state": Attention.state_of(terminals[address]) }),
 		})
 	var out := []
 	for block in drawing["blocks"]:

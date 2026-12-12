@@ -42,15 +42,13 @@ const Attention := preload("res://src/attention.gd")
 ##
 ## `also` names projects that have no terminal but still get a region.
 ##
-## `belts` holds each project's line, by project name ({ size, cards:
-## {address: offset} }, from Line.card_places): a line fills the top of its
-## project's box, each of its cards stands at its offset there whatever its
-## terminal's project, and the project's other cards flow below.
+## `belts` holds each project's line, by project name ({ size }): a line
+## fills the top of its project's box, and the project's cards stand below.
+## A task's agents stand on its dot, not here, so `terminals` leaves them out.
 ## Returns { cards: {address: Rect2}, projects: [{ name, rect, origin }],
 ## project_of: {address: name}, columns: {project: [{ cards, width }]} }: `columns`
 ## is each project's strip.
 static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspect := 1.6, belts := {}, headers := {}, also := []) -> Dictionary:
-	var on_belt := belt_cards(belts)
 	var pinned: Dictionary = spots.get("projects", {})
 	var offsets: Dictionary = spots.get("terminals", {})
 	var strips: Dictionary = spots.get("strips", {})
@@ -59,7 +57,7 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 		by_project[name] = []
 	var project_of := {}
 	for address in terminals:
-		var project: String = on_belt[address] if on_belt.has(address) else Terminals.project_of(terminals[address])
+		var project := Terminals.project_of(terminals[address])
 		project_of[address] = project
 		if not by_project.has(project):
 			by_project[project] = []
@@ -186,15 +184,6 @@ static func nearest_free(size: Vector2, want: Vector2, obstacles: Array[Rect2]) 
 	return best
 
 
-## Every line's cards, address -> the project whose line holds the card.
-static func belt_cards(belts: Dictionary) -> Dictionary:
-	var out := {}
-	for name in belts:
-		for address in belts[name].get("cards", {}):
-			out[address] = name
-	return out
-
-
 ## How wide `members`' strip stands (`strip_columns` with the project's
 ## `saved` strip): each column as wide as its widest card, GAP apart. A
 ## project's line is drawn this wide (`Line.fit_scale`), so it fits the region
@@ -213,43 +202,6 @@ static func strip_width(members: Array, sizes: Dictionary, terminals: Dictionary
 static func flow_order(members: Array, terminals: Dictionary) -> Array:
 	var out := members.duplicate()
 	out.sort_custom(func(a, b): return Terminals.before(terminals[a], terminals[b]))
-	return out
-
-
-## The task groups on the floor, from `arrange`'s result: each task with two
-## or more agents standing in one project's flow, as { task, project, anchor },
-## where `anchor` is the rect of the group's first row of cards (the task id is
-## drawn over it). A card the operator placed (a spot), the belt holds, or that
-## stands in a sub-agent column (`root_of`) is not in the flow, so it is not in
-## a group.
-static func task_groups(terminals: Dictionary, arranged: Dictionary, spots := {}, belts := {}) -> Array:
-	var offsets: Dictionary = spots.get("terminals", {})
-	var on_belt := belt_cards(belts)
-	var column_of: Dictionary = arranged.get("root_of", {})
-	var by_key := {}
-	for address in flow_order(arranged["cards"].keys(), terminals):
-		if column_of.has(address):
-			continue
-		var record: Dictionary = terminals[address]
-		var task := Terminals.task_of(record)
-		if task == "" or on_belt.has(address) or offsets.has(Terminals.key_of(record)):
-			continue
-		var key := "%s\n%s" % [arranged["project_of"][address], task]
-		if not by_key.has(key):
-			by_key[key] = { "task": task, "project": arranged["project_of"][address], "members": [] }
-		by_key[key]["members"].append(address)
-	var out := []
-	for key in by_key:
-		var members: Array = by_key[key]["members"]
-		if members.size() < 2:
-			continue
-		var first: Rect2 = arranged["cards"][members[0]]
-		var anchor := first
-		for address in members:
-			var rect: Rect2 = arranged["cards"][address]
-			if is_equal_approx(rect.position.y, first.position.y):
-				anchor = anchor.merge(rect)
-		out.append({ "task": by_key[key]["task"], "project": by_key[key]["project"], "anchor": anchor })
 	return out
 
 
@@ -297,9 +249,8 @@ static func nearest(places: Dictionary, point: Vector2) -> String:
 
 
 ## Card offsets from one project's origin, the box that wraps them, in the
-## same offsets, and the project's strip. A belt's cards keep its offsets under
-## the header; a terminal with a spot (a float) stands at its offset; the rest
-## stand in the strip below the belt (`strip_columns` with the project's
+## same offsets, and the project's strip. A terminal with a spot (a float)
+## stands at its offset; the rest stand in the strip below the belt (`strip_columns` with the project's
 ## `saved` strip), each column's cards top to bottom, GAP apart.
 ##
 ## `header` is how tall the project's header band is: the strip above its
@@ -307,15 +258,12 @@ static func nearest(places: Dictionary, point: Vector2) -> String:
 ## taller when a view stands there, so the view does not lie over the cards.
 static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, terminals: Dictionary, offsets: Dictionary, header: float, saved: Array) -> Dictionary:
 	var places := {}
-	var on_belt: Dictionary = belt.get("cards", {})
 	var belt_size: Vector2 = belt.get("size", Vector2.ZERO)
 	var top := header + (belt_size.y + GAP if not belt.is_empty() else 0.0)
 	var free := []
 	for address in members:
 		var spot = offsets.get(Terminals.key_of(terminals[address]))
-		if on_belt.has(address):
-			places[address] = Vector2(0, header) + on_belt[address]
-		elif spot != null:
+		if spot != null:
 			places[address] = spot
 		else:
 			free.append(address)
@@ -470,15 +418,14 @@ const KID_GAP := 30.0      # between a card and the sub-agent below it
 
 ## Splits `terminals` into { roots: {address: record}, kids: {root: [address]},
 ## root_of: {sub-agent: root} }. A root's sub-agents are all its descendants, in
-## the order of a depth-first walk by `Terminals.before`. `on_belt` is the
-## production line's cards; `spots` is `FloorPlan`'s places.
-static func split_family(terminals: Dictionary, on_belt := {}, spots := no_spots()) -> Dictionary:
+## the order of a depth-first walk by `Terminals.before`. `spots` is
+## `FloorPlan`'s places: a placed sub-agent stands alone.
+static func split_family(terminals: Dictionary, spots := no_spots()) -> Dictionary:
 	var parent_of := {}
 	for address in terminals:
 		var record: Dictionary = terminals[address]
 		var parent := Terminals.parent_of(record)
-		if parent == "" or not terminals.has(parent) or on_belt.has(address) or on_belt.has(parent) \
-				or Terminals.is_pinned(record) or spots["terminals"].has(Terminals.key_of(record)):
+		if parent == "" or not terminals.has(parent) or Terminals.is_pinned(record) or spots["terminals"].has(Terminals.key_of(record)):
 			continue
 		parent_of[address] = parent
 	var root_of := {}
@@ -540,7 +487,7 @@ static func slot_sizes(sizes: Dictionary, kids: Dictionary) -> Dictionary:
 ## as `cards` without `deck`): flying to a card ends on the flat floor, where
 ## a deck is a stack again.
 static func arrange_family(terminals: Dictionary, sizes: Dictionary, spots := no_spots(), aspect := 1.6, belts := {}, headers := {}, also := [], deck := false) -> Dictionary:
-	var family := split_family(terminals, belt_cards(belts), spots)
+	var family := split_family(terminals, spots)
 	var placed := arrange(family["roots"], slot_sizes(sizes, family["kids"]), spots, aspect, belts, headers, also)
 	var cards: Dictionary = placed["cards"]
 	for root in family["kids"]:
@@ -571,6 +518,29 @@ static func arrange_family(terminals: Dictionary, sizes: Dictionary, spots := no
 					rect = rect.merge(cards[order[i]])
 				placed["decks"].append({ "project": project, "cards": order, "rect": rect })
 	return placed
+
+
+# --- a task's agents on its dot ----------------------------------------------
+
+## Where the cards of each opened dot stand: `opened` is [{ at, cards }], `at`
+## the world point just right of the dot and `cards` its agents, left to
+## right. A dot's cards stand in a row from `at`, KID_GAP apart; a row that
+## would overlap one placed before it moves to the nearest free spot
+## (`nearest_free`), so two dots of one block open side by side.
+## Returns {address: Rect2}.
+static func beside_dots(opened: Array, sizes: Dictionary) -> Dictionary:
+	var out := {}
+	var taken: Array[Rect2] = []
+	for dot in opened:
+		var size := Vector2.ZERO
+		for address in dot["cards"]:
+			size = Vector2(size.x + (KID_GAP if size.x > 0.0 else 0.0) + sizes[address].x, maxf(size.y, sizes[address].y))
+		var at := nearest_free(size, dot["at"], taken)
+		taken.append(Rect2(at, size).grow(KID_GAP * 0.5))
+		for address in dot["cards"]:
+			out[address] = Rect2(at, sizes[address])
+			at.x += sizes[address].x + KID_GAP
+	return out
 
 
 # --- the strip -----------------------------------------------------------------

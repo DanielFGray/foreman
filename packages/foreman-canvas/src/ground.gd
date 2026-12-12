@@ -1,5 +1,5 @@
 ## The floor itself: each project's plate, each project's line (its blocks and
-## wires, and the leaders to its agents' cards), and the belts between
+## wires), and the belts between
 ## projects. Drawn in floor
 ## units, under the floor transform the canvas sets on this node, so a tilted
 ## floor is Godot's own transform and picking inverts through it.
@@ -18,8 +18,7 @@ const ARROW := 2.2             # an arrowhead is this many belt widths long
 var boxes := []        # [{ name, rect }]
 var states := {}       # project -> { state, needs }
 var belts := []        # Links.belts
-var lines := []        # [{ drawing, origin, scale, leaders }], one per project with a line
-var groups := []       # FloorPlan.task_groups
+var lines := []        # [{ drawing, origin, scale }], one per project with a line
 var placed := {}       # project -> true when the operator has placed something in it
 var named := []        # projects whose world view carries the name (no Tidy clash)
 var tilt := 0.0
@@ -30,6 +29,23 @@ func show_floor(next: Dictionary) -> void:
 	for key in next:
 		set(key, next[key])
 	queue_redraw()
+
+
+## The same circle is drawn and picked in floor coordinates.
+func mark_radius() -> float:
+	return maxf(MARK_PX / maxf(zoom, 0.001), 40.0)
+
+
+func mark_centre(box: Dictionary) -> Vector2:
+	var r: Rect2 = box["rect"].grow(FloorPlan.PROJECT_MARGIN)
+	return Vector2(r.end.x, r.position.y) + Vector2(-1, 1) * mark_radius() * 1.6
+
+
+func attention_at(point: Vector2) -> String:
+	for box in boxes:
+		if states.get(box["name"], {}).get("needs", 0) > 0 and point.distance_to(mark_centre(box)) <= mark_radius():
+			return box["name"]
+	return ""
 
 
 func _draw() -> void:
@@ -43,10 +59,9 @@ func _draw() -> void:
 		var entry: Dictionary = states.get(box["name"], {})
 		if not entry.is_empty():
 			var colour := Colours.pick("status_", entry["state"])
-			var radius := maxf(MARK_PX / z, 40.0)
 			if entry["needs"] > 0:
 				draw_rect(r, colour, false, maxf(OUTLINE_PX / z, 8.0))
-			draw_circle(Vector2(r.end.x - radius * 1.6, r.position.y + radius * 1.6), radius, colour)
+			draw_circle(mark_centre(box), mark_radius(), colour)
 		# The Tidy button is a flat control: a tilted floor leaves it out.
 		if tilt == 0.0 and placed.get(box["name"], false):
 			var button := FloorPlan.tidy_rect(box["rect"])
@@ -58,10 +73,6 @@ func _draw() -> void:
 		_draw_belt(belt)
 	for line in lines:
 		_draw_line(line)
-	for group in groups:
-		var anchor: Rect2 = group["anchor"]
-		var top := anchor.position.y - 10.0
-		draw_line(Vector2(anchor.position.x, top), Vector2(anchor.end.x, top), Colours.role("label"), 4.0)
 
 
 ## A line's wires and block plates, where foreman placed them, drawn at the
@@ -91,8 +102,6 @@ func _draw_line(line: Dictionary) -> void:
 		draw_rect(rect, Colours.pick("block_", block["kind"]))
 		_outline(edges, rect)
 	_lines(edges, Colours.role("block_edge"), 6.0)
-	for leader in line["leaders"]:
-		draw_line(line_origin + leader["from"], line_origin + leader["to"], Color(Colours.role("leader"), 0.6), 8.0)
 
 
 ## `draw_multiline` that accepts no segments.

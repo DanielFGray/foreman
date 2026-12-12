@@ -357,12 +357,13 @@ func _build(font: int) -> Dictionary:
 
 func _start_next(font: int) -> void:
 	_next = _build(font)
-	get_tree().create_timer(SWAP_S).timeout.connect(_swap.bind(_next["viewport"]))
+	# The pending render owns the callback. Closing a deck or changing zoom
+	# can discard this viewport before the timeout fires.
+	_next["timer"] = get_tree().create_timer(SWAP_S)
+	_next["timer"].timeout.connect(_swap)
 
 
-func _swap(viewport: SubViewport) -> void:
-	if _next.is_empty() or _next["viewport"] != viewport:
-		return
+func _swap() -> void:
 	_sprite.queue_free()
 	_viewport.queue_free()
 	_viewport = _next["viewport"]
@@ -380,6 +381,7 @@ func _swap(viewport: SubViewport) -> void:
 func _drop_next() -> void:
 	if _next.is_empty():
 		return
+	_next["timer"].timeout.disconnect(_swap)
 	_next["sprite"].queue_free()
 	_next["viewport"].queue_free()
 	_next = {}

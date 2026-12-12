@@ -87,11 +87,13 @@ func _init() -> void:
 			await send(canvas.pipelines[name]["stream"], recorded["pipelines"][name])
 	# Wait for hc to report the bench terminals, then for their cards to go live.
 	var t0 := Time.get_ticks_msec()
-	while canvas.belts.get(project, {}).get("cards", {}).size() < CARDS and Time.get_ticks_msec() - t0 < 15000:
+	while not addresses.all(func(address): return canvas.dot_of.has(address)) and Time.get_ticks_msec() - t0 < 15000:
 		await process_frame
 	var rects := []
-	for address in canvas.belts.get(project, {}).get("cards", {}):
-		rects.append(canvas.places[address])
+	canvas.show_dots(canvas.belts.get(project, {}).get("tokens", {}).keys())
+	for address in addresses:
+		if canvas.places.has(address):
+			rects.append(canvas.places[address])
 	canvas.fit(FloorPlan.bounds(rects).grow(100), true)
 	while live() < CARDS and Time.get_ticks_msec() - t0 < 30000:
 		await process_frame
@@ -100,7 +102,7 @@ func _init() -> void:
 		print("godotty loaded: %s, zoom %.3f, view %s, window %s, cards %s" % [ClassDB.class_exists("Terminal"), canvas.zoom,
 			canvas.view_rect(), canvas.get_viewport_rect().size, FloorPlan.bounds(rects)])
 	print("project %s, workload %s: %d tokens, %d cards on the line, %d live" % [
-		project, workload, Line.box_of(busiest, project)["tokens"].size(), canvas.belts.get(project, {}).get("cards", {}).size(), live_cards])
+		project, workload, Line.box_of(busiest, project)["tokens"].size(), rects.size(), live_cards])
 
 	# The messages are written before measuring: writing 400 KB of JSON is the
 	# server's work, not the canvas's.
@@ -241,7 +243,7 @@ func start_terminals() -> Array:
 ## How many cards on the lines are live.
 func live() -> int:
 	var n := 0
-	for address in FloorPlan.belt_cards(canvas.belts):
+	for address in names:
 		if canvas.cards.has(address) and canvas.cards[address].is_live():
 			n += 1
 	return n

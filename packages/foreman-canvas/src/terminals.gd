@@ -140,21 +140,6 @@ static func task_of(record: Dictionary) -> String:
 	return ""
 
 
-## Where a task's agent comes in its group: the author first, then the
-## reviewer, then any other role. A task's agent with no `fm.role` is its author.
-static func role_rank(record: Dictionary) -> int:
-	var labels = record.get("labels")
-	var role := "author"
-	if typeof(labels) == TYPE_DICTIONARY and typeof(labels.get("fm.role")) == TYPE_STRING:
-		role = labels["fm.role"]
-	match role:
-		"author":
-			return 0
-		"review":
-			return 1
-	return 2
-
-
 ## The terminal's grid in cells; hc reports it for every live terminal.
 static func grid_of(record: Dictionary) -> Vector2i:
 	return Vector2i(int(record.get("cols", 80)), int(record.get("rows", 24)))
@@ -184,18 +169,9 @@ static func parent_of(record: Dictionary) -> String:
 	return parent
 
 
-## Whether `a` comes before `b` in a project's row: pinned first; then the
-## terminals that are no task's agent; then each task's agents together, tasks
-## by id, the author before the reviewer (`role_rank`); then by title.
+## Strip order for terminals without a saved column.
 static func before(a: Dictionary, b: Dictionary) -> bool:
 	var pinned_a := is_pinned(a)
 	if pinned_a != is_pinned(b):
 		return pinned_a
-	var ta := task_of(a)
-	var tb := task_of(b)
-	if ta != tb:
-		# "" sorts before any id, so the loose terminals lead.
-		return ta < tb
-	if role_rank(a) != role_rank(b):
-		return role_rank(a) < role_rank(b)
 	return title_of(a) < title_of(b)

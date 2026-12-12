@@ -2,8 +2,7 @@
 
 An infinite canvas of every live hc terminal, grouped into one box per
 project, with each project's pipeline drawn as a production line:
-its tasks ride the line as tokens, and each task's agent card stands under the
-block it works at. Zoom out to see the whole machine, and zoom in to watch any
+its tasks ride the line as tokens, and each task's agents form a deck on its dot. Zoom out to see the whole machine, and zoom in to watch any
 terminal live. It is a client of foreman's UI contract, beside the herdr
 factory floor. Built with Godot 4.7. Each terminal is drawn by
 [godotty](https://github.com/ingur/godotty), a GDExtension over Ghostty's VT
@@ -43,12 +42,10 @@ not a fork build.
   against `contract/*.schema.json`, which `tools/contract.ts` writes from
   foreman's own Schemas. The canvas keeps only each stream's latest value.
 - **The line.** foreman lays out the pipeline (each block's box) and places
-  each task (its token's `node`). `src/line.gd` only puts tokens
-  inside their block and agent cards under it, joined by the token's
-  `terminal`; `src/ground.gd` draws the line's blocks and wires, and
-  `src/tower.gd` stands each block's tokens on a stack above it. Every
-  project's line is drawn to fit its region: as wide as the wider of its own
-  agent cards side by side and its strip (at least a
+  each task (its token's `node`). `src/line.gd` places tokens in their
+  blocks and matches agents to dots. `src/ground.gd` draws blocks and wires.
+  `src/tower.gd` draws the tokens and their agent decks above each block.
+  Each project's line fits its strip (at least a
   box's least width), at most `Line.SCALE` times
   foreman's pixels (`Line.fit_scale`), so a long pipeline does not make its
   region wider than its terminals. A block's id shows once the block is as
@@ -111,7 +108,7 @@ not a fork build.
   return to the strip and the projects flow again; the strip's order stays. A card on the production line stands where the line
   puts it, so its title bar moves the project. With no foreman, a drag lasts
   until the canvas connects and foreman's layout replaces it.
-- **Nothing stands on top of anything else.** Project regions never
+- **Project regions.** Project regions never
   intersect. Placed projects claim their places first, in name order; one
   whose place an earlier one holds (it grew into it, or both were placed on
   one spot) stands at the free place nearest its own. A project that is not
@@ -160,12 +157,15 @@ not a fork build.
   the deck's corner, and only the top card's name shows. A region keeps its
   flat size when the floor tilts, so regions do not move between the bands.
   On the flat floor the column stacks again.
-- **A task's agents stand together.** Terminals that share an `fm.task` label
-  start side by side in their project's strip, the author (`fm.role` author,
-  or no role) before the reviewer, tasks in id order after the project's loose
-  terminals (`FloorPlan.flow_order`), until the operator moves their columns. A task with two or more agents gets its id
-  drawn once over the first row of its cards (`FloorPlan.task_groups`). A card the
-  operator dragged keeps its place and leaves the group.
+- **Task decks.** A drawn dot holds the terminal its token names, terminals
+  whose `fm.task` names the task, and their sub-agents. A hand terminal
+  returns to the strip when the dot goes away. The top agent needs attention
+  or, if none does, was active most recently. Click the dot or its deck to
+  open the cards beside it, top agent first. Zoom and type as on any card.
+  Esc or a click elsewhere closes them. Opening a deck saves no positions.
+  A new request for attention opens the deck automatically. J and the
+  project's attention mark take you to the waiting card. The open row
+  follows changes of agent and closes when the last agent leaves.
 - **One selection.** The canvas keeps one selection, shared with the plugin host: a card (the arrow keys), a task (a click on a pipeline dot), a project (a plugin's `Select` Command), or nothing. It sends each change as a `Selection` call and again when the plugin host connects; a plugin reads it as `canvas.selection`. Hovering a dot shows its task's title, id, step and time in step; clicking it selects the task, and the `task-card` plugin (`packages/foreman-plugins/plugins/task-card`, in the bottom HUD slot, beside the minimap and the command card) shows its row actions and log. The dot under the pointer is `Line.token_at`, over the positions the towers draw now. The tooltip is core code: the plugin vocabulary has no element that follows the pointer over the floor; the card is a plugin in a HUD slot because world slots are not built.
 - **Keys move between cards.** The arrow keys, when nobody is typing, select
   the nearest card in that direction and fly to it (`FloorPlan.neighbour`: the
@@ -230,7 +230,7 @@ not a fork build.
   around the text it shows (`Card.frame_size`), not at the layout's width.
   Zooms beyond the smallest and largest font's keep the zoom they have.
 - **Attention.** `src/attention.gd` (pure) and `src/attention_desk.gd` (the node) show what needs the operator. A terminal's state is the program's own report (hc's `status`); a project's is its most urgent terminal's, blocked > done > working > idle (`error` ranks with blocked). A card that needs you (blocked, error, or a `done` the operator has not seen) gets a frame in its state's colour, and its project gets a dot, a count and an outline. hc counts a `turn` each time a status leaves `working`, and herdr-app keeps the last turn the operator saw in the terminal's `herdr.seen` label; a `done` above it is unseen, and a seen one reads as `idle`, as in herdr-app. The canvas writes the label (`hc label <t> herdr.seen=<turn>`) when the operator types into a card or arrives at it with J. The kept plugin `agent-attention` (`packages/foreman-plugins/plugins/agent-attention`) raises a desktop notification and a sound when a terminal becomes blocked or done, and lists what needs you in the right HUD slot, oldest first, one row per card that flies to it. J cycles through every card that needs you and every task with a Factory alert whose agent has no card that does, oldest first (a card's time is hc's `status_ms`; an alert has none, so it counts from when the canvas first saw it), flying to each. S settles the hovered card away (the command card's button settles the card that was selected when it was pressed) (it keeps running, off the floor) until it needs the operator, then it comes back; the settled set is kept in `user://layout.json`. The marks, the seen label, settling and J are core code: the plugin vocabulary has no element that draws on a card or project, hides a card or binds a key.
-- **Sub-agents.** `hc run` records the terminal that started another as its `parent`. A terminal whose parent is on the floor stands in its parent's strip column, under it, indented, in the parent's project, and the strip gives the parent the room for them (`FloorPlan.arrange_family`: it places the roots with `FloorPlan.arrange`, then stands the sub-agents under them, so moving a parent carries its column). A card says `of <parent>` in its title bar. A sub-agent stands alone as a root when it is pinned, when it or its parent is on the production line, when its parent is absent or settled, when the operator placed it (drag it out; Tidy brings it back), and when parents loop.
+- **Sub-agents.** `hc run` records the terminal that started another as its `parent`. Outside task decks, a terminal whose parent is on the floor stands in its parent's strip column, under it, indented, in the parent's project, and the strip gives the parent the room for them (`FloorPlan.arrange_family`: it places the roots with `FloorPlan.arrange`, then stands the sub-agents under them, so moving a parent carries its column). A card says `of <parent>` in its title bar. A sub-agent stands alone as a root when it is pinned, when its parent is absent or settled, when the operator placed it (drag it out; Tidy brings it back), and when parents loop.
 - **Pin.** P pins the hovered card, or unpins it (the command card's button acts on the card that was selected when it was pressed). A pin is the `herdr.pinned` label on the terminal, the one herdr-app's `terminal.pin` writes (any non-empty value is a pin; hc reports it back), so both screens show the same pins and the canvas keeps none of its own; it lasts as long as the terminal. A pinned card starts at the front of its project's strip (the operator's strip order, once saved, wins), shows `pinned` in its title bar, stays on the floor when the operator settles (S does nothing to it), and stands alone when it is a sub-agent.
 - **Peek.** Ctrl+click an hc address in a live card's screen (`t7`, `t1b`, `machine/t7`, of a live terminal) and the camera flies to that terminal's card, as herdr-app's Ctrl+click opens a peek. A settled card comes back first. godotty gives no text of its screen, so the canvas reads it with `hc read --json` (off the main thread) and finds the address under the cell (`src/screen_link.gd`). A typing card's terminal still gets the click. A card scrolled into its history shows rows that `hc read`'s screen does not have, and a wide character shifts the columns after it, so a click there can miss. All three are core code: the plugin vocabulary has no world slot to stand a card in a column, no element that draws on a card or binds a key, and no pointer event on a terminal's screen.
 - **Theme.** `src/theme.gd` holds every colour as a named role: the card and
@@ -293,9 +293,9 @@ Keys below are the defaults of the keymap; `keys.json` rebinds any of them.
 | Shift+Esc, click elsewhere     | stop typing                             |
 | ctrl+shift+arrow (typing)      | stop typing and select the card that way |
 | hover a pipeline dot           | tooltip: the task's title, id, step, time in step |
-| click a pipeline dot           | select the task (the task card opens)   |
+| click a pipeline dot           | select the task and toggle its agent cards |
 | double-click a card            | fly to it                               |
-| double-click the floor, F, Esc | see everything                          |
+| double-click the floor, F, Esc | close agent cards and see everything                          |
 | J                              | fly to the next card or task that needs you, oldest first; wraps |
 | S, shift+S                     | settle the hovered card away; bring every settled card back |
 | P                              | pin or unpin the hovered card           |

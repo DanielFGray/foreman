@@ -108,8 +108,10 @@ func _hc_label(address: String, key: String, value: String) -> void:
 
 ## J: flies to the next card or task that needs the operator, oldest first, and
 ## wraps. A card is marked seen on arrival. Returns whether it went anywhere.
-func jump() -> bool:
+func jump(project := "") -> bool:
 	var items := Attention.queue(_canvas.feed.terminals, _canvas.factory, _alert_since)
+	if project != "":
+		items = items.filter(func(item): return item["project"] == project)
 	# The cursor may name something already answered, so try each item once.
 	for i in items.size():
 		var item = Attention.next_in(items, _cursor)
@@ -127,6 +129,7 @@ func _fly_to(item: Dictionary) -> bool:
 		return true
 	var centre: Vector2 = _canvas.token_world_position(item["key"])
 	if centre != Vector2.INF:
+		_canvas.show_dots([item["key"]])
 		_canvas.fit(Rect2(centre - TOKEN_VIEW * 0.5, TOKEN_VIEW))
 		return true
 	return item["project"] != "" and _canvas.pan_to_project(item["project"])
