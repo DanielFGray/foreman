@@ -1,7 +1,7 @@
 /**
  * What the top bar shows, as plain functions of foreman's factory reading and
  * policy: the dispatcher's state, the slots, the step modes, one meter per
- * provider's quota, and the machine-wide heavy queue. The fleet's state and
+ * account's quota, and the machine-wide heavy queue. The fleet's state and
  * slots tip are the herdr floor's own, shared through `foreman-herdr/chrome-rules`.
  */
 import type { FactoryMeter, FactoryView } from "foreman/factory-view";
@@ -36,17 +36,17 @@ export const slotsMeter = (view: FactoryView): MeterParts => ({
 });
 
 /**
- * One provider's quota: filled to its fullest window, with each window's
+ * One account's quota: filled to its fullest window, with each window's
  * share beside the track ("6% · 52%") and named in the tip; or why it
  * cannot be read.
  */
 export const quotaMeter = (meter: FactoryMeter): MeterParts => {
   if (meter.unreadable !== null)
-    return { label: meter.provider, value: null, figure: meter.unreadable, tip: meter.unreadable };
+    return { label: meter.account, value: null, figure: meter.unreadable, tip: meter.unreadable };
   if (meter.windows.length === 0)
-    return { label: meter.provider, value: null, figure: "no usage", tip: "no window reported" };
+    return { label: meter.account, value: null, figure: "no usage", tip: "no window reported" };
   return {
-    label: meter.provider,
+    label: meter.account,
     value: Math.min(1, Math.max(...meter.windows.map((one) => one.usedPercent)) / 100),
     figure: meter.windows.map((one) => `${Math.round(one.usedPercent)}%`).join(" · "),
     tip: meter.windows

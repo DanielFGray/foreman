@@ -78,10 +78,11 @@ const COPIES: ReadonlyArray<readonly [string, string]> = [
   ["aliases", "INSERT INTO aliases (alias, model) SELECT alias, model FROM old.aliases"],
   // A trials ladder has no levels, so each rung gets its own level. Thinking
   // belongs to the model in that store, so each rung takes the model's level.
+  // Its stated provider is dropped: a seat's account comes from its login.
   [
     "ladder",
-    `INSERT INTO ladder (rank, level, rung, model, enabled, provider, note, unmetered, thinking)
-     SELECT l.rank, l.rank, l.rung, l.model, l.enabled, l.provider, l.note, l.unmetered,
+    `INSERT INTO ladder (rank, level, rung, model, enabled, note, unmetered, thinking)
+     SELECT l.rank, l.rank, l.rung, l.model, l.enabled, l.note, l.unmetered,
             nullif(m.thinking, 'auto')
        FROM old.ladder l LEFT JOIN old.models m USING (model)`,
   ],

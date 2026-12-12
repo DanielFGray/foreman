@@ -2,7 +2,7 @@
  * top-bar: the fleet's state in slot `hud.top`: the dispatcher (running,
  * paused, idle, failed), a pause or resume button, running agents against
  * slots with a button each to take one away or add one, the fleet-wide mode of
- * each step (author, climb, review, publish, land), a meter per provider's
+ * each step (author, climb, review, publish, land), a meter per account's
  * quota, and the machine-wide heavy queue. It leads with a button for each
  * panel another plugin lists on its `Panels` board (`panels.ts`), such as the
  * ladder and the task graph. The RAM meter is the `power`

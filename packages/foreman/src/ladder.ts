@@ -1,4 +1,5 @@
 import { Array as Arr, Order } from "effect";
+import { spendsName, type Spends } from "./account.ts";
 
 /**
  * The models foreman may use, as an ordered list of levels, cheapest first.
@@ -47,13 +48,12 @@ export interface Seat {
   readonly model: string | undefined;
 
   /**
-   * The account whose allowance this entry spends, where the model does not say.
-   *
-   * Quota belongs to an account rather than to a rung, so this is what several
-   * entries share when they draw on one plan. Usually derivable — see
-   * `providerOf` — and stated only where it is not.
+   * The account whose allowance this entry spends, derived from the login its
+   * harness holds (`routeOf`, `spendsOf` in `src/account.ts`), or the login that
+   * could not be read. Quota belongs to an account rather than to a rung, so
+   * this is what several entries share when they draw on one plan.
    */
-  readonly provider: string | undefined;
+  readonly spends: Spends;
 
   /**
    * Whether the account's allowance says nothing about this entry's room.
@@ -201,7 +201,7 @@ export const authorFor = (
   if (peers.length > 0 && onPace.length === 0) {
     return { _tag: "Waiting", walled: [], onBreak: peers.map((candidate) => candidate.name) };
   }
-  const undrawn = (candidate: Rung) => !drawn.has(providerOf(candidate) ?? "");
+  const undrawn = (candidate: Rung) => !drawn.has(accountOf(candidate));
   const rung =
     onPace.find(undrawn) ??
     affordable.find((candidate) => undrawn(candidate) && !paced.has(candidate.name)) ??
@@ -328,25 +328,8 @@ export const ladderProblem = (ladder: Ladder): string | undefined => {
   return undefined;
 };
 
-/**
- * The account a seat spends, which is what has an allowance.
- *
- * opencode names a model `<provider>/<model>`, so for every seat that names one
- * the account is already written down and stating it again would let the two
- * drift. The claude harness is the one settled default — the `claude` binary
- * is always signed into an Anthropic account, however it picks its model — so
- * a seat on it spends `anthropic` even when it names no model. Any other seat
- * that names no model, or names one without a provider on the front, has to be
- * told; until it is, foreman cannot know whether that seat has room left.
- */
-export const providerOf = (seat: Seat): string | undefined => {
-  if (seat.provider !== undefined) return seat.provider;
-  if (seat.model !== undefined) {
-    const [provider, ...rest] = seat.model.split("/");
-    if (rest.length > 0 && provider !== undefined && provider.length > 0) return provider;
-  }
-  return seat.harness === "claude" ? "anthropic" : undefined;
-};
+/** The name of the account a seat spends: the key its allowance, its walls and its spread use. */
+export const accountOf = (seat: Seat): string => spendsName(seat.spends);
 
 /**
  * Every distinct account the ladder and the reviewers draw on, which is what
@@ -361,16 +344,15 @@ export const providerOf = (seat: Seat): string | undefined => {
  * of it could stop a dispatch. It is probed once per tick, so this saves a
  * request per tick rather than tidying a list.
  */
-export const providersOf = (
+export const accountsOf = (
   ladder: Ladder,
   reviewers: ReadonlyArray<Seat> = [],
-): ReadonlyArray<string> => [
-  ...new Set(
-    [...dispatchable(ladder), ...reviewers].filter(isMetered).flatMap((seat) => {
-      const provider = providerOf(seat);
-      return provider === undefined ? [] : [provider];
-    }),
-  ),
+): ReadonlyArray<Spends> => [
+  ...new Map(
+    [...dispatchable(ladder), ...reviewers]
+      .filter(isMetered)
+      .map((seat) => [accountOf(seat), seat.spends] as const),
+  ).values(),
 ];
 
 /**
@@ -382,23 +364,16 @@ export const providersOf = (
  */
 export const seatsOnAccounts = (
   seats: ReadonlyArray<Seat>,
-  providers: ReadonlyArray<string>,
+  accounts: ReadonlyArray<string>,
 ): ReadonlySet<string> =>
-  new Set(
-    seats
-      .filter((seat) => {
-        const provider = providerOf(seat);
-        return provider !== undefined && providers.includes(provider);
-      })
-      .map((seat) => seat.name),
-  );
+  new Set(seats.filter((seat) => accounts.includes(accountOf(seat))).map((seat) => seat.name));
 
 /**
  * The rungs a spent account stops: the dispatchable ones on it whose room that
  * allowance describes.
  */
-export const rungsOn = (ladder: Ladder, provider: string): ReadonlyArray<string> =>
-  seatsOn(dispatchable(ladder), provider);
+export const rungsOn = (ladder: Ladder, account: string): ReadonlyArray<string> =>
+  seatsOn(dispatchable(ladder), account);
 
 /**
  * The seats a spent account stops: those on it whose room that allowance
@@ -409,5 +384,5 @@ export const rungsOn = (ladder: Ladder, provider: string): ReadonlyArray<string>
  * room whatever the pool says — so including it would stop work the account can
  * still do.
  */
-export const seatsOn = (seats: ReadonlyArray<Seat>, provider: string): ReadonlyArray<string> =>
-  seats.filter((seat) => providerOf(seat) === provider && isMetered(seat)).map((seat) => seat.name);
+export const seatsOn = (seats: ReadonlyArray<Seat>, account: string): ReadonlyArray<string> =>
+  seats.filter((seat) => accountOf(seat) === account && isMetered(seat)).map((seat) => seat.name);

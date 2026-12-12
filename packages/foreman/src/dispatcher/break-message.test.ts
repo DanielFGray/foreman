@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { spendsAccount } from "../account.ts";
 import { breakEndFor, noSeat, type Provider } from "./model.ts";
 
 const account = (provider: string, rungs: string[], until?: Date): Provider => ({
-  provider,
+  account: provider,
+  spends: spendsAccount({ vendor: "other", provider, login: "key" }),
   plan: undefined,
   allowances: [],
   rungs,

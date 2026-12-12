@@ -1,5 +1,5 @@
 import type { Provider } from "./dispatcher/model.ts";
-import { isEnabled, mayAuthor, providerOf, type Seat } from "./ladder.ts";
+import { accountOf, isEnabled, mayAuthor, type Seat } from "./ladder.ts";
 import type { ProjectPipeline } from "./pipeline-file.ts";
 import type { AgentNode } from "./pipeline.ts";
 import { walledSeats } from "./quota.ts";
@@ -36,9 +36,7 @@ export const starvedBlocks = (
           const drawn = seatsOf(seats, node);
           const spent = node.role === "author" ? walled.author : walled.review;
           if (drawn.length === 0 || !drawn.every((seat) => spent.has(seat.name))) return [];
-          const accounts = [...new Set(drawn.map(providerOf))].filter(
-            (account): account is string => account !== undefined,
-          );
+          const accounts = [...new Set(drawn.map(accountOf))];
           return [{ project, node: node.id, accounts }];
         }),
   );

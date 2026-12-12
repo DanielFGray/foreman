@@ -13,29 +13,33 @@ import {
   renderRows,
   writeRows,
 } from "./registry.ts";
-import { providersOf, seatsOn } from "./ladder.ts";
+import { accountsOf, seatsOn } from "./ladder.ts";
+import { spendsName } from "./account.ts";
 import { withStore } from "./scratch-store.ts";
 
 const rig = readFileSync(join(import.meta.dir, "..", "e2e", "registry.sql"), "utf8");
 
 describe("the registry ladder", () => {
-  test("bare models use their registered account for authors and reviewers unless overridden", () =>
+  test("a seat spends the account its harness's login holds, whatever the model's catalog provider", () =>
     withStore(
       rig,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO pools(pool, harness, provider_default) VALUES ('GPT', 'codex', 'openai-codex')`;
+        // The catalog names the model's maker; only the codex login says which
+        // account a codex run spends.
+        yield* sql`INSERT INTO pools(pool, harness, provider_default) VALUES ('GPT', 'codex', 'openai')`;
         yield* sql`INSERT INTO models(model, provider, pool, harness, limit_scope)
-          VALUES ('bare', 'openai-codex', 'GPT', 'codex', 'pool')`;
+          VALUES ('bare', 'openai', 'GPT', 'codex', 'pool')`;
         yield* sql`UPDATE ladder SET model = 'bare' WHERE rung = 'cheap'`;
         yield* sql`INSERT INTO reviewers(reviewer, model) VALUES ('check', 'bare')`;
         const ladder = yield* readLadder;
         const reviewers = yield* readReviewers;
-        expect(providersOf(ladder, reviewers)).toEqual(["openai", "opencode"]);
-        expect(seatsOn(ladder, "openai")).toEqual(["cheap"]);
-        expect(seatsOn(reviewers, "openai")).toEqual(["check"]);
-        yield* sql`UPDATE reviewers SET provider = 'other'`;
-        expect(seatsOn(yield* readReviewers, "other")).toEqual(["check"]);
+        expect(accountsOf(ladder, reviewers).map(spendsName)).toEqual([
+          "openai subscription",
+          "opencode zen",
+        ]);
+        expect(seatsOn(ladder, "openai subscription")).toEqual(["cheap"]);
+        expect(seatsOn(reviewers, "openai subscription")).toEqual(["check"]);
       }),
     ));
 

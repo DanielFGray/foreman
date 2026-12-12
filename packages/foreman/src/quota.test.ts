@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spendsAccount } from "./account.ts";
 import { Duration, Effect, Exit, Fiber, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import {
@@ -18,8 +19,10 @@ import {
   windowName,
 } from "./quota.ts";
 
+const GO = spendsAccount({ vendor: "opencode", login: "go" });
+
 const usage = (allowances: Usage["allowances"]): Usage => ({
-  provider: "opencode-go",
+  account: "opencode go",
   plan: undefined,
   allowances,
 });
@@ -110,14 +113,21 @@ describe("boundedBy", () => {
   test("a probe that never answers fails as unreadable once its time is up", async () => {
     const exit = await Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(
-        boundedBy(Duration.seconds(30), () => Effect.never)("openai"),
+        boundedBy(
+          Duration.seconds(30),
+          () => Effect.never,
+        )(spendsAccount({ vendor: "openai", login: "subscription" })),
       );
       yield* TestClock.adjust(Duration.seconds(30));
       return yield* Fiber.await(fiber);
     }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
     expect(exit).toEqual(
       Exit.fail(
-        new QuotaError({ provider: "openai", detail: "no answer in 30s", permanent: false }),
+        new QuotaError({
+          account: "openai subscription",
+          detail: "no answer in 30s",
+          permanent: false,
+        }),
       ),
     );
   });
@@ -150,7 +160,7 @@ describe("heldWhileSpent", () => {
       const held = yield* Ref.make(new Map<string, Spent>());
       const read = heldWhileSpent(probe, held);
       const seen: Array<Usage> = [];
-      for (let i = 0; i < times; i += 1) seen.push(yield* read("opencode-go"));
+      for (let i = 0; i < times; i += 1) seen.push(yield* read(GO));
       return seen;
     }).pipe(Effect.runPromise);
 

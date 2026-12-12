@@ -68,7 +68,8 @@ import { pipelineCommand } from "./pipeline-command.ts";
 import { type AgentNode, type Pipeline, type PipelineNode, place } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { traceOf, type TraceEvent } from "./pipeline-trace.ts";
-import { registryOf, scratchStore } from "./scratch-store.ts";
+import { registryOf, scratchStore, spendsUnder } from "./scratch-store.ts";
+import { spendsName, type Spends } from "./account.ts";
 import { breakNotes } from "./host.ts";
 import { fakeGh } from "./github-fixture.ts";
 import type { GhOptions, GhResult } from "./github.ts";
@@ -78,28 +79,34 @@ import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 const now = new Date();
 
 /** A rung for these tests: dispatchable and metered unless `extra` says otherwise. */
-const testRung = (name: string, extra: Partial<Ladder[number]> = {}): Ladder[number] => ({
-  name,
-  harness: "test",
-  level: 0,
-  model: undefined,
-  provider: undefined,
-  enabled: true,
-  author: true,
-  unmetered: false,
-  ...extra,
-});
+const testRung = (name: string, extra: Partial<Ladder[number]> = {}): Ladder[number] => {
+  const harness = extra.harness ?? "test";
+  return {
+    name,
+    harness,
+    level: 0,
+    model: undefined,
+    spends: spendsUnder(harness, extra.model),
+    enabled: true,
+    author: true,
+    unmetered: false,
+    ...extra,
+  };
+};
 
 /** A reviewer for these tests: metered, thinking high, unless `extra` says otherwise. */
-const testReviewer = (name: string, extra: Partial<Reviewer> = {}): Reviewer => ({
-  name,
-  harness: "test",
-  model: name,
-  provider: undefined,
-  thinking: "high",
-  unmetered: false,
-  ...extra,
-});
+const testReviewer = (name: string, extra: Partial<Reviewer> = {}): Reviewer => {
+  const harness = extra.harness ?? "test";
+  return {
+    name,
+    harness,
+    model: name,
+    spends: spendsUnder(harness, extra.model ?? name),
+    thinking: "high",
+    unmetered: false,
+    ...extra,
+  };
+};
 
 /** Poll/window numbers shared by every dispatcher layer in this file. */
 const testSettings = () =>
@@ -859,14 +866,14 @@ afterAll(() => {
   else process.env["FOREMAN_PIPELINES"] = operatorPipelines;
 });
 
-/** A Quota where each named provider is spent and every other has room. */
+/** A Quota where each named account is spent and every other has room. */
 const quotaSpending = (spent: ReadonlyArray<string>) =>
   Layer.succeed(Quota, {
-    usage: (provider: string) =>
+    usage: (spends: Spends) =>
       Effect.succeed({
-        provider,
+        account: spendsName(spends),
         plan: undefined,
-        allowances: spent.includes(provider)
+        allowances: spent.includes(spendsName(spends))
           ? [{ window: "monthly", usedPercent: 100, resetsAt: undefined }]
           : [],
       }),
@@ -2223,14 +2230,14 @@ describe("a fleet that is not running", () => {
 });
 
 describe("quota probing", () => {
-  /** A Quota that counts how many times each provider was actually asked. */
+  /** A Quota that counts how many times each account was actually asked. */
   const countingQuota = () => {
     let calls = 0;
     const layer = Layer.succeed(Quota, {
-      usage: (provider: string) =>
+      usage: (spends: Spends) =>
         Effect.sync(() => {
           calls += 1;
-          return { provider, plan: undefined, allowances: [] };
+          return { account: spendsName(spends), plan: undefined, allowances: [] };
         }),
     });
     return { layer, calls: () => calls };
@@ -2240,8 +2247,8 @@ describe("quota probing", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
-        // A rung whose model names its provider is one the gate can ask about.
-        seatsLayer([testRung("cheap", { model: "openai/gpt" })]),
+        // A rung whose login names its account is one the gate can ask about.
+        seatsLayer([testRung("cheap", { harness: "opencode", model: "openai/gpt" })]),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
         Layer.succeed(Tracker, world.tracker),
@@ -2303,12 +2310,12 @@ describe("a spent account and the reviewers", () => {
         // One reviewer on each account; "cheap" shares the author's model.
         seatsLayer(
           [
-            testRung("cheap", { model: "openai/gpt" }),
-            testRung("dear", { level: 1, model: "anthropic/claude" }),
+            testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
+            testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" }),
           ],
           [
-            testReviewer("cheap", { model: "openai/gpt" }),
-            testReviewer("dear", { model: "anthropic/claude" }),
+            testReviewer("cheap", { harness: "opencode", model: "openai/gpt" }),
+            testReviewer("dear", { harness: "opencode", model: "anthropic/claude" }),
           ],
         ),
         Layer.succeed(Fleet, world.fleet),
@@ -2363,7 +2370,7 @@ describe("a spent account and the reviewers", () => {
     // "cheap" wrote it on openai, and the wall on openai says nothing about
     // "dear", which reads on anthropic.
     const world = awaiting("ts-skips");
-    await tickWith(world, ["openai"]);
+    await tickWith(world, ["openai subscription"]);
 
     expect(world.spawned).toEqual([["ts-skips", "review"]]);
     expect(reviewerOf(world, "ts-skips")).toBe("dear");
@@ -2371,7 +2378,7 @@ describe("a spent account and the reviewers", () => {
 
   test("leaves the task alone when every reviewer's account is spent", async () => {
     const world = awaiting("ts-walled");
-    await tickWith(world, ["openai", "anthropic"]);
+    await tickWith(world, ["openai subscription", "anthropic subscription"]);
 
     // No reviewer, and nothing written: the rung is untouched and no attempt is
     // counted, so the task is read again unchanged once an allowance resets.
@@ -2398,7 +2405,7 @@ describe("a spent account and the reviewers", () => {
       tip: "c1",
     });
 
-    await tickWith(world, ["openai"]);
+    await tickWith(world, ["openai subscription"]);
 
     expect(world.tasks.get(task.id)?.labels).toEqual([]);
     expect(world.tasks.get(task.id)?.charges).toEqual([]);
@@ -2412,7 +2419,7 @@ describe("a spent account and the reviewers", () => {
     expect(reviewerOf(other, "ts-other")).toBe("dear");
 
     const same = awaiting("ts-same");
-    await tickWith(same, ["anthropic"]);
+    await tickWith(same, ["anthropic subscription"]);
     expect(reviewerOf(same, "ts-same")).toBe("cheap");
   });
 
@@ -2466,7 +2473,7 @@ describe("a spent account and the reviewers", () => {
     // Nothing is recorded against the task: the wall is the wallet's, so the
     // cheap rung is chosen again the moment the account resets.
     const world = new World(item("ts-money", "open", []));
-    await tickWith(world, ["openai"]);
+    await tickWith(world, ["openai subscription"]);
 
     expect(authoredBy(world.tasks.get("ts-money")!)).toBe("dear");
     expect(failuresOf(world.tasks.get("ts-money")!)).toEqual([]);
@@ -2474,7 +2481,7 @@ describe("a spent account and the reviewers", () => {
 
   test("waits in the queue when every rung is walled, and records nothing", async () => {
     const world = new World(item("ts-broke", "open", []));
-    await tickWith(world, ["openai", "anthropic"]);
+    await tickWith(world, ["openai subscription", "anthropic subscription"]);
 
     expect(world.spawned).toEqual([]);
     expect(world.tasks.get("ts-broke")?.status).toBe("open");
@@ -2497,12 +2504,12 @@ describe("a spent account and the reviewers", () => {
       only?: ReadonlyArray<string>,
     ) =>
       Layer.succeed(Quota, {
-        usage: (provider: string) =>
+        usage: (spends: Spends) =>
           Effect.succeed({
-            provider,
+            account: spendsName(spends),
             plan: undefined,
             allowances:
-              only !== undefined && !only.includes(provider)
+              only !== undefined && !only.includes(spendsName(spends))
                 ? []
                 : [
                     {
@@ -2595,8 +2602,8 @@ describe("a spent account and the reviewers", () => {
                 quota,
                 registryOf(
                   [
-                    testRung("cheap", { model: "openai/gpt" }),
-                    testRung("dear", { level: 1, model: "anthropic/claude" }),
+                    testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
+                    testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" }),
                   ],
                   [],
                 ),
@@ -2606,10 +2613,10 @@ describe("a spent account and the reviewers", () => {
         );
 
       test("names the account and the end when every lowest-level rung is on break", async () => {
-        const lines = await notes(weekAt(Date.now, sinceStart(12, 0.055), ["openai"]));
+        const lines = await notes(weekAt(Date.now, sinceStart(12, 0.055), ["openai subscription"]));
 
         expect(lines).toHaveLength(1);
-        expect(lines[0]).toContain("no author starts: openai on break until");
+        expect(lines[0]).toContain("no author starts: openai subscription on break until");
         expect(lines[0]).toContain("seven_day 12% used, 5% elapsed");
       });
 
@@ -2618,13 +2625,15 @@ describe("a spent account and the reviewers", () => {
       });
 
       test("prints nothing when only a dearer level is on break", async () => {
-        expect(await notes(weekAt(Date.now, sinceStart(12, 0.055), ["anthropic"]))).toEqual([]);
+        expect(
+          await notes(weekAt(Date.now, sinceStart(12, 0.055), ["anthropic subscription"])),
+        ).toEqual([]);
       });
     });
 
     test("does not climb to a dearer level to get round a break", async () => {
       const world = new World(item("ts-one", "open", []));
-      const quota = weekAt(Date.now, sinceStart(12, 0.055), ["openai"]);
+      const quota = weekAt(Date.now, sinceStart(12, 0.055), ["openai subscription"]);
       await tickOn(world, quota);
 
       expect(world.spawned).toEqual([]);
@@ -2816,7 +2825,7 @@ describe("a usage wall", () => {
       harness: "opencode",
       level: 0,
       model: "opencode/free-model",
-      provider: undefined,
+      spends: spendsUnder("opencode", "opencode/free-model"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -2826,7 +2835,7 @@ describe("a usage wall", () => {
       harness: "test",
       level: 1,
       model: "anthropic/claude",
-      provider: undefined,
+      spends: spendsUnder("test", "anthropic/claude"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -2838,7 +2847,7 @@ describe("a usage wall", () => {
       name: "free",
       harness: "opencode",
       model: "opencode/free-model",
-      provider: undefined,
+      spends: spendsUnder("opencode", "opencode/free-model"),
       thinking: "high",
       unmetered: false,
     },
@@ -2846,7 +2855,7 @@ describe("a usage wall", () => {
       name: "dear",
       harness: "test",
       model: "anthropic/claude",
-      provider: undefined,
+      spends: spendsUnder("test", "anthropic/claude"),
       thinking: "high",
       unmetered: false,
     },
@@ -2863,8 +2872,8 @@ describe("a usage wall", () => {
         Layer.succeed(Repository, world.repository),
         world.github,
         Layer.succeed(Quota, {
-          usage: (provider: string) =>
-            Effect.succeed({ provider, plan: undefined, allowances: [] }),
+          usage: (spends: Spends) =>
+            Effect.succeed({ account: spendsName(spends), plan: undefined, allowances: [] }),
         }),
         fakeMachine,
         prompts,
@@ -2905,7 +2914,7 @@ describe("a usage wall", () => {
     const walled = world.tasks.get("ts-walled")!;
     expect(world.commits).toHaveLength(1);
     expect(world.commits[0]).toContain("stopped on a usage limit before verifying");
-    expect(walledBy(walled, seats)).toEqual(["opencode"]);
+    expect(walledBy(walled, seats)).toEqual(["opencode zen"]);
     expect(attemptsOf(walled, ["free"])).toBe(0);
     expect(failuresOf(walled)).toEqual([]);
     expect(world.tasks.get("ts-walled")?.runs[0]).toMatchObject({
@@ -2942,7 +2951,7 @@ describe("a usage wall", () => {
 
     const found = world.tasks.get(task.id);
     expect(found?.status).toBe("in_progress");
-    expect(walledBy(found!, seats)).toEqual(["opencode"]);
+    expect(walledBy(found!, seats)).toEqual(["opencode zen"]);
     expect(found?.runs.some((run) => Option.contains(run.ending, "stopped"))).toBe(false);
     expect(reviewerOf(world, task.id)).toBe("dear");
   });
@@ -2957,7 +2966,7 @@ describe("a usage wall", () => {
     await tick(world);
 
     expect(world.commits).toHaveLength(0);
-    expect(walledBy(world.tasks.get("ts-walled-clean")!, seats)).toEqual(["opencode"]);
+    expect(walledBy(world.tasks.get("ts-walled-clean")!, seats)).toEqual(["opencode zen"]);
   });
 
   test("a stop with no wall text on its screen goes through the retry path as before", async () => {
@@ -4015,8 +4024,8 @@ describe("a reviewer that stops without naming an exit, and one that names retur
         Layer.succeed(Repository, world.repository),
         world.github,
         Layer.succeed(Quota, {
-          usage: (provider: string) =>
-            Effect.succeed({ provider, plan: undefined, allowances: [] }),
+          usage: (spends: Spends) =>
+            Effect.succeed({ account: spendsName(spends), plan: undefined, allowances: [] }),
         }),
         fakeMachine,
         prompts,
@@ -4664,14 +4673,13 @@ describe("foreman pipeline place", () => {
     const printed: Array<string> = [];
 
     await Effect.runPromise(
-      // Named models: a seat with no provider logs a blind-seat warning, which would reach the printed output.
       Command.runWith(
         pipelineCommand(
           layerFor(
             world,
             seatsLayer(
-              [testRung("cheap", { model: "openai/gpt" })],
-              [testReviewer("cheap", { model: "openai/gpt" })],
+              [testRung("cheap", { harness: "opencode", model: "openai/gpt" })],
+              [testReviewer("cheap", { harness: "opencode", model: "openai/gpt" })],
             ),
           ),
         ),
@@ -4707,7 +4715,7 @@ describe("foreman pipeline trace", () => {
       harness: "test",
       level: 0,
       model: "a/low",
-      provider: undefined,
+      spends: spendsUnder("test", "a/low"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -4717,7 +4725,7 @@ describe("foreman pipeline trace", () => {
       harness: "test",
       level: 1,
       model: "b/mid",
-      provider: undefined,
+      spends: spendsUnder("test", "b/mid"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -4727,7 +4735,7 @@ describe("foreman pipeline trace", () => {
       harness: "test",
       level: 2,
       model: "c/high",
-      provider: undefined,
+      spends: spendsUnder("test", "c/high"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -4740,7 +4748,7 @@ describe("foreman pipeline trace", () => {
       harness: "opencode",
       level: 0,
       model: "opencode/free-model",
-      provider: undefined,
+      spends: spendsUnder("opencode", "opencode/free-model"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -4750,7 +4758,7 @@ describe("foreman pipeline trace", () => {
       harness: "test",
       level: 1,
       model: "anthropic/claude",
-      provider: undefined,
+      spends: spendsUnder("test", "anthropic/claude"),
       enabled: true,
       author: true,
       unmetered: false,
@@ -4767,7 +4775,7 @@ describe("foreman pipeline trace", () => {
       name: rung.name,
       harness: rung.harness,
       model: rung.model ?? rung.name,
-      provider: rung.provider,
+      spends: rung.spends,
       thinking: "high",
       unmetered: false,
     }));
@@ -4783,8 +4791,8 @@ describe("foreman pipeline trace", () => {
         Layer.succeed(Repository, world.repository),
         world.github,
         Layer.succeed(Quota, {
-          usage: (provider: string) =>
-            Effect.succeed({ provider, plan: undefined, allowances: [] }),
+          usage: (spends: Spends) =>
+            Effect.succeed({ account: spendsName(spends), plan: undefined, allowances: [] }),
         }),
         fakeMachine,
         prompts,

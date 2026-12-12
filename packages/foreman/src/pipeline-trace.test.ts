@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spendsUnder } from "./scratch-store.ts";
 import type { Ladder } from "./ladder.ts";
 import { type Pipeline } from "./pipeline.ts";
 import { configure } from "./pipeline-belt.ts";
@@ -12,7 +13,7 @@ const RULES = {
       harness: "test",
       level: 0,
       model: undefined,
-      provider: undefined,
+      spends: spendsUnder("test"),
       enabled: true,
       author: true,
       unmetered: false,

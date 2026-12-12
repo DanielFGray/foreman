@@ -1,7 +1,7 @@
 import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, Option, Schema } from "effect";
 import { launchArguments } from "./harness.ts";
-import { providerOf } from "./ladder.ts";
+import { accountView } from "./account.ts";
 import { addReviewer, readReviewers, removeReviewer, setReviewerThinking } from "./registry.ts";
 import type { Reviewer } from "./reviewers.ts";
 
@@ -35,7 +35,8 @@ export const reviewersCommand = Command.make(
 
 /**
  * A reviewer as the command prints it: the arguments name its model and its
- * thinking level, and `provider` is the account it spends. The read-only
+ * thinking level, and `account` is the account it spends, from its harness's
+ * login, with the vendor, the login kind and why the login was unreadable. The read-only
  * flags are the caller's: they depend on what the caller asks the reviewer to
  * do, not on the model.
  */
@@ -44,7 +45,7 @@ export const reviewerJson = (reviewer: Reviewer) => ({
   model: reviewer.model,
   harness: reviewer.harness,
   thinking: reviewer.thinking ?? null,
-  provider: providerOf(reviewer) ?? null,
+  account: accountView(reviewer.spends),
   args: launchArguments({
     kind: reviewer.harness,
     model: reviewer.model,
@@ -57,13 +58,11 @@ export const reviewersAdd = (input: {
   readonly name: string;
   readonly model: string;
   readonly thinking: Option.Option<string>;
-  readonly provider: Option.Option<string>;
 }) =>
   addReviewer({
     name: input.name,
     model: input.model,
     thinking: input.thinking,
-    provider: input.provider,
   }).pipe(Effect.as(input.name));
 
 /** Remove the reviewer named `name`. */
@@ -103,15 +102,11 @@ function add() {
           "How hard it thinks, such as low, medium or high (default: no flag, so the harness's own default)",
         ),
       ),
-      provider: Flag.String("provider").pipe(
-        Flag.optional,
-        Flag.withDescription("The account it spends, where the model id does not say"),
-      ),
     },
-    ({ model, name, thinking, provider }) =>
+    ({ model, name, thinking }) =>
       Effect.gen(function* () {
         const named = Option.getOrElse(name, () => model);
-        yield* reviewersAdd({ name: named, model, thinking, provider });
+        yield* reviewersAdd({ name: named, model, thinking });
         yield* Console.log(`${named}: added to the reviewers`);
       }),
   ).pipe(Command.withDescription("Add a reviewer"));

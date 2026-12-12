@@ -1,27 +1,30 @@
 import { describe, expect, test } from "bun:test";
+import { spendsUnder } from "./scratch-store.ts";
 import { Option } from "effect";
-import { type Ladder, providersOf } from "./ladder.ts";
+import { type Ladder, accountsOf } from "./ladder.ts";
+import { spendsName } from "./account.ts";
 import { drawnBy, type Reviewer, reviewerFor, seatOf } from "./reviewers.ts";
 
-const reviewer = (name: string, model: string, provider?: string): Reviewer => ({
+/** A reviewer spending the account its harness's login reaches. */
+const reviewer = (name: string, model: string, harness: string): Reviewer => ({
   name,
-  harness: "opencode",
+  harness,
   model,
-  provider,
+  spends: spendsUnder(harness, model),
   thinking: "high",
   unmetered: false,
 });
 
-const opus = reviewer("opus", "opus", "anthropic");
-const sol = reviewer("sol", "gpt-6.1-sol", "openai");
-const sonnet = reviewer("sonnet", "sonnet", "anthropic");
+const opus = reviewer("opus", "opus", "claude");
+const sol = reviewer("sol", "gpt-6.1-sol", "codex");
+const sonnet = reviewer("sonnet", "sonnet", "claude");
 const reviewers = [opus, sol, sonnet];
 
 const author = {
   name: "cheap",
   harness: "claude",
   model: "haiku",
-  provider: undefined,
+  spends: spendsUnder("claude", "haiku"),
   level: 0,
   enabled: true,
   author: true,
@@ -31,7 +34,7 @@ const opusAuthor = {
   name: "opus-low",
   harness: "claude",
   model: "opus",
-  provider: undefined,
+  spends: spendsUnder("claude", "opus"),
   level: 1,
   enabled: true,
   author: true,
@@ -119,7 +122,7 @@ describe("seatOf", () => {
       name: "opus",
       harness: "claude",
       model: "opus",
-      provider: undefined,
+      spends: spendsUnder("claude", "opus"),
       level: 0,
       enabled: true,
       author: true,
@@ -135,21 +138,24 @@ describe("seatOf", () => {
   });
 });
 
-describe("providersOf with reviewers", () => {
+describe("accountsOf with reviewers", () => {
   test("names an account that only a reviewer spends", () => {
     const ladder: Ladder = [
       {
         name: "opus",
         harness: "claude",
         model: "opus",
-        provider: undefined,
+        spends: spendsUnder("claude", "opus"),
         level: 0,
         enabled: true,
         author: true,
         unmetered: false,
       },
     ];
-    expect(providersOf(ladder, [sol])).toEqual(["anthropic", "openai"]);
+    expect(accountsOf(ladder, [sol]).map(spendsName)).toEqual([
+      "anthropic subscription",
+      "openai subscription",
+    ]);
   });
 });
 

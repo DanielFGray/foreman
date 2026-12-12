@@ -1,5 +1,6 @@
 import { DateTime, Duration } from "effect";
 import { type Break, breakOf, exhausted, freeAt, type Usage } from "./quota.ts";
+import { accountView, type Spends } from "./account.ts";
 
 /**
  * When a window's allowance resets, as "in 37m at 11:23 PM".
@@ -59,10 +60,10 @@ export const idleLabel = (since: Date, now: Date): string => {
  */
 export const usedLabel = (usedPercent: number): string => `${Math.floor(usedPercent)}%`;
 
-/** One provider's quota reading, read or unreadable. */
+/** One account's quota reading, read or unreadable. */
 export type QuotaReading =
-  | { readonly _tag: "usage"; readonly provider: string; readonly usage: Usage }
-  | { readonly _tag: "unreadable"; readonly provider: string; readonly detail: string };
+  | { readonly _tag: "usage"; readonly spends: Spends; readonly usage: Usage }
+  | { readonly _tag: "unreadable"; readonly spends: Spends; readonly detail: string };
 
 /**
  * The quota report as JSON, for scripts.
@@ -73,21 +74,19 @@ export type QuotaReading =
  * answer for an exhausted account, null for one that is not.
  */
 export const quotaJson = (
-  blind: ReadonlyArray<string>,
   readings: ReadonlyArray<QuotaReading>,
-  rungsOf: (provider: string) => ReadonlyArray<string>,
+  rungsOf: (account: string) => ReadonlyArray<string>,
 ): string =>
   JSON.stringify(
     {
-      blind,
-      providers: readings.map((reading) =>
+      accounts: readings.map((reading) =>
         reading._tag === "usage"
           ? {
-              provider: reading.provider,
+              ...accountFields(reading.spends),
               plan: reading.usage.plan ?? null,
               exhausted: exhausted(reading.usage),
               breakUntil: breakOf(reading.usage, new Date())?.until.toISOString() ?? null,
-              rungs: rungsOf(reading.provider),
+              rungs: rungsOf(reading.usage.account),
               freeAt: freeAt(reading.usage)?.toISOString() ?? null,
               allowances: reading.usage.allowances.map((allowance) => ({
                 window: allowance.window,
@@ -95,9 +94,15 @@ export const quotaJson = (
                 resetsAt: allowance.resetsAt?.toISOString() ?? null,
               })),
             }
-          : { provider: reading.provider, unreadable: reading.detail },
+          : { ...accountFields(reading.spends), unreadable: reading.detail },
       ),
     },
     null,
     2,
   );
+
+/** The account's name, vendor and login kind; why the login is unread lands in `unreadable`. */
+const accountFields = (spends: Spends) => {
+  const { name, vendor, login } = accountView(spends);
+  return { account: name, vendor, login };
+};

@@ -27,6 +27,7 @@ import { Dispatcher, holdNotice, holdOf } from "./dispatcher/index.ts";
 import { Fleet } from "./fleet.ts";
 import { Paths } from "./paths.ts";
 import type { Quota } from "./quota.ts";
+import type { Logins } from "./logins.ts";
 import { readPolicy } from "./policy-file.ts";
 import { projectSet } from "./projects.ts";
 import { TrackerError } from "./errors.ts";
@@ -202,12 +203,13 @@ export class TaskBoard extends Context.Service<TaskBoard>()("TaskBoard", {
     };
   }),
 }) {
-  /** Over the services of a host that runs on `fleet`; a test passes a fleet of its own. */
-  static readonly layerOn = <E, R, QE, QR, SE, SR>(
+  /** Over the services of a host that runs on `fleet`; a test passes a fleet and logins of its own. */
+  static readonly layerOn = <E, R, QE, QR, SE, SR, LE, LR>(
     fleet: Layer.Layer<Fleet, E, R>,
     quota: Layer.Layer<Quota, QE, QR>,
     sql: Layer.Layer<SqlClient.SqlClient, SE, SR>,
-  ) => Layer.effect(this, this.make).pipe(Layer.provide(uiServicesOn(fleet, quota, sql)));
+    logins: Layer.Layer<Logins, LE, LR>,
+  ) => Layer.effect(this, this.make).pipe(Layer.provide(uiServicesOn(fleet, quota, sql, logins)));
 }
 
 /** What `Dispatcher.Default` needs, less what the board itself has in hand. */

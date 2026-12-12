@@ -105,15 +105,20 @@ export const MIGRATIONS = Migrator.fromRecord({
   // rungs. The level has no default, because a writer that left it out would
   // put the rung in some level by accident; SQLite adds a NOT NULL column only
   // with a default, so the table is rebuilt, with the views that read it.
+  // A ladder that `0017_no_seat_provider` already left has no provider to copy.
   "0009_ladder_levels": withViewsRebuilt(
     Effect.gen(function* () {
       const sql = yield* SqlClient;
+      const columns = yield* sql.unsafe<{ name: string }>(
+        `SELECT name FROM pragma_table_info('ladder')`,
+      );
+      const provider = columns.some((column) => column.name === "provider") ? "provider" : "NULL";
       yield* sql.unsafe(
         LADDER_LEVELS.replace("CREATE TABLE ladder (", "CREATE TABLE ladder_next ("),
       );
       yield* sql.unsafe(
         `INSERT INTO ladder_next (rank, level, rung, model, enabled, provider, note, unmetered, author, review)
-       SELECT rank, rank, rung, model, enabled, provider, note, unmetered, author, review FROM ladder`,
+       SELECT rank, rank, rung, model, enabled, ${provider}, note, unmetered, author, review FROM ladder`,
       );
       yield* sql.unsafe(`DROP TABLE ladder`);
       yield* sql.unsafe(`ALTER TABLE ladder_next RENAME TO ladder`);
@@ -137,24 +142,33 @@ export const MIGRATIONS = Migrator.fromRecord({
           .unsafe<{ name: string }>(`SELECT name FROM pragma_table_info('${table}')`)
           .pipe(Effect.map((columns) => columns.some((one) => one.name === column)));
       if (yield* has("models", "council")) {
+        // A ladder or reviewers table that `0017_no_seat_provider` already left
+        // has no provider to copy.
+        const account =
+          (yield* has("ladder", "provider")) && (yield* has("reviewers", "provider"))
+            ? {
+                column: ", provider",
+                value: `, (SELECT l.provider FROM ladder l WHERE l.model = m.model
+                          ORDER BY l.level, l.rank LIMIT 1)`,
+              }
+            : { column: "", value: "" };
         yield* sql.unsafe(
-          `INSERT OR IGNORE INTO reviewers (reviewer, model, thinking, provider)
+          `INSERT OR IGNORE INTO reviewers (reviewer, model, thinking${account.column})
            SELECT coalesce(
                     (SELECT l.rung FROM ladder l WHERE l.model = m.model
                       ORDER BY l.level, l.rank LIMIT 1),
                     m.model),
-                  m.model, m.thinking,
-                  (SELECT l.provider FROM ladder l WHERE l.model = m.model
-                    ORDER BY l.level, l.rank LIMIT 1)
+                  m.model, m.thinking${account.value}
              FROM models m WHERE m.council <> 0 AND m.retired = 0`,
         );
         yield* sql.unsafe(`ALTER TABLE models DROP COLUMN council`);
       }
       if (yield* has("ladder", "review")) {
+        const provider = (yield* has("ladder", "provider")) ? "provider" : "NULL";
         yield* sql.unsafe(LADDER.replace("CREATE TABLE ladder (", "CREATE TABLE ladder_next ("));
         yield* sql.unsafe(
           `INSERT INTO ladder_next (rank, level, rung, model, enabled, provider, note, unmetered, author)
-           SELECT rank, level, rung, model, enabled, provider, note, unmetered, author FROM ladder`,
+           SELECT rank, level, rung, model, enabled, ${provider}, note, unmetered, author FROM ladder`,
         );
         yield* sql.unsafe(`DROP TABLE ladder`);
         yield* sql.unsafe(`ALTER TABLE ladder_next RENAME TO ladder`);
@@ -252,6 +266,23 @@ export const MIGRATIONS = Migrator.fromRecord({
       `CREATE INDEX IF NOT EXISTS idx_heavy_runs_tree ON heavy_runs(tree, command, ended_at)`,
     );
   }),
+  // A seat's account is derived from the login its harness holds, so the
+  // account a rung or reviewer stated by hand is dropped; `models.provider`
+  // stays, as the catalog identity herd reads. `model_status` read the rung's
+  // column, so the views are rebuilt around the drop.
+  "0017_no_seat_provider": withViewsRebuilt(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      for (const table of ["ladder", "reviewers"]) {
+        const columns = yield* sql.unsafe<{ name: string }>(
+          `SELECT name FROM pragma_table_info('${table}')`,
+        );
+        if (columns.some((column) => column.name === "provider")) {
+          yield* sql.unsafe(`ALTER TABLE ${table} DROP COLUMN provider`);
+        }
+      }
+    }),
+  ),
 });
 
 /**
@@ -623,7 +654,7 @@ const REGISTRY = [
   `CREATE VIEW model_status AS
   SELECT m.model, m.provider, m.pool, m.harness, m.limit_scope,
          m.retired, m.models_dev,
-         l.rank, l.rung, l.enabled, l.provider AS rung_provider,
+         l.rank, l.rung, l.enabled,
          COUNT(t.id) AS slices,
          COALESCE(SUM(t.outcome IN ('committed','answered')), 0) AS succeeded,
          ROUND(AVG(t.rounds), 2) AS avg_rounds,

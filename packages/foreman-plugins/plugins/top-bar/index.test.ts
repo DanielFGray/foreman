@@ -24,7 +24,7 @@ const reading = (over: Partial<FactoryView> = {}) =>
     running: 2,
     meters: [
       {
-        provider: "claude",
+        account: "anthropic subscription",
         plan: null,
         unreadable: null,
         windows: [
@@ -32,7 +32,7 @@ const reading = (over: Partial<FactoryView> = {}) =>
           { window: "7d", usedPercent: 12, resetsAt: null },
         ],
       },
-      { provider: "codex", plan: null, unreadable: "no login", windows: [] },
+      { account: "codex login", plan: null, unreadable: "codex is not signed in", windows: [] },
     ],
     heavy: HEAVY,
     ...over,
@@ -143,15 +143,15 @@ const mounted = async (view: FactoryView, refuse?: string) => {
 };
 
 describe("the top bar", () => {
-  test("it names the dispatcher, the slots, each provider's meter and the heavy queue", async () => {
+  test("it names the dispatcher, the slots, each account's meter and the heavy queue", async () => {
     const bar = await mounted(reading());
     expect(bar.texts()).toContain("fleet running");
     expect(bar.elements("dot")).toEqual([expect.objectContaining({ role: "status_working" })]);
     const meters = bar.elements("meter");
     expect(meters.map((meter) => [meter.label, meter.value, meter.figure])).toEqual([
       ["slots", 2 / 3, "2/3"],
-      ["claude", expect.closeTo(0.416), "42% · 12%"],
-      ["codex", null, "no login"],
+      ["anthropic subscription", expect.closeTo(0.416), "42% · 12%"],
+      ["codex login", null, "codex is not signed in"],
       [
         "heavy",
         HEAVY.running.length / HEAVY.slots,

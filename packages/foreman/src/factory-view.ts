@@ -87,7 +87,7 @@ export const FactoryBox = S.Struct({
   /**
    * The agent blocks of the project's pipeline that cannot run now because
    * every seat they may use is on a spent account: the block id and those
-   * accounts (providers).
+   * accounts.
    */
   starved: S.Array(S.Struct({ node: S.String, accounts: S.Array(S.String) })),
 });
@@ -117,7 +117,8 @@ export type FactoryAlert = typeof FactoryAlert.Type;
 
 /** One account's usage windows, for the quota meters. */
 export const FactoryMeter = S.Struct({
-  provider: S.String,
+  /** The account's name, derived from the harnesses' logins (`anthropic subscription`). */
+  account: S.String,
   plan: S.NullOr(S.String),
   unreadable: S.NullOr(S.String),
   windows: S.Array(

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spendsUnder } from "./scratch-store.ts";
 import { Option } from "effect";
 import type { Ladder } from "./ladder.ts";
 import { interleave, queueFrom } from "./queue.ts";
@@ -150,7 +151,7 @@ describe("queueFrom", () => {
     name,
     harness: "opencode",
     model: undefined,
-    provider: undefined,
+    spends: spendsUnder("opencode"),
     level: 0,
     enabled: true,
     author: true,

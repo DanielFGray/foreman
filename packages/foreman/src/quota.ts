@@ -1,4 +1,4 @@
-import { CODEX_ACCOUNT } from "./provider.ts";
+import { accountName, spendsName, type Account, type Spends } from "./account.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
@@ -47,34 +47,18 @@ export class Quota extends Context.Service<Quota>()("Quota", {
       cursorProbe,
     ]);
 
-    const probe = (provider: string): Effect.Effect<Usage, QuotaError> =>
-      Match.value(provider).pipe(
-        Match.when("anthropic", () => claude(provider)),
-        Match.when("cursor", () => cursor(provider)),
-        Match.when(CODEX_ACCOUNT.quota, () => codex(provider)),
-        Match.when("opencode-go", () => go(provider)),
-        Match.when(
-          () => provider.startsWith("opencode"),
-          () =>
-            Effect.fail(
-              new QuotaError({
-                provider,
-                detail: "no zen usage endpoint — the pay-as-you-go balance is not exposed",
-                permanent: true,
-              }),
-            ),
-        ),
-        Match.orElse(() =>
-          Effect.fail(
-            new QuotaError({
-              provider,
-              detail: "no quota probe knows this provider",
-              permanent: true,
-            }),
-          ),
-        ),
-      );
+    const probes = { claude, codex, go, cursor } as const;
+    const probe = (spends: Spends): Effect.Effect<Usage, QuotaError> => {
+      const account = spendsName(spends);
+      const source = usageSourceOf(spends);
+      return source._tag === "None"
+        ? Effect.fail(
+            new QuotaError({ account, detail: source.detail, permanent: source.permanent }),
+          )
+        : probes[source.probe](account);
+    };
 
+    /** What the account `spends` names has left of its allowance. */
     const usage = heldWhileSpent(
       boundedBy(PROBE_TIMEOUT, probe),
       yield* Ref.make(new Map<string, Spent>()),
@@ -98,7 +82,8 @@ export interface Allowance {
 }
 
 export interface Usage {
-  readonly provider: string;
+  /** The name of the account read (`spendsName`). */
+  readonly account: string;
   readonly plan: string | undefined;
   readonly allowances: ReadonlyArray<Allowance>;
 }
@@ -236,21 +221,56 @@ export interface Spent {
  * The hold is in-process, like the dispatch tally: a restart forgets it and
  * pays one probe per provider to relearn it.
  */
+/** Where an account's allowance is read: one of the probes, or nowhere and why. */
+export type UsageSource =
+  | { readonly _tag: "Probe"; readonly probe: "claude" | "codex" | "go" | "cursor" }
+  | { readonly _tag: "None"; readonly detail: string; readonly permanent: boolean };
+
+/**
+ * The probe the account's own wallet answers. A subscription has paced
+ * windows a signed-in client states; a key bills dollars and zen a balance,
+ * which no endpoint foreman reads states, so those are unreadable for good
+ * and never gated, and so is a login foreman could not read.
+ */
+export const usageSourceOf = (spends: Spends): UsageSource => {
+  if (spends._tag === "Unread") {
+    return { _tag: "None", detail: spends.reason, permanent: spends.permanent };
+  }
+  const probe = (name: "claude" | "codex" | "go" | "cursor"): UsageSource => ({
+    _tag: "Probe",
+    probe: name,
+  });
+  const none = (detail: string): UsageSource => ({ _tag: "None", detail, permanent: true });
+  return Match.value<Account>(spends.account).pipe(
+    Match.when({ vendor: "anthropic", login: "subscription" }, () => probe("claude")),
+    Match.when({ vendor: "openai", login: "subscription" }, () => probe("codex")),
+    Match.when({ vendor: "opencode", login: "go" }, () => probe("go")),
+    Match.when({ vendor: "cursor" }, () => probe("cursor")),
+    Match.when({ vendor: "opencode", login: "zen" }, () =>
+      none("no zen usage endpoint — the pay-as-you-go balance is not exposed"),
+    ),
+    Match.when({ login: "key" }, () =>
+      none("an API key bills dollars, and foreman reads no spend for it"),
+    ),
+    Match.orElse((account) => none(`no usage source foreman reads for ${accountName(account)}`)),
+  );
+};
+
 /**
  * `probe` with a time limit. A probe that runs out of time is interrupted,
  * which kills any process it started, and fails as a transient `QuotaError`,
  * so the provider counts as unreadable until the next tick reads it again.
  */
 export const boundedBy =
-  <R>(limit: Duration.Duration, probe: (provider: string) => Effect.Effect<Usage, QuotaError, R>) =>
-  (provider: string): Effect.Effect<Usage, QuotaError, R> =>
-    probe(provider).pipe(
+  <R>(limit: Duration.Duration, probe: (spends: Spends) => Effect.Effect<Usage, QuotaError, R>) =>
+  (spends: Spends): Effect.Effect<Usage, QuotaError, R> =>
+    probe(spends).pipe(
       Effect.timeoutOrElse({
         duration: limit,
         orElse: () =>
           Effect.fail(
             new QuotaError({
-              provider,
+              account: spendsName(spends),
               detail: `no answer in ${Duration.format(limit)}`,
               permanent: false,
             }),
@@ -260,16 +280,17 @@ export const boundedBy =
 
 export const heldWhileSpent =
   (
-    probe: (provider: string) => Effect.Effect<Usage, QuotaError>,
+    probe: (spends: Spends) => Effect.Effect<Usage, QuotaError>,
     held: Ref.Ref<Map<string, Spent>>,
   ) =>
-  (provider: string): Effect.Effect<Usage, QuotaError> =>
+  (spends: Spends): Effect.Effect<Usage, QuotaError> =>
     Effect.gen(function* () {
+      const provider = spendsName(spends);
       const now = yield* Clock.currentTimeMillis;
       const standing = (yield* Ref.get(held)).get(provider);
       if (standing !== undefined && standing.until > now) return standing.usage;
 
-      const fresh = yield* probe(provider);
+      const fresh = yield* probe(spends);
       const until = freeAt(fresh);
       yield* Ref.update(held, (readings) => {
         const next = new Map(readings);
@@ -293,7 +314,8 @@ export const freeAt = (usage: Usage): Date | undefined => {
 };
 
 export class QuotaError extends S.TaggedError<QuotaError>()("QuotaError", {
-  provider: S.String,
+  /** The name of the account whose reading failed. */
+  account: S.String,
   detail: S.String,
   /**
    * The read cannot succeed until the operator changes something. A permanent
@@ -304,7 +326,7 @@ export class QuotaError extends S.TaggedError<QuotaError>()("QuotaError", {
   permanent: S.Boolean,
 }) {
   override get message() {
-    return `${this.provider}: ${this.detail}`;
+    return `${this.account}: ${this.detail}`;
   }
 }
 
@@ -335,9 +357,9 @@ const GoRefusal = S.Struct({ error: S.Struct({ message: S.String }) });
 const goProbe = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
 
-  return (provider: string): Effect.Effect<Usage, QuotaError> =>
+  return (account: string): Effect.Effect<Usage, QuotaError> =>
     Effect.gen(function* () {
-      const key = yield* usageTokenFor(provider);
+      const key = yield* usageTokenFor(account);
       const response = yield* client.execute(
         HttpClientRequest.get("https://opencode.ai/zen/go/v1/usage").pipe(
           HttpClientRequest.bearerToken(key),
@@ -351,10 +373,10 @@ const goProbe = Effect.gen(function* () {
           Effect.option,
         );
         return yield* new QuotaError({
-          provider,
+          account,
           detail: Option.match(body, {
             onNone: () =>
-              `${provider} refused opencode's credential — sign in again with opencode auth login`,
+              `${account} refused opencode's credential — sign in again with opencode auth login`,
             onSome: (refusal) => refusal.error.message,
           }),
           permanent: true,
@@ -362,7 +384,7 @@ const goProbe = Effect.gen(function* () {
       }
       const decoded = yield* S.decodeUnknownEffect(GoUsage)(yield* response.json);
       return {
-        provider,
+        account,
         plan: undefined,
         allowances: Object.entries(decoded.usage).map(([window, allowance]) => ({
           window,
@@ -370,7 +392,7 @@ const goProbe = Effect.gen(function* () {
           resetsAt: allowance.resetsAt,
         })),
       } satisfies Usage;
-    }).pipe(Effect.mapError((cause) => asQuotaError(provider, cause)));
+    }).pipe(Effect.mapError((cause) => asQuotaError(account, cause)));
 });
 
 /**
@@ -381,15 +403,18 @@ const goProbe = Effect.gen(function* () {
  * is renews it. The environment wins where it is set, because that is how the
  * operator overrides the stored one for a single run.
  */
-const usageTokenFor = (provider: string): Effect.Effect<string, QuotaError> =>
+const usageTokenFor = (account: string): Effect.Effect<string, QuotaError> =>
   Effect.gen(function* () {
     const configured = process.env["OPENCODE_API_KEY"];
     if (configured !== undefined && configured.length > 0) return configured;
     const credentials = yield* readOpencodeCredentials(opencodeDatabase(process.env["HOME"] ?? ""));
-    const found = usageToken(credentials, provider, Date.now());
+    const found = usageToken(credentials, GO_CONNECTION, Date.now());
     if ("token" in found) return found.token;
-    return yield* new QuotaError({ provider, detail: found.refused, permanent: true });
-  }).pipe(Effect.mapError((cause) => asQuotaError(provider, cause)));
+    return yield* new QuotaError({ account, detail: found.refused, permanent: true });
+  }).pipe(Effect.mapError((cause) => asQuotaError(account, cause)));
+
+/** The id opencode keeps the go plan's connection under. */
+const GO_CONNECTION = "opencode-go";
 
 // -------------------------------------------------------------- openai (codex)
 
@@ -475,7 +500,7 @@ const codexProbe = Effect.gen(function* () {
 
         const limits = reply.result.rateLimits;
         return {
-          provider,
+          account: provider,
           plan: limits.planType ?? undefined,
           allowances: [
             ["primary", limits.primary] as const,
@@ -554,14 +579,14 @@ export const claudeUsageFrom = (
   Effect.gen(function* () {
     if (status === 401) {
       return yield* new QuotaError({
-        provider,
+        account: provider,
         detail: "claude oauth token expired — run claude once to refresh it",
         permanent: true,
       });
     }
     if (status < 200 || status >= 300) {
       return yield* new QuotaError({
-        provider,
+        account: provider,
         detail: `the usage endpoint answered ${status}`,
         permanent: false,
       });
@@ -574,12 +599,12 @@ export const claudeUsageFrom = (
     ].flat();
     if (allowances.length === 0) {
       return yield* new QuotaError({
-        provider,
+        account: provider,
         detail: "the usage endpoint answered with no windows",
         permanent: false,
       });
     }
-    return { provider, plan, allowances } satisfies Usage;
+    return { account: provider, plan, allowances } satisfies Usage;
   });
 
 /**
@@ -676,7 +701,7 @@ const cursorProbe = Effect.gen(function* () {
         decoded = JSON.parse(raw) as { accessToken?: string };
       } catch {
         return yield* new QuotaError({
-          provider,
+          account: provider,
           detail: "cursor auth.json is not JSON",
           permanent: true,
         });
@@ -684,7 +709,7 @@ const cursorProbe = Effect.gen(function* () {
       const token = decoded.accessToken;
       if (token === undefined || token.length === 0) {
         return yield* new QuotaError({
-          provider,
+          account: provider,
           detail: `no access token in ${file}`,
           permanent: true,
         });
@@ -692,7 +717,7 @@ const cursorProbe = Effect.gen(function* () {
       const userId = userIdOf(token);
       if (userId === undefined) {
         return yield* new QuotaError({
-          provider,
+          account: provider,
           detail: "cursor token names no user",
           permanent: true,
         });
@@ -707,7 +732,7 @@ const cursorProbe = Effect.gen(function* () {
       );
       if (response.status === 401 || response.status === 403) {
         return yield* new QuotaError({
-          provider,
+          account: provider,
           detail: "cursor session expired — run `cursor-agent login` to refresh it",
           permanent: true,
         });
@@ -716,7 +741,7 @@ const cursorProbe = Effect.gen(function* () {
       const individual = body.individualUsage;
       if (typeof individual !== "object" || individual === null) {
         return yield* new QuotaError({
-          provider,
+          account: provider,
           detail: "cursor usage response had no individualUsage",
           permanent: false,
         });
@@ -724,7 +749,7 @@ const cursorProbe = Effect.gen(function* () {
       const plan = (individual as Record<string, unknown>).plan;
       if (typeof plan !== "object" || plan === null) {
         return yield* new QuotaError({
-          provider,
+          account: provider,
           detail: "cursor usage response had no plan bucket",
           permanent: false,
         });
@@ -771,14 +796,14 @@ const cursorProbe = Effect.gen(function* () {
 
       if (allowances.length === 0) {
         return yield* new QuotaError({
-          provider,
+          account: provider,
           detail: "cursor usage response carried no metered window",
           permanent: false,
         });
       }
 
       return {
-        provider,
+        account: provider,
         plan: typeof body.membershipType === "string" ? body.membershipType : undefined,
         allowances,
       } satisfies Usage;
@@ -801,4 +826,4 @@ export const windowName = (rank: string, durationMins: number | undefined): stri
 const asQuotaError = (provider: string, cause: unknown): QuotaError =>
   cause instanceof QuotaError
     ? cause
-    : new QuotaError({ provider, detail: String(cause), permanent: false });
+    : new QuotaError({ account: provider, detail: String(cause), permanent: false });

@@ -173,17 +173,17 @@ export const startFixtureServer = async (options?: {
       -- Two levels of enabled rungs with a disabled one between them, one
       -- reviewer, and haiku registered but seated nowhere, for the Models reads.
       INSERT INTO pools (pool, harness, provider_default) VALUES
-        ('Pool', 'pi', 'prov'), ('Anthropic', 'claude', 'anthropic'), ('OpenAI', 'codex', 'openai-codex');
+        ('Pool', 'pi', 'prov'), ('Anthropic', 'claude', 'anthropic'), ('OpenAI', 'codex', 'openai');
       INSERT INTO models (model, provider, pool, harness, limit_scope, models_dev) VALUES
         ('m1', 'prov', 'Pool', 'pi', 'pool', NULL),
         ('sonnet', 'anthropic', 'Anthropic', 'claude', 'pool', 'anthropic/claude-sonnet'),
         ('opus', 'anthropic', 'Anthropic', 'claude', 'pool', 'anthropic/claude-opus'),
         ('haiku', 'anthropic', 'Anthropic', 'claude', 'pool', 'anthropic/claude-haiku'),
-        ('gpt-6.1-sol', 'openai-codex', 'OpenAI', 'codex', 'pool', 'openai/gpt-6.1-sol');
+        ('gpt-6.1-sol', 'openai', 'OpenAI', 'codex', 'pool', 'openai/gpt-6.1-sol');
       INSERT INTO ladder (rank, level, rung, model, enabled, thinking) VALUES
         (1, 1, 'cheap', 'm1', 1, NULL), (2, 1, 'sonnet', 'sonnet', 1, 'low'),
         (3, 2, 'sol', 'gpt-6.1-sol', 0, NULL), (4, 3, 'strong', 'opus', 1, 'high');
-      INSERT INTO reviewers (reviewer, model, thinking, provider) VALUES ('opus', 'opus', 'high', 'anthropic');
+      INSERT INTO reviewers (reviewer, model, thinking) VALUES ('opus', 'opus', 'high');
       INSERT INTO items (id, project, type, title, status, priority, parent_id) VALUES
         ('ep-graph', 'amux', 'epic', 'Draw the task graph', 'in_progress', 2, NULL),
         ('ts-g1', 'amux', 'task', 'Place each item one past its blockers', 'open', 1, 'ep-graph'),

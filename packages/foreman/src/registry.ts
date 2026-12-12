@@ -1,4 +1,3 @@
-import { CODEX_ACCOUNT } from "./provider.ts";
 import { Array as Arr, Context, Effect, Layer, Option, Order, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { store } from "tasks";
@@ -6,6 +5,8 @@ import type { Rung } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
 import type { ModelEntry, RungPlace, RungStatus } from "./models-board.ts";
 import { Refused, RegistryError } from "./errors.ts";
+import { accountView, routeOf, spendsOf } from "./account.ts";
+import { Logins } from "./logins.ts";
 
 /**
  * The model registry: the ladder, and the facts about each model on it.
@@ -39,7 +40,6 @@ export interface LadderRow {
   readonly model: string;
   readonly enabled: boolean;
   readonly author: boolean;
-  readonly provider: string | null;
   readonly unmetered: boolean;
   readonly note: string | null;
   /** The rung's thinking level; null passes no flag, so the harness's default applies. */
@@ -52,14 +52,13 @@ export interface NewReviewer {
   readonly model: string;
   /** No flag, so the harness's own default, when absent. */
   readonly thinking: Option.Option<string>;
-  /** Derived from the model when absent (`providerOf`). */
-  readonly provider: Option.Option<string>;
 }
 
 /** A model as `foreman models add` states it. */
 export interface NewModel {
   readonly model: string;
   readonly harness: string;
+  /** The catalog provider that names the model (herd's identity); never the account it spends. */
   readonly provider: string;
   readonly pool: string;
   readonly limitScope: "pool" | "model";
@@ -76,7 +75,6 @@ const EditableRow = Schema.Struct({
   model: Schema.String,
   enabled: Schema.BooleanFromBit,
   author: Schema.BooleanFromBit,
-  provider: Schema.OptionFromNullOr(Schema.String),
   unmetered: Schema.BooleanFromBit,
   note: Schema.OptionFromNullOr(Schema.String),
   thinking: Schema.OptionFromNullOr(Schema.String),
@@ -88,8 +86,6 @@ const RungRow = Schema.Struct({
   model: Schema.String,
   enabled: Schema.BooleanFromBit,
   author: Schema.BooleanFromBit,
-  model_provider: Schema.String,
-  provider: Schema.OptionFromNullOr(Schema.String),
   unmetered: Schema.BooleanFromBit,
   harness: Schema.String,
   thinking: Schema.OptionFromNullOr(Schema.String),
@@ -127,8 +123,6 @@ const ReviewerRow = Schema.Struct({
   reviewer: Schema.String,
   model: Schema.String,
   thinking: Schema.OptionFromNullOr(Schema.String),
-  model_provider: Schema.String,
-  provider: Schema.OptionFromNullOr(Schema.String),
   harness: Schema.String,
 });
 
@@ -146,6 +140,17 @@ const rowsOf =
 export class Registry extends Context.Service<Registry>()("Registry", {
   make: Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const logins = yield* Logins;
+
+    /** Each seat's account: its route, read against the logins the routes need. */
+    const withSpends = <A extends { readonly harness: string; readonly model: string }>(
+      seats: ReadonlyArray<A>,
+    ) =>
+      Effect.gen(function* () {
+        const routes = seats.map(routeOf);
+        const reading = yield* logins.of(routes);
+        return seats.map((seat, index) => ({ seat, spends: spendsOf(routes[index]!, reading) }));
+      });
 
     /**
      * The ladder, cheapest level first, with each rung's harness from its model.
@@ -153,17 +158,16 @@ export class Registry extends Context.Service<Registry>()("Registry", {
      * leaves for quality, and it must leave dispatch with it.
      */
     const readLadder = Effect.gen(function* () {
-      const rungs =
-        yield* sql`SELECT l.rung, l.level, l.model, l.enabled, l.author, l.provider, m.provider AS model_provider,
+      const rungs = yield* sql`SELECT l.rung, l.level, l.model, l.enabled, l.author,
             l.unmetered, l.thinking, m.harness, m.retired
        FROM ladder l JOIN models m USING (model)
       ORDER BY l.level, l.rank`.pipe(Effect.flatMap(rowsOf(RungRow)));
-      return rungs.map((row): Rung => ({
+      return (yield* withSpends(rungs)).map(({ seat: row, spends }): Rung => ({
         name: row.rung,
         harness: row.harness,
         level: row.level,
         model: row.model,
-        provider: accountOf(row),
+        spends,
         enabled: row.enabled && !row.retired,
         author: row.author,
         unmetered: row.unmetered,
@@ -179,7 +183,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
        FROM ladder l JOIN model_status s USING (model) ORDER BY l.level, l.rank`.pipe(
           Effect.flatMap(rowsOf(StatusRow)),
         );
-      return rows.map((row): RungStatus => ({
+      return (yield* withSpends(rows)).map(({ seat: row, spends }): RungStatus => ({
         rung: row.rung,
         level: row.level,
         harness: row.harness,
@@ -191,6 +195,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
         slices: row.slices,
         succeeded: row.succeeded,
         avgRounds: Option.getOrNull(row.avg_rounds),
+        account: accountView(spends),
       }));
     }).pipe(storeStep("reading the ladder's record"));
 
@@ -206,7 +211,13 @@ export class Registry extends Context.Service<Registry>()("Registry", {
         yield* sql`SELECT model, harness, provider, retired, models_dev FROM models ORDER BY model`.pipe(
           Effect.flatMap(rowsOf(ModelRow)),
         );
-      return rows.map(({ models_dev, ...row }): ModelEntry => ({ ...row, modelsDev: models_dev }));
+      return (yield* withSpends(rows)).map(
+        ({ seat: { models_dev, ...row }, spends }): ModelEntry => ({
+          ...row,
+          modelsDev: models_dev,
+          account: accountView(spends),
+        }),
+      );
     }).pipe(storeStep("reading the models"));
 
     /** The pool and harness a model's row names, or none when the model has no row. */
@@ -223,15 +234,14 @@ export class Registry extends Context.Service<Registry>()("Registry", {
      * is never dispatched, and a drawing pinned to it does not run.
      */
     const readReviewers = Effect.gen(function* () {
-      const rows =
-        yield* sql`SELECT r.reviewer, r.model, r.thinking, r.provider, m.provider AS model_provider, m.harness
+      const rows = yield* sql`SELECT r.reviewer, r.model, r.thinking, m.harness
        FROM reviewers r JOIN models m USING (model)
       WHERE m.retired = 0 ORDER BY r.reviewer`.pipe(Effect.flatMap(rowsOf(ReviewerRow)));
-      return rows.map((row): Reviewer => ({
+      return (yield* withSpends(rows)).map(({ seat: row, spends }): Reviewer => ({
         name: row.reviewer,
         harness: row.harness,
         model: row.model,
-        provider: accountOf(row),
+        spends,
         // A reviewer has no allowance switch: the account's reading describes it.
         unmetered: false,
         thinking: Option.getOrUndefined(row.thinking),
@@ -303,10 +313,8 @@ export class Registry extends Context.Service<Registry>()("Registry", {
             detail: `reviewer ${reviewer.name} is already listed`,
           });
         }
-        yield* sql`INSERT INTO reviewers (reviewer, model, thinking, provider)
-          VALUES (${reviewer.name}, ${reviewer.model},
-                  ${Option.getOrNull(reviewer.thinking)},
-                  ${Option.getOrNull(reviewer.provider)})`;
+        yield* sql`INSERT INTO reviewers (reviewer, model, thinking)
+          VALUES (${reviewer.name}, ${reviewer.model}, ${Option.getOrNull(reviewer.thinking)})`;
       }).pipe(storeStep("adding a reviewer"));
 
     /**
@@ -344,12 +352,10 @@ export class Registry extends Context.Service<Registry>()("Registry", {
 
     /** The ladder as editable rows, for `foreman ladder` and its editor. */
     const readRows = Effect.gen(function* () {
-      const rows =
-        yield* sql`SELECT rung, level, model, enabled, author, provider, unmetered, note, thinking
+      const rows = yield* sql`SELECT rung, level, model, enabled, author, unmetered, note, thinking
        FROM ladder ORDER BY level, rank`.pipe(Effect.flatMap(rowsOf(EditableRow)));
       return rows.map((row): LadderRow => ({
         ...row,
-        provider: Option.getOrNull(row.provider),
         note: Option.getOrNull(row.note),
         thinking: Option.getOrNull(row.thinking),
       }));
@@ -401,10 +407,9 @@ export class Registry extends Context.Service<Registry>()("Registry", {
                 Order.mapInput(Order.Number, (row: LadderRow) => row.level),
               ),
               (row, index) =>
-                sql`INSERT INTO ladder(rank, level, rung, model, enabled, author, provider, unmetered, note, thinking)
+                sql`INSERT INTO ladder(rank, level, rung, model, enabled, author, unmetered, note, thinking)
                 VALUES (${index + 1}, ${row.level}, ${row.rung}, ${row.model}, ${row.enabled ? 1 : 0},
-                        ${row.author ? 1 : 0},
-                        ${row.provider}, ${row.unmetered ? 1 : 0}, ${row.note}, ${row.thinking})`,
+                        ${row.author ? 1 : 0}, ${row.unmetered ? 1 : 0}, ${row.note}, ${row.thinking})`,
               { discard: true },
             );
           }),
@@ -461,11 +466,17 @@ export class Registry extends Context.Service<Registry>()("Registry", {
     } as const;
   }),
 }) {
-  /** The registry over a `SqlClient` the caller provides, so services share one connection. */
+  /**
+   * The registry over a `SqlClient` and `Logins` the caller provides, so
+   * services share one connection and one tick's login reading.
+   */
   static readonly layerSql = Layer.effect(this, this.make);
 
-  /** Default registry: `Registry` over the process's shared connection. */
-  static readonly layer = Registry.layerSql.pipe(Layer.provideMerge(store));
+  /** Default registry: `Registry` over the process's shared connection and this machine's logins. */
+  static readonly layer = Registry.layerSql.pipe(
+    Layer.provideMerge(store),
+    Layer.provideMerge(Logins.layer),
+  );
 }
 
 /** The ladder, cheapest level first, with each rung's harness from its model. */
@@ -560,7 +571,6 @@ export const parseRows = (text: string): ReadonlyArray<LadderRow> => {
     model: row.model,
     enabled: row.enabled,
     author: row.author,
-    provider: row.provider ?? null,
     unmetered: row.unmetered,
     note: row.note ?? null,
     thinking: row.thinking ?? null,
@@ -589,7 +599,6 @@ export const renderRows = (rows: ReadonlyArray<LadderRow>): string =>
           thinking: row.thinking ?? undefined,
           enabled: row.enabled,
           ...(row.author ? {} : { author: false }),
-          ...(row.provider ? { provider: row.provider } : {}),
           ...(row.unmetered ? { unmetered: true } : {}),
           ...(row.note ? { note: row.note } : {}),
         }) +
@@ -606,7 +615,6 @@ const RowFile = Schema.Struct({
   thinking: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   author: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  provider: Schema.optional(Schema.NullOr(Schema.String)),
   unmetered: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   note: Schema.optional(Schema.NullOr(Schema.String)),
 });
@@ -640,9 +648,3 @@ export const storeStep =
 
 const isStoreFailure = <E>(error: E): error is Exclude<E, RegistryError | Refused> =>
   !(error instanceof RegistryError || error instanceof Refused);
-
-/** A seat can bill a different account from the model's registered one. */
-const accountOf = (row: { provider: Option.Option<string>; model_provider: string }) =>
-  Option.getOrElse(row.provider, () =>
-    row.model_provider === CODEX_ACCOUNT.registry ? CODEX_ACCOUNT.quota : row.model_provider,
-  );

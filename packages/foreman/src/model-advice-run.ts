@@ -6,7 +6,8 @@
 import { Clock, Effect, Option, Schema as S } from "effect";
 import { SqlClient } from "effect/sql";
 import { Runs } from "tasks";
-import { floorFor, isMetered, type Choice, type Ladder, providerOf, type Rung } from "./ladder.ts";
+import { accountOf, floorFor, type Choice, type Ladder } from "./ladder.ts";
+import type { Spends } from "./account.ts";
 import {
   advise,
   adviceJson,
@@ -64,7 +65,6 @@ const CandidateRow = S.Struct({
   rung: S.String,
   model: S.String,
   enabled: S.BooleanFromBit,
-  rung_provider: S.NullOr(S.String),
   pool: S.String,
   models_dev: S.NullOr(S.String),
   retired: S.BooleanFromBit,
@@ -95,8 +95,8 @@ export const runSuggest = (rawOptions: unknown) =>
       ),
     );
 
-    const rows = yield* readCandidates;
     const ladder = yield* readLadder;
+    const rows = yield* readCandidates(ladder);
     const floor = yield* resolveFloor(options.after, ladder);
     const runs = yield* Runs;
     const starts = yield* runs
@@ -105,7 +105,12 @@ export const runSuggest = (rawOptions: unknown) =>
 
     const now = new Date(yield* Clock.currentTimeMillis);
     const byAccount = yield* readAccounts(
-      rows.filter((row) => row.enabled && !row.retired && row.level >= floor.level),
+      ladder.filter((rung) =>
+        rows.some(
+          (row) =>
+            row.rung === rung.name && row.enabled && !row.retired && row.level >= floor.level,
+        ),
+      ),
     );
     const readingOf = (account: string) => Option.fromNullishOr(byAccount.get(account));
 
@@ -124,7 +129,7 @@ export const runSuggest = (rawOptions: unknown) =>
       options.contextTokens,
       budget,
       loaded,
-      (account) => quotaStatusOf(Option.flatMap(account, readingOf)),
+      (account) => quotaStatusOf(readingOf(account)),
       ladderChoice(
         ladder,
         Option.toArray(floor.label),
@@ -164,7 +169,7 @@ export const buildReport = (
   contextTokens: Option.Option<number>,
   budget: TokenBudget,
   loaded: LoadedCatalog,
-  quotaOf: (account: Option.Option<string>) => QuotaStatus,
+  quotaOf: (account: string) => QuotaStatus,
   choice: Choice,
 ): AdviceReport => {
   const report = advise(
@@ -189,14 +194,14 @@ export const buildReport = (
  * Reads the quota of each account the given rungs draw on. An account foreman
  * cannot read is carried as `unreadable`, which walls nothing, as in dispatch.
  */
-const readAccounts = (rows: ReadonlyArray<RawCandidate>) =>
+const readAccounts = (seats: Ladder) =>
   Effect.gen(function* () {
     const quota = yield* Quota;
-    const accounts = [...new Set(rows.flatMap((row) => Option.toArray(row.account)))];
+    const accounts = new Map<string, Spends>(seats.map((seat) => [accountOf(seat), seat.spends]));
     const readings = yield* Effect.forEach(
       accounts,
-      (account) =>
-        quota.usage(account).pipe(
+      ([account, spends]) =>
+        quota.usage(spends).pipe(
           Effect.map((usage): readonly [string, QuotaReading] => [
             account,
             { _tag: "usage", usage },
@@ -223,47 +228,45 @@ const rowsOf = <A, I>(
 ): Effect.Effect<ReadonlyArray<A>, RegistryError> =>
   query.pipe(Effect.flatMap(S.decodeUnknownEffect(S.Array(schema))), storeStep(step));
 
-/** Ladder rows joined to model pool / models_dev / retirement / unmetered. */
-export const readCandidates: Effect.Effect<
-  ReadonlyArray<RawCandidate>,
-  RegistryError,
-  SqlClient.SqlClient
-> = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const rows = yield* rowsOf(
-    CandidateRow,
-    "reading the ladder candidates",
-    sql`SELECT l.rank, l.level, l.rung, l.model, l.enabled, l.provider AS rung_provider,
-              l.unmetered, l.author, m.pool, m.models_dev, m.retired, m.harness
-         FROM ladder l JOIN models m USING (model)
-        ORDER BY l.level, l.rank`,
-  );
-  return rows.map((row): RawCandidate => {
-    const rung: Rung = {
-      name: row.rung,
-      harness: row.harness,
-      level: row.level,
-      model: row.model,
-      provider: row.rung_provider ?? undefined,
-      enabled: row.enabled,
-      author: row.author,
-      unmetered: row.unmetered,
-    };
-    return {
-      rung: row.rung,
-      model: row.model,
-      pool: row.pool,
-      account: Option.fromNullishOr(providerOf(rung)),
-      rank: row.rank,
-      level: row.level,
-      modelsDev: Option.fromNullishOr(row.models_dev),
-      enabled: row.enabled,
-      author: row.author,
-      retired: row.retired,
-      unmetered: !isMetered(rung),
-    };
+/**
+ * Ladder rows joined to model pool / models_dev / retirement, each with the
+ * account its rung in `ladder` spends: the registry derived it from the login.
+ */
+export const readCandidates = (
+  ladder: Ladder,
+): Effect.Effect<ReadonlyArray<RawCandidate>, RegistryError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* rowsOf(
+      CandidateRow,
+      "reading the ladder candidates",
+      sql`SELECT l.rank, l.level, l.rung, l.model, l.enabled,
+                l.unmetered, l.author, m.pool, m.models_dev, m.retired, m.harness
+           FROM ladder l JOIN models m USING (model)
+          ORDER BY l.level, l.rank`,
+    );
+    const seats = new Map(ladder.map((rung) => [rung.name, rung]));
+    return rows.flatMap((row): ReadonlyArray<RawCandidate> => {
+      const rung = seats.get(row.rung);
+      return rung === undefined
+        ? []
+        : [
+            {
+              rung: row.rung,
+              model: row.model,
+              pool: row.pool,
+              account: rung.spends,
+              rank: row.rank,
+              level: row.level,
+              modelsDev: Option.fromNullishOr(row.models_dev),
+              enabled: row.enabled,
+              author: row.author,
+              retired: row.retired,
+              unmetered: row.unmetered,
+            },
+          ];
+    });
   });
-});
 
 /**
  * Median four-part token budget from recorded trials. When `size` is set, only

@@ -11,10 +11,11 @@ import {
   type Choice,
   type Ladder,
   type LastStarts,
-  providersOf,
+  accountsOf,
   rungsOn,
 } from "./ladder.ts";
 import type { Allowance, Usage } from "./quota.ts";
+import { accountView, AccountView, spendsName, Spends } from "./account.ts";
 import { breakOf, exhausted, freeAt, pacedSeats, walledSeats } from "./quota.ts";
 
 /** USD per million tokens. Absence means the catalog states no rate. */
@@ -108,7 +109,7 @@ export const AdviceCandidate = S.Struct({
   rung: S.String,
   model: S.String,
   pool: S.String,
-  account: S.Option(S.String),
+  account: Spends,
   rank: S.Number,
   unmetered: S.Boolean,
   billing: BillingKind,
@@ -136,17 +137,16 @@ export const AdviceReport = S.Struct({
 export type AdviceReport = S.Schema.Type<typeof AdviceReport>;
 
 /**
- * Accounts that Quota probes as subscription plans. An account joins this set
- * only through that probe, and catalog list prices do not add one.
+ * A plan's login pays by allowance, not by the catalog's list price; a key, a
+ * balance and an unread login are billed in a way foreman does not read.
  */
-const SUBSCRIPTION_ACCOUNTS = new Set(["anthropic", "openai", "cursor", "opencode-go"]);
-
-export const billingOf = (account: Option.Option<string>): BillingKind =>
-  Option.match(account, {
-    onNone: () => "unknown" as const,
-    onSome: (name) =>
-      SUBSCRIPTION_ACCOUNTS.has(name) ? ("subscription" as const) : ("unknown" as const),
-  });
+export const billingOf = (account: Spends): BillingKind =>
+  account._tag === "Account" &&
+  (account.account.login === "subscription" ||
+    account.account.login === "go" ||
+    account.account.login === "coding-plan")
+    ? "subscription"
+    : "unknown";
 
 /** One account's quota: its usage, or why foreman could not read it. */
 export type QuotaReading =
@@ -156,7 +156,7 @@ export type QuotaReading =
 /** Quota reading folded into the status the advisor prints. */
 export const quotaStatusOf = (reading: Option.Option<QuotaReading>): QuotaStatus =>
   Option.match(reading, {
-    onNone: () => ({ _tag: "unknown" as const, detail: Option.some("no account to probe") }),
+    onNone: () => ({ _tag: "unknown" as const, detail: Option.some("the account was not read") }),
     onSome: (value) => {
       if (value._tag === "unreadable") {
         return { _tag: "unknown" as const, detail: Option.some(value.detail) };
@@ -390,7 +390,7 @@ export const RawCandidate = S.Struct({
   rung: S.String,
   model: S.String,
   pool: S.String,
-  account: S.Option(S.String),
+  account: Spends,
   rank: S.Number,
   level: S.Int,
   modelsDev: S.Option(S.String),
@@ -433,7 +433,7 @@ export const advise = (
   floor: EscalationFloor,
   lookup: (modelsDev: Option.Option<string>) => Option.Option<CatalogLookup>,
   budget: TokenBudget,
-  quotaOf: (account: Option.Option<string>) => QuotaStatus,
+  quotaOf: (account: string) => QuotaStatus,
   choice: Choice,
 ): AdviceReport => {
   const exclusions: Array<{ rung: string; reason: string }> = [];
@@ -458,13 +458,15 @@ export const advise = (
     }
     if (row.level < floor.level) {
       candidates.push(
-        buildCandidate(row, budget, lookup, quotaOf(row.account), "below-floor", [belowReason]),
+        buildCandidate(row, budget, lookup, quotaOf(spendsName(row.account)), "below-floor", [
+          belowReason,
+        ]),
       );
       exclusions.push({ rung: row.rung, reason: belowReason });
       continue;
     }
 
-    const quota = quotaOf(row.account);
+    const quota = quotaOf(spendsName(row.account));
     const allowanceApplies = !row.unmetered;
     const eligibility: Eligibility =
       allowanceApplies && quota._tag === "exhausted" ? "exhausted" : "eligible";
@@ -606,23 +608,25 @@ const buildCandidate = (
 export const ladderChoice = (
   ladder: Ladder,
   failures: ReadonlyArray<string>,
-  usageOf: (provider: string) => Option.Option<Usage>,
+  usageOf: (account: string) => Option.Option<Usage>,
   lastStarts: LastStarts,
   now: Date,
 ): Choice => {
-  const providers = providersOf(ladder).flatMap((provider) =>
-    Option.match(usageOf(provider), {
-      onNone: () => [],
-      onSome: (usage) => [
-        {
-          ...usage,
-          rungs: rungsOn(ladder, provider),
-          reviewers: [],
-          onBreak: breakOf(usage, now),
-        },
-      ],
-    }),
-  );
+  const providers = accountsOf(ladder)
+    .map(spendsName)
+    .flatMap((provider) =>
+      Option.match(usageOf(provider), {
+        onNone: () => [],
+        onSome: (usage) => [
+          {
+            ...usage,
+            rungs: rungsOn(ladder, provider),
+            reviewers: [],
+            onBreak: breakOf(usage, now),
+          },
+        ],
+      }),
+    );
   return authorFor(
     ladder,
     failures,
@@ -667,7 +671,7 @@ const candidateJson = (c: AdviceCandidate) => ({
   rung: c.rung,
   model: c.model,
   pool: c.pool,
-  account: Option.getOrNull(c.account),
+  account: accountView(c.account),
   rank: c.rank,
   unmetered: c.unmetered,
   billing: c.billing,
@@ -752,7 +756,7 @@ const CandidateJson = S.Struct({
   rung: S.String,
   model: S.String,
   pool: S.String,
-  account: S.NullOr(S.String),
+  account: AccountView,
   rank: S.Number,
   unmetered: S.Boolean,
   billing: BillingKind,

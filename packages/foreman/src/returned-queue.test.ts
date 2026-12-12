@@ -11,7 +11,7 @@ import { newRunFor } from "./run-record.ts";
 import { type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
-import { scratchStore } from "./scratch-store.ts";
+import { scratchStore, spendsUnder } from "./scratch-store.ts";
 
 const store = scratchStore();
 afterAll(store.cleanup);
@@ -25,7 +25,7 @@ const ladder: Ladder = [
     harness: "test",
     level: 0,
     model: undefined,
-    provider: undefined,
+    spends: spendsUnder("test"),
     enabled: true,
     author: true,
     unmetered: false,
@@ -35,7 +35,7 @@ const ladder: Ladder = [
     harness: "test",
     level: 1,
     model: undefined,
-    provider: undefined,
+    spends: spendsUnder("test"),
     enabled: true,
     author: true,
     unmetered: false,
@@ -49,7 +49,7 @@ const rules: StepRules = {
       name: "dear",
       harness: "test",
       model: "m-dear",
-      provider: undefined,
+      spends: spendsUnder("test", "m-dear"),
       thinking: "high",
       unmetered: false,
     },
@@ -65,7 +65,7 @@ const started = (id: string, role: "author" | "review", rung: string, commit?: s
     harness: "test",
     model: undefined,
     rung,
-    provider: undefined,
+    spends: spendsUnder("test"),
     role,
     node: role,
     commit,
