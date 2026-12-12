@@ -81,7 +81,9 @@ The procedures are of two kinds:
     two draw at other scales: a place per project (the origin of its box) and
     per terminal (its card's offset from its project's origin, keyed
     `address@created_ms`), and per project its strip: its terminals' columns,
-    left to right, each a list of terminal keys. `CanvasPlace { projects,
+    left to right, each `{ cards, width? }`: its terminal keys, top to bottom,
+    and the share of the window it is held at (`1/3`, `1/2`, `2/3` or `1`).
+    `CanvasPlace { projects,
     terminals, strips? }` sets a place or a strip or, given null, forgets it,
     in one write.
   - `Pipeline { project }`: what `foreman pipeline show --json` prints for the
