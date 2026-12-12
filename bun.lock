@@ -57,6 +57,7 @@
         "effect": "4.2.0",
         "foreman": "workspace:*",
         "foreman-plugins": "workspace:*",
+        "tasks": "workspace:*",
       },
     },
     "packages/foreman-herdr": {

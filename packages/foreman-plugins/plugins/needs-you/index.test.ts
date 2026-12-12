@@ -38,11 +38,35 @@ describe("needs you", () => {
     };
     const rows = needsYou(view, [waiting("t9", 5, "beta / 1"), waiting("t1", 9, "demo / 1")]);
     expect(rows).toEqual([
-      { text: "demo: landing returned", fly: { _tag: "Task", project: "demo", id: "ts-2" } },
-      { text: "demo: held: dirty", fly: { _tag: "Project", project: "demo" } },
-      { text: "dispatcher stopped", fly: null },
-      { text: "beta / 1: blocked", fly: { _tag: "Terminal", address: "t9" } },
-      { text: "demo / 1: blocked", fly: { _tag: "Terminal", address: "t1" } },
+      {
+        mark: "token_waiting",
+        project: "demo",
+        text: "landing returned",
+        since: null,
+        fly: { _tag: "Task", project: "demo", id: "ts-2" },
+      },
+      {
+        mark: "status_blocked",
+        project: "demo",
+        text: "held: dirty",
+        since: null,
+        fly: { _tag: "Project", project: "demo" },
+      },
+      { mark: "status_blocked", project: "", text: "dispatcher stopped", since: null, fly: null },
+      {
+        mark: "status_blocked",
+        project: "",
+        text: "beta / 1",
+        since: 5,
+        fly: { _tag: "Terminal", address: "t9" },
+      },
+      {
+        mark: "status_blocked",
+        project: "",
+        text: "demo / 1",
+        since: 9,
+        fly: { _tag: "Terminal", address: "t1" },
+      },
     ]);
   });
 
@@ -68,15 +92,29 @@ describe("needs you", () => {
         .pipe(Effect.provideService(Scope.Scope, scope)),
     );
     await Effect.runPromise(Effect.sleep("30 millis"));
-    const texts = patches.flatMap((op) =>
-      op._tag === "Text" || op._tag === "SetText" ? [op.text] : [],
+    const prop = (id: number, name: string) => {
+      const found = patches.findLast(
+        (op) => op._tag === "Prop" && op.id === id && op.name === name,
+      );
+      return found?._tag === "Prop" ? found.value : undefined;
+    };
+    expect(patches).toContainEqual(
+      expect.objectContaining({ _tag: "Prop", name: "title", value: "needs you · 3" }),
     );
-    expect(texts).toContain("needs you: 3");
-    expect(texts).toContain("dispatcher stopped");
-    const buttons = patches.flatMap((op) =>
-      op._tag === "Create" && op.tag === "button" ? [op.id] : [],
+    const lines = patches.flatMap((op) =>
+      op._tag === "Create" && op.tag === "line" ? [op.id] : [],
     );
-    expect(buttons).toHaveLength(2);
+    expect(lines.map((id) => [prop(id, "mark"), prop(id, "word"), prop(id, "text")])).toEqual([
+      ["status_blocked", "demo", "x"],
+      ["status_blocked", "", "dispatcher stopped"],
+      ["status_blocked", "", "t9"],
+    ]);
+    // The terminal has waited since 1 ms after the epoch: its age is in days.
+    expect(String(prop(lines[2]!, "figure"))).toMatch(/^\d+d \d+h$/);
+    expect(prop(lines[0]!, "figure")).toBe("");
+    const listening = patches.flatMap((op) => (op._tag === "Listen" ? [op.id] : []));
+    expect(listening).toEqual([lines[0]!, lines[2]!]);
+    const buttons = [lines[0]!, lines[2]!];
     wire.event(buttons[0]!, "click", {});
     wire.event(buttons[1]!, "click", {});
     await Effect.runPromise(Effect.sleep("30 millis"));

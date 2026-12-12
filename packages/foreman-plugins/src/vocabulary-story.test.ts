@@ -40,6 +40,7 @@ const session = async () => {
   const button = nodeOf("button");
   const textarea = nodeOf("textarea");
   const select = nodeOf("select");
+  const line = nodeOf("line");
 
   const taken = [
     wire.event(input, "change", { value: "term-2" }),
@@ -48,6 +49,7 @@ const session = async () => {
     wire.event(button, "click", {}),
     wire.event(textarea, "change", { value: "two\nlines" }),
     wire.event(select, "select", { index: 1 }),
+    wire.event(line, "click", {}),
   ];
   await Effect.runPromise(settle);
   await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -59,7 +61,7 @@ const session = async () => {
 describe("the vocabulary's Story", () => {
   test("each tag crosses the wire and each Command reaches the client", async () => {
     const { frames, taken } = await session();
-    expect(taken).toEqual([true, true, true, true, true, true]);
+    expect(taken).toEqual([true, true, true, true, true, true, true]);
 
     const created = frames.flatMap((frame) =>
       frame._tag === "Patch"
@@ -75,6 +77,11 @@ describe("the vocabulary's Story", () => {
       "button",
       "textarea",
       "select",
+      "chip",
+      "meter",
+      "meter",
+      "dot",
+      "line",
     ]);
 
     expect(frames.flatMap((frame) => (frame._tag === "Command" ? [frame.command] : []))).toEqual([
@@ -99,6 +106,10 @@ describe("the vocabulary's Story", () => {
       expect.objectContaining({ name: "options", value: ["term-1", "term-2"] }),
     );
     expect(props).toContainEqual(expect.objectContaining({ name: "title", value: "story" }));
+    // The line's click moved the Model, and its text says so.
+    expect(props).toContainEqual(
+      expect.objectContaining({ name: "text", value: "asks whether to go on (1)" }),
+    );
     // The echo of the typed text is the input's value, moved by one Prop.
     expect(props).toContainEqual(expect.objectContaining({ name: "value", value: "term-2" }));
   });

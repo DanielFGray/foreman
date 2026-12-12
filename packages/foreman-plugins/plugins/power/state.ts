@@ -3,7 +3,7 @@
  * thresholds, the sizes' text, the ranking, the grid state) are the herdr
  * floor's own (`packages/foreman-herdr/factory/power.js`, imported through `foreman-herdr/power-rules`),
  * so the floor and the canvas never disagree; this file only maps their
- * answers to the canvas's colour roles and to shapes.
+ * answers to the canvas's colour roles, the meter's parts and shapes.
  */
 import { seriesPoints } from "foreman-herdr/chart-rules";
 import { levelName, meterOf, panelOf, powerBadges } from "foreman-herdr/power-rules";
@@ -20,48 +20,28 @@ export const toneRole = (tone: string): string =>
 export const stateRole = (state: string): string =>
   state === "blackout" ? "status_blocked" : state === "brownout" ? "status_idle" : "muted";
 
-/** The machine meter's text, and its tip lines; null while nothing says what is used. */
-export const meterText = (power: Power | null, available: number | null) => {
+/**
+ * The machine meter, null while nothing says what is used: `line` (CPU, "no
+ * power" while the machine is under memory pressure, load), the RAM meter's
+ * fraction in use, figure and fill role, the grid state, and the tip lines.
+ * The fill wears the grid state's role while the machine is under pressure;
+ * while it is steady the plugin names none, and the canvas colours it by the
+ * fraction in use.
+ */
+export const machineMeter = (power: Power | null, available: number | null) => {
   const meter = power === null ? null : meterOf(power.machine, available);
   if (meter === null) return null;
+  const state = meter.state as string;
   return {
-    line: [meter.cpu, meter.state === "ok" ? "" : "no power", meter.text, meter.load ?? ""]
+    line: [meter.cpu, state === "ok" ? "" : "no power", meter.load ?? ""]
       .filter((part) => part !== "")
       .join("  "),
-    state: meter.state as string,
+    used: Math.min(1, Math.max(0, meter.share as number)),
+    figure: meter.text as string,
+    role: state === "blackout" ? "status_blocked" : state === "brownout" ? "status_working" : "",
+    state,
     tip: (meter.tip as string).split("\n"),
   };
-};
-
-/** The RAM bar's size, in its own units. */
-export const BAR_W = 120;
-export const BAR_H = 10;
-
-/**
- * RAM in use as a bar: a track the width of the machine's RAM and a fill the
- * share in use, in the grid state's colour, each carrying the meter's tip.
- * Null while nothing says what is used.
- */
-export const ramBar = (
-  power: Power | null,
-  available: number | null,
-): ReadonlyArray<Shape> | null => {
-  const meter = power === null ? null : meterOf(power.machine, available);
-  if (meter === null) return null;
-  const tip = meter.tip as string;
-  const share = Math.min(1, Math.max(0, meter.share as number));
-  return [
-    { _tag: "Rect", x: 0, y: 0, w: BAR_W, h: BAR_H, stroke: "muted", tip },
-    {
-      _tag: "Rect",
-      x: 0,
-      y: 0,
-      w: BAR_W * share,
-      h: BAR_H,
-      fill: stateRole(meter.state as string),
-      tip,
-    },
-  ];
 };
 
 /** One card's figure: address, text, colour role and the hover text. */

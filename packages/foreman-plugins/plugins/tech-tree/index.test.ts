@@ -2,7 +2,7 @@ import "foreman/scratch-demo-world";
 import { scratchWorld } from "foreman/scratch-world";
 import { connectionAt } from "tasks";
 import { expect, test } from "bun:test";
-import { Context, Effect, Exit, Layer, Option, Scope, Stream } from "effect";
+import { Context, Effect, Exit, Layer, Option, Scope, Stream, SubscriptionRef } from "effect";
 import { idleFleet } from "foreman/idle-fleet";
 import { noQuota } from "foreman/offline-host";
 import { setProjectStep } from "foreman/policy";
@@ -88,12 +88,13 @@ test("card loads the board, edits priority, confirms a held dispatch and flies t
       }),
     );
     const graph = [...sample, { ...sample[1]!, id, project: "demo", epic: null }];
+    const open = await run(SubscriptionRef.make(false));
     const ops: Op[] = [];
     const commands: CanvasCommand[] = [];
     const wire = makeWireHost((patch) => ops.push(...patch));
     await run(
       viewFor("tree", "hud.right", () =>
-        TechTree(Stream.make(graph), board, Stream.make(Option.some("demo"))),
+        TechTree(Stream.make(graph), board, Stream.make(Option.some("demo")), open),
       )
         .mount(wire, {
           ...NO_CANVAS,
@@ -128,7 +129,10 @@ test("card loads the board, edits priority, confirms a held dispatch and flies t
       );
     const seen = (s: string) =>
       ops.some((o) => o._tag === "Prop" && typeof o.value === "string" && o.value.includes(s));
-    await click("Tech tree");
+    // Closed, it draws nothing: its button is the top bar's.
+    await Bun.sleep(30);
+    expect(nodes(wire.root).filter((n) => n.tag === "button")).toEqual([]);
+    await run(SubscriptionRef.set(open, true));
     await until(() => ops.some((o) => "text" in o && o.text.includes("1 tasks")));
     send("shapes", "press", { x: 450, y: height / 2 });
     await until(() => seen("Read from tracker"));
@@ -141,6 +145,8 @@ test("card loads the board, edits priority, confirms a held dispatch and flies t
     await click("Fly to task");
     await until(() => commands.length === 1);
     expect(commands).toEqual([{ _tag: "PanToTask", project: "demo", id }]);
+    // Flying to the task closes the panel, and the button's state with it.
+    await until(() => !SubscriptionRef.getUnsafe(open));
   } finally {
     await run(Scope.close(scope, Exit.void));
     world.cleanup();

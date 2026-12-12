@@ -130,9 +130,10 @@ interface is asynchronous and can be cancelled.
 contract's `Events` stream: each subscription replays the newest events,
 then follows), `FleetPolicy` (the `policy` of the contract's `Readings`,
 read-only), `Production`, `TaskActions` and `Fleet`. The top bar shows
-`FleetPolicy`'s fleet-wide mode for each step. The `alert-feed`
-plugin lists `FleetEvents` on the right edge, newest first, and a row flies
-to its task.
+`FleetPolicy`'s fleet-wide mode for each step as a chip coloured by the mode. The `alert-feed`
+plugin lists `FleetEvents` on the right edge, newest first, one line per
+event with the task's title from `Factory`'s tokens, and a row flies to its
+task.
 
 The `foreman-tracker` plugin provides `Tracker`, the task board (`src/task-board.ts`).
 The plugin host builds foreman's own services in its process, as a one-shot `foreman`
@@ -151,8 +152,13 @@ in the same way over the task store. It reads what `foreman ladder --json` print
 through the exported verbs of `foreman ladder` and `foreman reviewers`; the two edits those
 commands leave to `ladder edit` (drop a rung, swap two levels) go through `writeRows`, the
 write `ladder edit` applies. Every write validates the whole ladder, so a refusal reaches the
-panel with the verb's own words. The `ladder-editor` plugin draws it, and opens from a button
-and from a palette command.
+panel with the verb's own words. The `ladder-editor` plugin draws it, and opens from its
+button in the top bar and from a palette command. A panel that opens from the top bar docks in
+its edge list only while open: the plugin keeps one open state (a `SubscriptionRef`) that the
+panel and any palette command share, and lists it on the top bar's `Panels` board
+(`plugins/top-bar/panels.ts`). The top bar draws one button per panel inside its own flow, so
+the buttons wrap with the bar and take no width from it. The closed panel draws an empty stack,
+which leaves no frame.
 
 An action that changes foreman (pause, set a policy mode, file a task, send keys to a
 terminal) leaves the boundary of what the host can undo (§6.1). Unloading the
@@ -175,7 +181,7 @@ own vocabulary, Host and Commands, under one component model with `Html`.
 
 - **The vocabulary** is foreman's own, small and closed: `stack`, `row`,
   `flow` (a row that wraps to the width the canvas gives it), `text`, `button`, `input`, `textarea`, `select`, `list`, `panel`, `terminal` (an hc terminal's
-  card), `shapes` (a drawing of rectangles, lines and text), `key` (a key binding) and `badge` (a figure on a terminal card). It is declared with `View.Vocabulary` and `Component.withElements`,
+  card), `shapes` (a drawing of rectangles, lines and text), `key` (a key binding), `badge` (a figure on a terminal card), and the HUD's widgets: `meter` (a filled track with a label and a figure), `chip` (a framed word), `dot` (a status dot) and `line` (one list row: mark, lead, word, subject cut with an ellipsis, detail, figure). A widget's look is the canvas's: a plugin names its parts and colour roles, never sizes or colours, so no plugin draws one with `shapes`. It is declared with `View.Vocabulary` and `Component.withElements`,
   as `@effect/ui-opentui` declares OpenTUI's. Its layout rules are simple
   enough for Godot Containers and for herdr's gpui elements. The tree holds
   no Godot or herdr types, so both front ends draw the same vocabulary.
@@ -184,7 +190,8 @@ own vocabulary, Host and Commands, under one component model with `Html`.
     state it stands for. A role the theme lacks leaves the text as it was, so
     a plugin naming one does not blank a card. A `button` holds text, not
     elements, so a row of figures and a clickable label are siblings, not
-    parent and child.
+    parent and child. A button given `keys` is a command cell: framed, of one
+    width, its keys before its text, so a `flow` of cells stands as a grid.
 - **The WireHost** implements `effect/ui`'s `Host<Node>`. The Host API is
   synchronous and asks for `parentOf` and `nextOf`. So the WireHost keeps a
   copy of the node tree, with an id for each node. It queues one operation per
@@ -399,18 +406,24 @@ command is on its way does not redirect it. A card action acts on that card,
 and on nothing when the card is gone; a key acts on the card it always has
 (the hovered card for pin and settle). The command card
 (`plugins/command-card`, slot `hud.bottom`) draws a button per action that
-applies to the selection, and its `?` lists every binding; the palette lists
-the same table. No key is described anywhere else. Mouse gestures are
-published in the table with `applies: "mouse"`, listed under `?` and run nothing.
+acts on the selection (a card's or a task's); an action that always applies
+acts on no selection and has no button. Its `?` button, or the `?` key, opens
+the keys overlay (slot `hud.overlay`), which lists every binding as a table;
+Escape closes it. The palette lists the same table. No key is described
+anywhere else. Mouse gestures are published in the table with
+`applies: "mouse"`, listed in the overlay and run nothing.
 
 The command card is the one place actions live; a panel shows facts. A plugin
 with actions on a task, card or project offers them through the `Offers`
 service the card provides (`plugins/command-card/offers.ts`): each offer names
 its target, whether it ends work (the first click arms it, the second runs
 it) and whether it takes the operator's notes (the card then shows a notes
-field). The card draws a button for each offer whose target is the
+field). An offer's run answers the line the card shows and, when it asks the
+canvas for more, a CanvasCommand the card issues (`Attach` for a terminal it
+started). The card draws a button for each offer whose target is the
 selection, beside the keymap's, and a `deselect` button while anything is
-selected. `task-card` offers row actions; `power` offers to end an orphan
+selected. `task-card` offers row actions; `open-terminal` offers "open
+<program>" on a project; `power` offers to end an orphan
 leftover (its folder was removed), on its task when the folder was a task's
 worktree, else on its project; a heavy run ends by itself, and a running
 leftover is its owner's to end. A plugin that offers actions waits while no command card is loaded,
@@ -538,9 +551,9 @@ sends it a prompt and keys, and the canvas draws its terminal as a card. A
 port of amux's in-process agent harness (an Effect AI agent loop with a chat
 panel) comes later, as its own task.
 
-The `open-terminal` plugin is the first step: a panel that starts a shell or a
-bare harness (the kinds `foreman ladder --json` names) in a project as a plain
-hc terminal, in the project's herdr-app tab, then attaches its card. It does not
+The `open-terminal` plugin is the first step: it offers, on a selected project,
+to start a shell or a bare harness (the kinds `foreman ladder --json` names) as
+a plain hc terminal, in the project's herdr-app tab, then attaches its card. It does not
 dispatch a task, so it needs no policy grant.
 
 The `agent-attention` plugin follows `hc events` itself. It raises a desktop

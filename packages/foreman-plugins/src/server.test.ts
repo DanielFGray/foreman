@@ -129,8 +129,8 @@ describe("the plugin host against a serve that goes away and comes back", () => 
           if (frame._tag !== "Patch") continue;
           for (const op of frame.ops) {
             if (op._tag === "Listen") listen = op.id;
-            if (op._tag === "Text" && op.text === "needs you: 2") sawList = true;
-            if (op._tag === "SetText" && op.text === "needs you: 2") sawList = true;
+            if (op._tag === "Prop" && op.name === "title" && op.value === "needs you · 2")
+              sawList = true;
           }
           if (sawList && listen !== undefined) return listen;
         }

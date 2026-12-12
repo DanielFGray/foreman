@@ -1,8 +1,9 @@
 /**
- * power: RAM as power, from foreman's factory reading (`power`). A machine
- * meter in slot `hud.top` (CPU, RAM used of total, load, and "no power" while
- * the machine is under memory pressure) above a bar of the RAM in use, a RAM figure on each terminal's card
- * with the processes behind it on hover, and a panel the meter opens: the RAM
+ * power: RAM as power, from foreman's factory reading (`power`). In slot
+ * `hud.top`, a RAM meter (the share in use, used of total beside it) and a
+ * button with the CPU, load and "no power" while the machine is under memory
+ * pressure; a RAM figure on each terminal's card
+ * with the processes behind it on hover, and a panel the button opens: the RAM
  * history at its levels, the leftover processes in checkouts, and what each
  * project line, task and terminal holds.
  *
@@ -25,10 +26,8 @@ import { Factory } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
-import { Offers, type Offer } from "../command-card/offers.ts";
+import { Offers, said, type Offer } from "../command-card/offers.ts";
 import {
-  BAR_H,
-  BAR_W,
   GRAPH_H,
   GRAPH_W,
   cardFigures,
@@ -36,9 +35,8 @@ import {
   graphShapes,
   leftoverLines,
   levelNames,
-  meterText,
+  machineMeter,
   panelRows,
-  ramBar,
   type Consumer,
   type Leftover,
 } from "./state.ts";
@@ -110,7 +108,7 @@ export const leftoverOffers = (
                 : { _tag: "Task", id: one.task, project: one.project },
             confirm: true,
             needsNotes: false,
-            run: () => endLeftover(run, one),
+            run: () => endLeftover(run, one).pipe(Effect.map(said)),
           },
         ],
   );
@@ -190,7 +188,7 @@ export const PowerView = (sources: {
       ),
     ],
     view: (h, model) => {
-      const meter = meterText(model.power, model.available);
+      const meter = machineMeter(model.power, model.available);
       const power = model.power;
       const figures = cardFigures(power).map((figure) =>
         h.badge().address(figure.address).text(figure.text).role(figure.role).tip(figure.tip),
@@ -246,13 +244,22 @@ export const PowerView = (sources: {
           .gap(6);
       };
 
-      const bar = ramBar(model.power, model.available);
       return h.stack(
-        h
-          .button()
-          .on("click", Message.Toggle())
-          .children(meter === null ? "power: no reading" : `power  ${meter.line}`),
-        bar === null ? null : h.shapes().size(BAR_W, BAR_H).shapes(bar),
+        meter === null
+          ? h.text("power: no reading").role("muted")
+          : h
+              .row(
+                h
+                  .meter()
+                  .label("ram")
+                  .value(meter.used)
+                  .figure(meter.figure)
+                  .role(meter.role)
+                  .wide(true)
+                  .tip(meter.tip.join("\n")),
+                h.button().on("click", Message.Toggle()).children(meter.line),
+              )
+              .gap(12),
         figures,
         model.open && power !== null && meter !== null
           ? panel(power, meter.tip, meter.state)

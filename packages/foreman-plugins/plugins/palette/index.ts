@@ -22,13 +22,10 @@ import { CanvasAction, CanvasCommand, Selectable } from "../../src/contract.ts";
 import { Factory } from "../../src/foreman-client.ts";
 import { definePlugin, type RegisteredCommand } from "../../src/plugin-host.ts";
 import {
-  Attach,
   FocusTerminal,
   PanTo,
-  PanToPoint,
-  PanToTask,
   RunAction,
-  Select,
+  issue,
   viewFor,
   type FloorView,
 } from "../../src/views.ts";
@@ -135,20 +132,7 @@ export const Palette = (sources: {
           const picked = shown()[index];
           return picked === undefined ? $.model : choose(picked.action);
         },
-        Ran: ({ command }) =>
-          command === null
-            ? $.model
-            : Match.value(command).pipe(
-                Match.tagsExhaustive({
-                  PanTo: ({ project }) => $.run(PanTo.make({ project })),
-                  FocusTerminal: ({ address }) => $.run(FocusTerminal.make({ address })),
-                  Attach: ({ address }) => $.run(Attach.make({ address })),
-                  PanToTask: ({ id, project }) => $.run(PanToTask.make({ id, project })),
-                  PanToPoint: ({ x, y }) => $.run(PanToPoint.make({ x, y })),
-                  Select: ({ selection }) => $.run(Select.make({ selection })),
-                  RunAction: ({ name, selection }) => $.run(RunAction.make({ name, selection })),
-                }),
-              ),
+        Ran: ({ command }) => (command === null ? $.model : $.run(issue(command))),
         Commands: ({ entries }) => $.evolve({ commands: entries }),
         Actions: ({ entries }) => $.evolve({ actions: entries }),
         Selected: ({ selection }) => $.evolve({ selection }),

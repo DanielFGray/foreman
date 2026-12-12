@@ -109,6 +109,12 @@ var peek_reader := Callable(self, "_hc_read")
 var _peeks: Array[int] = []      # WorkerThreadPool tasks reading a screen for a peek
 var _grabbed := false      # a mouse press began on the typing card's screen and is still held
 var typing_card := ""      # address of the card keys go to, or ""
+## The card zoomed to fill the window, or {}: { address, size (the world
+## size it had before, kept through font changes as `_kept` keeps a card's),
+## follows (it held no grid of the canvas's, so it showed its terminal's
+## own), camera: [zoom, pos] before }. Held in memory only, so a restart
+## ends a zoom.
+var _zoomed := {}
 ## The compiled keymap (`Keymap.build`): the action table with the operator's
 ## keys.json and the plugins' key bindings applied.
 var keymap := {}
@@ -190,7 +196,9 @@ func _ready() -> void:
 	_set_tilt()
 	feed.changed.connect(_on_terminals)
 	# A strip column's width is a share of the window, so its holds follow it.
-	get_viewport().size_changed.connect(func(): _relayout(feed.terminals))
+	get_viewport().size_changed.connect(func():
+		_relayout(feed.terminals)
+		_frame_zoomed())
 	feed.down.connect(func(reason): feed_note = reason)
 	ui.state.connect(func(text): factory_note = "" if text == "live" else "foreman: " + text)
 	ui.stream("Factory", null, _on_factory, func(why): factory_note = "Factory: " + why)
@@ -207,10 +215,12 @@ func _ready() -> void:
 	# with the place it belongs to.
 	plugins.world = $Flat/PluginWorld
 	plugins.to_flat = flat_of
+	plugins.dock_status(hud, notes)
 	_make_tip()
 	plugins.connect_to($PluginClient)
 	plugins.route_input = route_plugin_key
 	plugins.keys_changed.connect(_rebuild_keymap)
+	plugins.edges_changed.connect(func(_widths): _save_settings())
 	load_keys()
 	attention.setup(self)
 	attention.settled_changed.connect(_on_settled_changed)
@@ -432,7 +442,10 @@ func _holds(terminals: Dictionary) -> Dictionary:
 	var strip := _strips_of(terminals)
 	var window := get_viewport_rect().size * _screen_scale()
 	var grids := FloorPlan.strip_grids(strip["columns"], strip["kids"], terminals, window, func(px: Vector2) -> Vector2i: return Cell.fit_grid(px, font_size, Cell.TITLE_H))
-	return held.merged(grids, true)
+	var holds := held.merged(grids, true)
+	if not _zoomed.is_empty() and terminals.has(_zoomed["address"]):
+		holds[Terminals.key_of(terminals[_zoomed["address"]])] = _zoom_grid()
+	return holds
 
 
 ## One project's line, or {} until its drawing has arrived: the scale that
@@ -457,6 +470,8 @@ func _belt_of(name: String, drawing: Dictionary, rows: float) -> Dictionary:
 func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	terminals = attention.without_settled(terminals)
 	var standing := _on_floor(terminals)
+	if not _zoomed.is_empty() and not standing.has(_zoomed["address"]):
+		_end_zoom(false)
 	var holds := _holds(standing)
 	for address in cards:
 		cards[address].held = holds.get(Terminals.key_of(cards[address].record), Vector2i.ZERO)
@@ -536,9 +551,6 @@ func _apply_theme() -> void:
 	var mat := floor_rect.material as ShaderMaterial
 	mat.set_shader_parameter("floor_colour", Colours.role("floor"))
 	mat.set_shader_parameter("dot_colour", Colours.role("grid_dot"))
-	(hud.get_theme_stylebox("normal") as StyleBoxFlat).bg_color = Colours.role("panel")
-	hud.add_theme_color_override("font_color", Colours.role("label"))
-	notes.add_theme_color_override("font_color", Colours.role("label"))
 
 
 ## Every project the floor has a region for: the ones with a terminal come from
@@ -954,9 +966,12 @@ func set_font_size(font: int) -> void:
 	_font_note_until = Time.get_ticks_msec() + int(FONT_NOTE_S * 1000.0)
 	if font == font_size:
 		return
+	# The zoomed card's size is the window's; the size it goes back to is the
+	# zoom's to keep.
+	var zoomed: String = _zoomed.get("address", "")
 	for address in cards:
 		var key: String = Terminals.key_of(cards[address].record)
-		if not _kept.has(key):
+		if address != zoomed and not _kept.has(key):
 			_kept[key] = cards[address].size()
 	font_size = font
 	_save_settings()
@@ -964,6 +979,8 @@ func set_font_size(font: int) -> void:
 		var card: Node2D = cards[address]
 		var key: String = Terminals.key_of(card.record)
 		card.font_size = font_size
+		if address == zoomed:
+			continue
 		# No window cap: the card keeps the size it has, even one the canvas
 		# did not size (a terminal larger than the window fits at its own grid).
 		var grid := Cell.grid_for(_kept[key] - Vector2(0, Cell.TITLE_H), font_size)
@@ -975,6 +992,7 @@ func set_font_size(font: int) -> void:
 			card.held = grid
 	_save_view()
 	_relayout(feed.terminals)
+	_frame_zoomed()
 
 
 ## The most cols x rows a terminal may have: what fits the window at the
@@ -1351,6 +1369,8 @@ func _run_action(action: String, card: String) -> void:
 			_edit_strip(card, func(columns, root): return FloorPlan.cycle_width(columns, root))
 		"maximise":
 			_edit_strip(card, func(columns, root): return FloorPlan.maximise(columns, root))
+		"zoom_card":
+			toggle_zoom(typing_card if typing_card != "" else card)
 		"zoom_in":
 			_zoom_at(1.25, get_viewport_rect().size * 0.5)
 		"zoom_out":
@@ -1749,6 +1769,68 @@ func _project_header_at(at: Vector2) -> String:
 	return ""
 
 
+# --- zoom ------------------------------------------------------------------
+
+## Zooms `address` to fill the window under the top bar, as tmux zooms a
+## pane: its terminal is resized to the grid that fits there, the camera
+## stands at 1:1 with the card's corner under the bar, and the HUD keeps
+## only the top bar and the overlay. A second call, on any card, unzooms:
+## the card takes back the grid it had and the camera its place. A card
+## that showed its terminal's own grid is held at that grid afterwards,
+## because only a plain attach resizes the terminal back.
+func toggle_zoom(address: String) -> void:
+	if not _zoomed.is_empty():
+		_end_zoom(true)
+		_relayout(feed.terminals)
+		return
+	if not cards.has(address):
+		return
+	var key: String = Terminals.key_of(cards[address].record)
+	_zoomed = {
+		"address": address,
+		"size": cards[address].size(),
+		"follows": not _holds(_on_floor(attention.without_settled(feed.terminals))).has(key),
+		"camera": [goal_zoom, goal_pos],
+	}
+	plugins.zoomed = true
+	_relayout(feed.terminals)
+	_frame_zoomed()
+
+
+## Ends the zoom: the HUD and the camera come back. With `restore`, the card
+## takes back the size it had, at the font size now: a hold of the
+## operator's is set to it, and so is a card that followed its terminal.
+## Without, the card left the floor or another client sized its terminal,
+## which wins. The caller lays the floor out again.
+func _end_zoom(restore: bool) -> void:
+	var was := _zoomed
+	_zoomed = {}
+	plugins.zoomed = false
+	var key: String = Terminals.key_of(cards[was["address"]].record) if cards.has(was["address"]) else ""
+	if restore and key != "" and (was["follows"] or held.has(key)):
+		held[key] = Cell.grid_for(was["size"] - Vector2(0, Cell.TITLE_H), font_size)
+		_save_view()
+	goal_zoom = was["camera"][0]
+	goal_pos = was["camera"][1]
+	anchor = null
+
+
+## The grid that fills the window under the top bar at the 1:1 zoom, where a
+## world unit is a screen pixel.
+func _zoom_grid() -> Vector2i:
+	var area := (get_viewport_rect().size - Vector2(0, plugins.top_height())) * _screen_scale()
+	return Cell.grid_for(area - Vector2(0, Cell.TITLE_H), font_size)
+
+
+## Stands the camera at 1:1 with the zoomed card's corner under the top bar.
+func _frame_zoomed() -> void:
+	if _zoomed.is_empty() or not places.has(_zoomed["address"]):
+		return
+	goal_zoom = 1.0 / _screen_scale()
+	goal_pos = _pos_holding(places[_zoomed["address"]].position, Vector2(0, plugins.top_height()), goal_zoom)
+	anchor = null
+
+
 # --- resizing and closing --------------------------------------------------
 
 func _finish_resize() -> void:
@@ -1771,6 +1853,8 @@ func _finish_resize() -> void:
 ## it, and its strip column lets go of its width (`_let_go_widths`). This
 ## runs inside `_on_terminals`, whose relayout places the card.
 func _on_released(address: String) -> void:
+	if _zoomed.get("address", "") == address:
+		_end_zoom(false)
 	held.erase(Terminals.key_of(cards[address].record))
 	_kept.erase(Terminals.key_of(cards[address].record))
 	_released.append(address)
@@ -1829,19 +1913,24 @@ func _load_view() -> void:
 			held[key] = Vector2i(int(g[0]), int(g[1]))
 
 
-## user://settings.json: { font_size }. Kept apart from layout.json, whose
-## holds go with their terminals.
+## user://settings.json: { font_size, edges: { slot: width } }, the edge
+## lists' widths as the operator dragged them. Kept apart from layout.json,
+## whose holds go with their terminals.
 func _load_settings() -> void:
 	if not FileAccess.file_exists(SETTINGS_FILE):
 		return
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_FILE))
-	if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("font_size")) in [TYPE_INT, TYPE_FLOAT]:
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	if typeof(parsed.get("font_size")) in [TYPE_INT, TYPE_FLOAT]:
 		font_size = clampi(int(parsed["font_size"]), Bands.FONT_MIN, Bands.FONT_MAX)
+	if typeof(parsed.get("edges")) == TYPE_DICTIONARY:
+		plugins.set_edge_widths(parsed["edges"])
 
 
 func _save_settings() -> void:
 	var file := FileAccess.open(SETTINGS_FILE, FileAccess.WRITE)
-	file.store_string(JSON.stringify({ "font_size": font_size }))
+	file.store_string(JSON.stringify({ "font_size": font_size, "edges": plugins.edge_widths }))
 
 
 func _save_view() -> void:
@@ -1888,6 +1977,8 @@ func _update_hud() -> void:
 		status.append("%s …  (a key for the prefix; %s again types it)" % [keymap["prefix"]["chord"], keymap["prefix"]["chord"]])
 	status.append("%d terminals in %d projects   %d live   %d%%   font %d%s" % [
 		feed.terminals.size(), project_boxes.size(), live, roundi(zoom * 100.0), font_size, "   CRT" if crt else ""])
+	if not _zoomed.is_empty():
+		status.append("zoomed  (%s back)" % first_key("zoom_card"))
 	if typing_card != "":
 		status.append("typing into %s" % Terminals.title_of(cards[typing_card].record))
 	elif cards.has(selected):
@@ -1895,9 +1986,6 @@ func _update_hud() -> void:
 	elif selection.get("_tag") == "Task":
 		status.append("selected task %s" % selection["id"])
 	hud.text = "   ·   ".join(status)
-	# The status label grows leftward from its right anchor; the plugins'
-	# part of the top bar ends a gap before its text.
-	plugins.reserve_top(-hud.offset_right + hud.get_minimum_size().x + 16.0)
 
 	var lines: Array = keys_errors.duplicate()
 	if Time.get_ticks_msec() < _font_note_until:
