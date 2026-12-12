@@ -24,7 +24,7 @@ func _init() -> void:
 	DirAccess.remove_absolute(out)
 	var name := "canvas-typing-test-%d" % OS.get_process_id()
 	var started := []
-	OS.execute("hc", PackedStringArray(["run", "--bg", "--json", "--no-parent", "--name", name, "--",
+	OS.execute("hc", PackedStringArray(["run", "--bg", "--json", "--no-parent", "--rm", "--name", name, "--", ProjectSettings.globalize_path("res://scripts/deadline"),
 		"sh", "-c", "head -n 1 > '%s'; sleep 30" % out]), started)
 	var record := hc_get(name)
 	var address: String = record.get("address", "")
@@ -86,7 +86,6 @@ func _init() -> void:
 	check("card still watches", card.is_live())
 
 	OS.execute("hc", PackedStringArray(["kill", address]))
-	OS.execute("hc", PackedStringArray(["rm", address]))
 	print("typing: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 

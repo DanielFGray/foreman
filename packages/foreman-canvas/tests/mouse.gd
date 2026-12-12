@@ -58,7 +58,6 @@ func _init() -> void:
 
 	for address in addresses:
 		OS.execute("hc", PackedStringArray(["kill", address]))
-		OS.execute("hc", PackedStringArray(["rm", address]))
 	print("mouse: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -236,7 +235,7 @@ func wheel(at: Vector2, index: MouseButton) -> InputEventMouseButton:
 
 func start(name: String, script: String) -> Dictionary:
 	var out := []
-	OS.execute("hc", PackedStringArray(["run", "--bg", "--json", "--no-parent", "--name", name, "--", "sh", "-c", script]), out)
+	OS.execute("hc", PackedStringArray(["run", "--bg", "--json", "--no-parent", "--rm", "--name", name, "--", ProjectSettings.globalize_path("res://scripts/deadline"), "sh", "-c", script]), out)
 	var got := []
 	OS.execute("hc", PackedStringArray(["get", name, "--json"]), got)
 	var parsed = JSON.parse_string(got[0] if got.size() > 0 else "")
