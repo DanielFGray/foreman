@@ -81,6 +81,17 @@ describe("git verbs", () => {
     },
   );
 
+  test.each([
+    "foreman heavy --label x -- scripts/verify && git push",
+    "foreman heavy -- git push origin main",
+  ])("a queued run does not lift the push rule: %s", (command) => {
+    expect(judge(command, worktree)._tag).toBe("Deny");
+  });
+
+  test("a verb queued through foreman heavy is judged as the command it runs", () => {
+    expect(judge("foreman heavy --label x -- git stash", inCheckout)._tag).toBe("Deny");
+  });
+
   test("a worktree agent reaching into the checkout is denied too", () => {
     expect(judge("git -C /build/proj stash", worktree)._tag).toBe("Deny");
     expect(judge("cd /build/proj && git reset --hard", worktree)._tag).toBe("Deny");

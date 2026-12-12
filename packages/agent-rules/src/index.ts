@@ -28,24 +28,32 @@ export type Verdict =
 
 /**
  * What to do with `command`. A denial wins over everything; otherwise a
- * command with a heavy run in it is queued whole through `foreman heavy`.
+ * command with a heavy run in it is queued whole through `foreman heavy`,
+ * unless the agent already queues part of it there: a queue inside the
+ * queue would wait for the slot its own outer run holds.
  */
 export const judge = (command: string, where: Where): Verdict => {
   const segments = segmentsOf(command);
   let directory = where.directory;
   let heavy: string | undefined;
+  let queued = false;
   for (const segment of segments) {
-    const words = withoutAssignments(segment);
+    let words = withoutAssignments(segment);
     if (words[0] === "cd") {
       if (words[1] !== undefined) directory = posix.resolve(directory, words[1]);
       continue;
     }
-    if (words[0] === "foreman" && words[1] === "heavy") return { _tag: "Run" };
+    if (words[0] === "foreman" && words[1] === "heavy") {
+      // The command after `--` is what runs, and the rules judge it.
+      queued = true;
+      const end = words.indexOf("--");
+      words = end === -1 ? [] : words.slice(end + 1);
+    }
     const denial = gitDenial(words, directory, where.checkout);
     if (denial !== undefined) return { _tag: "Deny", reason: denial };
     heavy ??= heavyKind(words);
   }
-  if (heavy === undefined) return { _tag: "Run" };
+  if (heavy === undefined || queued) return { _tag: "Run" };
   const label = `--label ${where.task}-${heavy}`;
   // One simple command takes `foreman heavy` in front of its own words; an
   // assignment in front, or several commands, need a shell of their own.
