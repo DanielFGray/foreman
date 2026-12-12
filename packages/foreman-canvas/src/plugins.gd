@@ -30,6 +30,7 @@ const WORLD_PROJECT := "world.project:"
 
 ## A plugin asked the camera to fly to a project's place.
 signal pan_to(project: String)
+signal pan_to_task(project: String, id: String)
 
 ## A plugin asked for the camera at a terminal's card, and the keyboard on it.
 signal focus_terminal(address: String)
@@ -178,6 +179,8 @@ func apply(frame: Dictionary) -> void:
 		"Command":
 			var command: Dictionary = frame["command"]
 			match command["_tag"]:
+				"PanToTask":
+					pan_to_task.emit(command["project"], command["id"])
 				"PanTo":
 					pan_to.emit(command["project"])
 				"FocusTerminal":
@@ -214,6 +217,7 @@ func _open(id: String, slot: String) -> void:
 	views[id] = view
 	var project := _project_of_slot(slot)
 	if project == "":
+		view.patched.connect(func(): _place_panel(id))
 		_lists[slot].add_child(view.root)
 		_order(_lists[slot], id, view.root)
 	else:
@@ -223,6 +227,15 @@ func _open(id: String, slot: String) -> void:
 			view.close()
 			return
 		holder.add_child(view.root)
+
+
+## Keep the same controls and event bindings when a panel changes place.
+func _place_panel(id: String) -> void:
+	var view = views[id]
+	var list: Control = _lists["hud.overlay" if view.floating() else view.slot]
+	if view.root.get_parent() != list:
+		view.root.reparent(list, false)
+		_order(list, id, view.root)
 
 
 ## Stands a view in its place in a slot's list: by view id, so the order of a
@@ -501,6 +514,7 @@ func _make_slot(name: String) -> Control:
 			list.alignment = BoxContainer.ALIGNMENT_BEGIN
 			slot = _scrolling(list)
 			slot.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+			slot.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 		"hud.top":
 			slot = HBoxContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)

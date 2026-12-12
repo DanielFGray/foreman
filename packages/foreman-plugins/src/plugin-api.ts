@@ -11,7 +11,7 @@ export type {
   PluginService,
   RegisteredCommand,
 } from "./plugin-host.ts";
-export { Factory, TaskActions } from "./foreman-client.ts";
+export { Factory, TaskActions, TaskGraphs } from "./foreman-client.ts";
 export type { TaskActionFailed, TaskActionRunner } from "./foreman-client.ts";
 export { LadderEditor } from "./foreman-ladder.ts";
 export { Tracker } from "./foreman-tracker.ts";
@@ -20,6 +20,7 @@ export {
   FocusTerminal,
   PanTo,
   PanToPoint,
+  PanToTask,
   RunAction,
   Select,
   viewFor,

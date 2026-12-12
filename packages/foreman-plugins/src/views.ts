@@ -67,6 +67,11 @@ export class PanTo extends Command.Service<PanTo>()("foreman/PanTo", {
   args: { project: Schema.String },
 }) {}
 
+/** Fly to a task on the floor and select it. */
+export class PanToTask extends Command.Service<PanToTask>()("foreman/PanToTask", {
+  args: { project: Schema.String, id: Schema.String },
+}) {}
+
 /**
  * The FocusTerminal Command: fly the client's camera to a terminal's card, by
  * its hc address, and give that card the keyboard.
@@ -110,7 +115,14 @@ export class RunAction extends Command.Service<RunAction>()("foreman/RunAction",
 }) {}
 
 /** The Commands a view may issue. */
-export type ViewCommands = PanTo | FocusTerminal | Attach | PanToPoint | Select | RunAction;
+export type ViewCommands =
+  | PanTo
+  | PanToTask
+  | FocusTerminal
+  | Attach
+  | PanToPoint
+  | Select
+  | RunAction;
 
 export interface ViewSpec {
   readonly name: string;
@@ -151,6 +163,9 @@ export const viewFor = (
       Effect.provide(
         Layer.mergeAll(
           wire.layer,
+          PanToTask.toLayer(({ project, id }) =>
+            canvas.command({ _tag: "PanToTask", project, id }),
+          ),
           PanTo.toLayer(({ project }) => canvas.command({ _tag: "PanTo", project })),
           FocusTerminal.toLayer(({ address }) =>
             canvas.command({ _tag: "FocusTerminal", address }),

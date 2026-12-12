@@ -12,7 +12,11 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Stream, Option } from "effect";
+import { TechTree } from "../../foreman-plugins/plugins/tech-tree/index.ts";
+import { sample } from "../../foreman-plugins/plugins/tech-tree/sample.ts";
+import { definePlugin } from "../../foreman-plugins/src/plugin-host.ts";
+import { viewFor } from "../../foreman-plugins/src/views.ts";
 import commandCard from "../../foreman-plugins/plugins/command-card/index.ts";
 import minimap from "../../foreman-plugins/plugins/minimap/index.ts";
 import { makePluginHost } from "../../foreman-plugins/src/plugin-host.ts";
@@ -39,6 +43,28 @@ await writeFile(
 
 const program = Effect.gen(function* () {
   const host = yield* makePluginHost;
+  yield* host.load(
+    definePlugin({
+      id: "tech-tree",
+      activate: (context) =>
+        context.view(
+          viewFor("tech-tree", "hud.right", () =>
+            TechTree(
+              Stream.make(sample),
+              {
+                tasks: () => Effect.succeed([]),
+                logs: () => Effect.succeed([]),
+                supports: () => Effect.succeed({ fields: [], moves: [] }),
+                hold: () => Effect.succeed(Option.none()),
+                dispatch: () => Effect.die("Unexpected dispatch"),
+                setPriority: () => Effect.die("Unexpected edit"),
+              },
+              Stream.make(Option.some("Studio")),
+            ),
+          ),
+        ),
+    }),
+  );
   yield* host.load(minimap);
   yield* host.load(commandCard);
   yield* Effect.forkScoped(Layer.launch(pluginServer(host, port)));

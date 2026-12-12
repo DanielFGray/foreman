@@ -26,7 +26,7 @@ import {
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import type { FactoryView } from "foreman/factory-view";
 import type { ProductionQuery, ProductionView } from "foreman/production-view";
-import { type RowAction, UiContract } from "foreman/ui-contract";
+import { type RowAction, TaskGraph, UiContract } from "foreman/ui-contract";
 import { definePlugin, pluginService } from "./plugin-host.ts";
 
 /** foreman serve's UI contract socket, as its default listener serves it. */
@@ -37,6 +37,10 @@ export const DEFAULT_SERVE_URL = "ws://127.0.0.1:7341/rpc";
  * stream stays open for as long as the service is provided.
  */
 export const Factory = pluginService<Stream.Stream<FactoryView>>("foreman/Factory");
+
+export const Graph = TaskGraph.successSchema.success;
+export const TaskGraphs =
+  pluginService<Stream.Stream<typeof Graph.Type, string>>("foreman/TaskGraphs");
 
 /** Asks `foreman serve` for the production reading under a query; the failure is its reason in words. */
 export type AskProduction = (query: ProductionQuery) => Effect.Effect<ProductionView, string>;
@@ -81,6 +85,7 @@ export const Fleet = pluginService<FleetControl>("foreman/Fleet");
 
 /** What a connection to serve gives plugins while it holds. */
 interface Connection {
+  readonly graph: Stream.Stream<typeof Graph.Type, string>;
   readonly factory: Stream.Stream<FactoryView>;
   readonly production: AskProduction;
   readonly actions: TaskActionRunner;
@@ -97,12 +102,13 @@ export interface ForemanClientOptions {
 export const foremanClient = (options: ForemanClientOptions = {}) =>
   definePlugin({
     id: "foreman-client",
-    provide: [Factory, Production, TaskActions, Fleet],
+    provide: [Factory, TaskGraphs, Production, TaskActions, Fleet],
     activate: (context) =>
       keepConnected(options, (connection) =>
         context
           .provide(Factory, connection.factory)
           .pipe(
+            Effect.andThen(context.provide(TaskGraphs, connection.graph)),
             Effect.andThen(context.provide(Production, connection.production)),
             Effect.andThen(context.provide(TaskActions, connection.actions)),
             Effect.andThen(context.provide(Fleet, connection.fleet)),
@@ -166,6 +172,7 @@ const connectOnce = (
       Effect.scoped(
         use({
           factory: stream,
+          graph: client.TaskGraph({ projects: [] }).pipe(Stream.mapError((error) => error.message)),
           production: (query) =>
             client
               .Production(query)

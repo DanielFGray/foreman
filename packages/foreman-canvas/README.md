@@ -202,6 +202,27 @@ not a fork build.
   terminal's rows, colour fringing and a vignette. It works on the whole
   screen image because the screen is a texture.
 
+## Task tree
+
+Include `tech-tree`, `foreman-client` and `foreman-tracker` in the plugin
+host's `plugins.json` list. Open **Tech tree** on the right. It starts on
+the focused project, or the project first in the queue if there is no focus.
+Use **Projects** to add or remove projects or show them all. The numbers
+after `#` are positions in the fleet queue, so filtering can leave gaps.
+
+**Epic lanes** runs from prerequisites on the left to dependent tasks on the
+right. **Priority** puts prerequisites above their dependents and sorts each
+depth from high to low priority. Select **Ready queue** for dispatch order.
+Use the arrows to move the view and **Center** to return to the ready tasks.
+**Dock** moves the tree to the right edge. **Float** brings it back over the floor.
+
+Hover over a task for its title and status. Click to see its children,
+description and log, change priority or dispatch a queued task. **Fly to task**
+selects it and moves to its pipeline dot, or to its project when it has no dot.
+
+To capture the two layouts with sample data, set `TREE_SCREENSHOTS` to an
+existing absolute directory and run `bun tools/hud-check.ts`.
+
 ## Controls
 
 Keys below are the defaults of the keymap; `keys.json` rebinds any of them.
