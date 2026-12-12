@@ -8,13 +8,14 @@
  * It lives in the plugin host, which runs once per machine, so one process
  * notifies once however many canvases are open, and notifies with no canvas
  * open. The canvas draws the marks on cards and lots, hides settled cards and
- * binds the J key itself (`src/attention.gd`). To turn the alerts off, leave
- * the plugin out of `plugins.json`.
+ * binds the J key itself (`src/attention.gd`). Desktop alerts follow the live
+ * options in `options.json`.
  */
 import { Effect, Schema, Stream } from "effect";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
+import { readAlerts } from "foreman/alerts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { FocusTerminal, viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
@@ -80,21 +81,34 @@ export interface Announcer {
 const SOUND = { blocked: "dialog-warning", done: "complete" } as const;
 
 /** Runs `notify-send` and `canberra-gtk-play`; a desktop without them stays silent. */
-export const desktopAnnouncer: Announcer = {
+export const desktopAnnouncer = (
+  run: (argv: string[]) => void = launch,
+  directory?: string,
+): Announcer => ({
   raise: (item) => {
-    const what = item.urgency === "blocked" ? "needs you" : "finished";
-    for (const argv of [
-      ["notify-send", "--app-name=foreman", `foreman: ${item.title} ${what}`, item.address],
-      ["canberra-gtk-play", "--id", SOUND[item.urgency]],
-    ]) {
-      try {
-        Bun.spawn(argv, { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
-      } catch {
-        // The program is not installed: nothing to announce with.
-      }
+    const { notifications, sounds } = readAlerts(directory);
+    if (notifications) {
+      const what = item.urgency === "blocked" ? "needs you" : "finished";
+      run([
+        "notify-send",
+        "--app-name=foreman",
+        "--hint=boolean:suppress-sound:true",
+        "--",
+        `foreman: ${item.title} ${what}`,
+        item.address,
+      ]);
     }
+    if (sounds) run(["canberra-gtk-play", "--id", SOUND[item.urgency]]);
   },
-};
+});
+
+function launch(argv: string[]) {
+  try {
+    Bun.spawn(argv, { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+  } catch {
+    // A missing desktop program must not stop the other channel or the waiting list.
+  }
+}
 
 /**
  * The lines of `hc events --json`, forever: when hc ends the stream (a server
@@ -164,6 +178,6 @@ export default definePlugin({
         SubscriptionRef.changes(waiting),
       );
       yield* context.view(viewOf("list", "hud.right", AttentionList(items)));
-      yield* watch(hcLines, waiting, desktopAnnouncer).pipe(Effect.forkScoped);
+      yield* watch(hcLines, waiting, desktopAnnouncer()).pipe(Effect.forkScoped);
     }),
 });
