@@ -27,15 +27,11 @@ const hasShortLimit = (line: string) =>
 const MARKER = /fixed wait:/;
 
 const roots = ["foreman/src", "foreman-plugins/src", "foreman-plugins/plugins", "foreman-ui/test"];
-// The tasks panel replaces this plugin, so its tests are not worth reworking.
-const SKIPPED = /\/plugins\/task-list\//;
-
 const hits = async () => {
   const packages = join(import.meta.dir, "..", "..");
   const found: Array<string> = [];
   for (const root of roots) {
     for await (const path of new Bun.Glob("**/*.test.{ts,tsx,js}").scan(join(packages, root))) {
-      if (SKIPPED.test(`/${root}/${path}`)) continue;
       const file = `${root}/${path}`;
       if (file.endsWith("fixed-waits.test.ts")) continue;
       const lines = (await Bun.file(join(packages, file)).text()).split("\n");

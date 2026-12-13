@@ -2,11 +2,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
+import { until } from "foreman/test-wait";
 import {
   SHELL,
   exec,
   labelsOf,
   openTerminal,
+  placementOf,
   programsOf,
   readHarnesses,
   runArgv,
@@ -129,6 +131,12 @@ describe.skipIf(!hcAvailable)("against hc", () => {
       ]),
     ).address as string;
     started.push(first);
+    // `hc run --bg` answers with the address; the listing may not show the
+    // terminal, or its labels, until hc has registered it.
+    await until(
+      async () => (await placementOf(project, directory)) !== undefined,
+      "hc to list the project's terminal",
+    );
 
     const address = await openTerminal({ project, directory, program: SHELL });
     started.push(address);

@@ -1,4 +1,5 @@
 import { world } from "foreman/scratch-demo-world";
+import { until as untilTrue } from "foreman/test-wait";
 import { connectionAt } from "tasks";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Context, Effect, Exit, Layer, Option, Scope, Stream, SubscriptionRef } from "effect";
@@ -76,10 +77,7 @@ const mounted = async (options: {
   };
   const texts = () =>
     ops.flatMap((op) => (op._tag === "Text" || op._tag === "SetText" ? op.text.split("\n") : []));
-  const until = async (check: () => boolean) => {
-    for (let waited = 0; waited < 5000 && !check(); waited += 25) await Bun.sleep(25);
-    expect(check()).toBe(true);
-  };
+  const until = (check: () => boolean) => untilTrue(check);
   const button = (title: string) =>
     nodes().find((node) => node.tag === "button" && textOf(node) === title);
   /** The selects whose first option is `title`. */
@@ -198,7 +196,7 @@ describe("tasks panel", () => {
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
-  }, 30_000);
+  });
 
   test("the graph's nodes select, and the list keeps the filter and the selection", async () => {
     const scope = Scope.makeUnsafe();
@@ -273,7 +271,7 @@ describe("tasks panel", () => {
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
-  }, 30_000);
+  });
 
   test("follows the camera's project, keeps the pinned ones, and shows every project with neither", async () => {
     const scope = Scope.makeUnsafe();
@@ -328,5 +326,5 @@ describe("tasks panel", () => {
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
-  }, 30_000);
+  });
 });
