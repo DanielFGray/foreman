@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { Runs } from "tasks";
 import { SqlClient } from "effect/sql";
 import {
+  addAlias,
   addRow,
   moveRow,
   parseRows,
@@ -207,6 +209,52 @@ describe("the registry ladder", () => {
         const broken = [rows[0]!, { ...rows[1]!, rung: null as unknown as string }];
         yield* Effect.flip(writeRows(broken));
         expect((yield* readRows).map((row) => row.rung)).toEqual(["cheap", "strong", "promo"]);
+      }),
+    ));
+});
+
+describe("model aliases", () => {
+  const spelling = "opencode/sonnet-5.5";
+  const target = "opencode/claude-sonnet-5";
+
+  test("files the runs of a spelling under the model, keeps the spelling, and folds its row", () =>
+    withStore(
+      rig,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const runs = yield* Runs;
+        yield* sql`INSERT INTO models(model, provider, pool, harness, limit_scope)
+          VALUES (${spelling}, 'opencode', 'OpenCode Zen', 'opencode', 'pool')`;
+        yield* runs.openRun({
+          project: "p",
+          task: "ts-1",
+          slice: "a slice",
+          kind: "opencode",
+          pool: "OpenCode Zen",
+          model: spelling,
+          rung: "strong",
+          node: "author",
+          work: "build",
+        });
+        const rewritten = yield* addAlias(spelling, target);
+        const filed = yield* sql`SELECT model, raw_model FROM runs`;
+        const listed = yield* sql`SELECT model FROM models WHERE model = ${spelling}`;
+        expect(rewritten).toBe(1);
+        expect(filed).toEqual([{ model: target, raw_model: spelling }]);
+        expect(listed).toEqual([]);
+      }),
+    ));
+
+  test("refuses a spelling a rung still launches, an unlisted target, and itself", () =>
+    withStore(
+      rig,
+      Effect.gen(function* () {
+        const onRung = yield* Effect.flip(addAlias("opencode/deepseek-v4-pro", target));
+        expect(onRung.detail).toMatch(/still the model of cheap/);
+        const unlisted = yield* Effect.flip(addAlias("x", "no-such-model"));
+        expect(unlisted.detail).toMatch(/no row in the models table/);
+        const same = yield* Effect.flip(addAlias("x", "x"));
+        expect(same.detail).toMatch(/itself/);
       }),
     ));
 });

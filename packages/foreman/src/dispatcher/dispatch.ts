@@ -44,6 +44,7 @@ export const makeDispatch = Effect.gen(function* () {
     routeOf,
     baseOf,
     tipOf,
+    rangeBetween,
     drawingOf,
     trunkNameOf,
   } = yield* makeWorkspaces;
@@ -297,7 +298,15 @@ export const makeDispatch = Effect.gen(function* () {
     // The run records the tip the reviewer is about to read: its approval
     // is about this commit until the reviewer names its exit, which records
     // the tip it names it on.
-    yield* record(task, { _tag: "ReviewStarted", run: runFor(task, rung, block, tip) }, undefined);
+    yield* record(
+      task,
+      {
+        _tag: "ReviewStarted",
+        run: runFor(task, rung, block, tip),
+        range: yield* rangeBetween(project, base, tip),
+      },
+      undefined,
+    );
     const agent = yield* instrumentRun(
       task,
       rung,

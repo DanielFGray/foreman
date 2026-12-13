@@ -45,6 +45,7 @@ export const makeCommands = Effect.gen(function* () {
     projectFor,
     tipOf,
     baseOf,
+    rangeBetween,
     authorBaseOf,
     trunkNameOf,
     briefAgeOf,
@@ -338,7 +339,12 @@ export const makeCommands = Effect.gen(function* () {
           }
           const project = yield* projectFor(task.project);
           const commit = project ? yield* tipOf(task, project) : undefined;
-          yield* record(task, { _tag: "ExitNamed", exit: exit.id, commit, notes }, pipeline);
+          // A reviewer reads the author's commits, it writes none.
+          const range =
+            project && open.run.role === "author"
+              ? yield* rangeBetween(project, yield* baseOf(task, project), commit)
+              : undefined;
+          yield* record(task, { _tag: "ExitNamed", exit: exit.id, commit, notes, range }, pipeline);
           return { _tag: "Named", block: block.id, commit } as const;
         }),
       ),

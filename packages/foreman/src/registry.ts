@@ -116,6 +116,8 @@ const ModelRow = Schema.Struct({
 });
 
 const ModelIdRow = Schema.Struct({ model: Schema.String });
+const AliasRow = Schema.Struct({ alias: Schema.String, model: Schema.String });
+const SeatRow = Schema.Struct({ seat: Schema.String });
 
 const PoolRow = Schema.Struct({ pool: Schema.String, harness: Schema.String });
 
@@ -292,6 +294,84 @@ export class Registry extends Context.Service<Registry>()("Registry", {
         );
       }).pipe(storeStep("adding a model"));
 
+    /**
+     * Makes `alias` another spelling of `model`: the runs filed under it are
+     * rewritten to the model's one name, keeping the spelling in `raw_model`,
+     * and runs written later are filed under it too (`Runs.openRun`). The
+     * target is the name the ladder and reviewers launch, so a spelling that
+     * a rung or reviewer still names is refused: point them at the target
+     * first. A models row of the same spelling is folded into the target: its
+     * price moves when the target has none, and the row is removed, so one
+     * name is not both a model and an alias. One transaction. Answers how many
+     * runs were rewritten.
+     */
+    const addAlias = (alias: string, model: string) =>
+      Effect.gen(function* () {
+        if (alias === model) {
+          return yield* new Refused({ detail: `${alias} cannot be an alias of itself` });
+        }
+        const known = new Set(
+          (yield* sql`SELECT model FROM models`.pipe(Effect.flatMap(rowsOf(ModelIdRow)))).map(
+            (row) => row.model,
+          ),
+        );
+        if (!known.has(model)) {
+          return yield* new Refused({
+            detail: `${model} has no row in the models table; an alias names a listed model`,
+          });
+        }
+        const aliases = yield* sql`SELECT alias, model FROM aliases`.pipe(
+          Effect.flatMap(rowsOf(AliasRow)),
+        );
+        if (aliases.some((row) => row.alias === model)) {
+          return yield* new Refused({
+            detail: `${model} is itself an alias; name the model it spells`,
+          });
+        }
+        const existing = aliases.find((row) => row.alias === alias);
+        if (existing !== undefined && existing.model !== model) {
+          return yield* new Refused({
+            detail: `${alias} is already an alias of ${existing.model}`,
+          });
+        }
+        if (aliases.some((row) => row.model === alias)) {
+          return yield* new Refused({
+            detail: `${alias} is the target of another alias; alias those to ${model} first`,
+          });
+        }
+        const seats = yield* sql`
+          SELECT rung AS seat FROM ladder WHERE model = ${alias}
+          UNION ALL SELECT reviewer AS seat FROM reviewers WHERE model = ${alias}`.pipe(
+          Effect.flatMap(rowsOf(SeatRow)),
+        );
+        if (seats.length > 0) {
+          return yield* new Refused({
+            detail: `${alias} is still the model of ${seats.map((row) => row.seat).join(", ")}; move them to ${model} first`,
+          });
+        }
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* sql`INSERT OR IGNORE INTO aliases (alias, model) VALUES (${alias}, ${model})`;
+            const priced =
+              yield* sql`SELECT model FROM prices WHERE model IN (${alias}, ${model})`.pipe(
+                Effect.flatMap(rowsOf(ModelIdRow)),
+              );
+            if (priced.some((row) => row.model === alias)) {
+              if (priced.some((row) => row.model === model)) {
+                yield* sql`DELETE FROM prices WHERE model = ${alias}`;
+              } else {
+                yield* sql`UPDATE prices SET model = ${model} WHERE model = ${alias}`;
+              }
+            }
+            yield* sql`DELETE FROM models WHERE model = ${alias}`;
+            const rewritten = yield* sql`UPDATE runs
+              SET raw_model = coalesce(raw_model, model), model = ${model}
+              WHERE model = ${alias} RETURNING id`;
+            return rewritten.length;
+          }),
+        );
+      }).pipe(storeStep("adding an alias"));
+
     /** Adds a reviewer. Its model must have a row, and its name must be new. */
     const addReviewer = (reviewer: NewReviewer) =>
       Effect.gen(function* () {
@@ -453,6 +533,7 @@ export class Registry extends Context.Service<Registry>()("Registry", {
       readModels,
       poolOf,
       addModel,
+      addAlias,
       readReviewers,
       addReviewer,
       setReviewerThinking,
@@ -493,6 +574,10 @@ export const readModels = Registry.use((registry) => registry.readModels);
 
 /** Adds a model, creating its pool when missing. */
 export const addModel = (entry: NewModel) => Registry.use((registry) => registry.addModel(entry));
+
+/** Makes `alias` another spelling of `model`, and files its runs under `model`. */
+export const addAlias = (alias: string, model: string) =>
+  Registry.use((registry) => registry.addAlias(alias, model));
 
 /** The reviewers, by name; a reviewer whose model is retired is left out. */
 export const readReviewers = Registry.use((registry) => registry.readReviewers);

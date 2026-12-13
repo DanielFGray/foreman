@@ -7,11 +7,27 @@ import { SqlClient } from "effect/sql";
 import { connectionAt, store } from "./connection.ts";
 import { Ending, isExit } from "./endings.ts";
 import { TaskEvent } from "./item.ts";
+import {
+  CommitRange,
+  type CommitRangeInput,
+  commitsOfRun,
+  runsOfCommit,
+  unrecordedCommits,
+  writeRange,
+} from "./run-commits.ts";
 import { AGENT_WORK, AUTHOR_WORK, DEFECT_KINDS, OUTCOMES, WORK } from "./run-values.ts";
 import { Tasks, TaskError } from "./store.ts";
 import { formatGo, parseStored } from "./time.ts";
 
 export { Ending, isExit } from "./endings.ts";
+export {
+  CommitRange,
+  type CommitRangeInput,
+  type CommitRun,
+  type RunCommits,
+  type RunCommit,
+  type UnrecordedCommit,
+} from "./run-commits.ts";
 
 /** A check run is written closed: its command exited 0, or it did not. */
 export const CHECK_ENDINGS = ["passed", "failed"] as const;
@@ -128,6 +144,8 @@ export const HandRun = S.Struct({
   reportAccurate: S.Boolean,
   notes: S.OptionFromOptional(S.String),
   defects: S.Array(S.Struct({ kind: DefectKind, detail: S.String })),
+  /** The commits the agent wrote, read from its worktree. */
+  range: S.OptionFromOptional(CommitRange),
 });
 export type HandRun = typeof HandRun.Type;
 export type HandRunInput = typeof HandRun.Encoded;
@@ -177,6 +195,8 @@ export const RoleEndings = S.Struct({
   author: S.OptionFromOptional(Ending),
   review: S.OptionFromOptional(Ending),
   commit: S.OptionFromOptional(S.String),
+  /** The commits an author run that named no exit wrote, read at its tip. */
+  range: S.OptionFromOptional(CommitRange),
 });
 export type RoleEndings = typeof RoleEndings.Type;
 export type RoleEndingsInput = typeof RoleEndings.Encoded;
@@ -192,6 +212,8 @@ export const ExitRecord = S.Struct({
   commit: S.OptionFromOptional(S.String),
   /** What the agent wrote with its exit, such as a reviewer's findings. A second exit replaces it, so absent clears it. */
   notes: S.OptionFromOptional(S.String),
+  /** The commits an author's exit names, from its fork point to the tip. Absent for a reviewer's exit, which wrote none. */
+  range: S.OptionFromOptional(CommitRange),
 });
 export type ExitRecord = typeof ExitRecord.Type;
 export type ExitRecordInput = typeof ExitRecord.Encoded;
@@ -349,6 +371,7 @@ const recordOf = ({
 const sqliteTime = (date: Date): string => date.toISOString().slice(0, 19).replace("T", " ");
 
 const IdRow = S.Struct({ id: S.Int });
+const ModelRow = S.Struct({ model: S.String });
 const OpenRow = S.Struct({ id: S.Int, work: Work });
 const OpenEndingRow = S.Struct({ ending: S.OptionFromNullOr(Ending) });
 const RoundsRow = S.Struct({ rounds: S.Int });
@@ -404,14 +427,36 @@ export class Runs extends Context.Service<Runs>()("Runs", {
     const ofRole = (role: Role) =>
       role === "author" ? sql.in("work", AUTHOR_WORK) : sql`work = ${role}`;
 
+    /** Runs a `run-commits` query on this service's connection. */
+    const inStore = <A, E>(query: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+      query.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+
+    /**
+     * The model's one name, and the spelling the harness launched under when
+     * that differs. An alias spells a model the registry knows by another name,
+     * so a run is filed under the target and every count of the model reads one.
+     */
+    const nameOf = (spelling: string) =>
+      sql`SELECT model FROM aliases WHERE alias = ${spelling}`.pipe(
+        Effect.flatMap(rowsOf(ModelRow)),
+        Effect.map((rows) => {
+          const found = Option.fromIterable(rows);
+          return Option.match(found, {
+            onNone: () => ({ model: spelling, raw: null }),
+            onSome: (row) => ({ model: row.model, raw: spelling }),
+          });
+        }),
+      );
+
     /** Opens a run: it has a start and no end. Answers the new run's id. */
     const openRun = (input: NewRunInput) =>
       Effect.gen(function* () {
         const run = yield* S.decodeEffect(NewRun)(input).pipe(Effect.orDie);
+        const name = yield* nameOf(run.model);
         const rows = yield* sql`INSERT INTO runs
-          (project, task, slice, kind, pool, model, rung, node, work, "commit", base, rounds, size,
+          (project, task, slice, kind, pool, model, raw_model, rung, node, work, "commit", base, rounds, size,
            evidence, started_at, closed_at, outcome)
-          VALUES (${run.project}, ${run.task}, ${run.slice}, ${run.kind}, ${run.pool}, ${run.model},
+          VALUES (${run.project}, ${run.task}, ${run.slice}, ${run.kind}, ${run.pool}, ${name.model}, ${name.raw},
                   ${Option.getOrNull(run.rung)}, ${run.node}, ${run.work},
                   ${Option.getOrNull(run.commit)}, ${Option.getOrNull(run.base)},
                   ${Option.getOrNull(run.rounds)}, ${Option.getOrNull(run.size)},
@@ -450,7 +495,12 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      * named on; `ending` and `commit` are written only when it named none. A
      * review run keeps the tip it opened with. Fails when the run is not open.
      */
-    const settle = (id: number, ending: Ending, commit: Option.Option<string>) =>
+    const settle = (
+      id: number,
+      ending: Ending,
+      commit: Option.Option<string>,
+      range: Option.Option<CommitRange> = Option.none(),
+    ) =>
       Effect.gen(function* () {
         const open = yield* sql`SELECT ending FROM runs
           WHERE id = ${id} AND closed_at IS NULL`.pipe(Effect.flatMap(rowsOf(OpenEndingRow)));
@@ -467,6 +517,9 @@ export class Runs extends Context.Service<Runs>()("Runs", {
           SET ending = ${closing}, outcome = ${outcomeOf(closing)},
               "commit" = coalesce(${tip}, "commit"), closed_at = datetime('now')
           WHERE id = ${id}`;
+        // The range is the tip's own, so it is kept only when the tip is: an
+        // exit the agent named already recorded the range it wrote.
+        if (tip !== null && Option.isSome(range)) yield* inStore(writeRange(id, range.value));
       });
 
     const closeRun = (id: number, input: RunCloseInput) =>
@@ -552,12 +605,14 @@ export class Runs extends Context.Service<Runs>()("Runs", {
             notes = ${Option.getOrNull(exit.notes)}
           WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
                         AND work <> 'check')
-          RETURNING id`;
-        if (changed.length === 0)
+          RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
+        const run = changed[0];
+        if (run === undefined)
           return yield* new TaskError({
             id: task,
             detail: `${task} has no open run to name ${exit.ending} on`,
           });
+        if (Option.isSome(exit.range)) yield* inStore(writeRange(run.id, exit.range.value));
       });
 
     const recordExit = (task: string, input: ExitRecordInput) =>
@@ -680,7 +735,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
           } else if (role === "author") {
             yield* Option.match(endings.author, {
               onNone: () => Effect.void,
-              onSome: (ending) => settle(id, ending, endings.commit),
+              onSome: (ending) => settle(id, ending, endings.commit, endings.range),
             });
           }
         }
@@ -769,11 +824,12 @@ export class Runs extends Context.Service<Runs>()("Runs", {
     const recordHandRun = (input: HandRunInput) =>
       Effect.gen(function* () {
         const run = yield* S.decodeEffect(HandRun)(input).pipe(Effect.orDie);
+        const name = yield* nameOf(run.model);
         const rows = yield* sql`INSERT INTO runs
-          (project, task, slice, kind, pool, model, work, outcome, started_at, closed_at,
+          (project, task, slice, kind, pool, model, raw_model, work, outcome, started_at, closed_at,
            rounds, size, report_accurate, notes)
           VALUES (${run.project}, ${run.task}, ${run.slice}, ${run.kind}, ${run.pool},
-                  ${run.model}, ${run.work}, ${run.outcome},
+                  ${name.model}, ${name.raw}, ${run.work}, ${run.outcome},
                   ${formatGo(run.startedAt)}, ${formatGo(run.closedAt)},
                   ${run.rounds}, ${run.size}, ${run.reportAccurate ? 1 : 0},
                   ${Option.getOrNull(run.notes)})
@@ -783,12 +839,28 @@ export class Runs extends Context.Service<Runs>()("Runs", {
           yield* sql`INSERT INTO defects (run_id, kind, detail)
             VALUES (${created.id}, ${defect.kind}, ${defect.detail})`;
         }
+        if (Option.isSome(run.range)) yield* inStore(writeRange(created.id, run.range.value));
         return created.id;
       }).pipe(sql.withTransaction);
+
+    /**
+     * Records the commits a run wrote when its range is only now known: the
+     * backfill of a run recorded before ranges were kept.
+     */
+    const recordCommits = (runId: number, input: CommitRangeInput) =>
+      S.decodeEffect(CommitRange)(input).pipe(
+        Effect.orDie,
+        Effect.flatMap((range) => inStore(writeRange(runId, range))),
+      );
 
     return {
       openRun,
       recordHandRun,
+      recordCommits,
+      commitsOfRun: (runId: number) => inStore(commitsOfRun(runId)),
+      runsOfCommit: (prefix: string, patchIds: ReadonlyArray<string>) =>
+        inStore(runsOfCommit(prefix, patchIds)),
+      unrecordedCommits: inStore(unrecordedCommits(AUTHOR_WORK)),
       recordCheck,
       recordVerdict,
       closeRun,

@@ -12,7 +12,7 @@ import {
 import type { ModelWrite } from "./models-board.ts";
 import { reviewersAdd, reviewersRemove, reviewersThinking } from "./reviewers-command.ts";
 import { ModelCatalog } from "./model-candidates.ts";
-import { addModel, readModels } from "./registry.ts";
+import { addAlias, addModel, readModels } from "./registry.ts";
 
 /**
  * `foreman models`: seed and list the registry's models table.
@@ -37,7 +37,7 @@ export const modelsCommand = Command.make(
     }),
 ).pipe(
   Command.withDescription("List the models the registry knows"),
-  Command.withSubcommands([add(), candidates()]),
+  Command.withSubcommands([add(), alias(), candidates()]),
 );
 
 /** The account a model's seats spend, or who holds its login and why that login was unread. */
@@ -91,6 +91,34 @@ export const modelsWrite = (write: ModelWrite) =>
         Effect.asVoid,
       ),
   });
+
+/**
+ * `foreman models alias`: another spelling of one model. A harness reports the
+ * model it ran under its own name (`sonnet`, `claude-sonnet-5-5`), and the
+ * records count one model by one name.
+ */
+function alias() {
+  return Command.make(
+    "alias",
+    {
+      spelling: Argument.String("spelling").pipe(
+        Argument.withDescription("The other name the harness reports, as in runs.model"),
+      ),
+      model: Argument.String("model").pipe(
+        Argument.withDescription("The listed model it spells: the name its rung launches"),
+      ),
+    },
+    ({ spelling, model }) =>
+      Effect.gen(function* () {
+        const rewritten = yield* addAlias(spelling, model);
+        yield* Console.log(`${spelling} is now ${model}: ${rewritten} runs filed under it`);
+      }),
+  ).pipe(
+    Command.withDescription(
+      "Make a spelling another name for a listed model, and file the runs recorded under it under the model",
+    ),
+  );
+}
 
 function add() {
   return Command.make(

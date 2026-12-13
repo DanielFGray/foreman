@@ -1,6 +1,7 @@
 #!/usr/bin/env -S bun --no-env-file
 // --no-env-file: foreman runs from any folder, and bun would load that folder's
 // .env into process.env, which every setup and verify child then inherits.
+import { Repository } from "./repository.ts";
 import { CliError, Command, Flag } from "effect/cli";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Cause, Console, Effect, FileSystem, Layer, Logger, Runtime } from "effect";
@@ -165,7 +166,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(logCommand, storeServices),
     Command.provide(blocksCommand, storeServices),
     Command.provide(listCommand, storeServices),
-    Command.provide(runsCommand, storeServices),
+    Command.provide(runsCommand, Layer.merge(storeServices, Repository.Default)),
     Command.provide(policyCommand, Layer.merge(storeServices, HcFleet)),
     projectCommand,
     pluginsCommand,

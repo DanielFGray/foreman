@@ -5,6 +5,7 @@ import {
   Runs,
   Tasks,
   type Charge,
+  type CommitRangeInput,
   type Ending,
   type HandRunInput,
   type Item as TaskItem,
@@ -226,6 +227,7 @@ export class Records extends Context.Service<Records>()("Records", {
                 ending: row.exit.ending,
                 commit: row.exit.commit,
                 notes: Option.getOrUndefined(row.exit.notes),
+                range: row.exit.range,
               });
             if (row.check !== undefined) yield* runs.recordCheck(row.check);
             if (row.verdict !== undefined) yield* runs.recordVerdict(row.verdict);
@@ -258,6 +260,20 @@ export class Records extends Context.Service<Records>()("Records", {
           Effect.provideService(SqlClient.SqlClient, sql),
           as("read heavy runs"),
         ),
+
+      /** The runs that wrote a commit, by hash prefix, else by the patches in `patchIds`. */
+      runsOfCommit: (prefix: string, patchIds: ReadonlyArray<string>) =>
+        runs.runsOfCommit(prefix, patchIds).pipe(as("read the runs of a commit")),
+
+      /** What a run recorded of its work, or nothing when the run does not exist. */
+      commitsOfRun: (id: number) => runs.commitsOfRun(id).pipe(as("read a run's commits")),
+
+      /** Author runs with a stored commit and no recorded range: what the backfill seeds. */
+      unrecordedCommits: runs.unrecordedCommits.pipe(as("read the runs without commits")),
+
+      /** Records the commits of a run written before ranges were kept. */
+      recordCommits: (id: number, range: CommitRangeInput) =>
+        runs.recordCommits(id, range).pipe(as("record a run's commits")),
 
       /** The runs that closed at or after `since`: see `Runs.closedSince`. */
       closedSince: (since: Date) => runs.closedSince(since).pipe(as("read closed runs")),

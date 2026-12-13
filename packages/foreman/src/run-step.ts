@@ -5,7 +5,15 @@
 // folds the same rows over a task held in memory with `applyRow`, so both read
 // one copy of the rules.
 import { Option } from "effect";
-import type { Charge, CheckRun, Ending, NewRunInput, Run, VerdictRun } from "tasks";
+import type {
+  Charge,
+  CheckRun,
+  CommitRangeInput,
+  Ending,
+  NewRunInput,
+  Run,
+  VerdictRun,
+} from "tasks";
 import { authoredBy, lapOf, reviewedBy, reviewFailedBy } from "./lap.ts";
 import { authorFor, type Choice, type Ladder, levelSpent, levelPeers } from "./ladder.ts";
 import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts";
@@ -25,7 +33,12 @@ export type RunEvent =
    * closes `done` at that tip, and a review run still open belongs to a
    * reviewer this one replaces, so it ends `released`.
    */
-  | { readonly _tag: "ReviewStarted"; readonly run: NewRunInput }
+  | {
+      readonly _tag: "ReviewStarted";
+      readonly run: NewRunInput;
+      /** What the author wrote, which closes with it when it named no exit. */
+      readonly range?: CommitRangeInput | undefined;
+    }
   /**
    * The agent of the open run names the exit with id `exit`, on the commit the
    * task's tip is at, with the notes it wrote for the next agent.
@@ -35,12 +48,18 @@ export type RunEvent =
       readonly exit: string;
       readonly commit: string | undefined;
       readonly notes: Option.Option<string>;
+      /** What an author's exit leaves: its commits, fork point to tip. Absent for a reviewer's. */
+      readonly range?: CommitRangeInput | undefined;
     }
   /**
    * The pane of an agent that named an exit is idle: its exit is charged and
    * its runs close, an author that named none at the task's tip.
    */
-  | { readonly _tag: "HandedOff"; readonly tip: string | undefined }
+  | {
+      readonly _tag: "HandedOff";
+      readonly tip: string | undefined;
+      readonly range?: CommitRangeInput | undefined;
+    }
   /** A reviewer's exit sent the task back to the queue. */
   | { readonly _tag: "ReviewReturned" }
   /**
@@ -106,6 +125,8 @@ export interface Row {
         readonly review?: Ending;
         /** The tip an author run that named no exit closes at. */
         readonly commit?: string | undefined;
+        /** The commits that author run wrote, to that tip. */
+        readonly range?: CommitRangeInput | undefined;
       }
     | undefined;
   /** Names the exit of the open agent run by its id, with the commit it is named on. */
@@ -114,6 +135,7 @@ export interface Row {
         readonly ending: string;
         readonly commit: string | undefined;
         readonly notes: Option.Option<string>;
+        readonly range?: CommitRangeInput | undefined;
       }
     | undefined;
   /** A check run, written closed. */
@@ -167,7 +189,12 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
       return step({ move: "claim", close: { author: "vanished" }, open: event.run });
     case "ReviewStarted":
       return step({
-        close: { author: "done", review: "released", commit: event.run.commit },
+        close: {
+          author: "done",
+          review: "released",
+          commit: event.run.commit,
+          range: event.range,
+        },
         open: event.run,
       });
     case "ExitNamed":
@@ -176,7 +203,7 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
       return adding(
         exitCharge(task, openAgentOf(rules.pipeline, task)?.run.rung ?? Option.none(), rules),
         {
-          close: { author: "done", review: "stopped", commit: event.tip },
+          close: { author: "done", review: "stopped", commit: event.tip, range: event.range },
         },
       );
     case "ReviewReturned":
@@ -328,7 +355,7 @@ const named = (
     (candidate) => candidate.id === event.exit,
   );
   return step({
-    exit: { ending: event.exit, commit: event.commit, notes: event.notes },
+    exit: { ending: event.exit, commit: event.commit, notes: event.notes, range: event.range },
     move: exit?.to === QUEUE ? "reopen" : undefined,
   });
 };

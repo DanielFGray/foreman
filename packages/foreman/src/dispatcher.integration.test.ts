@@ -589,6 +589,10 @@ class World {
           .filter((run) => run.endedAt.getTime() >= since.getTime())
           .map((run) => run.cwd),
       ),
+    runsOfCommit: () => Effect.succeed([]),
+    commitsOfRun: () => Effect.succeed(Option.none()),
+    unrecordedCommits: Effect.succeed([]),
+    recordCommits: () => Effect.void,
     closedSince: (since: Date) =>
       Effect.sync(() =>
         this.closedRuns.filter((run) =>
@@ -708,6 +712,11 @@ class World {
       ),
     trunkBranch: () => Effect.succeed("main"),
     history: () => Effect.succeed({ log: "", numstat: "" }),
+    commitsBetween: () => Effect.succeed([]),
+    patchIdOf: () => Effect.succeed(undefined),
+    resolve: (_directory: string, revision: string) => Effect.succeed(revision),
+    forkPoint: () => Effect.succeed(undefined),
+    reached: () => Effect.succeed("unmerged" as const),
     workingChanges: () => Effect.succeed({ numstat: "", uncommitted: [], untracked: [] }),
     committedChanges: () => Effect.succeed(""),
     fileDiff: () => Effect.succeed(""),

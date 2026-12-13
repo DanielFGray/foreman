@@ -4,14 +4,16 @@
  *
  * The dispatcher writes its own runs. A hand-launched delegate has no row
  * unless someone writes one, and the terminal the agent runs in already says
- * which task it works, what harness and model it launched with, and when it
- * started. The flags say what the run produced.
+ * which task it works, what harness and model it launched with, when it
+ * started, and (in its worktree) which commits it wrote. The flags say what the
+ * run produced.
  */
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Clock, Console, Effect, Option, Schema as S, Stream } from "effect";
 import {
   AGENT_WORK,
+  type CommitRangeInput,
   DEFECT_KINDS,
   DEFECTS,
   OUTCOMES,
@@ -23,6 +25,7 @@ import { Refused } from "./errors.ts";
 import { AgentStatus } from "./hc.ts";
 import { Records } from "./records.ts";
 import { Registry } from "./registry.ts";
+import { rangeOfWorktree } from "./runs-commits.ts";
 import { Tracker } from "./tracker.ts";
 
 /**
@@ -33,6 +36,8 @@ export const HandTerminal = S.Struct({
   address: S.String,
   created_ms: S.Finite,
   cwd: S.optional(S.String),
+  /** What `hc run` launched, kept after the program exits. */
+  argv: S.optional(S.Array(S.String)),
   labels: S.Record(S.String, S.String),
   foreground: S.optional(
     S.NullOr(S.Struct({ argv: S.Array(S.String), cwd: S.optional(S.String) })),
@@ -128,21 +133,20 @@ export const checkFlags = (flags: RawFlags): Effect.Effect<CheckedFlags, Refused
 
 /**
  * The model a terminal's agent launched with: the value after `--model` (or
- * codex's and opencode's short `-m`) in its launch argv, else the `--model`
- * flag. Refused when the terminal runs no program (its agent has ended, so its
- * argv is gone) or neither names a model.
+ * codex's and opencode's short `-m`) in the argv of the program running now,
+ * else in the argv the terminal was launched with (an agent started directly
+ * keeps no foreground program, and an agent that has exited keeps only this),
+ * else the `--model` flag. Refused when none names a model.
  */
 export const modelOf = (terminal: HandTerminal, flag: Option.Option<string>) => {
-  const argv = terminal.foreground?.argv ?? [];
-  if (argv[0] === undefined) {
-    return Effect.fail(
-      new Refused({
-        detail: `terminal ${terminal.address} runs no program; start its agent first`,
+  const named = [terminal.foreground?.argv, terminal.argv].reduce(
+    (found, argv) =>
+      Option.orElse(found, () => {
+        const at = argv?.findIndex((arg) => arg === "--model" || arg === "-m") ?? -1;
+        return at < 0 ? Option.none<string>() : Option.fromNullishOr(argv?.[at + 1]);
       }),
-    );
-  }
-  const at = argv.findIndex((arg) => arg === "--model" || arg === "-m");
-  const named = at < 0 ? Option.none<string>() : Option.fromNullishOr(argv[at + 1]);
+    Option.none<string>(),
+  );
   return Effect.fromOption(Option.orElse(named, () => flag)).pipe(
     Effect.mapError(
       () =>
@@ -178,6 +182,8 @@ export const handRunFor = (input: {
   readonly model: string;
   readonly registered: { readonly pool: string; readonly harness: string };
   readonly closedAt: Date;
+  /** The commits the agent wrote, when its worktree could be read. */
+  readonly range?: CommitRangeInput | undefined;
 }): HandRunInput => ({
   project: input.task.project,
   task: input.task.id,
@@ -194,6 +200,7 @@ export const handRunFor = (input: {
   reportAccurate: input.flags.accurate,
   notes: Option.getOrUndefined(input.flags.notes),
   defects: input.flags.defects,
+  range: input.range,
 });
 
 /** Runs `hc get <address> --json` and decodes the terminal it prints. */
@@ -310,6 +317,7 @@ export const recordCommand = Command.make(
       const model = yield* modelOf(hand, flags.model);
       const registry = yield* Registry;
       const registered = yield* registeredOf(model, yield* registry.poolOf(model));
+      const written = yield* rangeOfWorktree(hand.cwd, task.project);
       const run = handRunFor({
         terminal: hand,
         task,
@@ -317,11 +325,17 @@ export const recordCommand = Command.make(
         model,
         registered,
         closedAt: new Date(yield* Clock.currentTimeMillis),
+        range: written._tag === "Range" ? written.range : undefined,
       });
       const records = yield* Records;
       const id = yield* records.recordHandRun(run);
       yield* Console.log(
         `recorded run ${id} of ${task.id} (${task.project}): ${run.work}, ${run.outcome}`,
+      );
+      yield* Console.log(
+        written._tag === "Range"
+          ? `recorded ${written.range.commits.length} commits since ${written.range.forkPoint?.slice(0, 8)}`
+          : `recorded no commits: ${written.reason}`,
       );
     }),
 ).pipe(

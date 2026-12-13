@@ -113,7 +113,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
-    const run = (directory: string, program: string, args: ReadonlyArray<string>) =>
+    const run = (directory: string, program: string, args: ReadonlyArray<string>, input?: string) =>
       Effect.scoped(
         Effect.gen(function* () {
           const process = yield* executor.spawn(
@@ -127,6 +127,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
               // git reads the operator's identity and config through HOME and
               // GIT_* variables, so it runs in foreman's own environment.
               extendEnv: true,
+              ...(input === undefined ? {} : { stdin: Stream.make(input).pipe(Stream.encodeText) }),
               stdout: "pipe",
               stderr: "pipe",
             }),
@@ -387,6 +388,34 @@ export class Repository extends Context.Service<Repository>()("Repository", {
               ),
         ),
       );
+
+    /**
+     * `git patch-id --stable` of every commit `log` selects, by commit. A merge
+     * commit shows no patch, so it has no entry. Stable ids ignore line numbers
+     * and whitespace order, so a commit rebased or squashed onto another base
+     * keeps its id.
+     */
+    const patchIds = (directory: string, ...selection: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const patches = yield* gitRaw(
+          directory,
+          "log",
+          "-p",
+          "--reverse",
+          "--no-color",
+          "--no-ext-diff",
+          ...selection,
+        );
+        const ids = new Map<string, string>();
+        if (patches.trim() === "") return ids as ReadonlyMap<string, string>;
+        const result = yield* run(directory, "git", ["patch-id", "--stable"], patches);
+        const printed = yield* output(directory, "git", result, "patch-id");
+        for (const line of printed.split("\n")) {
+          const [id, commit] = line.split(" ");
+          if (id !== undefined && commit !== undefined) ids.set(commit, id);
+        }
+        return ids as ReadonlyMap<string, string>;
+      });
 
     /**
      * Runs a project's verification command and says only whether it passed.
@@ -1050,6 +1079,55 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           Effect.map((sha) => (sha === "" ? undefined : sha)),
           Effect.orElseSucceed(() => undefined),
         ),
+
+      /**
+       * The commits from `base` to `tip`, oldest first, each with its patch id
+       * (absent for a merge commit). What a run wrote is the range its fork
+       * point and its tip enclose.
+       */
+      commitsBetween: (directory: string, base: string, tip: string) =>
+        Effect.gen(function* () {
+          const hashes = yield* lines(directory, "rev-list", "--reverse", `${base}..${tip}`);
+          const ids = yield* patchIds(directory, `${base}..${tip}`);
+          return hashes.map((commit) => ({ commit, patchId: ids.get(commit) }));
+        }),
+
+      /** The patch id of one commit; absent for a merge commit. */
+      patchIdOf: (directory: string, commit: string) =>
+        patchIds(directory, "-1", commit).pipe(Effect.map((ids) => ids.get(commit))),
+
+      /**
+       * The full hash `revision` names in this repository, or nothing when it
+       * names no commit here (a prefix that matches none, or two).
+       */
+      resolve: (directory: string, revision: string) =>
+        git(directory, "rev-parse", "--verify", "--quiet", `${revision}^{commit}`).pipe(
+          Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : undefined)),
+        ),
+
+      /**
+       * Where `ref` forked from `target`: their merge base. For a worktree that
+       * has no task branch of its own, `ref` is its HEAD.
+       */
+      forkPoint: (directory: string, ref: string, target: string) =>
+        gitOutput(directory, "merge-base", target, ref).pipe(
+          Effect.map((sha) => (sha === "" ? undefined : sha)),
+          Effect.orElseSucceed(() => undefined),
+        ),
+
+      /**
+       * Whether `commit` reached `target`: `merged` when the target has the
+       * commit, `equivalent` when it has a commit with the same patch (a squash
+       * or a rebase put it there), `unmerged` when it has neither.
+       */
+      reached: (directory: string, commit: string, target: string) =>
+        Effect.gen(function* () {
+          if (yield* contains(directory, commit, target)) return "merged" as const;
+          const cherry = yield* gitOutput(directory, "cherry", target, commit, `${commit}^`).pipe(
+            Effect.orElseSucceed(() => ""),
+          );
+          return cherry.startsWith("-") ? ("equivalent" as const) : ("unmerged" as const);
+        }),
 
       /**
        * What `branch` holds beyond `base`, as git prints it: `log` is one

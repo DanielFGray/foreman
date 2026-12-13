@@ -1684,3 +1684,81 @@ describe("detached worktrees", () => {
     expect((await stray()).toSorted()).toEqual([dirty, lonely]);
   });
 });
+
+describe("Repository commit tracing", () => {
+  const trace = async () => {
+    const root = await mkdtemp(join(tmpdir(), "foreman-trace-"));
+    const sh = async (...args: Array<string>) => {
+      const out = await Bun.$`git -C ${root} ${args}`.quiet();
+      return out.stdout.toString().trim();
+    };
+    await sh("init", "-q", "-b", "main");
+    await sh("config", "user.email", "foreman@test");
+    await sh("config", "user.name", "foreman");
+    const commit = async (file: string, body: string) => {
+      await writeFile(join(root, file), body);
+      await sh("add", file);
+      await sh("commit", "-qm", `write ${file}`);
+      return sh("rev-parse", "HEAD");
+    };
+    return { root, sh, commit };
+  };
+
+  test("reads a branch's commits beyond its fork point, each with a patch id", async () => {
+    const { root, sh, commit } = await trace();
+    try {
+      await commit("base.txt", "base\n");
+      await sh("checkout", "-q", "-b", "work");
+      const one = await commit("one.txt", "one\n");
+      const two = await commit("two.txt", "two\n");
+      const fork = await run((repository) => repository.forkPoint(root, "HEAD", "refs/heads/main"));
+      expect(fork).toBe(await sh("rev-parse", "main"));
+      const range = await run((repository) => repository.commitsBetween(root, fork!, "HEAD"));
+      expect(range.map((entry) => entry.commit)).toEqual([one, two]);
+      expect(range.every((entry) => /^[0-9a-f]{40}$/.test(entry.patchId ?? ""))).toBe(true);
+      const alone = await run((repository) => repository.patchIdOf(root, two));
+      expect(alone).toBe(range[1]!.patchId);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a cherry-picked commit has the patch id of its original, and counts as reached", async () => {
+    const { root, sh, commit } = await trace();
+    try {
+      await commit("base.txt", "base\n");
+      await sh("checkout", "-q", "-b", "work");
+      const picked = await commit("feature.txt", "feature\n");
+      await sh("checkout", "-q", "main");
+      await commit("other.txt", "other\n");
+      expect(await run((repository) => repository.reached(root, picked, "refs/heads/main"))).toBe(
+        "unmerged",
+      );
+      await sh("cherry-pick", picked);
+      const copy = await sh("rev-parse", "HEAD");
+      expect(copy).not.toBe(picked);
+      expect(await run((repository) => repository.patchIdOf(root, copy))).toBe(
+        await run((repository) => repository.patchIdOf(root, picked)),
+      );
+      expect(await run((repository) => repository.reached(root, picked, "refs/heads/main"))).toBe(
+        "equivalent",
+      );
+      expect(await run((repository) => repository.reached(root, copy, "refs/heads/main"))).toBe(
+        "merged",
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("resolves a prefix to its full hash, and a prefix that names nothing to nothing", async () => {
+    const { root, commit } = await trace();
+    try {
+      const only = await commit("a.txt", "a\n");
+      expect(await run((repository) => repository.resolve(root, only.slice(0, 8)))).toBe(only);
+      expect(await run((repository) => repository.resolve(root, "0000000"))).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

@@ -4,6 +4,7 @@ import { durationOf, type Item, prose, RunRecord } from "tasks";
 import { notesLines, RunSummary, summarizeRuns } from "./run-summary.ts";
 import { callerReference, Records } from "./records.ts";
 import { recordCommand } from "./runs-record.ts";
+import { runsBackfillCommand, runsCommitsCommand, runsOfCommand } from "./runs-commits.ts";
 import { Tracker } from "./tracker.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
 import { setNext } from "./policy.ts";
@@ -348,5 +349,5 @@ export const runsCommand = Command.make(
     }),
 ).pipe(
   Command.withDescription("Print a project's closed runs, oldest first"),
-  Command.withSubcommands([recordCommand]),
+  Command.withSubcommands([recordCommand, runsOfCommand, runsCommitsCommand, runsBackfillCommand]),
 );

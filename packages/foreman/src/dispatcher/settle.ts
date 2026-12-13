@@ -43,7 +43,7 @@ export const makeSettle = Effect.gen(function* () {
   const { handAuthor } = yield* makeDispatch;
   const { land, runCheck } = yield* makeLanding;
   const { record, retryAttempt, parkStopped, reviewerStopped } = yield* makeRunActions;
-  const { teardown } = yield* makeWorkspaces;
+  const { teardown, projectFor, rangeOf } = yield* makeWorkspaces;
   const { stopAgents } = yield* makeAgents;
 
   /**
@@ -231,7 +231,14 @@ export const makeSettle = Effect.gen(function* () {
         );
       }),
       ({ task }) =>
-        record(task, { _tag: "HandedOff", tip: task.tip }, pipelineOf(task)).pipe(
+        Effect.gen(function* () {
+          // The commits an author that named no exit wrote close with its run.
+          const project = task.runs.some((run) => run.open && run.role === "author")
+            ? yield* projectFor(task.project)
+            : undefined;
+          const range = project ? yield* rangeOf(task, project) : undefined;
+          yield* record(task, { _tag: "HandedOff", tip: task.tip, range }, pipelineOf(task));
+        }).pipe(
           Effect.catch((error) =>
             Effect.logWarning(`closing the handoff of ${task.id} failed: ${String(error)}`),
           ),

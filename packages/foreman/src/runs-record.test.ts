@@ -167,11 +167,35 @@ describe("handRunFor", () => {
   });
 });
 
-describe("modelOf refusals", () => {
-  test("refuses a terminal whose agent has ended, since its argv is gone", async () => {
-    const refusal = await Effect.runPromise(
-      modelOf(terminal({ foreground: null }), Option.none()).pipe(Effect.flip),
+describe("modelOf", () => {
+  test("reads the launch argv hc keeps when the agent has exited", async () => {
+    const model = await Effect.runPromise(
+      modelOf(
+        terminal({
+          foreground: null,
+          argv: ["codex", "--sandbox", "workspace-write", "--model", "gpt-6.2-sol"],
+        }),
+        Option.none(),
+      ),
     );
-    expect(refusal.detail).toBe("terminal t7 runs no program; start its agent first");
+    expect(model).toBe("gpt-6.2-sol");
+  });
+
+  test("prefers the program running now over the launch argv", async () => {
+    const model = await Effect.runPromise(
+      modelOf(terminal({ argv: ["sh", "-c", "pi", "--model", "other"] }), Option.none()),
+    );
+    expect(model).toBe("openai-codex/gpt-5.6-luna");
+  });
+
+  test("falls back to the flag, and refuses when nothing names a model", async () => {
+    const bare = terminal({ foreground: null, argv: ["opencode"] });
+    expect(await Effect.runPromise(modelOf(bare, Option.some("opencode-go/kimi")))).toBe(
+      "opencode-go/kimi",
+    );
+    const refusal = await Effect.runPromise(modelOf(bare, Option.none()).pipe(Effect.flip));
+    expect(refusal.detail).toBe(
+      "no --model in the launch argv of t7; pass --model <provider/model>",
+    );
   });
 });

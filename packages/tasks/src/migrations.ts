@@ -293,6 +293,25 @@ export const MIGRATIONS = Migrator.fromRecord({
       yield* sql.unsafe(`ALTER TABLE runs ADD COLUMN wall TEXT`);
     }
   }),
+  // Which commits a run wrote, so a commit traces to the model that wrote it.
+  // `base` already marks a direct author on the operator's branch (placement
+  // reads it as that), so the range's start has a column of its own, and the
+  // spelling a harness launched under is kept when the run is filed under the
+  // model's one name. The views read every run through `run_identity`, so they
+  // are rebuilt.
+  "0019_run_commits": withViewsRebuilt(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const columns = yield* sql.unsafe<{ name: string }>(
+        `SELECT name FROM pragma_table_info('runs')`,
+      );
+      const names = new Set(columns.map((column) => column.name));
+      if (!names.has("fork_point"))
+        yield* sql.unsafe(`ALTER TABLE runs ADD COLUMN fork_point TEXT`);
+      if (!names.has("raw_model")) yield* sql.unsafe(`ALTER TABLE runs ADD COLUMN raw_model TEXT`);
+      for (const statement of RUN_COMMITS) yield* sql.unsafe(statement);
+    }),
+  ),
 });
 
 /**
@@ -612,35 +631,44 @@ const REGISTRY = [
            )),
     detail TEXT NOT NULL
   )`,
+  // Every view that counts runs by model reads `run_identity`, whose `cmodel` is
+  // the model's one name: an alias spelling is the same model as its target.
+  `CREATE VIEW run_identity AS
+  SELECT t.*,
+    COALESCE(pa.pool, t.pool) AS cpool,
+    COALESCE(a.model, t.model) AS cmodel
+  FROM runs t
+  LEFT JOIN pool_aliases pa ON pa.alias = t.pool
+  LEFT JOIN aliases a ON a.alias = t.model
+  WHERE t.closed_at IS NOT NULL AND t.work <> 'check'`,
   `CREATE VIEW run_cost AS
-  SELECT t.id, t.project, t.task, t.model, t.active_minutes,
+  SELECT t.id, t.project, t.task, t.cmodel AS model, t.active_minutes,
          t.input_tokens + coalesce(t.cache_read_tokens, 0) + coalesce(t.cache_write_tokens, 0) + t.output_tokens AS total_tokens,
          round((CASE WHEN t.input_tokens = 0 THEN 0 ELSE t.input_tokens * p.input END
               + CASE WHEN coalesce(t.cache_read_tokens, 0) = 0 THEN 0 ELSE t.cache_read_tokens * p.cache_read END
               + CASE WHEN coalesce(t.cache_write_tokens, 0) = 0 THEN 0 ELSE t.cache_write_tokens * p.cache_write END
               + CASE WHEN t.output_tokens = 0 THEN 0 ELSE t.output_tokens * p.output END) / 1e6, 4) AS list_cost_usd,
          t.actual_cost_usd
-  FROM runs t LEFT JOIN prices p ON p.model = t.model
-  WHERE t.input_tokens IS NOT NULL AND t.closed_at IS NOT NULL`,
+  FROM run_identity t LEFT JOIN prices p ON p.model = t.cmodel
+  WHERE t.input_tokens IS NOT NULL`,
   `CREATE VIEW model_summary AS
-  SELECT t.model,
+  SELECT t.cmodel AS model,
          count(*)                                         AS slices,
          sum(t.source = 'live')                           AS live,
          sum(t.outcome IN ('committed', 'answered'))      AS succeeded,
          round(avg(t.rounds), 2)                          AS avg_rounds,
          round(avg(t.report_accurate), 2)                 AS report_accuracy,
          count(t.report_accurate)                         AS reports_checked,
-         (SELECT count(*) FROM defects d JOIN runs u ON u.id = d.run_id WHERE u.model = t.model) AS defects,
+         (SELECT count(*) FROM defects d JOIN run_identity u ON u.id = d.run_id WHERE u.cmodel = t.cmodel) AS defects,
          count(t.input_tokens)                            AS slices_measured,
          round(avg(t.active_minutes), 1)                  AS avg_minutes,
          -- averaged over slices_costed only: a slice that used a token kind at an unknown rate has no cost
-         (SELECT round(avg(c.list_cost_usd), 4) FROM run_cost c WHERE c.model = t.model) AS avg_list_cost_usd,
-         (SELECT count(c.list_cost_usd) FROM run_cost c WHERE c.model = t.model) AS slices_costed
-  FROM runs t
-  WHERE t.closed_at IS NOT NULL AND t.work <> 'check'
-  GROUP BY t.model`,
+         (SELECT round(avg(c.list_cost_usd), 4) FROM run_cost c WHERE c.model = t.cmodel) AS avg_list_cost_usd,
+         (SELECT count(c.list_cost_usd) FROM run_cost c WHERE c.model = t.cmodel) AS slices_costed
+  FROM run_identity t
+  GROUP BY t.cmodel`,
   `CREATE VIEW size_summary AS
-  SELECT t.model, t.size,
+  SELECT t.cmodel AS model, t.size,
          count(*)                                             AS slices,
          sum(t.outcome IN ('committed','answered'))           AS succeeded,
          round(avg(t.rounds), 2)                              AS avg_rounds,
@@ -650,17 +678,9 @@ const REGISTRY = [
          -- spend on every attempt, failures included, per slice that landed: the number that says
          -- whether a dearer model is cheaper for this size of work
          round(sum(c.list_cost_usd) / nullif(sum(t.outcome IN ('committed','answered')), 0), 4) AS cost_per_success_usd
-  FROM runs t LEFT JOIN run_cost c ON c.id = t.id
-  WHERE t.size IS NOT NULL AND t.closed_at IS NOT NULL
-  GROUP BY t.model, t.size`,
-  `CREATE VIEW run_identity AS
-  SELECT t.*,
-    COALESCE(pa.pool, t.pool) AS cpool,
-    COALESCE(a.model, t.model) AS cmodel
-  FROM runs t
-  LEFT JOIN pool_aliases pa ON pa.alias = t.pool
-  LEFT JOIN aliases a ON a.alias = t.model
-  WHERE t.closed_at IS NOT NULL AND t.work <> 'check'`,
+  FROM run_identity t LEFT JOIN run_cost c ON c.id = t.id
+  WHERE t.size IS NOT NULL
+  GROUP BY t.cmodel, t.size`,
   `CREATE VIEW model_status AS
   SELECT m.model, m.provider, m.pool, m.harness, m.limit_scope,
          m.retired, m.models_dev,
@@ -691,6 +711,25 @@ const REGISTRY = [
               WHERE m2.pool = p.pool AND m2.status = 'trial' AND COALESCE(m2.enabled, 1) = 1
               ORDER BY m2.rank NULLS LAST, m2.model LIMIT -1) s) AS on_trial
   FROM pools p`,
+];
+
+/**
+ * `run_commits`: one row per commit an author run wrote. A commit belongs to
+ * the first run that recorded it, so a later run on the same branch, whose
+ * range starts at the same fork point, does not claim its predecessor's work.
+ * `patch_id` (`git patch-id --stable`) is how a rebased or squashed copy is
+ * found again; it is absent for a merge commit, which has no patch.
+ */
+const RUN_COMMITS = [
+  `CREATE TABLE IF NOT EXISTS run_commits (
+    run_id   INTEGER NOT NULL REFERENCES runs(id),
+    project  TEXT NOT NULL,
+    "commit" TEXT NOT NULL,
+    patch_id TEXT,
+    PRIMARY KEY (project, "commit")
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_run_commits_run ON run_commits(run_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_run_commits_patch ON run_commits(patch_id)`,
 ];
 
 /**

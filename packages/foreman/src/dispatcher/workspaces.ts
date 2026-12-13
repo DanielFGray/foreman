@@ -1,4 +1,5 @@
 import { DateTime, Effect, Option, SubscriptionRef } from "effect";
+import type { CommitRangeInput } from "tasks";
 import { directBase } from "../lap.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
 import { Paths, worktreeIn } from "../paths.ts";
@@ -60,6 +61,38 @@ export const makeWorkspaces = Effect.gen(function* () {
       return (yield* routeOf(task)) === "none"
         ? directBase(task)
         : yield* repository.base(project.directory, labelFor(task.id));
+    });
+
+  /**
+   * The commits between `base` and `tip`, as a run records them: what the
+   * author runs of a task wrote. Recording is a side record of an event that
+   * must go through, so a git failure is logged and the range left out.
+   */
+  const rangeBetween = (project: Project, base: string | undefined, tip: string | undefined) =>
+    base === undefined || tip === undefined
+      ? Effect.succeed(undefined)
+      : repository.commitsBetween(project.directory, base, tip).pipe(
+          Effect.map((commits): CommitRangeInput => ({
+            forkPoint: base,
+            commits: commits.map(({ commit, patchId }) =>
+              patchId === undefined ? { commit } : { commit, patchId },
+            ),
+          })),
+          Effect.catch((error) =>
+            Effect.logWarning(
+              `the commits of ${base}..${tip} were not recorded: ${String(error)}`,
+            ).pipe(Effect.as(undefined)),
+          ),
+        );
+
+  /** The commits the task's work holds now: its fork point to its tip. */
+  const rangeOf = (task: Item, project: Project) =>
+    Effect.gen(function* () {
+      return yield* rangeBetween(
+        project,
+        yield* baseOf(task, project),
+        yield* tipOf(task, project),
+      );
     });
 
   /**
@@ -386,6 +419,8 @@ export const makeWorkspaces = Effect.gen(function* () {
     routeOf,
     tipOf,
     baseOf,
+    rangeBetween,
+    rangeOf,
     authorBaseOf,
     trunkNameOf,
     targetOfTask,
