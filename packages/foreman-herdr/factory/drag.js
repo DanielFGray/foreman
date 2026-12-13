@@ -1,12 +1,11 @@
-// A copy of the Foreman pane's `../foreman/drag.js`: a mod cannot import outside its own folder.
 // The pane's one drag: model-driven dragging after "Declarative Dragging"
 // (Horowitz, Blinn and Heer, https://declarative-dragging.github.io/).
 // When a drag starts, the dragged element lists the target states it can
 // reach, each with the rectangle the view's own layout gives the element in
 // that state and the command that state runs. While it drags, the element
-// floats under the pointer, and the closest target within the snap radius is
-// the preview. A release runs the preview's command; with no preview, the
-// drop does nothing.
+// floats under the pointer, and the target closest to the pointer within the
+// snap radius is the preview. A release runs the preview's command; with no
+// preview, the drop does nothing.
 //
 // The mod has no element drag and drop, so a drag is built from the pointer:
 // a press on an element, then a move of more than DRAG_START pixels. A
@@ -70,10 +69,13 @@ export class Drag {
     return { x: now.at.x - now.grab.x, y: now.at.y - now.grab.y, ...now.size };
   }
 
-  // The target the drop would run: the closest to the floating element's centre.
+  // The target the drop would run: the closest to the pointer. The floating
+  // element's centre can sit far from the pointer where the press grabbed it
+  // off its middle, and a narrow target under the pointer then loses to one
+  // under the centre.
   preview() {
-    const rect = this.floating();
-    return rect === null ? null : closest(this.now.targets, centre(rect), SNAP_RADIUS);
+    const now = this.now;
+    return now?.dragging === true ? closest(now.targets, now.at, SNAP_RADIUS) : null;
   }
 }
 
@@ -96,5 +98,3 @@ export const distance = (point, rect) => {
 };
 
 export const inside = (point, rect) => rect != null && distance(point, rect) === 0;
-
-const centre = (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
