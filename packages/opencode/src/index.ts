@@ -7,4 +7,4 @@ const foreman = async (args: ReadonlyArray<string>): Promise<Answer> => {
   return code === 0 ? { ok: true } : { ok: false, detail: stderr.trim() || `exit ${code}` };
 };
 
-export default foremanPlugin(process.env, process.cwd(), foreman, (line) => console.error(line));
+export default foremanPlugin(process.env, foreman, (line) => console.error(line));

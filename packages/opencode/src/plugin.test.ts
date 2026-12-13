@@ -25,6 +25,7 @@ const runOver = async (
   let subscribed = false;
   let drained = Promise.resolve();
   const context: Context = {
+    session: { get: async () => ({ location: { directory: "/work" } }) },
     tool: { hook: () => undefined },
     event: {
       subscribe: () => {
@@ -40,7 +41,6 @@ const runOver = async (
   };
   const plugin = foremanPlugin(
     env,
-    "/work",
     async (args) => {
       ran.push(args);
       return answer;
@@ -95,9 +95,17 @@ const shellCall = async (
   input: unknown,
   tool = "shell",
   directory = "/build/proj",
+  sessionID = "ses_1",
 ) => {
   let before: ((call: ToolCall) => Promise<void>) | undefined;
   const context: Context = {
+    // The session's directory; the process's own cwd (this test's) is another one.
+    session: {
+      get: async ({ sessionID }) => {
+        if (sessionID === "ses_gone") throw new Error(`no session ${sessionID}`);
+        return { location: { directory } };
+      },
+    },
     tool: {
       hook: (_name, run) => {
         before = run;
@@ -107,12 +115,11 @@ const shellCall = async (
   };
   await foremanPlugin(
     env,
-    directory,
     async () => ({ ok: true }),
     () => {},
   ).setup(context);
   if (before === undefined) return { hooked: false } as const;
-  const call: ToolCall = { tool, input };
+  const call: ToolCall = { tool, sessionID, input };
   try {
     await before(call);
     return { hooked: true, input: call.input } as const;
@@ -150,6 +157,23 @@ describe("the shell rules", () => {
     } finally {
       rmSync(project, { recursive: true, force: true });
     }
+  });
+
+  test("judge a call against its session's directory, not the process's cwd", async () => {
+    const project = mkdtempSync(join(tmpdir(), "foreman-plugin-"));
+    try {
+      writeFileSync(join(project, "bun.lock"), "");
+      expect(project).not.toBe(process.cwd());
+      const answer = await shellCall({}, { command: "npx cowsay hi" }, "shell", project);
+      expect(answer.hooked && "error" in answer && answer.error).toContain("bun and bunx");
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+
+  test("fail a call whose session's directory cannot be read", async () => {
+    const answer = await shellCall({}, { command: "ls" }, "shell", "/build/proj", "ses_gone");
+    expect(answer.hooked && "error" in answer && answer.error).toContain("no session ses_gone");
   });
 
   test("queue a heavy run through foreman heavy without asking", async () => {
