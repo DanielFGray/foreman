@@ -143,8 +143,11 @@ const Hello = component({
     element the keyboard when it appears.
     The input, textarea, select, list, terminal, shapes, key, badge, meter, dot and line elements have no children. A prop or an event
     the tag does not declare is refused, so a typo shows at once.
-- `viewOf(name, slot, title, component)` shows it. The canvas draws `title` in
-  the frame's title bar of a view on a side list or a float. Slots: `hud.left`,
+- `viewOf(name, slot, title, component, close?)` shows it. The canvas draws `title` in
+  the frame's title bar of a view on a side list or a float. With `close` (an
+  `Effect<void>` that sets the plugin's own open state) the title bar also has a
+  × that runs it; a panel then has no Close button of its own, and `viewFor`
+  takes `close` the same way. Slots: `hud.left`,
   `hud.right`, `hud.top`, `hud.bottom`, `hud.float`, `hud.overlay`. A view in
   `hud.float` starts as a panel over the floor that the operator moves and
   resizes; its content scrolls inside it. The left and right lists are a

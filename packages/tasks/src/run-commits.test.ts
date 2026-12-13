@@ -145,6 +145,34 @@ describe("run commits", () => {
     expect(fork).toBe("fork");
   });
 
+  test("the run's start is read with its commits, so a range attached later can be bounded by it", async () => {
+    const found = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const id = yield* runs.recordHandRun({
+          project: "p",
+          task: "ts-1",
+          slice: "s",
+          kind: "codex",
+          pool: "OpenAI",
+          model: "m1",
+          work: "build",
+          outcome: "committed",
+          startedAt: new Date("2026-12-12T10:00:00Z"),
+          closedAt: new Date("2026-12-12T11:00:00Z"),
+          rounds: 0,
+          size: 2,
+          reportAccurate: true,
+          defects: [],
+        });
+        return yield* runs.commitsOfRun(id);
+      }),
+    );
+    expect(Option.map(found, (run) => Option.getOrNull(run.startedAt))).toEqual(
+      Option.some(new Date("2026-12-12T10:00:00Z")),
+    );
+  });
+
   test("a run opened under an alias is filed under the model's one name, and keeps the spelling", async () => {
     const rows = await inRuns(
       Effect.gen(function* () {

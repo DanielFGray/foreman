@@ -855,6 +855,24 @@
           }
         }
       }
+    },
+    {
+      "name": "a reset clears every place and every edge size",
+      "layout": {
+        "edges": {
+          "left": { "size": 0.3, "groups": [{ "panels": ["a/x"] }] },
+          "right": { "groups": [{ "panels": ["b/y"] }] }
+        },
+        "floating": { "c/z": { "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4 } }
+      },
+      "edit": { "_tag": "Reset" },
+      "expect": { "edges": {} }
+    },
+    {
+      "name": "a reset of the empty layout is the empty layout",
+      "layout": { "edges": {} },
+      "edit": { "_tag": "Reset" },
+      "expect": { "edges": {} }
     }
   ],
   "target": [

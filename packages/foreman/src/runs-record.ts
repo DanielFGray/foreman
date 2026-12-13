@@ -13,6 +13,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Clock, Console, Effect, Option, Schema as S, Stream } from "effect";
 import {
   AGENT_WORK,
+  AUTHOR_WORK,
   type CommitRangeInput,
   DEFECT_KINDS,
   DEFECTS,
@@ -25,7 +26,7 @@ import { Refused } from "./errors.ts";
 import { AgentStatus } from "./hc.ts";
 import { Records } from "./records.ts";
 import { Registry } from "./registry.ts";
-import { rangeOfWorktree } from "./runs-commits.ts";
+import { parseRange, rangeNamed, rangeOfWorktree, type WorktreeRange } from "./runs-commits.ts";
 import { Tracker } from "./tracker.ts";
 
 /**
@@ -174,6 +175,40 @@ export const registeredOf = (
     ),
   );
 
+/**
+ * The commits to store with a hand run, from what its worktree gave. A run
+ * that closed `committed` as an author wrote commits, so a worktree that gives
+ * none (it is gone, shares no history, or its fork point is already the tip
+ * because the branch landed) is refused: storing the run would lose the commits
+ * for good. `--range` names them. Any other run records without commits and
+ * says why.
+ */
+export const rangeToStore = (
+  flags: Pick<CheckedFlags, "work" | "outcome">,
+  written: WorktreeRange,
+): Effect.Effect<
+  { readonly range: CommitRangeInput | undefined; readonly note: string },
+  Refused
+> => {
+  if (written._tag === "Range" && written.range.commits.length > 0) {
+    return Effect.succeed({
+      range: written.range,
+      note: `recorded ${written.range.commits.length} commits since ${written.range.forkPoint?.slice(0, 8)}`,
+    });
+  }
+  const reason =
+    written._tag === "None"
+      ? written.reason
+      : `the worktree holds no commits beyond ${written.range.forkPoint?.slice(0, 8)} (its fork point is its tip, or none were written since the run started)`;
+  return AUTHOR_WORK.some((work) => work === flags.work) && flags.outcome === "committed"
+    ? Effect.fail(
+        new Refused({
+          detail: `no run written: ${reason}. Name the run's commits with --range <base>..<tip>`,
+        }),
+      )
+    : Effect.succeed({ range: undefined, note: `recorded no commits: ${reason}` });
+};
+
 /** The run a hand-launched agent made, in the row shape `Runs.recordHandRun` writes. */
 export const handRunFor = (input: {
   readonly terminal: HandTerminal;
@@ -295,10 +330,17 @@ const defect = Flag.String("defect").pipe(
   Flag.atLeast(0),
 );
 
+const range = Flag.String("range").pipe(
+  Flag.withDescription(
+    "The run's commits as <base>..<tip> in its project's checkout, for a worktree that is gone or landed: base is excluded, tip included",
+  ),
+  Flag.optional,
+);
+
 /** `foreman runs record`: every flag is checked before the terminal is read or a row is written. */
 export const recordCommand = Command.make(
   "record",
-  { terminal, work, outcome, size, rounds, accurate, inaccurate, model, notes, defect },
+  { terminal, work, outcome, size, rounds, accurate, inaccurate, model, notes, defect, range },
   (args) =>
     Effect.gen(function* () {
       const flags = yield* checkFlags({
@@ -312,12 +354,26 @@ export const recordCommand = Command.make(
         notes: args.notes,
         defects: args.defect,
       });
+      if (Option.isSome(args.range)) yield* parseRange(args.range.value);
       const hand = yield* readTerminal(args.terminal);
       const task = yield* taskOf(hand);
       const model = yield* modelOf(hand, flags.model);
       const registry = yield* Registry;
       const registered = yield* registeredOf(model, yield* registry.poolOf(model));
-      const written = yield* rangeOfWorktree(hand.cwd, task.project, new Date(hand.created_ms));
+      const started = new Date(hand.created_ms);
+      const stored = yield* Option.match(args.range, {
+        onNone: () =>
+          rangeOfWorktree(hand.cwd, task.project, started).pipe(
+            Effect.flatMap((written) => rangeToStore(flags, written)),
+          ),
+        onSome: (spec) =>
+          rangeNamed(task.project, spec, started).pipe(
+            Effect.map((named) => ({
+              range: named,
+              note: `recorded ${named.commits.length} commits since ${named.forkPoint?.slice(0, 8)}`,
+            })),
+          ),
+      });
       const run = handRunFor({
         terminal: hand,
         task,
@@ -325,18 +381,14 @@ export const recordCommand = Command.make(
         model,
         registered,
         closedAt: new Date(yield* Clock.currentTimeMillis),
-        range: written._tag === "Range" ? written.range : undefined,
+        range: stored.range,
       });
       const records = yield* Records;
       const id = yield* records.recordHandRun(run);
       yield* Console.log(
         `recorded run ${id} of ${task.id} (${task.project}): ${run.work}, ${run.outcome}`,
       );
-      yield* Console.log(
-        written._tag === "Range"
-          ? `recorded ${written.range.commits.length} commits since ${written.range.forkPoint?.slice(0, 8)}`
-          : `recorded no commits: ${written.reason}`,
-      );
+      yield* Console.log(stored.note);
     }),
 ).pipe(
   Command.withDescription(

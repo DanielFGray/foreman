@@ -1408,6 +1408,12 @@ func _run_action(action: String, card: String) -> void:
 			_edit_strip(card, func(columns, root): return FloorPlan.maximise(columns, root))
 		"zoom_card":
 			toggle_zoom(typing_card if typing_card != "" else card)
+		"panel_move_to":
+			plugins.open_move_menu()
+		"panel_next":
+			plugins.next_panel()
+		"panels_reset":
+			plugins.reset_layout()
 		"zoom_in":
 			_zoom_at(1.25, get_viewport_rect().size * 0.5)
 		"zoom_out":

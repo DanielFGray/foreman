@@ -113,6 +113,13 @@ var _drag_overlay: DragOverlay
 var _resize := ""
 var _grab_rect := Rect2()
 var _drag_rect := Rect2()
+## The panel the keyboard acts on: the one the operator last pressed or focused,
+## by key. It wears an outline while it shows something.
+var _active := ""
+var _outline: ActiveOutline
+## The Move to menu, and the key of the panel it was opened for.
+var _menu: PopupMenu
+var _menu_key := ""
 ## The floats' holders, by panel key, and the keys from the back to the front.
 ## The order is not saved: a restart shows the floats in layout order.
 var _frames := {}
@@ -206,6 +213,16 @@ func _ready() -> void:
 	# Floats stand over the grips, and the modal overlay over the floats.
 	layer.move_child(_slots["hud.float"], -1)
 	layer.move_child(_slots["hud.overlay"], -1)
+	_outline = ActiveOutline.new()
+	layer.add_child(_outline)
+	layer.move_child(_slots["hud.overlay"], -1)
+	_menu = PopupMenu.new()
+	_menu.theme = PluginView.hud_theme()
+	for at in PanelLayout.MOVE_TO.size():
+		_menu.add_item(PanelLayout.MOVE_TO[at]["label"], at)
+	_menu.id_pressed.connect(_moved_to)
+	add_child(_menu)
+	get_viewport().gui_focus_changed.connect(_focused)
 	_drag_overlay = DragOverlay.new()
 	var drag_layer := CanvasLayer.new()
 	drag_layer.layer = 12
@@ -239,6 +256,7 @@ func _process(delta: float) -> void:
 	_camera_wait -= delta
 	if _camera_wait <= 0.0 and not _camera.is_empty() and _camera != _camera_sent:
 		_send_camera()
+	_follow_outline()
 	_rooms_wait -= delta
 	if _rooms_due and _rooms_wait <= 0.0 and not _panel_drag:
 		_send_rooms()
@@ -332,9 +350,12 @@ func _open(frame: Dictionary) -> void:
 	var slot: String = frame["slot"]
 	_close(id)
 	# A panel wears a title bar the operator drags.
-	var view := PluginView.new(id, slot, frame["title"] if PANELS.has(slot) else "")
+	var view := PluginView.new(id, slot, frame["title"] if PANELS.has(slot) else "", frame["closable"] and PANELS.has(slot))
 	view.key = frame["key"]
+	view.root.set_meta("panel_key", view.key)
 	view.grabbed.connect(_grab_panel.bind(view.key))
+	view.move_to_pressed.connect(_open_menu.bind(view.key))
+	view.close_pressed.connect(_send_event.bind(id, 0, "close", {}))
 	view.set_terminals(_terminals)
 	view.event.connect(_send_event)
 	view.badges_changed.connect(_tell_badges)
@@ -383,14 +404,8 @@ func _stand(view: PluginView, slot: String) -> bool:
 ## docked ones on their edge, the floating ones each in a holder of their own in
 ## the float slot, the last of `_front` in front.
 func _place_panels() -> void:
-	var defaults := {}
-	var by_key := {}
-	for id in views:
-		var view = views[id]
-		if PANELS.has(view.slot):
-			defaults[view.key] = "float" if view.slot == "hud.float" else _edge_of_slot(view.slot)
-			by_key[view.key] = view
-	var order := PanelLayout.placements(panels, defaults)
+	var by_key := _panel_views()
+	var order := _order_of_panels(by_key)
 	for edge in PanelLayout.EDGES:
 		var slot: String = "hud." + edge
 		var at := 0
@@ -409,6 +424,25 @@ func _place_panels() -> void:
 		var frame := _frame_of(by_key[key])
 		_slots["hud.float"].move_child(frame, -1)
 	_layout_floats()
+
+
+## The open panels' views by key.
+func _panel_views() -> Dictionary:
+	var by_key := {}
+	for view in views.values():
+		if PANELS.has(view.slot):
+			by_key[view.key] = view
+	return by_key
+
+
+## Where each open panel stands now (`PanelLayout.placements`), from the layout
+## and each panel's default slot.
+func _order_of_panels(by_key: Dictionary) -> Dictionary:
+	var defaults := {}
+	for key in by_key:
+		var slot: String = by_key[key].slot
+		defaults[key] = "float" if slot == "hud.float" else _edge_of_slot(slot)
+	return PanelLayout.placements(panels, defaults)
 
 
 ## The holder `view` floats in, made on the first call: the view's frame fills
@@ -892,6 +926,113 @@ func _reset_edge(slot: String) -> void:
 	_end_hold([{ "_tag": "EdgeSize", "edge": _edge_of_slot(slot), "size": null }])
 
 
+# --- the active panel, Move to and the keyboard -------------------------------
+
+## The Move to menu of the active panel (the first panel shown when none is),
+## under its title bar: the keyboard's way to the button on the title bar.
+func open_move_menu() -> void:
+	var key := active_key() if active_key() != "" else _first_shown()
+	if key == "":
+		return
+	var bar := _view_of(key).bar_rect()
+	_open_menu(Vector2(bar.position.x, bar.end.y), key)
+
+
+## Makes the next panel that shows something the active one, in the order the
+## panels stand: the left edge, the right edge, then the floats.
+func next_panel() -> void:
+	var shown := _shown_keys()
+	if not shown.is_empty():
+		_activate(shown[(shown.find(_active) + 1) % shown.size()])
+
+
+## Puts every panel back at its default place and size.
+func reset_layout() -> void:
+	_apply_edits([{ "_tag": "Reset" }])
+
+
+## The key of the active panel, or "" while none shows something.
+func active_key() -> String:
+	return _active if _is_shown(_active) else ""
+
+
+## The keys of the panels that show something, in the order they stand.
+func _shown_keys() -> Array:
+	var by_key := _panel_views()
+	var order := _order_of_panels(by_key)
+	var keys := []
+	for group in PanelLayout.EDGES + ["floating"]:
+		keys.append_array(order[group].filter(func(key): return _is_shown(key)))
+	return keys
+
+
+func _first_shown() -> String:
+	var shown := _shown_keys()
+	return "" if shown.is_empty() else shown[0]
+
+
+## Whether the panel `key` shows something: the HUD is up, and the view draws.
+func _is_shown(key: String) -> bool:
+	var view := _view_of(key)
+	return not zoomed and view != null and PANELS.has(view.slot) and view.root.is_visible_in_tree()
+
+
+func _activate(key: String) -> void:
+	_active = key
+	_follow_outline()
+
+
+## The panel the operator pressed or focused a control of.
+func _focused(control: Control) -> void:
+	var at: Node = control
+	while at != null:
+		if at.has_meta("panel_key"):
+			_activate(at.get_meta("panel_key"))
+			return
+		at = at.get_parent()
+
+
+## A press at `at` makes the panel under it the active one.
+func _activate_under(at: Vector2) -> void:
+	for key in _shown_keys():
+		if _view_of(key).root.get_global_rect().has_point(at):
+			_activate(key)
+
+
+## The outline stands on the active panel, and is gone while it shows nothing.
+func _follow_outline() -> void:
+	var shown := _is_shown(_active)
+	_outline.visible = shown
+	if shown:
+		var rect := _view_of(_active).root.get_global_rect()
+		_outline.position = rect.position
+		_outline.size = rect.size
+
+
+## Opens the Move to menu at `at`, for the panel `key`.
+func _open_menu(at: Vector2, key: String) -> void:
+	if _panel_drag:
+		return
+	_activate(key)
+	_menu_key = key
+	_menu.popup(Rect2i(Vector2i(at), Vector2i.ZERO))
+
+
+## The menu's entry `index` was chosen: the panel it was opened for goes there.
+func _moved_to(index: int) -> void:
+	var window := get_viewport().get_visible_rect().size
+	_apply_edits(PanelLayout.move_to(_menu_key, PanelLayout.MOVE_TO[index]["place"], _frame_rect(_menu_key), window))
+
+
+## Applies `edits` to the layout at once and sends them to foreman, as the end of
+## a drag does. Edits that change nothing change nothing. Waits out a drag.
+func _apply_edits(edits: Array) -> void:
+	if _panel_drag:
+		return
+	_begin_hold()
+	_end_hold(edits)
+
+
 # --- rooms -------------------------------------------------------------------
 
 ## The places or sizes of the panels may have changed: the rooms are worked out
@@ -955,6 +1096,7 @@ func _grab_resize(dir: String, at: Vector2, key: String) -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		_raise_under(event.position)
+		_activate_under(event.position)
 	if _grab_key == "":
 		return
 	if event is InputEventMouseMotion:
@@ -1403,3 +1545,16 @@ class DragOverlay extends Control:
 		var box := Rect2(at - Vector2(6.0, font.get_ascent(size) + 2.0), font.get_string_size(_title, HORIZONTAL_ALIGNMENT_LEFT, -1, size) + Vector2(12.0, 6.0))
 		draw_rect(box, Colours.role("surface"))
 		draw_string(font, at, _title, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Colours.role("text_bright"))
+
+
+## The outline round the active panel: drawn over the panels, never in the way of
+## the pointer.
+class ActiveOutline extends Control:
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		visible = false
+
+	func _draw() -> void:
+		var colour := Colours.role("label")
+		colour.a = 0.8
+		draw_rect(Rect2(Vector2.ZERO, size), colour, false, 2.0)

@@ -46,8 +46,6 @@ const Room = S.Struct({ w: S.Finite, h: S.Finite });
 const Mode = S.Literals(["list", "graph"]);
 const Message = UiSchema.TaggedEnum({
   Visible: { open: S.Boolean },
-  Hide: {},
-  Settled: {},
   Room: { room: Room },
   Projects: { projects: S.Array(S.String) },
   Focused: { project: S.NullOr(S.String) },
@@ -115,10 +113,6 @@ export function Tasks(
     onFailure: (error: { readonly message: string }) => Message.Failed({ reason: error.message }),
   });
 
-  const Shut = Command.make("TasksShut", { args: {} }, () =>
-    SubscriptionRef.set(open, false).pipe(Effect.as(Message.Settled())),
-  );
-
   const Make = Command.make(
     "TasksCreate",
     { args: { project: S.String, title: S.String } },
@@ -170,8 +164,6 @@ export function Tasks(
             : open
               ? $.evolve({ open: true, error: "" })
               : $.evolve({ open: false, graph: [] }),
-        Hide: () => $.run(Shut.make({})),
-        Settled: () => m,
         Room: ({ room }) => (room.w === m.room.w && room.h === m.room.h ? m : $.evolve({ room })),
         Projects: ({ projects }) => $.evolve({ projects }),
         Focused: ({ project }) => $.evolve({ focus: project, offset: origin }),
@@ -292,13 +284,12 @@ const pickable = (m: Model): ReadonlyArray<string> =>
     m.projects.includes(name),
   );
 
-/** The view switch and the close button. */
+/** The view switch. */
 function header(h: TaskTags, m: Model) {
   return h
     .row(
       button(h, "List", Message.Show({ mode: "list" }), m.mode === "list"),
       button(h, "Graph", Message.Show({ mode: "graph" }), m.mode === "graph"),
-      button(h, "Close", Message.Hide()),
     )
     .gap(12);
 }
@@ -469,8 +460,12 @@ export default definePlugin({
       // Open from the start: the panel replaces the always-shown task list.
       const open = yield* SubscriptionRef.make(true);
       yield* context.view(
-        viewFor("tasks", "hud.float", "Tasks", (canvas) =>
-          Tasks(graph, board, canvas.focus, canvas.selection, canvas.room, open),
+        viewFor(
+          "tasks",
+          "hud.float",
+          "Tasks",
+          (canvas) => Tasks(graph, board, canvas.focus, canvas.selection, canvas.room, open),
+          SubscriptionRef.set(open, false),
         ),
       );
       yield* panels.list({ key: "tasks", label: "tasks", open });

@@ -49,7 +49,9 @@ preview: your own dev server serves it.
 1. **Work that cannot land is a pipeline problem.** Every route from a branch
    block reaches a land block or a park block. Validation names a route that does
    not: "work on this branch never lands". A land with no branch before it is a
-   problem too.
+   problem too, as is a worktree with no branch, a route from a branch that
+   reaches `done`, and a workspace block after an agent or a check: the
+   workspace is set before the first agent.
 2. **Your checkout holds one task at a time.** A task holds your checkout while
    its commits sit there. A task on a branch holds it while git has its branch
    out in the checkout: from its author's dispatch until it lands or goes back
@@ -98,7 +100,14 @@ preview: your own dev server serves it.
   run recorded a `base` there, and it is still in the pipeline. An author run with
   no `base` worked in a worktree or on a branch, and holds nothing. The planner
   starts each pass with these holds, and adds the project when it plans a dispatch
-  into the checkout. A dispatch into the checkout also needs a clean tree.
+  into the checkout. A dispatch into the checkout also needs a clean tree, because git carries
+  uncommitted edits into the agent's commits (`Repository.changes` is empty). A
+  checkout with changes is a `dirty` hold while a waiting agent step could start
+  in it and no task holds it, and the hold names the changed paths. A task
+  holding the checkout is a `busy` hold that names the task, and it covers every
+  other task in the project, landings included. Both holds stop only starts into
+  the checkout: worktree tasks, parks, checks and landings go on (a landing
+  answers a dirty tree per path in `merge`).
 - **done and land are work blocks for validation.** Nothing reaches a done or a
   land without a review after the last source or author, and a gate stands before
   each. So a direct route cannot complete without review or a policy stop.
@@ -126,6 +135,16 @@ preview: your own dev server serves it.
   target first. A reviewer's workspace is not merged into: the merge would move
   the tip the reviewer approves. Your checkout is never merged into, so branch
   and direct routes skip this.
+- **A branch-only route uses git in the checkout.** `Fleet.open` with the
+  checkout as the directory runs `Repository.checkoutBranch`, which sets the
+  branch it left as the upstream. `trunkOf` reads that upstream as the trunk
+  while the task branch is out. Landing and teardown (`leaveBranch`) check the
+  upstream out again from a clean tree. The checkout is never removed.
+- **A direct route completes at `done`.** `done` completes the task and merges
+  nothing.
+- **A change of `how` changes the gates.** A pull-request land needs a `publish`
+  gate besides its land gate, so a change of `how` brings or takes out the
+  publish gate in the same edit.
 - **Empty-branch detection reads the branch's own history.** After a fast-forward
   landing, the tip can be on the trunk's first-parent line and still contain
   commits from the task branch.

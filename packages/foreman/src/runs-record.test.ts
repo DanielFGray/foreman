@@ -4,6 +4,7 @@ import {
   checkFlags,
   handRunFor,
   modelOf,
+  rangeToStore,
   registeredOf,
   type HandTerminal,
   type RawFlags,
@@ -197,5 +198,43 @@ describe("modelOf", () => {
     expect(refusal.detail).toBe(
       "no --model in the launch argv of t7; pass --model <provider/model>",
     );
+  });
+});
+
+describe("rangeToStore", () => {
+  const built = { work: "build", outcome: "committed" } as const;
+  const range = { forkPoint: "afd12b7000", commits: [{ commit: "b021d7e000" }] };
+
+  test("stores the worktree's commits and says how many", async () => {
+    const stored = await Effect.runPromise(rangeToStore(built, { _tag: "Range", range }));
+    expect(stored.range).toEqual(range);
+    expect(stored.note).toBe("recorded 1 commits since afd12b70");
+  });
+
+  test("refuses a committed author run whose worktree is gone, and names --range", async () => {
+    const error = await Effect.runPromise(
+      rangeToStore(built, { _tag: "None", reason: "hc reports no directory" }).pipe(Effect.flip),
+    );
+    expect(error.detail).toContain("no run written: hc reports no directory");
+    expect(error.detail).toContain("--range <base>..<tip>");
+  });
+
+  test("refuses a committed author run whose branch already landed, so its fork point is its tip", async () => {
+    const landed = { _tag: "Range", range: { forkPoint: "b021d7e000", commits: [] } } as const;
+    const error = await Effect.runPromise(rangeToStore(built, landed).pipe(Effect.flip));
+    expect(error.detail).toContain("fork point is its tip");
+    expect(error.detail).toContain("--range");
+  });
+
+  test.each([
+    { work: "review", outcome: "answered" },
+    { work: "build", outcome: "dropped" },
+    { work: "research", outcome: "handed-off" },
+  ] as const)("records $work/$outcome without commits and says why", async (flags) => {
+    const stored = await Effect.runPromise(
+      rangeToStore(flags, { _tag: "None", reason: "hc reports no directory" }),
+    );
+    expect(stored.range).toBeUndefined();
+    expect(stored.note).toBe("recorded no commits: hc reports no directory");
   });
 });

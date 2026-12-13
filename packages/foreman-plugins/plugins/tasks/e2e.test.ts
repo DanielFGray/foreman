@@ -62,11 +62,15 @@ describe("the tasks plugin in a real plugin host", () => {
       );
       const ops: Array<Op> = [];
       let view = "";
+      let closable = false;
       yield* Effect.forkScoped(
         client.Views().pipe(
           Stream.runForEach((frame) =>
             Effect.sync(() => {
-              if (frame._tag === "Opened") view = frame.view;
+              if (frame._tag === "Opened") {
+                view = frame.view;
+                closable = frame.closable;
+              }
               if (frame._tag === "Patch") ops.push(...frame.ops);
             }),
           ),
@@ -80,13 +84,13 @@ describe("the tasks plugin in a real plugin host", () => {
       const event = (node: number, name: string, payload: unknown) =>
         client.Event({ view, node, event: name, payload });
 
-      yield* until(() => view !== "" && ids("button").length > 5);
+      yield* until(() => view !== "" && ids("button").length > 4);
       // The canvas settles on project demo: the panel loads its tasks.
       yield* client.Focus({ project: "demo" });
       // The inputs are the search and the new task's title; the buttons are the
-      // view switch (3), the done toggle and reset, then create.
+      // view switch (2), the done toggle and reset, then create.
       const [, newTitle] = ids("input") as [number, number];
-      const [, , , , , create] = ids("button") as [number, number, number, number, number, number];
+      const [, , , , create] = ids("button") as [number, number, number, number, number];
       expect(yield* event(newTitle, "change", { value: "from the canvas" })).toBe(true);
       yield* until(() =>
         ops.some((op) => op._tag === "Prop" && op.id === create && op.value === false),
@@ -102,6 +106,12 @@ describe("the tasks plugin in a real plugin host", () => {
             op.value.some((row) => String(row).endsWith("from the canvas")),
         ),
       );
+
+      // The title bar's close button shuts the panel: its content is replaced by an empty stack.
+      expect(closable).toBe(true);
+      const mark = ops.length;
+      expect(yield* event(0, "close", {})).toBe(true);
+      yield* until(() => ops.slice(mark).some((op) => op._tag === "Insert" && op.parent === 0));
     }).pipe(Effect.scoped);
     await Effect.runPromise(program);
   });

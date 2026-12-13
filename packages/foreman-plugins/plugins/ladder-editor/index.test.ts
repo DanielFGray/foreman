@@ -68,9 +68,8 @@ const mounted = async () => {
   };
 };
 
-/** The panel's fourteen buttons, in the order the view draws them. */
+/** The panel's thirteen buttons, in the order the view draws them. */
 type Buttons = [
-  number,
   number,
   number,
   number,
@@ -107,10 +106,10 @@ describe("ladder-editor panel", () => {
       "reviewers",
     ]);
 
-    // Buttons, in the order the view draws them (after the close button).
-    const [, disable, author, setThinking, , levelUp, levelDown] = panel
+    // Buttons, in the order the view draws them.
+    const [disable, author, setThinking, , levelUp, levelDown] = panel
       .ids("button")
-      .slice(-14) as Buttons;
+      .slice(-13) as Buttons;
     const [thinkingInput] = panel.ids("input").slice(-2) as [number];
 
     // Select `strong`: its author role goes off through the ladder verb.
@@ -170,9 +169,9 @@ describe("ladder-editor panel", () => {
     await panel.open();
     await panel.until(() => panel.ids("list").length === 1);
     const [list] = panel.ids("list") as [number];
-    const [, , , , , , , , , , setReviewerThinking, removeReviewer, , addReviewer] = panel
+    const [, , , , , , , , , setReviewerThinking, removeReviewer, , addReviewer] = panel
       .ids("button")
-      .slice(-14) as Buttons;
+      .slice(-13) as Buttons;
     const [thinkingInput] = panel.ids("input").slice(-2) as [number];
 
     panel.send(thinkingInput, "change", { value: "low" });

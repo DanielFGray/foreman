@@ -65,7 +65,7 @@ a person reads. A quota probe runs beside `observe`.
 | Task store: landed                                                | `records.landed` for each project                                                                                                                                                                                              | 21                                        | 0.11 s                                          |
 | Task store: per worker                                            | `records.lookup` per roster worker                                                                                                                                                                                             | 38 x 2                                    | under 0.02 s                                    |
 | Registry (ladder, reviewers)                                      | two small SQL reads in the same store                                                                                                                                                                                          | 1                                         | under 0.01 s                                    |
-| Policy, pipelines, commands, prompts                               | local files                                                                                                                                                                                                                    | 2                                         | under 0.01 s                                    |
+| Policy, pipelines, commands, prompts                              | local files                                                                                                                                                                                                                    | 2                                         | under 0.01 s                                    |
 | Factory extras (UI server, after the tick)                        | `blockedTasks` (165 ms) and `heavyReading` (0.1 ms), per set of the readings ref                                                                                                                                               | per reading                               | 0.17 s                                          |
 | Quotas                                                            | one probe per provider (HTTP, and `codex app-server`); `foreman quota` took 0.89 s, run once                                                                                                                                   | 1 per tick, forked beside `observe`       | 0.9 s, hidden behind `observe`                  |
 | Power (`/proc`)                                                   | `machine.power`: one pass over `/proc`, PSS per counted process                                                                                                                                                                | 1                                         | 0.04 s                                          |
@@ -118,32 +118,30 @@ Each new rule below conflicts with text that stands today. Where the design
 wins, the old text must be edited when the rewrite lands. Listed here so none is
 missed.
 
-1. **Quota is read every tick** (AGENTS.md, "Read once per tick", and the
+1. **Quota is read every tick** (`docs/design/accounts.md`, "Read once per tick", and the
    comment in `reading.ts`: a running fleet probes every tick, so no dispatch is
    decided from a reading a tick kept). Decision 6 reads quota every 5 minutes.
    The design wins: the gate already treats unreadable as not spent, and a wall
-   probes at once. Old text stands in AGENTS.md "An allowance belongs to an
-   account" and in `reading.ts`.
+   probes at once. Old text stands in `docs/design/accounts.md` "The allowance gate" and in `reading.ts`.
 2. **Checkout state is read every tick** ("read every tick, so a project frees
    itself the moment the cause clears", `isFree`). Decision 5 polls dirty paths
    every 30 s. A dispatch re-reads the gate (rule 9 of decision 2), so the
-   hold still clears and still guards. Old text stands in AGENTS.md "The
-   operator's checkout is shared".
+   hold still clears and still guards. Old text stands in `docs/design/checkout.md`.
 3. **"Foreman remembers nothing between ticks"** (`service.ts` doc comment,
-   AGENTS.md "Status" and "Schedules"). A kept reading is memory. It is a
+   `AGENTS.md` "Status" and `docs/design/tick.md` "Schedules"). A kept reading is memory. It is a
    cache that the world rebuilds: it is empty at start and every input is
    re-read on the safety poll. The world is still authoritative. The comment
    and the sentence must say so.
-4. **`observedAt` is when the dispatcher last read the world** (AGENTS.md,
+4. **`observedAt` is when the dispatcher last read the world** (`docs/design/front-ends.md`,
    "Every reading carries `observedAt`"). It becomes the oldest `readAt` of
    the inputs a reading was built from, and each input carries its own.
 5. **The pipeline simulator** says landings and checks "wait for the next tick,
    one poll interval after the tick before" (`pipeline-simulate.ts`,
-   AGENTS.md "Front ends"). With signals a step waits for the next reaction,
+   `docs/design/front-ends.md`). With signals a step waits for the next reaction,
    which is the debounce, not `pollSeconds`. The simulator's `pollSeconds`
    input then models only the safety poll. This is a change to the simulator,
    not only to a sentence.
-6. **A command in another process does not wake the dispatcher** (AGENTS.md,
+6. **A command in another process does not wake the dispatcher** (`docs/design/tick.md`,
    "wake queue"). With a store signal it does, for anything it writes to the
    store, policy or pipelines. Only a git or working-tree change by hand waits
    for the poll.
@@ -166,16 +164,16 @@ unable to be narrow.
 
 The inputs, and what each holds:
 
-| Input       | Holds                                                                                                | Read by                                                |
-| ----------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `policy`    | policy, `policyError`                                                                                | `readPolicy`                                           |
-| `drawings`  | pipelines, commands, instruction files                                                                | `readPipelines`, `readCommandKinds`, `prompts.instructions` |
-| `store`     | ladder and reviewers, ready queue, claimed tasks, epics, landed rows, last run starts, blocked tasks | `Registry`, `Records`                                  |
-| `terminals` | roster (all terminals with labels, status, `status_ms`)                                              | `fleet.roster`                                         |
-| `git`       | per project: head, changes, held reason, branches, landing targets, worktree contents                | `Repository`                                           |
-| `repos`     | the GitHub repo of each checkout                                                                     | `gh repo view`, read once per checkout and kept        |
-| `quota`     | each provider's allowance                                                                            | `Quota`                                                |
-| `power`     | memory and per-terminal PSS                                                                          | `Machine`                                              |
+| Input       | Holds                                                                                                | Read by                                                     |
+| ----------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `policy`    | policy, `policyError`                                                                                | `readPolicy`                                                |
+| `drawings`  | pipelines, commands, instruction files                                                               | `readPipelines`, `readCommandKinds`, `prompts.instructions` |
+| `store`     | ladder and reviewers, ready queue, claimed tasks, epics, landed rows, last run starts, blocked tasks | `Registry`, `Records`                                       |
+| `terminals` | roster (all terminals with labels, status, `status_ms`)                                              | `fleet.roster`                                              |
+| `git`       | per project: head, changes, held reason, branches, landing targets, worktree contents                | `Repository`                                                |
+| `repos`     | the GitHub repo of each checkout                                                                     | `gh repo view`, read once per checkout and kept             |
+| `quota`     | each provider's allowance                                                                            | `Quota`                                                     |
+| `power`     | memory and per-terminal PSS                                                                          | `Machine`                                                   |
 
 `interpret` today also reads: `records.landed`, `records.show` per branch,
 `repository.holdsWork` per candidate, `repoOf`, `fleet.terminals` and
@@ -199,7 +197,7 @@ Rules:
 1. One reaction runs at a time, on one fiber. Settle (landing, then checks),
    tidy, reclaim, recover, fire and fill keep their order and stay on that
    fiber. A signal never runs an acting pass itself. This keeps the rule in
-   AGENTS.md that landings and checks are serialised by the dispatcher's one fiber.
+   `AGENTS.md` that landings and checks are serialised by the dispatcher's one fiber.
 2. A signal adds its input's name to a **pending set**. The reaction loop
    waits for the set to be non-empty.
 3. **Debounce**: after the first signal, the loop waits 200 ms for more, but
@@ -262,7 +260,7 @@ Evidence:
 tasks.db` for a checkpoint.
 - The `tasks` CLI is used by every agent and by hand. A command (C) would
   need every writer to call it, and any writer that forgot it would be missed.
-  AGENTS.md says a command in another process does not wake the dispatcher
+  `docs/design/tick.md` says a command in another process does not wake the dispatcher
   and that the world is the only channel. C breaks that.
 - The registry (ladder, reviewers) is in the same file, so its changes
   arrive through the same signal. The registry needs no input of its own:
@@ -372,7 +370,7 @@ keep a "none" answer.
 
 ## Decision 6: quotas' cadence
 
-Evidence: AGENTS.md says an allowance moves on the order of hours. The tick
+Evidence: `docs/design/accounts.md` says an allowance moves on the order of hours. The tick
 probes every provider on every tick (every 16 s today); one probe round takes
 0.9 s and calls the network, and `codex app-server` is spawned each time. The
 10 s poll was never the right cadence for it.
@@ -390,7 +388,7 @@ stale reading cannot stop the fleet.
 ## Decision 7: power (`/proc`) cadence
 
 Evidence: `machine.power` costs 40 ms, reads `/proc`, and its figures are hints
-that never gate a dispatch (AGENTS.md). It needs the terminals' process ids,
+that never gate a dispatch (`docs/design/front-ends.md`). It needs the terminals' process ids,
 so it depends on the `terminals` reading.
 
 Recommendation: its own timer, every 15 s, always on. A reader of
@@ -596,7 +594,7 @@ operator wants fewer inputs split.
     Recommended: yes.
 11. Accept the rule changes listed in "Rules this changes" (quota and dirty
     paths no longer read every tick; kept readings as a cache; simulator timing)?
-    Recommended: yes, and edit AGENTS.md when each slice lands.
+    Recommended: yes, and edit the design record that holds the rule when each slice lands.
 12. Published reading: send the whole value only when it changed; no deltas
     yet? Recommended: yes.
 13. Tests: keep `tick` as "react with every input", add `react(inputs)` and a
@@ -604,10 +602,10 @@ operator wants fewer inputs split.
     Recommended: yes.
 14. Accept the rule changes listed in "Rules this changes" (quota and dirty
     paths no longer read every tick; kept readings as a cache; simulator timing)?
-    Recommended: yes, and edit AGENTS.md when each slice lands.
+    Recommended: yes, and edit the design record that holds the rule when each slice lands.
 15. Order: slice 0, then slice 1 (the tracer bullet), then slice 2 with the
     store input first?
     Recommended: yes.
 16. Accept the rule changes listed in "Rules this changes" (quota and dirty
     paths no longer read every tick; kept readings as a cache; simulator timing)?
-    Recommended: yes, and edit AGENTS.md when each slice lands.
+    Recommended: yes, and edit the design record that holds the rule when each slice lands.

@@ -61,14 +61,21 @@ const mounted = async (options: {
   const wire = makeWireHost((patch) => ops.push(...patch));
   const selection = await Effect.runPromise(SubscriptionRef.make(Option.none<Selectable>()));
   const graph = await Effect.runPromise(SubscriptionRef.make<typeof Graph.Type>([]));
+  const open = await Effect.runPromise(SubscriptionRef.make(true));
   await Effect.runPromise(
-    viewFor("task-detail", "hud.right", "Task", (canvas) =>
-      TaskDetail(options.board, {
-        selection: canvas.selection,
-        graph: SubscriptionRef.changes(graph),
-        factory: Stream.make({ boxes: [{ tokens: options.tokens ?? [] }] }),
-        logEvery: "30 millis",
-      }),
+    viewFor(
+      "task-detail",
+      "hud.right",
+      "Task",
+      (canvas) =>
+        TaskDetail(options.board, {
+          selection: canvas.selection,
+          graph: SubscriptionRef.changes(graph),
+          factory: Stream.make({ boxes: [{ tokens: options.tokens ?? [] }] }),
+          open,
+          logEvery: "30 millis",
+        }),
+      SubscriptionRef.set(open, false),
     )
       .mount(wire, {
         ...NO_CANVAS,
@@ -122,6 +129,8 @@ const mounted = async (options: {
           (prop(node.id, "options") as ReadonlyArray<string> | undefined)?.[0] === title,
       ),
     select_: (node: WireNode | undefined, index: number) => send(node, "select", { index }),
+    /** What the frame's close button runs. */
+    close: () => Effect.runPromise(SubscriptionRef.set(open, false)),
     pick: (id: string) => Effect.runPromise(SubscriptionRef.set(selection, picked(id))),
     publish: (value: typeof Graph.Type) => Effect.runPromise(SubscriptionRef.set(graph, value)),
   };
@@ -216,13 +225,14 @@ describe("the task detail panel", () => {
       await untilTrue(() => panel.texts().includes(`${id}: propose`));
       expect((await Effect.runPromise(board.tasks("demo")))[0]!.status).toBe("proposed");
 
-      // Fly to the task, then close: the panel clears the selection.
+      // Fly to the task, then close from the frame: the panel draws nothing until a task is picked.
       await panel.click("Fly to task");
       await untilTrue(() => panel.commands.length === 1);
       expect(panel.commands).toEqual([{ _tag: "PanToTask", project: "demo", id }]);
-      await panel.click("Close");
-      await untilTrue(() => panel.commands.length === 2);
-      expect(panel.commands[1]).toEqual({ _tag: "Select", selection: null });
+      await panel.close();
+      await untilTrue(() => panel.button("Fly to task") === undefined);
+      await panel.pick(id);
+      await untilTrue(() => panel.button("Fly to task") !== undefined);
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }

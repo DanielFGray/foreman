@@ -15,10 +15,10 @@
  *
  * The actions on a running task (kill, reject, intervene) are the command
  * card's buttons: this plugin offers them (`offers.ts`) and draws none.
- * Until every panel's frame has a close button, its own Close button clears
- * the selection.
+ * The frame's close button hides the panel (the plugin's own open state); the
+ * canvas's selection stays, and the next task picked shows the panel again.
  */
-import { Clock, type Duration, Effect, Option, Schema as S, Stream } from "effect";
+import { Clock, type Duration, Effect, Option, Schema as S, Stream, SubscriptionRef } from "effect";
 import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -82,7 +82,8 @@ const Message = UiSchema.TaggedEnum({
   Move: { move: S.Literals(MOVES) },
   Dispatch: {},
   Fly: {},
-  Close: {},
+  /** The frame's close button hid the panel, or a pick showed it again. */
+  Visible: { open: S.Boolean },
 });
 
 const EditsSchema = S.Struct({
@@ -93,6 +94,7 @@ const EditsSchema = S.Struct({
 });
 
 const Model = S.Struct({
+  open: S.Boolean,
   selection: S.NullOr(Picked),
   detail: S.NullOr(Detail),
   edits: EditsSchema,
@@ -146,6 +148,8 @@ export function TaskDetail(
     readonly factory: Stream.Stream<{
       readonly boxes: ReadonlyArray<{ readonly tokens: ReadonlyArray<FactoryToken> }>;
     }>;
+    /** Whether the panel shows: the frame's close button sets it false, and a pick sets it true. */
+    readonly open: SubscriptionRef.SubscriptionRef<boolean>;
     /** How often the log is read again; a test shortens it. */
     readonly logEvery?: Duration.Input;
   },
@@ -216,6 +220,10 @@ export function TaskDetail(
       ),
   );
 
+  const Show = Command.make("TaskDetailShow", { args: {} }, () =>
+    SubscriptionRef.set(sources.open, true).pipe(Effect.as(Message.Visible({ open: true }))),
+  );
+
   const Send = Command.make(
     "TaskDetailDispatch",
     { args: { id: S.String, project: S.String, read: S.Int } },
@@ -239,7 +247,7 @@ export function TaskDetail(
     message: Message,
     events: S.Never,
   }).make({
-    init: () => ({ ...cleared, selection: null, tokens: [], now: 0, reads: 0 }),
+    init: () => ({ ...cleared, open: true, selection: null, tokens: [], now: 0, reads: 0 }),
     update: ($, msg) => {
       const m = $.model;
       const detail = m.detail;
@@ -248,14 +256,17 @@ export function TaskDetail(
       // slow read that started before a write cannot put the task back as it was.
       const next = m.reads + 1;
       return Message.match(msg, {
-        Selected: ({ selection }) =>
-          selection?.id === m.selection?.id
-            ? m
-            : selection === null
-              ? $.evolve({ selection, reads: next, ...cleared })
-              : $.evolve({ selection, reads: next, ...cleared }).run(
-                  Load.make({ id: selection.id, project: selection.project, read: next }),
-                ),
+        Selected: ({ selection }) => {
+          // A task picked while the panel is hidden shows it again.
+          const shown = selection !== null && !m.open;
+          if (selection?.id === m.selection?.id) return shown ? $.run(Show.make({})) : m;
+          if (selection === null) return $.evolve({ selection, reads: next, ...cleared });
+          const loading = $.evolve({ selection, reads: next, ...cleared }).run(
+            Load.make({ id: selection.id, project: selection.project, read: next }),
+          );
+          return shown ? loading.run(Show.make({})) : loading;
+        },
+        Visible: ({ open }) => $.evolve({ open }),
         Graph: ({ graph }) => {
           const node = graph.find((task) => task.id === m.selection?.id);
           // A write in flight reads the task itself when it ends, so its own change is not read twice.
@@ -334,7 +345,6 @@ export function TaskDetail(
           detail === null
             ? m
             : $.run(PanToTask.make({ project: detail.task.project, id: detail.task.id })),
-        Close: () => $.run(Select.make({ selection: null })),
       });
     },
     subscriptions: ({ model }) => [
@@ -367,7 +377,12 @@ export function TaskDetail(
           Stream.map((now) => Message.Ticked({ now })),
         ),
       ),
+      Subscription.make(
+        "open",
+        SubscriptionRef.changes(sources.open).pipe(Stream.map((open) => Message.Visible({ open }))),
+      ),
       model.selection !== null &&
+        model.open &&
         Subscription.make(
           "graph",
           sources.graph.pipe(
@@ -376,6 +391,7 @@ export function TaskDetail(
           ),
         ),
       model.selection !== null &&
+        model.open &&
         Subscription.make("log", model.selection.id, (id) =>
           Stream.tick(sources.logEvery ?? LOG_EVERY).pipe(
             Stream.mapEffect(() =>
@@ -397,7 +413,7 @@ export function TaskDetail(
         ),
     ],
     view: (h, m) => {
-      if (m.selection === null) return h.stack();
+      if (m.selection === null || !m.open) return h.stack();
       const task = m.detail?.task;
       const support = m.detail?.support;
       const token = m.tokens.find((candidate) => candidate.key === m.selection?.id);
@@ -406,12 +422,7 @@ export function TaskDetail(
         .title(`task ${m.selection.id}`)
         .gap(8)
         .children(
-          h
-            .row(
-              button(h, "Fly to task", Message.Fly(), task === undefined),
-              button(h, "Close", Message.Close()),
-            )
-            .gap(12),
+          h.row(button(h, "Fly to task", Message.Fly(), task === undefined)).gap(12),
           task === undefined
             ? h.text(m.note === "" ? "reading the task…" : m.note).role("muted")
             : h.text(
@@ -546,9 +557,14 @@ export default definePlugin({
     Effect.gen(function* () {
       // The row actions of a running task are the command card's buttons, not this panel's.
       yield* offers.offer(factory.pipe(Stream.map((view) => offersOf(view, actions))));
+      const open = yield* SubscriptionRef.make(true);
       yield* context.view(
-        viewFor("task-detail", "hud.right", "Task", (canvas) =>
-          TaskDetail(board, { selection: canvas.selection, graph, factory }),
+        viewFor(
+          "task-detail",
+          "hud.right",
+          "Task",
+          (canvas) => TaskDetail(board, { selection: canvas.selection, graph, factory, open }),
+          SubscriptionRef.set(open, false),
         ),
       );
     }),

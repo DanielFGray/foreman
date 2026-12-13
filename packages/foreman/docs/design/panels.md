@@ -104,7 +104,7 @@ opens where it was.
 | `foreman serve`   | Applies each layout edit to the layout in the floor layout file and sends the result to each canvas                                                          | It already keeps the canvas's floor places there, and many windows write it                       |
 
 The epic asks which part of docking must live in the HUD core, because a new
-canvas feature is a plugin by default (`packages/foreman/AGENTS.md`).
+canvas feature is a plugin by default (`packages/foreman/AGENTS.md`, House rules).
 `plugins.md` already lists the camera, input routing and the slot containers
 as core. Docking is those three: it routes pointer input, it decides where the
 slot containers stand, and the camera reads its result.
@@ -307,7 +307,12 @@ or the one whose control has keyboard focus; it shows a focus outline. Two
 canvas actions reach it: one opens the active panel's Move to menu, one makes
 the next panel active. A third action resets the layout to the defaults, like
 JetBrains' "Restore Default Layout" [Layouts]. The keys are bound in
-`keys.json` like every canvas action, and the keys table lists them.
+`keys.json` like every canvas action, and the keys table lists them. The
+defaults are `<prefix> m` (`panel_move_to`), `<prefix> n` (`panel_next`) and
+`<prefix> shift+r` (`panels_reset`). "Next" walks the shown panels: the edge
+panels in layout order, then the floats. A panel that draws nothing is not
+shown, so it is never active. The menu offers Left, Right and Float; Float keeps
+the rectangle the panel has.
 
 ### Divider resize
 
@@ -526,8 +531,8 @@ What changes for plugins:
   `hud.bottom`, `hud.float`) name a default place.
 - **A view's spec** gains `title` (required for a panel slot: the title bar,
   the tab and the Move to menu show it, even while the panel draws nothing)
-  and an optional `close` effect. `viewOf` and `viewFor` take both with the
-  name and slot.
+  and an optional `close` effect. `viewOf` and `viewFor` take `title` after
+  the name and slot, and `close` as an optional last argument.
 - **`Opened`** carries `key`, `title` and `closable` beside `view` and `slot`.
 - **Close.** The title bar's close button sends a `close` event on node 0. The
   plugin host runs the spec's `close`, which sets the plugin's own open state.
@@ -604,7 +609,7 @@ release floats, so floating comes before the extra edges, stacks and tabs.
 1. **Tracer: drag to the other side, saved.** The plugin host sends the panel
    key and title in `Opened`. The canvas draws a title bar, with the title
    only, on the side-edge panels (no close button yet, so a plugin's own Close
-   button is not doubled); a drag moves a panel to the end of the left or right
+   button was not doubled); a drag moves a panel to the end of the left or right
    edge. The layout part of the floor layout file, its canonical decode, the
    `move` edit on both sides and the fixture's `decode` and `apply` parts are
    built, and the canvas reads the layout back at start. The side edge sizes
@@ -619,7 +624,7 @@ release floats, so floating comes before the extra edges, stacks and tabs.
    edits. The `panel` element's `floating` prop goes; the task graph lays out
    to its room. The tasks panel (List and Graph in one panel) needs this
    slice, because it floats by default.
-4. **Move to, keyboard and the close button.** The menu (with the targets that
+4. **Move to, keyboard and the close button** (built). The menu (with the targets that
    exist so far), the active panel, the three canvas actions (open the menu,
    next panel, reset the layout, with the `reset` edit), the frame's close
    button and the spec's `close`. Plugins drop their own Close buttons in the
@@ -643,8 +648,7 @@ camera's project and the projects the operator pins, or every project when
 neither names a known one. A row or a node only selects: it sends `Select`, and
 the canvas's selection, which a dot on the floor sets as well, opens the task
 detail panel. It floats by default and starts open; the top bar's button and
-its own Close button close it until slice 4 gives every panel a frame close
-button. Its panel key is `tasks/tasks`; a saved layout that names the old
+the frame's close button close it. Its panel key is `tasks/tasks`; a saved layout that names the old
 `task-list/task-list` or `tech-tree/tech-tree` keys keeps them, and no panel
 claims them.
 
@@ -655,8 +659,9 @@ field the project's tracker supports (`TaskBoard.supports`) is edited in place
 and saved on its own; one the tracker cannot change is greyed, and the panel
 says so. The status moves and the dispatch sit in it too, as the tracker's
 writes. It reads the task again when the fleet's task graph changes it, and
-reads the log every few seconds. Until slice 4 its own Close button clears the
-selection, which closes it. The row actions of a running task (kill, reject,
+reads the log every few seconds. The frame's close button hides it (the
+plugin's own open state) and leaves the canvas's selection; picking a task
+shows it again. The row actions of a running task (kill, reject,
 intervene) stay on the command card: the detail panel offers them to it
 (`task-detail/offers.ts`) and draws no button for them.
 
