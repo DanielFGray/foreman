@@ -227,9 +227,9 @@ func tasks_check() -> void:
 		check("tasks slot " + title, parent.is_ancestor_of(tasks_button(title)))
 		check("tasks visible " + title, window().encloses(tasks_button(title).get_global_rect()), [tasks_button(title).get_global_rect(), parent.get_global_rect()])
 		var dropdowns := controls(parent).filter(func(c): return c is OptionButton)
-		# The project picker, the four filters, the form's priority, and in the graph the ready queue.
-		var expected := 7 if title == "Graph" else 6
-		check("filters keep their labels as options load (" + title + ")", dropdowns.size() == expected and dropdowns.filter(func(c): return c.selected == 0).size() == expected - 1, dropdowns.map(func(c): return c.selected))
+		# The project picker, the four filters, and in the graph the ready queue.
+		var expected := 6 if title == "Graph" else 5
+		check("filters keep their labels as options load (" + title + ")", dropdowns.size() == expected and dropdowns.filter(func(c): return c.selected == 0).size() == expected, dropdowns.map(func(c): return c.selected))
 		var folder := OS.get_environment("TASKS_SCREENSHOTS")
 		if folder != "":
 			await RenderingServer.frame_post_draw

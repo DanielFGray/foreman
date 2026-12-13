@@ -291,14 +291,25 @@ describe("the task detail panel", () => {
     try {
       const board = await boardOn(scope);
       const id = await createTask(board, "before");
-      // The second read of the task reads at once and answers late, as a slow tracker would.
+      // The second read of the task reads at once and answers when the test lets it, as a slow tracker would.
       let reads = 0;
+      let delivered = false;
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
       const slow: Board = {
         ...board,
         tasks: (project) =>
           board
             .tasks(project)
-            .pipe(Effect.tap(() => (++reads === 2 ? Effect.sleep("400 millis") : Effect.void))),
+            .pipe(
+              Effect.tap(() =>
+                ++reads === 2
+                  ? Effect.promise(() => gate).pipe(
+                      Effect.andThen(Effect.sync(() => (delivered = true))),
+                    )
+                  : Effect.void,
+              ),
+            ),
       };
       const panel = await mounted({ board: slow, scope });
       await panel.pick(id);
@@ -313,7 +324,10 @@ describe("the task detail panel", () => {
       await panel.click("save title");
       await untilTrue(() => panel.texts().includes("saved title"));
       // Once the late answer has arrived, the title is still the saved one.
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      release();
+      await untilTrue(() => delivered);
+      // fixed wait: the late answer changes nothing when it is ignored, so no event says it was handled.
+      await Bun.sleep(300);
       expect(panel.prop(panel.field("input", "title")!.id, "value")).toBe("after");
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
