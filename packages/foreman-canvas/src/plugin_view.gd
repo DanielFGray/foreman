@@ -55,7 +55,7 @@ const TAGS := {
 	"flow": { "make": "_make_flow", "props": ["gap"] },
 	"text": { "make": "_make_label", "props": ["role"] },
 	"button": { "make": "_make_button", "props": ["disabled", "keys"] },
-	"panel": { "make": "_make_panel", "props": ["gap", "title", "floating"] },
+	"panel": { "make": "_make_panel", "props": ["gap", "title"] },
 	"input": { "make": "_make_input", "props": ["value", "placeholder", "disabled", "autofocus"] },
 	"textarea": { "make": "_make_textarea", "props": ["width", "height", "value", "placeholder", "disabled", "autofocus"] },
 	"select": { "make": "_make_select", "props": ["options", "selected", "disabled"] },
@@ -101,6 +101,11 @@ var key := ""
 ## The panel's title, as its title bar and the drag's ghost show it.
 var title := ""
 var _bar: Control
+## The box that stacks the title bar over the content (the frame itself when
+## the view has no title bar), and the scroller the content stands in while the
+## panel floats.
+var _column: Control
+var _scroll: ScrollContainer
 enum Width { CONTENT, TEXT, LIST }
 ## A bottom panel wraps its text. A side list also turns buttons and selects
 ## into rows that take the list's width.
@@ -142,7 +147,6 @@ class PNode:
 	## Whether the control's text is its text children, joined.
 	var shows_text := false
 	var selected := -1
-	var floating := false
 	var title: Label
 	var card: Node2D
 	## A `shapes` element's drawing, and the units it is drawn in.
@@ -176,6 +180,7 @@ func _init(view_id: String, slot_name: String, title := "") -> void:
 	# Shown once an element in it is (see `_sync`), so an empty view leaves no frame.
 	panel.visible = false
 	var body := VBoxContainer.new()
+	_column = panel
 	if title == "":
 		panel.add_child(body)
 	else:
@@ -187,6 +192,7 @@ func _init(view_id: String, slot_name: String, title := "") -> void:
 		column.add_child(bar)
 		column.add_child(body)
 		panel.add_child(column)
+		_column = column
 	var container := PNode.new()
 	container.tag = "container"
 	container.control = panel
@@ -329,15 +335,38 @@ func _collect_badges(n: PNode, found: Dictionary) -> void:
 		_collect_badges(child, found)
 
 
-## Shows or hides the title bar, if the view has one: a panel afloat is not on
-## an edge, so it has no edge to be dragged from.
-func show_title(on: bool) -> void:
-	if _bar != null:
-		_bar.visible = on
+## Whether the content scrolls inside the frame, below the title bar: a panel
+## that floats has a rectangle of its own, and content larger than it scrolls.
+## A docked panel's edge scrolls instead. The content keeps its controls and
+## event bindings when it changes.
+func scroll_content(on: bool) -> void:
+	var body: Control = _nodes[0].body
+	if on == (body.get_parent() == _scroll and _scroll != null):
+		return
+	if _scroll == null:
+		_scroll = ScrollContainer.new()
+		_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var from: Node = body.get_parent()
+	from.remove_child(body)
+	if on:
+		body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_scroll.add_child(body)
+		_column.add_child(_scroll)
+	else:
+		_column.remove_child(_scroll)
+		body.size_flags_horizontal = Control.SIZE_FILL
+		_column.add_child(body)
 
 
-func floating() -> bool:
-	return _nodes[0].children.any(func(child): return child.floating)
+## The size of the content's room in a frame `outer` big: what is left of it
+## inside the frame's margins and below the title bar, in the frame's own unit
+## (a canvas unit on the HUD). It holds no zoom and no screen scale.
+func room_in(outer: Vector2) -> Vector2:
+	var frame := root.get_theme_stylebox("panel").get_minimum_size()
+	var bar := _bar.get_combined_minimum_size().y + DEFAULT_GAP if _bar != null else 0.0
+	return Vector2(maxf(outer.x - frame.x, 0.0), maxf(outer.y - frame.y - bar, 0.0))
 
 
 func _apply_ops(ops: Array) -> void:
@@ -469,8 +498,6 @@ func _prop(id: int, name: String, value) -> void:
 				n.body.add_theme_constant_override("v_separation", gap)
 			else:
 				n.body.add_theme_constant_override("separation", gap)
-		"floating":
-			n.floating = value == true
 		"title":
 			n.title.text = value if value != null else ""
 			n.title.visible = n.title.text != ""

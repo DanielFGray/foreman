@@ -31,7 +31,9 @@ export const WORLD_PROJECT = "world.project:";
 /**
  * Where a view's container goes.
  *
- * A HUD slot is fixed on screen. A world slot is pinned to a place in the
+ * A HUD slot is fixed on screen. `hud.left`, `hud.right` and `hud.float` hold
+ * panels, which the operator moves: the slot names where a panel starts, and the
+ * canvas keeps where it is after that (`docs/design/panels.md`). A world slot is pinned to a place in the
  * world and moves with the camera: `world.project:<name>` stands at that
  * project's place on the floor. The canvas places world views as it places
  * its labels, so text never overlaps: a view that does not fit on screen
@@ -42,7 +44,7 @@ export const WORLD_PROJECT = "world.project:";
  * fleet is fixed on screen.
  */
 export const Slot = S.Union([
-  S.Literals(["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]),
+  S.Literals(["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.float", "hud.overlay"]),
   S.TemplateLiteral([S.Literal(WORLD_PROJECT), S.String]),
 ]);
 export type Slot = typeof Slot.Type;
@@ -239,6 +241,20 @@ export const Camera = Rpc.make("Camera", {
   success: S.Void,
 });
 
+/**
+ * The size of the room one panel's content has in its place: the width and
+ * height that its frame and title bar leave, in the content's own unit (a
+ * canvas unit on the HUD), with no zoom and no screen scale in it. The client
+ * sends it when a panel's place or size settles (a drag, a grip, a float's
+ * resize, a window resize), and again when it reconnects. A view reads it as
+ * `canvas.room`, so it can lay out to the room it has without learning where it
+ * stands.
+ */
+export const Room = Rpc.make("Room", {
+  payload: { view: ViewId, w: S.Finite, h: S.Finite },
+  success: S.Void,
+});
+
 /** `Status` is answered from the host's memory; `foreman plugins status` asks it (`foreman/plugin-status`). */
 export const PluginContract = RpcGroup.make(
   Views,
@@ -247,6 +263,7 @@ export const PluginContract = RpcGroup.make(
   Selection,
   Floor,
   Camera,
+  Room,
   Actions,
   Status,
 );

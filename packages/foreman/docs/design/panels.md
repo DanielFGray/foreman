@@ -614,7 +614,7 @@ release floats, so floating comes before the extra edges, stacks and tabs.
 2. **Free rect and camera focus.** The free rect from the edge rectangles;
    `fit`, `PanToPoint` and the `Focus` project use it. It needs only today's
    edges, so it can go in beside slice 1.
-3. **Floating.** `hud.float`, the float layer, a plain release that floats,
+3. **Floating** (built). `hud.float`, the float layer, a plain release that floats,
    moving and resizing a float, front order, the `Room` call, `move ... float`
    edits. The `panel` element's `floating` prop goes; the task graph lays out
    to its room. The tasks panel (List and Graph in one panel) needs this

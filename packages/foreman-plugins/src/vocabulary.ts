@@ -105,7 +105,7 @@ export const props = {
    */
   flow: { gap: S.Finite },
   /** A titled, framed container. */
-  panel: { floating: S.Boolean, title: S.String, gap: S.Finite },
+  panel: { title: S.String, gap: S.Finite },
   /** Text, in the colour role `role` when the plugin names one. */
   text: { role: S.String },
   button: { disabled: S.Boolean, keys: S.String },
@@ -278,11 +278,6 @@ export class PanelElement<
   out Tag extends string = string,
 > extends LayoutElement<Msg, R, E, Node, Tag> {
   declare readonly "~With"?: PanelElement<Msg, R | this["~Add"], E, Node, Tag>;
-
-  /** A root panel can float over the floor and return to its HUD slot. */
-  floating(value: boolean): this {
-    return this.prop("floating", value);
-  }
 
   /** The heading shown above the children. */
   title(title: string): this {

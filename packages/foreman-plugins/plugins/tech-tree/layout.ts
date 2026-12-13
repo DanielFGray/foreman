@@ -17,7 +17,10 @@ const w = 174,
   h = 46,
   step = 206,
   row = 58;
-export const width = (floating: boolean) => (floating ? 900 : 426);
+/** The least width the drawing is laid out in, whatever room the panel has. */
+const leastWidth = 240;
+/** The width the drawing and the text boxes take in a room `room` wide. */
+export const width = (room: number) => Math.max(leastWidth, Math.floor(room));
 type Point = { x: number; y: number };
 type Node = Point & { task: Task };
 export const status = (t: Task) => (t.dispatch ? "ready" : t.status);

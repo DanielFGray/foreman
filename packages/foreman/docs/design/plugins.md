@@ -21,8 +21,8 @@ front end's own terminals, writes a plugin, and it appears while they work.
   each app's way: a `terminal` is a card on the canvas and opens or focuses
   the real pane in herdr.
 - **Slots map to herdr places.** `hud.left`, `hud.right`, `hud.top` and
-  `hud.bottom` dock on that edge of the herdr window; `hud.overlay` is a herdr
-  overlay.
+  `hud.bottom` dock on that edge of the herdr window; `hud.float` and `hud.overlay`
+  are herdr overlays.
 - **The floor becomes a view.** Its tags name things (region, block, token,
   belt, card), and the shared TypeScript view computes their positions. The
   canvas draws them in perspective; herdr draws them flat, beside the
@@ -242,12 +242,15 @@ The canvas epic's rule decides the slot kind: anything about one project or
 terminal is drawn in the world at that place; anything about the whole fleet,
 or that needs the operator wherever the camera is, is fixed on screen.
 
-- **HUD slots** are fixed on screen: left, right, top, bottom and overlay. They
-  come first.
+- **HUD slots** are fixed on screen: left, right, top, bottom, float and
+  overlay. They come first. `hud.float` holds panels that start floating over
+  the floor; where a panel stands after that is the operator's, saved in the
+  panel layout (`docs/design/panels.md`), and a view reads the size of its room
+  from `canvas.room`.
 - **World slots** are pinned to a project or a terminal card and move with
   the camera. They come second, with input and zoom level of detail for text.
 
-A slot is named in the `Opened` frame. A HUD slot names one of the five.
+A slot is named in the `Opened` frame. A HUD slot names one of the six.
 A world slot is `world.project:<name>`, and stands at that project's place on
 the floor: the canvas puts the view in the world, under the camera, at the
 project's header band, and moves it when the box moves. Two views of one

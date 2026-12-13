@@ -31,6 +31,9 @@ const initial = {
   epic: "",
 };
 const Point = S.Struct({ x: S.Finite, y: S.Finite });
+const Room = S.Struct({ w: S.Finite, h: S.Finite });
+/** The room a panel assumes until its canvas says how much it has. */
+const firstRoom = { w: 420, h: 640 };
 const origin = { x: 0, y: 0 };
 const Detail = S.Struct({
   description: S.String,
@@ -42,7 +45,7 @@ const Message = UiSchema.TaggedEnum({
   Visible: { open: S.Boolean },
   Hide: {},
   Settled: {},
-  Dock: {},
+  Room: { room: Room },
   Mode: {},
   Graph: { graph: Graph, focus: S.NullOr(S.String) },
   Filter: { filter: Filter },
@@ -58,7 +61,7 @@ const Message = UiSchema.TaggedEnum({
 });
 const Model = S.Struct({
   open: S.Boolean,
-  floating: S.Boolean,
+  room: Room,
   priority: S.Boolean,
   graph: Graph,
   filter: Filter,
@@ -78,13 +81,15 @@ type Board = Pick<
 
 /**
  * The task graph: tasks and epics by what blocks them, with each task's place
- * in the dispatch queue. A panel in `hud.right` only while `open`, which the
- * top bar's "task graph" button flips.
+ * in the dispatch queue. A panel that floats by default, only while `open`,
+ * which the top bar's "task graph" button flips. The drawing and the text boxes
+ * take the width of the room the canvas says the panel has, wherever it stands.
  */
 export function TechTree(
   graph: Stream.Stream<typeof Graph.Type, string>,
   board: Board,
   focus: CanvasSink["focus"],
+  room: CanvasSink["room"],
   open: SubscriptionRef.SubscriptionRef<boolean>,
 ) {
   const Shut = Command.make("TreeShut", { args: {} }, () =>
@@ -139,7 +144,7 @@ export function TechTree(
     init: () => ({
       ...cleared,
       open: false,
-      floating: true,
+      room: firstRoom,
       priority: false,
       graph: [],
       filter: initial,
@@ -158,7 +163,7 @@ export function TechTree(
               : $.evolve({ ...cleared, open: false, graph: [] }),
         Hide: () => $.run(Shut.make({})),
         Settled: () => m,
-        Dock: () => $.evolve({ floating: !m.floating }),
+        Room: ({ room }) => (room.w === m.room.w && room.h === m.room.h ? m : $.evolve({ room })),
         Mode: () => $.evolve({ priority: !m.priority, offset: origin }),
 
         Graph: ({ graph, focus }) => {
@@ -220,6 +225,17 @@ export function TechTree(
         "open",
         SubscriptionRef.changes(open).pipe(Stream.map((open) => Message.Visible({ open }))),
       ),
+      Subscription.make(
+        "room",
+        room.pipe(
+          Stream.flatMap((room) =>
+            Option.match(room, {
+              onNone: () => Stream.empty,
+              onSome: (room) => Stream.make(Message.Room({ room })),
+            }),
+          ),
+        ),
+      ),
       model.open &&
         Subscription.make(
           "tasks",
@@ -238,10 +254,8 @@ export function TechTree(
       const button = buttons(h);
       if (!m.open) return h.stack();
       const task = m.graph.find((t) => t.id === m.selected);
-      const header = h
-        .row(button(m.floating ? "Dock" : "Float", Message.Dock()), button("Close", Message.Hide()))
-        .gap(20);
-      const panel = h.panel().title("task graph").floating(m.floating).gap(10);
+      const header = h.row(button("Close", Message.Hide())).gap(20);
+      const panel = h.panel().title("task graph").gap(10);
       if (m.error) return panel.children(header, h.text(short(m.error, 44)));
       return panel.children(header, task ? taskCard(h, m, task) : treeView(h, m));
     },
@@ -272,7 +286,7 @@ function taskCard(h: TreeTags, m: typeof Model.Type, task: Task) {
     .filter(Boolean)
     .join("\n");
   const area = (value: string) =>
-    h.textarea().size(width(m.floating), 142).disabled(true).value(value);
+    h.textarea().size(width(m.room.w), 142).disabled(true).value(value);
   return h
     .stack(
       h
@@ -324,7 +338,7 @@ function treeView(h: TreeTags, m: typeof Model.Type) {
       .selected(values.indexOf(f[field]) + 1)
       .on("select", (e) => filter({ [field]: values[e.index - 1] ?? "" }));
   const tree = layout(m.graph, f, m.priority);
-  const size = width(m.floating);
+  const size = width(m.room.w);
   const draw = drawing(tree, size, m.offset, m.priority);
   const pan = (x: number, y: number) =>
     Message.Pan({ offset: { x: m.offset.x + x, y: m.offset.y + y } });
@@ -379,8 +393,8 @@ function treeView(h: TreeTags, m: typeof Model.Type) {
     .gap(10);
   return h
     .stack(
-      m.floating ? h.row(search, scopeFilter).gap(32) : h.stack(search, scopeFilter).gap(8),
-      m.floating ? h.row(labels, group).gap(10) : h.stack(labels, group).gap(8),
+      h.flow(search, scopeFilter).gap(20),
+      h.flow(labels, group).gap(10),
       h
         .row(
           h.text(m.priority ? "Priority" : "Epic lanes").role("token_landed"),
@@ -430,8 +444,8 @@ export default definePlugin({
     Effect.gen(function* () {
       const open = yield* SubscriptionRef.make(false);
       yield* context.view(
-        viewFor("tech-tree", "hud.right", "Task graph", (canvas) =>
-          TechTree(graph, board, canvas.focus, open),
+        viewFor("tech-tree", "hud.float", "Task graph", (canvas) =>
+          TechTree(graph, board, canvas.focus, canvas.room, open),
         ),
       );
       yield* panels.list({ key: "tech-tree", label: "task graph", open });

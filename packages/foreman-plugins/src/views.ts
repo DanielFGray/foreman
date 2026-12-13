@@ -32,6 +32,12 @@ export interface CameraView {
   readonly zoom: number;
 }
 
+/** The size of the room a panel's content has where it stands, in the content's own unit. */
+export interface RoomView {
+  readonly w: number;
+  readonly h: number;
+}
+
 /** What a mounted view may do to the client that draws it. */
 export interface CanvasSink {
   readonly command: (command: CanvasCommand) => Effect.Effect<void>;
@@ -54,6 +60,12 @@ export interface CanvasSink {
   readonly floor: Stream.Stream<FloorView>;
   /** Where the client's camera looks: the current view first, then each change. None until the client says. */
   readonly camera: Stream.Stream<Option.Option<CameraView>>;
+  /**
+   * The room this view's content has in its place: the current size first,
+   * then each change. None until the client says. It is the view's own, not
+   * the client's: it says how much room there is, never where the view stands.
+   */
+  readonly room: Stream.Stream<Option.Option<RoomView>>;
   /** The client's keymap: the current table first, then each change. Empty until the client says. */
   readonly actions: Stream.Stream<ReadonlyArray<CanvasAction>>;
 }
@@ -157,6 +169,7 @@ export const NO_CANVAS = {
   selection: Stream.make(Option.none<Selectable>()),
   floor: Stream.succeed<FloorView>({ projects: [], cards: [] }),
   camera: Stream.make(Option.none<CameraView>()),
+  room: Stream.make(Option.none<RoomView>()),
   actions: Stream.succeed<ReadonlyArray<CanvasAction>>([]),
 } satisfies Omit<CanvasSink, "command">;
 

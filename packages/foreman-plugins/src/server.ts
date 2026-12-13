@@ -15,7 +15,7 @@ import { layerUiSerialization } from "foreman/ui-serialization";
 import { type CanvasAction, type Frame, PluginContract } from "./contract.ts";
 import type { PluginHost, RegisteredView } from "./plugin-host.ts";
 import type { Selectable } from "./contract.ts";
-import type { CameraView, FloorView } from "./views.ts";
+import type { CameraView, FloorView, RoomView } from "./views.ts";
 import { makeWireHost, type WireHost } from "./wire-host.ts";
 
 export { DEFAULT_PLUGIN_PORT } from "foreman/plugin-status";
@@ -45,6 +45,8 @@ export const pluginHandlers = (host: PluginHost) =>
       // Event is a call apart from the Views stream, so it finds a view's
       // WireHost here. An entry lives exactly as long as its view is open.
       const open = new Map<string, WireHost>();
+      // The room each open view's content has, by view id: a panel's own, so it lives as long as the view.
+      const rooms = new Map<string, SubscriptionRef.SubscriptionRef<Option.Option<RoomView>>>();
       let minted = 0;
       // What each connection's client has said of its camera and floor, by the RPC
       // server's client id. Focus, Selection, Floor, Camera and Actions are calls apart from Views, so
@@ -74,7 +76,9 @@ export const pluginHandlers = (host: PluginHost) =>
                 const key = `${view.plugin}/${view.name}`;
                 const id = `${key}#${minted++}`;
                 const wire = makeWireHost((ops) => send({ _tag: "Patch", view: id, ops }));
+                const room = yield* SubscriptionRef.make(Option.none<RoomView>());
                 open.set(id, wire);
+                rooms.set(id, room);
                 send({
                   _tag: "Opened",
                   view: id,
@@ -87,6 +91,7 @@ export const pluginHandlers = (host: PluginHost) =>
                   scope,
                   Effect.sync(() => {
                     open.delete(id);
+                    rooms.delete(id);
                     send({ _tag: "Closed", view: id });
                   }),
                 );
@@ -97,6 +102,7 @@ export const pluginHandlers = (host: PluginHost) =>
                     selection: SubscriptionRef.changes(state.selection),
                     floor: SubscriptionRef.changes(state.floor),
                     camera: SubscriptionRef.changes(state.camera),
+                    room: SubscriptionRef.changes(room),
                     actions: SubscriptionRef.changes(state.actions),
                   })
                   .pipe(Effect.provideService(Scope.Scope, scope));
@@ -144,6 +150,14 @@ export const pluginHandlers = (host: PluginHost) =>
           stateOf(client.id).pipe(
             Effect.flatMap((state) => SubscriptionRef.set(state.camera, Option.some(camera))),
           ),
+        // A room for a view that is gone is not an error: the view closed while the client's call was in flight.
+        Room: ({ view, w, h }) =>
+          Effect.suspend(() => {
+            const room = rooms.get(view);
+            return room === undefined
+              ? Effect.void
+              : SubscriptionRef.set(room, Option.some({ w, h }));
+          }),
         Actions: ({ actions }, { client }) =>
           stateOf(client.id).pipe(
             Effect.flatMap((state) => SubscriptionRef.set(state.actions, actions)),

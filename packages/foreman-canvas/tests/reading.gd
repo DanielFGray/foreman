@@ -12,6 +12,7 @@ const Cell := preload("res://src/cell.gd")
 const PluginView := preload("res://src/plugin_view.gd")
 const Terminals := preload("res://src/terminals.gd")
 const Bands := preload("res://src/bands.gd")
+const PanelLayout := preload("res://src/panel_layout.gd")
 
 var failures := 0
 var count := 0
@@ -405,35 +406,162 @@ func panel_drag_tests() -> void:
 	check("the panel stands on the right edge now, the held layout dropped", order.call(left) == ["b/two"] and order.call(right) == ["a/one", "c/three"], [order.call(left), order.call(right)])
 	check("the drag is over", not plugins._dragging and not plugins._drag_overlay.visible and not plugins._panel_drag)
 
-	# Dropped elsewhere: nothing changes, the held layout is applied.
+	# Dropped elsewhere: a plain release floats the panel, where the pointer let go.
 	edits.clear()
 	bar = plugins.views["b#1"]._bar
 	from = bar.get_global_rect().get_center()
+	var size_was: Vector2 = plugins.views["b#1"].root.size
+	var drop := Vector2(window.x * 0.5, 500.0)
 	root.push_input(mouse_button(from, true))
 	root.push_input(motion(from + Vector2(40, 40)))
-	root.push_input(motion(Vector2(window.x * 0.5, 500.0)))
-	root.push_input(mouse_button(Vector2(window.x * 0.5, 500.0), false))
+	root.push_input(motion(drop))
+	check("over the floor the drop previews a float, no band is hot", plugins._drag_overlay.hot_edge() == "" and plugins._drag_overlay.preview().has_area(), plugins._drag_overlay.preview())
+	root.push_input(mouse_button(drop, false))
 	await settle()
-	check("a drop on the floor changes nothing", edits.is_empty() and order.call(left) == ["b/two"], [edits, order.call(left)])
+	check("a drop on the floor sends one move that floats the panel", edits.size() == 1 and edits[0].size() == 1 and edits[0][0]["to"]["_tag"] == "Float", edits)
+	var floated: Control = plugins._frames["b/two"]
+	check("the panel floats at the size it had, held where the pointer held it", floated.size.is_equal_approx(PanelLayout.fit(Rect2(Vector2.ZERO, size_was), window).size) and floated.get_global_rect().has_point(drop), [floated.get_global_rect(), size_was])
+	check("it stands out of the edge, in the float slot", order.call(left).is_empty() and plugins._slots["hud.float"].is_ancestor_of(plugins.views["b#1"].root), order.call(left))
+	check("the layout holds its rectangle", plugins.panels["floating"].has("b/two"), plugins.panels)
 
 	# Escape cancels, and applies the layout that came meanwhile.
+	edits.clear()
+	from = plugins.views["a#1"]._bar.get_global_rect().get_center()
 	root.push_input(mouse_button(from, true))
 	root.push_input(motion(from + Vector2(40, 40)))
 	root.push_input(motion(inside_right))
-	plugins.set_panels({ "edges": { "left": { "groups": [{ "panels": ["c/three"] }, { "panels": ["a/one"] }] } } })
+	plugins.set_panels({ "edges": { "left": { "groups": [{ "panels": ["c/three"] }, { "panels": ["a/one"] }] } }, "floating": { "b/two": { "x": 0.25, "y": 0.5, "w": 0.25, "h": 0.25 } } })
 	var escape := InputEventKey.new()
 	escape.keycode = KEY_ESCAPE
 	escape.pressed = true
 	root.push_input(escape)
 	await settle()
 	check("Escape sends nothing", edits.is_empty(), edits)
-	check("and the layout that waited is applied", order.call(left) == ["c/three", "a/one", "b/two"] and order.call(right).is_empty(), [order.call(left), order.call(right)])
+	check("and the layout that waited is applied", order.call(left) == ["c/three", "a/one"] and order.call(right).is_empty() and plugins._frames.has("b/two"), [order.call(left), order.call(right)])
 	root.push_input(mouse_button(inside_right, false))
 	await settle()
-	check("the release after Escape does nothing", edits.is_empty() and order.call(left) == ["c/three", "a/one", "b/two"], [edits, order.call(left)])
+	check("the release after Escape does nothing", edits.is_empty() and order.call(left) == ["c/three", "a/one"], [edits, order.call(left)])
+	await float_tests(views)
 	for v in views:
 		plugins._close(v[0])
 	plugins.set_panels(null)
+	await settle()
+
+
+## A floating panel stands at the rectangle the layout gives it, over the edges;
+## its title bar moves it, its border resizes it, a press puts it in front, and a
+## window too small for it holds it inside. Dropped on an edge band it docks.
+## Each hold ends in one edit, and a layout that did not move it does not.
+func float_tests(views: Array) -> void:
+	var plugins = canvas.plugins
+	var window: Vector2 = root.get_visible_rect().size
+	var edits := []
+	plugins.panels_edited.connect(func(e): edits.append(e))
+	var afloat := func(x: float, y: float) -> Dictionary: return { "x": x, "y": y, "w": 0.25, "h": 0.25 }
+	plugins.set_panels(null)
+	plugins.set_panels({ "edges": {}, "floating": { "a/one": afloat.call(0.1, 0.2), "b/two": afloat.call(0.2, 0.3) } })
+	await settle()
+	var frame_a: Control = plugins._frames["a/one"]
+	var frame_b: Control = plugins._frames["b/two"]
+	check("a float stands at its shares of the window", frame_a.get_global_rect().is_equal_approx(Rect2(0.1 * window.x, 0.2 * window.y, 0.25 * window.x, 0.25 * window.y)), frame_a.get_global_rect())
+	check("floats stand in the layout's order, the last in front", frame_a.get_index() < frame_b.get_index() and plugins._front == ["a/one", "b/two"], plugins._front)
+	check("the float slot stands over the grips and under the overlay", plugins._slots["hud.float"].get_index() > plugins._grips["hud.left"].get_index() and plugins._slots["hud.float"].get_index() < plugins._slots["hud.overlay"].get_index())
+	check("a float's content scrolls inside it", plugins.views["a#1"]._scroll != null and plugins.views["a#1"]._scroll.is_ancestor_of(plugins.views["a#1"]._nodes[0].body))
+	check("the float's room is its rectangle less the frame and the title bar", plugins._room_of(plugins.views["a#1"]).x < frame_a.size.x and plugins._room_of(plugins.views["a#1"]).y < frame_a.size.y and plugins._room_of(plugins.views["a#1"]).x > 0.0, plugins._room_of(plugins.views["a#1"]))
+
+	# A press anywhere in a float puts it in front, and sends nothing.
+	var behind := frame_a.get_global_rect().position + Vector2(20, 20)
+	root.push_input(mouse_button(behind, true))
+	root.push_input(mouse_button(behind, false))
+	await settle()
+	check("a press in a float brings it to the front", plugins._front == ["b/two", "a/one"] and frame_a.get_index() > frame_b.get_index(), plugins._front)
+	check("and the order is not saved: no edit", edits.is_empty(), edits)
+
+	# The title bar moves it: the float follows the pointer and one edit is sent.
+	var bar: Control = plugins.views["a#1"]._bar
+	var from := bar.get_global_rect().get_center()
+	var to := from + Vector2(200, 100)
+	root.push_input(mouse_button(from, true))
+	root.push_input(motion(from + Vector2(20, 10)))
+	root.push_input(motion(to))
+	check("while the title is dragged the float itself follows the pointer", frame_a.get_global_rect().get_center().is_equal_approx(frame_a.get_global_rect().get_center()) and is_equal_approx(frame_a.position.x, 0.1 * window.x + 200.0), frame_a.position)
+	check("the preview and the ghost are left out: the panel is the preview", not plugins._drag_overlay.preview().has_area())
+	root.push_input(mouse_button(to, false))
+	await settle()
+	check("one edit moves the float to the shares it stands at", edits.size() == 1 and edits[0].size() == 1 and is_equal_approx(edits[0][0]["to"]["x"], 0.1 + 200.0 / window.x) and is_equal_approx(edits[0][0]["to"]["y"], 0.2 + 100.0 / window.y) and is_equal_approx(edits[0][0]["to"]["w"], 0.25), edits)
+	check("the moved float is last in the layout, so it stands in front after a restart", plugins.panels["floating"].keys() == ["b/two", "a/one"], plugins.panels["floating"].keys())
+
+	# Escape puts a moved float back.
+	edits.clear()
+	var rect_was := frame_a.get_global_rect()
+	from = plugins.views["a#1"]._bar.get_global_rect().get_center()
+	root.push_input(mouse_button(from, true))
+	root.push_input(motion(from + Vector2(30, 30)))
+	root.push_input(motion(from + Vector2(90, 90)))
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	root.push_input(escape)
+	await settle()
+	check("Escape puts the float back and sends nothing", edits.is_empty() and frame_a.get_global_rect().is_equal_approx(rect_was), [edits, frame_a.get_global_rect(), rect_was])
+	root.push_input(mouse_button(from + Vector2(90, 90), false))
+	await settle()
+
+	# The border resizes it: the bottom-right corner follows the pointer.
+	var corner: Control = frame_a._handles["se"]
+	var at := corner.get_global_rect().get_center()
+	root.push_input(mouse_button(at, true))
+	root.push_input(motion(at + Vector2(40, 30)))
+	check("while a corner is dragged the float grows with it, and nothing is sent yet", frame_a.size.is_equal_approx(rect_was.size + Vector2(40, 30)) and edits.is_empty(), [frame_a.size, rect_was.size])
+	check("a resize leaves the room unsent until it ends", plugins._panel_drag)
+	root.push_input(mouse_button(at + Vector2(40, 30), false))
+	await settle()
+	check("one edit sets the new size, at the same corner", edits.size() == 1 and is_equal_approx(edits[0][0]["to"]["w"], (rect_was.size.x + 40.0) / window.x) and is_equal_approx(edits[0][0]["to"]["x"], rect_was.position.x / window.x), edits)
+	edits.clear()
+	var west: Control = frame_a._handles["w"]
+	at = west.get_global_rect().get_center()
+	root.push_input(mouse_button(at, true))
+	root.push_input(motion(at + Vector2(-5000, 0)))
+	check("a side dragged far stops at the window's edge", is_equal_approx(frame_a.position.x, 0.0) and is_equal_approx(frame_a.get_global_rect().end.x, rect_was.end.x + 40.0), [frame_a.position, frame_a.size])
+	root.push_input(motion(at + Vector2(5000, 0)))
+	check("and dragged the other way stops at the least size, its far side fixed", frame_a.size.x == PanelLayout.FLOAT_MIN.x and is_equal_approx(frame_a.get_global_rect().end.x, rect_was.end.x + 40.0), frame_a.size)
+	root.push_input(mouse_button(at + Vector2(5000, 0), false))
+	await settle()
+	edits.clear()
+
+	# A float dropped on an edge band docks, and leaves the layout's floats.
+	var inside_left := Vector2(100.0, 400.0)
+	from = plugins.views["b#1"]._bar.get_global_rect().get_center()
+	root.push_input(mouse_button(from, true))
+	root.push_input(motion(from + Vector2(30, 30)))
+	root.push_input(motion(inside_left))
+	check("over an edge band the float's drop is a dock", plugins._drag_overlay.hot_edge() == "left")
+	root.push_input(mouse_button(inside_left, false))
+	await settle()
+	check("it docks with one edit and leaves the floats", edits == [[{ "_tag": "Move", "key": "b/two", "to": { "_tag": "Dock", "edge": "left" } }]] and not plugins._frames.has("b/two") and not plugins.panels["floating"].has("b/two"), edits)
+	check("the docked panel's frame is back in the edge, without a scroller", plugins.views["b#1"].root.get_parent() == plugins._lists["hud.left"] and not plugins.views["b#1"]._scroll.is_ancestor_of(plugins.views["b#1"]._nodes[0].body))
+
+	# A window too small for a float holds it inside: drawn only, never saved.
+	plugins.set_panels({ "edges": {}, "floating": { "a/one": { "x": 0.9, "y": 0.9, "w": 0.5, "h": 0.5 } } })
+	await settle()
+	var drawn: Rect2 = plugins._frames["a/one"].get_global_rect()
+	check("a float that would leave the window is drawn inside it", Rect2(Vector2.ZERO, window).encloses(drawn), [drawn, window])
+	check("and its saved rectangle is the one the layout gave", plugins.panels["floating"]["a/one"]["x"] == 0.9, plugins.panels)
+	# A closed float releases its holder.
+	plugins._close("a#1")
+	check("a closed panel's holder goes", not plugins._frames.has("a/one"))
+	plugins._open({ "view": "a#2", "slot": "hud.left", "key": "a/one", "title": "One" })
+	check("a panel that mounts again floats where the layout puts it", plugins._frames.has("a/one"))
+	plugins._close("a#2")
+	plugins.set_panels(null)
+	await settle()
+	plugins._open({ "view": "a#1", "slot": "hud.left", "key": "a/one", "title": "One" })
+	plugins.views["a#1"].apply([
+		{ "_tag": "Create", "id": 1, "tag": "text" },
+		{ "_tag": "Text", "id": 2, "text": "body One" },
+		{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+	])
 	await settle()
 
 

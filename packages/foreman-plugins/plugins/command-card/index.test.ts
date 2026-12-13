@@ -40,6 +40,7 @@ const mounted = async (selection: Option.Option<Selectable>, offers: ReadonlyArr
     selection: SubscriptionRef.changes(selected),
     floor: Stream.empty,
     camera: Stream.empty,
+    room: Stream.empty,
     actions: Stream.make(table),
   };
   const card = await probe(

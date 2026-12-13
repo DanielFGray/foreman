@@ -144,8 +144,10 @@ const Hello = component({
     The input, textarea, select, list, terminal, shapes, key, badge, meter, dot and line elements have no children. A prop or an event
     the tag does not declare is refused, so a typo shows at once.
 - `viewOf(name, slot, title, component)` shows it. The canvas draws `title` in
-  the frame's title bar of a view on a side list. Slots: `hud.left`, `hud.right`,
-  `hud.top`, `hud.bottom`, `hud.overlay`. The left and right lists are a
+  the frame's title bar of a view on a side list or a float. Slots: `hud.left`,
+  `hud.right`, `hud.top`, `hud.bottom`, `hud.float`, `hud.overlay`. A view in
+  `hud.float` starts as a panel over the floor that the operator moves and
+  resizes; its content scrolls inside it. The left and right lists are a
   fixed width, and their texts, buttons and selects wrap or cut to it; a view
   in `hud.top` whose root is a `flow` wraps to a second line where the bar
   runs out. The canvas mounts the view once per client; each client has its
@@ -168,7 +170,11 @@ const Hello = component({
   client's camera rests on (the latest value first), for a view that follows the
   camera. `canvas.floor` is a stream of `{ projects, cards }` in world units
   (each project's `name` and `rect`; each card's `address`, `project`, `title`
-  and `rect`), and `canvas.camera` a stream of `Option<{ view, zoom }>`. Read
+  and `rect`), and `canvas.camera` a stream of `Option<{ view, zoom }>`. `canvas.room` is a
+  stream of `Option<{ w, h }>`: the size of the room a panel's content has where
+  it stands, in canvas units, with no zoom in it, and none until the canvas says.
+  Lay a panel out to its room (the task graph takes its width from it) and never
+  to the slot it started in, because the operator can move it. Read
   `plugins/minimap/index.ts` for a view that draws them. `button` takes `.disabled(boolean)`, and `.keys("p")` makes it a command cell: framed, one width, its keys shown before its text ("" for none); a `flow` of cells is a grid.
 - `Tracker` (import it from the host; the plugin `foreman-tracker` provides it) is
   foreman's task board: tasks, `supports(project)` (the fields and moves the project's

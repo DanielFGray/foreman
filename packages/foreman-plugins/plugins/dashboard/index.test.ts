@@ -24,6 +24,7 @@ const mounted = async (project: string, view: FactoryView) => {
         selection: Stream.make(Option.none<never>()),
         floor: Stream.empty,
         camera: Stream.empty,
+        room: Stream.empty,
         actions: Stream.empty,
       })
       .pipe(Effect.provideService(Scope.Scope, scope)),

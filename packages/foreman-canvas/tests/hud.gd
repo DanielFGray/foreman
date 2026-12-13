@@ -214,13 +214,13 @@ func tree_check() -> void:
 	check("launcher inside window", window().encloses(trigger.get_global_rect()), trigger.get_global_rect())
 	check("closed, the task graph leaves no frame on the floor", not tree_shown())
 	click(trigger)
-	for title in ["Priority", "Epic lanes", "Dock", "Float"]:
+	for title in ["Priority", "Epic lanes"]:
 		var target = await wait_for(func(): return tree_button(title))
 		check("tree action " + title, target != null)
 		if not target:
 			return
 		await settle_layout()
-		var parent = canvas.plugins._lists["hud.right" if title == "Float" else "hud.overlay"]
+		var parent = canvas.plugins._slots["hud.float"]
 		check("tree slot " + title, parent.is_ancestor_of(target))
 		check("tree visible " + title, window().encloses(target.get_global_rect()), [target.get_global_rect(), parent.get_global_rect()])
 		var dropdowns := controls(parent).filter(func(c): return c is OptionButton)
@@ -231,13 +231,12 @@ func tree_check() -> void:
 			var path := folder.path_join("lanes.png" if title == "Priority" else "priority.png")
 			check("save " + path, root.get_texture().get_image().save_png(path) == OK)
 		click(target)
-	var dock = await wait_for(func(): return tree_button("Dock"))
-	check("returns to overlay", dock != null and canvas.plugins._lists["hud.overlay"].is_ancestor_of(dock))
+	check("the task graph floats by default, with no dock button", tree_button("Dock") == null and tree_button("Float") == null)
 	click(tree_button("Close"))
 	check("Close hides the task graph", await wait_for(func(): return true if not tree_shown() else null) != null)
 
 
-## Whether the task graph's view draws anything, docked or floating.
+## Whether the task graph's view draws anything, as a float.
 func tree_shown() -> bool:
 	return canvas.plugins.views.keys().any(func(id): return id.begins_with("tech-tree/tech-tree#") and canvas.plugins.views[id].root.visible)
 

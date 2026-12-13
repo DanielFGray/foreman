@@ -27,5 +27,5 @@ export {
   viewOf,
 } from "./views.ts";
 export type { Selectable } from "./contract.ts";
-export type { CameraView, CanvasSink, FloorView, Slot, ViewSpec } from "./views.ts";
+export type { CameraView, CanvasSink, FloorView, RoomView, Slot, ViewSpec } from "./views.ts";
 export { component } from "./vocabulary.ts";

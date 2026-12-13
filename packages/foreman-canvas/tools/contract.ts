@@ -15,13 +15,13 @@
 import { Option, Schema as S } from "effect";
 import { RpcSchema } from "effect/rpc";
 import { CanvasPlace, Factory, FloorLayoutStream, Pipeline, TaskGraph } from "foreman/ui-contract";
-import { Actions, Camera, Event, Floor, Focus, Selection, Views } from "foreman-plugins/contract";
+import { Actions, Camera, Event, Floor, Focus, Room, Selection, Views } from "foreman-plugins/contract";
 
 /** The streams the canvas reads, by the schema file each decodes against. */
 export const STREAMS = { Factory, FloorLayout: FloorLayoutStream, Pipeline, TaskGraph, PluginFrame: Views } as const;
 
 /** The calls the canvas makes, by schema file: the schema is of the call's payload. */
-export const CALLS = { CanvasPlace, PluginEvent: Event, PluginFocus: Focus, PluginSelection: Selection, PluginFloor: Floor, PluginCamera: Camera, PluginActions: Actions } as const;
+export const CALLS = { CanvasPlace, PluginEvent: Event, PluginFocus: Focus, PluginSelection: Selection, PluginFloor: Floor, PluginCamera: Camera, PluginRoom: Room, PluginActions: Actions } as const;
 
 /** The JSON a stream's values are sent as, for one Rpc of the contract. */
 export const wireSchema = (rpc: (typeof STREAMS)[keyof typeof STREAMS]) => {

@@ -184,6 +184,33 @@
              }
             },
             "additionalProperties": true
+           },
+           "floating": {
+            "type": "object",
+            "additionalProperties": {
+             "type": "object",
+             "properties": {
+              "x": {
+               "type": "number"
+              },
+              "y": {
+               "type": "number"
+              },
+              "w": {
+               "type": "number"
+              },
+              "h": {
+               "type": "number"
+              }
+             },
+             "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+             ],
+             "additionalProperties": true
+            }
            }
           },
           "required": [

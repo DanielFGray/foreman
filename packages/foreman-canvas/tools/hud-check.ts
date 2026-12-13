@@ -64,7 +64,7 @@ const program = Effect.gen(function* () {
           const open = yield* SubscriptionRef.make(false);
           yield* panels.list({ key: "tech-tree", label: "task graph", open });
           yield* context.view(
-            viewFor("tech-tree", "hud.right", "Task graph", () =>
+            viewFor("tech-tree", "hud.float", "Task graph", () =>
               TechTree(
                 Stream.make(sample),
                 {
@@ -76,6 +76,7 @@ const program = Effect.gen(function* () {
                   setPriority: () => Effect.die("Unexpected edit"),
                 },
                 Stream.make(Option.some("Studio")),
+                Stream.make(Option.some({ w: 900, h: 640 })),
                 open,
               ),
             ),

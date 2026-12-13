@@ -117,27 +117,62 @@
          "type": "string"
         },
         "to": {
-         "type": "object",
-         "properties": {
-          "_tag": {
-           "type": "string",
-           "enum": [
-            "Dock"
-           ]
+         "anyOf": [
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "Dock"
+             ]
+            },
+            "edge": {
+             "type": "string",
+             "enum": [
+              "left",
+              "right"
+             ]
+            }
+           },
+           "required": [
+            "_tag",
+            "edge"
+           ],
+           "additionalProperties": true
           },
-          "edge": {
-           "type": "string",
-           "enum": [
-            "left",
-            "right"
-           ]
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "Float"
+             ]
+            },
+            "x": {
+             "type": "number"
+            },
+            "y": {
+             "type": "number"
+            },
+            "w": {
+             "type": "number"
+            },
+            "h": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "_tag",
+            "x",
+            "y",
+            "w",
+            "h"
+           ],
+           "additionalProperties": true
           }
-         },
-         "required": [
-          "_tag",
-          "edge"
-         ],
-         "additionalProperties": true
+         ]
         }
        },
        "required": [

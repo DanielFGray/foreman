@@ -23,6 +23,7 @@
          "hud.right",
          "hud.top",
          "hud.bottom",
+         "hud.float",
          "hud.overlay"
         ]
        },

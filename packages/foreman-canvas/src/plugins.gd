@@ -23,10 +23,19 @@ const PanelLayout := preload("res://src/panel_layout.gd")
 const CAMERA_EVERY := 0.1
 
 ## The slots a view may name, as the contract lists them.
-const SLOTS := ["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]
+const SLOTS := ["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.float", "hud.overlay"]
 ## The lists on the left and right edges: the places a panel docks. A list's
 ## texts wrap to its width, so a long row grows down, not over the floor.
 const EDGES := ["hud.left", "hud.right"]
+## The slots whose views are panels: the operator moves them, and each wears a
+## title bar. `hud.float` is where a panel floats by default.
+const PANELS := ["hud.left", "hud.right", "hud.float"]
+## How thick the border of a floating panel is where the pointer resizes it, and
+## how far a corner reaches along each side, in canvas units.
+const RESIZE_EDGE := 6.0
+const RESIZE_CORNER := 14.0
+## How often the rooms are sent while a window resizes, in seconds.
+const ROOM_EVERY := 0.15
 ## How far the pointer moves from a title bar before it is a drag, in screen
 ## pixels.
 const DRAG_START := 6.0
@@ -98,6 +107,21 @@ var _grab_key := ""
 var _grab_at := Vector2.ZERO
 var _dragging := false
 var _drag_overlay: DragOverlay
+## What the held panel is: "" for a move, else the side or corner of a float the
+## pointer resizes ("n", "se", ...). The float's rectangle when the press
+## began, and the rectangle it stands at now, in canvas units.
+var _resize := ""
+var _grab_rect := Rect2()
+var _drag_rect := Rect2()
+## The floats' holders, by panel key, and the keys from the back to the front.
+## The order is not saved: a restart shows the floats in layout order.
+var _frames := {}
+var _front := []
+## The room each view last told the host, by view id, and whether the rooms must
+## be worked out again, and the time to wait first.
+var _rooms_sent := {}
+var _rooms_due := false
+var _rooms_wait := 0.0
 
 ## A plugin asked for this selection (a contract `Selectable`: a Dictionary
 ## with `_tag` Card, Task or Project), or {} to clear it.
@@ -179,6 +203,9 @@ func _ready() -> void:
 		_grips[edge] = grip
 		# A grip shows only beside a list that shows a view.
 		_lists[edge].sort_children.connect(_show_grip.bind(edge))
+	# Floats stand over the grips, and the modal overlay over the floats.
+	layer.move_child(_slots["hud.float"], -1)
+	layer.move_child(_slots["hud.overlay"], -1)
 	_drag_overlay = DragOverlay.new()
 	var drag_layer := CanvasLayer.new()
 	drag_layer.layer = 12
@@ -187,6 +214,7 @@ func _ready() -> void:
 	_slots["hud.top"].minimum_size_changed.connect(_layout)
 	_lists["hud.bottom"].minimum_size_changed.connect(_layout)
 	get_viewport().size_changed.connect(_layout)
+	get_viewport().size_changed.connect(_rooms_changed)
 	_layout.call_deferred()
 
 
@@ -211,6 +239,9 @@ func _process(delta: float) -> void:
 	_camera_wait -= delta
 	if _camera_wait <= 0.0 and not _camera.is_empty() and _camera != _camera_sent:
 		_send_camera()
+	_rooms_wait -= delta
+	if _rooms_due and _rooms_wait <= 0.0 and not _panel_drag:
+		_send_rooms()
 
 
 ## The actions the views' `key` elements add to the canvas's keymap, one per
@@ -300,8 +331,8 @@ func _open(frame: Dictionary) -> void:
 	var id: String = frame["view"]
 	var slot: String = frame["slot"]
 	_close(id)
-	# A panel on a side list wears a title bar the operator drags.
-	var view := PluginView.new(id, slot, frame["title"] if EDGES.has(slot) else "")
+	# A panel wears a title bar the operator drags.
+	var view := PluginView.new(id, slot, frame["title"] if PANELS.has(slot) else "")
 	view.key = frame["key"]
 	view.grabbed.connect(_grab_panel.bind(view.key))
 	view.set_terminals(_terminals)
@@ -312,12 +343,14 @@ func _open(frame: Dictionary) -> void:
 	views[id] = view
 	var project := _project_of_slot(slot)
 	if project == "":
-		view.patched.connect(func(): _place_panel(id))
 		view.width = _view_width(slot)
+		# The overlay is its own input boundary; the edge lists own the scrollbars.
+		view.root.mouse_force_pass_scroll_events = slot != "hud.overlay" and slot != "hud.float"
 		_lists[slot].add_child(view.root)
 		_order(_lists[slot], id, view.root)
-		if EDGES.has(slot):
+		if PANELS.has(slot):
 			_place_panels()
+			_rooms_changed()
 	else:
 		var holder := _world_of(project)
 		if holder == null:
@@ -329,53 +362,94 @@ func _open(frame: Dictionary) -> void:
 		_order(list, id, view.root)
 
 
-## Keep the same controls and event bindings when a panel changes place: a
-## panel that floats stands in the overlay, any other on the edge the layout
-## gives its key.
-func _place_panel(id: String) -> void:
-	var view = views[id]
-	view.show_title(not view.floating())
-	if view.floating():
-		if _stand(view, "hud.overlay"):
-			_order(_lists["hud.overlay"], id, view.root)
-	elif EDGES.has(view.slot):
-		_place_panels()
-	elif _stand(view, view.slot):
-		_order(_lists[view.slot], id, view.root)
-
-
 ## Stands `view`'s frame in the list of `slot`, moving its controls, not
-## rebuilding them; whether it moved. A floating frame is its own input
-## boundary; docked frames pass wheel events up to the slot, which owns their
-## scrollbars.
+## rebuilding them; whether it moved. Docked frames pass wheel events up to the
+## slot, which owns their scrollbars; a float is its own input boundary.
 func _stand(view: PluginView, slot: String) -> bool:
 	var list: Control = _lists[slot]
-	view.root.mouse_force_pass_scroll_events = slot != "hud.overlay"
+	view.root.mouse_force_pass_scroll_events = slot != "hud.overlay" and slot != "hud.float"
 	if view.root.get_parent() == list:
 		return false
 	view.width = _view_width(slot)
-	view.root.reparent(list, false)
+	view.scroll_content(false)
+	if view.root.get_parent() == null:
+		list.add_child(view.root)
+	else:
+		view.root.reparent(list, false)
 	return true
 
 
-## Stands every panel that is not floating on its edge, in the order the layout
-## gives (`PanelLayout.placements`).
+## Stands every panel where the layout puts it (`PanelLayout.placements`): the
+## docked ones on their edge, the floating ones each in a holder of their own in
+## the float slot, the last of `_front` in front.
 func _place_panels() -> void:
 	var defaults := {}
 	var by_key := {}
 	for id in views:
 		var view = views[id]
-		if EDGES.has(view.slot) and not view.floating():
-			defaults[view.key] = _edge_of_slot(view.slot)
+		if PANELS.has(view.slot):
+			defaults[view.key] = "float" if view.slot == "hud.float" else _edge_of_slot(view.slot)
 			by_key[view.key] = view
 	var order := PanelLayout.placements(panels, defaults)
-	for edge in order:
+	for edge in PanelLayout.EDGES:
 		var slot: String = "hud." + edge
 		var at := 0
 		for key in order[edge]:
+			_unfloat(key)
 			_stand(by_key[key], slot)
 			_lists[slot].move_child(by_key[key].root, at)
 			at += 1
+	var afloat: Array = order["floating"]
+	_front = _front.filter(func(key): return afloat.has(key))
+	_front.append_array(afloat.filter(func(key): return not _front.has(key)))
+	for key in _frames.keys():
+		if not afloat.has(key):
+			_unfloat(key)
+	for key in _front:
+		var frame := _frame_of(by_key[key])
+		_slots["hud.float"].move_child(frame, -1)
+	_layout_floats()
+
+
+## The holder `view` floats in, made on the first call: the view's frame fills
+## it, and eight handles on its border resize it.
+func _frame_of(view: PluginView) -> FloatFrame:
+	if _frames.has(view.key):
+		return _frames[view.key]
+	var frame := FloatFrame.new()
+	_slots["hud.float"].add_child(frame)
+	frame.resize_pressed.connect(_grab_resize.bind(view.key))
+	_frames[view.key] = frame
+	view.scroll_content(true)
+	view.root.mouse_force_pass_scroll_events = false
+	view.width = PluginView.Width.CONTENT
+	view.root.reparent(frame, false)
+	frame.hold(view.root)
+	return frame
+
+
+## Takes the holder of the float `key` away, if it has one. The panel's frame
+## is left to whoever stands it next.
+func _unfloat(key: String) -> void:
+	if not _frames.has(key):
+		return
+	var frame: FloatFrame = _frames[key]
+	_frames.erase(key)
+	frame.release()
+	frame.queue_free()
+
+
+## The float slot's frame for each float, at the rectangle the layout gives it
+## (the default one while it gives none) in this window.
+func _layout_floats() -> void:
+	var window := get_viewport().get_visible_rect().size
+	for key in _frames:
+		if _panel_drag and _dragging and key == _grab_key:
+			continue
+		var frame: FloatFrame = _frames[key]
+		var rect := PanelLayout.float_rect(panels.get("floating", {}).get(key, PanelLayout.DEFAULT_FLOAT), window)
+		frame.position = rect.position
+		frame.size = rect.size
 
 
 ## The layout's name of an edge list: `left` for `hud.left`.
@@ -469,8 +543,12 @@ static func _floor_text_theme() -> Theme:
 ## text stands clear of.
 func hud_rects() -> Array:
 	var rects := [_slots["hud.top"].get_global_rect()]
+	for key in _frames:
+		var frame: Control = _frames[key]
+		if frame.is_visible_in_tree():
+			rects.append(frame.get_global_rect())
 	for name in _lists:
-		if name == "hud.top":
+		if name == "hud.top" or name == "hud.float":
 			continue
 		var slot: Rect2 = _slots[name].get_global_rect()
 		for child in _lists[name].get_children():
@@ -518,8 +596,11 @@ func _close(id: String) -> void:
 		return
 	var view = views[id]
 	views.erase(id)
+	_rooms_sent.erase(id)
 	if view.root.get_parent() != null:
 		view.root.get_parent().remove_child(view.root)
+	if PANELS.has(view.slot):
+		_unfloat(view.key)
 	# A world container with nothing in it goes, so a closed view leaves no
 	# empty box on the floor.
 	var project := _project_of_slot(view.slot)
@@ -665,12 +746,15 @@ func _on_state(text: String) -> void:
 		_send_floor()
 	if text == "live" and not _actions.is_empty() and not _actions_sent:
 		_send_actions()
+	if text == "live":
+		_rooms_changed()
 	if text != "live":
 		_focus_sent = false
 		_selection_sent = false
 		_actions_sent = false
 		_floor_sent = {}
 		_camera_sent = {}
+		_rooms_sent = {}
 		for id in views.keys():
 			_close(id)
 
@@ -707,6 +791,12 @@ func _make_slot(name: String) -> Control:
 			var list := HBoxContainer.new()
 			list.add_theme_constant_override("separation", int(GAP))
 			slot = _scrolling(list, ScrollContainer.SCROLL_MODE_AUTO)
+		"hud.float":
+			# The frames of the floating panels stand in it at rectangles of
+			# their own. It takes no input where no frame is.
+			slot = Control.new()
+			slot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_:
 			slot = CenterContainer.new()
 			slot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -760,6 +850,7 @@ func set_panels(layout: Variant) -> void:
 	panels = PanelLayout.read(layout)
 	_place_panels()
 	_layout()
+	_rooms_changed()
 
 
 ## An edge list's width in a window `across` wide: the size the operator gave
@@ -801,26 +892,81 @@ func _reset_edge(slot: String) -> void:
 	_end_hold([{ "_tag": "EdgeSize", "edge": _edge_of_slot(slot), "size": null }])
 
 
+# --- rooms -------------------------------------------------------------------
+
+## The places or sizes of the panels may have changed: the rooms are worked out
+## again once the window has settled, and the host is told those that differ
+## from what it has.
+func _rooms_changed() -> void:
+	_rooms_due = true
+	_rooms_wait = ROOM_EVERY
+
+
+## The size of the room `view`'s content has in its place, in canvas units: the
+## float's own rectangle, or the edge's, less the frame and the title bar.
+func _room_of(view: PluginView) -> Vector2:
+	if _frames.has(view.key):
+		return view.room_in(_frames[view.key].size)
+	var rects := _rects()
+	for slot in EDGES:
+		if view.root.get_parent() == _lists[slot]:
+			return view.room_in(rects[slot].size)
+	return Vector2.ZERO
+
+
+## Tells the host each panel's room that it does not have yet. A hold in
+## progress waits: a room is what a place gives once it has settled.
+func _send_rooms() -> void:
+	if client == null:
+		return
+	_rooms_due = false
+	for id in views:
+		var view = views[id]
+		if not PANELS.has(view.slot):
+			continue
+		var room := _room_of(view)
+		if room == Vector2.ZERO or _rooms_sent.get(id) == room:
+			continue
+		if client.send_call("Room", { "view": id, "w": room.x, "h": room.y }):
+			_rooms_sent[id] = room
+		else:
+			_rooms_due = true
+
+
 # --- holding a panel or a grip -----------------------------------------------
 
 ## A press on a panel's title bar: a drag follows once the pointer moves.
 func _grab_panel(at: Vector2, key: String) -> void:
 	_grab_key = key
 	_grab_at = at
+	_resize = ""
+	_grab_rect = _frame_rect(key)
+
+
+## A press on a side or corner of a float: the float is resized as the pointer
+## moves.
+func _grab_resize(dir: String, at: Vector2, key: String) -> void:
+	_grab_key = key
+	_grab_at = at
+	_resize = dir
+	_grab_rect = _frame_rect(key)
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		_raise_under(event.position)
 	if _grab_key == "":
 		return
 	if event is InputEventMouseMotion:
-		if not _dragging and event.position.distance_to(_grab_at) >= DRAG_START:
+		var wanted := 0.0 if _resize != "" else DRAG_START
+		if not _dragging and event.position.distance_to(_grab_at) >= wanted:
 			_begin_drag()
 		if _dragging:
-			_drag_overlay.point_at(event.position, PanelLayout.target(_bands(), _grab_key, event.position))
+			_follow(event.position)
 			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 		if _dragging:
-			_end_hold(PanelLayout.target(_bands(), _grab_key, event.position))
+			_end_hold(_edits_at(event.position))
 			get_viewport().set_input_as_handled()
 		_stop_drag()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE and _dragging:
@@ -832,17 +978,92 @@ func _input(event: InputEvent) -> void:
 func _begin_drag() -> void:
 	_dragging = true
 	_begin_hold()
-	var title := ""
-	for view in views.values():
-		if view.key == _grab_key:
-			title = view.title
-	_drag_overlay.begin(_bands(), title)
+	_drag_rect = _grab_rect
+	_raise(_grab_key)
+	var held := _view_of(_grab_key)
+	_drag_overlay.begin(_bands() if _resize == "" else {}, held.title if held != null else "")
 
 
 func _stop_drag() -> void:
 	_grab_key = ""
+	_resize = ""
 	_dragging = false
 	_drag_overlay.end()
+
+
+## The edits releasing the held panel at `pointer` asks for: a resize ends with
+## the float's new rectangle; a move docks on the edge band under the pointer,
+## and else floats the panel where it was dragged to.
+func _edits_at(pointer: Vector2) -> Array:
+	var window := get_viewport().get_visible_rect().size
+	if _resize != "":
+		var to := PanelLayout.shares_of(PanelLayout.resized(_grab_rect, _resize, pointer - _grab_at, window), window)
+		to["_tag"] = "Float"
+		return [{ "_tag": "Move", "key": _grab_key, "to": to }]
+	return PanelLayout.target(_bands(), _grab_key, pointer, _held(window))
+
+
+## The pointer moved to `pointer` while a panel is held: the drop overlay shows
+## what a release would do. A float follows the pointer where a release would
+## float it, or is resized as the pointer drags its side.
+func _follow(pointer: Vector2) -> void:
+	var window := get_viewport().get_visible_rect().size
+	var edits := _edits_at(pointer)
+	var rect := Rect2()
+	if _resize != "":
+		rect = PanelLayout.resized(_grab_rect, _resize, pointer - _grab_at, window)
+	elif edits[0]["to"]["_tag"] == "Float":
+		rect = PanelLayout.float_rect(edits[0]["to"], window)
+	_drag_overlay.point_at(pointer, edits, rect, _frames.has(_grab_key) or _resize != "")
+	if _frames.has(_grab_key) and rect.has_area():
+		_drag_rect = rect
+		_frames[_grab_key].position = rect.position
+		_frames[_grab_key].size = rect.size
+
+
+## The panel in hand, for the drop rule: the size it floats at, where in it the
+## pointer holds it, and the window.
+func _held(window: Vector2) -> Dictionary:
+	return { "size": _grab_rect.size, "grab": _grab_at - _grab_rect.position, "window": window }
+
+
+## Where the panel `key` stands now, as a rectangle on the screen: a float's
+## frame, or a docked panel's frame (what it floats at when dragged off).
+func _frame_rect(key: String) -> Rect2:
+	if _frames.has(key):
+		return Rect2(_frames[key].position, _frames[key].size)
+	var view := _view_of(key)
+	if view == null:
+		return Rect2()
+	var rect := view.root.get_global_rect()
+	return PanelLayout.fit(rect, get_viewport().get_visible_rect().size)
+
+
+func _view_of(key: String) -> PluginView:
+	for view in views.values():
+		if view.key == key:
+			return view
+	return null
+
+
+## Puts the float `key` in front of the others. The order is not saved.
+func _raise(key: String) -> void:
+	if not _frames.has(key):
+		return
+	_front.erase(key)
+	_front.append(key)
+	_slots["hud.float"].move_child(_frames[key], -1)
+
+
+## A press at `at` in a float puts that float in front of the others. The press
+## goes on to the float's own controls.
+func _raise_under(at: Vector2) -> void:
+	for i in range(_front.size() - 1, -1, -1):
+		var frame: Control = _frames[_front[i]]
+		if frame.is_visible_in_tree() and frame.get_global_rect().has_point(at):
+			if i != _front.size() - 1:
+				_raise(_front[i])
+			return
 
 
 ## The two side edges' drop targets: each edge's list, out to the window's
@@ -888,6 +1109,7 @@ func _end_hold(edits: Array) -> void:
 		panels_edited.emit(edits)
 	_place_panels()
 	_layout()
+	_rooms_changed()
 
 
 func _show_grip(edge: String) -> void:
@@ -938,6 +1160,8 @@ func _layout() -> void:
 	for name in ["hud.left", "hud.right", "hud.bottom"]:
 		_place(_slots[name], rects[name])
 		_slots[name].visible = not zoomed
+	_slots["hud.float"].visible = not zoomed
+	_layout_floats()
 	for edge in EDGES:
 		_show_grip(edge)
 	# Each grip fills the gap on its list's inner side.
@@ -1048,6 +1272,73 @@ class Grip extends Control:
 			draw_rect(Rect2(size.x * 0.5 - 1.0, 0.0, 2.0, size.y), Colours.role("label"))
 
 
+## A floating panel's holder: the panel's frame fills it, and a handle on each
+## side and corner of its border resizes it. It sends `resize_pressed` with the
+## side ("n", "se", ...) and the pointer's screen point.
+class FloatFrame extends Control:
+	signal resize_pressed(dir: String, at: Vector2)
+
+	const SIDES := ["n", "s", "e", "w", "nw", "ne", "sw", "se"]
+	const CURSORS := {
+		"n": Control.CURSOR_VSIZE, "s": Control.CURSOR_VSIZE,
+		"e": Control.CURSOR_HSIZE, "w": Control.CURSOR_HSIZE,
+		"nw": Control.CURSOR_FDIAGSIZE, "se": Control.CURSOR_FDIAGSIZE,
+		"ne": Control.CURSOR_BDIAGSIZE, "sw": Control.CURSOR_BDIAGSIZE,
+	}
+
+	var _handles := {}
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for dir in SIDES:
+			var handle := Control.new()
+			handle.mouse_filter = Control.MOUSE_FILTER_STOP
+			handle.mouse_default_cursor_shape = CURSORS[dir]
+			handle.gui_input.connect(_on_handle.bind(dir, handle))
+			add_child(handle)
+			_handles[dir] = handle
+
+	## The panel's frame stands in the holder, under the handles.
+	func hold(panel: Control) -> void:
+		panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		move_child(panel, 0)
+		visible = panel.visible
+		panel.visibility_changed.connect(func(): visible = panel.visible)
+
+	## Takes the panel's frame out of the holder.
+	func release() -> void:
+		for child in get_children():
+			if not _handles.values().has(child):
+				remove_child(child)
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED:
+			_place_handles()
+
+	func _place_handles() -> void:
+		var e := RESIZE_EDGE
+		var c := RESIZE_CORNER
+		var w := size.x
+		var h := size.y
+		_stand_at(_handles["n"], Rect2(c, 0.0, maxf(w - 2.0 * c, 0.0), e))
+		_stand_at(_handles["s"], Rect2(c, h - e, maxf(w - 2.0 * c, 0.0), e))
+		_stand_at(_handles["w"], Rect2(0.0, c, e, maxf(h - 2.0 * c, 0.0)))
+		_stand_at(_handles["e"], Rect2(w - e, c, e, maxf(h - 2.0 * c, 0.0)))
+		_stand_at(_handles["nw"], Rect2(0.0, 0.0, c, c))
+		_stand_at(_handles["ne"], Rect2(w - c, 0.0, c, c))
+		_stand_at(_handles["sw"], Rect2(0.0, h - c, c, c))
+		_stand_at(_handles["se"], Rect2(w - c, h - c, c, c))
+
+	func _stand_at(handle: Control, rect: Rect2) -> void:
+		handle.position = rect.position
+		handle.size = rect.size
+
+	func _on_handle(event: InputEvent, dir: String, handle: Control) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			resize_pressed.emit(dir, handle.get_global_transform() * event.position)
+			handle.accept_event()
+
+
 ## What shows while a panel is dragged: a band over each edge it may dock on,
 ## brighter under the pointer when a drop there docks, and the panel's title
 ## following the pointer.
@@ -1056,6 +1347,8 @@ class DragOverlay extends Control:
 	var _title := ""
 	var _pointer := Vector2.ZERO
 	var _hot := ""
+	var _preview := Rect2()
+	var _ghost := true
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1066,13 +1359,20 @@ class DragOverlay extends Control:
 		_bands = bands
 		_title = title
 		_hot = ""
+		_preview = Rect2()
+		_ghost = true
 		visible = true
 		queue_redraw()
 
-	## The pointer is at `pointer`, and a drop there would send `edits`.
-	func point_at(pointer: Vector2, edits: Array) -> void:
+	## The pointer is at `pointer`, and a drop there would send `edits`. A drop
+	## that floats the panel previews `rect`, where it would stand; `moving` says
+	## the panel itself is following the pointer, so no ghost title is drawn.
+	func point_at(pointer: Vector2, edits: Array, rect := Rect2(), moving := false) -> void:
 		_pointer = pointer
-		_hot = edits[0]["to"]["edge"] if not edits.is_empty() else ""
+		var to: Dictionary = edits[0]["to"] if not edits.is_empty() else {}
+		_hot = to["edge"] if to.get("_tag") == "Dock" else ""
+		_preview = rect if to.get("_tag") != "Dock" and not moving else Rect2()
+		_ghost = not moving
 		queue_redraw()
 
 	func end() -> void:
@@ -1082,11 +1382,21 @@ class DragOverlay extends Control:
 	func hot_edge() -> String:
 		return _hot
 
+	## The rectangle a drop at the pointer would float the panel at, or an empty one.
+	func preview() -> Rect2:
+		return _preview
+
 	func _draw() -> void:
 		for edge in _bands:
 			var colour := Colours.role("label")
 			colour.a = 0.3 if edge == _hot else 0.1
 			draw_rect(_bands[edge], colour)
+		if _preview.has_area():
+			var outline := Colours.role("label")
+			outline.a = 0.8
+			draw_rect(_preview, outline, false, 2.0)
+		if not _ghost:
+			return
 		var font := get_theme_default_font()
 		var size := get_theme_default_font_size()
 		var at := _pointer + Vector2(14.0, 14.0)
