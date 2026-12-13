@@ -7,8 +7,10 @@
   ],
   "scripts": {
     "test": "bun run --filter '*' test",
+    "test:unit": "bun run --filter '*' test:unit",
     "typecheck": "bun run --filter '*' typecheck",
     "lint": "bun run --filter '*' lint",
+    "format:check": "bun run --filter '*' format:check",
     "prepare": "effect-tsgo patch --typescript --oxlint"
   },
   "devDependencies": {

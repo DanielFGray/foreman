@@ -2,6 +2,7 @@
   "name": "foreman-canvas",
   "private": true,
   "scripts": {
-    "test": "scripts/test"
+    "test": "bun run test:unit",
+    "test:unit": "scripts/test"
   }
 }

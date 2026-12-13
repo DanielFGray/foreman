@@ -5,8 +5,13 @@
 # The typecheck and the lint run here, not only in the author's worktree: two
 # branches that each pass can break a type once merged, and only the merged
 # tree shows it.
+#
+# Each check runs once per package. A package's own `test` chains format,
+# lint, typecheck and `test:unit` for an agent iterating in that package, so
+# this script runs the four stages itself and never calls `test`.
 set -euo pipefail
 
+bun run format:check
 bun run typecheck
 bun run lint
-bun run test
+bun run test:unit

@@ -12,7 +12,8 @@
     "./heavy-fixture": "./factory/heavy-fixture.js"
   },
   "scripts": {
-    "test": "bun test",
+    "test": "bun run test:unit",
+    "test:unit": "bun test",
     "lint": "oxlint -c foreman/.oxlintrc.json --ignore-pattern 'factory/usage/**' foreman factory",
     "install-mods": "./scripts/install-mods"
   },
