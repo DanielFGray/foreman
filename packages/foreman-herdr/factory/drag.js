@@ -1,3 +1,4 @@
+// A copy of the Foreman pane's `../foreman/drag.js`: a mod cannot import outside its own folder.
 // The pane's one drag: model-driven dragging after "Declarative Dragging"
 // (Horowitz, Blinn and Heer, https://declarative-dragging.github.io/).
 // When a drag starts, the dragged element lists the target states it can
