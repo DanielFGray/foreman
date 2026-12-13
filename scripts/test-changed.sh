@@ -6,7 +6,7 @@ set -euo pipefail
 # Derive workspace packages from package.json workspaces field
 # Returns a list of "path:name:dep,dep" entries for each package, where the
 # deps are the workspace packages it depends on
-PACKAGES_JSON=$(node -e "
+PACKAGES_JSON=$(bun -e "
   const fs = require('fs');
   const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
   const ws = pkg.workspaces || [];
