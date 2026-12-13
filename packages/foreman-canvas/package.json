@@ -4,5 +4,6 @@
   "scripts": {
     "test": "bun run test:unit",
     "test:unit": "scripts/test"
-  }
+  },
+  "license": "GPL-3.0-or-later"
 }

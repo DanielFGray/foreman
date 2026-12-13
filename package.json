@@ -21,5 +21,6 @@
   },
   "patchedDependencies": {
     "@effect/platform-bun@4.2.0": "patches/@effect%2Fplatform-bun@4.2.0.patch"
-  }
+  },
+  "license": "GPL-3.0-or-later"
 }
