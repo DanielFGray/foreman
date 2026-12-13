@@ -5,7 +5,7 @@
  * each step (author, climb, review, publish, land), a meter per account's
  * quota, and the machine-wide heavy queue. It leads with a button for each
  * panel another plugin lists on its `Panels` board (`panels.ts`), such as the
- * ladder and the task graph. The RAM meter is the `power`
+ * ladder and the tasks panel. The RAM meter is the `power`
  * plugin's, in the same slot. The bar flows: where the screen runs out it
  * wraps to a second line.
  *

@@ -1,16 +1,5 @@
-import type { Graph } from "../../src/foreman-client.ts";
 import type { Shape } from "../../src/vocabulary.ts";
-
-export type Task = (typeof Graph.Type)[number];
-export interface Filter {
-  projects: readonly string[];
-  query: string;
-  done: boolean;
-  status: string;
-  priority: string;
-  epic: string;
-  label: string;
-}
+import { matching, statusOf, type Filter, type Task } from "./state.ts";
 
 export const height = 440;
 const w = 174,
@@ -23,35 +12,23 @@ const leastWidth = 240;
 export const width = (room: number) => Math.max(leastWidth, Math.floor(room));
 type Point = { x: number; y: number };
 type Node = Point & { task: Task };
-export const status = (t: Task) => (t.dispatch ? "ready" : t.status);
 export const summary = (t: Task) =>
   Object.entries(t.children)
     .filter(([, count]) => count)
     .map(([key, count]) => count + " " + key)
     .join(" · ");
 
-function matching(graph: readonly Task[], filter: Filter) {
-  const query = filter.query.trim().toLowerCase();
-  return graph
-    .filter(
-      (t) =>
-        (!filter.projects.length || filter.projects.includes(t.project)) &&
-        (filter.done || t.status !== "done") &&
-        (!filter.status || status(t) === filter.status) &&
-        (!filter.priority || String(t.priority) === filter.priority) &&
-        (!filter.label || t.labels.includes(filter.label)) &&
-        (!filter.epic || t.epic === filter.epic || t.id === filter.epic) &&
-        [t.id, t.title, ...t.labels].some((s) => s.toLowerCase().includes(query)),
-    )
-    .sort(
-      (a, b) =>
-        (a.dispatch?.position ?? Infinity) - (b.dispatch?.position ?? Infinity) ||
-        a.priority - b.priority ||
-        a.id.localeCompare(b.id),
-    );
-}
-export function layout(graph: readonly Task[], filter: Filter, priority: boolean) {
-  const tasks = matching(graph, filter);
+/**
+ * The graph of the tasks `filter` shows in `scope`: epic lanes, or with
+ * `priority` the dependency depths with high priority first.
+ */
+export function layout(
+  graph: readonly Task[],
+  scope: readonly string[],
+  filter: Filter,
+  priority: boolean,
+) {
+  const tasks = matching(graph, scope, filter);
   const byId = new Map(graph.map((t) => [t.id, t]));
   const depth = depths(tasks);
   const nodes = new Map<string, Node>();
@@ -165,7 +142,7 @@ export function drawing(
     hits.push({ ...node, x, y });
     const role = t.dispatch ? "token_running" : (roles[t.status] ?? "label");
     const counts = summary(t);
-    const badge = t.dispatch ? "#" + t.dispatch.position : status(t);
+    const badge = t.dispatch ? "#" + t.dispatch.position : statusOf(t);
     shapes.push({
       _tag: "Rect",
       x,
@@ -174,7 +151,7 @@ export function drawing(
       h,
       fill: "surface",
       stroke: role,
-      tip: [t.title, status(t), counts].filter(Boolean).join("\n"),
+      tip: [t.title, statusOf(t), counts].filter(Boolean).join("\n"),
     });
     text(x + 7, y + 4, short(t.title, 20), "text_bright");
     text(x + 7, y + 24, short(`${badge}  P${t.priority}  ${counts || t.project}`, 22), role, 12);

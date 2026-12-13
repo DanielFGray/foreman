@@ -12,26 +12,47 @@ import { PluginContract, type Op } from "../../src/contract.ts";
 import { foremanTrackerOn } from "../../src/foreman-tracker.ts";
 import { makePluginHost } from "../../src/plugin-host.ts";
 import { pluginServer } from "../../src/server.ts";
-import taskList from "./index.ts";
+import { TaskGraphs } from "../../src/foreman-client.ts";
+import { Tracker } from "../../src/foreman-tracker.ts";
+import { definePlugin } from "../../src/plugin-host.ts";
+import { Panels } from "../top-bar/panels.ts";
+import tasks from "./index.ts";
+import { graphOf } from "./fixtures.ts";
 
 // A port far from foreman serve's (7341) and the plugin host's (7342).
 const PORT = 17443;
 
 beforeAll(() => Effect.runPromise(seedLadder(world.tasksDb)));
 
+/** The fleet's task graph, read from the task store, and the top bar's board of panels. */
+const surroundings = [
+  definePlugin({
+    id: "foreman-client",
+    inject: { board: Tracker },
+    provide: [TaskGraphs],
+    activate: (context, { board }) => context.provide(TaskGraphs, graphOf(board)),
+  }),
+  definePlugin({
+    id: "top-bar",
+    provide: [Panels],
+    activate: (context) => context.provide(Panels, { list: () => Effect.void }),
+  }),
+];
+
 const canvasClient = RpcClient.layerProtocolSocket().pipe(
   Layer.provide(BunSocket.layerWebSocket(`ws://127.0.0.1:${PORT}/rpc`)),
   Layer.provide(RpcSerialization.layerJson),
 );
 
-describe("the task-list plugin in a real plugin host", () => {
+describe("the tasks plugin in a real plugin host", () => {
   test("follows the canvas's focus, and creates a task through the Tracker service", async () => {
     const program = Effect.gen(function* () {
       const host = yield* makePluginHost;
       yield* host.load(
         foremanTrackerOn(idleFleet, noQuota, connectionAt(world.tasksDb), testLoginsLayer),
       );
-      yield* host.load(taskList);
+      for (const plugin of surroundings) yield* host.load(plugin);
+      yield* host.load(tasks);
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
       yield* Effect.sleep("300 millis");
 
@@ -64,11 +85,13 @@ describe("the task-list plugin in a real plugin host", () => {
       const event = (node: number, name: string, payload: unknown) =>
         client.Event({ view, node, event: name, payload });
 
-      yield* until(() => view !== "" && ids("button").length === 9);
+      yield* until(() => view !== "" && ids("button").length > 5);
       // The canvas settles on project demo: the panel loads its tasks.
       yield* client.Focus({ project: "demo" });
-      const [newTitle] = ids("input") as [number];
-      const [create] = ids("button") as [number];
+      // The inputs are the search, the new task's title and the form's; the
+      // buttons are the view switch (3), the done toggle and reset, then create.
+      const [, newTitle] = ids("input") as [number, number];
+      const [, , , , , create] = ids("button") as [number, number, number, number, number, number];
       expect(yield* event(newTitle, "change", { value: "from the canvas" })).toBe(true);
       yield* until(() =>
         ops.some((op) => op._tag === "Prop" && op.id === create && op.value === false),

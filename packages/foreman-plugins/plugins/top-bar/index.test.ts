@@ -200,15 +200,15 @@ describe("the top bar", () => {
 
   test("it leads with a button per listed panel, by key, and a click opens or closes it", async () => {
     const bar = await mounted(reading());
-    const graph = await bar.list("tech-tree", "task graph");
+    const graph = await bar.list("tasks", "tasks");
     const ladder = await bar.list("ladder-editor", "ladder");
     const texts = bar.inOrder();
-    expect(texts.indexOf("ladder")).toBeLessThan(texts.indexOf("task graph"));
-    expect(texts.indexOf("task graph")).toBeLessThan(texts.indexOf("fleet running"));
-    await bar.click("task graph");
+    expect(texts.indexOf("ladder")).toBeLessThan(texts.indexOf("tasks"));
+    expect(texts.indexOf("tasks")).toBeLessThan(texts.indexOf("fleet running"));
+    await bar.click("tasks");
     expect(SubscriptionRef.getUnsafe(graph)).toBe(true);
     expect(SubscriptionRef.getUnsafe(ladder)).toBe(false);
-    await bar.click("task graph");
+    await bar.click("tasks");
     expect(SubscriptionRef.getUnsafe(graph)).toBe(false);
     expect(bar.calls).toEqual([]);
   });

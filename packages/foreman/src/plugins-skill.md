@@ -173,14 +173,14 @@ const Hello = component({
   and `rect`), and `canvas.camera` a stream of `Option<{ view, zoom }>`. `canvas.room` is a
   stream of `Option<{ w, h }>`: the size of the room a panel's content has where
   it stands, in canvas units, with no zoom in it, and none until the canvas says.
-  Lay a panel out to its room (the task graph takes its width from it) and never
+  Lay a panel out to its room (the tasks panel's graph takes its width from it) and never
   to the slot it started in, because the operator can move it. Read
   `plugins/minimap/index.ts` for a view that draws them. `button` takes `.disabled(boolean)`, and `.keys("p")` makes it a command cell: framed, one width, its keys shown before its text ("" for none); a `flow` of cells is a grid.
 - `Tracker` (import it from the host; the plugin `foreman-tracker` provides it) is
   foreman's task board: tasks, `supports(project)` (the fields and moves the project's
   tracker can make), create, edit, status moves and dispatch. A dispatch is
   the operator's override and ignores step modes; `hold(task)` says what it would
-  override, so ask the operator to confirm first. Read `plugins/task-list/index.ts` for a view over it.
+  override, so ask the operator to confirm first. Read `plugins/tasks/index.ts` for a view over it.
 - Read `plugins/needs-you/index.ts` in the foreman-plugins package for a view
   fed by a service.
 
