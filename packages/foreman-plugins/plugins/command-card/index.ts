@@ -10,8 +10,8 @@
  * table (`CanvasSink.actions`), the same table the palette lists, so no key is
  * described twice, and a button runs its action as its key would. Other
  * plugins offer actions on the selected task, card or project through the
- * `Offers` service the card provides (`offers.ts`): the floor's task row
- * actions (`task-offers.ts`), the power panel's End. An offer that ends work asks for a second
+ * `Offers` service the card provides (`offers.ts`): the task detail panel's
+ * row actions, the power panel's End. An offer that ends work asks for a second
  * click, and one that takes notes shows a notes field.
  */
 import { Effect, Option, Schema, Stream, SubscriptionRef } from "effect";
@@ -19,13 +19,11 @@ import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import { CanvasAction, CanvasCommand, Selectable } from "../../src/contract.ts";
-import { Factory, TaskActions } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { issue, RunAction, Select, viewFor, type CanvasSink } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
 import { buttonsFor, helpRows, keysText, titleOf } from "./card.ts";
 import { isFor, makeOfferBoard, Offers, said, type Offer } from "./offers.ts";
-import { offersOf } from "./task-offers.ts";
 
 /** Space between the card's cells. */
 const GAP = 6;
@@ -298,11 +296,9 @@ export const KeysOverlay = (
 export default definePlugin({
   id: "command-card",
   provide: [Offers],
-  inject: { factory: Factory, actions: TaskActions },
-  activate: (context, { factory, actions }) =>
+  activate: (context) =>
     Effect.gen(function* () {
       const { board, all } = yield* makeOfferBoard;
-      yield* board.offer(factory.pipe(Stream.map((view) => offersOf(view, actions))));
       const keys = yield* SubscriptionRef.make(false);
       yield* context.view(
         viewFor("command-card", "hud.bottom", "Commands", (canvas) =>

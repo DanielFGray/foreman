@@ -9,11 +9,12 @@
  * differs from the task, and the priority saves when picked. A field the
  * tracker cannot change is greyed out, and the panel says why. The status
  * moves and the dispatch are the tracker's writes too, and are greyed the same
- * way. The log is read every few seconds while the task is selected, and the
- * task is read again when the fleet's graph says it changed.
+ * way. The log is read every few seconds while the task is selected (a GitHub or
+ * Linear project reads it over the network, so the period is not shorter), and
+ * the task is read again when the fleet's graph says it changed.
  *
  * The actions on a running task (kill, reject, intervene) are the command
- * card's (`command-card/task-offers.ts`); this panel holds no copy of them.
+ * card's buttons: this plugin offers them (`offers.ts`) and draws none.
  * Until every panel's frame has a close button, its own Close button clears
  * the selection.
  */
@@ -25,17 +26,20 @@ import { FactoryToken } from "foreman/factory-view";
 import { BoardTask, type TaskBoard } from "foreman/task-board";
 import { Support } from "foreman/tracker";
 import { elapsedText } from "../../src/duration.ts";
-import { Factory, Graph, TaskGraphs } from "../../src/foreman-client.ts";
+import { Factory, Graph, TaskActions, TaskGraphs } from "../../src/foreman-client.ts";
 import { Tracker } from "../../src/foreman-tracker.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { PanToTask, Select, viewFor, type CanvasSink } from "../../src/views.ts";
 import { component, type Tags } from "../../src/vocabulary.ts";
+import { Offers } from "../command-card/offers.ts";
+import { offersOf } from "./offers.ts";
 import {
   MOVES,
   PRIORITIES,
   TEXT_FIELDS,
   fieldEnabled,
   greyedReason,
+  dirtyEdits,
   isDirty,
   moveEnabled,
   parseLabels,
@@ -46,7 +50,7 @@ import {
 } from "./state.ts";
 
 /** How often the open task's log is read again. */
-const LOG_EVERY: Duration.Input = "2 seconds";
+const LOG_EVERY: Duration.Input = "5 seconds";
 /** How many of the newest log entries the panel shows. */
 const LOG_LINES = 40;
 
@@ -67,9 +71,8 @@ const Message = UiSchema.TaggedEnum({
   Graph: { graph: Graph },
   Read: { tokens: S.Array(FactoryToken) },
   Ticked: { now: S.Finite },
-  Loaded: { id: S.String, detail: S.NullOr(Detail), note: S.String },
-  /** A field was written: its edit is spent and the task is as the tracker now holds it. */
-  Saved: { id: S.String, field: S.String, detail: S.NullOr(Detail), note: S.String },
+  /** The task as the tracker holds it after the read or write numbered `read`. */
+  Loaded: { id: S.String, detail: S.NullOr(Detail), note: S.String, read: S.Int },
   Logged: { id: S.String, lines: S.Array(S.String) },
   Failed: { reason: S.String },
   Typed: { field: Field, value: S.String },
@@ -96,6 +99,8 @@ const Model = S.Struct({
   log: S.Array(S.String),
   tokens: S.Array(FactoryToken),
   now: S.Finite,
+  /** The number of the latest read or write started: an answer to an earlier one is stale. */
+  reads: S.Int,
   /** The selected task's node in the last graph, as text: a change reads the task again. */
   seen: S.String,
   /** Whether the operator has been asked to confirm dispatching past `detail.hold`. */
@@ -165,57 +170,61 @@ export function TaskDetail(
 
   const Load = Command.make(
     "TaskDetailRead",
-    { args: { id: S.String, project: S.String } },
-    ({ id, project }) =>
+    { args: { id: S.String, project: S.String, read: S.Int } },
+    ({ id, project, read: number }) =>
       read(id, project).pipe(
-        Effect.map((detail) => Message.Loaded({ id, detail, note: "" })),
+        Effect.map((detail) => Message.Loaded({ id, detail, note: "", read: number })),
         failed,
       ),
   );
 
   const Write = Command.make(
     "TaskDetailSave",
-    { args: { task: BoardTask, field: Field, value: S.String } },
-    ({ task, field, value }) =>
+    { args: { task: BoardTask, field: Field, value: S.String, read: S.Int } },
+    ({ task, field, value, read: number }) =>
       Effect.gen(function* () {
         if (field === "labels") yield* board.setLabels(task.id, parseLabels(value));
         else yield* board.edit(task.id, { [field]: value });
         const detail = yield* read(task.id, task.project);
-        return Message.Saved({ id: task.id, field, detail, note: `saved ${field}` });
+        return Message.Loaded({ id: task.id, detail, note: `saved ${field}`, read: number });
       }).pipe(failed),
   );
 
   const Prioritise = Command.make(
     "TaskDetailPriority",
-    { args: { id: S.String, project: S.String, priority: S.Int } },
-    ({ id, project, priority }) =>
+    { args: { id: S.String, project: S.String, priority: S.Int, read: S.Int } },
+    ({ id, project, priority, read: number }) =>
       board.setPriority(id, priority).pipe(
         Effect.andThen(read(id, project)),
-        Effect.map((detail) => Message.Loaded({ id, detail, note: "saved priority" })),
+        Effect.map((detail) =>
+          Message.Loaded({ id, detail, note: "saved priority", read: number }),
+        ),
         failed,
       ),
   );
 
   const Step = Command.make(
     "TaskDetailMove",
-    { args: { id: S.String, project: S.String, move: S.Literals(MOVES) } },
-    ({ id, project, move }) =>
+    { args: { id: S.String, project: S.String, move: S.Literals(MOVES), read: S.Int } },
+    ({ id, project, move, read: number }) =>
       board.move(id, move).pipe(
         Effect.andThen(read(id, project)),
-        Effect.map((detail) => Message.Loaded({ id, detail, note: `${id}: ${move}` })),
+        Effect.map((detail) =>
+          Message.Loaded({ id, detail, note: `${id}: ${move}`, read: number }),
+        ),
         failed,
       ),
   );
 
   const Send = Command.make(
     "TaskDetailDispatch",
-    { args: { id: S.String, project: S.String } },
-    ({ id, project }) =>
+    { args: { id: S.String, project: S.String, read: S.Int } },
+    ({ id, project, read: number }) =>
       board.dispatch(id).pipe(
         Effect.andThen(({ rung }) =>
           read(id, project).pipe(
             Effect.map((detail) =>
-              Message.Loaded({ id, detail, note: `dispatched ${id} on ${rung}` }),
+              Message.Loaded({ id, detail, note: `dispatched ${id} on ${rung}`, read: number }),
             ),
           ),
         ),
@@ -230,53 +239,47 @@ export function TaskDetail(
     message: Message,
     events: S.Never,
   }).make({
-    init: () => ({ ...cleared, selection: null, tokens: [], now: 0 }),
+    init: () => ({ ...cleared, selection: null, tokens: [], now: 0, reads: 0 }),
     update: ($, msg) => {
       const m = $.model;
       const detail = m.detail;
       const sameTask = (id: string) => m.selection?.id === id;
+      // Each read or write takes the next number, and only the latest one's answer is kept: a
+      // slow read that started before a write cannot put the task back as it was.
+      const next = m.reads + 1;
       return Message.match(msg, {
         Selected: ({ selection }) =>
           selection?.id === m.selection?.id
             ? m
             : selection === null
-              ? $.evolve({ selection, ...cleared })
-              : $.evolve({ selection, ...cleared }).run(
-                  Load.make({ id: selection.id, project: selection.project }),
+              ? $.evolve({ selection, reads: next, ...cleared })
+              : $.evolve({ selection, reads: next, ...cleared }).run(
+                  Load.make({ id: selection.id, project: selection.project, read: next }),
                 ),
         Graph: ({ graph }) => {
           const node = graph.find((task) => task.id === m.selection?.id);
-          if (node === undefined || m.selection === null) return m;
+          // A write in flight reads the task itself when it ends, so its own change is not read twice.
+          if (node === undefined || m.selection === null || m.busy) return m;
           const seen = JSON.stringify(node);
           if (seen === m.seen) return m;
           // The first sighting only records the node: the selection already read the task.
           return m.seen === ""
             ? $.evolve({ seen })
-            : $.evolve({ seen }).run(
-                Load.make({ id: m.selection.id, project: m.selection.project }),
+            : $.evolve({ seen, reads: next }).run(
+                Load.make({ id: m.selection.id, project: m.selection.project, read: next }),
               );
         },
         Read: ({ tokens }) => $.evolve({ tokens }),
         Ticked: ({ now }) => $.evolve({ now }),
-        Loaded: ({ id, detail: loaded, note }) =>
-          !sameTask(id)
+        Loaded: ({ id, detail: loaded, note, read }) =>
+          !sameTask(id) || read !== m.reads
             ? m
             : $.evolve({
                 detail: loaded,
+                edits: loaded === null ? m.edits : dirtyEdits(loaded.task, m.edits),
                 confirming: false,
                 busy: false,
                 note: note === "" ? m.note : note,
-              }),
-        Saved: ({ id, field, detail: loaded, note }) =>
-          !sameTask(id)
-            ? m
-            : $.evolve({
-                detail: loaded,
-                edits: Object.fromEntries(
-                  Object.entries(m.edits).filter(([name]) => name !== field),
-                ),
-                busy: false,
-                note,
               }),
         Logged: ({ id, lines }) => (sameTask(id) ? $.evolve({ log: lines }) : m),
         Failed: ({ reason }) => $.evolve({ note: reason, busy: false, confirming: false }),
@@ -292,7 +295,9 @@ export function TaskDetail(
             m.busy ||
             !isDirty(detail.task, m.edits, field)
             ? m
-            : $.evolve({ busy: true }).run(Write.make({ task: detail.task, field, value }));
+            : $.evolve({ busy: true, reads: next }).run(
+                Write.make({ task: detail.task, field, value, read: next }),
+              );
         },
         PickPriority: ({ index }) =>
           detail === null ||
@@ -300,18 +305,19 @@ export function TaskDetail(
           !fieldEnabled(detail.support, "priority") ||
           index + 1 === detail.task.priority
             ? m
-            : $.evolve({ busy: true }).run(
+            : $.evolve({ busy: true, reads: next }).run(
                 Prioritise.make({
                   id: detail.task.id,
                   project: detail.task.project,
                   priority: index + 1,
+                  read: next,
                 }),
               ),
         Move: ({ move }) =>
           detail === null || m.busy || !moveEnabled(detail.task, detail.support, move)
             ? m
-            : $.evolve({ busy: true }).run(
-                Step.make({ id: detail.task.id, project: detail.task.project, move }),
+            : $.evolve({ busy: true, reads: next }).run(
+                Step.make({ id: detail.task.id, project: detail.task.project, move, read: next }),
               ),
         Dispatch: () =>
           detail === null || m.busy || detail.task.status !== "open"
@@ -321,8 +327,9 @@ export function TaskDetail(
               : $.evolve({
                   confirming: false,
                   busy: true,
+                  reads: next,
                   note: `dispatching ${detail.task.id}`,
-                }).run(Send.make({ id: detail.task.id, project: detail.task.project })),
+                }).run(Send.make({ id: detail.task.id, project: detail.task.project, read: next })),
         Fly: () =>
           detail === null
             ? m
@@ -528,11 +535,21 @@ function actions(h: DetailTags, m: Model, task: Task, support: Supported, hold: 
 
 export default definePlugin({
   id: "task-detail",
-  inject: { board: Tracker, graph: TaskGraphs, factory: Factory },
-  activate: (context, { board, graph, factory }) =>
-    context.view(
-      viewFor("task-detail", "hud.right", "Task", (canvas) =>
-        TaskDetail(board, { selection: canvas.selection, graph, factory }),
-      ),
-    ),
+  inject: {
+    board: Tracker,
+    graph: TaskGraphs,
+    factory: Factory,
+    actions: TaskActions,
+    offers: Offers,
+  },
+  activate: (context, { board, graph, factory, actions, offers }) =>
+    Effect.gen(function* () {
+      // The row actions of a running task are the command card's buttons, not this panel's.
+      yield* offers.offer(factory.pipe(Stream.map((view) => offersOf(view, actions))));
+      yield* context.view(
+        viewFor("task-detail", "hud.right", "Task", (canvas) =>
+          TaskDetail(board, { selection: canvas.selection, graph, factory }),
+        ),
+      );
+    }),
 });

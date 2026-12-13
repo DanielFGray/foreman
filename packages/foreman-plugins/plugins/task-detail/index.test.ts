@@ -285,4 +285,38 @@ describe("the task detail panel", () => {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
   });
+
+  test("an answer to an earlier read cannot put the task back after a save", async () => {
+    const scope = Scope.makeUnsafe();
+    try {
+      const board = await boardOn(scope);
+      const id = await createTask(board, "before");
+      // The second read of the task reads at once and answers late, as a slow tracker would.
+      let reads = 0;
+      const slow: Board = {
+        ...board,
+        tasks: (project) =>
+          board
+            .tasks(project)
+            .pipe(Effect.tap(() => (++reads === 2 ? Effect.sleep("400 millis") : Effect.void))),
+      };
+      const panel = await mounted({ board: slow, scope });
+      await panel.pick(id);
+      await untilTrue(() => panel.field("input", "title") !== undefined);
+      const node = { ...sample[1]!, id, project: "demo", epic: null, title: "before" };
+      await panel.publish([node]);
+      // The graph says the task changed: the second read starts, and its answer is late.
+      await panel.publish([{ ...node, title: "changed" }]);
+      await untilTrue(() => reads === 2);
+
+      panel.send(panel.field("input", "title"), "change", { value: "after" });
+      await panel.click("save title");
+      await untilTrue(() => panel.texts().includes("saved title"));
+      // Once the late answer has arrived, the title is still the saved one.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(panel.prop(panel.field("input", "title")!.id, "value")).toBe("after");
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+  });
 });

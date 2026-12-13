@@ -319,7 +319,7 @@ tracker supports it, with its status moves, its dispatch and its log, which it
 reads again every few seconds. It draws nothing for any other selection. The
 command card offers each task's row actions (below), as the contract's
 `TaskAction`, sent over the plugin host's own connection to serve (the
-`TaskActions` service of `foreman-client`); `task-offers.test.ts` checks each
+`TaskActions` service of `foreman-client`); `task-detail` offers them, and `offers.test.ts` checks each
 encodes to the JSON the herdr floor's action chips send. The detail panel is a
 HUD view because it follows the selection, which is the operator's choice of
 what to read wherever the camera is. Hovering a dot shows its title, id, step
@@ -429,7 +429,7 @@ field). An offer's run answers the line the card shows and, when it asks the
 canvas for more, a CanvasCommand the card issues (`Attach` for a terminal it
 started). The card draws a button for each offer whose target is the
 selection, beside the keymap's, and a `deselect` button while anything is
-selected. `command-card` itself offers the floor's task row actions (`task-offers.ts`); `open-terminal` offers "open
+selected. `task-detail` offers the task row actions; `open-terminal` offers "open
 <program>" on a project; `power` offers to end an orphan
 leftover (its folder was removed), on its task when the folder was a task's
 worktree, else on its project; a heavy run ends by itself, and a running

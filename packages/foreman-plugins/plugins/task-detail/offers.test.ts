@@ -4,8 +4,8 @@ import type { FactoryToken, FactoryView } from "foreman/factory-view";
 import { ACTIONS_LIST, INTERVENTIONS, commandName } from "foreman/view-names";
 import { RowAction } from "foreman/ui-contract";
 import { choicesOf as herdrChoicesOf } from "foreman-herdr/actions";
-import { said } from "./offers.ts";
-import { choicesOf, offersOf } from "./task-offers.ts";
+import { said } from "../command-card/offers.ts";
+import { choicesOf, offersOf } from "./offers.ts";
 
 const encode = Schema.encodeSync(RowAction);
 const NOTES = "the findings";

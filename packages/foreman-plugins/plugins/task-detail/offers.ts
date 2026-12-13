@@ -7,7 +7,7 @@ import type { FactoryView } from "foreman/factory-view";
 import { RowAction } from "foreman/ui-contract";
 import { INTERVENTIONS } from "foreman/view-names";
 import type { TaskActionRunner } from "../../src/foreman-client.ts";
-import { said, type Offer } from "./offers.ts";
+import { said, type Offer } from "../command-card/offers.ts";
 
 /** One row action, as the herdr floor's action chips offer it. */
 export interface Choice {
@@ -75,7 +75,7 @@ export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyA
   view.boxes.flatMap((box) =>
     box.tokens.flatMap((token) =>
       choicesOf(token.actions).map((choice): Offer => ({
-        key: `task:${token.key}:${choice.label}`,
+        key: `task-detail:${token.key}:${choice.label}`,
         label: choice.label,
         target: { _tag: "Task", id: token.key, project: token.project },
         confirm: choice.confirm,

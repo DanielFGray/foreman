@@ -644,7 +644,9 @@ neither names a known one. A row or a node only selects: it sends `Select`, and
 the canvas's selection, which a dot on the floor sets as well, opens the task
 detail panel. It floats by default and starts open; the top bar's button and
 its own Close button close it until slice 4 gives every panel a frame close
-button.
+button. Its panel key is `tasks/tasks`; a saved layout that names the old
+`task-list/task-list` or `tech-tree/tech-tree` keys keeps them, and no panel
+claims them.
 
 **The task detail panel** (built): the plugin `task-detail`, slot `hud.right`,
 panel key `task-detail/task-detail`. It follows `canvas.selection` and draws
@@ -653,12 +655,10 @@ field the project's tracker supports (`TaskBoard.supports`) is edited in place
 and saved on its own; one the tracker cannot change is greyed, and the panel
 says so. The status moves and the dispatch sit in it too, as the tracker's
 writes. It reads the task again when the fleet's task graph changes it, and
-reads the log every two seconds. Until slice 4 its own Close button clears the
-selection, which closes it. The command card keeps the row actions of a
-running task (`command-card/task-offers.ts`); the detail panel holds none. Its
-panel key is `tasks/tasks`; a saved layout that names the old
-`task-list/task-list` or `tech-tree/tech-tree` keys keeps them, and no panel
-claims them.
+reads the log every few seconds. Until slice 4 its own Close button clears the
+selection, which closes it. The row actions of a running task (kill, reject,
+intervene) stay on the command card: the detail panel offers them to it
+(`task-detail/offers.ts`) and draws no button for them.
 
 Slice 2 is the camera-focus build task, slice 8 the floor-panel build task, and
 slices 1 and 3 to 7 the panel-system build task. Each slice adds HUD tests for

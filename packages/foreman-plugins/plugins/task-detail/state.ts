@@ -57,6 +57,14 @@ export const isDirty = (task: BoardTask, edits: Edits, field: TextField): boolea
     : edit !== task[field];
 };
 
+/** The edits that still differ from the task: what stays after the task is read again. */
+export const dirtyEdits = (task: BoardTask, edits: Edits): Edits =>
+  Object.fromEntries(
+    TEXT_FIELDS.flatMap((field) =>
+      isDirty(task, edits, field) ? [[field, edits[field]] as const] : [],
+    ),
+  );
+
 export const fieldEnabled = (support: Support | undefined, field: Field): boolean =>
   support?.fields.includes(field) === true;
 

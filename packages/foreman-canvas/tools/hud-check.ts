@@ -67,19 +67,9 @@ const program = Effect.gen(function* () {
             viewFor("tasks", "hud.float", "Tasks", () =>
               Tasks(
                 Stream.make(sample),
-                {
-                  projects: Effect.succeed(["Studio", "Hosting"]),
-                  tasks: () => Effect.succeed([]),
-                  supports: () => Effect.succeed({ fields: [], moves: [] }),
-                  hold: () => Effect.succeed(Option.none()),
-                  edit: () => Effect.die("Unexpected edit"),
-                  setPriority: () => Effect.die("Unexpected edit"),
-                  setLabels: () => Effect.die("Unexpected edit"),
-                  create: () => Effect.die("Unexpected create"),
-                  move: () => Effect.die("Unexpected move"),
-                  dispatch: () => Effect.die("Unexpected dispatch"),
-                },
+                { projects: Effect.succeed(["Studio", "Hosting"]), create: () => Effect.die("Unexpected create") },
                 Stream.make(Option.some("Studio")),
+                Stream.make(Option.none()),
                 Stream.make(Option.some({ w: 900, h: 640 })),
                 open,
               ),
