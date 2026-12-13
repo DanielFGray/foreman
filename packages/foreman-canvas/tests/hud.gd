@@ -105,7 +105,7 @@ func run() -> void:
 		check("a pin button acts on nothing once its card is gone", pinned.is_empty(), str(pinned))
 
 	await keys_check()
-	await tree_check()
+	await tasks_check()
 	finish()
 
 
@@ -199,46 +199,52 @@ func dashboard_check() -> void:
 		check("reconnects leave a single card's header", height > 0 and is_equal_approx(header, height / canvas.zoom + padding), [header, height])
 
 
-func tree_button(title: String):
+func tasks_button(title: String):
 	for control in controls(canvas.plugins):
 		if control is Button and control.text == title:
 			return control
 	return null
 
 
-func tree_check() -> void:
-	var trigger = await wait_for(func(): return tree_button("task graph"))
-	check("the task graph's button stands in the top bar", trigger != null and canvas.plugins._slots["hud.top"].is_ancestor_of(trigger))
+## The tasks panel: open and floating from the start, a List and a Graph view in one frame, a button in the top bar that closes and reopens it.
+func tasks_check() -> void:
+	var trigger = await wait_for(func(): return tasks_button("tasks"))
+	check("the tasks button stands in the top bar", trigger != null and canvas.plugins._slots["hud.top"].is_ancestor_of(trigger))
 	if not trigger:
 		return
 	check("launcher inside window", window().encloses(trigger.get_global_rect()), trigger.get_global_rect())
-	check("closed, the task graph leaves no frame on the floor", not tree_shown())
-	click(trigger)
-	for title in ["Priority", "Epic lanes"]:
-		var target = await wait_for(func(): return tree_button(title))
-		check("tree action " + title, target != null)
+	check("the tasks panel is open from the start", await wait_for(func(): return true if tasks_shown() else null) != null)
+	var parent = canvas.plugins._slots["hud.float"]
+	for title in ["Graph", "List"]:
+		var target = await wait_for(func(): return tasks_button(title))
+		check("tasks view " + title, target != null)
 		if not target:
 			return
-		await settle_layout()
-		var parent = canvas.plugins._slots["hud.float"]
-		check("tree slot " + title, parent.is_ancestor_of(target))
-		check("tree visible " + title, window().encloses(target.get_global_rect()), [target.get_global_rect(), parent.get_global_rect()])
-		var dropdowns := controls(parent).filter(func(c): return c is OptionButton)
-		check("filters keep their labels as options load", dropdowns.size() == 6 and dropdowns.all(func(c): return c.selected == 0))
-		var folder := OS.get_environment("TREE_SCREENSHOTS")
-		if folder != "" and title in ["Priority", "Epic lanes"]:
-			await RenderingServer.frame_post_draw
-			var path := folder.path_join("lanes.png" if title == "Priority" else "priority.png")
-			check("save " + path, root.get_texture().get_image().save_png(path) == OK)
 		click(target)
-	check("the task graph floats by default, with no dock button", tree_button("Dock") == null and tree_button("Float") == null)
-	click(tree_button("Close"))
-	check("Close hides the task graph", await wait_for(func(): return true if not tree_shown() else null) != null)
+		# The button of the view that shows is the disabled one.
+		await wait_for(func(): return true if tasks_button(title).disabled else null)
+		await settle_layout()
+		check("tasks slot " + title, parent.is_ancestor_of(tasks_button(title)))
+		check("tasks visible " + title, window().encloses(tasks_button(title).get_global_rect()), [tasks_button(title).get_global_rect(), parent.get_global_rect()])
+		var dropdowns := controls(parent).filter(func(c): return c is OptionButton)
+		# The project picker, the four filters, the form's priority, and in the graph the ready queue.
+		var expected := 7 if title == "Graph" else 6
+		check("filters keep their labels as options load (" + title + ")", dropdowns.size() == expected and dropdowns.filter(func(c): return c.selected == 0).size() == expected - 1, dropdowns.map(func(c): return c.selected))
+		var folder := OS.get_environment("TASKS_SCREENSHOTS")
+		if folder != "":
+			await RenderingServer.frame_post_draw
+			var path := folder.path_join(title.to_lower() + ".png")
+			check("save " + path, root.get_texture().get_image().save_png(path) == OK)
+	check("the tasks panel floats by default, with no dock button", tasks_button("Dock") == null and tasks_button("Float") == null)
+	click(tasks_button("Close"))
+	check("Close hides the tasks panel", await wait_for(func(): return true if not tasks_shown() else null) != null)
+	click(trigger)
+	check("the top bar's button opens it again", await wait_for(func(): return true if tasks_shown() else null) != null)
 
 
-## Whether the task graph's view draws anything, as a float.
-func tree_shown() -> bool:
-	return canvas.plugins.views.keys().any(func(id): return id.begins_with("tech-tree/tech-tree#") and canvas.plugins.views[id].root.visible)
+## Whether the tasks view draws anything, as a float.
+func tasks_shown() -> bool:
+	return canvas.plugins.views.keys().any(func(id): return id.begins_with("tasks/tasks#") and canvas.plugins.views[id].root.visible)
 
 
 func finish() -> void:

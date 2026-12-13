@@ -95,7 +95,14 @@ func dock_first_left_panel() -> Array:
 	bars.sort_custom(func(a, b): return a.root.get_index() < b.root.get_index())
 	var moved: String = bars[0].key
 	var window := root.get_visible_rect().size
-	var from: Vector2 = bars[0]._bar.get_global_rect().get_center()
+	# Grab the title where no float covers it: a float stands over the docked panels.
+	var bar: Rect2 = bars[0]._bar.get_global_rect()
+	var from := bar.get_center()
+	for x in [24.0, bar.size.x * 0.25, bar.size.x * 0.5]:
+		var at := Vector2(bar.position.x + x, bar.get_center().y)
+		if not plugins._frames.values().any(func(frame): return frame.visible and frame.get_global_rect().has_point(at)):
+			from = at
+			break
 	var to := Vector2(window.x - 120.0, window.y * 0.5)
 	for event in [_button(from, true), _motion(from + Vector2(20, 0)), _motion(to), _button(to, false)]:
 		root.push_input(event)
@@ -177,11 +184,15 @@ func layout_faults() -> Array:
 		var slot: Rect2 = plugins._slots[stands].get_global_rect().grow(0.5)
 		if stands != "hud.overlay" and (frame.position.x < slot.position.x or frame.end.x > slot.end.x):
 			faults.append("%s %s runs out of its slot %s %s" % [id, frame, stands, slot])
+		# A float scrolls its content (`scroll_content`): text below its frame is
+		# reached by scrolling, so only a run out sideways is a fault there.
+		var scrolls: bool = view._scroll != null and view._scroll.is_inside_tree()
 		for text in view.root.find_children("*", "Label", true, false) + view.root.find_children("*", "Button", true, false):
 			if not text.is_visible_in_tree():
 				continue
 			var rect: Rect2 = text.get_global_rect()
-			if not frame.encloses(rect):
+			var inside: bool = (frame.position.x <= rect.position.x and rect.end.x <= frame.end.x) if scrolls else frame.encloses(rect)
+			if not inside:
 				faults.append("%s: \"%s\" %s runs out of its panel %s" % [id, text.text.left(40), rect, frame])
 	var labels: Array = canvas.labels.drawn
 	for i in labels.size():

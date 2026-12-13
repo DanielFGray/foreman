@@ -85,7 +85,7 @@ panels dock on (coordinator's decision). Two views use it today (`top-bar`, `pow
 The RAM panel is drawn today inside the `power` view in the top bar, under its
 meter (`plugins/power/index.ts`). It becomes a view of its own, a panel whose
 default slot is `hud.right`, and the meter view stays in the bar. The two views
-share the plugin's one open state, as the task graph and its top-bar button do.
+share the plugin's one open state, as the tasks panel and its top-bar button do.
 
 A view that draws nothing (only `key` elements, or a closed panel's empty
 stack) shows no frame and takes no room. This is today's rule
@@ -126,7 +126,7 @@ follows that: a `flow` wraps to the width it gets, so the task graph's
 `floating` branch for its filters (`row` when floating, `stack` when docked)
 becomes a `flow`. But the task graph also lays out its drawing and sizes its
 text box to a width it picks from `floating` (900 or 426 units,
-`plugins/tech-tree/layout.ts`, `width`), and a laid-out graph cannot wrap. So
+`plugins/tasks/layout.ts`, `width`), and a laid-out graph cannot wrap. So
 the canvas tells each panel's view the size of the room its place gives: the
 content width and height, sent when a drag, a divider, a grip, a float resize,
 a floor resize or a window resize ends. The view reads it as `canvas.room`, as
@@ -531,7 +531,7 @@ What changes for plugins:
 - **`Opened`** carries `key`, `title` and `closable` beside `view` and `slot`.
 - **Close.** The title bar's close button sends a `close` event on node 0. The
   plugin host runs the spec's `close`, which sets the plugin's own open state.
-  Plugins remove their own Close and Dock buttons (task graph, ladder editor).
+  Plugins remove their own Close and Dock buttons (tasks panel, ladder editor).
   The top bar's `Panels` board stays: its buttons open panels.
 - **Vocabulary.** The `panel` element loses `floating`. Its `title` stays: a
   heading inside the content. A plugin whose root panel repeats the frame's
@@ -635,6 +635,18 @@ release floats, so floating comes before the extra edges, stacks and tabs.
 8. **Floor panels.** Shift on release, Move to Floor and HUD (`home`), placing,
    drawing, moving, resizing, small zoom, the floor space lists, the label
    placer, then the `Floor` call.
+
+**The tasks panel** (built, on slice 3): one plugin, `tasks`, replaces the task
+list and the task graph. A List/Graph switch sits over one set of tasks (the
+task graph the fleet publishes), one filter and one selection. It shows the
+camera's project and the projects the operator pins, or every project when
+neither names a known one. A row or a node only selects. Until the task detail
+panel exists, the list's edit form stays below the view and serves both. It
+floats by default and starts open; the top bar's button and its own Close
+button close it until slice 4 gives every panel a frame close button. Its
+panel key is `tasks/tasks`; a saved layout that names the old
+`task-list/task-list` or `tech-tree/tech-tree` keys keeps them, and no panel
+claims them.
 
 Slice 2 is the camera-focus build task, slice 8 the floor-panel build task, and
 slices 1 and 3 to 7 the panel-system build task. Each slice adds HUD tests for

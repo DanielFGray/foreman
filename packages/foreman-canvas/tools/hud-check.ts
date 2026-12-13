@@ -15,8 +15,8 @@ import { join } from "node:path";
 import { Effect, Layer, Option, Stream, SubscriptionRef } from "effect";
 import dashboard from "../../foreman-plugins/plugins/dashboard/index.ts";
 import { connectFactory } from "../../foreman-plugins/plugins/dashboard/fixtures.ts";
-import { TechTree } from "../../foreman-plugins/plugins/tech-tree/index.ts";
-import { sample } from "../../foreman-plugins/plugins/tech-tree/sample.ts";
+import { Tasks } from "../../foreman-plugins/plugins/tasks/index.ts";
+import { sample } from "../../foreman-plugins/plugins/tasks/sample.ts";
 import topBar from "../../foreman-plugins/plugins/top-bar/index.ts";
 import { Panels } from "../../foreman-plugins/plugins/top-bar/panels.ts";
 import { Fleet, FleetPolicy, TaskActionFailed } from "../../foreman-plugins/src/foreman-client.ts";
@@ -57,23 +57,27 @@ const program = Effect.gen(function* () {
   yield* connectFactory(host);
   yield* host.load(
     definePlugin({
-      id: "tech-tree",
+      id: "tasks",
       inject: { panels: Panels },
       activate: (context, { panels }) =>
         Effect.gen(function* () {
-          const open = yield* SubscriptionRef.make(false);
-          yield* panels.list({ key: "tech-tree", label: "task graph", open });
+          const open = yield* SubscriptionRef.make(true);
+          yield* panels.list({ key: "tasks", label: "tasks", open });
           yield* context.view(
-            viewFor("tech-tree", "hud.float", "Task graph", () =>
-              TechTree(
+            viewFor("tasks", "hud.float", "Tasks", () =>
+              Tasks(
                 Stream.make(sample),
                 {
+                  projects: Effect.succeed(["Studio", "Hosting"]),
                   tasks: () => Effect.succeed([]),
-                  logs: () => Effect.succeed([]),
                   supports: () => Effect.succeed({ fields: [], moves: [] }),
                   hold: () => Effect.succeed(Option.none()),
-                  dispatch: () => Effect.die("Unexpected dispatch"),
+                  edit: () => Effect.die("Unexpected edit"),
                   setPriority: () => Effect.die("Unexpected edit"),
+                  setLabels: () => Effect.die("Unexpected edit"),
+                  create: () => Effect.die("Unexpected create"),
+                  move: () => Effect.die("Unexpected move"),
+                  dispatch: () => Effect.die("Unexpected dispatch"),
                 },
                 Stream.make(Option.some("Studio")),
                 Stream.make(Option.some({ w: 900, h: 640 })),
@@ -84,7 +88,7 @@ const program = Effect.gen(function* () {
         }),
     }),
   );
-  // The top bar, over a fleet whose verbs are refused: the task graph's button is in it.
+  // The top bar, over a fleet whose verbs are refused: the tasks panel's button is in it.
   const refused = Effect.fail(new TaskActionFailed({ detail: "a check takes no action" }));
   yield* host.load(
     definePlugin({

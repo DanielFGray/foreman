@@ -1,4 +1,4 @@
-import type { Task } from "./layout.ts";
+import type { Task } from "./state.ts";
 
 /** A small release plan shared by the layout tests and the canvas display test. */
 export const sample: { -readonly [K in keyof Task]: Task[K] }[] = [];

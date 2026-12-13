@@ -143,7 +143,7 @@ says which fields and status moves that project's tracker can make; it is read o
 adapter's own methods, so no second list can drift. A dispatch through the board is the
 verb `foreman dispatch` runs: the operator's override, which does not obey the step
 modes. `hold(task)` names the mode it would override (read with the dispatcher's own
-`holdOf`), and the task-list panel shows it, then asks to confirm before an `ask` or
+`holdOf`), and the tasks panel shows it, then asks to confirm before an `ask` or
 `off` step dispatches. The
 board builds a one-shot Dispatcher per call, as the UI server's row actions do.
 
