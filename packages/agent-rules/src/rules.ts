@@ -3,8 +3,7 @@
  * undefined. Every reason tells the agent what to do instead, because the
  * agent reads it as the tool's error.
  */
-import { posix } from "node:path";
-import { firstPositional, type Words } from "./shell.ts";
+import { firstPositional, gitCall, type Words } from "./shell.ts";
 
 /** What a refusal may depend on besides the command's own words. */
 export interface Context {
@@ -65,16 +64,9 @@ const TEE =
  * work may be the operator's.
  */
 const gitDenial = (words: Words, context: Context): string | undefined => {
-  if (words[0] !== "git" || !context.worker) return undefined;
-  let directory = context.directory;
-  let at = 1;
-  while (words[at]?.startsWith("-")) {
-    const option = words[at];
-    if (option === "-C" && words[at + 1] !== undefined)
-      directory = posix.resolve(directory, words[at + 1]!);
-    at += option === "-C" || option === "-c" ? 2 : 1;
-  }
-  const verb = words[at];
+  const git = gitCall(words, context.directory);
+  if (git === undefined || !context.worker) return undefined;
+  const { verb, directory } = git;
   if (verb === "push") return PUSH;
   const { checkout } = context;
   if (checkout === undefined || !within(directory, checkout)) return undefined;
@@ -82,7 +74,7 @@ const gitDenial = (words: Words, context: Context): string | undefined => {
     verb === "stash" ||
     verb === "reset" ||
     verb === "clean" ||
-    (verb === "checkout" && words.slice(at + 1).includes("--"));
+    (verb === "checkout" && git.args.includes("--"));
   return reverts
     ? `foreman: git ${verb} in the operator's checkout (${checkout}) can revert or hide work that is not yours. Leave its files as they are: commit what is yours, and log what blocks you with foreman log.`
     : undefined;
