@@ -34,7 +34,25 @@ recording is a side record, and never blocks an exit.
 
 A hand-launched run (`foreman runs record`) reads its worktree: the merge base
 of HEAD with the branch the project's main checkout has out, then the commits
-committed since the terminal started.
+committed since the terminal started. That read fails once the work has landed:
+the worktree is removed, or the branch was fast-forwarded and the merge base is
+its tip. A run that closed `committed` as an author must have commits, so with
+none to read, `record` writes nothing and refuses, naming `--range`. Any other
+run records without commits and says why.
+
+`--range <base>..<tip>` names the commits instead. It is read in the project's
+checkout (the commits are there after a landing), resolved at that moment, and
+bounded by the run's start like every other range. A hand batch has no run row
+before its record, so nothing earlier can fix its range; the operator who lands
+the batch names it.
+
+`foreman runs attach <run> --range <base>..<tip>` gives an existing author run
+its commits, with the same range rules. A hand-attached range is not exempt
+from the ledger's rules: the run's start bounds it, and a commit another run
+recorded stays with that run, so attach runs in landing order when batches
+merged each other's branches. A run that already holds commits and a fork point
+is refused, since a recorded range is not replaced. A fork point with no
+commits is the mark of a record made after landing, and attach replaces it.
 
 ### Reading it
 

@@ -72,6 +72,7 @@ const ForkRow = S.Struct({
   work: Work,
   model: S.OptionFromNullOr(S.String),
   fork_point: S.OptionFromNullOr(S.String),
+  started_at: S.OptionFromNullOr(S.String),
 });
 
 const MatchRow = S.Struct({
@@ -123,6 +124,8 @@ export interface RunCommits {
   readonly work: Work;
   readonly model: Option.Option<string>;
   readonly forkPoint: Option.Option<string>;
+  /** When the run started; none for a run recorded before starts were kept. */
+  readonly startedAt: Option.Option<Date>;
   readonly commits: ReadonlyArray<RunCommit>;
 }
 
@@ -131,7 +134,7 @@ export const commitsOfRun = (runId: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const runs =
-      yield* sql`SELECT project, task, work, model, fork_point FROM runs WHERE id = ${runId}`.pipe(
+      yield* sql`SELECT project, task, work, model, fork_point, started_at FROM runs WHERE id = ${runId}`.pipe(
         Effect.flatMap(decodeRows(ForkRow)),
       );
     const run = runs[0];
@@ -144,6 +147,7 @@ export const commitsOfRun = (runId: number) =>
       work: run.work,
       model: run.model,
       forkPoint: run.fork_point,
+      startedAt: Option.flatMap(run.started_at, parseStored),
       commits: rows.map((row): RunCommit => ({ commit: row.commit, patchId: row.patch_id })),
     });
   });

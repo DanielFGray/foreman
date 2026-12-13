@@ -1,13 +1,13 @@
 /**
- * `foreman runs of|commits|backfill`: trace commits to the runs, and so the
+ * `foreman runs of|commits|attach|backfill`: trace commits to the runs, and so the
  * models, that wrote them. The ledger holds one `run_commits` row per commit an
  * author run wrote (`tasks/src/run-commits.ts`); these commands read it, and
  * seed it for runs recorded before it existed. Git is asked through
  * `Repository`, and only the hash and patch id of a commit are stored.
  */
-import { Argument, Command } from "effect/cli";
+import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, Option } from "effect";
-import type { CommitRangeInput, CommitRun, RunCommits } from "tasks";
+import { AUTHOR_WORK, type CommitRangeInput, type CommitRun, type RunCommits } from "tasks";
 import { Refused } from "./errors.ts";
 import { Paths } from "./paths.ts";
 import { readPolicy } from "./policy-file.ts";
@@ -54,6 +54,73 @@ export const rangeOfWorktree = (worktree: string | undefined, project: string, s
   }).pipe(
     Effect.catch((error) => Effect.succeed({ _tag: "None", reason: String(error) } as const)),
   );
+
+/**
+ * A range as `<base>..<tip>`, the two revisions it names. The three-dot form
+ * is a symmetric difference, not a run's commits, so it is refused.
+ */
+export const parseRange = (spec: string) => {
+  const [base, tip, ...rest] = spec.split("..");
+  return base === undefined ||
+    base === "" ||
+    tip === undefined ||
+    tip === "" ||
+    tip.startsWith(".") ||
+    rest.length > 0
+    ? Effect.fail(
+        new Refused({ detail: `--range must be <base>..<tip>, two revisions (got "${spec}")` }),
+      )
+    : Effect.succeed({ base, tip });
+};
+
+/**
+ * The range a person names for a run whose worktree is gone: the commits from
+ * `base` (exclusive) to `tip` in `directory`, fixed now, with the same time
+ * bound a dispatcher-written range has. A range that holds no such commit is
+ * refused, because writing it would leave the run without commits.
+ */
+export const rangeBetween = (directory: string, spec: string, since?: Date) =>
+  Effect.gen(function* () {
+    const { base, tip } = yield* parseRange(spec);
+    const repository = yield* Repository;
+    const [fork, head] = yield* Effect.all([
+      repository.resolve(directory, base),
+      repository.resolve(directory, tip),
+    ]);
+    if (fork === undefined || head === undefined) {
+      return yield* new Refused({
+        detail: `${fork === undefined ? base : tip} names no commit in ${directory}`,
+      });
+    }
+    const commits = yield* repository.commitsBetween(directory, fork, head, since);
+    if (commits.length === 0) {
+      return yield* new Refused({
+        detail: `${spec} holds no commits${since === undefined ? "" : ` committed since the run started (${since.toISOString()})`}`,
+      });
+    }
+    return {
+      forkPoint: fork,
+      commits: commits.map(({ commit, patchId }) =>
+        patchId === undefined ? { commit } : { commit, patchId },
+      ),
+    } satisfies CommitRangeInput;
+  }).pipe(
+    Effect.mapError((error) =>
+      error instanceof Refused
+        ? error
+        : new Refused({ detail: `could not read ${spec}: ${String(error)}` }),
+    ),
+  );
+
+/** `rangeBetween` in the checkout of a registered project. */
+export const rangeNamed = (project: string, spec: string, since?: Date) =>
+  Effect.gen(function* () {
+    const directory = (yield* checkouts).get(project);
+    if (directory === undefined) {
+      return yield* new Refused({ detail: `${project} is not a registered project` });
+    }
+    return yield* rangeBetween(directory, spec, since);
+  });
 
 const SHORT = 8;
 const short = (hash: string) => hash.slice(0, SHORT);
@@ -218,5 +285,67 @@ export const runsBackfillCommand = Command.make("backfill", {}, () =>
 ).pipe(
   Command.withDescription(
     "Record the stored commit of each author run that has none recorded; safe to repeat",
+  ),
+);
+
+const range = Flag.String("range").pipe(
+  Flag.withDescription(
+    "The run's commits as <base>..<tip>, read in its project's checkout: base is excluded, tip included",
+  ),
+);
+
+/**
+ * What an existing run must be for a range to attach: an author run (the only
+ * kind that writes commits) that holds no range yet. A run with commits and a
+ * fork point keeps them. A fork point alone is no range: a run recorded after
+ * its branch landed stores the tip as its fork point and no commits, and that
+ * is the run this repairs. Gives the project and the time the range is bounded by.
+ */
+export const attachable = (id: number, recorded: Option.Option<RunCommits>) =>
+  Effect.gen(function* () {
+    if (Option.isNone(recorded)) return yield* new Refused({ detail: `no run ${id}` });
+    const run = recorded.value;
+    if (!AUTHOR_WORK.some((work) => work === run.work)) {
+      return yield* new Refused({
+        detail: `run ${id} is a ${run.work} run; only author runs (${AUTHOR_WORK.join(", ")}) hold commits`,
+      });
+    }
+    if (Option.isSome(run.forkPoint) && run.commits.length > 0) {
+      return yield* new Refused({
+        detail: `run ${id} already has a range, forked from ${short(run.forkPoint.value)}; a recorded range is not replaced`,
+      });
+    }
+    return { project: run.project, since: Option.getOrUndefined(run.startedAt) };
+  });
+
+/**
+ * `foreman runs attach <run> --range <base>..<tip>`: gives a run recorded
+ * without commits (its worktree was gone when it was recorded) the range it
+ * wrote. The range keeps the ledger's rules: only commits committed since the
+ * run started count, and a commit another run already recorded stays with that
+ * run (the first run to record a commit keeps it).
+ */
+export const runsAttachCommand = Command.make("attach", { run, range }, (args) =>
+  Effect.gen(function* () {
+    const records = yield* Records;
+    const target = yield* attachable(args.run, yield* records.commitsOfRun(args.run));
+    const named = yield* rangeNamed(target.project, args.range, target.since);
+    yield* records.recordCommits(args.run, named);
+    const held = new Set(
+      Option.match(yield* records.commitsOfRun(args.run), {
+        onNone: () => [],
+        onSome: (now) => now.commits.map((c) => c.commit),
+      }),
+    );
+    const mine = named.commits.filter(({ commit }) => held.has(commit)).length;
+    const taken = named.commits.length - mine;
+    yield* Console.log(
+      `attached ${mine} commits since ${short(named.forkPoint)} to run ${args.run}` +
+        (taken > 0 ? `; ${taken} already belong to another run, which keeps them` : ""),
+    );
+  }),
+).pipe(
+  Command.withDescription(
+    "Attach the commits of <base>..<tip> to an author run that has none recorded",
   ),
 );
