@@ -5,7 +5,7 @@ import { Effect, Option, SubscriptionRef } from "effect";
 import { scratchStore, seed, testLoginsLayer } from "foreman/scratch-store";
 import { foremanLadderOn } from "../../src/foreman-ladder.ts";
 import { definePlugin, makePluginHost } from "../../src/plugin-host.ts";
-import { makePanelBoard, Panels } from "../top-bar/panels.ts";
+import { makePanelBoard, Panels, type Panel } from "../top-bar/panels.ts";
 import ladderEditor from "./index.ts";
 import { HANG_GUARD, quiet, until } from "foreman/test-wait";
 
@@ -14,12 +14,20 @@ const rig = readFileSync(
   "utf8",
 );
 
+/** The panels the board lists, for the test to read. */
+let listed: SubscriptionRef.SubscriptionRef<ReadonlyArray<Panel>>;
+
 /** The top bar's panel board, without the bar. */
 const panelBoard = definePlugin({
   id: "panels",
   provide: [Panels],
   activate: (context) =>
-    makePanelBoard.pipe(Effect.flatMap(({ board }) => context.provide(Panels, board))),
+    makePanelBoard.pipe(
+      Effect.flatMap(({ board, panels }) => {
+        listed = panels;
+        return context.provide(Panels, board);
+      }),
+    ),
 });
 
 describe("the ladder editor in a plugin host", () => {
@@ -49,6 +57,15 @@ describe("the ladder editor in a plugin host", () => {
         commands.map((command) => `${command.plugin}/${command.id}: ${command.title}`),
       ).toEqual(["ladder-editor/open: ladder: open editor"]);
       expect(yield* commands[0]!.run).toEqual(Option.none());
+
+      // The title bar's close button closes the panel the palette command opened.
+      const [panel] = yield* SubscriptionRef.get(listed);
+      expect(yield* SubscriptionRef.get(panel!.open)).toBe(true);
+      const view = (yield* SubscriptionRef.get(host.views)).find(
+        (one) => one.plugin === "ladder-editor",
+      );
+      yield* view!.spec.close!;
+      expect(yield* SubscriptionRef.get(panel!.open)).toBe(false);
     });
     await Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout(HANG_GUARD)));
     store.cleanup();

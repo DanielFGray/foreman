@@ -26,6 +26,15 @@ const FLOAT_MIN := Vector2(160.0, 96.0)
 const DEFAULT_FLOAT := { "x": 0.2, "y": 0.15, "w": 0.6, "h": 0.7 }
 
 
+## The places the Move to menu offers, in order: `place` is an edge, or "float".
+## A slice that adds a place adds its entry here, and `move_to` its edit.
+const MOVE_TO := [
+	{ "place": "left", "label": "Left" },
+	{ "place": "right", "label": "Right" },
+	{ "place": "float", "label": "Float" },
+]
+
+
 static func empty() -> Dictionary:
 	return { "edges": {} }
 
@@ -93,6 +102,8 @@ static func apply(layout: Dictionary, edit: Dictionary) -> Dictionary:
 				var held: Dictionary = next["edges"].get(edge, { "groups": [] })
 				held["groups"].append({ "panels": [edit["key"]] })
 				next["edges"][edge] = held
+		"Reset":
+			return empty()
 		"EdgeSize":
 			var held: Dictionary = next["edges"].get(edit["edge"], { "groups": [] })
 			if edit["size"] == null:
@@ -197,4 +208,15 @@ static func target(bands: Dictionary, key: String, pointer: Vector2, held: Dicti
 	var window: Vector2 = held["window"]
 	var at := _fit(pointer.x - held["grab"].x, pointer.y - held["grab"].y, held["size"].x, held["size"].y, window)
 	var to := { "_tag": "Float", "x": at["x"] / window.x, "y": at["y"] / window.y, "w": at["w"] / window.x, "h": at["h"] / window.y }
+	return [{ "_tag": "Move", "key": key, "to": to }]
+
+
+## The edits the Move to menu's `place` asks for on panel `key`: dock at the end
+## of that edge, or float at `rect` (where the panel stands now, in canvas
+## units, in a window of `window`).
+static func move_to(key: String, place: String, rect: Rect2, window: Vector2) -> Array:
+	if place != "float":
+		return [{ "_tag": "Move", "key": key, "to": { "_tag": "Dock", "edge": place } }]
+	var to := shares_of(fit(rect, window), window)
+	to["_tag"] = "Float"
 	return [{ "_tag": "Move", "key": key, "to": to }]

@@ -4,7 +4,8 @@
   "view": "spike/counter#1",
   "slot": "hud.right",
   "key": "spike/counter",
-  "title": "Counter"
+  "title": "Counter",
+  "closable": false
  },
  {
   "_tag": "Patch",

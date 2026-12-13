@@ -38,6 +38,9 @@
      },
      "title": {
       "type": "string"
+     },
+     "closable": {
+      "type": "boolean"
      }
     },
     "required": [
@@ -45,7 +48,8 @@
      "view",
      "slot",
      "key",
-     "title"
+     "title",
+     "closable"
     ],
     "additionalProperties": true
    },

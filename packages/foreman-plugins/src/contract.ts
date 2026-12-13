@@ -131,9 +131,16 @@ export const Frame = S.Union([
    * A view mounts: the client makes node 0 in `slot`, empty. `slot` is the
    * view's default place, `key` (`<plugin id>/<view name>`) names it across
    * mounts, where a view id does not, and `title` is what the canvas's title
-   * bar shows.
+   * bar shows. `closable` is whether the plugin gave a close handler: the
+   * title bar then has a close button, which sends a `close` event on node 0.
    */
-  S.TaggedStruct("Opened", { view: ViewId, slot: Slot, key: S.String, title: S.String }),
+  S.TaggedStruct("Opened", {
+    view: ViewId,
+    slot: Slot,
+    key: S.String,
+    title: S.String,
+    closable: S.Boolean,
+  }),
   /** Ops for one view, from one renderer commit, applied in order. */
   S.TaggedStruct("Patch", { view: ViewId, ops: S.Array(Op) }),
   /** A view unmounts: the client drops its container and every node in it. */
@@ -151,7 +158,9 @@ export const Views = Rpc.make("Views", { success: Frame, stream: true });
 
 /**
  * An event on a node. The answer says whether a handler took it; an event
- * for a view or node that is gone is not an error, and answers false.
+ * for a view or node that is gone is not an error, and answers false. A
+ * `close` event on node 0 is the title bar's close button: the host runs the
+ * view's close handler, if it has one.
  */
 export const Event = Rpc.make("Event", {
   payload: { view: ViewId, node: NodeId, event: S.String, payload: S.Json },

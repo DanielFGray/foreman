@@ -4,7 +4,8 @@
   "view": "spike/vocabulary#1",
   "slot": "hud.right",
   "key": "spike/story",
-  "title": "Story"
+  "title": "Story",
+  "closable": false
  },
  {
   "_tag": "Patch",

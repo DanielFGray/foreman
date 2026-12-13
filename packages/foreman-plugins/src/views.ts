@@ -159,6 +159,12 @@ export interface ViewSpec {
   readonly slot: Slot;
   /** What the canvas's title bar shows, also while the view draws nothing. */
   readonly title: string;
+  /**
+   * What the title bar's close button does: it sets the plugin's own open
+   * state, so the view then draws nothing. A view with none has no close
+   * button.
+   */
+  readonly close?: Effect.Effect<void>;
   /** Mount the view on `wire`; it unmounts when the calling scope closes. */
   readonly mount: (wire: WireHost, canvas: CanvasSink) => Effect.Effect<void, never, Scope.Scope>;
 }
@@ -175,13 +181,17 @@ export const NO_CANVAS = {
 
 type ViewComponent = Component.Members<string, {}, any, any, any, ViewCommands, Elements, any>;
 
-/** A view that shows `component`, with no props, in `slot`, titled `title`. */
+/**
+ * A view that shows `component`, with no props, in `slot`, titled `title`.
+ * `close` is what its title bar's close button does, when it has one.
+ */
 export const viewOf = (
   name: string,
   slot: Slot,
   title: string,
   component: ViewComponent,
-): ViewSpec => viewFor(name, slot, title, () => component);
+  close?: Effect.Effect<void>,
+): ViewSpec => viewFor(name, slot, title, () => component, close);
 
 /**
  * A view whose component is made for the client that shows it, from that
@@ -192,10 +202,12 @@ export const viewFor = (
   slot: Slot,
   title: string,
   make: (canvas: CanvasSink) => ViewComponent,
+  close?: Effect.Effect<void>,
 ): ViewSpec => ({
   name,
   slot,
   title,
+  ...(close === undefined ? {} : { close }),
   mount: (wire, canvas) =>
     Renderer.mount(make(canvas), {}, wire.root).pipe(
       Effect.asVoid,

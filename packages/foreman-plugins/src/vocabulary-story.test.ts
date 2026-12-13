@@ -19,7 +19,14 @@ const view = "spike/vocabulary#1";
 /** Mount the Story, drive each event once, and unmount: every frame, in order. */
 const session = async () => {
   const frames: Array<Frame> = [
-    { _tag: "Opened", view, slot: "hud.right", key: "spike/story", title: "Story" },
+    {
+      _tag: "Opened",
+      view,
+      slot: "hud.right",
+      key: "spike/story",
+      title: "Story",
+      closable: false,
+    },
   ];
   const wire = makeWireHost((ops) => frames.push({ _tag: "Patch", view, ops }));
   const scope = Scope.makeUnsafe();

@@ -77,11 +77,13 @@ const Float = S.TaggedStruct("Float", { x: S.Finite, y: S.Finite, w: S.Finite, h
 /**
  * One change to the layout, to one panel or one edge, so two windows that move
  * different panels never overwrite each other. `EdgeSize` with a null size
- * puts the default back.
+ * puts the default back. `Reset` clears the whole layout: every panel stands at
+ * its default place and every edge at its default size again.
  */
 export const PanelEdit = S.Union([
   S.TaggedStruct("Move", { key: S.String, to: S.Union([Dock, Float]) }),
   S.TaggedStruct("EdgeSize", { edge: PanelEdge, size: S.NullOr(S.Finite) }),
+  S.TaggedStruct("Reset", {}),
 ]);
 export type PanelEdit = typeof PanelEdit.Type;
 
@@ -153,6 +155,8 @@ export const applyPanelEdit = (layout: PanelLayout, edit: PanelEdit): PanelLayou
         },
       });
     }
+    case "Reset":
+      return { edges: {} };
     case "EdgeSize": {
       const held = layout.edges[edit.edge] ?? { groups: [] };
       const { size: _forgotten, ...rest } = held;

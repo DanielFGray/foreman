@@ -47,6 +47,13 @@ signal patched
 ## (`plugins.gd` decides).
 signal grabbed(at: Vector2)
 
+## The operator pressed the title bar's Move to button: the screen point under
+## it, where the menu opens.
+signal move_to_pressed(at: Vector2)
+
+## The operator pressed the title bar's close button.
+signal close_pressed
+
 ## What each tag of the plugin vocabulary draws as, and the props it answers.
 ## A tag the table lacks is drawn as an error placeholder.
 const TAGS := {
@@ -100,6 +107,8 @@ var slot := ""
 var key := ""
 ## The panel's title, as its title bar and the drag's ghost show it.
 var title := ""
+## Whether the plugin gave a close handler: the title bar then has a close button.
+var closable := false
 var _bar: Control
 ## The box that stacks the title bar over the content (the frame itself when
 ## the view has no title bar), and the scroller the content stands in while the
@@ -166,11 +175,13 @@ class PNode:
 
 ## A view made with a `title` wears a title bar above its content, inside its
 ## frame: the canvas's chrome, not part of the plugin's tree. A view with none
-## (the top bar, an overlay, a project's text) is its content alone.
-func _init(view_id: String, slot_name: String, title := "") -> void:
+## (the top bar, an overlay, a project's text) is its content alone. The bar
+## has a close button when the view is `closable`.
+func _init(view_id: String, slot_name: String, title := "", closable := false) -> void:
 	view = view_id
 	slot = slot_name
 	self.title = title
+	self.closable = closable
 	var panel := PanelContainer.new()
 	# A view in a HUD slot is a panel, in the HUD's one frame. In the top bar
 	# the bar is the frame, and in the world a view stands on the floor at its
@@ -184,9 +195,11 @@ func _init(view_id: String, slot_name: String, title := "") -> void:
 	if title == "":
 		panel.add_child(body)
 	else:
-		var bar := TitleBar.new(title)
+		var bar := TitleBar.new(title, closable)
 		_bar = bar
 		bar.grabbed.connect(func(at): grabbed.emit(at))
+		bar.move_to_pressed.connect(func(at): move_to_pressed.emit(at))
+		bar.close_pressed.connect(func(): close_pressed.emit())
 		var column := VBoxContainer.new()
 		column.add_theme_constant_override("separation", int(DEFAULT_GAP))
 		column.add_child(bar)
@@ -262,6 +275,12 @@ static func hud_theme() -> Theme:
 	title_box.border_width_bottom = 1
 	title_box.border_color = Colours.role("border")
 	t.set_stylebox("panel", "HudTitleBar", title_box)
+	# A title bar's buttons are small and quiet: the title is what the bar is for.
+	t.set_type_variation("HudTitleButton", "Button")
+	for state in ["normal", "focus", "disabled"]:
+		t.set_stylebox(state, "HudTitleButton", _box("clear", "", 6, 0))
+	for state in ["hover", "pressed"]:
+		t.set_stylebox(state, "HudTitleButton", _box("raised", "", 6, 0))
 	t.set_type_variation("HudBare", "PanelContainer")
 	t.set_stylebox("panel", "HudBare", _box("clear", "", 0, 0))
 	# The track and wide thumb show that the list continues past its edge.
@@ -333,6 +352,11 @@ func _collect_badges(n: PNode, found: Dictionary) -> void:
 		found[n.badge["address"]] = { "text": n.badge.get("text", ""), "role": n.badge.get("role", ""), "tip": n.badge.get("tip", "") }
 	for child in n.children:
 		_collect_badges(child, found)
+
+
+## The title bar's rectangle on the screen, or the frame's while it has none.
+func bar_rect() -> Rect2:
+	return (_bar if _bar != null else root).get_global_rect()
 
 
 ## Whether the content scrolls inside the frame, below the title bar: a panel
@@ -997,22 +1021,48 @@ static func _string(value) -> String:
 	return str(value) if value != null else ""
 
 
-## The title bar of a panel: its title over a hairline. A press on it starts a
-## drag, which the HUD core follows.
+## The title bar of a panel: its title over a hairline, the Move to button and,
+## for a closable panel, the close button. A press on the title starts a drag,
+## which the HUD core follows.
 class TitleBar extends PanelContainer:
 	signal grabbed(at: Vector2)
+	signal move_to_pressed(at: Vector2)
+	signal close_pressed
 
-	func _init(title: String) -> void:
+	func _init(title: String, closable: bool) -> void:
 		theme_type_variation = "HudTitleBar"
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		mouse_default_cursor_shape = Control.CURSOR_MOVE
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var label := Label.new()
 		label.text = title
 		label.theme_type_variation = "HudLabel"
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		label.clip_text = true
 		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		add_child(label)
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var move := _button("Move to")
+		move.name = "MoveTo"
+		move.pressed.connect(func(): move_to_pressed.emit(move.get_global_rect().position + Vector2(0.0, move.size.y)))
+		row.add_child(move)
+		if closable:
+			var close := _button("×")
+			close.name = "Close"
+			close.pressed.connect(func(): close_pressed.emit())
+			row.add_child(close)
+		add_child(row)
+
+	## A quiet button that never takes the keyboard: the panel's own controls
+	## and the keymap keep it.
+	static func _button(text: String) -> Button:
+		var button := Button.new()
+		button.text = text
+		button.theme_type_variation = "HudTitleButton"
+		button.focus_mode = Control.FOCUS_NONE
+		button.mouse_default_cursor_shape = Control.CURSOR_ARROW
+		return button
 
 	func _gui_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
