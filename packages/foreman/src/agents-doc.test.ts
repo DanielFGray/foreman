@@ -10,9 +10,7 @@ import { join } from "node:path";
  * `known` holds references that are stale today. The check fails once an entry
  * resolves, so delete it then; nothing is added to make a new stale reference pass.
  */
-const known: Readonly<Record<string, string>> = {
-  "epicCompletionCredit in src/queue.ts": "the queue score moved to `rankWithScores` in `tasks`",
-};
+const known: Readonly<Record<string, string>> = {};
 
 const packageDirectory = join(import.meta.dir, "..");
 const repositoryRoot = join(packageDirectory, "..", "..");

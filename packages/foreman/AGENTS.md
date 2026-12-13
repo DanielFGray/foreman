@@ -541,7 +541,7 @@ project rotation reads the score to decide which tasks are close enough to
 interleave.
 
 **The epic-completion credit is squared, not linear**, in the fraction of the
-epic's direct children that are done: `epicCompletionCredit` in `src/queue.ts`
+epic's direct children that are done: `scoreOf` in `packages/tasks/src/rank.ts`
 is negligible for most of an epic's life and only becomes material once it is
 genuinely close to closed, ceilinged at the same value as the defect credit so
 finishing an epic's last task competes exactly like a fresh bug report rather
@@ -1051,8 +1051,7 @@ routes each call to the adapter of the project's tracker, chosen with
 `foreman policy tracker` (docs/issue-trackers.md); `TasksTracker`, over the
 `tasks` package, `githubTracker` (`src/github-tracker.ts`), over `gh`, and
 `linearTracker` (`src/linear-tracker.ts`), over Linear's GraphQL API, are
-built. Nothing above `src/github.ts` runs `gh`, and nothing above
-`src/linear.ts` sends HTTP to Linear. `Records` (`src/records.ts`) holds foreman's
+built. `Records` (`src/records.ts`) holds foreman's
 own records beside it: the runs, the charges and the parks, keyed by task id,
 and the heavy runs, keyed by command.
 For a tasks project, a records write that goes with a status move shares one
@@ -1073,25 +1072,25 @@ dispatches through `dispatchQueued`, as `foreman dispatch` does. The plugin
 host provides it to plugins as the Tracker service.
 
 `Repository` (`src/repository.ts`) answers what foreman needs to know about a
-project's git checkout. Nothing above that file runs `git`.
+project's git checkout.
 
 `Quota` (`src/quota.ts`) answers what an account has left of its allowance.
 `Logins` (`src/logins.ts`) answers which login each harness holds. Nothing
-above those files runs a status command or knows which endpoint answers.
+above `src/logins.ts` runs a login status command.
 
 ## Forking for your own workflow
 
 To change how foreman works, edit one of these.
 
-| To change                           | Edit                                                                                                                                                                                                          |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| where tasks come from               | write a `Tracker` (`src/tracker.ts`); `TasksTracker` is the example                                                                                                                                           |
-| where agents run                    | write a `Fleet` (`src/fleet.ts`); `HcFleet` in `src/hc.ts` is the example                                                                                                                                     |
+| To change                           | Edit                                                                                                                                                                                                            |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| where tasks come from               | write a `Tracker` (`src/tracker.ts`); `TasksTracker` is the example                                                                                                                                             |
+| where agents run                    | write a `Fleet` (`src/fleet.ts`); `HcFleet` in `src/hc.ts` is the example                                                                                                                                       |
 | the steps a task goes through       | the project's drawing, built from blocks on the page or with `foreman pipeline edit`, or copied from an example blueprint (`examples/blueprints/`) (an undrawn project runs `EMPTY_PIPELINE` and takes no task) |
-| what an agent is told               | the files in `~/.config/foreman/prompts/`                                                                                                                                                                     |
-| which models run, and in what order | the ladder, with `foreman ladder edit` (`src/registry.ts`)                                                                                                                                                    |
-| which models review                 | the reviewers, with `foreman reviewers add` and `remove` (`src/registry.ts`)                                                                                                                                  |
-| what runs without asking            | the policy file (author, climb, review, publish, land)                                                                                                                                                        |
+| what an agent is told               | the files in `~/.config/foreman/prompts/`                                                                                                                                                                       |
+| which models run, and in what order | the ladder, with `foreman ladder edit` (`src/registry.ts`)                                                                                                                                                      |
+| which models review                 | the reviewers, with `foreman reviewers add` and `remove` (`src/registry.ts`)                                                                                                                                    |
+| what runs without asking            | the policy file (author, climb, review, publish, land)                                                                                                                                                          |
 
 Keep `Records` and `Repository` as they are: the runs and git are how foreman
 knows what happened, whatever the workflow.
@@ -1175,7 +1174,7 @@ proving ground per project, checks after the landings; a second process landing 
 
 Agents read, log and file tasks with `foreman show <id>`, `foreman log <id> -`,
 `foreman list -p <project>` and `foreman add`, which route through
-`ProjectTracker`, so no prompt names a tracker's own CLI. A worker files but
+`ProjectTracker`. A worker files but
 never dispatches: starting agents is the operator's, so `foreman dispatch` and
 `foreman add --dispatch` refuse a caller whose hc terminal, or a terminal it
 was started from, carries the fleet label (`Fleet.inWorker`), and `add` refuses before it files. `foreman policy`,
@@ -1284,8 +1283,7 @@ not to have been earned.
   file sets its own variable.
 - **oxfmt runs from `packages/foreman`.** Its config is
   `packages/foreman/.oxfmtrc.json`.
-- **`CLAUDE.md` is a symlink to `AGENTS.md`.** `sed -i` or `perl -i` on it
-  replaces the link with a copy. Edit `AGENTS.md`.
+- Edit `AGENTS.md`, not its `CLAUDE.md` symlink; a copy fails `agents-doc.test.ts`.
 - **The operator's screen is live.** Leave herdr-app spaces, panes and focus
   alone.
 
@@ -1295,7 +1293,7 @@ not to have been earned.
   parallel paths to make a broken design compile. The bugs above were fixed by
   deleting a concept, not adding one. Report a blocker instead.
 - Use `tasks` for task tracking.
-- Bun, not node. Effect-TS throughout.
+- Effect-TS throughout.
 - Run tests with `./scripts/test-changed.sh` (repository root), not the full
   suite: it tests only the workspace packages changed since the merge-base with
   develop, and every package when a root file changed. The landing's
