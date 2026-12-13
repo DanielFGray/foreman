@@ -1,8 +1,8 @@
 /**
  * The rules foreman holds every agent to, as one pure judgement of a shell
  * command. A harness adapter calls `judge` before the command runs and acts
- * on the verdict: run it, run the rewritten command instead, or refuse it and
- * show the agent the reason. opencode's plugin (`packages/opencode`) is one
+ * on the verdict: run it, run the rewritten command instead, refuse it and
+ * show the agent the reason, or ask the operator to approve it first. opencode's plugin (`packages/opencode`) is one
  * adapter; a Claude Code or Codex PreToolUse hook can be another.
  *
  * A rule with one right answer belongs here, not in prompt prose a cheap
@@ -11,10 +11,13 @@
  * prompts' to state.
  */
 import { posix } from "node:path";
+import { releaseOf, type RepoOf } from "./release.ts";
 import { denialOf, pipeDenial } from "./rules.ts";
 import { pipelinesOf, quoted, withoutAssignments, ASSIGNMENT, type Words } from "./shell.ts";
 
 export { bunProject } from "./project.ts";
+export { repoOf } from "./repo.ts";
+export type { Repo, RepoOf } from "./release.ts";
 
 /** Where a command runs, and what the launch told the agent about its task. */
 export interface Where {
@@ -29,15 +32,23 @@ export interface Where {
   readonly checkout: string | undefined;
   /** Whether the project is a bun project (`bunProject`). */
   readonly bun: boolean;
+  /**
+   * The git repository that holds a directory (`repoOf` reads it). A command
+   * can `cd` or `git -C` elsewhere, so the judge asks per directory.
+   */
+  readonly git: RepoOf;
 }
 
 export type Verdict =
   | { readonly _tag: "Run" }
   | { readonly _tag: "Rewrite"; readonly command: string }
+  /** The operator approves the command, with this reason in front of them, or it does not run. */
+  | { readonly _tag: "Ask"; readonly reason: string }
   | { readonly _tag: "Deny"; readonly reason: string };
 
 /**
- * What to do with `command`. A denial wins over everything; otherwise a
+ * What to do with `command`. A denial wins over everything; a release (an
+ * action the operator approves, `releaseOf`) wins over a rewrite; otherwise a
  * command with a heavy run in it is queued whole through `foreman heavy`,
  * unless the agent already queues part of it there: a queue inside the
  * queue would wait for the slot its own outer run holds.
@@ -46,6 +57,7 @@ export const judge = (command: string, where: Where): Verdict => {
   let directory = where.directory;
   let heavy: string | undefined;
   let queued = false;
+  let release: string | undefined;
   let count = 0;
   let assigned = false;
   for (const pipeline of pipelinesOf(command)) {
@@ -71,12 +83,14 @@ export const judge = (command: string, where: Where): Verdict => {
         bun: where.bun,
       });
       if (reason !== undefined) return { _tag: "Deny", reason };
+      release ??= releaseOf(words, directory, where.git);
       heavy ??= heavyKind(words);
       commands.push(words);
     }
     const piped = pipeDenial(commands);
     if (piped !== undefined) return { _tag: "Deny", reason: piped };
   }
+  if (release !== undefined) return { _tag: "Ask", reason: release };
   if (heavy === undefined || queued) return { _tag: "Run" };
   const label = `--label ${where.task ?? posix.basename(where.directory)}-${heavy}`;
   // One simple command takes `foreman heavy` in front of its own words; an

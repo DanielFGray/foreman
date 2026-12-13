@@ -1,5 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { judge, type Where } from "./index.ts";
+import { judge, type Repo, type Where } from "./index.ts";
+
+/** A checkout on a feature branch whose `origin` is public and whose `ops` remote is private. */
+const feature: Repo = {
+  branch: "feat/x",
+  remotes: {
+    origin: "git@github.com:example/proj.git",
+    ops: "ssh://git@ops.example.ts.net/srv/proj.git",
+    local: "file:///srv/proj.git",
+    mirror: "https://gitlab.com/example/proj.git",
+  },
+  pushRemote: "ops",
+};
+const git = (repo: Repo) => () => repo;
 
 /** An agent in its own worktree; the operator's checkout is elsewhere. */
 const worktree: Where = {
@@ -7,6 +20,7 @@ const worktree: Where = {
   checkout: "/build/proj",
   task: "ts-1",
   bun: false,
+  git: git(feature),
 };
 /** An agent standing in the operator's checkout (a direct route, or onboarding). */
 const inCheckout: Where = { ...worktree, directory: "/build/proj" };
@@ -16,6 +30,7 @@ const operator: Where = {
   task: undefined,
   checkout: undefined,
   bun: true,
+  git: git(feature),
 };
 
 const denied = (command: string, where: Where, text: string) => {
@@ -253,5 +268,134 @@ describe("headless agents", () => {
     "echo claude -p",
   ])("%s runs", (command) => {
     expect(judge(command, operator)._tag).not.toBe("Deny");
+  });
+});
+
+describe("releases", () => {
+  const asks = (command: string, reason: string, where: Where = operator) => {
+    const verdict = judge(command, where);
+    expect(verdict._tag).toBe("Ask");
+    expect(verdict._tag === "Ask" && verdict.reason).toContain(reason);
+  };
+  const onMain: Repo = { ...feature, branch: "main" };
+  const onMaster = { ...operator, git: git({ ...feature, branch: "master" }) };
+
+  test.each([
+    ["git push origin main", "github.com"],
+    ["git push ops main", "main"],
+    ["git push ops HEAD:main", "main"],
+    ["git push ops feat/x:refs/heads/master", "master"],
+    ["git push -f ops +main", "main"],
+    ["git push ops :main", "main"],
+    ["git -C /build/other push ops main", "main"],
+    ["git push ops v1.0:refs/tags/v1.0", "v1.0"],
+    ["git push ops refs/tags/v1.0", "v1.0"],
+    ["git push ops tag v1.0", "release tag"],
+    ["git push ops --tags", "every tag"],
+    ["git push ops --follow-tags", "annotated tags"],
+    ["git push ops --all", "every branch"],
+    ["git push --mirror ops", "every ref"],
+    ["git push ops refs/heads/*:refs/heads/*", "can include main"],
+    ["cd /tmp && git push ops main", "main"],
+    ["scripts/verify && git push ops main", "main"],
+    ["foreman heavy --label x -- git push ops main", "main"],
+  ])("%s asks", (command, reason) => asks(command, reason));
+
+  test.each([
+    ["git push origin feat/x", "github.com"],
+    ["git push origin", "github.com"],
+    ["git push -u origin HEAD", "github.com"],
+    ["git push mirror feat/x", "gitlab.com"],
+    ["git push git@codeberg.org:example/proj.git feat/x", "codeberg.org"],
+    ["git push https://bitbucket.org/example/proj.git feat/x", "bitbucket.org"],
+    ["git push ssh://git@ssh.github.com/example/proj.git feat/x", "ssh.github.com"],
+    ["git push --repo=origin feat/x", "github.com"],
+  ])("%s asks: the remote is public", (command, host) => asks(command, host));
+
+  test.each([
+    ["gh pr create --fill", "pull request"],
+    ["gh pr create", "pull request"],
+    ["gh -R example/proj pr create", "pull request"],
+    ["gh release create v1.0", "release"],
+    ["npm publish", "npm publish"],
+    ["bun publish", "bun publish"],
+    ["pnpm publish --access public", "pnpm publish"],
+    ["cargo publish", "cargo publish"],
+  ])("%s asks", (command, reason) => asks(command, reason));
+
+  test("yarn's publish asks, in a project that uses yarn", () => {
+    asks("yarn npm publish", "yarn publish", { ...operator, bun: false });
+    asks("yarn publish", "yarn publish", { ...operator, bun: false });
+  });
+
+  test("a bare push asks on main or master, whichever remote it uses", () => {
+    asks("git push", "main", { ...operator, git: git(onMain) });
+    asks("git push ops", "main", { ...operator, git: git(onMain) });
+    asks("git push", "master", onMaster);
+  });
+
+  test.each([
+    "git push ops feat/x",
+    "git push local feat/x",
+    "git push ops HEAD",
+    "git push ops feat/x:feat/y",
+    "git push -u ops feat/x",
+    "git push",
+    "git push ops",
+    "git push file:///srv/proj.git feat/x",
+    "git push /srv/proj.git feat/x",
+    "git push ops main --dry-run",
+    "git push -n origin main",
+    "git push ops mainline",
+    "git push ops feat/main",
+    "git status",
+    "git push-ish",
+    "git log main",
+    "gh pr list",
+    "gh pr view 3",
+    "gh release list",
+    "npm publish --dry-run",
+    "npm view left-pad",
+    "bun install",
+    "cargo build",
+  ])("%s runs", (command) => {
+    expect(judge(command, operator)).toEqual({ _tag: "Run" });
+  });
+
+  test("a push from a detached HEAD with no refspec runs", () => {
+    const detached = { ...operator, git: git({ ...feature, branch: undefined }) };
+    expect(judge("git push ops", detached)).toEqual({ _tag: "Run" });
+  });
+
+  test("a push from a directory the repository lookup does not know runs", () => {
+    const outside = {
+      ...operator,
+      git: git({ branch: undefined, remotes: {}, pushRemote: undefined }),
+    };
+    expect(judge("git push", outside)).toEqual({ _tag: "Run" });
+  });
+
+  test("the repository is looked up where the command runs, after cd and git -C", () => {
+    const asked: Array<string> = [];
+    const where: Where = {
+      ...operator,
+      git: (directory) => {
+        asked.push(directory);
+        return feature;
+      },
+    };
+    judge("cd sub && git push ops feat/x; git -C /other push ops feat/x", where);
+    expect(asked).toEqual(["/build/proj/sub", "/other"]);
+  });
+
+  test("a denial wins over an ask, and an ask wins over a rewrite", () => {
+    denied("git push ops main", worktree, "never pushes");
+    denied("git push origin feat/x && claude -p hi", operator, "headless");
+    denied("npm publish; npm install", operator, "bun");
+    asks("scripts/verify && git push ops main", "main");
+  });
+
+  test("a worker's own pull request or publish asks too: the rule holds for every agent", () => {
+    asks("gh pr create", "pull request", worktree);
   });
 });

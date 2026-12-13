@@ -26,6 +26,7 @@ const runOver = async (
   let drained = Promise.resolve();
   const context: Context = {
     session: { get: async () => ({ location: { directory: "/work" } }) },
+    permission: { assert: async () => {} },
     tool: { hook: () => undefined },
     event: {
       subscribe: () => {
@@ -96,6 +97,7 @@ const shellCall = async (
   tool = "shell",
   directory = "/build/proj",
   sessionID = "ses_1",
+  assert: Context["permission"]["assert"] = async () => {},
 ) => {
   let before: ((call: ToolCall) => Promise<void>) | undefined;
   const context: Context = {
@@ -106,6 +108,7 @@ const shellCall = async (
         return { location: { directory } };
       },
     },
+    permission: { assert },
     tool: {
       hook: (_name, run) => {
         before = run;
@@ -194,6 +197,51 @@ describe("the shell rules", () => {
   test("judge the directory the call names, here the operator's checkout", async () => {
     const answer = await shellCall(worker, { command: "git stash", workdir: "." });
     expect(answer.hooked && "error" in answer && answer.error).toContain("operator's checkout");
+  });
+
+  test("put a release to the operator, and run it only when they approve", async () => {
+    const requests: Array<Parameters<Context["permission"]["assert"]>[0]> = [];
+    const approve: Context["permission"]["assert"] = async (request) => {
+      requests.push(request);
+    };
+    expect(
+      await shellCall({}, { command: "gh pr create" }, "shell", "/build/proj", "ses_1", approve),
+    ).toEqual({
+      hooked: true,
+      input: { command: "gh pr create" },
+    });
+    expect(requests).toEqual([
+      {
+        sessionID: "ses_1",
+        action: "release",
+        resources: ["gh pr create"],
+        metadata: { reason: "gh pr create opens a pull request" },
+      },
+    ]);
+    const decline: Context["permission"]["assert"] = async () => {
+      throw new Error("The operator declined");
+    };
+    const declined = await shellCall(
+      {},
+      { command: "gh pr create" },
+      "shell",
+      "/build/proj",
+      "ses_1",
+      decline,
+    );
+    expect(declined).toEqual({ hooked: true, error: "The operator declined" });
+  });
+
+  test("ask nothing for a command that is no release", async () => {
+    const never: Context["permission"]["assert"] = async () => {
+      throw new Error("asked");
+    };
+    expect(
+      await shellCall({}, { command: "git status" }, "shell", "/build/proj", "ses_1", never),
+    ).toEqual({
+      hooked: true,
+      input: { command: "git status" },
+    });
   });
 
   test("leave other tools and plain commands alone", async () => {

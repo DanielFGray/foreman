@@ -10,7 +10,7 @@
  * does to name its exit.
  */
 import { resolve } from "node:path";
-import { bunProject, judge } from "agent-rules";
+import { bunProject, judge, repoOf } from "agent-rules";
 import { sessionUsageOf, totalOf, usageArgs, type Usage } from "./usage.ts";
 import { wallOf } from "./wall.ts";
 
@@ -28,6 +28,15 @@ export interface Context {
     readonly get: (input: {
       readonly sessionID: string;
     }) => Promise<{ readonly location: { readonly directory: string } }>;
+  };
+  /** opencode's permission service: a request is put to the operator unless a rule answers it. */
+  readonly permission: {
+    readonly assert: (request: {
+      readonly sessionID: string;
+      readonly action: string;
+      readonly resources: ReadonlyArray<string>;
+      readonly metadata?: Readonly<Record<string, unknown>>;
+    }) => Promise<void>;
   };
   readonly tool: {
     readonly hook: (
@@ -88,8 +97,17 @@ export const foremanPlugin = (
         checkout: env["FOREMAN_CHECKOUT"] || undefined,
         task,
         bun: bunProject(where),
+        git: repoOf,
       });
       if (verdict._tag === "Deny") throw new Error(verdict.reason);
+      // `assert` puts the request to the operator and throws when they decline.
+      if (verdict._tag === "Ask")
+        await context.permission.assert({
+          sessionID: call.sessionID,
+          action: "release",
+          resources: [input.command],
+          metadata: { reason: verdict.reason },
+        });
       if (verdict._tag === "Rewrite") call.input = { ...input, command: verdict.command };
     });
     if (task === undefined) return undefined;

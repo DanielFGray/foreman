@@ -2,6 +2,7 @@
  * A shell's word and operator split, not a full shell: enough to see which
  * simple commands a line runs and which of them feed each other.
  */
+import { posix } from "node:path";
 
 /** The words of one simple command, quotes removed. */
 export type Words = ReadonlyArray<string>;
@@ -87,3 +88,25 @@ export const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`
 /** The first word that is no flag, or undefined. */
 export const firstPositional = (words: Words): string | undefined =>
   words.find((word) => !word.startsWith("-"));
+
+/** A `git` command split into its verb and the words after it. */
+export interface GitCall {
+  /** The directory the command runs in: the start, moved by any `-C <dir>`. */
+  readonly directory: string;
+  readonly verb: string | undefined;
+  readonly args: Words;
+}
+
+/** The parts of a `git` command, or undefined when `words` run another program. */
+export const gitCall = (words: Words, directory: string): GitCall | undefined => {
+  if (words[0] !== "git") return undefined;
+  let where = directory;
+  let at = 1;
+  while (words[at]?.startsWith("-")) {
+    const option = words[at];
+    if (option === "-C" && words[at + 1] !== undefined)
+      where = posix.resolve(where, words[at + 1]!);
+    at += option === "-C" || option === "-c" ? 2 : 1;
+  }
+  return { directory: where, verb: words[at], args: words.slice(at + 1) };
+};
