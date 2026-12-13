@@ -58,7 +58,12 @@ task graph, the minimap, the task card and the command card become panels. The
 top bar, the overlays and the project views stay where they are.
 
 The slot `hud.top` is renamed `hud.bar`, because "top" now names an edge that
-panels dock on. Two views use it today (`top-bar`, `power`).
+panels dock on (open question 7). Two views use it today (`top-bar`, `power`).
+
+The RAM panel is drawn today inside the `power` view in the top bar, under its
+meter (`plugins/power/index.ts`). It becomes a view of its own, a panel whose
+default slot is `hud.right`, and the meter view stays in the bar. The two views
+share the plugin's one open state, as the task graph and its top-bar button do.
 
 A view that draws nothing (only `key` elements, or a closed panel's empty
 stack) shows no frame and takes no room. This is today's rule
@@ -93,12 +98,22 @@ know. JetBrains does the same split: a plugin declares only a default anchor
 (`anchor`, `secondary` in `plugin.xml`), and the user moves the window
 [SDK].
 
-The view does not learn its place. The plugin contract says "the renderer
-interprets, the view does not ask" (`plugins.md`). A view that must fit both a
-narrow edge and a wide float uses `flow`, which wraps to the width it gets.
-The task graph's `floating` branch (`row` when floating, `stack` when docked)
-becomes a `flow`. If a later panel cannot be written that way, a per-view
-place stream can be added then; nothing in this design needs it.
+The view learns its room, not its place. The plugin contract says "the
+renderer interprets, the view does not ask" (`plugins.md`), and most content
+follows that: a `flow` wraps to the width it gets, so the task graph's
+`floating` branch for its filters (`row` when floating, `stack` when docked)
+becomes a `flow`. But the task graph also lays out its drawing and sizes its
+text box to a width it picks from `floating` (900 or 426 units,
+`plugins/tech-tree/layout.ts`, `width`), and a laid-out graph cannot wrap. So
+the canvas tells each panel's view the size of the room its place gives: the
+content width and height in screen pixels, sent when a drag, a divider, a grip,
+a float resize or a window resize ends. The view reads it as `canvas.room`, as
+it reads `canvas.camera`. The view never learns whether it is docked, floating
+or on the floor: the room is the only fact its content needs.
+
+Rejected: a place stream (docked on which edge, floating, floor). A view would
+branch on the kind of place, which is the proxy the task graph uses now, and
+two places of the same size would draw differently.
 
 ## Placing a panel
 
@@ -116,9 +131,9 @@ HUD test's overlap check (`tests/hud.gd`) stays true for docked panels.
   (`edge_within`); the top and bottom edges at most a third of the window
   height each. An edge the operator never sized takes today's default: 400 px
   for a side, its content's height for the top and bottom.
-- **Share**: each group's part of the edge's length. A divider between two
-  groups moves the share between them. Shares are fractions, so a window
-  resize keeps the proportions.
+- **Share**: a group's part of the edge's length, as a fraction, so a window
+  resize keeps the proportions. A group has no share until the operator drags
+  a divider next to it.
 - **Stack order**: the order of the groups in the layout.
 - **Shown tab**: the panel a group shows. A panel that starts to draw (it
   opens) becomes its group's shown tab.
@@ -128,11 +143,37 @@ group of its own after the listed groups of that edge, in the order of the
 keys. This is the rule the canvas already uses for terminals in no strip
 column (`floor-layout.ts`, `StripColumn`).
 
-Each edge is one Godot `SplitContainer` that holds one child per group. Godot
-4.7 splits any number of children, with one dragger between each two, at
-`split_offsets` (prototype below). A group of two or more panels is a
-`TabContainer`. The canvas uses it to show and switch tabs only; its own tab
-drag is off, so a panel has one drag.
+How long each group is along its edge, from the groups that show something:
+
+1. A group with no share takes its content's length, but no more than an equal
+   part of the edge (the edge's length divided by the number of groups shown).
+2. The groups with a share split the length that is left, in proportion to
+   their shares.
+3. Length that no group takes stays empty, and the floor shows through it, as
+   below a short side list today.
+
+Each group scrolls inside its own rectangle, so a long task list does not push
+the alert feed off the edge. On the bottom edge the same rule runs along the
+width: the minimap, whose drawing has a fixed size, takes its content's width.
+A divider drag gives a share to the two groups it touches, from their lengths
+at that moment.
+
+The canvas computes every rectangle (each edge, each group in it, the free
+rect) in one pure function of the window, the top bar's height, the layout and
+which panels draw something. This grows today's `slot_rects`. Each group's
+rectangle holds the shown panel's frame; the other panels of the group are not
+in the tree. A group of two or more panels draws a Godot `TabBar` as its title
+bar. The dividers are grips like the edge grips (`plugins.gd`, `Grip`).
+
+Rejected: Godot's `SplitContainer` for a stack and `TabContainer` for a group.
+Both manage their children's visibility, and the canvas already sets a view's
+`visible` on every patch (a view that draws nothing hides). The prototype
+below shows the two fight: hiding a group in a `SplitContainer` resets the
+other dividers to an equal split, and showing a panel in a `TabContainer` makes
+it the shown tab. A closed panel is the common case (the ladder editor, the
+task graph, the task card with no selection). A `SplitContainer` offset is also
+relative to a default split computed from minimum sizes and expand flags
+[Godot SplitContainer], so a share would need converting on each layout.
 
 ### Floating
 
@@ -210,9 +251,9 @@ JetBrains' "Restore Default Layout" [Layouts]. The keys are bound in
 
 ### Divider resize
 
-Dragging a divider between two groups moves share from one to the other. The
-`SplitContainer` does the drag; its `drag_ended` signal saves the layout. The
-grip on an edge's inner side sets the edge size, as today. A double click on
+Dragging a divider between two groups moves share from one to the other, and
+the release saves the layout. The grip on an edge's inner side sets the edge
+size, as today. A double click on
 a grip puts the default back, as today.
 
 ## Where the layout is saved
@@ -347,8 +388,13 @@ What changes for plugins:
   heading inside the content. A plugin whose root panel repeats the frame's
   title drops it.
 - **Width.** The canvas gives a panel the width of its place: a side edge's
-  size, a share of the top or bottom edge, or a float's or floor panel's own
-  width (`_view_width` gains that case).
+  size, its group's length on the top or bottom edge, or a float's or floor
+  panel's own width (`_view_width` gains that case).
+- **Room.** A new client call, `Room`, carries one view's content width and
+  height in screen pixels when its place or size settles. The host keeps the
+  latest per view, and a view made with `viewFor` reads it as `canvas.room`
+  (`Stream<Option<Room>>`, none until the client says). The task graph lays
+  out its drawing to it in place of `floating`.
 - **UI contract.** `CanvasLayout` gains `panels`; `CanvasEdit` gains `panels`,
   which replaces the whole panel layout.
 - **herdr.** The layout is the canvas's. A herdr renderer places each panel by
@@ -372,6 +418,9 @@ What changes in `plugins.md`:
    close button is on its frame.
 8. "What stays in the canvas core": the slot containers become the panel
    layout (docking, drag, tabs, floats, floor panels, the free rect).
+9. "The canvas's floor and camera": the `Room` call and `canvas.room` join
+   `Floor` and `Camera`. "The renderer interprets, the view does not ask" gains
+   its one exception: a view may read the size of its room, never its place.
 
 The canvas README's "The HUD's edges" also changes: the edge widths are kept
 in the floor layout, not `settings.json`; the bottom strip is a panel edge;
@@ -388,7 +437,7 @@ default layout and resizing by the window's border. Two parts differ:
   also be grouped into tabs").
 - **Stacks.** A JetBrains side holds two groups, primary and secondary, and
   one window of each shows at a time [SDK]. Here, an edge stacks any number of
-  groups, each with a divider. Godot's `SplitContainer` gives this at no cost.
+  groups, each with a divider.
 
 JetBrains also has unpinned and undocked modes (a docked window that hides or
 overlaps the editor) [View modes]. This design has no such modes: a panel is
@@ -405,40 +454,50 @@ Each slice lands alone and leaves the canvas working.
    `CanvasEdit.panels` are built, and the canvas reads the layout back at start.
    The side edge widths move from `settings.json` into it. Drop targets: the
    two side edges only.
-2. **Free rect and camera focus** (ts-37bef6). The free rect from the edge
+2. **Free rect and camera focus.** The free rect from the edge
    rectangles; `fit`, `PanToPoint` and the `Focus` project use it. It needs
    only today's edges, so it can go in beside slice 1.
 3. **Top and bottom edges.** `hud.top` becomes `hud.bar`; the top edge is new;
    the bottom strip's views become panels; all four edges have a grip.
-4. **Stacks and dividers.** One `SplitContainer` per edge, shares saved, the
-   insert target and its line.
-5. **Tabs.** Groups of more than one panel, the join-a-group target, the shown
-   tab.
+4. **Stacks and dividers.** Group rectangles from the pure rect function, a
+   scroll per group, divider grips, shares saved, the insert target and its
+   line.
+5. **Tabs.** Groups of more than one panel under a `TabBar`, the join-a-group
+   target, the shown tab.
 6. **Move to and the keyboard.** The menu, the active panel, the three canvas
    actions, the close button and the spec's `close`; plugins drop their own
    Close buttons.
 7. **Floating.** `hud.float`, the float layer, moving and resizing a float,
-   front order. The `panel` element's `floating` prop goes; the task graph
-   becomes a flow. The tasks panel (ts-47ec31) needs this slice, because it
-   floats by default.
-8. **Floor panels** (ts-763c90). Placing, drawing, moving, resizing, small
+   front order, the `Room` call. The `panel` element's `floating` prop goes;
+   the task graph lays out to its room. The tasks panel (List and Graph in one
+   panel) needs this slice, because it floats by default.
+8. **Floor panels.** Placing, drawing, moving, resizing, small
    zoom, the label placer, Move to HUD, then the `Floor` call.
 
-Slices 3 to 7 make up ts-c0fae2. Each slice adds HUD tests for the targets and
-moves it adds, and the screenshots at 960x1080 and 1920x1080 that ts-c0fae2
-asks for are taken at its last slice.
+Slice 2 is the camera-focus build task, slice 8 the floor-panel build task, and
+slices 1 and 3 to 7 the panel-system build task. Each slice adds HUD tests for
+the targets and moves it adds. The before and after screenshots at 960x1080
+and 1920x1080 that the panel-system task asks for are taken at its last slice.
 
 ## Godot facts, proved
 
 A throwaway prototype on the installed Godot 4.7.2 (the canvas targets 4.7,
-`project.godot`) proved three facts. It is not kept.
+`project.godot`) proved these facts. It is not kept.
 
 - One `VSplitContainer` with three children and `split_offsets = [200, 500]`
   in a 900 px tall container gave the children 200, 288 and 388 px, with two
-  draggers (`get_drag_area_controls`). So one container is one edge's stack.
+  draggers (`get_drag_area_controls`). It splits any number of children.
+- Three expanding children split 292 px each at `split_offsets = [0, 0]`;
+  `[-100, 100]` gave 192, 492 and 192. So an offset is relative to the default
+  split, not a position.
+- Hiding the middle child left one dragger, gave the other two 444 px each and
+  read `split_offsets` as `[0]`: the operator's split was gone while the child
+  was hidden. Showing it again brought `[-100, 100]` back.
+- In a `TabContainer` of three, with the second tab shown, setting the first
+  child's `visible` from outside made the first tab the shown one. So a view
+  that hides and shows itself on each patch would switch the group's tab.
 - A child moved with `reparent` from one `TabContainer` to another becomes the
-  second container's tab, with its title. So moving a panel into a group is a
-  reparent.
+  second container's tab, with its title.
 - A `Button` under a `Node2D` in a 800x600 viewport, seen through a
   `Camera2D` at zoom 0.5, drew at half size (200x100 became 100x50) and took a
   pushed click at its drawn place. So a floor panel zooms with the camera and
@@ -463,7 +522,7 @@ A throwaway prototype on the installed Godot 4.7.2 (the canvas targets 4.7,
 - [Godot SplitContainer] https://docs.godotengine.org/en/stable/classes/class_splitcontainer.html:
   `split_offsets`, `drag_ended`, `clamp_split_offset`.
 - [Godot TabContainer] https://docs.godotengine.org/en/stable/classes/class_tabcontainer.html:
-  `drag_to_rearrange_enabled`, `tabs_rearrange_group`.
+  `drag_to_rearrange_enabled`, `tabs_rearrange_group`, `switch_on_drag_hover`.
 - [Godot Control] https://docs.godotengine.org/en/stable/classes/class_control.html:
   `_get_drag_data`, `_can_drop_data`, `_drop_data`, `force_drag`.
 
@@ -493,3 +552,9 @@ against 4.7.2 by the prototype or by the class list that 4.7.2 prints with
    panel.
 6. **Does the camera follow a change of the free rect?** Proposed: no; the next
    flight uses it, so opening the task card does not move the camera.
+7. **Rename `hud.top` to `hud.bar`?** "top" then names the top edge that panels
+   dock on, so an old plugin that names `hud.top` lands on the top edge, not in
+   the bar. Proposed: rename, and change the two plugins that use it in the
+   same slice; the development folder's plugins that name `hud.top` move to
+   the top edge. The other way: keep `hud.top` for the bar and name the edge
+   `hud.upper`, which reads worse beside `left`, `right` and `bottom`.
