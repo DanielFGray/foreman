@@ -248,7 +248,7 @@ func _process(delta: float) -> void:
 	if prefix_pending and Keymap.expired(_prefix_since, Time.get_ticks_msec()):
 		prefix_pending = false
 	if _still >= SNAP_AFTER:
-		plugins.set_focus(_project_under(pos))
+		plugins.set_focus(_project_under(screen_to_world(free_rect().get_center())))
 	_lod_wait -= delta
 	if _lod_wait <= 0.0:
 		_lod_wait = 0.1
@@ -691,11 +691,19 @@ func _selected_label() -> String:
 
 # --- camera ----------------------------------------------------------------
 
-## Flies the camera so `rect` fills most of the window.
+## The screen rectangle the camera flies things into: the window less the top
+## bar and the docked panels. The camera does not move when it changes; the
+## next flight reads the new one.
+func free_rect() -> Rect2:
+	return plugins.free_rect()
+
+
+## Flies the camera so `rect` fills most of the free rect, centred in it.
 func fit(rect: Rect2, now := false) -> void:
 	if rect.size == Vector2.ZERO:
 		return
-	var screen := get_viewport_rect().size
+	var free := free_rect()
+	var screen := free.size
 	# The floor is tilted by the zoom it ends at, and the tilt changes how much
 	# room the rect takes, so the fit settles over a few rounds.
 	var z := goal_zoom
@@ -704,7 +712,7 @@ func fit(rect: Rect2, now := false) -> void:
 		flat = Bands.floor_transform(_tilt_at(z)) * rect
 		z = clampf(minf(screen.x / flat.size.x, screen.y / flat.size.y) * 0.92, MIN_ZOOM, MAX_ZOOM)
 	goal_zoom = z
-	goal_pos = rect.get_center()
+	goal_pos = _pos_holding(rect.get_center(), free.get_center(), goal_zoom)
 	anchor = null
 	if now:
 		zoom = goal_zoom
@@ -822,9 +830,10 @@ func attach_terminal(address: String) -> bool:
 	return false
 
 
-## A plugin's PanToPoint: moves the camera over a world point, at the same zoom.
+## A plugin's PanToPoint: moves the camera so a world point stands at the free
+## rect's centre, at the same zoom.
 func pan_to_point(x: float, y: float) -> void:
-	goal_pos = Vector2(x, y)
+	goal_pos = _pos_holding(Vector2(x, y), free_rect().get_center(), goal_zoom)
 	anchor = null
 
 
@@ -859,7 +868,7 @@ func _ease_camera(delta: float) -> void:
 
 ## Once the camera has stood still for SNAP_AFTER, eases its zoom to the
 ## nearest one at which a font's cell is the world cell on screen. The point at
-## the middle of the window stays put.
+## the free rect's centre stays put, so a card the camera flew to stays centred.
 func _snap_camera(delta: float) -> void:
 	if anchor != null or _panning or not is_equal_approx(zoom, goal_zoom) or pos.distance_to(goal_pos) > 0.5 / zoom:
 		_still = 0.0
@@ -869,7 +878,7 @@ func _snap_camera(delta: float) -> void:
 		return
 	var to := _snapped_zoom(goal_zoom)
 	if not is_equal_approx(to, goal_zoom):
-		_zoom_at(to / goal_zoom, get_viewport_rect().size * 0.5)
+		_zoom_at(to / goal_zoom, free_rect().get_center())
 
 
 ## Runs the camera's easing and snapping to rest at once, in fixed steps, not

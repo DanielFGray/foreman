@@ -87,7 +87,7 @@ func _init() -> void:
 	check("null clears the selection", canvas.selection.is_empty() and sent.back() == { "selection": null }, sent.back())
 
 	canvas.plugins.apply({ "_tag": "Command", "command": { "_tag": "PanToTask", "project": "demo", "id": "ts-2" } })
-	check("a plugin flies to the task and selects it", canvas.goal_pos == canvas.token_world_position("ts-2") and canvas.selection.get("id") == "ts-2")
+	check("a plugin flies to the task and selects it", canvas.goal_pos.is_equal_approx(canvas._pos_holding(canvas.token_world_position("ts-2"), canvas.free_rect().get_center(), canvas.goal_zoom)) and canvas.selection.get("id") == "ts-2")
 
 	# A card that goes away takes its selection with it.
 	canvas.select("s1")
@@ -128,7 +128,7 @@ func decks(stub: Node) -> void:
 	send(button(Vector2(12, 850), true))
 	send(button(Vector2(12, 850), false))
 	check("clicking elsewhere closes the deck", canvas.cards.is_empty())
-	check("J reopens the deck and fits the reviewer", canvas.attention.jump() and canvas.cards.size() == 2 and canvas.goal_pos == canvas.places.reviewer.get_center())
+	check("J reopens the deck and fits the reviewer", canvas.attention.jump() and canvas.cards.size() == 2 and canvas.goal_pos.is_equal_approx(canvas._pos_holding(canvas.places.reviewer.get_center(), canvas.free_rect().get_center(), canvas.goal_zoom)))
 	canvas.show_dots([])
 	var mark: Vector2 = canvas.world_to_screen(canvas.world.mark_centre(canvas._box_of("demo")))
 	send(button(mark, true))

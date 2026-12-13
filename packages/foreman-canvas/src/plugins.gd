@@ -644,23 +644,30 @@ func _make_slot(name: String) -> Control:
 
 ## Where each slot stands in a window of `window` pixels, given the top bar's
 ## height and the height the bottom strip's views ask for: name -> Rect2, for
-## the four edge slots and `notes` (the space under the top bar, between the
-## edge lists, where the canvas's notes stand). No two of them overlap, and
-## each lies inside the window: the edge lists take what is left between the
-## bars, and the bottom strip takes at most BOTTOM_SHARE of the height.
-static func slot_rects(window: Vector2, top: float, bottom_wants: float, left := EDGE_WIDTH, right := EDGE_WIDTH) -> Dictionary:
+## the four edge slots, `notes` (the space under the top bar, between the
+## edge lists, where the canvas's notes stand) and `free` (what the top bar and
+## the edges that show something leave of the window: where the camera puts what
+## it flies to). No two slots overlap, and each lies inside the window: the edge
+## lists take what is left between the bars, and the bottom strip takes at most
+## BOTTOM_SHARE of the height. A bottom strip with nothing to show asks for no
+## height; `left_shown` and `right_shown` say whether each list shows a view.
+static func slot_rects(window: Vector2, top: float, bottom_wants: float, left := EDGE_WIDTH, right := EDGE_WIDTH, left_shown := true, right_shown := true) -> Dictionary:
 	left = edge_within(left, window.x)
 	right = edge_within(right, window.x)
 	var bottom := minf(bottom_wants, window.y * BOTTOM_SHARE)
 	var below_top := top + GAP
 	var above_bottom := window.y - GAP - (bottom + GAP if bottom > 0.0 else 0.0)
 	var side := maxf(above_bottom - below_top, 0.0)
+	var free_left := 2.0 * GAP + left if left_shown else 0.0
+	var free_right := window.x - 2.0 * GAP - right if right_shown else window.x
+	var free_bottom := above_bottom if bottom > 0.0 else window.y
 	return {
 		"hud.top": Rect2(0.0, 0.0, window.x, top),
 		"hud.left": Rect2(GAP, below_top, left, side),
 		"hud.right": Rect2(window.x - GAP - right, below_top, right, side),
 		"hud.bottom": Rect2(GAP, window.y - GAP - bottom, window.x - 2.0 * GAP, bottom),
 		"notes": Rect2(2.0 * GAP + left, below_top, maxf(window.x - 4.0 * GAP - left - right, 0.0), side),
+		"free": Rect2(free_left, below_top, maxf(free_right - free_left, 0.0), maxf(free_bottom - below_top, 0.0)),
 	}
 
 
@@ -695,7 +702,7 @@ func _reset_edge(edge: String) -> void:
 
 
 func _show_grip(edge: String) -> void:
-	_grips[edge].visible = not zoomed and _lists[edge].get_children().any(func(c): return c is Control and c.visible)
+	_grips[edge].visible = not zoomed and _shows_a_view(_lists[edge])
 
 
 ## How tall the top bar stands, in canvas units.
@@ -703,18 +710,40 @@ func top_height() -> float:
 	return _slots["hud.top"].size.y
 
 
+## What the top bar and the edges that show something leave of the window, in
+## screen pixels: the rectangle the camera flies things into. Floating views
+## do not reduce it. A zoomed card hides the edges, so it leaves the window
+## below the top bar. Derived on each call, so it follows every layout change.
+func free_rect() -> Rect2:
+	var rects := _current_rects()
+	if zoomed:
+		var window := get_viewport().get_visible_rect().size
+		var below_bar: float = rects["hud.top"].end.y
+		return Rect2(0.0, below_bar, window.x, maxf(window.y - below_bar, 0.0))
+	return rects["free"]
+
+
+## `slot_rects` for the window and the views as they stand now.
+func _current_rects() -> Dictionary:
+	var window := get_viewport().get_visible_rect().size
+	var bottom_list: Control = _lists["hud.bottom"]
+	var bottom_wants := bottom_list.get_combined_minimum_size().y if _shows_a_view(bottom_list) else 0.0
+	var top: Control = _slots["hud.top"]
+	return slot_rects(window, top.get_combined_minimum_size().y, bottom_wants, edge_widths["hud.left"], edge_widths["hud.right"], _shows_a_view(_lists["hud.left"]), _shows_a_view(_lists["hud.right"]))
+
+
+func _shows_a_view(list: Control) -> bool:
+	return list.get_children().any(func(c): return c is Control and c.visible)
+
+
 ## Gives every slot its place from `slot_rects`: called when the window, the
 ## top bar or the bottom strip's views change size.
 func _layout() -> void:
 	if not is_inside_tree():
 		return
-	var window := get_viewport().get_visible_rect().size
-	var bottom_list: Control = _lists["hud.bottom"]
-	var shown := bottom_list.get_children().any(func(c): return c is Control and c.visible)
-	var bottom_wants := bottom_list.get_combined_minimum_size().y if shown else 0.0
 	var top: Control = _slots["hud.top"]
 	var previous_top := top.size.y
-	var rects := slot_rects(window, top.get_combined_minimum_size().y, bottom_wants, edge_widths["hud.left"], edge_widths["hud.right"])
+	var rects := _current_rects()
 	_place(top, rects["hud.top"])
 	for name in ["hud.left", "hud.right", "hud.bottom"]:
 		_place(_slots[name], rects[name])

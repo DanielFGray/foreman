@@ -142,7 +142,12 @@ func _init() -> void:
 	check("the dragged box lands on the grid", canvas.spots["projects"]["demo"] == canvas.spots["projects"]["demo"].round(), canvas.spots)
 
 	# Tidy: the button in the header forgets the places and the cards flow again.
-	var tidy_at: Vector2 = world_to_screen(FloorPlan.tidy_rect(canvas.project_boxes[0]["rect"]).get_center())
+	# The header may stand under the top bar after the drags; bring the button to the free rect's centre.
+	var tidy_button := FloorPlan.tidy_rect(canvas.project_boxes[0]["rect"]).get_center()
+	canvas.pan_to_point(tidy_button.x, tidy_button.y)
+	canvas.rest_camera()
+	await settle()
+	var tidy_at: Vector2 = world_to_screen(tidy_button)
 	send(button(tidy_at, true))
 	send(button(tidy_at, false))
 	await settle()
@@ -478,7 +483,7 @@ func plugin_tests() -> void:
 	var zoom_then: float = canvas.goal_zoom
 	plugins.apply({ "_tag": "Command", "command": { "_tag": "PanToPoint", "x": 1234.0, "y": 567.0 } })
 	await settle()
-	check("PanToPoint centres the camera on the point", canvas.pos.distance_to(Vector2(1234, 567)) < 1.0, canvas.pos)
+	check("PanToPoint stands the point at the free rect's centre", canvas.world_to_screen(Vector2(1234, 567)).distance_to(canvas.free_rect().get_center()) < 1.5, canvas.world_to_screen(Vector2(1234, 567)))
 	check("PanToPoint leaves the zoom alone", is_equal_approx(canvas.goal_zoom, zoom_then))
 
 

@@ -47,7 +47,7 @@ func _init() -> void:
 	press(KEY_RIGHT)
 	check("right selects the next card in the row", canvas.selected == "a1", canvas.selected)
 	check("only the selected card is framed", canvas.cards["a1"].selected and not canvas.cards["a0"].selected)
-	check("the camera flies to it", canvas.goal_pos.is_equal_approx(canvas.places["a1"].get_center()), canvas.goal_pos)
+	check("the camera flies to it", canvas.goal_pos.is_equal_approx(centred(canvas.places["a1"].get_center())), canvas.goal_pos)
 	press(KEY_LEFT)
 	check("left goes back", canvas.selected == "a0", canvas.selected)
 
@@ -86,6 +86,11 @@ func _init() -> void:
 
 	print("navigate: %d checks, %d failed" % [count, failures])
 	quit(1 if failures > 0 else 0)
+
+
+## The camera position that stands a world point at the free rect's centre.
+func centred(point: Vector2) -> Vector2:
+	return canvas._pos_holding(point, canvas.free_rect().get_center(), canvas.goal_zoom)
 
 
 ## Waits until `done` holds, up to 10 seconds of frames.

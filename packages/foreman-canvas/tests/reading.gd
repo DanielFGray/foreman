@@ -42,6 +42,7 @@ func _init() -> void:
 	check("the HUD carries no key help; the command card lists the keys", not ("ctrl+=" in canvas.hud.text), canvas.hud.text)
 	await edge_layout_tests()
 	await edge_grip_tests()
+	await focus_tests()
 	await zoom_tests(terminals)
 	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
 	await settle()
@@ -86,13 +87,13 @@ func _init() -> void:
 	await settle()
 
 	# A still camera eases to the nearest zoom at which a font's cells are the
-	# world cells, about the middle of the window.
+	# world cells, about the centre of the free rect.
 	look_at(0.93, canvas.pos)
-	var middle: Vector2 = canvas.screen_to_world(Vector2(root.size) * 0.5)
+	var middle: Vector2 = canvas.screen_to_world(canvas.free_rect().get_center())
 	await settle()
 	var snap := Bands.snap_zoom(0.93, 14, 1.0, canvas.MIN_ZOOM, canvas.MAX_ZOOM)
 	check("a still camera snaps to a font's zoom", snap != 0.93 and is_equal_approx(canvas.zoom, snap), [canvas.zoom, snap])
-	check("the point at the window's middle stays", canvas.screen_to_world(Vector2(root.size) * 0.5).distance_to(middle) < 0.5, canvas.screen_to_world(Vector2(root.size) * 0.5))
+	check("the point at the free rect's centre stays", canvas.screen_to_world(canvas.free_rect().get_center()).distance_to(middle) < 0.5, canvas.screen_to_world(canvas.free_rect().get_center()))
 	var font: int = Bands.render_font(Cell.cell_px(14) * canvas.zoom, Vector2i(80, 24))["font"]
 	check("some font's cell is as high as the world cell on screen", is_equal_approx(Cell.cell_px(font).y, Cell.cell_px(14).y * canvas.zoom), font)
 
@@ -234,6 +235,108 @@ func edge_grip_tests() -> void:
 	plugins._close("r#1")
 	await settle()
 	check("a list with no view shows no grip", not left_grip.visible and not right_grip.visible)
+
+
+## Camera focus fits the free rect: the window less the top bar and the edges
+## that show a view. A card the camera flies to is centred in it and fits inside
+## it, with panels on each edge; moving or resizing a panel changes the rect, and
+## the camera stays where it is until the next flight.
+func focus_tests() -> void:
+	var plugins = canvas.plugins
+	var window: Vector2 = root.get_visible_rect().size
+	var bar_end: float = plugins._slots["hud.top"].get_global_rect().end.y
+	var gap: float = plugins.GAP
+	var none: Rect2 = canvas.free_rect()
+	check("with no panel the free rect is the window below the top bar", is_equal_approx(none.position.x, 0.0) and is_equal_approx(none.end.x, window.x) and is_equal_approx(none.position.y, bar_end + gap) and is_equal_approx(none.end.y, window.y), [none, bar_end])
+	await fly_check("with no panel", none)
+	var expected := none
+	for slot in ["hud.left", "hud.right", "hud.bottom"]:
+		plugins._open("focus#" + slot, slot)
+		plugins.views["focus#" + slot].apply([
+			{ "_tag": "Create", "id": 1, "tag": "text" },
+			{ "_tag": "Text", "id": 2, "text": "a panel" },
+			{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+			{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+		])
+		await settle()
+		# Each edge takes its panel's rectangle and a gap off the free rect.
+		var panel: Rect2 = plugins._slots[slot].get_global_rect()
+		match slot:
+			"hud.left": expected = Rect2(panel.end.x + gap, expected.position.y, expected.end.x - panel.end.x - gap, expected.size.y)
+			"hud.right": expected = Rect2(expected.position.x, expected.position.y, panel.position.x - gap - expected.position.x, expected.size.y)
+			"hud.bottom": expected = Rect2(expected.position.x, expected.position.y, expected.size.x, panel.position.y - gap - expected.position.y)
+		check("a panel on %s takes its side of the free rect" % slot, canvas.free_rect().is_equal_approx(expected), [canvas.free_rect(), expected])
+		await fly_check("with a panel on " + slot, canvas.free_rect())
+	# Each edge shown at once.
+	var all: Rect2 = canvas.free_rect()
+	check("panels on every edge leave a rectangle inside the window with room for a card", Rect2(Vector2.ZERO, window).encloses(all) and all.size.x > 300.0 and all.size.y > 200.0, all)
+
+	# Widening a docked panel narrows the rect; the camera does not move until the next flight.
+	var camera_was: Vector2 = canvas.goal_pos
+	var width_was: float = plugins.edge_widths["hud.left"]
+	plugins.set_edge_widths({ "hud.left": width_was + 80.0 })
+	await settle()
+	var narrower: Rect2 = canvas.free_rect()
+	check("widening a panel narrows the free rect", is_equal_approx(narrower.position.x, all.position.x + 80.0) and is_equal_approx(narrower.end.x, all.end.x), [all, narrower])
+	check("the camera stays where it is", canvas.goal_pos == camera_was, [canvas.goal_pos, camera_was])
+	await fly_check("with a widened left panel", narrower)
+	plugins.set_edge_widths({ "hud.left": width_was })
+
+	# A minimap click puts the point at the free rect's centre.
+	var target: Vector2 = canvas.places["r1"].get_center()
+	canvas.pan_to_point(target.x, target.y)
+	canvas.rest_camera()
+	await settle()
+	var landed: Vector2 = canvas.world_to_screen(target)
+	check("a pan to a point puts it at the free rect's centre", landed.distance_to(canvas.free_rect().get_center()) < 1.5, [landed, canvas.free_rect().get_center()])
+
+	# The Focus call names the project under the free rect's centre, not the
+	# window's. Stand a point just inside the project's box at the free rect's
+	# centre: the window's centre, which the panels put off to one side, is off
+	# the box.
+	var box: Rect2 = canvas.project_boxes[0]["rect"]
+	var inside := box.position + Vector2(10.0, box.size.y * 0.5)
+	canvas.pan_to_point(inside.x, inside.y)
+	canvas.rest_camera()
+	await settle()
+	var window_world: Vector2 = canvas.screen_to_world(Vector2(root.size) * 0.5)
+	check("the window's centre is off the project's box here", canvas._project_under(window_world) == "", window_world)
+	check("a camera at rest focuses the project under the free rect's centre", plugins._focus == canvas.project_boxes[0]["name"], [plugins._focus, canvas.project_boxes[0]["name"]])
+
+	# Moving a panel to the other edge moves its side of the free rect.
+	var left_view = plugins.views["focus#hud.left"]
+	var before_move: Rect2 = canvas.free_rect()
+	left_view.root.reparent(plugins._lists["hud.right"], false)
+	await settle()
+	var after_move: Rect2 = canvas.free_rect()
+	check("a panel moved off the left edge gives the left side back", is_equal_approx(after_move.position.x, 0.0) and after_move.position.x < before_move.position.x, [before_move, after_move])
+	left_view.root.reparent(plugins._lists["hud.left"], false)
+	await settle()
+	check("and back again takes it", canvas.free_rect().is_equal_approx(before_move), [canvas.free_rect(), before_move])
+
+	# Closing a panel gives its side back.
+	plugins._close("focus#hud.right")
+	await settle()
+	var wider: Rect2 = canvas.free_rect()
+	check("closing a panel widens the free rect", is_equal_approx(wider.end.x, window.x) and wider.size.x > all.size.x, [all, wider])
+	await fly_check("after closing the right panel", wider)
+	for slot in ["hud.left", "hud.bottom"]:
+		plugins._close("focus#" + slot)
+	await settle()
+	check("with no panel left the free rect is whole again", canvas.free_rect().is_equal_approx(none), [canvas.free_rect(), none])
+
+
+## Flies to a terminal's card and checks it stands at the centre of `free` and
+## inside it.
+func fly_check(label: String, free: Rect2) -> void:
+	canvas.fly_to_card("r0")
+	canvas.rest_camera()
+	await settle()
+	var card: Rect2 = canvas.stacked["r0"]
+	var corners := [card.position, Vector2(card.end.x, card.position.y), card.end, Vector2(card.position.x, card.end.y)].map(func(p): return canvas.world_to_screen(p))
+	var spot: Vector2 = canvas.world_to_screen(card.get_center())
+	check("focus %s centres the card in the free rect" % label, spot.distance_to(free.get_center()) < 1.5, [spot, free.get_center()])
+	check("focus %s fits the card inside the free rect" % label, corners.all(func(c): return free.grow(1.0).has_point(c)), [corners, free])
 
 
 ## Presses the left button on `grip`, moves the pointer to screen x `x`, and lets go.
