@@ -1,0 +1,119 @@
+import { describe, expect, test } from "bun:test";
+import { Effect, Option, Schema } from "effect";
+import type { FactoryToken, FactoryView } from "foreman/factory-view";
+import { ACTIONS_LIST, INTERVENTIONS, commandName } from "foreman/view-names";
+import { RowAction } from "foreman/ui-contract";
+import { choicesOf as herdrChoicesOf } from "foreman-herdr/actions";
+import { said } from "./offers.ts";
+import { choicesOf, offersOf } from "./task-offers.ts";
+
+const encode = Schema.encodeSync(RowAction);
+const NOTES = "the findings";
+
+/** What herdr's untyped `choicesOf` returns for each button. */
+interface HerdrChoice {
+  readonly label: string;
+  readonly confirm?: boolean;
+  readonly needsNotes?: boolean;
+  readonly action: typeof RowAction.Encoded;
+}
+const herdrOf: (names: readonly string[]) => readonly HerdrChoice[] = herdrChoicesOf;
+
+describe("the task offers' row actions", () => {
+  test("every action sends the JSON the herdr floor sends, with the same label and confirmation", () => {
+    const names = ACTIONS_LIST.map(commandName);
+    for (const name of names) {
+      const herdr = herdrOf([name]);
+      const ours = choicesOf([name]);
+      expect(ours.map((choice) => choice.label)).toEqual(herdr.map((choice) => choice.label));
+      expect(ours.map((choice) => choice.confirm)).toEqual(
+        herdr.map((choice) => choice.confirm === true),
+      );
+      herdr.forEach((choice, index) => {
+        const mine = ours[index];
+        expect(mine?.needsNotes).toBe(choice.needsNotes === true);
+        // The floor adds the operator's notes before it sends a `reject`.
+        const expected = choice.needsNotes
+          ? { _tag: "reject" as const, notes: NOTES }
+          : choice.action;
+        const action = Option.fromNullishOr(mine).pipe(Option.flatMap((one) => one.action(NOTES)));
+        expect(Option.map(action, encode)).toEqual(Option.some(expected));
+      });
+    }
+  });
+
+  test("a reject with no notes is not an action", () => {
+    expect(choicesOf(["reject"]).map((choice) => Option.isNone(choice.action("")))).toEqual([true]);
+  });
+
+  test("a name foreman does not know gives no action", () => {
+    expect(choicesOf(["no-such-action"]).map((choice) => Option.isNone(choice.action("")))).toEqual(
+      [true],
+    );
+  });
+});
+
+const token = (actions: ReadonlyArray<string>): FactoryToken => ({
+  key: "ts-1",
+  label: "Fix the belt",
+  project: "demo",
+  parent: null,
+  lane: "authoring",
+  state: "running",
+  node: "author",
+  via: null,
+  waitsFor: [],
+  actions,
+  url: null,
+  terminal: "t1",
+  startedAt: new Date(Date.now() - 125_000).toISOString(),
+  changes: null,
+});
+
+const reading = (tokens: ReadonlyArray<FactoryToken>): FactoryView => ({
+  observedAt: null,
+  dispatcher: null,
+  paused: false,
+  slots: 1,
+  running: 0,
+  availableMemory: null,
+  power: null,
+  lanes: [],
+  boxes: [
+    {
+      project: "demo",
+      column: 0,
+      row: 0,
+      directory: "/work/demo",
+      stopped: [],
+      unreachable: null,
+      tokens: [...tokens],
+      starved: [],
+    },
+  ],
+  links: [],
+  alerts: [],
+  meters: [],
+  heavy: { slots: 1, running: [], waiting: [], commands: [] },
+});
+
+describe("the task offers", () => {
+  test("each row action is a command-card offer on its task, sent as TaskAction", async () => {
+    const sent: Array<[string, RowAction]> = [];
+    const offers = offersOf(reading([token(["kill", "reject", "intervene"])]), {
+      run: (id, action) => Effect.sync(() => void sent.push([id, action])),
+    });
+    expect(offers.map((offer) => [offer.label, offer.confirm, offer.needsNotes])).toEqual([
+      ["kill", true, false],
+      ["reject", false, true],
+      ...INTERVENTIONS.map((how) => [`intervene: ${how}`, false, false]),
+    ]);
+    expect(
+      offers.every((offer) => offer.target._tag === "Task" && offer.target.id === "ts-1"),
+    ).toBe(true);
+    expect(await Effect.runPromise(offers[0]!.run(""))).toEqual(said("kill ts-1"));
+    expect(sent[0]).toEqual(["ts-1", { _tag: "kill", reason: Option.none() }]);
+    expect(await Effect.runPromise(offers[1]!.run("two defects"))).toEqual(said("reject ts-1"));
+    expect(sent[1]).toEqual(["ts-1", { _tag: "reject", notes: "two defects" }]);
+  });
+});

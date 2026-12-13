@@ -25,7 +25,7 @@ import { definePlugin } from "../../src/plugin-host.ts";
 import { FocusTerminal, PanTo, PanToTask, viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
 import { Waiting, type Item as WaitingTerminal } from "../agent-attention/attention.ts";
-import { durationText } from "../task-card/card.ts";
+import { durationText } from "../../src/duration.ts";
 
 /** Where a row's click flies the camera. */
 export const Fly = Schema.Union([

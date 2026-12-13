@@ -38,7 +38,7 @@ describe("foreman plugins status", () => {
   test("a waiting line names each missing service and who would provide it", () => {
     expect(
       statusLine({
-        id: "task-card",
+        id: "task-detail",
         generation: 0,
         phase: "waiting",
         error: null,
@@ -49,7 +49,7 @@ describe("foreman plugins status", () => {
         ],
       }),
     ).toBe(
-      "task-card             gen 0    waiting    waiting for foreman/Tracker (no loaded plugin provides it), foreman/Factory (from foreman-client)",
+      "task-detail           gen 0    waiting    waiting for foreman/Tracker (no loaded plugin provides it), foreman/Factory (from foreman-client)",
     );
   });
 });

@@ -76,7 +76,7 @@ the operator says where it is.
 | `world.project:<name>`                           | Text that stands at a project on the floor                    | No       |
 
 So the needs-you list, the task list, the alert feed, the ladder editor, the
-task graph, the minimap, the task card and the command card become panels. The
+task graph, the minimap, the task detail panel and the command card become panels. The
 top bar, the overlays and the project views stay where they are.
 
 The slot `hud.top` is renamed `hud.bar`, because "top" now names an edge that
@@ -202,7 +202,7 @@ Both manage their children's visibility, and the canvas already sets a view's
 below shows the two fight: hiding a group in a `SplitContainer` resets the
 other dividers to an equal split, and showing a panel in a `TabContainer` makes
 it the shown tab. A closed panel is the common case (the ladder editor, the
-task graph, the task card with no selection). A `SplitContainer` offset is also
+task graph, the task detail panel with no selection). A `SplitContainer` offset is also
 relative to a default split computed from minimum sizes and expand flags
 [Godot SplitContainer], so a share would need converting on each layout.
 
@@ -449,7 +449,7 @@ key):
   rect's centre, not the window's.
 
 The camera does not move when the free rect changes. A panel opens or closes
-often (the task card opens on each selection), and a camera that moved with it
+often (the task detail panel opens on each selection), and a camera that moved with it
 would jump. The next flight uses the new rect.
 
 A zoomed card (a card that fills the window) is unchanged: the edges hide
@@ -640,10 +640,22 @@ release floats, so floating comes before the extra edges, stacks and tabs.
 list and the task graph. A List/Graph switch sits over one set of tasks (the
 task graph the fleet publishes), one filter and one selection. It shows the
 camera's project and the projects the operator pins, or every project when
-neither names a known one. A row or a node only selects. Until the task detail
-panel exists, the list's edit form stays below the view and serves both. It
-floats by default and starts open; the top bar's button and its own Close
-button close it until slice 4 gives every panel a frame close button. Its
+neither names a known one. A row or a node only selects: it sends `Select`, and
+the canvas's selection, which a dot on the floor sets as well, opens the task
+detail panel. It floats by default and starts open; the top bar's button and
+its own Close button close it until slice 4 gives every panel a frame close
+button.
+
+**The task detail panel** (built): the plugin `task-detail`, slot `hud.right`,
+panel key `task-detail/task-detail`. It follows `canvas.selection` and draws
+only while the selection is a task, so a panel with no task takes no room. Each
+field the project's tracker supports (`TaskBoard.supports`) is edited in place
+and saved on its own; one the tracker cannot change is greyed, and the panel
+says so. The status moves and the dispatch sit in it too, as the tracker's
+writes. It reads the task again when the fleet's task graph changes it, and
+reads the log every two seconds. Until slice 4 its own Close button clears the
+selection, which closes it. The command card keeps the row actions of a
+running task (`command-card/task-offers.ts`); the detail panel holds none. Its
 panel key is `tasks/tasks`; a saved layout that names the old
 `task-list/task-list` or `tech-tree/tech-tree` keys keeps them, and no panel
 claims them.

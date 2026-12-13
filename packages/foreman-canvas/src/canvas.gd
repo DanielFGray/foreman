@@ -1498,7 +1498,7 @@ func tower_at(at: Vector2, kind: String) -> Dictionary:
 	return towers.at(screen_to_flat(at), kind)
 
 
-## A press on a stack of tokens: a dot selects its task (the plugins' task card
+## A press on a stack of tokens: a dot selects its task (the plugins' task detail panel
 ## opens on it) and opens or closes its deck, a block selects itself, a
 ## project's tower selects the project.
 ## All stop typing. False when none is there.

@@ -1,13 +1,13 @@
 /**
- * What the task card shows and offers, as pure functions: the row actions of a
- * token, as command-card offers, and the time a task has spent in its step.
+ * The row actions of every task on the floor, as command-card offers: one
+ * button per action a token's row names, run as a `TaskAction` call.
  */
-import { DateTime, Effect, Option, Schema } from "effect";
-import type { FactoryToken, FactoryView } from "foreman/factory-view";
+import { Effect, Option, Schema } from "effect";
+import type { FactoryView } from "foreman/factory-view";
 import { RowAction } from "foreman/ui-contract";
 import { INTERVENTIONS } from "foreman/view-names";
 import type { TaskActionRunner } from "../../src/foreman-client.ts";
-import { said, type Offer } from "../command-card/offers.ts";
+import { said, type Offer } from "./offers.ts";
 
 /** One row action, as the herdr floor's action chips offer it. */
 export interface Choice {
@@ -75,7 +75,7 @@ export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyA
   view.boxes.flatMap((box) =>
     box.tokens.flatMap((token) =>
       choicesOf(token.actions).map((choice): Offer => ({
-        key: `task-card:${token.key}:${choice.label}`,
+        key: `task:${token.key}:${choice.label}`,
         label: choice.label,
         target: { _tag: "Task", id: token.key, project: token.project },
         confirm: choice.confirm,
@@ -92,30 +92,3 @@ export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyA
       })),
     ),
   );
-
-/** The token for task `id` in the reading, or none when the task is not on a line. */
-export const tokenOf = (view: FactoryView, id: string): Option.Option<FactoryToken> =>
-  Option.fromNullishOr(
-    view.boxes.flatMap((box) => box.tokens).find((candidate) => candidate.key === id),
-  );
-
-/** How long since `startedAt` (an ISO instant), as the card says it: `45s`, `12m`, `3h 5m`, `2d 4h`. */
-export const elapsedText = (startedAt: string | null, now: number): string =>
-  Option.fromNullishOr(startedAt).pipe(
-    Option.flatMap((instant) => DateTime.make(instant)),
-    Option.match({
-      onNone: () => "not started",
-      onSome: (started) => durationText(now - DateTime.toEpochMillis(started)),
-    }),
-  );
-
-/** A span of `ms` milliseconds as the HUD says it: `45s`, `12m`, `3h 5m`, `2d 4h`. */
-export const durationText = (ms: number): string => {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  if (seconds < 60) return `${seconds}s`;
-  if (minutes < 60) return `${minutes}m`;
-  if (hours < 24) return `${hours}h ${minutes % 60}m`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
-};

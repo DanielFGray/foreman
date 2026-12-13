@@ -6,10 +6,9 @@ import { Context, Effect, Exit, Layer, Option, Scope, Stream, SubscriptionRef } 
 import { SqlClient } from "effect/sql";
 import { idleFleet } from "foreman/idle-fleet";
 import { noQuota } from "foreman/offline-host";
-import { setProjectStep } from "foreman/policy";
 import { seedLadder, testLoginsLayer } from "foreman/scratch-store";
 import { TaskBoard } from "foreman/task-board";
-import type { CanvasCommand, Op } from "../../src/contract.ts";
+import type { CanvasCommand, Op, Selectable } from "../../src/contract.ts";
 import type { Graph } from "../../src/foreman-client.ts";
 import { NO_CANVAS, viewFor } from "../../src/views.ts";
 import { makeWireHost, type WireNode } from "../../src/wire-host.ts";
@@ -34,12 +33,14 @@ type Board = Parameters<typeof Tasks>[1];
 
 /**
  * The panel drawn to a wire host and driven by the client events a canvas
- * would send. `graph` is the fleet's task graph; `focus` is the camera.
+ * would send. `graph` is the fleet's task graph; `focus` is the camera and
+ * `selection` the canvas's selection.
  */
 const mounted = async (options: {
   readonly board: Board;
   readonly graph: Stream.Stream<typeof Graph.Type, string>;
   readonly focus: SubscriptionRef.SubscriptionRef<Option.Option<string>>;
+  readonly selection?: SubscriptionRef.SubscriptionRef<Option.Option<Selectable>>;
   readonly scope: Scope.Closeable;
 }) => {
   const ops: Array<Op> = [];
@@ -48,11 +49,14 @@ const mounted = async (options: {
   const open = await Effect.runPromise(SubscriptionRef.make(true));
   await Effect.runPromise(
     viewFor("tasks", "hud.float", "Tasks", (canvas) =>
-      Tasks(options.graph, options.board, canvas.focus, canvas.room, open),
+      Tasks(options.graph, options.board, canvas.focus, canvas.selection, canvas.room, open),
     )
       .mount(wire, {
         ...NO_CANVAS,
         focus: SubscriptionRef.changes(options.focus),
+        ...(options.selection === undefined
+          ? {}
+          : { selection: SubscriptionRef.changes(options.selection) }),
         room: Stream.make(Option.some({ w: 900, h: 640 })),
         command: (command) =>
           Effect.sync(() => {
@@ -133,7 +137,7 @@ const focusOn = (project: string | null) =>
   Effect.runPromise(SubscriptionRef.make(project === null ? Option.none() : Option.some(project)));
 
 describe("tasks panel", () => {
-  test("creates a task, edits it, moves its status and dispatches past an off step once confirmed", async () => {
+  test("creates a task, and a row asks the canvas to select it", async () => {
     const scope = Scope.makeUnsafe();
     try {
       const board = await boardOn(scope);
@@ -143,7 +147,6 @@ describe("tasks panel", () => {
         focus: await focusOn("demo"),
         scope,
       });
-      world.writePolicy((policy) => setProjectStep(policy, "demo", "author", "off"));
       // An empty project says so, with no empty list under the filters.
       await panel.until(() => panel.texts().includes("no task matches"));
       expect(panel.list()).toBeUndefined();
@@ -155,54 +158,29 @@ describe("tasks panel", () => {
       await panel.until(() => panel.items().length === 1);
       const id = (await Effect.runPromise(board.tasks("demo")))[0]!.id;
       expect(panel.items()).toEqual([`${id} [open] p2 write the docs`]);
-      // Nothing is selected, so nothing can be saved or moved.
-      expect(panel.prop(panel.button("save")!.id, "disabled")).toBe(true);
-      expect(panel.prop(panel.button("propose")!.id, "disabled")).toBe(true);
+      // The panel holds no edit form: a task is edited in the detail panel.
+      expect(panel.button("save")).toBeUndefined();
+      expect(panel.inputs("description")).toEqual([]);
 
-      // Edit: selecting a row only selects; the form below holds the task.
+      // A row only selects: it asks the canvas, and writes nothing.
       panel.send(panel.list(), "select", { index: 0 });
-      const form = () => panel.inputs("title")[1]!;
-      await panel.until(() => panel.prop(form().id, "value") === "write the docs");
-      panel.send(form(), "change", { value: "write the manual" });
-      panel.send(panel.inputs("labels, comma separated")[0], "change", { value: "docs, urgent" });
-      panel.send(panel.select("1 high"), "select", { index: 0 });
-      await panel.until(() => panel.prop(panel.button("save")!.id, "disabled") === false);
-      await panel.click("save");
-      await panel.until(() => panel.texts().includes(`saved ${id}`));
+      await panel.until(() => panel.commands.length === 1);
+      expect(panel.commands).toEqual([
+        { _tag: "Select", selection: { _tag: "Task", id, project: "demo" } },
+      ]);
       expect((await Effect.runPromise(board.tasks("demo")))[0]).toMatchObject({
-        title: "write the manual",
-        priority: 1,
-        labels: ["docs", "urgent"],
+        title: "write the docs",
+        status: "open",
       });
-
-      // Dispatch: the panel shows the off step first, asks to confirm, then
-      // dispatches through the operator's override, which reaches the (idle) fleet.
-      await panel.until(() => panel.texts().includes("the author step is off for this task"));
-      await panel.click("dispatch");
-      await panel.until(() =>
-        panel.texts().includes("the author step is off for this task; dispatch anyway?"),
-      );
-      await panel.click("confirm dispatch");
-      await panel.until(() => panel.texts().some((line) => line.includes("this fleet is idle")));
-
-      // Move: the moves the status allows are enabled, the rest are not.
-      expect(panel.prop(panel.button("propose")!.id, "disabled")).toBe(false);
-      expect(panel.prop(panel.button("open")!.id, "disabled")).toBe(true);
-      await panel.click("propose");
-      await panel.until(() => panel.texts().includes(`${id}: propose`));
-      expect((await Effect.runPromise(board.tasks("demo")))[0]!.status).toBe("proposed");
-      await panel.click("open");
-      await panel.until(() => panel.texts().includes(`${id}: open`));
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
   });
 
-  test("the graph's nodes select, and the list keeps the filter and the selection", async () => {
+  test("the graph's nodes select, and the list keeps the filter and shows the canvas's selection", async () => {
     const scope = Scope.makeUnsafe();
     try {
       const board = await boardOn(scope);
-      world.writePolicy((policy) => setProjectStep(policy, "demo", "author", "off"));
       const id = await Effect.runPromise(
         board.create({
           title: "Tree card",
@@ -216,10 +194,12 @@ describe("tasks panel", () => {
         ...sample,
         { ...sample[1]!, id, project: "demo", epic: null, title: "Tree card" },
       ];
+      const selection = await Effect.runPromise(SubscriptionRef.make(Option.none<Selectable>()));
       const panel = await mounted({
         board,
         graph: Stream.make(graph),
         focus: await focusOn("demo"),
+        selection,
         scope,
       });
       await panel.until(() => panel.items().length === 1);
@@ -237,37 +217,30 @@ describe("tasks panel", () => {
       await panel.until(() => panel.texts().some((text) => text.startsWith("1 tasks")));
       expect(panel.prop(panel.inputs("Find task")[0]!.id, "value")).toBe("tree");
 
-      // A press on the node selects it: nothing else happens to the task.
-      expect(panel.prop(panel.button("save")!.id, "disabled")).toBe(true);
+      // A press on the node asks the canvas to select the task, and nothing else happens to it.
       panel.send(panel.shapes(), "press", { x: 450, y: height / 2 });
-      await panel.until(() => panel.texts().includes(`edit ${id} · ready`));
-      await panel.until(() => panel.prop(panel.inputs("title")[0]!.id, "value") === "Tree card");
-      expect(
-        (await Effect.runPromise(board.tasks("demo"))).find((t) => t.id === id)?.priority,
-      ).toBe(2);
+      await panel.until(() => panel.commands.length === 1);
+      expect(panel.commands).toEqual([
+        { _tag: "Select", selection: { _tag: "Task", id, project: "demo" } },
+      ]);
 
-      // Back in the list, the row is the selected one and the form is still the task's.
+      // The canvas answers with the selection (a dot on the floor would too): the list shows it.
+      await Effect.runPromise(
+        SubscriptionRef.set(
+          selection,
+          Option.some<Selectable>({ _tag: "Task", id, project: "demo" }),
+        ),
+      );
       await panel.click("List");
       await panel.until(() => panel.list() !== undefined);
-      expect(panel.prop(panel.list()!.id, "selected")).toBe(0);
-      expect(panel.prop(panel.inputs("title")[1]!.id, "value")).toBe("Tree card");
+      await panel.until(() => panel.prop(panel.list()!.id, "selected") === 0);
       expect(panel.prop(panel.inputs("Find task")[0]!.id, "value")).toBe("tree");
 
-      // The form edits the priority, confirms a held dispatch and flies to the task.
-      panel.send(panel.select("1 high"), "select", { index: 0 });
-      await panel.click("save");
-      await panel.until(() => panel.texts().includes(`saved ${id}`));
-      expect(
-        (await Effect.runPromise(board.tasks("demo"))).find((t) => t.id === id)?.priority,
-      ).toBe(1);
-      await panel.click("dispatch");
-      await panel.click("confirm dispatch");
-      await panel.until(() => panel.texts().some((line) => line.includes("this fleet is idle")));
-      await panel.click("Fly to task");
-      await panel.until(() => panel.commands.length === 1);
-      expect(panel.commands).toEqual([{ _tag: "PanToTask", project: "demo", id }]);
-      // Flying leaves the panel where it is.
-      expect(SubscriptionRef.getUnsafe(panel.open)).toBe(true);
+      // A selection that is not a task selects no row.
+      await Effect.runPromise(
+        SubscriptionRef.set(selection, Option.some<Selectable>({ _tag: "Card", address: "t1" })),
+      );
+      await panel.until(() => panel.prop(panel.list()!.id, "selected") === null);
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
@@ -279,15 +252,7 @@ describe("tasks panel", () => {
       const refused = () => Effect.die("this test writes nothing");
       const board = {
         projects: Effect.succeed(["Studio", "Hosting"]),
-        tasks: refused,
-        supports: refused,
-        hold: refused,
-        edit: refused,
-        setPriority: refused,
-        setLabels: refused,
         create: refused,
-        move: refused,
-        dispatch: refused,
       } as unknown as Board;
       const focus = await focusOn("Studio");
       const panel = await mounted({ board, graph: Stream.make(sample), focus, scope });

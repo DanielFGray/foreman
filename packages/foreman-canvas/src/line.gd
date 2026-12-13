@@ -154,7 +154,7 @@ static func tooltip_text(token: Dictionary, now: float) -> String:
 
 
 ## How long since `started_at` (an ISO instant, or null): `45s`, `12m`, `3h 5m`,
-## `2d 4h`. The same words as the task card's (`plugins/task-card/card.ts`).
+## `2d 4h`. The same words as the task detail panel's (`plugins/src/duration.ts`).
 static func elapsed_text(started_at, now: float) -> String:
 	if started_at == null:
 		return "not started"

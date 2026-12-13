@@ -83,8 +83,8 @@ describe("the tasks plugin in a real plugin host", () => {
       yield* until(() => view !== "" && ids("button").length > 5);
       // The canvas settles on project demo: the panel loads its tasks.
       yield* client.Focus({ project: "demo" });
-      // The inputs are the search, the new task's title and the form's; the
-      // buttons are the view switch (3), the done toggle and reset, then create.
+      // The inputs are the search and the new task's title; the buttons are the
+      // view switch (3), the done toggle and reset, then create.
       const [, newTitle] = ids("input") as [number, number];
       const [, , , , , create] = ids("button") as [number, number, number, number, number, number];
       expect(yield* event(newTitle, "change", { value: "from the canvas" })).toBe(true);

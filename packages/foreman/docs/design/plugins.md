@@ -311,16 +311,20 @@ The arrow keys' selected card is this selection, not a second one. Panels that
 follow it (a selection panel, lines from a selection to its dots and cards, the
 task list) read the stream and need nothing else from the canvas.
 
-A click on a pipeline dot selects its task. The `task-card` plugin shows that
-task's facts in `hud.bottom`: title, id, step, time in step and the task's log.
-It draws no button. It offers each task's row actions to the command card
-(below), as the contract's `TaskAction`, sent over the plugin host's own
-connection to serve (the `TaskActions` service of `foreman-client`), and
-`card.test.ts` checks each encodes to the JSON the herdr floor's action chips
-send. The card is a HUD view because it follows the
-selection, which is the operator's choice of what to read wherever the camera
-is. Hovering a dot shows its title, id, step and time in step; that tooltip is
-core, because no plugin element follows the pointer over the floor.
+A click on a pipeline dot selects its task, and so does a row of the tasks
+list or a node of its graph (the tasks plugin sends `Select`). The `task-detail`
+plugin follows the selection: while it is a task, the plugin draws the task's
+fields in the right edge's list, each editable in place where the project's
+tracker supports it, with its status moves, its dispatch and its log, which it
+reads again every few seconds. It draws nothing for any other selection. The
+command card offers each task's row actions (below), as the contract's
+`TaskAction`, sent over the plugin host's own connection to serve (the
+`TaskActions` service of `foreman-client`); `task-offers.test.ts` checks each
+encodes to the JSON the herdr floor's action chips send. The detail panel is a
+HUD view because it follows the selection, which is the operator's choice of
+what to read wherever the camera is. Hovering a dot shows its title, id, step
+and time in step; that tooltip is core, because no plugin element follows the
+pointer over the floor.
 
 ### The canvas's floor and camera
 
@@ -425,7 +429,7 @@ field). An offer's run answers the line the card shows and, when it asks the
 canvas for more, a CanvasCommand the card issues (`Attach` for a terminal it
 started). The card draws a button for each offer whose target is the
 selection, beside the keymap's, and a `deselect` button while anything is
-selected. `task-card` offers row actions; `open-terminal` offers "open
+selected. `command-card` itself offers the floor's task row actions (`task-offers.ts`); `open-terminal` offers "open
 <program>" on a project; `power` offers to end an orphan
 leftover (its folder was removed), on its task when the folder was a task's
 worktree, else on its project; a heavy run ends by itself, and a running

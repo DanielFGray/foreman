@@ -164,7 +164,7 @@ const Hello = component({
   or `{ _tag: "Project", name }`. The canvas refuses a card or project it does not have.
   `canvas.selection` is a `Stream<Option<Selectable>>` of what the client has selected
   (the current value first): the operator's click on a pipeline dot or arrow key, or a
-  `Select`. Read `plugins/task-card/index.ts` for a view that follows it.
+  `Select`. Read `plugins/task-detail/index.ts` for a view that follows it.
 - `viewFor(name, slot, title, (canvas) => component)` makes the component for the client
   that shows it. `canvas.focus` is a `Stream<Option<string>>` of the project the
   client's camera rests on (the latest value first), for a view that follows the

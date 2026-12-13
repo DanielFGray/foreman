@@ -19,8 +19,8 @@ const PluginList = Schema.fromJsonString(
 
 /**
  * The HUD set: the top bar, the lists on the left, the tasks panel that floats,
- * the panels on the right, the minimap, selection and command card along the bottom, and the services they
- * inject (`foreman-client`, `foreman-tracker`, `foreman-ladder`).
+ * the panels on the right (the task detail panel among them), the minimap and
+ * command card along the bottom, and the services they inject (`foreman-client`, `foreman-tracker`, `foreman-ladder`).
  */
 export const DEFAULT_PLUGINS: ReadonlyArray<string> = [
   "foreman-client",
@@ -35,7 +35,7 @@ export const DEFAULT_PLUGINS: ReadonlyArray<string> = [
   "alert-feed",
   "ladder-editor",
   "minimap",
-  "task-card",
+  "task-detail",
   "command-card",
   "palette",
   "production",
