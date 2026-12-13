@@ -21,6 +21,9 @@ import { makeWireHost, type WireHost } from "./wire-host.ts";
 export { DEFAULT_PLUGIN_PORT } from "foreman/plugin-status";
 export const PLUGIN_RPC_PATH = "/rpc" as const;
 
+/** The node a view's frame events name: its container, which the title bar's buttons belong to. */
+const CHROME_NODE = 0;
+
 /** What one canvas client has said of itself; each is the latest value. */
 interface ClientState {
   readonly focus: SubscriptionRef.SubscriptionRef<Option.Option<string>>;
@@ -47,6 +50,8 @@ export const pluginHandlers = (host: PluginHost) =>
       const open = new Map<string, WireHost>();
       // The room each open view's content has, by view id: a panel's own, so it lives as long as the view.
       const rooms = new Map<string, SubscriptionRef.SubscriptionRef<Option.Option<RoomView>>>();
+      // What each open view's close button does, by view id: the spec's `close`, for a view that has one.
+      const closers = new Map<string, Effect.Effect<void>>();
       let minted = 0;
       // What each connection's client has said of its camera and floor, by the RPC
       // server's client id. Focus, Selection, Floor, Camera and Actions are calls apart from Views, so
@@ -79,12 +84,14 @@ export const pluginHandlers = (host: PluginHost) =>
                 const room = yield* SubscriptionRef.make(Option.none<RoomView>());
                 open.set(id, wire);
                 rooms.set(id, room);
+                if (view.spec.close !== undefined) closers.set(id, view.spec.close);
                 send({
                   _tag: "Opened",
                   view: id,
                   slot: view.slot,
                   key,
                   title: view.spec.title,
+                  closable: view.spec.close !== undefined,
                 });
                 // Finalizers run last-in first: the view unmounts, then it closes.
                 yield* Scope.addFinalizer(
@@ -92,6 +99,7 @@ export const pluginHandlers = (host: PluginHost) =>
                   Effect.sync(() => {
                     open.delete(id);
                     rooms.delete(id);
+                    closers.delete(id);
                     send({ _tag: "Closed", view: id });
                   }),
                 );
@@ -163,8 +171,13 @@ export const pluginHandlers = (host: PluginHost) =>
             Effect.flatMap((state) => SubscriptionRef.set(state.actions, actions)),
           ),
         Status: () => host.status,
-        Event: ({ view, node, event, payload }) =>
-          Effect.sync(() => open.get(view)?.event(node, event, payload) ?? false),
+        Event: ({ view, node, event, payload }) => {
+          // The title bar is the canvas's, not the plugin's tree: its close button is an event on node 0 that no node listens for.
+          const close = node === CHROME_NODE && event === "close" ? closers.get(view) : undefined;
+          return close !== undefined
+            ? close.pipe(Effect.as(true))
+            : Effect.sync(() => open.get(view)?.event(node, event, payload) ?? false);
+        },
       });
     }),
   );

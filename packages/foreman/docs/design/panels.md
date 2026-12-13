@@ -307,7 +307,12 @@ or the one whose control has keyboard focus; it shows a focus outline. Two
 canvas actions reach it: one opens the active panel's Move to menu, one makes
 the next panel active. A third action resets the layout to the defaults, like
 JetBrains' "Restore Default Layout" [Layouts]. The keys are bound in
-`keys.json` like every canvas action, and the keys table lists them.
+`keys.json` like every canvas action, and the keys table lists them. The
+defaults are `<prefix> m` (`panel_move_to`), `<prefix> n` (`panel_next`) and
+`<prefix> shift+r` (`panels_reset`). "Next" walks the shown panels: the edge
+panels in layout order, then the floats. A panel that draws nothing is not
+shown, so it is never active. The menu offers Left, Right and Float; Float keeps
+the rectangle the panel has.
 
 ### Divider resize
 
@@ -526,8 +531,8 @@ What changes for plugins:
   `hud.bottom`, `hud.float`) name a default place.
 - **A view's spec** gains `title` (required for a panel slot: the title bar,
   the tab and the Move to menu show it, even while the panel draws nothing)
-  and an optional `close` effect. `viewOf` and `viewFor` take both with the
-  name and slot.
+  and an optional `close` effect. `viewOf` and `viewFor` take `title` after
+  the name and slot, and `close` as an optional last argument.
 - **`Opened`** carries `key`, `title` and `closable` beside `view` and `slot`.
 - **Close.** The title bar's close button sends a `close` event on node 0. The
   plugin host runs the spec's `close`, which sets the plugin's own open state.
@@ -604,7 +609,7 @@ release floats, so floating comes before the extra edges, stacks and tabs.
 1. **Tracer: drag to the other side, saved.** The plugin host sends the panel
    key and title in `Opened`. The canvas draws a title bar, with the title
    only, on the side-edge panels (no close button yet, so a plugin's own Close
-   button is not doubled); a drag moves a panel to the end of the left or right
+   button was not doubled); a drag moves a panel to the end of the left or right
    edge. The layout part of the floor layout file, its canonical decode, the
    `move` edit on both sides and the fixture's `decode` and `apply` parts are
    built, and the canvas reads the layout back at start. The side edge sizes
@@ -619,7 +624,7 @@ release floats, so floating comes before the extra edges, stacks and tabs.
    edits. The `panel` element's `floating` prop goes; the task graph lays out
    to its room. The tasks panel (List and Graph in one panel) needs this
    slice, because it floats by default.
-4. **Move to, keyboard and the close button.** The menu (with the targets that
+4. **Move to, keyboard and the close button** (built). The menu (with the targets that
    exist so far), the active panel, the three canvas actions (open the menu,
    next panel, reset the layout, with the `reset` edit), the frame's close
    button and the spec's `close`. Plugins drop their own Close buttons in the
@@ -642,8 +647,8 @@ task graph the fleet publishes), one filter and one selection. It shows the
 camera's project and the projects the operator pins, or every project when
 neither names a known one. A row or a node only selects. Until the task detail
 panel exists, the list's edit form stays below the view and serves both. It
-floats by default and starts open; the top bar's button and its own Close
-button close it until slice 4 gives every panel a frame close button. Its
+floats by default and starts open; the top bar's button and the frame's close
+button close it. Its
 panel key is `tasks/tasks`; a saved layout that names the old
 `task-list/task-list` or `tech-tree/tech-tree` keys keeps them, and no panel
 claims them.

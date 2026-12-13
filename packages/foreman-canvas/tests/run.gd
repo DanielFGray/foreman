@@ -895,6 +895,10 @@ func panel_layout_tests() -> void:
 	check("a float larger than the window is drawn inside it, at the least size or the window's", PanelLayout.float_rect({ "x": 0.95, "y": 0.95, "w": 0.01, "h": 0.01 }, Vector2(1600, 1000)) == Rect2(1440, 904, 160, 96) and PanelLayout.float_rect({ "x": 0.0, "y": 0.0, "w": 2.0, "h": 2.0 }, Vector2(100, 50)) == Rect2(0, 0, 100, 50))
 	check("a float's clamp is not written back: the saved shares stay what the operator set", PanelLayout.shares_of(Rect2(400, 500, 400, 250), Vector2(1600, 1000)) == { "x": 0.25, "y": 0.5, "w": 0.25, "h": 0.25 })
 	check("an edge with no size reads the default", PanelLayout.size_of(PanelLayout.empty(), "left") < 0.0)
+	check("Move to a side edge docks at the end of it", PanelLayout.move_to("a/x", "right", Rect2(10, 20, 300, 200), Vector2(1600, 1000)) == [{ "_tag": "Move", "key": "a/x", "to": { "_tag": "Dock", "edge": "right" } }])
+	check("Move to Float floats at the rectangle the panel has, as shares of the window", PanelLayout.move_to("a/x", "float", Rect2(160, 100, 400, 300), Vector2(1600, 1000)) == [{ "_tag": "Move", "key": "a/x", "to": { "_tag": "Float", "x": 0.1, "y": 0.1, "w": 0.25, "h": 0.3 } }])
+	check("Move to Float keeps the rectangle inside the window and no smaller than the least", PanelLayout.move_to("a/x", "float", Rect2(1500, 950, 20, 20), Vector2(1600, 1000)) == [{ "_tag": "Move", "key": "a/x", "to": { "_tag": "Float", "x": 1440.0 / 1600.0, "y": 904.0 / 1000.0, "w": 160.0 / 1600.0, "h": 96.0 / 1000.0 } }])
+	check("the menu's places are the ones the layout can apply", PanelLayout.MOVE_TO.all(func(m): return PanelLayout.apply(PanelLayout.empty(), PanelLayout.move_to("a/x", m["place"], Rect2(0, 0, 300, 200), Vector2(1600, 1000))[0]) != PanelLayout.empty()))
 	check("an edge size reads back", is_equal_approx(PanelLayout.size_of(PanelLayout.apply(PanelLayout.empty(), { "_tag": "EdgeSize", "edge": "right", "size": 0.25 }), "right"), 0.25))
 
 
@@ -912,9 +916,9 @@ func plugin_tests() -> void:
 		if d.has("error"):
 			check("fixture frame decodes", false, d["error"])
 	check("every recorded frame decodes against the contract", decoded)
-	check("a frame the contract refuses is refused", Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "hud.middle", "key": "card/test", "title": "Card" }).has("error"))
-	check("a world slot decodes against the contract", not Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "world.project:demo", "key": "card/test", "title": "Card" }).has("error"))
-	check("a world slot with no project is refused", Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "world.other:demo", "key": "card/test", "title": "Card" }).has("error"))
+	check("a frame the contract refuses is refused", Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "hud.middle", "key": "card/test", "title": "Card", "closable": false }).has("error"))
+	check("a world slot decodes against the contract", not Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "world.project:demo", "key": "card/test", "title": "Card", "closable": false }).has("error"))
+	check("a world slot with no project is refused", Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "world.other:demo", "key": "card/test", "title": "Card", "closable": false }).has("error"))
 	check("an event the contract refuses is refused", JsonSchema.check({ "view": "v", "node": 1.5, "event": "click", "payload": {} }, Contract.schema_of("PluginEvent")) != "")
 
 	# The recorded session, frame by frame: the Control tree after each one.
@@ -1129,7 +1133,7 @@ func plugin_vocabulary_tests() -> void:
 	var world_plugins = load("res://src/plugins.gd").new()
 	var world := Node2D.new()
 	world_plugins.world = world
-	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#1", "slot": "world.project:demo", "key": "card/test", "title": "Card" })
+	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#1", "slot": "world.project:demo", "key": "card/test", "title": "Card", "closable": false })
 	check("a world slot's view opens in the world", world.get_child_count() == 1, world.get_child_count())
 	var holder: Node2D = world.get_child(0)
 	check("the world's holder is named for its project", holder.name == "World_demo", holder.name)
@@ -1139,7 +1143,7 @@ func plugin_vocabulary_tests() -> void:
 	world_plugins.set_floor([{ "name": "demo", "rect": Rect2(500, 600, 400, 300) }], {}, {}, {})
 	check("a world view follows its project's box", holder.position == Vector2(560, 630), holder.position)
 	# Two views of one project share the holder.
-	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#2", "slot": "world.project:demo", "key": "card/test", "title": "Card" })
+	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#2", "slot": "world.project:demo", "key": "card/test", "title": "Card", "closable": false })
 	check("two views of one project share the holder's list", world_plugins.world_list(holder).get_child_count() == 2, world_plugins.world_list(holder).get_child_count())
 	# A closed view leaves no empty holder behind.
 	world_plugins.apply({ "_tag": "Closed", "view": "card/demo#1" })

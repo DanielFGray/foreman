@@ -215,6 +215,21 @@
         "size"
        ],
        "additionalProperties": true
+      },
+      {
+       "type": "object",
+       "properties": {
+        "_tag": {
+         "type": "string",
+         "enum": [
+          "Reset"
+         ]
+        }
+       },
+       "required": [
+        "_tag"
+       ],
+       "additionalProperties": true
       }
      ]
     }

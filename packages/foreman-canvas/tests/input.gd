@@ -365,7 +365,7 @@ func hud_wheel_tests() -> void:
 		{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
 	]
 	for name in ["hud.left", "hud.right", "hud.bottom", "hud.top", "hud.overlay"]:
-		plugins._open({ "view": "wheel#1", "slot": name, "key": "wheel#1", "title": "wheel#1" })
+		plugins._open({ "view": "wheel#1", "slot": name, "key": "wheel#1", "title": "wheel#1", "closable": false })
 		var view = plugins.views["wheel#1"]
 		view.apply(patch)
 		await settle()
@@ -375,7 +375,7 @@ func hud_wheel_tests() -> void:
 		check("%s consumes Ctrl+wheel without overflow" % name, is_equal_approx(canvas.goal_zoom, zoom_before))
 		plugins._close("wheel#1")
 
-	plugins._open({ "view": "wheel#1", "slot": "hud.left", "key": "wheel#1", "title": "wheel#1" })
+	plugins._open({ "view": "wheel#1", "slot": "hud.left", "key": "wheel#1", "title": "wheel#1", "closable": false })
 	var tall = plugins.views["wheel#1"]
 	tall.apply(patch)
 	tall.root.custom_minimum_size.y = float(root.size.y) * 2.0
@@ -402,7 +402,7 @@ func hud_wheel_tests() -> void:
 func plugin_tests() -> void:
 	var plugins = canvas.plugins
 	var pressed := []
-	plugins._open({ "view": "p#1", "slot": "hud.overlay", "key": "p#1", "title": "p#1" })
+	plugins._open({ "view": "p#1", "slot": "hud.overlay", "key": "p#1", "title": "p#1", "closable": false })
 	var view = plugins.views["p#1"]
 	view.event.connect(func(_v, n, name, _payload): pressed.append([n, name]))
 	view.apply([
@@ -569,7 +569,7 @@ func keymap_tests() -> void:
 
 	# A plugin's chord is rebindable: keys.json named it before the view opened.
 	var fired := []
-	canvas.plugins._open({ "view": "q#1", "slot": "hud.overlay", "key": "q#1", "title": "q#1" })
+	canvas.plugins._open({ "view": "q#1", "slot": "hud.overlay", "key": "q#1", "title": "q#1", "closable": false })
 	var view = canvas.plugins.views["q#1"]
 	view.event.connect(func(_v, n, name, _payload): fired.append([n, name]))
 	view.apply([

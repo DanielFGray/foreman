@@ -44,6 +44,7 @@ func _init() -> void:
 	await edge_layout_tests()
 	await edge_grip_tests()
 	await panel_drag_tests()
+	await panel_menu_tests()
 	await focus_tests()
 	await zoom_tests(terminals)
 	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
@@ -200,7 +201,7 @@ func _stub_feed() -> GDScript:
 func edge_grip_tests() -> void:
 	var plugins = canvas.plugins
 	for at in [["l#1", "hud.left"], ["r#1", "hud.right"]]:
-		plugins._open({ "view": at[0], "slot": at[1], "key": at[0], "title": at[0] })
+		plugins._open({ "view": at[0], "slot": at[1], "key": at[0], "title": at[0], "closable": false })
 		plugins.views[at[0]].apply([
 			{ "_tag": "Create", "id": 1, "tag": "text" },
 			{ "_tag": "Text", "id": 2, "text": "a list" },
@@ -258,7 +259,7 @@ func focus_tests() -> void:
 	await fly_check("with no panel", none)
 	var expected := none
 	for slot in ["hud.left", "hud.right", "hud.bottom"]:
-		plugins._open({ "view": "focus#" + slot, "slot": slot, "key": "focus/" + slot, "title": "panel" })
+		plugins._open({ "view": "focus#" + slot, "slot": slot, "key": "focus/" + slot, "title": "panel", "closable": false })
 		plugins.views["focus#" + slot].apply([
 			{ "_tag": "Create", "id": 1, "tag": "text" },
 			{ "_tag": "Text", "id": 2, "text": "a panel" },
@@ -358,7 +359,7 @@ func panel_drag_tests() -> void:
 	var window: Vector2 = root.get_visible_rect().size
 	var views := [["a#1", "hud.left", "a/one", "One"], ["b#1", "hud.left", "b/two", "Two"], ["c#1", "hud.right", "c/three", "Three"]]
 	for v in views:
-		plugins._open({ "view": v[0], "slot": v[1], "key": v[2], "title": v[3] })
+		plugins._open({ "view": v[0], "slot": v[1], "key": v[2], "title": v[3], "closable": false })
 		plugins.views[v[0]].apply([
 			{ "_tag": "Create", "id": 1, "tag": "text" },
 			{ "_tag": "Text", "id": 2, "text": "body " + v[3] },
@@ -373,7 +374,7 @@ func panel_drag_tests() -> void:
 		return list.get_children().map(func(c): return plugins.views.values().filter(func(v): return v.root == c)[0].key)
 	var edits := []
 	plugins.panels_edited.connect(func(e): edits.append(e))
-	check("a panel on a side edge wears its title", plugins.views["a#1"]._bar.get_child(0).text == "One")
+	check("a panel on a side edge wears its title", plugins.views["a#1"]._bar.find_children("*", "Label", true, false)[0].text == "One")
 	check("a panel with no title wears no bar", PluginView.new("x", "hud.top")._bar == null)
 	check("an unlisted panel stands on its default edge, in key order", order.call(left) == ["a/one", "b/two"] and order.call(right) == ["c/three"], [order.call(left), order.call(right)])
 
@@ -444,6 +445,125 @@ func panel_drag_tests() -> void:
 	await float_tests(views)
 	for v in views:
 		plugins._close(v[0])
+	plugins.set_panels(null)
+	await settle()
+
+
+## A panel's title bar has a Move to button, and a close button when its plugin
+## gave a close handler. The close button sends a `close` event on node 0. The
+## Move to menu moves the panel to the edge or the float it names, with one edit;
+## the active panel is the one pressed or focused, wears an outline, and the
+## keyboard actions open its menu, pass to the next panel and reset the layout.
+## The menu's entries are chosen by `id_pressed`, which is what a click or Enter
+## on one emits; the arrow keys and Escape are the PopupMenu's own.
+func panel_menu_tests() -> void:
+	var plugins = canvas.plugins
+	var client := Node.new()
+	var script := GDScript.new()
+	script.source_code = "extends Node\nvar sent: Array = []\nfunc send_call(tag, payload) -> bool:\n\tsent.append([tag, payload])\n\treturn true\n"
+	script.reload()
+	client.set_script(script)
+	root.add_child(client)
+	plugins.client = client
+	var views := [["a#1", "hud.left", "a/one", "One", true], ["b#1", "hud.left", "b/two", "Two", false], ["c#1", "hud.right", "c/three", "Three", false], ["d#1", "hud.right", "d/four", "Four", false]]
+	for v in views:
+		plugins._open({ "view": v[0], "slot": v[1], "key": v[2], "title": v[3], "closable": v[4] })
+		# The last view draws nothing: it has no frame and takes no room.
+		if v[0] != "d#1":
+			plugins.views[v[0]].apply([
+				{ "_tag": "Create", "id": 1, "tag": "text" },
+				{ "_tag": "Text", "id": 2, "text": "body " + v[3] },
+				{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+				{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+			])
+	plugins.set_panels(null)
+	await settle()
+	var edits := []
+	plugins.panels_edited.connect(func(e): edits.append(e))
+	var order := func(list: Control) -> Array:
+		return list.get_children().map(func(c): return plugins.views.values().filter(func(v): return v.root == c)[0].key)
+	var click := func(button: Control) -> void:
+		var at := button.get_global_rect().get_center()
+		root.push_input(mouse_button(at, true))
+		root.push_input(mouse_button(at, false))
+
+	check("every panel's title bar has a Move to button", ["a#1", "b#1", "c#1"].all(func(id): return plugins.views[id]._bar.find_child("MoveTo", true, false) != null))
+	check("a panel whose plugin gave a close handler has a close button", plugins.views["a#1"]._bar.find_child("Close", true, false) != null)
+	check("a panel with no close handler has none", plugins.views["b#1"]._bar.find_child("Close", true, false) == null)
+	check("a view with no title bar has neither", PluginView.new("x", "hud.top")._bar == null)
+
+	click.call(plugins.views["a#1"]._bar.find_child("Close", true, false))
+	var closes: Array = client.sent.filter(func(call): return call[0] == "Event")
+	check("the close button sends one close event on node 0", closes.size() == 1 and closes[0][1] == { "view": "a#1", "node": 0, "event": "close", "payload": {} }, closes)
+	check("and changes no layout", edits.is_empty() and plugins.panels["edges"].is_empty(), edits)
+
+	# The menu: the button opens it under itself, with the places that exist.
+	var menu: PopupMenu = plugins._menu
+	click.call(plugins.views["a#1"]._bar.find_child("MoveTo", true, false))
+	check("the Move to button opens the menu for its panel", menu.visible and plugins._menu_key == "a/one", plugins._menu_key)
+	check("the menu offers the places the build has", range(menu.item_count).map(func(i): return menu.get_item_text(i)) == ["Left", "Right", "Float"])
+	check("opening it makes its panel the active one", plugins.active_key() == "a/one", plugins.active_key())
+	menu.id_pressed.emit(1)
+	await settle()
+	check("choosing Right docks the panel at the end of the right edge, with one edit", edits == [[{ "_tag": "Move", "key": "a/one", "to": { "_tag": "Dock", "edge": "right" } }]], edits)
+	check("the panel stands at the end of the listed panels on the right edge, before the unlisted ones", order.call(plugins._lists["hud.left"]) == ["b/two"] and order.call(plugins._lists["hud.right"]) == ["a/one", "c/three", "d/four"], [order.call(plugins._lists["hud.left"]), order.call(plugins._lists["hud.right"])])
+	edits.clear()
+	plugins._open_menu(Vector2(100, 100), "a/one")
+	menu.id_pressed.emit(1)
+	await settle()
+	check("choosing the edge the panel is on again changes nothing and sends nothing", edits.is_empty(), edits)
+	plugins._open_menu(Vector2(100, 100), "b/two")
+	menu.id_pressed.emit(2)
+	await settle()
+	var float_edit: Dictionary = edits[0][0] if not edits.is_empty() else {}
+	check("choosing Float floats the panel at the rectangle it had", edits.size() == 1 and float_edit.get("to", {}).get("_tag") == "Float" and plugins._frames.has("b/two"), edits)
+	menu.hide()
+
+	# The active panel: the one pressed. It wears an outline, and one that
+	# draws nothing is never active.
+	var press_in := func(key: String) -> void:
+		var at: Vector2 = plugins._view_of(key).root.get_global_rect().get_center()
+		root.push_input(mouse_button(at, true))
+		root.push_input(mouse_button(at, false))
+	press_in.call("c/three")
+	check("a press in a panel makes it active", plugins.active_key() == "c/three", plugins.active_key())
+	check("the outline stands on the active panel", plugins._outline.visible and plugins._outline.get_global_rect().is_equal_approx(plugins.views["c#1"].root.get_global_rect()), plugins._outline.get_global_rect())
+	check("a panel that draws nothing is not shown, so never active", not plugins._is_shown("d/four") and not plugins._shown_keys().has("d/four"), plugins._shown_keys())
+	check("the panels stand in order: edges first, then floats", plugins._shown_keys() == ["a/one", "c/three", "b/two"], plugins._shown_keys())
+	plugins.next_panel()
+	check("next panel passes to the one after it", plugins.active_key() == "b/two", plugins.active_key())
+	plugins.next_panel()
+	plugins.next_panel()
+	check("and wraps round to the first", plugins.active_key() == "c/three", plugins.active_key())
+	check("the keymap action is the same call", canvas.keymap["actions"].any(func(a): return a["name"] == "panel_next"))
+	canvas.run_command("panel_next", {})
+	check("the action passes to the next panel", plugins.active_key() == "b/two", plugins.active_key())
+
+	# The keyboard: the action opens the active panel's menu, under its title bar.
+	menu.hide()
+	canvas.run_command("panel_move_to", {})
+	check("the open-menu action opens the active panel's menu", menu.visible and plugins._menu_key == "b/two", plugins._menu_key)
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	root.push_input(escape)
+	await settle()
+	check("Escape closes the menu and changes nothing", not menu.visible and edits.size() == 1, edits)
+
+	# Reset puts every panel back at its default and sends one edit.
+	edits.clear()
+	canvas.run_command("panels_reset", {})
+	await settle()
+	check("the reset action sends one reset edit", edits == [[{ "_tag": "Reset" }]], edits)
+	check("every panel is back at its default place", plugins.panels["edges"].is_empty() and not plugins.panels.has("floating") and order.call(plugins._lists["hud.left"]) == ["a/one", "b/two"] and order.call(plugins._lists["hud.right"]) == ["c/three", "d/four"] and plugins._frames.is_empty(), plugins.panels)
+	edits.clear()
+	canvas.run_command("panels_reset", {})
+	check("a reset of a layout that is the default sends nothing", edits.is_empty(), edits)
+
+	for v in views:
+		plugins._close(v[0])
+	plugins.client = null
+	client.queue_free()
 	plugins.set_panels(null)
 	await settle()
 
@@ -550,12 +670,12 @@ func float_tests(views: Array) -> void:
 	# A closed float releases its holder.
 	plugins._close("a#1")
 	check("a closed panel's holder goes", not plugins._frames.has("a/one"))
-	plugins._open({ "view": "a#2", "slot": "hud.left", "key": "a/one", "title": "One" })
+	plugins._open({ "view": "a#2", "slot": "hud.left", "key": "a/one", "title": "One", "closable": false })
 	check("a panel that mounts again floats where the layout puts it", plugins._frames.has("a/one"))
 	plugins._close("a#2")
 	plugins.set_panels(null)
 	await settle()
-	plugins._open({ "view": "a#1", "slot": "hud.left", "key": "a/one", "title": "One" })
+	plugins._open({ "view": "a#1", "slot": "hud.left", "key": "a/one", "title": "One", "closable": false })
 	plugins.views["a#1"].apply([
 		{ "_tag": "Create", "id": 1, "tag": "text" },
 		{ "_tag": "Text", "id": 2, "text": "body One" },
@@ -673,9 +793,9 @@ func edge_layout_tests() -> void:
 		words.append({ "_tag": "Text", "id": 200 + i, "text": "meter %d" % i })
 		words.append({ "_tag": "Insert", "parent": 100 + i, "id": 200 + i, "before": null })
 		words.append({ "_tag": "Insert", "parent": 1, "id": 100 + i, "before": null })
-	plugins._open({ "view": "bar#1", "slot": "hud.top", "key": "bar#1", "title": "bar#1" })
+	plugins._open({ "view": "bar#1", "slot": "hud.top", "key": "bar#1", "title": "bar#1", "closable": false })
 	plugins.views["bar#1"].apply([{ "_tag": "Create", "id": 1, "tag": "flow" }, { "_tag": "Insert", "parent": 0, "id": 1, "before": null }] + words)
-	plugins._open({ "view": "long#1", "slot": "hud.left", "key": "long#1", "title": "long#1" })
+	plugins._open({ "view": "long#1", "slot": "hud.left", "key": "long#1", "title": "long#1", "closable": false })
 	plugins.views["long#1"].apply([
 		{ "_tag": "Create", "id": 1, "tag": "text" },
 		{ "_tag": "Text", "id": 2, "text": "a row whose text runs on ".repeat(12) },
@@ -701,7 +821,7 @@ func edge_layout_tests() -> void:
 	var bottom: Rect2 = plugins._slots["hud.bottom"].get_global_rect()
 	check("the side lists stand between the top and bottom bars", left.position.y >= top.end.y and right.position.y >= top.end.y and left.end.y <= bottom.position.y + 1.0, [left, right, top, bottom])
 	# A line whose subject runs past the list cuts it, and keeps its figure.
-	plugins._open({ "view": "row#1", "slot": "hud.left", "key": "row#1", "title": "row#1" })
+	plugins._open({ "view": "row#1", "slot": "hud.left", "key": "row#1", "title": "row#1", "closable": false })
 	plugins.views["row#1"].apply([
 		{ "_tag": "Create", "id": 1, "tag": "line" },
 		{ "_tag": "Prop", "id": 1, "name": "mark", "value": "status_blocked" },
@@ -725,7 +845,7 @@ func edge_layout_tests() -> void:
 	plugins._close("row#1")
 	# Command cells in a flow stand as a grid: one width each, framed, their
 	# keys before their text, a long text cut; `keys` taken back makes a plain button.
-	plugins._open({ "view": "cells#1", "slot": "hud.bottom", "key": "cells#1", "title": "cells#1" })
+	plugins._open({ "view": "cells#1", "slot": "hud.bottom", "key": "cells#1", "title": "cells#1", "closable": false })
 	var cells := [{ "_tag": "Create", "id": 1, "tag": "flow" }, { "_tag": "Insert", "parent": 0, "id": 1, "before": null }]
 	for i in 3:
 		cells.append_array([

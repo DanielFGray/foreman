@@ -236,8 +236,11 @@ func tasks_check() -> void:
 			var path := folder.path_join(title.to_lower() + ".png")
 			check("save " + path, root.get_texture().get_image().save_png(path) == OK)
 	check("the tasks panel floats by default, with no dock button", tasks_button("Dock") == null and tasks_button("Float") == null)
-	click(tasks_button("Close"))
-	check("Close hides the tasks panel", await wait_for(func(): return true if not tasks_shown() else null) != null)
+	check("the plugin draws no Close button of its own", tasks_button("Close") == null)
+	var close = canvas.plugins.views.values().filter(func(v): return v.view_id.begins_with("tasks/tasks#"))[0]._bar.find_child("Close", true, false)
+	check("the frame's title bar has the close button", close != null and window().encloses(close.get_global_rect()), close)
+	click(close)
+	check("the close button hides the tasks panel", await wait_for(func(): return true if not tasks_shown() else null) != null)
 	click(trigger)
 	check("the top bar's button opens it again", await wait_for(func(): return true if tasks_shown() else null) != null)
 

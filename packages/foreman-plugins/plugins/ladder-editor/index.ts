@@ -47,7 +47,6 @@ type Editor = LadderBoard["Service"];
 
 const Message = UiSchema.TaggedEnum({
   Visible: { open: Schema.Boolean },
-  Toggled: {},
   Loaded: { view: LadderView, note: Schema.String },
   Failed: { reason: Schema.String },
   Picked: { index: Schema.Int },
@@ -74,12 +73,6 @@ export const LadderEditorPanel = (options: {
     editor.read.pipe(
       Effect.map((view) => Message.Loaded({ view, note: "" })),
       failed,
-    ),
-  );
-
-  const Toggle = Command.make("Toggle", { args: {} }, () =>
-    SubscriptionRef.modify(options.open, (open) => [!open, !open] as const).pipe(
-      Effect.map((open) => Message.Visible({ open })),
     ),
   );
 
@@ -151,7 +144,6 @@ export const LadderEditorPanel = (options: {
       return Message.match(message, {
         Visible: ({ open }) =>
           open && !model.open ? $.evolve({ open }).run(Load.make({})) : $.evolve({ open }),
-        Toggled: () => $.run(Toggle.make({})),
         Loaded: ({ view, note }) =>
           $.evolve({
             view,
@@ -187,7 +179,6 @@ export const LadderEditorPanel = (options: {
       ),
     ],
     view: (h, model) => {
-      const toggle = h.button().on("click", Message.Toggled()).children("close ladder");
       const view = model.view;
       if (!model.open || view === null) return h.stack();
 
@@ -222,7 +213,6 @@ export const LadderEditorPanel = (options: {
             } satisfies Edit);
       return h
         .panel(
-          toggle,
           h
             .list()
             .items(rows.map((row) => row.text))
@@ -333,7 +323,13 @@ export default definePlugin({
         run: SubscriptionRef.set(open, true).pipe(Effect.as(Option.none())),
       });
       yield* context.view(
-        viewOf("ladder-editor", "hud.right", "Ladder", LadderEditorPanel({ editor, open })),
+        viewOf(
+          "ladder-editor",
+          "hud.right",
+          "Ladder",
+          LadderEditorPanel({ editor, open }),
+          SubscriptionRef.set(open, false),
+        ),
       );
       yield* panels.list({ key: "ladder-editor", label: "ladder", open });
     }),
