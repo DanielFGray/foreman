@@ -105,6 +105,7 @@ func run() -> void:
 		check("a pin button acts on nothing once its card is gone", pinned.is_empty(), str(pinned))
 
 	await keys_check()
+	await offers_check()
 	await tasks_check()
 	finish()
 
@@ -197,6 +198,26 @@ func dashboard_check() -> void:
 		var header: float = canvas.plugins.world_headers().get("demo", 0.0)
 		var padding: float = 2 * preload("res://src/floor_plan.gd").PROJECT_HEADER_Y
 		check("reconnects leave a single card's header", height > 0 and is_equal_approx(header, height / canvas.zoom + padding), [header, height])
+
+
+## The status moves a plugin offers on a selected task stand on the command
+## card: one the tracker cannot make is greyed and does nothing when pressed,
+## one it can make runs.
+func offers_check() -> void:
+	canvas.apply_selection({ "_tag": "Task", "id": "ts-offer", "project": "demo" })
+	var start = await wait_for(func(): return button("status: start"))
+	check("a selected task's offers are buttons on the command card", start != null, labels())
+	if start == null:
+		return
+	var propose = button("status: propose")
+	check("a move the tracker cannot make is shown greyed", propose != null and propose.disabled and not start.disabled)
+	await settle_layout()
+	check("the offers fit the window", window().encloses(start.get_global_rect()) and (propose == null or window().encloses(propose.get_global_rect())), start.get_global_rect())
+	if propose != null:
+		click(propose)
+	click(start)
+	check("an offer that can run does", await wait_for(func(): return label("ran status: start")) != null, labels())
+	check("a greyed one does not", label("ran status: propose") == null, labels())
 
 
 func tasks_button(title: String):

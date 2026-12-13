@@ -9,6 +9,7 @@ const offer = (key: string): Offer => ({
   target: { _tag: "Project", name: "demo" },
   confirm: false,
   needsNotes: false,
+  disabled: false,
   run: () => Effect.succeed(said(key)),
 });
 

@@ -16,6 +16,7 @@ import { NO_CANVAS, viewFor } from "../../src/views.ts";
 import { makeWireHost, type WireNode } from "../../src/wire-host.ts";
 import { sample } from "../tasks/sample.ts";
 import { TaskDetail } from "./index.ts";
+import { statusOffers, supportsOf } from "./offers.ts";
 
 beforeAll(() => Effect.runPromise(seedLadder(world.tasksDb)));
 
@@ -208,22 +209,10 @@ describe("the task detail panel", () => {
         labels: ["docs", "urgent"],
       });
 
-      // Dispatch: the panel shows the off step first, asks to confirm, then
-      // dispatches through the operator's override, which reaches the (idle) fleet.
-      await untilTrue(() => panel.texts().includes("the author step is off for this task"));
-      await panel.click("dispatch");
-      await untilTrue(() =>
-        panel.texts().includes("the author step is off for this task; dispatch anyway?"),
-      );
-      await panel.click("confirm dispatch");
-      await untilTrue(() => panel.texts().some((line) => line.includes("this fleet is idle")));
-
-      // Moves: the ones the status allows are enabled, the rest are not.
-      expect(panel.prop(panel.button("propose")!.id, "disabled")).toBe(false);
-      expect(panel.prop(panel.button("open")!.id, "disabled")).toBe(true);
-      await panel.click("propose");
-      await untilTrue(() => panel.texts().includes(`${id}: propose`));
-      expect((await Effect.runPromise(board.tasks("demo")))[0]!.status).toBe("proposed");
+      // The panel shows facts: the status moves and the dispatch are the command card's.
+      for (const title of ["dispatch", "propose", "open", "start", "done", "cancel", "draft"]) {
+        expect(panel.button(title)).toBeUndefined();
+      }
 
       // Fly to the task, then close from the frame: the panel draws nothing until a task is picked.
       await panel.click("Fly to task");
@@ -233,6 +222,74 @@ describe("the task detail panel", () => {
       await untilTrue(() => panel.button("Fly to task") === undefined);
       await panel.pick(id);
       await untilTrue(() => panel.button("Fly to task") !== undefined);
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+  });
+
+  test("the status offers move a task and dispatch it past a held step, through the real board", async () => {
+    const scope = Scope.makeUnsafe();
+    try {
+      const board = await boardOn(scope);
+      world.writePolicy((policy) => setProjectStep(policy, "demo", "author", "off"));
+      const id = await createTask(board, "offered moves");
+      const offersNow = async (tracker: TaskBoard["Service"] = board) => {
+        const nodes = (await Effect.runPromise(board.tasks("demo")))
+          .filter((task) => task.id === id)
+          .map((task) => ({
+            ...sample[0]!,
+            id: task.id,
+            project: task.project,
+            status: task.status,
+          }));
+        const supports = await Effect.runPromise(supportsOf(tracker, nodes));
+        return statusOffers(nodes, supports, tracker);
+      };
+      const named = async (label: string) => (await offersNow()).find((o) => o.label === label)!;
+
+      // A queued task offers the moves its status allows, and its dispatch.
+      const labels = (await offersNow()).map((offer) => offer.label);
+      expect(labels).toContain("status: propose");
+      expect(labels).toContain("dispatch");
+      expect(labels).not.toContain("status: open");
+
+      // The policy holds the author step: the dispatch says so before it runs, then runs through the override.
+      const dispatch = await named("dispatch");
+      expect(await Effect.runPromise(dispatch.warn!)).toBe(
+        "the author step is off for this task; dispatch anyway?",
+      );
+      const sent = await Effect.runPromiseExit(dispatch.run(""));
+      expect(Exit.isFailure(sent) && String(sent.cause)).toContain("this fleet is idle");
+
+      const done = await Effect.runPromise((await named("status: propose")).run(""));
+      expect(done.note).toBe(`${id}: propose`);
+      const tasks = await Effect.runPromise(board.tasks("demo"));
+      expect(tasks.find((task) => task.id === id)?.status).toBe("proposed");
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+  });
+
+  test("greys a status move its tracker cannot make", async () => {
+    const scope = Scope.makeUnsafe();
+    try {
+      const board = await boardOn(scope);
+      const id = await createTask(board, "narrow tracker");
+      const narrow: TaskBoard["Service"] = {
+        ...board,
+        supports: () => Effect.succeed({ fields: ["labels"], moves: ["open", "start"] }),
+      };
+      const node = { ...sample[0]!, id, project: "demo", status: "open" as const };
+      const supports = await Effect.runPromise(supportsOf(narrow, [node]));
+      const offers = statusOffers([node], supports, narrow);
+      expect(Object.fromEntries(offers.map((offer) => [offer.label, offer.disabled]))).toEqual({
+        "status: start": false,
+        "status: done": true,
+        "status: cancel": true,
+        "status: propose": true,
+        "status: draft": true,
+        dispatch: false,
+      });
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
@@ -257,7 +314,6 @@ describe("the task detail panel", () => {
       expect(panel.prop(panel.field("input", "labels, comma separated")!.id, "disabled")).toBe(
         false,
       );
-      expect(panel.prop(panel.button("propose")!.id, "disabled")).toBe(true);
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }

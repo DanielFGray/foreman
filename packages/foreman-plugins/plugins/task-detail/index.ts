@@ -7,14 +7,13 @@
  * Every field the project's tracker supports is edited where it stands and
  * saved on its own: a text field shows its own save and revert buttons once it
  * differs from the task, and the priority saves when picked. A field the
- * tracker cannot change is greyed out, and the panel says why. The status
- * moves and the dispatch are the tracker's writes too, and are greyed the same
- * way. The log is read every few seconds while the task is selected (a GitHub or
+ * tracker cannot change is greyed out, and the panel says why. The log is read every few seconds while the task is selected (a GitHub or
  * Linear project reads it over the network, so the period is not shorter), and
  * the task is read again when the fleet's graph says it changed.
  *
- * The actions on a running task (kill, reject, intervene) are the command
- * card's buttons: this plugin offers them (`offers.ts`) and draws none.
+ * Every action on a task (the status moves, dispatch, and a running task's
+ * kill, reject and intervene) is a command-card button: this plugin offers
+ * them (`offers.ts`) and draws none.
  * The frame's close button hides the panel (the plugin's own open state); the
  * canvas's selection stays, and the next task picked shows the panel again.
  */
@@ -29,23 +28,20 @@ import { elapsedText } from "../../src/duration.ts";
 import { Factory, Graph, TaskActions, TaskGraphs } from "../../src/foreman-client.ts";
 import { Tracker } from "../../src/foreman-tracker.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
-import { PanToTask, Select, viewFor, type CanvasSink } from "../../src/views.ts";
+import { PanToTask, viewFor, type CanvasSink } from "../../src/views.ts";
 import { component, type Tags } from "../../src/vocabulary.ts";
 import { Offers } from "../command-card/offers.ts";
-import { offersOf } from "./offers.ts";
+import { offersOf, statusOffers, supportsOf } from "./offers.ts";
 import {
-  MOVES,
   PRIORITIES,
   TEXT_FIELDS,
   fieldEnabled,
   greyedReason,
   dirtyEdits,
   isDirty,
-  moveEnabled,
   parseLabels,
   shownOf,
   type Edits,
-  type Move,
   type TextField,
 } from "./state.ts";
 
@@ -56,12 +52,10 @@ const LOG_LINES = 40;
 
 const Field = S.Literals(TEXT_FIELDS);
 const Picked = S.Struct({ id: S.String, project: S.String });
-/** The selected task as its tracker holds it, what its tracker supports, and what holds its next step. */
+/** The selected task as its tracker holds it, and what its tracker supports. */
 const Detail = S.Struct({
   task: BoardTask,
   support: Support,
-  /** What the policy holds the task's next step with, as a sentence, or null. */
-  hold: S.NullOr(S.String),
 });
 
 const Message = UiSchema.TaggedEnum({
@@ -79,8 +73,6 @@ const Message = UiSchema.TaggedEnum({
   Save: { field: Field },
   Revert: { field: Field },
   PickPriority: { index: S.Int },
-  Move: { move: S.Literals(MOVES) },
-  Dispatch: {},
   Fly: {},
   /** The frame's close button hid the panel, or a pick showed it again. */
   Visible: { open: S.Boolean },
@@ -105,8 +97,6 @@ const Model = S.Struct({
   reads: S.Int,
   /** The selected task's node in the last graph, as text: a change reads the task again. */
   seen: S.String,
-  /** Whether the operator has been asked to confirm dispatching past `detail.hold`. */
-  confirming: S.Boolean,
   busy: S.Boolean,
   note: S.String,
 });
@@ -114,15 +104,7 @@ type Model = typeof Model.Type;
 
 type Board = Pick<
   TaskBoard["Service"],
-  | "tasks"
-  | "supports"
-  | "hold"
-  | "logs"
-  | "edit"
-  | "setPriority"
-  | "setLabels"
-  | "move"
-  | "dispatch"
+  "tasks" | "supports" | "logs" | "edit" | "setPriority" | "setLabels"
 >;
 
 const cleared = {
@@ -130,7 +112,6 @@ const cleared = {
   edits: {},
   log: [],
   seen: "",
-  confirming: false,
   busy: false,
   note: "",
 };
@@ -159,11 +140,10 @@ export function TaskDetail(
     Effect.all({
       tasks: board.tasks(project),
       support: board.supports(project),
-      hold: board.hold(id),
     }).pipe(
-      Effect.map(({ tasks, support, hold }) => {
+      Effect.map(({ tasks, support }) => {
         const task = tasks.find((candidate) => candidate.id === id);
-        return task === undefined ? null : { task, support, hold: Option.getOrNull(hold) };
+        return task === undefined ? null : { task, support };
       }),
     );
 
@@ -207,37 +187,8 @@ export function TaskDetail(
       ),
   );
 
-  const Step = Command.make(
-    "TaskDetailMove",
-    { args: { id: S.String, project: S.String, move: S.Literals(MOVES), read: S.Int } },
-    ({ id, project, move, read: number }) =>
-      board.move(id, move).pipe(
-        Effect.andThen(read(id, project)),
-        Effect.map((detail) =>
-          Message.Loaded({ id, detail, note: `${id}: ${move}`, read: number }),
-        ),
-        failed,
-      ),
-  );
-
   const Show = Command.make("TaskDetailShow", { args: {} }, () =>
     SubscriptionRef.set(sources.open, true).pipe(Effect.as(Message.Visible({ open: true }))),
-  );
-
-  const Send = Command.make(
-    "TaskDetailDispatch",
-    { args: { id: S.String, project: S.String, read: S.Int } },
-    ({ id, project, read: number }) =>
-      board.dispatch(id).pipe(
-        Effect.andThen(({ rung }) =>
-          read(id, project).pipe(
-            Effect.map((detail) =>
-              Message.Loaded({ id, detail, note: `dispatched ${id} on ${rung}`, read: number }),
-            ),
-          ),
-        ),
-        failed,
-      ),
   );
 
   return component({
@@ -288,12 +239,11 @@ export function TaskDetail(
             : $.evolve({
                 detail: loaded,
                 edits: loaded === null ? m.edits : dirtyEdits(loaded.task, m.edits),
-                confirming: false,
                 busy: false,
                 note: note === "" ? m.note : note,
               }),
         Logged: ({ id, lines }) => (sameTask(id) ? $.evolve({ log: lines }) : m),
-        Failed: ({ reason }) => $.evolve({ note: reason, busy: false, confirming: false }),
+        Failed: ({ reason }) => $.evolve({ note: reason, busy: false }),
         Typed: ({ field, value }) => $.evolve({ edits: { ...m.edits, [field]: value } }),
         Revert: ({ field }) =>
           $.evolve({
@@ -324,23 +274,6 @@ export function TaskDetail(
                   read: next,
                 }),
               ),
-        Move: ({ move }) =>
-          detail === null || m.busy || !moveEnabled(detail.task, detail.support, move)
-            ? m
-            : $.evolve({ busy: true, reads: next }).run(
-                Step.make({ id: detail.task.id, project: detail.task.project, move, read: next }),
-              ),
-        Dispatch: () =>
-          detail === null || m.busy || detail.task.status !== "open"
-            ? m
-            : detail.hold !== null && !m.confirming
-              ? $.evolve({ confirming: true, note: `${detail.hold}; dispatch anyway?` })
-              : $.evolve({
-                  confirming: false,
-                  busy: true,
-                  reads: next,
-                  note: `dispatching ${detail.task.id}`,
-                }).run(Send.make({ id: detail.task.id, project: detail.task.project, read: next })),
         Fly: () =>
           detail === null
             ? m
@@ -443,7 +376,6 @@ export function TaskDetail(
                 textField(h, m, task, support, "definitionOfDone"),
                 priority(h, m, task, support),
                 textField(h, m, task, support, "labels"),
-                actions(h, m, task, support, m.detail?.hold ?? null),
               ]),
           h.text(m.note).role("muted"),
           h.text("log"),
@@ -524,26 +456,6 @@ function priority(h: DetailTags, m: Model, task: Task, support: Supported) {
     .gap(4);
 }
 
-/** The status moves, and the dispatch the operator's override sends. */
-function actions(h: DetailTags, m: Model, task: Task, support: Supported, hold: string | null) {
-  return h
-    .stack(
-      h.flow(
-        ...MOVES.map((move: Move) =>
-          button(h, move, Message.Move({ move }), m.busy || !moveEnabled(task, support, move)),
-        ),
-      ),
-      button(
-        h,
-        m.confirming ? "confirm dispatch" : "dispatch",
-        Message.Dispatch(),
-        task.status !== "open" || m.busy,
-      ),
-      hold !== null && !m.confirming ? h.text(hold).role("muted") : null,
-    )
-    .gap(6);
-}
-
 export default definePlugin({
   id: "task-detail",
   inject: {
@@ -555,8 +467,19 @@ export default definePlugin({
   },
   activate: (context, { board, graph, factory, actions, offers }) =>
     Effect.gen(function* () {
-      // The row actions of a running task are the command card's buttons, not this panel's.
+      // Every action on a task is a command-card button, not this panel's: a running task's
+      // row actions, and the status moves and dispatch of any task.
       yield* offers.offer(factory.pipe(Stream.map((view) => offersOf(view, actions))));
+      yield* offers.offer(
+        graph.pipe(
+          Stream.mapEffect((nodes) =>
+            supportsOf(board, nodes).pipe(
+              Effect.map((supports) => statusOffers(nodes, supports, board)),
+            ),
+          ),
+          Stream.catchCause(() => Stream.empty),
+        ),
+      );
       const open = yield* SubscriptionRef.make(true);
       yield* context.view(
         viewFor(

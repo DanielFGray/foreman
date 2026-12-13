@@ -44,6 +44,7 @@ export const openOffers = (
       target: { _tag: "Project", name: project.project },
       confirm: false,
       needsNotes: false,
+      disabled: false,
       run: () =>
         opening(project, program, open).pipe(
           Effect.map((address) => ({

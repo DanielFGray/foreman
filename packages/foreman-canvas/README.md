@@ -272,7 +272,7 @@ leave gaps.
 The two views share one filter (search, status, label, priority, epic, hide done)
 and one selection. A click on a row or a node only selects the task; its edit form
 stands below the view: title, description, definition of done, priority, labels,
-status moves and dispatch (a held step asks for a second click). **Fly to task**
+(status moves and dispatch are command-card buttons). **Fly to task**
 selects it on the floor and moves to its pipeline dot, or to its project when it
 has no dot. The form stays until the task detail panel takes it over.
 

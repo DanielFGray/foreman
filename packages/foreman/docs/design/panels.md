@@ -657,13 +657,13 @@ panel key `task-detail/task-detail`. It follows `canvas.selection` and draws
 only while the selection is a task, so a panel with no task takes no room. Each
 field the project's tracker supports (`TaskBoard.supports`) is edited in place
 and saved on its own; one the tracker cannot change is greyed, and the panel
-says so. The status moves and the dispatch sit in it too, as the tracker's
-writes. It reads the task again when the fleet's task graph changes it, and
+says so. It reads the task again when the fleet's task graph changes it, and
 reads the log every few seconds. The frame's close button hides it (the
 plugin's own open state) and leaves the canvas's selection; picking a task
-shows it again. The row actions of a running task (kill, reject,
-intervene) stay on the command card: the detail panel offers them to it
-(`task-detail/offers.ts`) and draws no button for them.
+shows it again. Every action on the task (the status moves, the dispatch, and
+a running task's kill, reject and intervene) is on the command card: the detail
+panel offers them to it (`task-detail/offers.ts`) and draws no button for them.
+A status move the tracker cannot make is greyed there.
 
 Slice 2 is the camera-focus build task, slice 8 the floor-panel build task, and
 slices 1 and 3 to 7 the panel-system build task. Each slice adds HUD tests for

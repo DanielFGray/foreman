@@ -23,6 +23,7 @@ import { Fleet, FleetPolicy, TaskActionFailed } from "../../foreman-plugins/src/
 import { definePlugin } from "../../foreman-plugins/src/plugin-host.ts";
 import { viewFor } from "../../foreman-plugins/src/views.ts";
 import commandCard from "../../foreman-plugins/plugins/command-card/index.ts";
+import { Offers, said } from "../../foreman-plugins/plugins/command-card/offers.ts";
 import minimap from "../../foreman-plugins/plugins/minimap/index.ts";
 import { makePluginHost } from "../../foreman-plugins/src/plugin-host.ts";
 import { pluginServer } from "../../foreman-plugins/src/server.ts";
@@ -93,6 +94,25 @@ const program = Effect.gen(function* () {
   yield* host.load(topBar);
   yield* host.load(minimap);
   yield* host.load(commandCard);
+  // Status offers on a task, as `task-detail` gives them: one the tracker can make and one it cannot.
+  const target = { _tag: "Task", id: "ts-offer", project: "demo" } as const;
+  const offer = (label: string, disabled: boolean) => ({
+    key: `check:${label}`,
+    label,
+    target,
+    confirm: false,
+    needsNotes: false,
+    disabled,
+    run: () => Effect.succeed(said(`ran ${label}`)),
+  });
+  yield* host.load(
+    definePlugin({
+      id: "status-offers",
+      inject: { offers: Offers },
+      activate: (_context, { offers }) =>
+        offers.offer(Stream.make([offer("status: start", false), offer("status: propose", true)])),
+    }),
+  );
   yield* Effect.forkScoped(Layer.launch(pluginServer(host, port)));
   yield* Effect.sleep("500 millis");
   return yield* Effect.promise(async () => {

@@ -19,6 +19,13 @@ export interface Offer {
   readonly confirm: boolean;
   /** The operator's notes are part of the action; the card shows a notes field. */
   readonly needsNotes: boolean;
+  /** Greyed: the offer is shown so the operator sees it exists, and a click does nothing. */
+  readonly disabled: boolean;
+  /**
+   * Looks at the world when the button is first pressed: a line asks for a second click
+   * (the card shows it), and null runs the action at once. Absent for an offer that never asks.
+   */
+  readonly warn?: Effect.Effect<string | null, string>;
   /** Runs the action with the operator's notes; fails with the line the card shows. */
   readonly run: (notes: string) => Effect.Effect<OfferDone, string>;
 }

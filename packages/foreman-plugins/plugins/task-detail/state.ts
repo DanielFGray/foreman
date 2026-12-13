@@ -1,5 +1,5 @@
 /**
- * The task detail panel's pure rules: which fields and status moves a
+ * The task detail panel's pure rules: which fields a
  * project's tracker lets the operator change, what an edit in progress holds,
  * and whether it differs from the task. The panel (`index.ts`) draws what
  * these say.
@@ -7,18 +7,7 @@
 import type { BoardTask } from "foreman/task-board";
 import type { Support } from "foreman/tracker";
 
-export type Move = Support["moves"][number];
 export type Field = Support["fields"][number];
-
-/** Every status move, in the order the panel offers them. */
-export const MOVES = [
-  "open",
-  "start",
-  "done",
-  "cancel",
-  "propose",
-  "draft",
-] as const satisfies ReadonlyArray<Move>;
 
 /** 1 is high, 3 is low: the choices of the priority select, in order. */
 export const PRIORITIES = ["1 high", "2 medium", "3 low"] as const;
@@ -67,17 +56,6 @@ export const dirtyEdits = (task: BoardTask, edits: Edits): Edits =>
 
 export const fieldEnabled = (support: Support | undefined, field: Field): boolean =>
   support?.fields.includes(field) === true;
-
-/** Whether the task's status allows the move and the project's tracker can make it. */
-export const moveEnabled = (
-  task: BoardTask | undefined,
-  support: Support | undefined,
-  move: Move,
-): boolean =>
-  task !== undefined &&
-  support !== undefined &&
-  task.moves.includes(move) &&
-  support.moves.includes(move);
 
 /** Why a field is greyed out, or an empty text when it is not. */
 export const greyedReason = (

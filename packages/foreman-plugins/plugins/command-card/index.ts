@@ -35,6 +35,8 @@ const OfferRow = Schema.Struct({
   target: Selectable,
   confirm: Schema.Boolean,
   needsNotes: Schema.Boolean,
+  disabled: Schema.Boolean,
+  warns: Schema.Boolean,
 });
 
 const Message = UiSchema.TaggedEnum({
@@ -45,6 +47,8 @@ const Message = UiSchema.TaggedEnum({
   Pressed: { name: Schema.String, selection: Schema.NullOr(Selectable) },
   /** An offer's button was pressed. */
   Chose: { key: Schema.String },
+  /** What an offer's `warn` found at the click: a line that asks for a second click, or null. */
+  Warned: { key: Schema.String, warning: Schema.NullOr(Schema.String) },
   Typed: { value: Schema.String },
   Ran: { note: Schema.String, then: Schema.NullOr(CanvasCommand) },
   /** `?` was pressed: the keys overlay opens or closes. */
@@ -76,6 +80,14 @@ export const CommandCard = (
         Effect.map((done) => Message.Ran({ note: done.note, then: done.then })),
       ),
   );
+  // The same, for the offers that look at the world before they ask for a second click.
+  let warns: ReadonlyMap<string, NonNullable<Offer["warn"]>> = new Map();
+  const Warn = Command.make("Warn", { args: { key: Schema.String } }, ({ key }) =>
+    (warns.get(key) ?? Effect.succeed(null)).pipe(
+      Effect.catch((reason) => Effect.succeed(reason)),
+      Effect.map((warning) => Message.Warned({ key, warning })),
+    ),
+  );
   return component({
     name: "CommandCard",
     props: Schema.Struct({}),
@@ -99,21 +111,30 @@ export const CommandCard = (
       notes: "",
       note: "",
     }),
-    update: ($, message) =>
-      Message.match(message, {
+    update: ($, message) => {
+      // The click that counts: the notes are there, so the offer runs.
+      const start = (offer: (typeof OfferRow)["Type"]) =>
+        offer.needsNotes && $.model.notes.trim() === ""
+          ? $.evolve({ armed: null, note: `${offer.label} needs notes` })
+          : $.evolve({ armed: null, note: "" }).run(
+              RunOffer.make({ key: offer.key, notes: $.model.notes }),
+            );
+      return Message.match(message, {
         Actions: ({ actions }) => $.evolve({ actions }),
         Offered: ({ offers }) => $.evolve({ offers }),
         Selected: ({ selection }) => $.evolve({ selection, armed: null, notes: "", note: "" }),
         Pressed: ({ name, selection }) => $.run(RunAction.make({ name, selection })),
         Chose: ({ key }) => {
           const offer = $.model.offers.find((one) => one.key === key);
-          if (offer === undefined) return $.model;
+          if (offer === undefined || offer.disabled) return $.model;
           if (offer.confirm && $.model.armed !== key) return $.evolve({ armed: key });
-          if (offer.needsNotes && $.model.notes.trim() === "")
-            return $.evolve({ armed: null, note: `${offer.label} needs notes` });
-          return $.evolve({ armed: null, note: "" }).run(
-            RunOffer.make({ key, notes: $.model.notes }),
-          );
+          if (offer.warns && $.model.armed !== key) return $.run(Warn.make({ key }));
+          return start(offer);
+        },
+        Warned: ({ key, warning }) => {
+          const offer = $.model.offers.find((one) => one.key === key);
+          if (offer === undefined) return $.model;
+          return warning === null ? start(offer) : $.evolve({ armed: key, note: warning });
         },
         Typed: ({ value }) => $.evolve({ notes: value }),
         Ran: ({ note, then }) => {
@@ -123,7 +144,8 @@ export const CommandCard = (
         Toggled: () => $.run(Flip.make({})),
         Flipped: () => $.model,
         Deselected: () => $.run(Select.make({ selection: null })),
-      }),
+      });
+    },
     subscriptions: () => [
       Subscription.make(
         "actions",
@@ -137,13 +159,18 @@ export const CommandCard = (
         sources.offers.pipe(
           Stream.map((offers) => {
             runs = new Map(offers.map((offer) => [offer.key, offer.run]));
+            warns = new Map(
+              offers.flatMap((offer) => (offer.warn ? [[offer.key, offer.warn]] : [])),
+            );
             return Message.Offered({
-              offers: offers.map(({ key, label, target, confirm, needsNotes }) => ({
+              offers: offers.map(({ key, label, target, confirm, needsNotes, disabled, warn }) => ({
                 key,
                 label,
                 target,
                 confirm,
                 needsNotes,
+                disabled,
+                warns: warn !== undefined,
               })),
             });
           }),
@@ -165,6 +192,7 @@ export const CommandCard = (
           h
             .button()
             .keys("")
+            .disabled(offer.disabled)
             .on("click", Message.Chose({ key: offer.key }))
             .children(model.armed === offer.key ? `${offer.label}?` : offer.label),
         ),

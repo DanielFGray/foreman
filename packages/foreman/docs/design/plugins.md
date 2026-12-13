@@ -315,12 +315,17 @@ A click on a pipeline dot selects its task, and so does a row of the tasks
 list or a node of its graph (the tasks plugin sends `Select`). The `task-detail`
 plugin follows the selection: while it is a task, the plugin draws the task's
 fields in the right edge's list, each editable in place where the project's
-tracker supports it, with its status moves, its dispatch and its log, which it
-reads again every few seconds. It draws nothing for any other selection. The
-command card offers each task's row actions (below), as the contract's
+tracker supports it, and its log, which it reads again every few seconds. It
+draws no action button (a text field has its own save and revert, and there is
+Fly to task), and nothing for any other selection. Every action on the task is a
+command-card offer (below). A running task's row actions go as the contract's
 `TaskAction`, sent over the plugin host's own connection to serve (the
-`TaskActions` service of `foreman-client`); `task-detail` offers them, and `offers.test.ts` checks each
-encodes to the JSON the herdr floor's action chips send. The detail panel is a
+`TaskActions` service of `foreman-client`), and `offers.test.ts` checks each
+encodes to the JSON the herdr floor's action chips send. The status moves and the
+dispatch are the tracker's writes (`TaskBoard.move`, `dispatch`), offered for any
+task in the fleet's task graph: a move its status allows and its project's tracker
+cannot make is greyed, and a dispatch past a step the policy holds says so and
+asks for a second click. The detail panel is a
 HUD view because it follows the selection, which is the operator's choice of
 what to read wherever the camera is. Hovering a dot shows its title, id, step
 and time in step; that tooltip is core, because no plugin element follows the
@@ -425,11 +430,13 @@ with actions on a task, card or project offers them through the `Offers`
 service the card provides (`plugins/command-card/offers.ts`): each offer names
 its target, whether it ends work (the first click arms it, the second runs
 it) and whether it takes the operator's notes (the card then shows a notes
-field). An offer's run answers the line the card shows and, when it asks the
+field), whether it is greyed (shown, and a click does nothing) and, optionally,
+a `warn` the card reads at the first click: a line it shows while it asks for a
+second click, or nothing to run at once. An offer's run answers the line the card shows and, when it asks the
 canvas for more, a CanvasCommand the card issues (`Attach` for a terminal it
 started). The card draws a button for each offer whose target is the
 selection, beside the keymap's, and a `deselect` button while anything is
-selected. `task-detail` offers the task row actions; `open-terminal` offers "open
+selected. `task-detail` offers the task row actions, the status moves and the dispatch; `open-terminal` offers "open
 <program>" on a project; `power` offers to end an orphan
 leftover (its folder was removed), on its task when the folder was a task's
 worktree, else on its project; a heavy run ends by itself, and a running

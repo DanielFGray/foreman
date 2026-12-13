@@ -108,6 +108,7 @@ export const leftoverOffers = (
                 : { _tag: "Task", id: one.task, project: one.project },
             confirm: true,
             needsNotes: false,
+            disabled: false,
             run: () => endLeftover(run, one).pipe(Effect.map(said)),
           },
         ],

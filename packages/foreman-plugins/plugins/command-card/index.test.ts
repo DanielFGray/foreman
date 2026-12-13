@@ -226,6 +226,7 @@ describe("the command card", () => {
         target: project,
         confirm: false,
         needsNotes: false,
+        disabled: false,
         run: () => Effect.succeed({ note: "opened", then: { _tag: "Attach", address: "t9" } }),
       },
     ]);
@@ -245,6 +246,7 @@ describe("the command card", () => {
       target: { _tag: "Task", id: "ts-1", project: "demo" },
       confirm: false,
       needsNotes: false,
+      disabled: false,
       run: (notes) =>
         Effect.sync(() => void ran.push([key, notes])).pipe(Effect.as(said(`${label} ts-1`))),
       ...over,
@@ -267,6 +269,31 @@ describe("the command card", () => {
       await card.select({ _tag: "Task", id: "ts-2", project: "demo" });
       await card.until(() => card.buttonId("end") !== undefined);
       expect(card.buttonId("kill")).toBeUndefined();
+      await card.close();
+    });
+
+    test("a greyed offer does nothing; one that warns shows its line first, then runs on the second click", async () => {
+      ran.length = 0;
+      const card = await mounted(
+        Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
+        [
+          offer("grey", "grey", { disabled: true }),
+          offer("held", "held", { warn: Effect.succeed("the author step is off; go on?") }),
+          offer("clear", "clear", { warn: Effect.succeed(null) }),
+        ],
+      );
+      await card.until(() => card.buttonId("held") !== undefined);
+      card.wire.event(card.buttonId("grey") ?? -1, "click", {});
+      card.wire.event(card.buttonId("held") ?? -1, "click", {});
+      await card.until(() => card.shown().includes("the author step is off; go on?"));
+      expect(card.buttonId("held?")).toBeDefined();
+      expect(ran).toEqual([]);
+      card.wire.event(card.buttonId("held?") ?? -1, "click", {});
+      await card.until(() => ran.length === 1);
+      // Nothing to warn of: the first click runs it.
+      card.wire.event(card.buttonId("clear") ?? -1, "click", {});
+      await card.until(() => ran.length === 2);
+      expect(ran.map(([key]) => key)).toEqual(["held", "clear"]);
       await card.close();
     });
 
