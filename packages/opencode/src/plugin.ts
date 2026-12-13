@@ -17,11 +17,18 @@ import { wallOf } from "./wall.ts";
 /** A tool call opencode is about to run; a hook may replace its input. */
 export interface ToolCall {
   readonly tool: string;
+  readonly sessionID: string;
   input: unknown;
 }
 
 /** The part of opencode's V2 plugin context this plugin reads. */
 export interface Context {
+  /** The session a tool call belongs to; its `location.directory` is where the call runs. */
+  readonly session: {
+    readonly get: (input: {
+      readonly sessionID: string;
+    }) => Promise<{ readonly location: { readonly directory: string } }>;
+  };
   readonly tool: {
     readonly hook: (
       name: "execute.before",
@@ -46,7 +53,11 @@ export interface Plugin {
 }
 
 /**
- * The plugin for a process with this environment, started in `directory`.
+ * The plugin for a process with this environment.
+ *
+ * One opencode server serves sessions in many directories, so a call is
+ * judged against its own session's directory, never the server's cwd. A
+ * session whose directory cannot be read fails the call: the rules need it.
  *
  * Each shell command is judged by foreman's agent rules (`agent-rules`)
  * before it runs: a heavy run is queued through `foreman heavy`, and a
@@ -61,7 +72,6 @@ export interface Plugin {
  */
 export const foremanPlugin = (
   env: Readonly<Record<string, string | undefined>>,
-  directory: string,
   foreman: Foreman,
   complain: (line: string) => void,
 ): Plugin => ({
@@ -71,7 +81,8 @@ export const foremanPlugin = (
     await context.tool.hook("execute.before", async (call) => {
       const input = shellInput(call);
       if (input === undefined) return;
-      const where = resolve(directory, input.workdir ?? ".");
+      const session = await context.session.get({ sessionID: call.sessionID });
+      const where = resolve(session.location.directory, input.workdir ?? ".");
       const verdict = judge(input.command, {
         directory: where,
         checkout: env["FOREMAN_CHECKOUT"] || undefined,
