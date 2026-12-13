@@ -1,4 +1,4 @@
-# Accounts: what a seat spends
+# Accounts: what a seat spends, and the allowance gate
 
 A seat (a ladder rung or a reviewer) spends an account. Foreman derives that
 account from the login its harness holds. Nobody types it. The quota gate, the
@@ -128,6 +128,91 @@ The account chooses how its allowance is read (`usageSourceOf`):
 
 So an opencode `claude-agent/opus` seat reads the claude probe, and the
 Anthropic subscription's break holds it like any claude seat.
+
+## The allowance gate
+
+`Quota` (`src/quota.ts`) reads how much of each account's allowance is already
+spent. Several seats on one login share one allowance, so climbing inside a
+spent account buys nothing. A rung with nothing left is not chosen: the author search takes a peer in
+the same level that can pay, else steps up to the next level, and the reviewer
+search takes another reviewer that can pay. Nothing is recorded and no attempt
+is counted — an allowance is evidence about a wallet, never about a model — so
+the ordinary rung is chosen again once the account resets.
+
+- **Unreadable is not spent.** An account foreman could not read, or a login it
+  could not read, is carried to the quota view with `unreadable` set and empty
+  `allowances`, so the operator
+  sees why the account is absent while the gate reads it as neither spent nor a
+  wall — treating silence as a wall would stop the fleet on foreman's own
+  network trouble, which is the opposite of what the gate is for. A read that
+  only the operator can fix — no usage source, a missing key, an expired token —
+  is `permanent`, and is never logged; only a transient failure is worth a line
+  (the same rule as for an unread login).
+- **An account ahead of its clock is on break.** A window is over pace when
+  `usedPercent > max(elapsedPercent, 10)`, with the elapsed share counted from
+  the window's start: the first 10% of an allowance is free, and after that
+  pace applies from the start. Every window the provider reports counts
+  (`five_hour` and `seven_day`), and the reading is the whole account, so the
+  operator's own sessions count too. An account with an over-pace window is on
+  break until the latest end over those windows, and a window's end is derived:
+  `windowStart + usedPercent/100 × windowLength`, the instant its elapsed share
+  reaches its used share. No duration is configured. When every author seat
+  that could take the next task is on an account on break, `authorFor` returns
+  `Waiting` and the tick starts no new author work, and it never climbs a level
+  to get round a break. Review, check and land steps go on: finishing work in
+  flight is cheap and unblocks what waits on it. `reviewerFor` still only
+  passes over a reviewer on break while another can read, because a review
+  finishes work already paid for. A break is the account's own pace, not
+  evidence about a model, so the task records nothing. A window whose length
+  the provider does not state has no pace, and neither has an unreadable
+  account: unknown room stays room. A usage wall is still a wall. The break is
+  read once per tick with the allowances (`breakOf`, `pacedSeats` in
+  `src/quota.ts`; `Provider.onBreak`) and passed like `walled`. It is
+  published on each account (`onBreak`), the quota column shows "on break
+  until <time>" with the windows behind it, and `foreman queue` prints the
+  line when the break holds the next author back.
+- **Every probe and every login read has 30 seconds.** The tick waits for every
+  account's reading and every login, so one command that never answers stops the
+  fleet. `boundedBy` interrupts a probe at its limit, which kills its process,
+  and the account reads as unreadable (transient). A provider whose read failed
+  is not asked again for two minutes, so a rate-limited endpoint is not hit on
+  every tick; a login command past its limit reads as an unread login, the same
+  way.
+- **Read once per tick and handed to both observations.** A tick observes twice
+  — before it acts and again before it fills — while an allowance moves on the
+  order of hours, so a probe per observation is a request every few seconds for
+  a number that cannot have changed between them.
+- **openai is asked through `codex app-server`.** There is no endpoint to call:
+  chatgpt.com refuses a plain request for a plan's remaining allowance, and the
+  app server is the signed-in client that will answer. It reads EOF on stdin as
+  a shutdown and answers asynchronously, so closing the pipe after writing loses
+  the reply — stdin stays open behind the requests and the scope's teardown
+  kills it once the reply has arrived.
+- **opencode go is one GET, opencode zen is nothing.** The go subscription
+  answers `/zen/go/v1/usage`, and the endpoint accepts any key of the account —
+  the allowance is the account's, not the key's — which is how a zen key reads
+  as go and the two get conflated. The zen account's quota is a pay-as-you-go
+  balance and per-model free tiers, and no path on the public host answers for
+  either (`/zen/v1/usage` is not served), so `opencode zen` is carried to the
+  quota view as `unreadable` and never gated: its seats always dispatch, and an
+  agent meets a genuinely exhausted balance itself. The same holds for every key
+  account, `github-copilot`, `openrouter` and `zai`: foreman reads no allowance
+  for them.
+- **A rung the allowance does not describe is marked `unmetered`.** A model on
+  promotional access draws on a pool the account's percentage does not measure,
+  so walling it on that percentage is the one false wall there is: work the
+  account can still pay for gets passed over, and the task waits for a reset
+  that was never going to matter. `rungsOn` leaves those rungs off the wall and
+  `accountsOf` stops asking about an account whose every seat is such a one,
+  which is a request saved per tick. Stated rather than derived, because only
+  the operator knows what a provider is currently sponsoring — and a wrong flag
+  is the safe error, since a metered rung left unmarked meets the wall itself. A
+  config field the schema does not name is dropped in silence, so the flag is
+  covered by a test that decodes a config and reads the rung back.
+- **`foreman quota` and the published quota view are two callers of one
+  reading.** The view shows the accounts, which is what an operator can act
+  on; the command answers the same question without a running dispatcher.
+  The gate reads the same reading folded onto the tasks fill would have started.
 
 ## What each output shows
 

@@ -68,7 +68,7 @@ the claim and the workspace. See "The worktree example, drawn with exits" in
 | branch    | —                                                                                                                                        | `next`        | Instant. Makes `foreman/<id>` from the trunk tip when the first agent is dispatched. git records it as passed.                                                                      |
 | worktree  | —                                                                                                                                        | `next`        | Instant. Puts the task's branch in a directory of its own. Without one, agents work in the operator's checkout. See `docs/workspace-blocks.md`.                                     |
 | agent     | `role`, `model`, `slots?`, `stopped?`                                                                                                    | `exits`       | A work block. Dispatches an agent and waits for it to name an exit or stop.                                                                                                         |
-| command   | `of` (a command kind), `set` (its parameters), `exits: [{id, name, to, fails?, empty?}]`                                                       | `exits` by id | A work block. Runs a command's command (`docs/command-blocks.md`). The built-in `check` command runs the task's branch tip in the project's proving ground. Takes no fleet slot.      |
+| command   | `of` (a command kind), `set` (its parameters), `exits: [{id, name, to, fails?, empty?}]`                                                 | `exits` by id | A work block. Runs a command's command (`docs/command-blocks.md`). The built-in `check` command runs the task's branch tip in the project's proving ground. Takes no fleet slot.    |
 | land      | `how?`: `merge` (default), `fast-forward` or `pull-request`; `onto?`: the branch it lands on, absent for the branch the checkout has out | (ends)        | A work block. Lands the approved commit on `onto`, which completes the task.                                                                                                        |
 | done      | —                                                                                                                                        | (ends)        | A work block. Completes a task that has no branch: its commits are already on the operator's branch.                                                                                |
 | park      | —                                                                                                                                        | (ends)        | Parks the task for the operator (a row in `parks`).                                                                                                                                 |
@@ -87,7 +87,7 @@ not a work block: readers see only its expansion.
 | land               | the merge lands, and the task is done                                                                                | a conflict (no evidence) or broken verification (`climb`)                                                                           |
 | done               | the approval holds for the checkout's HEAD, and the task is done                                                     | —                                                                                                                                   |
 | command of `check` | `passed`: `command` exits 0 on the branch tip, or fails at the commit the branch was cut from as well                | `failed`: `command` fails twice on the tip and passes where the branch was cut (`fails: author`, with the output in the task's log) |
-| other command      | the exit its command names: a status, or the first line of stdout (`docs/command-blocks.md`, section 2)               | the same rule, wired by the operator                                                                                                |
+| other command      | the exit its command names: a status, or the first line of stdout (`docs/command-blocks.md`, section 2)              | the same rule, wired by the operator                                                                                                |
 
 This table is the example blueprints' wiring. An operator may wire any exit to any block
 or to `queue`. An exit with `fails: author` charges the rung of the task's last
@@ -105,7 +105,11 @@ it was named on.
 ### A review passes one commit
 
 `foreman exit` records the commit the exit was named on. That is the task's tip
-on its route: the branch tip, or the checkout's HEAD on a direct route. The exit
+on its route: the branch tip, or the checkout's HEAD on a direct route. It
+writes the exit and that commit to the run and moves the status the exit
+implies in one transaction. The exit may carry notes, which the run stores and
+`foreman show` prints. A second exit in the same run replaces the first, notes
+included. The exit
 holds only while the tip is still that commit. A correction round needs no
 special case: the reviewer names its exit after the round, on the new tip. A
 commit after the review opened (the author's, a repair's, or the operator's by
@@ -113,7 +117,8 @@ hand) places the task at the review block again. Nothing clears a label to make
 that happen.
 
 Land checks the tip once more, then merges the recorded commit by its id, never
-the branch name. So what lands is exactly what the reviewer read. If the tip has
+the branch name. A pull-request land merges with `--match-head-commit`, and the
+task completes when foreman reads the pull request merged. So what lands is exactly what the reviewer read. If the tip has
 moved, the task goes back to the review block. Landing the older commit would
 close the task and strand the newer one.
 

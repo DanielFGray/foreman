@@ -104,7 +104,7 @@ opens where it was.
 | `foreman serve`   | Applies each layout edit to the layout in the floor layout file and sends the result to each canvas                                                          | It already keeps the canvas's floor places there, and many windows write it                       |
 
 The epic asks which part of docking must live in the HUD core, because a new
-canvas feature is a plugin by default (`packages/foreman/AGENTS.md`).
+canvas feature is a plugin by default (`packages/foreman/AGENTS.md`, House rules).
 `plugins.md` already lists the camera, input routing and the slot containers
 as core. Docking is those three: it routes pointer input, it decides where the
 slot containers stand, and the camera reads its result.

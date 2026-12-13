@@ -1,0 +1,89 @@
+# The tick
+
+What a tick does, in what order, and what wakes it.
+
+`modeOf` in `src/policy.ts` reads three states out of the policy file (`docs/design/state.md`). `paused` is the
+operator's stop; `idle` is every step off at every level; `running` is a step
+not off by default, for an unpaused project, or for an epic or task, so an
+`ask` step runs the fleet: it must read the world to find what to ask about.
+Only a running tick acts: a paused or idle tick reads the world and publishes
+the reading, and writes nothing to the task store, git, hc or the policy file — settle,
+tidy, reclaim and recover wait too. Stopping the fleet must hold the world still
+while the operator looks at it. To empty the pipeline without taking on new
+work, turn `author` and `climb` off and leave `review` and `land` on.
+
+An ask is a reading, not a record. `dispatchFrom` plans each tick's dispatches,
+landings, parks and asks together, from where each task stands in its project's
+pipeline. A slot is spent when a step runs, not when it is asked about,
+so an ask holds no slot: review, climb and land asks are listed whatever the free
+count and never hold back a task the policy allows behind them. Author asks are capped at
+`slots`, so an `ask` author step does not list the whole queue. An approved step
+waits for a free slot like any dispatch. `foreman approve <id>`
+answers one with the task's own `on` for the asked step, which the next
+tick takes; nothing else stores approvals. `foreman wait --asks` returns when a
+new ask appears, for a coordinator that answers asks while it talks to the operator.
+
+A mode permits
+or holds a step; it never reorders the queue: the plan takes tasks with
+the fewest work blocks left first, then in queue order, and passes over each task
+that a gate on its route does not permit. Which mode applies at which
+scope: `docs/design/policy-scopes.md`. Which tasks may run
+at once is what `tasks ready` returns, so the plan's blockers decide it, and
+restating that here would be a second, weaker copy of the dependency graph.
+
+Foreman keeps two things in process, each in a `Ref`: how a dispatch attempt
+failed, and why a task's last landing attempt was held. A hold's reason lasts
+until the next landing attempt, or until the plan stops landing the task. Both
+are events of foreman's own doing. A dispatch failure is observed by trying, and the trying is what must stop: the
+worktree that made `open` fail will still exist next tick, so a retry learns
+nothing. Two identical failures for a task stop it being offered and surface it
+as a decision with the error on the row. The tally is in-process, not durable —
+a restart forgets it and costs two attempts to relearn — because the count is a
+property of foreman's attempts, not of the task, and the task store has no
+place for it. The tasks themselves stay safe in the queue either way.
+`nextFailure` in `src/dispatcher/fleet-state.ts` is the pure counting; `recordFailure`
+writes the one log line per failure instead of one per tick.
+
+The wake queue holds no state: it only ends the poll wait early. Three
+things put a wake in it: `commanded` in the dispatcher's own process, a write to
+the task store's database or write-ahead log (`src/signals.ts`), and a line of
+`hc events` that changes a terminal's state, labels or existence
+(`src/hc-events.ts`). So a one-shot command in another process that writes the
+task store does wake the dispatcher; a command that changes only git or the
+operator's files does not, and the safety poll (`pollSeconds`, default 60) reads
+it. A burst of wakes settles for `debounceMillis` (default 200, at most 1 s) and
+ticks start at least `minGapMillis` (default 1000) apart. A signal source that
+fails to start is logged and left to the safety poll, and a lost signal costs
+delay, never correctness.
+
+## Order inside a tick
+
+Settle (it lands, then runs checks), tidy, reclaim, recover, fire schedules,
+then fill — and **the work nearest the end is filled first**: the fewest
+work blocks left, then queue order. In an author, review, land pipeline that is landings,
+then reviews, then new work. A task
+awaiting review is nearly finished and is blocking whatever depends on it,
+whereas an unclaimed task has not started costing anything. Filling slots with
+new work while reviews pile up grows a permanent tail of almost-done tasks.
+
+## Schedules
+
+A schedule is the operator's intention to repeat a pattern: it lives in the
+policy file under `projects.<project>.schedules` as
+`{ name, every, title, labels, template }`, and files a task from a template
+on a cadence. Foreman holds no code for any one pattern — a pattern such as a
+retro is a schedule plus a template. `every` is a tagged union; the one kind
+now is `{ landed: N }`. Both `title` and `template` render `{{ project }}` and
+`{{ since }}`; the template is an instructions file in `prompts/`, read through
+`src/prompt.ts` so the operator's copy wins.
+
+Firing reads the world each running tick, after settle: for each managed
+project and each of its schedules, `since` is the creation time of the newest
+task labeled `schedule:<name>`, else the start of time. The count is the
+distinct tasks whose author run closed `committed` or `answered` at or after
+`since`, leaving out the schedule's own filings. When the count reaches N and
+no task labeled `schedule:<name>` is open or in progress, one task is filed
+with the rendered title, description and labels (plus `schedule:<name>`).
+Filing spends nothing; the filed task waits for the author gate like any task.
+A paused or idle tick files nothing. Nothing is held in memory between ticks,
+so a restart changes nothing.
