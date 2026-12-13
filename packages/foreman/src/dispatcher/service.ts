@@ -49,7 +49,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
     const { read, readSeats, readWorld, readDispatch } = yield* provideState(makeReading);
     const { fill } = yield* provideState(makeDispatch);
     const settle = yield* provideState(makeSettle);
-    const { tidy, reclaim, recover, fire } = yield* provideState(makeMaintenance);
+    const { tidy, reclaim, recover, fire, requestVerifies } = yield* provideState(makeMaintenance);
     const commands = yield* provideState(makeCommands);
 
     /**
@@ -104,6 +104,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
         // A cadence is read from the world after settle, so the landings it
         // counts are settled before it counts.
         yield* fire(current);
+        yield* requestVerifies(current);
         // The second reading is narrow, not stale. The passes above write to the
         // store and to git, so what fill decides from has to be read after them —
         // but a dispatch turns on ten fields, and the columns only a person reads

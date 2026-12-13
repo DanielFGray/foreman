@@ -87,3 +87,6 @@ with the rendered title, description and labels (plus `schedule:<name>`).
 Filing spends nothing; the filed task waits for the author gate like any task.
 A paused or idle tick files nothing. Nothing is held in memory between ticks,
 so a restart changes nothing.
+
+The same pass asks a project that keeps no `scripts/verify` for one, once, by
+filing a task labeled `setup:verify` (docs/design/checkout.md).

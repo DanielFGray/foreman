@@ -27,31 +27,38 @@ const denied = (command: string, where: Where, text: string) => {
 describe("heavy runs", () => {
   test.each([
     ["scripts/verify", "foreman heavy --label ts-1-verify -- scripts/verify"],
-    ["./scripts/test-changed.sh", "foreman heavy --label ts-1-test -- ./scripts/test-changed.sh"],
-    ["bun run test", "foreman heavy --label ts-1-test -- bun run test"],
-    ["bun test", "foreman heavy --label ts-1-test -- bun test"],
-    ["npm run build", "foreman heavy --label ts-1-build -- npm run build"],
-    ["bunx tsc --noEmit", "foreman heavy --label ts-1-typecheck -- bunx tsc --noEmit"],
-    ["cargo test", "foreman heavy --label ts-1-test -- cargo test"],
+    ["./scripts/verify", "foreman heavy --label ts-1-verify -- ./scripts/verify"],
   ])("%s runs through foreman heavy", (command, rewritten) => {
     expect(judge(command, worktree)).toEqual({ _tag: "Rewrite", command: rewritten });
   });
 
+  test.each([
+    "./scripts/test-changed.sh",
+    "bun run test",
+    "bun test",
+    "npm run build",
+    "bunx tsc --noEmit",
+    "tsc",
+    "cargo test",
+  ])("%s is a project's own tool, so foreman does not queue it", (command) => {
+    expect(judge(command, worktree)).toEqual({ _tag: "Run" });
+  });
+
   test("a compound command is queued whole, in a shell of its own", () => {
-    expect(judge("cd packages/foreman && bun run test | tee test.log", worktree)).toEqual({
+    expect(judge("cd sub && scripts/verify | tee verify.log", worktree)).toEqual({
       _tag: "Rewrite",
-      command: `foreman heavy --label ts-1-test -- sh -c 'cd packages/foreman && bun run test | tee test.log'`,
+      command: `foreman heavy --label ts-1-verify -- sh -c 'cd sub && scripts/verify | tee verify.log'`,
     });
   });
 
   test("a redirection is no argument, so it does not make the run look targeted", () => {
-    expect(judge("bun run test 2>&1 | tee test.log", worktree)).toEqual({
+    expect(judge("scripts/verify 2>&1 | tee verify.log", worktree)).toEqual({
       _tag: "Rewrite",
-      command: `foreman heavy --label ts-1-test -- sh -c 'bun run test 2>&1 | tee test.log'`,
+      command: `foreman heavy --label ts-1-verify -- sh -c 'scripts/verify 2>&1 | tee verify.log'`,
     });
-    expect(judge("bun test > out.log", worktree)).toEqual({
+    expect(judge("scripts/verify > out.log", worktree)).toEqual({
       _tag: "Rewrite",
-      command: "foreman heavy --label ts-1-test -- bun test > out.log",
+      command: "foreman heavy --label ts-1-verify -- scripts/verify > out.log",
     });
   });
 
@@ -129,9 +136,9 @@ describe("git verbs", () => {
 
 describe("a session the operator started", () => {
   test("heavy runs are queued, named for the directory", () => {
-    expect(judge("bun run test", operator)).toEqual({
+    expect(judge("scripts/verify", operator)).toEqual({
       _tag: "Rewrite",
-      command: "foreman heavy --label proj-test -- bun run test",
+      command: "foreman heavy --label proj-verify -- scripts/verify",
     });
   });
 
@@ -213,9 +220,9 @@ describe("bun projects", () => {
     expect(judge(command, operator)._tag).not.toBe("Deny");
   });
 
-  test("outside a bun project, npm runs and heavy runs queue as before", () => {
+  test("outside a bun project, npm runs", () => {
     expect(judge("npm install", { ...operator, bun: false })).toEqual({ _tag: "Run" });
-    expect(judge("npm run build", { ...operator, bun: false })._tag).toBe("Rewrite");
+    expect(judge("npm run build", { ...operator, bun: false })).toEqual({ _tag: "Run" });
   });
 });
 

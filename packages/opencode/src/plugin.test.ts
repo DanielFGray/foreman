@@ -132,9 +132,9 @@ describe("the shell rules", () => {
   const worker = { FOREMAN_TASK: "ts-1", FOREMAN_CHECKOUT: "/build/proj" };
 
   test("hold in a session the operator started: heavy runs queue, a push is the operator's call", async () => {
-    expect(await shellCall({}, { command: "bun run test" })).toEqual({
+    expect(await shellCall({}, { command: "scripts/verify" })).toEqual({
       hooked: true,
-      input: { command: "foreman heavy --label proj-test -- bun run test" },
+      input: { command: "foreman heavy --label proj-verify -- scripts/verify" },
     });
     expect(await shellCall({}, { command: "git push" })).toEqual({
       hooked: true,

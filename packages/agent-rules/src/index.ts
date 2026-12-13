@@ -11,7 +11,7 @@
  * prompts' to state.
  */
 import { posix } from "node:path";
-import { denialOf, pipeDenial, PACKAGE_MANAGERS } from "./rules.ts";
+import { denialOf, pipeDenial } from "./rules.ts";
 import { pipelinesOf, quoted, withoutAssignments, ASSIGNMENT, type Words } from "./shell.ts";
 
 export { bunProject } from "./project.ts";
@@ -92,30 +92,9 @@ export const judge = (command: string, where: Where): Verdict => {
 
 /**
  * The kind of heavy run these words start, which names it in the queue, or
- * undefined for a targeted or light command. A run named with a file or a
- * filter is targeted, so any positional argument past the script's own name
- * leaves it alone.
+ * undefined for any other command. A project's heavy run is its own
+ * `scripts/verify`: foreman knows nothing of a project's test tools, so no
+ * test runner, compiler or package-manager script counts as heavy here.
  */
-const heavyKind = (words: ReadonlyArray<string>): string | undefined => {
-  const [program, first, second] = words;
-  if (program === undefined) return undefined;
-  if (/(^|\/)scripts\/verify$/.test(program)) return "verify";
-  if (/(^|\/)test-changed\.sh$/.test(program)) return "test";
-  if (PACKAGE_MANAGERS.has(program)) {
-    if (first === "test" && bare(words.slice(2))) return "test";
-    if (first === "run" && second !== undefined && SCRIPTS.has(second) && bare(words.slice(3)))
-      return second;
-  }
-  if ((program === "bunx" || program === "npx") && first === "tsc" && bare(words.slice(2)))
-    return "typecheck";
-  if (program === "tsc" && bare(words.slice(1))) return "typecheck";
-  if (program === "cargo" && first !== undefined && CARGO.has(first) && bare(words.slice(2)))
-    return first;
-  return undefined;
-};
-
-const SCRIPTS: ReadonlySet<string> = new Set(["test", "verify", "build", "typecheck", "check"]);
-const CARGO: ReadonlySet<string> = new Set(["test", "build", "check", "clippy"]);
-
-/** Whether these arguments are flags only. */
-const bare = (args: ReadonlyArray<string>): boolean => args.every((arg) => arg.startsWith("-"));
+const heavyKind = (words: ReadonlyArray<string>): string | undefined =>
+  /(^|\/)scripts\/verify$/.test(words[0] ?? "") ? "verify" : undefined;

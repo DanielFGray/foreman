@@ -121,5 +121,18 @@ that failure is the project's or the machine's, never the task's.
   and the next agent arrives in a worktree that already builds instead of solving
   the same puzzle on its own task's budget.
 
+## A project keeps its own `scripts/verify`
+
+Foreman knows nothing of a project's typecheck, lint or test tools. Its check
+before and after a landing, and the one heavy run the agent rules queue, is the
+project's own `scripts/verify`, read by `Repository.scriptsOf` into
+`Project.verify`. A registered project whose checkout has no such script lands
+on git's exit code alone, so the dispatcher's `requestVerifies` pass (after
+settle, in `src/dispatcher/maintenance.ts`) files one task in it, labeled
+`setup:verify`, asking for a script that runs the project's own typecheck, lint
+and tests. The label makes the request once-only: a task carrying it in any
+status, canceled included, means the project was asked, and a refusal is not
+nagged. A removing or paused project is not asked.
+
 Rules on an agent's shell commands live in `packages/agent-rules`, one pure
 judge each harness adapter calls (docs/design/harness-integrations.md).

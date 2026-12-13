@@ -75,7 +75,7 @@ import { spendsName, type Spends } from "./account.ts";
 import { breakNotes } from "./host.ts";
 import { fakeGh } from "./github-fixture.ts";
 import type { GhOptions, GhResult } from "./github.ts";
-import { scheduleLabel } from "./records.ts";
+import { scheduleLabel, VERIFY_REQUEST_LABEL } from "./records.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { HANG_GUARD } from "./test-wait.ts";
 
@@ -210,6 +210,8 @@ class World {
   readonly unreachable = new Set<string>();
   /** Checkouts that are no longer on disk. */
   readonly absent = new Set<string>();
+  /** The project's `scripts/verify`; absent, foreman files a task asking for one. */
+  verify: string | undefined = "./scripts/verify";
   readonly removed: string[] = [];
   /** Detached worktrees the fake checkout lists, and the ones the sweep removed. */
   readonly detached: string[] = [];
@@ -614,7 +616,7 @@ class World {
     checkoutOf: (folder: string) => Effect.succeed<string | undefined>(folder),
     present: (directory: string) => Effect.succeed(!this.absent.has(directory)),
     remoteUrl: () => Effect.succeed<string | undefined>(undefined),
-    scriptsOf: () => Effect.succeed({ verify: undefined, preview: undefined }),
+    scriptsOf: () => Effect.succeed({ verify: this.verify, preview: undefined }),
     isFree: () =>
       Effect.succeed<Hold>(
         this.clean === "held"
@@ -5599,6 +5601,50 @@ const landedRun = (
   costUsd: Option.none(),
   activeMinutes: Option.none(),
   tokens: Option.none(),
+});
+
+describe("Dispatcher verify request", () => {
+  const asks = (world: World) =>
+    [...world.tasks.values()].filter((task) => task.labels.includes(VERIFY_REQUEST_LABEL));
+
+  test("a project with no scripts/verify is asked for one, in a task of its own", async () => {
+    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, author: "off" } });
+    const world = new World();
+    world.verify = undefined;
+    await tick(world);
+    expect(asks(world)).toHaveLength(1);
+    expect(asks(world)[0]).toMatchObject({ status: "open", title: "Write scripts/verify" });
+    expect(asks(world)[0]?.description).toContain("typecheck, lint and tests");
+  });
+
+  test("it asks once: a task with the label in any status holds the request", async () => {
+    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, author: "off" } });
+    const world = new World(item("ts-asked", "canceled", [VERIFY_REQUEST_LABEL]));
+    world.verify = undefined;
+    await tick(world);
+    await tick(world);
+    expect(asks(world).map((task) => task.id)).toEqual(["ts-asked"]);
+    expect(world.writes).not.toContain("tracker.add");
+  });
+
+  test("a project that keeps scripts/verify is not asked", async () => {
+    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, author: "off" } });
+    const world = new World();
+    await tick(world);
+    expect(asks(world)).toEqual([]);
+  });
+
+  test("a project being removed is not asked", async () => {
+    usePolicy({
+      ...ALLOWED,
+      default: { ...ALLOWED.default, author: "off" },
+      projects: { test: { checkout: "/build/test", removing: true } },
+    });
+    const world = new World();
+    world.verify = undefined;
+    await tick(world);
+    expect(asks(world)).toEqual([]);
+  });
 });
 
 describe("Dispatcher schedules", () => {

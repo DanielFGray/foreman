@@ -3,7 +3,7 @@ import { DateTime, Effect, Option } from "effect";
 import { Settings } from "../config.ts";
 import { type Schedule, schedulesOf } from "../policy.ts";
 import { Prompts } from "../prompt.ts";
-import { Records, scheduleLabel } from "../records.ts";
+import { Records, scheduleLabel, VERIFY_REQUEST_LABEL } from "../records.ts";
 import { Paths, worktreeIn } from "../paths.ts";
 import { Repository } from "../repository.ts";
 import { Tracker } from "../tracker.ts";
@@ -12,6 +12,10 @@ import { recoverable } from "./fleet-state.ts";
 import { roleOf } from "tasks";
 import { type Interpretation } from "./model.ts";
 import { makeWorkspaces } from "./workspaces.ts";
+
+const VERIFY_REQUEST = `Foreman checks a project with the project's own \`scripts/verify\`, and has none here, so it lands branches on git's exit code alone.
+
+Write \`scripts/verify\`, an executable script that exits non-zero when the project is broken. It runs the project's own typecheck, lint and tests, whatever its language and tools are, and runs each check once. Use the commands the project already documents or runs in CI; add no new tooling. Run it once on a clean checkout to prove that it passes.`;
 
 /**
  * The housekeeping passes a tick runs after settle.
@@ -273,5 +277,45 @@ export const makeMaintenance = Effect.gen(function* () {
     );
   });
 
-  return { tidy, reclaim, recover, fire };
+  /**
+   * Asks a project with no `scripts/verify` for one, by filing a task in it.
+   *
+   * Foreman knows nothing of a project's test tools: its heavy run, and the
+   * check it runs before and after a landing, is the project's own script.
+   * A project without one lands on git's exit code alone, so the task asks the
+   * project's agents to write it from the project's own typecheck, lint and
+   * tests. It is filed once: a task with the label in any status, closed or
+   * canceled included, means the project was asked, so a refusal is not nagged.
+   */
+  const requestVerify = (project: Interpretation["projects"][number]) =>
+    Effect.gen(function* () {
+      if (project.verify !== undefined) return;
+      const asked = yield* tracker.labeled(project.name, VERIFY_REQUEST_LABEL);
+      if (asked.length > 0) return;
+      const id = yield* tracker.add({
+        project: project.name,
+        title: "Write scripts/verify",
+        description: VERIFY_REQUEST,
+        labels: [VERIFY_REQUEST_LABEL],
+      });
+      yield* Effect.logInfo(`${project.name} keeps no scripts/verify; filed ${id} to ask for one`);
+    });
+
+  /** Runs `requestVerify` for every open project of the reading, after settle. */
+  const requestVerifies = Effect.fn("foreman.requestVerifies")(function* (current: Interpretation) {
+    yield* Effect.forEach(
+      current.projects.filter(
+        (project) => !project.removing && !current.policy.projects[project.name]?.paused,
+      ),
+      (project) =>
+        requestVerify(project).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(`asking ${project.name} for a scripts/verify failed: ${error}`),
+          ),
+        ),
+      { concurrency: "unbounded" },
+    );
+  });
+
+  return { tidy, reclaim, recover, fire, requestVerifies };
 });

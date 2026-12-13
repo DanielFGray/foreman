@@ -652,6 +652,14 @@ export const BUG = "bug";
 export const SCHEDULE = "schedule";
 export const scheduleLabel = (name: string): string => `${SCHEDULE}:${name}`;
 
+/**
+ * The label kind marking the one task foreman files in a project that keeps
+ * no `scripts/verify`, asking for one: `setup:verify`. Any task carrying it,
+ * in any status, means the project was asked, so foreman files it once.
+ */
+export const SETUP = "setup";
+export const VERIFY_REQUEST_LABEL = `${SETUP}:verify`;
+
 export const DIAGNOSING = "diagnosing";
 export const ONBOARD = "onboard";
 
