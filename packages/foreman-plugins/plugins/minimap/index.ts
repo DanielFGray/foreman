@@ -78,7 +78,7 @@ export default definePlugin({
   id: "minimap",
   activate: (context) =>
     context.view(
-      viewFor("minimap", "hud.bottom", (canvas) =>
+      viewFor("minimap", "hud.bottom", "Minimap", (canvas) =>
         Minimap({ floor: canvas.floor, camera: canvas.camera }),
       ),
     ),

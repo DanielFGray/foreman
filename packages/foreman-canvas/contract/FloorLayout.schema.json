@@ -113,6 +113,88 @@
           "type": "null"
          }
         ]
+       },
+       "panels": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "edges": {
+            "type": "object",
+            "properties": {
+             "left": {
+              "type": "object",
+              "properties": {
+               "size": {
+                "type": "number"
+               },
+               "groups": {
+                "type": "array",
+                "items": {
+                 "type": "object",
+                 "properties": {
+                  "panels": {
+                   "type": "array",
+                   "items": {
+                    "type": "string"
+                   }
+                  }
+                 },
+                 "required": [
+                  "panels"
+                 ],
+                 "additionalProperties": true
+                }
+               }
+              },
+              "required": [
+               "groups"
+              ],
+              "additionalProperties": true
+             },
+             "right": {
+              "type": "object",
+              "properties": {
+               "size": {
+                "type": "number"
+               },
+               "groups": {
+                "type": "array",
+                "items": {
+                 "type": "object",
+                 "properties": {
+                  "panels": {
+                   "type": "array",
+                   "items": {
+                    "type": "string"
+                   }
+                  }
+                 },
+                 "required": [
+                  "panels"
+                 ],
+                 "additionalProperties": true
+                }
+               }
+              },
+              "required": [
+               "groups"
+              ],
+              "additionalProperties": true
+             }
+            },
+            "additionalProperties": true
+           }
+          },
+          "required": [
+           "edges"
+          ],
+          "additionalProperties": true
+         },
+         {
+          "type": "null"
+         }
+        ]
        }
       },
       "required": [

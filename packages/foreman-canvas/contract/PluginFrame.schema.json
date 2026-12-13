@@ -31,12 +31,20 @@
         "pattern": "^world\\.project:[\\s\\S]*?$"
        }
       ]
+     },
+     "key": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
      }
     },
     "required": [
      "_tag",
      "view",
-     "slot"
+     "slot",
+     "key",
+     "title"
     ],
     "additionalProperties": true
    },

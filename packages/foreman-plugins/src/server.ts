@@ -71,10 +71,17 @@ export const pluginHandlers = (host: PluginHost) =>
                 const scope = Scope.makeUnsafe();
                 mounted.set(view, scope);
                 // A new id for every mount: an event for a view that closed answers nothing.
-                const id = `${view.plugin}/${view.name}#${minted++}`;
+                const key = `${view.plugin}/${view.name}`;
+                const id = `${key}#${minted++}`;
                 const wire = makeWireHost((ops) => send({ _tag: "Patch", view: id, ops }));
                 open.set(id, wire);
-                send({ _tag: "Opened", view: id, slot: view.slot });
+                send({
+                  _tag: "Opened",
+                  view: id,
+                  slot: view.slot,
+                  key,
+                  title: view.spec.title,
+                });
                 // Finalizers run last-in first: the view unmounts, then it closes.
                 yield* Scope.addFinalizer(
                   scope,

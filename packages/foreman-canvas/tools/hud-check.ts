@@ -64,7 +64,7 @@ const program = Effect.gen(function* () {
           const open = yield* SubscriptionRef.make(false);
           yield* panels.list({ key: "tech-tree", label: "task graph", open });
           yield* context.view(
-            viewFor("tech-tree", "hud.right", () =>
+            viewFor("tech-tree", "hud.right", "Task graph", () =>
               TechTree(
                 Stream.make(sample),
                 {

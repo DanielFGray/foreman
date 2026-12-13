@@ -31,6 +31,7 @@ const mounted = async () => {
     viewOf(
       "power",
       "hud.top",
+      "Power",
       PowerView({
         factory: Stream.make(reading),
         open,

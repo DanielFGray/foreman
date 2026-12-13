@@ -301,12 +301,14 @@ export default definePlugin({
       const { board, all } = yield* makeOfferBoard;
       const keys = yield* SubscriptionRef.make(false);
       yield* context.view(
-        viewFor("command-card", "hud.bottom", (canvas) =>
+        viewFor("command-card", "hud.bottom", "Commands", (canvas) =>
           CommandCard({ actions: canvas.actions, selection: canvas.selection, offers: all, keys }),
         ),
       );
       yield* context.view(
-        viewFor("keys", "hud.overlay", (canvas) => KeysOverlay({ actions: canvas.actions, keys })),
+        viewFor("keys", "hud.overlay", "Keys", (canvas) =>
+          KeysOverlay({ actions: canvas.actions, keys }),
+        ),
       );
       yield* context.provide(Offers, board);
     }),

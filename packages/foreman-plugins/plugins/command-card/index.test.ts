@@ -43,7 +43,7 @@ const mounted = async (selection: Option.Option<Selectable>, offers: ReadonlyArr
     actions: Stream.make(table),
   };
   const card = await probe(
-    viewFor("command-card", "hud.bottom", (c) =>
+    viewFor("command-card", "hud.bottom", "Commands", (c) =>
       CommandCard({
         actions: c.actions,
         selection: c.selection,
@@ -55,7 +55,7 @@ const mounted = async (selection: Option.Option<Selectable>, offers: ReadonlyArr
     scope,
   );
   const overlay = await probe(
-    viewFor("keys", "hud.overlay", (c) => KeysOverlay({ actions: c.actions, keys })),
+    viewFor("keys", "hud.overlay", "Keys", (c) => KeysOverlay({ actions: c.actions, keys })),
     canvas,
     scope,
   );

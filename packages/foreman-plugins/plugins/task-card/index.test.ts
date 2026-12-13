@@ -75,7 +75,7 @@ const mounted = async (selection: Stream.Stream<Option.Option<Selectable>>) => {
     selection,
   });
   await Effect.runPromise(
-    viewFor("task-card", "hud.right", () => component)
+    viewFor("task-card", "hud.right", "Task", () => component)
       .mount(wire, {
         command: (command) => Effect.sync(() => void commands.push(command)),
         focus: Stream.make(Option.none<string>()),

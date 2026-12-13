@@ -172,5 +172,7 @@ export default definePlugin({
   id: "needs-you",
   inject: { factory: Factory, waiting: Waiting },
   activate: (context, { factory, waiting }) =>
-    context.view(viewOf("list", "hud.left", NeedsYouList(factory, waiting))).pipe(Effect.asVoid),
+    context
+      .view(viewOf("list", "hud.left", "Needs you", NeedsYouList(factory, waiting)))
+      .pipe(Effect.asVoid),
 });

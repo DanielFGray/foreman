@@ -46,7 +46,7 @@ the host's own copies; do not install your own.
 ```ts
 export default definePlugin({
   id: "hello",
-  activate: (context) => context.view(viewOf("hello", "hud.left", Hello)),
+  activate: (context) => context.view(viewOf("hello", "hud.left", "Hello", Hello)),
 });
 ```
 
@@ -143,7 +143,8 @@ const Hello = component({
     element the keyboard when it appears.
     The input, textarea, select, list, terminal, shapes, key, badge, meter, dot and line elements have no children. A prop or an event
     the tag does not declare is refused, so a typo shows at once.
-- `viewOf(name, slot, component)` shows it. Slots: `hud.left`, `hud.right`,
+- `viewOf(name, slot, title, component)` shows it. The canvas draws `title` in
+  the frame's title bar of a view on a side list. Slots: `hud.left`, `hud.right`,
   `hud.top`, `hud.bottom`, `hud.overlay`. The left and right lists are a
   fixed width, and their texts, buttons and selects wrap or cut to it; a view
   in `hud.top` whose root is a `flow` wraps to a second line where the bar
@@ -162,7 +163,7 @@ const Hello = component({
   `canvas.selection` is a `Stream<Option<Selectable>>` of what the client has selected
   (the current value first): the operator's click on a pipeline dot or arrow key, or a
   `Select`. Read `plugins/task-card/index.ts` for a view that follows it.
-- `viewFor(name, slot, (canvas) => component)` makes the component for the client
+- `viewFor(name, slot, title, (canvas) => component)` makes the component for the client
   that shows it. `canvas.focus` is a `Stream<Option<string>>` of the project the
   client's camera rests on (the latest value first), for a view that follows the
   camera. `canvas.floor` is a stream of `{ projects, cards }` in world units

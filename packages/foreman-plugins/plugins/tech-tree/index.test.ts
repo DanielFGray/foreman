@@ -93,7 +93,7 @@ test("card loads the board, edits priority, confirms a held dispatch and flies t
     const commands: CanvasCommand[] = [];
     const wire = makeWireHost((patch) => ops.push(...patch));
     await run(
-      viewFor("tree", "hud.right", () =>
+      viewFor("tree", "hud.right", "Task graph", () =>
         TechTree(Stream.make(graph), board, Stream.make(Option.some("demo")), open),
       )
         .mount(wire, {

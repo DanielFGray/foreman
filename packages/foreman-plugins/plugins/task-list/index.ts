@@ -462,6 +462,8 @@ export default definePlugin({
   inject: { board: Tracker },
   activate: (context, { board }) =>
     context.view(
-      viewFor("task-list", "hud.left", (canvas) => TaskListPanel({ board, focus: canvas.focus })),
+      viewFor("task-list", "hud.left", "Tasks", (canvas) =>
+        TaskListPanel({ board, focus: canvas.focus }),
+      ),
     ),
 });

@@ -145,6 +145,8 @@ export type ViewCommands =
 export interface ViewSpec {
   readonly name: string;
   readonly slot: Slot;
+  /** What the canvas's title bar shows, also while the view draws nothing. */
+  readonly title: string;
   /** Mount the view on `wire`; it unmounts when the calling scope closes. */
   readonly mount: (wire: WireHost, canvas: CanvasSink) => Effect.Effect<void, never, Scope.Scope>;
 }
@@ -160,9 +162,13 @@ export const NO_CANVAS = {
 
 type ViewComponent = Component.Members<string, {}, any, any, any, ViewCommands, Elements, any>;
 
-/** A view that shows `component`, with no props, in `slot`. */
-export const viewOf = (name: string, slot: Slot, component: ViewComponent): ViewSpec =>
-  viewFor(name, slot, () => component);
+/** A view that shows `component`, with no props, in `slot`, titled `title`. */
+export const viewOf = (
+  name: string,
+  slot: Slot,
+  title: string,
+  component: ViewComponent,
+): ViewSpec => viewFor(name, slot, title, () => component);
 
 /**
  * A view whose component is made for the client that shows it, from that
@@ -171,10 +177,12 @@ export const viewOf = (name: string, slot: Slot, component: ViewComponent): View
 export const viewFor = (
   name: string,
   slot: Slot,
+  title: string,
   make: (canvas: CanvasSink) => ViewComponent,
 ): ViewSpec => ({
   name,
   slot,
+  title,
   mount: (wire, canvas) =>
     Renderer.mount(make(canvas), {}, wire.root).pipe(
       Effect.asVoid,

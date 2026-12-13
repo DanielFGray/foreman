@@ -151,5 +151,7 @@ export default definePlugin({
   id: "alert-feed",
   inject: { events: FleetEvents, factory: Factory },
   activate: (context, { events, factory }) =>
-    context.view(viewOf("feed", "hud.right", AlertFeed(events, factory))).pipe(Effect.asVoid),
+    context
+      .view(viewOf("feed", "hud.right", "Events", AlertFeed(events, factory)))
+      .pipe(Effect.asVoid),
 });

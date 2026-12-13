@@ -42,6 +42,7 @@ func _init() -> void:
 	check("the HUD carries no key help; the command card lists the keys", not ("ctrl+=" in canvas.hud.text), canvas.hud.text)
 	await edge_layout_tests()
 	await edge_grip_tests()
+	await panel_drag_tests()
 	await zoom_tests(terminals)
 	look_at(1.0, canvas.cards["r1"].position + Vector2(300, 300))
 	await settle()
@@ -122,13 +123,13 @@ func _init() -> void:
 
 	# The font size survives a restart.
 	var saved := FileAccess.get_file_as_string("user://settings.json")
-	check("the font size and the edge widths are kept in settings", JSON.parse_string(saved) == { "font_size": 15.0, "edges": { "hud.left": 520.0, "hud.right": 400.0 } }, saved)
+	check("the font size is kept in settings, and no edge width", JSON.parse_string(saved) == { "font_size": 15.0 }, saved)
 	canvas.queue_free()
 	await process_frame
 	canvas = make_canvas()
 	await process_frame
 	check("a new run reads it back", canvas.font_size == 15, canvas.font_size)
-	check("a new run stands the left list at its dragged width", is_equal_approx(canvas.plugins._slots["hud.left"].size.x, 520.0), canvas.plugins._slots["hud.left"].size)
+	check("a new run stands the left list at the default until foreman's layout arrives", is_equal_approx(canvas.plugins._slots["hud.left"].size.x, canvas.plugins.EDGE_WIDTH), canvas.plugins._slots["hud.left"].size)
 	check("layout.json is not where it lives", not FileAccess.file_exists("user://layout.json") or "font" not in FileAccess.get_file_as_string("user://layout.json"))
 
 	print("reading: %d checks, %d failed" % [count, failures])
@@ -192,11 +193,12 @@ func _stub_feed() -> GDScript:
 ## width and wrap their text to it; both stand between the top and bottom bars.
 ## The operator drags an edge list's grip: the list follows the pointer within
 ## its bounds, the floor between the lists keeps a share of the window, the
-## width is kept, and a double click puts the default back.
+## width goes out as one edit of the panel layout (a share of the window), and
+## a double click puts the default back, also as an edit.
 func edge_grip_tests() -> void:
 	var plugins = canvas.plugins
 	for at in [["l#1", "hud.left"], ["r#1", "hud.right"]]:
-		plugins._open(at[0], at[1])
+		plugins._open({ "view": at[0], "slot": at[1], "key": at[0], "title": at[0] })
 		plugins.views[at[0]].apply([
 			{ "_tag": "Create", "id": 1, "tag": "text" },
 			{ "_tag": "Text", "id": 2, "text": "a list" },
@@ -211,11 +213,11 @@ func edge_grip_tests() -> void:
 	var right: Control = plugins._slots["hud.right"]
 	check("each list with a view has a grip on its inner side", left_grip.visible and right_grip.visible and is_equal_approx(left_grip.get_global_rect().position.x, left.get_global_rect().end.x) and is_equal_approx(right_grip.get_global_rect().end.x, right.get_global_rect().position.x), [left_grip.get_global_rect(), right_grip.get_global_rect()])
 	var kept := []
-	plugins.edges_changed.connect(func(widths): kept.append(widths))
+	plugins.panels_edited.connect(func(edits): kept.append(edits))
 	await drag(left_grip, 600.0)
 	check("dragging the left grip moves the list's inner side to the pointer", is_equal_approx(left.size.x, 600.0 - plugins.GAP), left.size)
 	check("the grip follows its list", is_equal_approx(left_grip.get_global_rect().position.x, left.get_global_rect().end.x), left_grip.get_global_rect())
-	check("letting go keeps the width", kept.size() == 1 and is_equal_approx(kept[0]["hud.left"], 600.0 - plugins.GAP), kept)
+	check("letting go sends the width as a share of the window", kept.size() == 1 and kept[0].size() == 1 and kept[0][0]["_tag"] == "EdgeSize" and kept[0][0]["edge"] == "left" and is_equal_approx(kept[0][0]["size"], (600.0 - plugins.GAP) / window.x), kept)
 	await drag(left_grip, window.x)
 	check("a list takes no more than its share of the window", is_equal_approx(left.size.x, window.x * plugins.EDGE_SHARE), left.size)
 	await drag(right_grip, window.x - 10.0)
@@ -225,15 +227,117 @@ func edge_grip_tests() -> void:
 	check("two lists at their widest leave the floor between them in view", left.get_global_rect().end.x < right.get_global_rect().position.x and floor_between >= window.x * 0.15, [left.get_global_rect(), right.get_global_rect()])
 	var rects: Dictionary = plugins.slot_rects(Vector2(1280, 800), 60.0, 0.0, 5000.0, 5000.0)
 	check("the notes keep room between two lists at their widest", rects["notes"].size.x > 0.0 and not rects["notes"].intersects(rects["hud.left"]) and not rects["notes"].intersects(rects["hud.right"]), rects)
+	kept.clear()
 	await double_click(right_grip)
 	check("a double click puts the default width back", is_equal_approx(right.size.x, plugins.EDGE_WIDTH), right.size)
+	check("and sends it as the default", kept.size() == 1 and kept[0] == [{ "_tag": "EdgeSize", "edge": "right", "size": null }], kept)
 	await drag(left_grip, 520.0 + plugins.GAP)
-	var saved = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
-	check("the canvas keeps the widths in its settings", saved["edges"] == { "hud.left": 520.0, "hud.right": 400.0 }, saved)
+	check("the layout holds the width as a share of the window", is_equal_approx(plugins.panels["edges"]["left"]["size"], 520.0 / window.x), plugins.panels)
+	plugins.set_panels(null)
+	await settle()
+	check("a layout from foreman with no size puts the default back", is_equal_approx(left.size.x, plugins.EDGE_WIDTH), left.size)
 	plugins._close("l#1")
 	plugins._close("r#1")
 	await settle()
 	check("a list with no view shows no grip", not left_grip.visible and not right_grip.visible)
+
+
+## A panel's title bar is the handle to dock it on the other side edge. A press
+## and a short motion is no drag; a drag shows a band on each edge, brighter
+## under the pointer; a drop on a band docks the panel at the end of that edge
+## and sends one edit; a drop elsewhere, or Escape, leaves everything; a layout
+## from foreman that arrives during the drag waits for its end.
+func panel_drag_tests() -> void:
+	var plugins = canvas.plugins
+	var window: Vector2 = root.get_visible_rect().size
+	var views := [["a#1", "hud.left", "a/one", "One"], ["b#1", "hud.left", "b/two", "Two"], ["c#1", "hud.right", "c/three", "Three"]]
+	for v in views:
+		plugins._open({ "view": v[0], "slot": v[1], "key": v[2], "title": v[3] })
+		plugins.views[v[0]].apply([
+			{ "_tag": "Create", "id": 1, "tag": "text" },
+			{ "_tag": "Text", "id": 2, "text": "body " + v[3] },
+			{ "_tag": "Insert", "parent": 1, "id": 2, "before": null },
+			{ "_tag": "Insert", "parent": 0, "id": 1, "before": null },
+		])
+	plugins.set_panels(null)
+	await settle()
+	var left: Control = plugins._lists["hud.left"]
+	var right: Control = plugins._lists["hud.right"]
+	var order := func(list: Control) -> Array:
+		return list.get_children().map(func(c): return plugins.views.values().filter(func(v): return v.root == c)[0].key)
+	var edits := []
+	plugins.panels_edited.connect(func(e): edits.append(e))
+	check("a panel on a side edge wears its title", plugins.views["a#1"]._bar.get_child(0).text == "One")
+	check("a panel with no title wears no bar", PluginView.new("x", "hud.top")._bar == null)
+	check("an unlisted panel stands on its default edge, in key order", order.call(left) == ["a/one", "b/two"] and order.call(right) == ["c/three"], [order.call(left), order.call(right)])
+
+	# Short of the threshold: no drag.
+	var bar: Control = plugins.views["a#1"]._bar
+	var from := bar.get_global_rect().get_center()
+	root.push_input(mouse_button(from, true))
+	root.push_input(motion(from + Vector2(2, 0)))
+	check("a press and a small move is no drag", not plugins._dragging)
+	root.push_input(mouse_button(from + Vector2(2, 0), false))
+	await settle()
+	check("and sends nothing", edits.is_empty(), edits)
+
+	# Over the right band: the band under the pointer is the hot one.
+	var inside_right := Vector2(window.x - 100.0, 400.0)
+	root.push_input(mouse_button(from, true))
+	root.push_input(motion(from + Vector2(30, 0)))
+	root.push_input(motion(inside_right))
+	check("past the threshold the panel is being dragged", plugins._dragging and plugins._drag_overlay.visible)
+	check("the band under the pointer is the right edge's", plugins._drag_overlay.hot_edge() == "right")
+	root.push_input(motion(Vector2(window.x * 0.5, 400.0)))
+	check("over the floor no band is hot", plugins._drag_overlay.hot_edge() == "")
+	# A layout from foreman during the drag waits.
+	plugins.set_panels({ "edges": { "right": { "groups": [{ "panels": ["b/two"] }] } } })
+	check("a layout that arrives during the drag is held", plugins.panels["edges"].is_empty(), plugins.panels)
+	root.push_input(motion(inside_right))
+	root.push_input(mouse_button(inside_right, false))
+	await settle()
+	check("a drop on the right band sends one move to the right edge", edits == [[{ "_tag": "Move", "key": "a/one", "to": { "_tag": "Dock", "edge": "right" } }]], edits)
+	check("the panel stands on the right edge now, the held layout dropped", order.call(left) == ["b/two"] and order.call(right) == ["a/one", "c/three"], [order.call(left), order.call(right)])
+	check("the drag is over", not plugins._dragging and not plugins._drag_overlay.visible and not plugins._panel_drag)
+
+	# Dropped elsewhere: nothing changes, the held layout is applied.
+	edits.clear()
+	bar = plugins.views["b#1"]._bar
+	from = bar.get_global_rect().get_center()
+	root.push_input(mouse_button(from, true))
+	root.push_input(motion(from + Vector2(40, 40)))
+	root.push_input(motion(Vector2(window.x * 0.5, 500.0)))
+	root.push_input(mouse_button(Vector2(window.x * 0.5, 500.0), false))
+	await settle()
+	check("a drop on the floor changes nothing", edits.is_empty() and order.call(left) == ["b/two"], [edits, order.call(left)])
+
+	# Escape cancels, and applies the layout that came meanwhile.
+	root.push_input(mouse_button(from, true))
+	root.push_input(motion(from + Vector2(40, 40)))
+	root.push_input(motion(inside_right))
+	plugins.set_panels({ "edges": { "left": { "groups": [{ "panels": ["c/three"] }, { "panels": ["a/one"] }] } } })
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	root.push_input(escape)
+	await settle()
+	check("Escape sends nothing", edits.is_empty(), edits)
+	check("and the layout that waited is applied", order.call(left) == ["c/three", "a/one", "b/two"] and order.call(right).is_empty(), [order.call(left), order.call(right)])
+	root.push_input(mouse_button(inside_right, false))
+	await settle()
+	check("the release after Escape does nothing", edits.is_empty() and order.call(left) == ["c/three", "a/one", "b/two"], [edits, order.call(left)])
+	for v in views:
+		plugins._close(v[0])
+	plugins.set_panels(null)
+	await settle()
+
+
+func motion(at: Vector2) -> InputEventMouseMotion:
+	var e := InputEventMouseMotion.new()
+	e.position = at
+	e.global_position = at
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT
+	return e
 
 
 ## Presses the left button on `grip`, moves the pointer to screen x `x`, and lets go.
@@ -336,9 +440,9 @@ func edge_layout_tests() -> void:
 		words.append({ "_tag": "Text", "id": 200 + i, "text": "meter %d" % i })
 		words.append({ "_tag": "Insert", "parent": 100 + i, "id": 200 + i, "before": null })
 		words.append({ "_tag": "Insert", "parent": 1, "id": 100 + i, "before": null })
-	plugins._open("bar#1", "hud.top")
+	plugins._open({ "view": "bar#1", "slot": "hud.top", "key": "bar#1", "title": "bar#1" })
 	plugins.views["bar#1"].apply([{ "_tag": "Create", "id": 1, "tag": "flow" }, { "_tag": "Insert", "parent": 0, "id": 1, "before": null }] + words)
-	plugins._open("long#1", "hud.left")
+	plugins._open({ "view": "long#1", "slot": "hud.left", "key": "long#1", "title": "long#1" })
 	plugins.views["long#1"].apply([
 		{ "_tag": "Create", "id": 1, "tag": "text" },
 		{ "_tag": "Text", "id": 2, "text": "a row whose text runs on ".repeat(12) },
@@ -358,13 +462,13 @@ func edge_layout_tests() -> void:
 	check("the top bar is as tall as its contents", is_equal_approx(frame.size.y, frame.get_combined_minimum_size().y), frame.size)
 	var left: Rect2 = plugins._slots["hud.left"].get_global_rect()
 	var right: Rect2 = plugins._slots["hud.right"].get_global_rect()
-	var label: Label = plugins.views["long#1"].root.find_children("*", "Label", true, false)[0]
+	var label: Label = plugins.views["long#1"].root.find_children("*", "Label", true, false).filter(func(l): return l.text.begins_with("a row"))[0]
 	check("the left list keeps its width, with a wide select in it, and its text wraps to it", is_equal_approx(left.size.x, plugins.EDGE_WIDTH) and label.size.y > 1.5 * line, [left, label.size])
 	check("the right list keeps its width", is_equal_approx(right.size.x, plugins.EDGE_WIDTH), right)
 	var bottom: Rect2 = plugins._slots["hud.bottom"].get_global_rect()
 	check("the side lists stand between the top and bottom bars", left.position.y >= top.end.y and right.position.y >= top.end.y and left.end.y <= bottom.position.y + 1.0, [left, right, top, bottom])
 	# A line whose subject runs past the list cuts it, and keeps its figure.
-	plugins._open("row#1", "hud.left")
+	plugins._open({ "view": "row#1", "slot": "hud.left", "key": "row#1", "title": "row#1" })
 	plugins.views["row#1"].apply([
 		{ "_tag": "Create", "id": 1, "tag": "line" },
 		{ "_tag": "Prop", "id": 1, "name": "mark", "value": "status_blocked" },
@@ -388,7 +492,7 @@ func edge_layout_tests() -> void:
 	plugins._close("row#1")
 	# Command cells in a flow stand as a grid: one width each, framed, their
 	# keys before their text, a long text cut; `keys` taken back makes a plain button.
-	plugins._open("cells#1", "hud.bottom")
+	plugins._open({ "view": "cells#1", "slot": "hud.bottom", "key": "cells#1", "title": "cells#1" })
 	var cells := [{ "_tag": "Create", "id": 1, "tag": "flow" }, { "_tag": "Insert", "parent": 0, "id": 1, "before": null }]
 	for i in 3:
 		cells.append_array([

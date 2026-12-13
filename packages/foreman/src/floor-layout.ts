@@ -11,6 +11,7 @@
  * pulls no file system; `floor-layout-file.ts` reads and rewrites the file.
  */
 import { Effect, Schema as S } from "effect";
+import { applyPanelEdit, EMPTY_PANELS, PanelEdit, PanelLayout } from "./panel-layout.ts";
 
 /** One card's top-left corner, at zoom 1. */
 export const CardPlace = S.Struct({ x: S.Int, y: S.Int });
@@ -44,6 +45,7 @@ export const CanvasLayout = S.Struct({
   projects: S.Record(S.String, CardPlace),
   terminals: S.Record(S.String, CardPlace),
   strips: S.Record(S.String, StripColumns).pipe(S.withDecodingDefault(Effect.succeed({}))),
+  panels: PanelLayout.pipe(S.withDecodingDefault(Effect.succeed(EMPTY_PANELS))),
 });
 export type CanvasLayout = typeof CanvasLayout.Type;
 
@@ -55,7 +57,9 @@ export type CanvasLayout = typeof CanvasLayout.Type;
 export const FloorLayout = S.Struct({
   cards: S.Record(S.String, CardPlace),
   canvas: CanvasLayout.pipe(
-    S.withDecodingDefault(Effect.succeed({ projects: {}, terminals: {}, strips: {} })),
+    S.withDecodingDefault(
+      Effect.succeed({ projects: {}, terminals: {}, strips: {}, panels: EMPTY_PANELS }),
+    ),
   ),
 });
 export type FloorLayout = typeof FloorLayout.Type;
@@ -67,18 +71,20 @@ export type PlacedCard = typeof PlacedCard.Type;
 /**
  * The canvas's places to change: a place sets one, null forgets it. Each name
  * is a project, or a terminal's key. A strip, when the edit has any,
- * replaces its project's whole strip; null forgets it.
+ * replaces its project's whole strip; null forgets it. Panel edits apply in
+ * order, each to one panel or edge (`panel-layout.ts`).
  */
 export const CanvasEdit = S.Struct({
   projects: S.Record(S.String, S.NullOr(CardPlace)),
   terminals: S.Record(S.String, S.NullOr(CardPlace)),
   strips: S.optionalKey(S.Record(S.String, S.NullOr(StripColumns))),
+  panels: S.optionalKey(S.Array(PanelEdit)),
 });
 export type CanvasEdit = typeof CanvasEdit.Type;
 
 export const EMPTY_LAYOUT: FloorLayout = {
   cards: {},
-  canvas: { projects: {}, terminals: {}, strips: {} },
+  canvas: { projects: {}, terminals: {}, strips: {}, panels: EMPTY_PANELS },
 };
 
 /** The layout with each of `placed` set; the other cards keep their places. */
@@ -112,5 +118,6 @@ export const editCanvas = (layout: FloorLayout, edit: CanvasEdit): FloorLayout =
     projects: edited(layout.canvas.projects, edit.projects),
     terminals: edited(layout.canvas.terminals, edit.terminals),
     strips: edited(layout.canvas.strips, edit.strips ?? {}),
+    panels: (edit.panels ?? []).reduce(applyPanelEdit, layout.canvas.panels),
   },
 });

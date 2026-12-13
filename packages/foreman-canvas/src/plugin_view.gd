@@ -43,6 +43,10 @@ signal event(view: String, node: int, name: String, payload: Dictionary)
 ## A Patch was applied: the view's key chords may have changed.
 signal patched
 
+## The operator pressed the title bar at this screen point: a drag may follow
+## (`plugins.gd` decides).
+signal grabbed(at: Vector2)
+
 ## What each tag of the plugin vocabulary draws as, and the props it answers.
 ## A tag the table lacks is drawn as an error placeholder.
 const TAGS := {
@@ -92,6 +96,11 @@ const DEFAULT_GAP := 4
 
 var view := ""
 var slot := ""
+## The panel key (`<plugin id>/<view name>`), which names the view across mounts.
+var key := ""
+## The panel's title, as its title bar and the drag's ghost show it.
+var title := ""
+var _bar: Control
 enum Width { CONTENT, TEXT, LIST }
 ## A bottom panel wraps its text. A side list also turns buttons and selects
 ## into rows that take the list's width.
@@ -151,9 +160,13 @@ class PNode:
 	var autofocus := false
 
 
-func _init(view_id: String, slot_name: String) -> void:
+## A view made with a `title` wears a title bar above its content, inside its
+## frame: the canvas's chrome, not part of the plugin's tree. A view with none
+## (the top bar, an overlay, a project's text) is its content alone.
+func _init(view_id: String, slot_name: String, title := "") -> void:
 	view = view_id
 	slot = slot_name
+	self.title = title
 	var panel := PanelContainer.new()
 	# A view in a HUD slot is a panel, in the HUD's one frame. In the top bar
 	# the bar is the frame, and in the world a view stands on the floor at its
@@ -163,7 +176,17 @@ func _init(view_id: String, slot_name: String) -> void:
 	# Shown once an element in it is (see `_sync`), so an empty view leaves no frame.
 	panel.visible = false
 	var body := VBoxContainer.new()
-	panel.add_child(body)
+	if title == "":
+		panel.add_child(body)
+	else:
+		var bar := TitleBar.new(title)
+		_bar = bar
+		bar.grabbed.connect(func(at): grabbed.emit(at))
+		var column := VBoxContainer.new()
+		column.add_theme_constant_override("separation", int(DEFAULT_GAP))
+		column.add_child(bar)
+		column.add_child(body)
+		panel.add_child(column)
 	var container := PNode.new()
 	container.tag = "container"
 	container.control = panel
@@ -227,6 +250,12 @@ static func hud_theme() -> Theme:
 	t.set_stylebox("panel", "HudLine", _box("clear", "", 4, 1))
 	t.set_type_variation("HudLineHover", "PanelContainer")
 	t.set_stylebox("panel", "HudLineHover", _box("raised", "", 4, 1))
+	t.set_type_variation("HudTitleBar", "PanelContainer")
+	var title_box := _box("clear", "", 0, 2)
+	title_box.set_corner_radius_all(0)
+	title_box.border_width_bottom = 1
+	title_box.border_color = Colours.role("border")
+	t.set_stylebox("panel", "HudTitleBar", title_box)
 	t.set_type_variation("HudBare", "PanelContainer")
 	t.set_stylebox("panel", "HudBare", _box("clear", "", 0, 0))
 	# The track and wide thumb show that the list continues past its edge.
@@ -298,6 +327,13 @@ func _collect_badges(n: PNode, found: Dictionary) -> void:
 		found[n.badge["address"]] = { "text": n.badge.get("text", ""), "role": n.badge.get("role", ""), "tip": n.badge.get("tip", "") }
 	for child in n.children:
 		_collect_badges(child, found)
+
+
+## Shows or hides the title bar, if the view has one: a panel afloat is not on
+## an edge, so it has no edge to be dragged from.
+func show_title(on: bool) -> void:
+	if _bar != null:
+		_bar.visible = on
 
 
 func floating() -> bool:
@@ -932,6 +968,29 @@ func _colour_dot(dot: Dot, role) -> void:
 
 static func _string(value) -> String:
 	return str(value) if value != null else ""
+
+
+## The title bar of a panel: its title over a hairline. A press on it starts a
+## drag, which the HUD core follows.
+class TitleBar extends PanelContainer:
+	signal grabbed(at: Vector2)
+
+	func _init(title: String) -> void:
+		theme_type_variation = "HudTitleBar"
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_MOVE
+		var label := Label.new()
+		label.text = title
+		label.theme_type_variation = "HudLabel"
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.clip_text = true
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		add_child(label)
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			grabbed.emit(get_global_transform() * event.position)
+			accept_event()
 
 
 ## A meter's track: `back` across, `fill` from the left for `fraction` of it.

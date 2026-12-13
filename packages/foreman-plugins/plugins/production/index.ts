@@ -276,6 +276,8 @@ export default definePlugin({
         title: "production: show or hide the tab",
         run: SubscriptionRef.update(open, (shown) => !shown).pipe(Effect.as(Option.none())),
       });
-      yield* context.view(viewOf("production", "hud.overlay", ProductionTab({ ask, open })));
+      yield* context.view(
+        viewOf("production", "hud.overlay", "Production", ProductionTab({ ask, open })),
+      );
     }),
 });

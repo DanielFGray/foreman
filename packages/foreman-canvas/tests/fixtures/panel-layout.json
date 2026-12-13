@@ -1,0 +1,659 @@
+{
+  "decode": [
+    {
+      "name": "a canonical layout decodes to itself",
+      "written": {
+        "edges": {
+          "left": {
+            "size": 0.3,
+            "groups": [
+              {
+                "panels": ["a/x"]
+              },
+              {
+                "panels": ["b/y", "c/z"]
+              }
+            ]
+          },
+          "right": {
+            "groups": [
+              {
+                "panels": ["d/w"]
+              }
+            ]
+          }
+        }
+      },
+      "canonical": {
+        "edges": {
+          "left": {
+            "size": 0.3,
+            "groups": [
+              {
+                "panels": ["a/x"]
+              },
+              {
+                "panels": ["b/y", "c/z"]
+              }
+            ]
+          },
+          "right": {
+            "groups": [
+              {
+                "panels": ["d/w"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a key listed twice keeps its first place",
+      "written": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              },
+              {
+                "panels": ["b/y", "a/x"]
+              }
+            ]
+          },
+          "right": {
+            "groups": [
+              {
+                "panels": ["a/x", "c/z"]
+              }
+            ]
+          }
+        }
+      },
+      "canonical": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              },
+              {
+                "panels": ["b/y"]
+              }
+            ]
+          },
+          "right": {
+            "groups": [
+              {
+                "panels": ["c/z"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "the left edge outranks the right for a key on both",
+      "written": {
+        "edges": {
+          "right": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          },
+          "left": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      },
+      "canonical": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "an empty group and an edge that holds nothing are dropped",
+      "written": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": []
+              }
+            ]
+          },
+          "right": {
+            "groups": [
+              {
+                "panels": []
+              },
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      },
+      "canonical": {
+        "edges": {
+          "right": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "an edge with a size and no groups is kept",
+      "written": {
+        "edges": {
+          "left": {
+            "size": 0.25,
+            "groups": [
+              {
+                "panels": []
+              }
+            ]
+          }
+        }
+      },
+      "canonical": {
+        "edges": {
+          "left": {
+            "size": 0.25,
+            "groups": []
+          }
+        }
+      }
+    }
+  ],
+  "apply": [
+    {
+      "name": "a panel the layout does not list docks at the end of an edge",
+      "layout": {
+        "edges": {}
+      },
+      "edit": {
+        "_tag": "Move",
+        "key": "a/x",
+        "to": {
+          "_tag": "Dock",
+          "edge": "right"
+        }
+      },
+      "expect": {
+        "edges": {
+          "right": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a listed panel leaves its edge and docks at the end of the other",
+      "layout": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              },
+              {
+                "panels": ["b/y"]
+              }
+            ]
+          },
+          "right": {
+            "groups": [
+              {
+                "panels": ["c/z"]
+              }
+            ]
+          }
+        }
+      },
+      "edit": {
+        "_tag": "Move",
+        "key": "a/x",
+        "to": {
+          "_tag": "Dock",
+          "edge": "right"
+        }
+      },
+      "expect": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["b/y"]
+              }
+            ]
+          },
+          "right": {
+            "groups": [
+              {
+                "panels": ["c/z"]
+              },
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a panel dropped on its own edge goes to the end",
+      "layout": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              },
+              {
+                "panels": ["b/y"]
+              }
+            ]
+          }
+        }
+      },
+      "edit": {
+        "_tag": "Move",
+        "key": "a/x",
+        "to": {
+          "_tag": "Dock",
+          "edge": "left"
+        }
+      },
+      "expect": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["b/y"]
+              },
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "the last panel leaving an edge keeps the edge's size",
+      "layout": {
+        "edges": {
+          "left": {
+            "size": 0.3,
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      },
+      "edit": {
+        "_tag": "Move",
+        "key": "a/x",
+        "to": {
+          "_tag": "Dock",
+          "edge": "right"
+        }
+      },
+      "expect": {
+        "edges": {
+          "left": {
+            "size": 0.3,
+            "groups": []
+          },
+          "right": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "the last panel leaving an edge with no size drops the edge",
+      "layout": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      },
+      "edit": {
+        "_tag": "Move",
+        "key": "a/x",
+        "to": {
+          "_tag": "Dock",
+          "edge": "right"
+        }
+      },
+      "expect": {
+        "edges": {
+          "right": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "an edge size sets the share",
+      "layout": {
+        "edges": {}
+      },
+      "edit": {
+        "_tag": "EdgeSize",
+        "edge": "left",
+        "size": 0.25
+      },
+      "expect": {
+        "edges": {
+          "left": {
+            "size": 0.25,
+            "groups": []
+          }
+        }
+      }
+    },
+    {
+      "name": "an edge size keeps the edge's groups",
+      "layout": {
+        "edges": {
+          "left": {
+            "size": 0.2,
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      },
+      "edit": {
+        "_tag": "EdgeSize",
+        "edge": "left",
+        "size": 0.3
+      },
+      "expect": {
+        "edges": {
+          "left": {
+            "size": 0.3,
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a null edge size puts the default back and drops an edge that holds nothing",
+      "layout": {
+        "edges": {
+          "left": {
+            "size": 0.2,
+            "groups": []
+          },
+          "right": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      },
+      "edit": {
+        "_tag": "EdgeSize",
+        "edge": "left",
+        "size": null
+      },
+      "expect": {
+        "edges": {
+          "right": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a null edge size keeps the groups",
+      "layout": {
+        "edges": {
+          "left": {
+            "size": 0.2,
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      },
+      "edit": {
+        "_tag": "EdgeSize",
+        "edge": "left",
+        "size": null
+      },
+      "expect": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "target": [
+    {
+      "name": "over the left band docks on the left",
+      "bands": {
+        "left": {
+          "x": 0,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        },
+        "right": {
+          "x": 1512,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        }
+      },
+      "key": "a/x",
+      "pointer": {
+        "x": 200,
+        "y": 400
+      },
+      "expect": [
+        {
+          "_tag": "Move",
+          "key": "a/x",
+          "to": {
+            "_tag": "Dock",
+            "edge": "left"
+          }
+        }
+      ]
+    },
+    {
+      "name": "over the right band docks on the right",
+      "bands": {
+        "left": {
+          "x": 0,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        },
+        "right": {
+          "x": 1512,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        }
+      },
+      "key": "a/x",
+      "pointer": {
+        "x": 1700,
+        "y": 400
+      },
+      "expect": [
+        {
+          "_tag": "Move",
+          "key": "a/x",
+          "to": {
+            "_tag": "Dock",
+            "edge": "right"
+          }
+        }
+      ]
+    },
+    {
+      "name": "at the window's own border still docks",
+      "bands": {
+        "left": {
+          "x": 0,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        },
+        "right": {
+          "x": 1512,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        }
+      },
+      "key": "a/x",
+      "pointer": {
+        "x": 0,
+        "y": 100
+      },
+      "expect": [
+        {
+          "_tag": "Move",
+          "key": "a/x",
+          "to": {
+            "_tag": "Dock",
+            "edge": "left"
+          }
+        }
+      ]
+    },
+    {
+      "name": "between the bands the drop is refused",
+      "bands": {
+        "left": {
+          "x": 0,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        },
+        "right": {
+          "x": 1512,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        }
+      },
+      "key": "a/x",
+      "pointer": {
+        "x": 960,
+        "y": 400
+      },
+      "expect": []
+    },
+    {
+      "name": "under a band the drop is refused",
+      "bands": {
+        "left": {
+          "x": 0,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        },
+        "right": {
+          "x": 1512,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        }
+      },
+      "key": "a/x",
+      "pointer": {
+        "x": 200,
+        "y": 850
+      },
+      "expect": []
+    },
+    {
+      "name": "over the top bar the drop is refused",
+      "bands": {
+        "left": {
+          "x": 0,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        },
+        "right": {
+          "x": 1512,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        }
+      },
+      "key": "a/x",
+      "pointer": {
+        "x": 1700,
+        "y": 40
+      },
+      "expect": []
+    }
+  ]
+}

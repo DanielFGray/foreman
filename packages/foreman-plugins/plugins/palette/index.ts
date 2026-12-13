@@ -199,7 +199,7 @@ export default definePlugin({
   inject: { factory: Factory },
   activate: (context, { factory }) =>
     context.view(
-      viewFor("palette", "hud.overlay", (canvas) =>
+      viewFor("palette", "hud.overlay", "Command palette", (canvas) =>
         Palette({
           commands: context.commands,
           actions: canvas.actions,

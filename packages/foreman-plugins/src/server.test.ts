@@ -121,6 +121,8 @@ describe("the plugin host against a serve that goes away and comes back", () => 
       );
       const opened = yield* until((f) => (f._tag === "Opened" ? f : undefined));
       expect(opened.slot).toBe("hud.left");
+      expect(opened.key).toBe("needs-you/list");
+      expect(opened.title).toBe("Needs you");
       const button = yield* Effect.gen(function* () {
         let listen: number | undefined;
         let sawList = false;

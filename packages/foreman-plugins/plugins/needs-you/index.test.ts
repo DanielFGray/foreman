@@ -90,6 +90,7 @@ describe("needs you", () => {
       viewOf(
         "needs-you",
         "hud.left",
+        "Needs you",
         NeedsYouList(Stream.make(view), Stream.make([waiting("t9", 1)])),
       )
         .mount(wire, {

@@ -15,7 +15,7 @@ const mounted = async (project: string, view: FactoryView) => {
   const wire = makeWireHost((patch) => ops.push(...patch));
   const scope = Scope.makeUnsafe();
   await Effect.runPromise(
-    viewFor(`dashboard/${project}`, slotOf(project), () =>
+    viewFor(`dashboard/${project}`, slotOf(project), "Project card", () =>
       ProjectCardView(project, Stream.make(view)),
     )
       .mount(wire, {

@@ -77,7 +77,60 @@ func run() -> void:
 	for fault in faults:
 		printerr("hud_shot: FAIL %s" % fault)
 	print("hud_shot: layout at %dx%d: %d faults" % [image.get_width(), image.get_height(), faults.size()])
+	if faults.is_empty():
+		faults = await dock_first_left_panel()
 	quit(0 if faults.is_empty() else 1)
+
+
+## Drags the title of the first panel on the left edge to the right edge, with
+## real pointer events, saves a second shot (`<out>-docked.png`) and checks the
+## layout again: a panel that moves must not break the HUD's layout. Faults, or
+## none when no panel stands on the left.
+func dock_first_left_panel() -> Array:
+	var plugins = canvas.plugins
+	var left: Control = plugins._lists["hud.left"]
+	var bars: Array = plugins.views.values().filter(func(v): return v.root.get_parent() == left and v._bar != null and v._bar.is_visible_in_tree())
+	if bars.is_empty():
+		return []
+	bars.sort_custom(func(a, b): return a.root.get_index() < b.root.get_index())
+	var moved: String = bars[0].key
+	var window := root.get_visible_rect().size
+	var from: Vector2 = bars[0]._bar.get_global_rect().get_center()
+	var to := Vector2(window.x - 120.0, window.y * 0.5)
+	for event in [_button(from, true), _motion(from + Vector2(20, 0)), _motion(to), _button(to, false)]:
+		root.push_input(event)
+	for i in 10:
+		await process_frame
+	RenderingServer.force_draw()
+	var docked := out.trim_suffix(".png") + "-docked.png"
+	var err := root.get_texture().get_image().save_png(docked)
+	if err != OK:
+		return ["could not save %s (%s)" % [docked, error_string(err)]]
+	var stands_right: bool = plugins.views.values().any(func(v): return v.key == moved and v.root.get_parent() == plugins._lists["hud.right"])
+	print("hud_shot: %s  moved %s to the right edge: %s" % [docked, moved, stands_right])
+	var faults := layout_faults()
+	if not stands_right:
+		faults.append("%s did not dock on the right edge" % moved)
+	for fault in faults:
+		printerr("hud_shot: FAIL (docked) %s" % fault)
+	return faults
+
+
+func _button(at: Vector2, down: bool) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = down
+	e.position = at
+	e.global_position = at
+	return e
+
+
+func _motion(at: Vector2) -> InputEventMouseMotion:
+	var e := InputEventMouseMotion.new()
+	e.position = at
+	e.global_position = at
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT
+	return e
 
 
 ## What is wrong with the HUD's layout, one line per fault: a part outside
@@ -116,9 +169,14 @@ func layout_faults() -> Array:
 		if not view.slot.begins_with("hud.") or view.root == null or not view.root.is_visible_in_tree():
 			continue
 		var frame: Rect2 = view.root.get_global_rect().grow(0.5)
-		var slot: Rect2 = plugins._slots[view.slot].get_global_rect().grow(0.5)
-		if view.slot != "hud.overlay" and (frame.position.x < slot.position.x or frame.end.x > slot.end.x):
-			faults.append("%s %s runs out of its slot %s %s" % [id, frame, view.slot, slot])
+		# The slot it stands in: its own, unless the operator docked it elsewhere.
+		var stands: String = view.slot
+		for name in plugins._lists:
+			if view.root.get_parent() == plugins._lists[name]:
+				stands = name
+		var slot: Rect2 = plugins._slots[stands].get_global_rect().grow(0.5)
+		if stands != "hud.overlay" and (frame.position.x < slot.position.x or frame.end.x > slot.end.x):
+			faults.append("%s %s runs out of its slot %s %s" % [id, frame, stands, slot])
 		for text in view.root.find_children("*", "Label", true, false) + view.root.find_children("*", "Button", true, false):
 			if not text.is_visible_in_tree():
 				continue

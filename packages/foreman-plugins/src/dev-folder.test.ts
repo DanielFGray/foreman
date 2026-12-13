@@ -31,7 +31,7 @@ const Hello = component({
 
 export default definePlugin({
   id: "hello",
-  activate: (context) => context.view(viewOf("hello", "hud.left", Hello)),
+  activate: (context) => context.view(viewOf("hello", "hud.left", "Hello", Hello)),
 });
 `;
 

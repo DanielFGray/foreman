@@ -2,7 +2,9 @@
  {
   "_tag": "Opened",
   "view": "spike/counter#1",
-  "slot": "hud.right"
+  "slot": "hud.right",
+  "key": "spike/counter",
+  "title": "Counter"
  },
  {
   "_tag": "Patch",
