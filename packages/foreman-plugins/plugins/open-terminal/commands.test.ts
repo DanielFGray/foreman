@@ -5,6 +5,7 @@ import type { CanvasCommand } from "../../src/contract.ts";
 import type { CommandSpec } from "../../src/plugin-host.ts";
 import { offerCommands } from "./index.ts";
 import { programsOf } from "./terminals.ts";
+import { until } from "foreman/test-wait";
 
 const reading = (...projects: Array<string>) =>
   ({
@@ -34,7 +35,10 @@ describe("open-terminal's commands", () => {
         scope,
       ),
     );
-    await Effect.runPromise(Effect.sleep("100 millis"));
+    await until(
+      () => [...offered.keys()].join() === "open:beta:shell",
+      "the last reading's command",
+    );
     // The last reading is the one that stands: alpha's commands were dropped.
     expect([...offered.keys()]).toEqual(["open:beta:shell"]);
     const command = offered.get("open:beta:shell");
@@ -62,7 +66,7 @@ describe("open-terminal's commands", () => {
         scope,
       ),
     );
-    await Effect.runPromise(Effect.sleep("50 millis"));
+    await until(() => offered.length === 1, "the command");
     expect(await Effect.runPromise(offered[0]?.run ?? Effect.succeedNone)).toEqual(Option.none());
     await Effect.runPromise(Scope.close(scope, Exit.void));
   });

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Exit, Scope, Stream } from "effect";
 import { makeOfferBoard, said, type Offer } from "./offers.ts";
+import { quiet } from "foreman/test-wait";
 
 const offer = (key: string): Offer => ({
   key,
@@ -27,9 +28,9 @@ describe("the offer board", () => {
             .offer(Stream.make([offer("a")], [offer("a"), offer("b")]))
             .pipe(Scope.provide(first));
           yield* board.offer(Stream.make([offer("c")]));
-          yield* Effect.sleep("30 millis");
+          yield* Effect.promise(() => quiet());
           yield* Scope.close(first, Exit.void);
-          yield* Effect.sleep("30 millis");
+          yield* Effect.promise(() => quiet());
           return [...keys];
         }),
       ),

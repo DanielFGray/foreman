@@ -1,22 +1,29 @@
 import { describe, expect, test } from "bun:test";
 import { Deferred, Effect, Fiber, SubscriptionRef } from "effect";
 import { definePlugin, makePluginHost, pluginService, type PluginHost } from "./plugin-host.ts";
+import { HANG_GUARD, until } from "foreman/test-wait";
 
 const Thing = pluginService<{ open: boolean }>("test/Thing");
 const Other = pluginService<string>("test/Other");
 
 const waitFor = (ready: () => Effect.Effect<boolean>) =>
-  Effect.gen(function* () {
-    for (let i = 0; i < 400; i++) {
-      if (yield* ready()) return;
-      yield* Effect.sleep("5 millis");
-    }
-    return yield* Effect.die(new Error("condition never held"));
-  });
+  Effect.promise(() => until(() => Effect.runPromise(ready()), "the host's state"));
+
+/** Waits until each named plugin is in the phase given for it. */
+const inPhases = (host: PluginHost, phases: Readonly<Record<string, string>>) =>
+  waitFor(() =>
+    host.status.pipe(
+      Effect.map((rows) =>
+        Object.entries(phases).every(
+          ([id, phase]) => rows.find((r) => r.id === id)?.phase === phase,
+        ),
+      ),
+    ),
+  );
 
 const run = <A>(body: (host: PluginHost) => Effect.Effect<A>) =>
   Effect.runPromise(
-    Effect.scoped(Effect.flatMap(makePluginHost, body)).pipe(Effect.timeout("10 seconds")),
+    Effect.scoped(Effect.flatMap(makePluginHost, body)).pipe(Effect.timeout(HANG_GUARD)),
   );
 
 describe("plugin host", () => {
@@ -105,7 +112,7 @@ describe("plugin host", () => {
       Effect.gen(function* () {
         yield* host.load(waiting);
         yield* host.load(failing);
-        yield* Effect.sleep("100 millis");
+        yield* inPhases(host, { failing: "failed", waiting: "waiting" });
         return yield* host.status;
       }),
     );
@@ -135,7 +142,7 @@ describe("plugin host", () => {
       Effect.gen(function* () {
         yield* host.load(lonely);
         yield* host.load(provider);
-        yield* Effect.sleep("50 millis");
+        yield* inPhases(host, { lonely: "waiting", provider: "active" });
         return yield* host.status;
       }),
     );
@@ -154,7 +161,7 @@ describe("plugin host", () => {
     const status = await run((host) =>
       Effect.gen(function* () {
         yield* host.load(sneaky);
-        yield* Effect.sleep("50 millis");
+        yield* inPhases(host, { sneaky: "failed" });
         return yield* host.status;
       }),
     );

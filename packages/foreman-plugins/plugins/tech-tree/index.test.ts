@@ -1,3 +1,4 @@
+import { quiet, until } from "foreman/test-wait";
 import "foreman/scratch-demo-world";
 import { scratchWorld } from "foreman/scratch-world";
 import { connectionAt } from "tasks";
@@ -121,12 +122,8 @@ test("card loads the board, edits priority, confirms a held dispatch and flies t
         const op = text(n);
         return n.tag === "button" && op && "text" in op && op.text === s;
       });
-    const until = async (check: () => boolean) => {
-      for (let i = 0; i < 150 && !check(); i++) await Bun.sleep(15);
-      expect(check()).toBe(true);
-    };
     const click = async (s: string) => {
-      await until(() => !!button(s));
+      await until(() => !!button(s), `the ${s} button`);
       expect(wire.event(button(s)!.id, "click", {})).toBe(true);
     };
     const send = (tag: string, event: string, payload: unknown) =>
@@ -136,7 +133,7 @@ test("card loads the board, edits priority, confirms a held dispatch and flies t
     const seen = (s: string) =>
       ops.some((o) => o._tag === "Prop" && typeof o.value === "string" && o.value.includes(s));
     // Closed, it draws nothing: its button is the top bar's.
-    await Bun.sleep(30);
+    await quiet();
     expect(nodes(wire.root).filter((n) => n.tag === "button")).toEqual([]);
     await run(SubscriptionRef.set(open, true));
     await until(() => ops.some((o) => "text" in o && o.text.includes("1 tasks")));

@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, SubscriptionRef } from "effect";
 import { definePlugin, makePluginHost, type PluginHost } from "./plugin-host.ts";
+import { HANG_GUARD, until } from "foreman/test-wait";
 
 const run = <A>(body: (host: PluginHost) => Effect.Effect<A>) =>
   Effect.runPromise(
-    Effect.scoped(Effect.flatMap(makePluginHost, body)).pipe(Effect.timeout("10 seconds")),
+    Effect.scoped(Effect.flatMap(makePluginHost, body)).pipe(Effect.timeout(HANG_GUARD)),
   );
 
 /** A plugin whose generation `tag` offers one command, and fails after it when told to. */
@@ -24,13 +25,12 @@ const listed = (host: PluginHost) =>
   );
 
 const active = (host: PluginHost) =>
-  Effect.gen(function* () {
-    for (let i = 0; i < 400; i++) {
-      if ((yield* host.status)[0]?.phase === "active") return;
-      yield* Effect.sleep("5 millis");
-    }
-    return yield* Effect.die(new Error("the plugin never became active"));
-  });
+  Effect.promise(() =>
+    until(
+      async () => (await Effect.runPromise(host.status))[0]?.phase === "active",
+      "the plugin to become active",
+    ),
+  );
 
 describe("commands a plugin offers", () => {
   test("an active plugin's commands are listed, and unloading removes them", async () => {

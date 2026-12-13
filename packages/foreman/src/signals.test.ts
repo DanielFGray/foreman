@@ -8,6 +8,7 @@ import { Clock, Duration, Effect, Fiber, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { hcSignals, storeSignalsAt } from "./signals.ts";
+import { HANG_GUARD_MILLIS } from "./test-wait.ts";
 
 describe("storeSignals", () => {
   let dir: string;
@@ -21,9 +22,10 @@ describe("storeSignals", () => {
   /**
    * Counts the signals while `act` runs, once at the start and again every
    * 150 ms for up to `seconds`, because a watch takes a moment to install and
-   * a write before that is not seen.
+   * a write before that is not seen. A run that expects no signal passes a
+   * short `seconds`: it can only miss a late one, never fail for being slow.
    */
-  const countedDuring = (act: () => void, seconds = 3) =>
+  const countedDuring = (act: () => void, seconds = HANG_GUARD_MILLIS / 1000) =>
     Effect.runPromise(
       Effect.gen(function* () {
         let count = 0;
@@ -33,9 +35,11 @@ describe("storeSignals", () => {
           ),
         );
         for (let waited = 0; waited < seconds * 1000 && count === 0; waited += 150) {
+          // fixed wait: the watch has no ready signal, so the write is retried every 150 ms until one is seen.
           yield* Effect.promise(() => Bun.sleep(150));
           act();
         }
+        // fixed wait: a signal already sent has a moment to arrive before the count is read.
         yield* Effect.promise(() => Bun.sleep(150));
         yield* Fiber.interrupt(watching);
         return count;

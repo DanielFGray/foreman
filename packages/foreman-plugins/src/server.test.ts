@@ -13,6 +13,7 @@ import { pluginServer } from "./server.ts";
 import { Waiting } from "../plugins/agent-attention/attention.ts";
 import needsYou from "../plugins/needs-you/index.ts";
 import { definePlugin } from "./plugin-host.ts";
+import { HANG_GUARD, listening, until as untilTrue } from "foreman/test-wait";
 
 // Ports far from foreman serve's (7341) and the plugin host's (7342): a live
 // serve may be listening there.
@@ -89,7 +90,7 @@ describe("the plugin host against a serve that goes away and comes back", () => 
       );
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, PLUGIN_PORT)));
 
-      yield* Effect.sleep("300 millis");
+      yield* Effect.promise(() => listening(PLUGIN_PORT));
       const frames = yield* Queue.unbounded<Frame>();
       const client = yield* RpcClient.make(PluginContract).pipe(
         Effect.provide(yield* Layer.build(canvasClient)),
@@ -104,10 +105,15 @@ describe("the plugin host against a serve that goes away and comes back", () => 
             const picked = found(yield* Queue.take(frames));
             if (picked !== undefined) return picked;
           }
-        }).pipe(Effect.timeout(Duration.seconds(8)));
+        }).pipe(Effect.timeout(HANG_GUARD));
 
       // Serve is down: the plugin waits, and the canvas has no view.
-      yield* Effect.sleep("300 millis");
+      yield* Effect.promise(() =>
+        untilTrue(
+          async () => (await Effect.runPromise(phases(host)))["needs-you"] === "waiting",
+          "needs-you to wait for serve",
+        ),
+      );
       expect(yield* phases(host)).toEqual({
         "foreman-client": "active",
         "needs-you": "waiting",
@@ -136,7 +142,7 @@ describe("the plugin host against a serve that goes away and comes back", () => 
           }
           if (sawList && listen !== undefined) return listen;
         }
-      }).pipe(Effect.timeout(Duration.seconds(8)));
+      }).pipe(Effect.timeout(HANG_GUARD));
 
       // A click on the row of task t0 in project "foreman" sends PanToTask to this client.
       expect(
@@ -179,14 +185,14 @@ describe("the plugin host against a serve that goes away and comes back", () => 
       yield* Fiber.interrupt(secondServe);
     }).pipe(Effect.scoped, Effect.timeout(Duration.seconds(40)));
     await Effect.runPromise(program);
-  }, 45_000);
+  });
 
   test("the server refuses a request that carries an Origin, as a web page's does", async () => {
-    const port = 17443;
+    const port = 17449;
     const program = Effect.gen(function* () {
       const host = yield* makePluginHost;
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, port)));
-      yield* Effect.sleep("300 millis");
+      yield* Effect.promise(() => listening(port));
       const url = `http://127.0.0.1:${port}/rpc`;
       const fromPage = yield* Effect.promise(() =>
         fetch(url, { headers: { origin: "https://example.com" } }),

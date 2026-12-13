@@ -9,6 +9,8 @@ import { INTERVENTIONS } from "foreman/view-names";
 import { offersOf } from "./card.ts";
 import { TaskCard } from "./index.ts";
 import { said } from "../command-card/offers.ts";
+import { until } from "foreman/test-wait";
+import { quiet } from "foreman/test-wait";
 
 const token = (actions: ReadonlyArray<string>): FactoryToken => ({
   key: "ts-1",
@@ -111,12 +113,6 @@ const mounted = async (selection: Stream.Stream<Option.Option<Selectable>>) => {
     const made = ops.find((op) => op._tag === "Create" && op.tag === tag);
     return made?._tag === "Create" ? made.id : -1;
   };
-  const until = async (check: () => boolean) => {
-    for (let waited = 0; waited < 5000 && !check(); waited += 25) {
-      await Effect.runPromise(Effect.sleep("25 millis"));
-    }
-    expect(check()).toBe(true);
-  };
   const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
   return { wire, texts, buttonId, idOf, until, commands, close };
 };
@@ -137,7 +133,7 @@ describe("the task card", () => {
     const card = await mounted(
       Stream.make(Option.some<Selectable>({ _tag: "Card", address: "t1" })),
     );
-    await Effect.runPromise(Effect.sleep("150 millis"));
+    await quiet();
     expect(card.texts()).not.toContain("Fix the belt");
     await card.close();
   });

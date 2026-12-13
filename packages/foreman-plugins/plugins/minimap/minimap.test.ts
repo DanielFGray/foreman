@@ -5,6 +5,7 @@ import { type CameraView, type FloorView, NO_CANVAS, viewOf } from "../../src/vi
 import { makeWireHost } from "../../src/wire-host.ts";
 import { Minimap } from "./index.ts";
 import { HEIGHT, WIDTH, shapesOf, worldAt } from "./map.ts";
+import { quiet } from "foreman/test-wait";
 
 const floor: FloorView = {
   projects: [{ name: "alpha", rect: { x: 1000, y: 2000, w: 4000, h: 2000 } }],
@@ -64,7 +65,7 @@ describe("minimap view", () => {
         })
         .pipe(Effect.provideService(Scope.Scope, scope)),
     );
-    await Effect.runPromise(Effect.sleep("30 millis"));
+    await quiet();
     const made = ops.find((op) => op._tag === "Create" && op.tag === "shapes");
     const id = made?._tag === "Create" ? made.id : -1;
     expect(ops).toContainEqual({ _tag: "Prop", id, name: "width", value: WIDTH });
@@ -74,7 +75,7 @@ describe("minimap view", () => {
     expect(
       wire.event(id, "press", { x: project.x + project.w / 2, y: project.y + project.h / 2 }),
     ).toBe(true);
-    await Effect.runPromise(Effect.sleep("30 millis"));
+    await quiet();
     const [flown] = commands;
     expect(commands).toHaveLength(1);
     expect(flown?._tag).toBe("PanToPoint");

@@ -2,6 +2,7 @@ import { Effect, Stream, SubscriptionRef } from "effect";
 import { Factory } from "../../src/foreman-client.ts";
 import { definePlugin, type PluginHost } from "../../src/plugin-host.ts";
 import type { FactoryToken, FactoryView } from "foreman/factory-view";
+import { HANG_GUARD } from "foreman/test-wait";
 
 export const token = (over: Partial<FactoryToken> = {}): FactoryToken => ({
   key: "ts-1",
@@ -62,7 +63,7 @@ export const connectFactory = (host: PluginHost) =>
     yield* SubscriptionRef.changes(host.views).pipe(
       Stream.filter((views) => views.length > before.length),
       Stream.runHead,
-      Effect.timeout("3 seconds"),
+      Effect.timeout(HANG_GUARD),
     );
     return provider.id;
   });

@@ -33,6 +33,7 @@ import { scratchStore, seed } from "./scratch-store.ts";
 import { holdLock, isolateUiServer, ServeRunning, supervise } from "./serve.ts";
 import { ReadingsRef, uiServerOn } from "./ui-server.ts";
 import { offlineHost } from "./offline-host.ts";
+import { until as waitUntil } from "./test-wait.ts";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "foreman-serve-"));
 
@@ -381,19 +382,8 @@ const failedOn = (path: string) => {
 };
 
 /** Waits in real time for a condition that real I/O makes true. */
-const until = (done: () => boolean): Effect.Effect<void> =>
-  done()
-    ? Effect.void
-    : Effect.promise(() => Bun.sleep(5)).pipe(Effect.andThen(Effect.suspend(() => until(done))));
+const until = (done: () => boolean): Effect.Effect<void> => Effect.promise(() => waitUntil(done));
 
 /** Waits in real time for an effectful condition. */
 const untilEffect = (done: Effect.Effect<boolean>): Effect.Effect<void> =>
-  done.pipe(
-    Effect.flatMap((ok) =>
-      ok
-        ? Effect.void
-        : Effect.promise(() => Bun.sleep(5)).pipe(
-            Effect.andThen(Effect.suspend(() => untilEffect(done))),
-          ),
-    ),
-  );
+  Effect.promise(() => waitUntil(() => Effect.runPromise(done)));

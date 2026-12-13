@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
 import { HELD_ENV, STOPGAP_HELD_ENV, readQueue, withHeavySlot } from "./heavy-queue.ts";
 import type { HeavyRunRow } from "./heavy.ts";
 import { ticketName } from "./heavy.ts";
+import { quiet, until } from "./test-wait.ts";
 
 // Real flock on a scratch runtime directory: the stopgap's lock name is made
 // there, never in the operator's own runtime directory.
@@ -34,8 +35,18 @@ afterEach(() => {
 
 const HOLD_MS = 500;
 
-/** One run that holds its slot for `HOLD_MS` and reports when it started and ended. */
-const run = (slots: number, name: string, log: Array<string>, rows: Array<HeavyRunRow> = []) =>
+/**
+ * One run that holds its slot while `hold` runs (`HOLD_MS` unless a test gives
+ * a gate to release) and logs when it started and ended.
+ */
+const run = (
+  slots: number,
+  name: string,
+  log: Array<string>,
+  rows: Array<HeavyRunRow> = [],
+  // fixed wait: a run that holds its slot for a set time, for tests that need no gate.
+  hold: Effect.Effect<void> = Effect.sleep(HOLD_MS),
+) =>
   withHeavySlot(
     {
       argv: [name],
@@ -49,15 +60,28 @@ const run = (slots: number, name: string, log: Array<string>, rows: Array<HeavyR
     () =>
       Effect.gen(function* () {
         log.push(`${name} start ${Date.now()}`);
-        yield* Effect.sleep(HOLD_MS);
+        yield* hold;
         log.push(`${name} end ${Date.now()}`);
         return 0;
       }),
     (code) => code,
   );
 
-const stamp = (log: ReadonlyArray<string>, name: string, kind: "start" | "end") =>
-  Number(log.find((line) => line.startsWith(`${name} ${kind} `))!.split(" ")[2]);
+/** Where in the log `name` started or ended: -1 until it has. Order is the log's, not the clock's. */
+const at = (log: ReadonlyArray<string>, name: string, kind: "start" | "end") =>
+  log.findIndex((line) => line.startsWith(`${name} ${kind} `));
+
+const startedBy = (log: ReadonlyArray<string>, name: string) => () => at(log, name, "start") >= 0;
+const waitingBy = (log: ReadonlyArray<string>, name: string) => () =>
+  log.some((line) => line.startsWith(`${name} says`));
+
+/** Forks a run; the fiber ends when the run does. */
+const start = (...args: Parameters<typeof run>) => Effect.runFork(run(...args));
+const gate = () => Effect.runSync(Deferred.make<void>());
+const open = (held: Deferred.Deferred<void>) =>
+  Effect.runPromise(Deferred.succeed(held, undefined));
+const finish = (...fibers: ReadonlyArray<Fiber.Fiber<unknown, unknown>>) =>
+  Effect.runPromise(Fiber.awaitAll(fibers));
 
 const startOrder = (log: ReadonlyArray<string>) =>
   log.filter((line) => line.includes(" start ")).map((line) => line.split(" ")[0]);
@@ -65,12 +89,16 @@ const startOrder = (log: ReadonlyArray<string>) =>
 describe("withHeavySlot", () => {
   test("with one slot the second run waits for the first and says who runs", async () => {
     const log: Array<string> = [];
-    await Effect.runPromise(
-      Effect.all([run(1, "a", log), Effect.sleep(100).pipe(Effect.andThen(run(1, "b", log)))], {
-        concurrency: "unbounded",
-      }),
-    );
-    expect(stamp(log, "b", "start")).toBeGreaterThanOrEqual(stamp(log, "a", "end"));
+    const held = gate();
+    const a = start(1, "a", log, [], Deferred.await(held));
+    await until(startedBy(log, "a"), "a to start");
+    const b = start(1, "b", log);
+    await until(waitingBy(log, "b"), "b to say it waits");
+    await quiet();
+    expect(at(log, "b", "start")).toBe(-1);
+    await open(held);
+    await finish(a, b);
+    expect(at(log, "b", "start")).toBeGreaterThan(at(log, "a", "end"));
     const said = log.find((line) => line.startsWith("b says"))!;
     expect(said).toContain("position 1 of 1");
     expect(said).toContain("a");
@@ -78,23 +106,33 @@ describe("withHeavySlot", () => {
 
   test("with two slots both run at once", async () => {
     const log: Array<string> = [];
-    await Effect.runPromise(
-      Effect.all([run(2, "a", log), Effect.sleep(100).pipe(Effect.andThen(run(2, "b", log)))], {
-        concurrency: "unbounded",
-      }),
-    );
-    expect(stamp(log, "b", "start")).toBeLessThan(stamp(log, "a", "end"));
+    const held = gate();
+    const a = start(2, "a", log, [], Deferred.await(held));
+    await until(startedBy(log, "a"), "a to start");
+    const b = start(2, "b", log);
+    await until(startedBy(log, "b"), "b to start beside a");
+    expect(at(log, "a", "end")).toBe(-1);
+    await open(held);
+    await finish(a, b);
   });
 
   test("waiters take the slot in the order they arrived", async () => {
     const log: Array<string> = [];
-    const later = (ms: number, name: string) =>
-      Effect.sleep(ms).pipe(Effect.andThen(run(1, name, log)));
-    await Effect.runPromise(
-      Effect.all([run(1, "a", log), later(80, "b"), later(160, "c"), later(240, "d")], {
-        concurrency: "unbounded",
-      }),
-    );
+    const held = gate();
+    const a = start(1, "a", log, [], Deferred.await(held));
+    await until(startedBy(log, "a"), "a to start");
+    const waiters: Array<Fiber.Fiber<unknown, unknown>> = [];
+    for (const name of ["b", "c", "d"]) {
+      // A ticket is named by the millisecond it was made, then the process: two
+      // from one process in one millisecond have no order. Real waiters are
+      // processes of their own.
+      const arrived = Date.now();
+      await until(() => Date.now() > arrived, "the clock to move");
+      waiters.push(start(1, name, log));
+      await until(waitingBy(log, name), `${name} to say it waits`);
+    }
+    await open(held);
+    await finish(a, ...waiters);
     expect(startOrder(log)).toEqual(["a", "b", "c", "d"]);
   });
 
@@ -143,10 +181,13 @@ describe("withHeavySlot", () => {
     process.env[HELD_ENV] = "1";
     const rows: Array<HeavyRunRow> = [];
     const log: Array<string> = [];
-    await Effect.runPromise(
-      Effect.all([run(1, "a", log, rows), run(1, "b", log, rows)], { concurrency: "unbounded" }),
-    );
-    expect(stamp(log, "b", "start")).toBeLessThan(stamp(log, "a", "end"));
+    const held = gate();
+    const a = start(1, "a", log, rows, Deferred.await(held));
+    const b = start(1, "b", log, rows);
+    await until(startedBy(log, "b"), "b to start beside a");
+    expect(at(log, "a", "end")).toBe(-1);
+    await open(held);
+    await finish(a, b);
     expect(rows).toEqual([]);
   });
 
@@ -159,12 +200,22 @@ describe("withHeavySlot", () => {
 
   test("slot 0 is the stopgap's lock file, so a holder there makes a run wait", async () => {
     const lock = join(runtime, "heavy-run.lock");
-    const holder = Bun.spawn(["flock", lock, "sleep", "1"], { stdout: "ignore" });
-    await Bun.sleep(150);
+    // The holder keeps the lock until its stdin closes.
+    const holder = Bun.spawn(["flock", lock, "sh", "-c", "read line"], {
+      stdin: "pipe",
+      stdout: "ignore",
+    });
+    await until(
+      async () => (await Bun.$`flock -n ${lock} true`.nothrow().quiet()).exitCode !== 0,
+      "the holder to take the lock",
+    );
     const log: Array<string> = [];
-    const began = Date.now();
-    await Effect.runPromise(run(1, "a", log));
-    expect(stamp(log, "a", "start") - began).toBeGreaterThan(500);
+    const a = start(1, "a", log);
+    await quiet();
+    expect(at(log, "a", "start")).toBe(-1);
+    holder.stdin.end();
+    await finish(a);
+    expect(at(log, "a", "start")).toBeGreaterThanOrEqual(0);
     await holder.exited;
   });
 });

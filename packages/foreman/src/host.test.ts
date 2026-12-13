@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Schema as S } from "effect";
 import { Published } from "./published-schema.ts";
+import { HANG_GUARD_MILLIS } from "./test-wait.ts";
 
 const scratch: Array<string> = [];
 
@@ -14,6 +15,7 @@ afterEach(async () => {
 });
 
 const pause = (milliseconds: number) =>
+  // fixed wait: the poll cadence of the file waits and a stretch in which serve must do nothing.
   new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
 describe("foreman serve's host restart", () => {
@@ -121,7 +123,7 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"terminals":[],"value":null}}'
     const waitForPublished = async (
       predicate: (value: S.Schema.Type<typeof Published>) => boolean,
     ) => {
-      const deadline = Date.now() + 15_000;
+      const deadline = Date.now() + HANG_GUARD_MILLIS;
       while (Date.now() < deadline) {
         const value = await published();
         if (value !== undefined && predicate(value)) return value;
@@ -173,7 +175,7 @@ if [ "$count" -eq 1 ]; then echo 'install broke' >&2; exit 1; fi
 
       const exit = await Promise.race([
         serve.exited.then((exitCode) => ({ _tag: "Exited" as const, exitCode })),
-        pause(15_000).then(() => ({ _tag: "TimedOut" as const })),
+        pause(HANG_GUARD_MILLIS).then(() => ({ _tag: "TimedOut" as const })),
       ]);
       if (exit._tag === "TimedOut") {
         serve.kill();
@@ -192,5 +194,5 @@ if [ "$count" -eq 1 ]; then echo 'install broke' >&2; exit 1; fi
         await serve.exited;
       }
     }
-  }, 30_000);
+  });
 });

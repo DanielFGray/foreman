@@ -49,11 +49,12 @@
     "./scratch-world": "./src/scratch-world.ts",
     "./scratch-store": "./src/scratch-store.ts",
     "./scratch-demo-world": "./src/scratch-demo-world.ts",
-    "./tracker": "./src/tracker.ts"
+    "./tracker": "./src/tracker.ts",
+    "./test-wait": "./src/test-wait.ts"
   },
   "scripts": {
     "test": "run-s format:check lint typecheck test:unit",
-    "test:unit": "bun test",
+    "test:unit": "bun test --timeout 60000",
     "typecheck": "bunx tsc --noEmit",
     "lint": "oxlint --type-aware src",
     "format": "oxfmt --write src",

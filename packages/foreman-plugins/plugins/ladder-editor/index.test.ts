@@ -8,6 +8,7 @@ import type { Op } from "../../src/contract.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import { LadderEditorPanel } from "./index.ts";
+import { until } from "foreman/test-wait";
 
 const rig = readFileSync(
   join(import.meta.dir, "..", "..", "..", "foreman", "e2e", "registry.sql"),
@@ -51,12 +52,6 @@ const mounted = async () => {
     patches.flatMap((op) =>
       op._tag === "Text" || op._tag === "SetText" ? op.text.split("\n") : [],
     );
-  const until = async (check: () => boolean) => {
-    for (let waited = 0; waited < 5000 && !check(); waited += 25) {
-      await Effect.runPromise(Effect.sleep("25 millis"));
-    }
-    expect(check()).toBe(true);
-  };
   return {
     editor,
     open: () => Effect.runPromise(SubscriptionRef.set(open, true)),
@@ -168,7 +163,7 @@ describe("ladder-editor panel", () => {
     ).toBe(true);
 
     await panel.close();
-  }, 30_000);
+  });
 
   test("adds a reviewer, sets its thinking and removes it", async () => {
     const panel = await mounted();
@@ -202,5 +197,5 @@ describe("ladder-editor panel", () => {
     expect((await Effect.runPromise(panel.editor.read)).reviewers).toEqual([]);
 
     await panel.close();
-  }, 30_000);
+  });
 });

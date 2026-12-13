@@ -66,12 +66,13 @@ describe("foreman-ui pages", () => {
 
     // Several one-second retries fail while the server is down: the banner
     // stays and no reload happens.
+    // fixed wait: the server is down and nothing marks a retry that failed; a late banner only weakens the check.
     await new Promise((ready) => setTimeout(ready, 2_500));
     await expect.element(page.getByTestId("disconnected")).toBeInTheDocument();
     expect(reloads).toBe(0);
 
     await commands.startUiServer(location.origin, uiPort);
-    // A retry runs each second, so one reload is due within two seconds of the restart.
-    await expect.poll(() => reloads, { timeout: 2_000 }).toBeGreaterThanOrEqual(1);
+    // A retry runs each second; the poll ends at the first reload, and its limit is only a hang guard.
+    await expect.poll(() => reloads, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
   });
 });

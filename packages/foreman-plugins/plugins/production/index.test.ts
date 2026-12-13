@@ -6,8 +6,10 @@ import type { Op } from "../../src/contract.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import { ProductionTab } from "./index.ts";
+import { quiet } from "foreman/test-wait";
 
-const settle = Effect.sleep("30 millis");
+/** Lets every fiber the last step woke run; no clock is involved, so load cannot cut it short. */
+const settle = Effect.promise(() => quiet());
 const fixture = Schema.decodeUnknownSync(ProductionView)(PRODUCTION);
 
 type Answer = Effect.Effect<ProductionView, string>;

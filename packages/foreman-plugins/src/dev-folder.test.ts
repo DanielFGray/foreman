@@ -3,13 +3,14 @@ import { BunServices, BunSocket } from "@effect/platform-bun";
 import { Duration, Effect, FileSystem, Layer, Path, Queue, Stream } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { fetchPluginStatus, type PluginStatus } from "foreman/plugin-status";
+import { HANG_GUARD, listening, until as untilTrue } from "foreman/test-wait";
 import { type Frame, PluginContract } from "./contract.ts";
 import { watchDevFolder } from "./dev-folder.ts";
 import { makePluginHost } from "./plugin-host.ts";
 import { pluginServer } from "./server.ts";
 
 // Far from foreman serve's (7341) and the plugin host's (7342) ports.
-const PORT = 17444;
+const PORT = 17448;
 
 /** A plugin as an author writes it: one view that shows `word`. */
 const plugin = (word: string) => `
@@ -48,7 +49,7 @@ describe("the development folder", () => {
       const host = yield* makePluginHost;
       yield* watchDevFolder(host, directory, "30 millis");
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
-      yield* Effect.sleep("300 millis");
+      yield* Effect.promise(() => listening(PORT));
 
       const frames = yield* Queue.unbounded<Frame>();
       const client = yield* RpcClient.make(PluginContract).pipe(
@@ -75,7 +76,7 @@ describe("the development folder", () => {
             if (picked !== undefined) return { picked, passed };
             passed.push(frame);
           }
-        }).pipe(Effect.timeout(Duration.seconds(15)));
+        }).pipe(Effect.timeout(HANG_GUARD));
       const showing = (word: string) =>
         until((frame) =>
           frame._tag === "Patch" &&
@@ -85,13 +86,13 @@ describe("the development folder", () => {
         );
       const status = client.Status().pipe(Effect.map((all) => all.find((p) => p.id === "hello")));
       const settled = (ready: (row: PluginStatus | undefined) => boolean) =>
-        Effect.gen(function* () {
-          for (let i = 0; i < 300; i++) {
-            const row = yield* status;
-            if (ready(row)) return row;
-            yield* Effect.sleep("50 millis");
-          }
-          return yield* Effect.die(new Error("status never reached the awaited state"));
+        Effect.promise(async () => {
+          let row: PluginStatus | undefined;
+          await untilTrue(async () => {
+            row = await Effect.runPromise(status);
+            return ready(row);
+          }, "the plugin's status");
+          return row;
         });
 
       // 1. A new plugin file: its view opens, shown with its text.
@@ -132,5 +133,5 @@ describe("the development folder", () => {
       yield* settled((row) => row === undefined);
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout(Duration.seconds(60)));
     await Effect.runPromise(program);
-  }, 70_000);
+  });
 });

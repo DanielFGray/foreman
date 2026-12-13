@@ -4,6 +4,7 @@ import { Frame, type Op } from "./contract.ts";
 import { Story } from "./vocabulary-story.ts";
 import { NO_CANVAS, viewOf } from "./views.ts";
 import { makeWireHost } from "./wire-host.ts";
+import { quiet } from "foreman/test-wait";
 
 /** The canvas's fixture: this view's frames, as the plugin host sends them. */
 const fixture = new URL(
@@ -11,7 +12,8 @@ const fixture = new URL(
   import.meta.url,
 );
 
-const settle = Effect.sleep("20 millis");
+/** Lets every fiber the last step woke run; no clock is involved, so load cannot cut it short. */
+const settle = Effect.promise(() => quiet());
 const view = "spike/vocabulary#1";
 
 /** Mount the Story, drive each event once, and unmount: every frame, in order. */
