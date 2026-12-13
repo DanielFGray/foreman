@@ -204,6 +204,8 @@ describe("run commits", () => {
         return yield* runs.unrecordedCommits;
       }),
     );
-    expect(unrecorded).toEqual([{ run: 1, project: "p", commit: "a1" }]);
+    expect(unrecorded).toEqual([
+      { run: 1, project: "p", commit: "a1", startedAt: expect.objectContaining({ _tag: "Some" }) },
+    ]);
   });
 });

@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { Settings } from "../config.ts";
 import { Fleet, type Worker } from "../fleet.ts";
 import { failuresOf, needsYou, type Item, Records } from "../records.ts";
@@ -9,6 +9,7 @@ import { Tracker } from "../tracker.ts";
 import { makeAgents } from "./agents.ts";
 import type { Climbing } from "./fleet-state.ts";
 import { makeReading } from "./reading.ts";
+import { makeWorkspaces } from "./workspaces.ts";
 
 /**
  * What a stopped or finished agent leaves behind.
@@ -24,24 +25,46 @@ export const makeRunActions = Effect.gen(function* () {
   const records = yield* Records;
   const { seatsNow } = yield* makeReading;
   const { stopAgents } = yield* makeAgents;
+  const { projectFor, rangeOf } = yield* makeWorkspaces;
 
   /**
    * Writes the row `event` makes on `task` (`stepOf` in `run-step.ts`), in
    * one transaction, and announces a climb the row made. Answers the step,
    * so the caller's log lines read what was decided.
+   *
+   * A row that closes an author run closes it with the commits that run
+   * wrote, whatever ended it (a vanished pane, a stop, a wall, a requeue), so
+   * the next author on a kept branch does not claim them. The events that name
+   * a tip (an exit, a review start, a handoff) carry their own range.
    */
   const record = (task: Climbing, event: RunEvent, pipeline: Pipeline | undefined) =>
     Effect.gen(function* () {
       const seats = yield* seatsNow;
-      const done = stepOf(task, event, {
+      const stepped = stepOf(task, event, {
         ladder: seats.ladder,
         reviewers: seats.reviewers,
         attemptsPerLevel: settings.attemptsPerLevel,
         pipeline,
       });
+      const done = yield* withRange(task, stepped);
       yield* records.write(task, done.row);
       if (done.climb !== undefined) yield* announceClimb(task, done.climb);
       return done;
+    });
+
+  /** `step` with the range of the open author run it closes, when it names none. */
+  const withRange = (task: Climbing, step: RunStep) =>
+    Effect.gen(function* () {
+      const { close } = step.row;
+      if (close?.author === undefined || close.range !== undefined) return step;
+      if (!task.runs.some((run) => run.open && run.role === "author")) return step;
+      const project = yield* projectFor(task.project);
+      const item = yield* records.lookup(task.id);
+      const range =
+        project && Option.isSome(item) ? yield* rangeOf(item.value, project) : undefined;
+      return range === undefined
+        ? step
+        : { ...step, row: { ...step.row, close: { ...close, range } } };
     });
 
   /**

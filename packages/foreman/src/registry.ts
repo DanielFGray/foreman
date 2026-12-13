@@ -116,6 +116,19 @@ const ModelRow = Schema.Struct({
 });
 
 const ModelIdRow = Schema.Struct({ model: Schema.String });
+const FoldRow = Schema.Struct({
+  model: Schema.String,
+  models_dev: Schema.NullOr(Schema.String),
+  notes: Schema.NullOr(Schema.String),
+});
+const PriceRow = Schema.Struct({
+  model: Schema.String,
+  source: Schema.String,
+  input: Schema.NullOr(Schema.Number),
+  output: Schema.NullOr(Schema.Number),
+  cache_read: Schema.NullOr(Schema.Number),
+  cache_write: Schema.NullOr(Schema.Number),
+});
 const AliasRow = Schema.Struct({ alias: Schema.String, model: Schema.String });
 const SeatRow = Schema.Struct({ seat: Schema.String });
 
@@ -222,10 +235,14 @@ export class Registry extends Context.Service<Registry>()("Registry", {
       );
     }).pipe(storeStep("reading the models"));
 
-    /** The pool and harness a model's row names, or none when the model has no row. */
+    /**
+     * The pool and harness of the model's row, or none when the model has no
+     * row. A spelling that is an alias answers for the model it spells.
+     */
     const poolOf = (model: string) =>
       Effect.gen(function* () {
-        const rows = yield* sql`SELECT pool, harness FROM models WHERE model = ${model}`.pipe(
+        const rows = yield* sql`SELECT pool, harness FROM models
+          WHERE model = coalesce((SELECT model FROM aliases WHERE alias = ${model}), ${model})`.pipe(
           Effect.flatMap(rowsOf(PoolRow)),
         );
         return Option.fromIterable(rows);
@@ -277,6 +294,14 @@ export class Registry extends Context.Service<Registry>()("Registry", {
             detail: `model ${entry.model} is already listed`,
           });
         }
+        const spells = yield* sql`SELECT model FROM aliases WHERE alias = ${entry.model}`.pipe(
+          Effect.flatMap(rowsOf(ModelIdRow)),
+        );
+        if (spells.length > 0) {
+          return yield* new Refused({
+            detail: `${entry.model} is an alias of ${spells[0]?.model}; a name is a model or an alias, not both`,
+          });
+        }
         yield* sql.withTransaction(
           Effect.gen(function* () {
             const pools = yield* sql`
@@ -300,77 +325,106 @@ export class Registry extends Context.Service<Registry>()("Registry", {
      * and runs written later are filed under it too (`Runs.openRun`). The
      * target is the name the ladder and reviewers launch, so a spelling that
      * a rung or reviewer still names is refused: point them at the target
-     * first. A models row of the same spelling is folded into the target: its
-     * price moves when the target has none, and the row is removed, so one
-     * name is not both a model and an alias. One transaction. Answers how many
-     * runs were rewritten.
+     * first. A models row of the same spelling is folded into the target: each
+     * field the target lacks (catalog identity, notes) and its
+     * price are carried over, and the row is removed, so one name is not both a
+     * model and an alias. Two different values for one field are a conflict and
+     * are refused: the operator says which stands. Every check and every write
+     * is one transaction, so a refusal changes nothing. Answers what moved.
      */
     const addAlias = (alias: string, model: string) =>
-      Effect.gen(function* () {
-        if (alias === model) {
-          return yield* new Refused({ detail: `${alias} cannot be an alias of itself` });
-        }
-        const known = new Set(
-          (yield* sql`SELECT model FROM models`.pipe(Effect.flatMap(rowsOf(ModelIdRow)))).map(
-            (row) => row.model,
-          ),
-        );
-        if (!known.has(model)) {
-          return yield* new Refused({
-            detail: `${model} has no row in the models table; an alias names a listed model`,
-          });
-        }
-        const aliases = yield* sql`SELECT alias, model FROM aliases`.pipe(
-          Effect.flatMap(rowsOf(AliasRow)),
-        );
-        if (aliases.some((row) => row.alias === model)) {
-          return yield* new Refused({
-            detail: `${model} is itself an alias; name the model it spells`,
-          });
-        }
-        const existing = aliases.find((row) => row.alias === alias);
-        if (existing !== undefined && existing.model !== model) {
-          return yield* new Refused({
-            detail: `${alias} is already an alias of ${existing.model}`,
-          });
-        }
-        if (aliases.some((row) => row.model === alias)) {
-          return yield* new Refused({
-            detail: `${alias} is the target of another alias; alias those to ${model} first`,
-          });
-        }
-        const seats = yield* sql`
-          SELECT rung AS seat FROM ladder WHERE model = ${alias}
-          UNION ALL SELECT reviewer AS seat FROM reviewers WHERE model = ${alias}`.pipe(
-          Effect.flatMap(rowsOf(SeatRow)),
-        );
-        if (seats.length > 0) {
-          return yield* new Refused({
-            detail: `${alias} is still the model of ${seats.map((row) => row.seat).join(", ")}; move them to ${model} first`,
-          });
-        }
-        return yield* sql.withTransaction(
+      sql
+        .withTransaction(
           Effect.gen(function* () {
-            yield* sql`INSERT OR IGNORE INTO aliases (alias, model) VALUES (${alias}, ${model})`;
-            const priced =
-              yield* sql`SELECT model FROM prices WHERE model IN (${alias}, ${model})`.pipe(
-                Effect.flatMap(rowsOf(ModelIdRow)),
-              );
-            if (priced.some((row) => row.model === alias)) {
-              if (priced.some((row) => row.model === model)) {
-                yield* sql`DELETE FROM prices WHERE model = ${alias}`;
-              } else {
-                yield* sql`UPDATE prices SET model = ${model} WHERE model = ${alias}`;
+            if (alias === model) {
+              return yield* new Refused({ detail: `${alias} cannot be an alias of itself` });
+            }
+            const rows = yield* sql`SELECT model, models_dev, notes FROM models
+              WHERE model IN (${alias}, ${model})`.pipe(Effect.flatMap(rowsOf(FoldRow)));
+            const target = rows.find((row) => row.model === model);
+            const spelling = rows.find((row) => row.model === alias);
+            if (target === undefined) {
+              return yield* new Refused({
+                detail: `${model} has no row in the models table; an alias names a listed model`,
+              });
+            }
+            const aliases = yield* sql`SELECT alias, model FROM aliases`.pipe(
+              Effect.flatMap(rowsOf(AliasRow)),
+            );
+            if (aliases.some((row) => row.alias === model)) {
+              return yield* new Refused({
+                detail: `${model} is itself an alias; name the model it spells`,
+              });
+            }
+            const existing = aliases.find((row) => row.alias === alias);
+            if (existing !== undefined && existing.model !== model) {
+              return yield* new Refused({
+                detail: `${alias} is already an alias of ${existing.model}`,
+              });
+            }
+            if (aliases.some((row) => row.model === alias)) {
+              return yield* new Refused({
+                detail: `${alias} is the target of another alias; alias those to ${model} first`,
+              });
+            }
+            const seats = yield* sql`
+              SELECT rung AS seat FROM ladder WHERE model = ${alias}
+              UNION ALL SELECT reviewer AS seat FROM reviewers WHERE model = ${alias}`.pipe(
+              Effect.flatMap(rowsOf(SeatRow)),
+            );
+            if (seats.length > 0) {
+              return yield* new Refused({
+                detail: `${alias} is still the model of ${seats.map((row) => row.seat).join(", ")}; move them to ${model} first`,
+              });
+            }
+            const carried: Array<string> = [];
+            if (spelling !== undefined) {
+              if (
+                spelling.models_dev !== null &&
+                target.models_dev !== null &&
+                spelling.models_dev !== target.models_dev
+              ) {
+                return yield* new Refused({
+                  detail: `${alias} names ${spelling.models_dev} in the catalog and ${model} names ${target.models_dev}; clear one before aliasing`,
+                });
+              }
+              if (target.models_dev === null && spelling.models_dev !== null) {
+                yield* sql`UPDATE models SET models_dev = ${spelling.models_dev} WHERE model = ${model}`;
+                carried.push(`catalog identity ${spelling.models_dev}`);
+              }
+              if (target.notes === null && spelling.notes !== null) {
+                yield* sql`UPDATE models SET notes = ${spelling.notes} WHERE model = ${model}`;
+                carried.push("notes");
               }
             }
+            const prices = yield* sql`SELECT model, source, input, output, cache_read, cache_write
+              FROM prices WHERE model IN (${alias}, ${model})`.pipe(
+              Effect.flatMap(rowsOf(PriceRow)),
+            );
+            const spent = prices.find((row) => row.model === alias);
+            const kept = prices.find((row) => row.model === model);
+            if (spent !== undefined && kept !== undefined) {
+              const { model: _a, ...theirs } = spent;
+              const { model: _b, ...ours } = kept;
+              if (JSON.stringify(theirs) !== JSON.stringify(ours)) {
+                return yield* new Refused({
+                  detail: `${alias} and ${model} both have a price and the prices differ; remove one before aliasing`,
+                });
+              }
+              yield* sql`DELETE FROM prices WHERE model = ${alias}`;
+            } else if (spent !== undefined) {
+              yield* sql`UPDATE prices SET model = ${model} WHERE model = ${alias}`;
+              carried.push(`price (now applies to every run of ${model})`);
+            }
+            yield* sql`INSERT OR IGNORE INTO aliases (alias, model) VALUES (${alias}, ${model})`;
             yield* sql`DELETE FROM models WHERE model = ${alias}`;
             const rewritten = yield* sql`UPDATE runs
               SET raw_model = coalesce(raw_model, model), model = ${model}
               WHERE model = ${alias} RETURNING id`;
-            return rewritten.length;
+            return { rewritten: rewritten.length, carried };
           }),
-        );
-      }).pipe(storeStep("adding an alias"));
+        )
+        .pipe(storeStep("adding an alias"));
 
     /** Adds a reviewer. Its model must have a row, and its name must be new. */
     const addReviewer = (reviewer: NewReviewer) =>
@@ -733,3 +787,6 @@ export const storeStep =
 
 const isStoreFailure = <E>(error: E): error is Exclude<E, RegistryError | Refused> =>
   !(error instanceof RegistryError || error instanceof Refused);
+
+/** The pool and harness of a model's row; a spelling that is an alias answers for its model. */
+export const poolOf = (model: string) => Registry.use((registry) => registry.poolOf(model));

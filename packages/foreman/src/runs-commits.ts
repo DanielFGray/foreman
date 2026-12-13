@@ -32,7 +32,7 @@ export type WorktreeRange =
  * to its HEAD. A reason, not a failure, when that cannot be read: the run is
  * worth recording without its commits.
  */
-export const rangeOfWorktree = (worktree: string | undefined, project: string) =>
+export const rangeOfWorktree = (worktree: string | undefined, project: string, since?: Date) =>
   Effect.gen(function* () {
     const none = (reason: string): WorktreeRange => ({ _tag: "None", reason });
     if (worktree === undefined) return none("hc reports no directory for the terminal");
@@ -43,7 +43,7 @@ export const rangeOfWorktree = (worktree: string | undefined, project: string) =
     if (target === undefined) return none(`${checkout} has no branch out to measure against`);
     const fork = yield* repository.forkPoint(worktree, "HEAD", `refs/heads/${target}`);
     if (fork === undefined) return none(`${worktree} shares no history with ${target}`);
-    const commits = yield* repository.commitsBetween(worktree, fork, "HEAD");
+    const commits = yield* repository.commitsBetween(worktree, fork, "HEAD", since);
     const range: CommitRangeInput = {
       forkPoint: fork,
       commits: commits.map(({ commit, patchId }) =>
@@ -176,21 +176,33 @@ const runHeading = (id: number, recorded: RunCommits) =>
  * `foreman runs backfill`: records the stored commit of each author run that
  * has none recorded yet. A run recorded before ranges were kept stored only
  * its tip, so each gets that one commit (with its patch id, while the commit
- * still exists in the project's checkout) and no fork point. Safe to repeat.
+ * still exists in the project's checkout) and no fork point. A run whose
+ * stored commit is older than the run is skipped and counted: that tip was
+ * inherited, not written. Safe to repeat.
  */
 export const runsBackfillCommand = Command.make("backfill", {}, () =>
   Effect.gen(function* () {
     const records = yield* Records;
     const repository = yield* Repository;
     const directories = yield* checkouts;
-    const counts = { seeded: 0, withPatch: 0, gone: 0, unregistered: 0 };
-    for (const { run, project, commit } of yield* records.unrecordedCommits) {
+    const counts = { seeded: 0, withPatch: 0, gone: 0, unregistered: 0, predates: 0 };
+    for (const { run, project, commit, startedAt } of yield* records.unrecordedCommits) {
       const directory = directories.get(project);
       if (directory === undefined) {
         counts.unregistered += 1;
         continue;
       }
       const full = yield* repository.resolve(directory, commit);
+      // A stored commit older than its run is a tip the run inherited (it wrote
+      // nothing, or stopped before committing), not its work.
+      const committed =
+        full === undefined ? undefined : yield* repository.committedAt(directory, full);
+      if (committed !== undefined && Option.isSome(startedAt)) {
+        if (Math.floor(committed.getTime() / 1000) < Math.floor(startedAt.value.getTime() / 1000)) {
+          counts.predates += 1;
+          continue;
+        }
+      }
       const patchId = full === undefined ? undefined : yield* repository.patchIdOf(directory, full);
       if (full === undefined) counts.gone += 1;
       if (patchId !== undefined) counts.withPatch += 1;
@@ -200,7 +212,7 @@ export const runsBackfillCommand = Command.make("backfill", {}, () =>
       counts.seeded += 1;
     }
     yield* Console.log(
-      `seeded ${counts.seeded} runs (${counts.withPatch} with a patch id, ${counts.gone} whose commit is gone from its checkout); ${counts.unregistered} left for a project that is not registered`,
+      `seeded ${counts.seeded} runs (${counts.withPatch} with a patch id, ${counts.gone} whose commit is gone from its checkout); skipped ${counts.predates} whose stored commit predates the run; ${counts.unregistered} left for a project that is not registered`,
     );
   }),
 ).pipe(

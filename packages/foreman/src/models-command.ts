@@ -110,8 +110,9 @@ function alias() {
     },
     ({ spelling, model }) =>
       Effect.gen(function* () {
-        const rewritten = yield* addAlias(spelling, model);
+        const { rewritten, carried } = yield* addAlias(spelling, model);
         yield* Console.log(`${spelling} is now ${model}: ${rewritten} runs filed under it`);
+        if (carried.length > 0) yield* Console.log(`carried to ${model}: ${carried.join(", ")}`);
       }),
   ).pipe(
     Command.withDescription(

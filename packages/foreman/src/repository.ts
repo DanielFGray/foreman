@@ -392,8 +392,9 @@ export class Repository extends Context.Service<Repository>()("Repository", {
     /**
      * `git patch-id --stable` of every commit `log` selects, by commit. A merge
      * commit shows no patch, so it has no entry. Stable ids ignore line numbers
-     * and whitespace order, so a commit rebased or squashed onto another base
-     * keeps its id.
+     * and whitespace order, so a commit rebased or cherry-picked onto another
+     * base keeps its id. A squash keeps it only for a branch of one commit: a
+     * squash of several has the patch of all of them, which no one of them has.
      */
     const patchIds = (directory: string, ...selection: ReadonlyArray<string>) =>
       Effect.gen(function* () {
@@ -1082,15 +1083,39 @@ export class Repository extends Context.Service<Repository>()("Repository", {
 
       /**
        * The commits from `base` to `tip`, oldest first, each with its patch id
-       * (absent for a merge commit). What a run wrote is the range its fork
-       * point and its tip enclose.
+       * (absent for a merge commit). With `since`, only commits committed at or
+       * after it (to the second): a run wrote the commits its range encloses
+       * that did not exist when it started.
        */
-      commitsBetween: (directory: string, base: string, tip: string) =>
+      commitsBetween: (directory: string, base: string, tip: string, since?: Date) =>
         Effect.gen(function* () {
-          const hashes = yield* lines(directory, "rev-list", "--reverse", `${base}..${tip}`);
+          const dated = yield* lines(
+            directory,
+            "log",
+            "--reverse",
+            "--format=%H %ct",
+            `${base}..${tip}`,
+          );
+          const floor = since === undefined ? 0 : Math.floor(since.getTime() / 1000);
+          const hashes = dated
+            .map((line) => line.split(" "))
+            .filter(([, committed]) => Number(committed) >= floor)
+            .map(([commit]) => commit!);
+          if (hashes.length === 0) return [];
           const ids = yield* patchIds(directory, `${base}..${tip}`);
           return hashes.map((commit) => ({ commit, patchId: ids.get(commit) }));
         }),
+
+      /** When `commit` was committed, or nothing when this repository has no such commit. */
+      committedAt: (directory: string, commit: string) =>
+        git(directory, "log", "-1", "--format=%ct", commit).pipe(
+          Effect.map((result) => {
+            const seconds = Number(result.stdout.trim());
+            return result.exitCode === 0 && Number.isFinite(seconds)
+              ? new Date(seconds * 1000)
+              : undefined;
+          }),
+        ),
 
       /** The patch id of one commit; absent for a merge commit. */
       patchIdOf: (directory: string, commit: string) =>

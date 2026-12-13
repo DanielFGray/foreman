@@ -189,6 +189,9 @@ const worker = (task: string, role: "author" | "review", state: WorkerState): Wo
 });
 
 class World {
+  /** What `commitsBetween` answers: the commits a branch holds past its fork point. */
+  branchCommits: Array<{ commit: string; patchId: string | undefined }> = [];
+
   readonly tasks = new Map<string, Item>();
   readonly hiddenFromList = new Set<string>();
   readonly workers = new Map<string, Worker>();
@@ -715,7 +718,8 @@ class World {
       ),
     trunkBranch: () => Effect.succeed("main"),
     history: () => Effect.succeed({ log: "", numstat: "" }),
-    commitsBetween: () => Effect.succeed([]),
+    commitsBetween: () => Effect.succeed(this.branchCommits),
+    committedAt: () => Effect.succeed(undefined),
     patchIdOf: () => Effect.succeed(undefined),
     resolve: (_directory: string, revision: string) => Effect.succeed(revision),
     forkPoint: () => Effect.succeed(undefined),
@@ -1143,6 +1147,28 @@ describe("Dispatcher tick", () => {
 
       expect(failuresOf(world.tasks.get(task.id)!)).toContain("cheap");
     }
+  });
+
+  test("a vanished author's run closes with the commits it wrote", async () => {
+    const task = item("ts-vanished-range", "in_progress", [], "test", [authorRun("cheap")]);
+    const world = new World(task);
+    world.branchCommits = [{ commit: "c1", patchId: "p1" }];
+    world.workers.set(task.id, { ...worker(task.id, "author", "gone"), repository: "/build/test" });
+    world.branches.set("foreman/ts-vanished-range", {
+      branch: "foreman/ts-vanished-range",
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+
+    await tick(world);
+
+    const closing = world.rows.find((row) => row.close?.author === "vanished");
+    expect(closing?.close?.range).toEqual({
+      forkPoint: "base",
+      commits: [{ commit: "c1", patchId: "p1" }],
+    });
   });
 
   test("sweeps a merged branch only after its task leaves the pipeline", async () => {

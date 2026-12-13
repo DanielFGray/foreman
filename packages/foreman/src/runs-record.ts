@@ -317,7 +317,7 @@ export const recordCommand = Command.make(
       const model = yield* modelOf(hand, flags.model);
       const registry = yield* Registry;
       const registered = yield* registeredOf(model, yield* registry.poolOf(model));
-      const written = yield* rangeOfWorktree(hand.cwd, task.project);
+      const written = yield* rangeOfWorktree(hand.cwd, task.project, new Date(hand.created_ms));
       const run = handRunFor({
         terminal: hand,
         task,

@@ -1,0 +1,76 @@
+# The run ledger: commits and model names
+
+The `runs` table says which model did what work. Two further facts make it
+answer "which model wrote this commit?" and "how much did one model cost?":
+each author run records the commits it wrote, and a model has one name.
+
+## Commits
+
+`run_commits` holds one row per commit an author run wrote: the run, the
+project, the commit, and its patch id (`git patch-id --stable`; absent for a
+merge commit). The key is (project, commit), so a commit belongs to the first
+run that recorded it, and a later run on the same branch cannot take it.
+
+The run keeps where its range began in `runs.fork_point`. It is not
+`runs.base`: `base` marks a direct author on the operator's checkout, and
+placement reads it to decide where a task works. A range start written there
+would move worktree tasks to the checkout.
+
+### What a run records
+
+A run records the commits between its fork point and its tip that were
+committed at or after the run started. The start bounds the range because the
+fork point can lie far behind the run: a kept branch holds an earlier author's
+commits, and a direct task's base is its first author's. A commit by someone
+else in the checkout during the run (the operator committing beside a direct
+author) cannot be told apart by time and is credited to the run.
+
+Every close of an author run records its range, whatever ended it: an exit, a
+review start, a handoff, a vanished pane, a stop, a wall or a requeue. The
+events that name a tip carry their own range (`rangeOf` in
+`src/dispatcher/workspaces.ts`); `record` in `src/dispatcher/run-actions.ts`
+fills the rest. A git failure is logged and the run closes without a range:
+recording is a side record, and never blocks an exit.
+
+A hand-launched run (`foreman runs record`) reads its worktree: the merge base
+of HEAD with the branch the project's main checkout has out, then the commits
+committed since the terminal started.
+
+### Reading it
+
+`foreman runs of <commit>` finds the run by hash, else by patch id, which a
+rebase or a cherry-pick keeps. A squash keeps it only for a branch of one
+commit. `foreman runs commits <run>` lists a run's commits and whether each
+reached the target branch (the commit, an equivalent patch, or neither).
+
+### Backfill
+
+`foreman runs backfill` seeds `run_commits` for author runs recorded before
+ranges were kept. Such a run stored only its tip, so it records that one
+commit and no fork point. A stored commit older than the run is an inherited
+tip, not the run's work, and is skipped and counted. The command is safe to
+repeat.
+
+## One name per model
+
+A harness reports the model it ran under its own spelling (`sonnet`,
+`claude-sonnet-5-5`), and the ledger would count them as separate models. The
+canonical name is the `models` row the ladder launches; every other spelling is
+a row of `aliases` pointing at it.
+
+- `Runs.openRun` and `recordHandRun` file a run under the canonical name and
+  keep the spelling in `runs.raw_model`.
+- The views (`run_identity`, `run_cost`, `model_summary`, `size_summary`,
+  `model_status`) read the canonical name through `run_identity.cmodel`, so a
+  run stored under a spelling still counts for its model.
+- `foreman models alias <spelling> <model>` makes the spelling an alias,
+  rewrites the runs filed under it (keeping `raw_model`), and folds a models row
+  of that spelling into the target: each field the target lacks (catalog
+  identity, notes) and its price move to the target. Two different values for
+  one field are refused, and so is a spelling a rung or reviewer still
+  launches. Everything is one transaction.
+- Moving a price to the target applies it to every run of that model, including
+  runs that had no price before; the command says so.
+- `Registry.poolOf` resolves an alias, so a terminal launched under a spelling
+  still finds its model.
+- A name is a model or an alias, never both: `models add` refuses an alias.

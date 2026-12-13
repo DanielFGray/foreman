@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { Runs } from "tasks";
 import { SqlClient } from "effect/sql";
 import {
   addAlias,
+  addModel,
   addRow,
+  poolOf,
   moveRow,
   parseRows,
   readLadder,
@@ -239,7 +241,7 @@ describe("model aliases", () => {
         const rewritten = yield* addAlias(spelling, target);
         const filed = yield* sql`SELECT model, raw_model FROM runs`;
         const listed = yield* sql`SELECT model FROM models WHERE model = ${spelling}`;
-        expect(rewritten).toBe(1);
+        expect(rewritten.rewritten).toBe(1);
         expect(filed).toEqual([{ model: target, raw_model: spelling }]);
         expect(listed).toEqual([]);
       }),
@@ -255,6 +257,77 @@ describe("model aliases", () => {
         expect(unlisted.detail).toMatch(/no row in the models table/);
         const same = yield* Effect.flip(addAlias("x", "x"));
         expect(same.detail).toMatch(/itself/);
+      }),
+    ));
+
+  const listed = (sql: SqlClient.SqlClient, model: string, over = "") =>
+    sql.unsafe(`INSERT INTO models(model, provider, pool, harness, limit_scope${over ? ", models_dev" : ""})
+      VALUES ('${model}', 'opencode', 'OpenCode Zen', 'opencode', 'pool'${over ? `, '${over}'` : ""})`);
+
+  test("an alias answers for the model it spells, so a terminal launched under it still resolves", () =>
+    withStore(
+      rig,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* listed(sql, spelling);
+        yield* addAlias(spelling, target);
+        const row = yield* poolOf(spelling);
+        expect(row).toEqual(yield* poolOf(target));
+        expect(Option.isSome(row)).toBe(true);
+      }),
+    ));
+
+  test("carries the catalog identity, notes and price the target lacks, and says so", () =>
+    withStore(
+      rig,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* listed(sql, spelling, "anthropic/claude-sonnet-5-5");
+        yield* sql`UPDATE models SET notes = 'kept' WHERE model = ${spelling}`;
+        yield* sql`INSERT INTO prices(model, source, input, output) VALUES (${spelling}, 'anthropic/claude-sonnet-5-5', 3, 15)`;
+        const moved = yield* addAlias(spelling, target);
+        const row = yield* sql`SELECT models_dev, notes FROM models WHERE model = ${target}`;
+        const priced = yield* sql`SELECT model FROM prices`;
+        expect(row).toEqual([{ models_dev: "anthropic/claude-sonnet-5-5", notes: "kept" }]);
+        expect(priced).toEqual([{ model: target }]);
+        expect(moved.carried.join("; ")).toMatch(/catalog identity.*notes.*price/);
+      }),
+    ));
+
+  test("refuses two different catalog identities or prices, and changes nothing", () =>
+    withStore(
+      rig,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* listed(sql, spelling, "anthropic/a");
+        yield* sql`UPDATE models SET models_dev = 'anthropic/b' WHERE model = ${target}`;
+        const clash = yield* Effect.flip(addAlias(spelling, target));
+        expect(clash.detail).toMatch(/clear one before aliasing/);
+        yield* sql`UPDATE models SET models_dev = 'anthropic/a' WHERE model = ${target}`;
+        yield* sql`INSERT INTO prices(model, source, input, output) VALUES (${spelling}, 's', 1, 2), (${target}, 's', 3, 4)`;
+        const priceClash = yield* Effect.flip(addAlias(spelling, target));
+        expect(priceClash.detail).toMatch(/prices differ/);
+        expect(yield* sql`SELECT model FROM aliases`).toEqual([]);
+        expect((yield* sql`SELECT model FROM models WHERE model = ${spelling}`).length).toBe(1);
+      }),
+    ));
+
+  test("a name is a model or an alias, never both", () =>
+    withStore(
+      rig,
+      Effect.gen(function* () {
+        yield* addAlias("sonnet-x", target);
+        const refused = yield* Effect.flip(
+          addModel({
+            model: "sonnet-x",
+            harness: "opencode",
+            provider: "opencode",
+            pool: "OpenCode Zen",
+            limitScope: "pool",
+            modelsDev: Option.none(),
+          }),
+        );
+        expect(refused.detail).toMatch(/alias of opencode\/claude-sonnet-5/);
       }),
     ));
 });

@@ -7,6 +7,7 @@
 import { Effect, Option, Schema as S } from "effect";
 import { SqlClient } from "effect/sql";
 import { OUTCOMES, WORK } from "./run-values.ts";
+import { parseStored } from "./time.ts";
 
 const Work = S.Literals(WORK);
 type Work = typeof Work.Type;
@@ -59,6 +60,8 @@ export interface UnrecordedCommit {
   readonly run: number;
   readonly project: string;
   readonly commit: string;
+  /** When the run started; none for a run recorded before starts were kept. */
+  readonly startedAt: Option.Option<Date>;
 }
 
 const CommitRow = S.Struct({ commit: S.String, patch_id: S.OptionFromNullOr(S.String) });
@@ -84,7 +87,12 @@ const MatchRow = S.Struct({
   commit: S.String,
 });
 
-const UnrecordedRow = S.Struct({ run: S.Int, project: S.String, commit: S.String });
+const UnrecordedRow = S.Struct({
+  run: S.Int,
+  project: S.String,
+  commit: S.String,
+  started_at: S.OptionFromNullOr(S.String),
+});
 
 const decodeRows =
   <A, I>(schema: S.Codec<A, I>) =>
@@ -179,9 +187,15 @@ export const runsOfCommit = (prefix: string, patchIds: ReadonlyArray<string>) =>
 export const unrecordedCommits = (authorWork: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql`SELECT r.id AS run, r.project, r."commit" AS "commit" FROM runs r
+    const rows =
+      yield* sql`SELECT r.id AS run, r.project, r."commit" AS "commit", r.started_at FROM runs r
       WHERE r."commit" IS NOT NULL AND ${sql.in("r.work", authorWork)}
         AND NOT EXISTS (SELECT 1 FROM run_commits c WHERE c.run_id = r.id)
       ORDER BY r.id`.pipe(Effect.flatMap(decodeRows(UnrecordedRow)));
-    return rows as ReadonlyArray<UnrecordedCommit>;
+    return rows.map((row): UnrecordedCommit => ({
+      run: row.run,
+      project: row.project,
+      commit: row.commit,
+      startedAt: Option.flatMap(row.started_at, parseStored),
+    }));
   });

@@ -1756,6 +1756,41 @@ describe("Repository commit tracing", () => {
     }
   });
 
+  test("a run's range leaves out commits that predate it, and committedAt reads a commit's time", async () => {
+    const { root, sh, commit } = await trace();
+    try {
+      const date = (when: string) => ({
+        GIT_AUTHOR_DATE: when,
+        GIT_COMMITTER_DATE: when,
+      });
+      await commit("base.txt", "base\n");
+      await sh("checkout", "-q", "-b", "work");
+      const earlier = await Bun.$`git -C ${root} commit -q --allow-empty -m earlier`
+        .env({ ...process.env, ...date("2026-01-01T10:00:00Z") })
+        .quiet();
+      expect(earlier.exitCode).toBe(0);
+      const old = await sh("rev-parse", "HEAD");
+      await Bun.$`git -C ${root} commit -q --allow-empty -m later`
+        .env({ ...process.env, ...date("2026-01-01T12:00:00Z") })
+        .quiet();
+      const recent = await sh("rev-parse", "HEAD");
+      const fork = await sh("rev-parse", "main");
+      const since = new Date("2026-01-01T11:00:00Z");
+      const all = await run((repository) => repository.commitsBetween(root, fork, "HEAD"));
+      const bounded = await run((repository) =>
+        repository.commitsBetween(root, fork, "HEAD", since),
+      );
+      expect(all.map((entry) => entry.commit)).toEqual([old, recent]);
+      expect(bounded.map((entry) => entry.commit)).toEqual([recent]);
+      expect(await run((repository) => repository.committedAt(root, old))).toEqual(
+        new Date("2026-01-01T10:00:00Z"),
+      );
+      expect(await run((repository) => repository.committedAt(root, "0000000"))).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("resolves a prefix to its full hash, and a prefix that names nothing to nothing", async () => {
     const { root, commit } = await trace();
     try {

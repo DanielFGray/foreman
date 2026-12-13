@@ -44,7 +44,7 @@ export const makeDispatch = Effect.gen(function* () {
     routeOf,
     baseOf,
     tipOf,
-    rangeBetween,
+    rangeOf,
     drawingOf,
     trunkNameOf,
   } = yield* makeWorkspaces;
@@ -303,7 +303,7 @@ export const makeDispatch = Effect.gen(function* () {
       {
         _tag: "ReviewStarted",
         run: runFor(task, rung, block, tip),
-        range: yield* rangeBetween(project, base, tip),
+        range: yield* rangeOf(task, project, tip),
       },
       undefined,
     );

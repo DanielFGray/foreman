@@ -171,7 +171,7 @@ charged with failing a task) and the parks (a task waiting for the operator),
 keyed by task id, so a tracker carries only task state; and the heavy runs
 (`docs/heavy.md`), keyed by command with an optional task, because a heavy
 command run by hand belongs to no task and its time and peak memory are what
-the queue's estimates read. Needing any other state
+the queue's estimates read. The runs ledger's commits and model names: docs/design/run-ledger.md. Needing any other state
 means something the world should record is not being recorded, and the fix
 belongs in hc, herdr-app or the tracker.
 

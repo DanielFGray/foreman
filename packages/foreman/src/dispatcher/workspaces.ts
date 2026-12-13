@@ -64,14 +64,26 @@ export const makeWorkspaces = Effect.gen(function* () {
     });
 
   /**
-   * The commits between `base` and `tip`, as a run records them: what the
-   * author runs of a task wrote. Recording is a side record of an event that
-   * must go through, so a git failure is logged and the range left out.
+   * The commits the task's open author run wrote, as the run records them:
+   * those between the task's base and `tip` (its tip now, unless the caller
+   * names the commit an exit was named on) that were committed after the run
+   * started. The start bounds the range because a base can lie far behind the
+   * run: a kept branch holds an earlier author's commits, and a direct task's
+   * base is its first author's, so the whole span is not this run's work.
+   * Commits made by someone else in the checkout during the run (the operator
+   * committing beside a direct author) cannot be told apart by time and are
+   * credited to the run. Recording is a side record of an event that must go
+   * through, so a git failure is logged and the range left out.
    */
-  const rangeBetween = (project: Project, base: string | undefined, tip: string | undefined) =>
-    base === undefined || tip === undefined
-      ? Effect.succeed(undefined)
-      : repository.commitsBetween(project.directory, base, tip).pipe(
+  const rangeOf = (task: Item, project: Project, named?: string) =>
+    Effect.gen(function* () {
+      const base = yield* baseOf(task, project);
+      const tip = named ?? (yield* tipOf(task, project));
+      if (base === undefined || tip === undefined) return undefined;
+      const since = task.runs.findLast((run) => run.role === "author" && run.open)?.startedAt;
+      return yield* repository
+        .commitsBetween(project.directory, base, tip, Option.getOrUndefined(since ?? Option.none()))
+        .pipe(
           Effect.map((commits): CommitRangeInput => ({
             forkPoint: base,
             commits: commits.map(({ commit, patchId }) =>
@@ -84,15 +96,6 @@ export const makeWorkspaces = Effect.gen(function* () {
             ).pipe(Effect.as(undefined)),
           ),
         );
-
-  /** The commits the task's work holds now: its fork point to its tip. */
-  const rangeOf = (task: Item, project: Project) =>
-    Effect.gen(function* () {
-      return yield* rangeBetween(
-        project,
-        yield* baseOf(task, project),
-        yield* tipOf(task, project),
-      );
     });
 
   /**
@@ -419,7 +422,6 @@ export const makeWorkspaces = Effect.gen(function* () {
     routeOf,
     tipOf,
     baseOf,
-    rangeBetween,
     rangeOf,
     authorBaseOf,
     trunkNameOf,
