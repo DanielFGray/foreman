@@ -7,6 +7,7 @@ import { foremanLadderOn } from "../../src/foreman-ladder.ts";
 import { definePlugin, makePluginHost } from "../../src/plugin-host.ts";
 import { makePanelBoard, Panels } from "../top-bar/panels.ts";
 import ladderEditor from "./index.ts";
+import { HANG_GUARD, quiet, until } from "foreman/test-wait";
 
 const rig = readFileSync(
   join(import.meta.dir, "..", "..", "..", "foreman", "e2e", "registry.sql"),
@@ -28,27 +29,28 @@ describe("the ladder editor in a plugin host", () => {
     const program = Effect.gen(function* () {
       const host = yield* makePluginHost;
       yield* host.load(ladderEditor);
-      yield* Effect.sleep("50 millis");
+      yield* Effect.promise(() => quiet());
       expect((yield* host.status).find((one) => one.id === "ladder-editor")?.phase).toBe("waiting");
       expect(yield* SubscriptionRef.get(host.commands)).toEqual([]);
 
       yield* host.load(foremanLadderOn(store.layer, testLoginsLayer));
-      yield* Effect.sleep("50 millis");
+      yield* Effect.promise(() => quiet());
       expect((yield* host.status).find((one) => one.id === "ladder-editor")?.phase).toBe("waiting");
 
       yield* host.load(panelBoard);
-      for (let waited = 0; waited < 4000; waited += 25) {
-        const phases = (yield* host.status).map((one) => one.phase);
-        if (phases.length === 3 && phases.every((phase) => phase === "active")) break;
-        yield* Effect.sleep("25 millis");
-      }
+      yield* Effect.promise(() =>
+        until(async () => {
+          const status = await Effect.runPromise(host.status);
+          return status.length === 3 && status.every((one) => one.phase === "active");
+        }, "every plugin active"),
+      );
       const commands = yield* SubscriptionRef.get(host.commands);
       expect(
         commands.map((command) => `${command.plugin}/${command.id}: ${command.title}`),
       ).toEqual(["ladder-editor/open: ladder: open editor"]);
       expect(yield* commands[0]!.run).toEqual(Option.none());
     });
-    await Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout("10 seconds")));
+    await Effect.runPromise(Effect.scoped(program).pipe(Effect.timeout(HANG_GUARD)));
     store.cleanup();
   });
 });

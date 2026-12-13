@@ -7,6 +7,7 @@ import {
   Console,
   Duration,
   Effect,
+  Exit,
   Layer,
   Option,
   Queue,
@@ -14,6 +15,7 @@ import {
   Schema as S,
   Stream,
   SubscriptionRef,
+  Tracer,
 } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
@@ -75,6 +77,7 @@ import { fakeGh } from "./github-fixture.ts";
 import type { GhOptions, GhResult } from "./github.ts";
 import { scheduleLabel } from "./records.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
+import { HANG_GUARD } from "./test-wait.ts";
 
 const now = new Date();
 
@@ -2183,7 +2186,7 @@ describe("a fleet that is not running", () => {
         const dispatcher = yield* Dispatcher;
         yield* dispatcher
           .run(Effect.sync(() => left.shift() ?? true))
-          .pipe(Effect.timeout("5 seconds"));
+          .pipe(Effect.timeout(HANG_GUARD));
         return yield* SubscriptionRef.get(dispatcher.state);
       }).pipe(Effect.scoped, Effect.provide(layerFor(world))),
     );
@@ -3172,7 +3175,7 @@ describe("a new commit in foreman's own checkout", () => {
     return Effect.runPromise(
       Effect.scoped(
         Dispatcher.use((dispatcher) =>
-          dispatcher.run(Effect.sync(() => left.shift() ?? true)).pipe(Effect.timeout("5 seconds")),
+          dispatcher.run(Effect.sync(() => left.shift() ?? true)).pipe(Effect.timeout(HANG_GUARD)),
         ),
       ).pipe(Effect.provide(layerFor(world))),
     );
@@ -3199,42 +3202,60 @@ describe("a new commit in foreman's own checkout", () => {
 });
 
 describe("a policy change", () => {
-  test("is published within a second, not at the next poll", async () => {
+  test("is published when the file changes, not at the next poll", async () => {
     usePolicy({ ...ALLOWED, paused: true });
-    const waited = await Effect.runPromise(
+    await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const dispatcher = yield* Dispatcher;
           yield* Effect.forkScoped(dispatcher.run());
-          const read = SubscriptionRef.get(dispatcher.state);
+          const reading = (keep: (state: FleetState) => boolean) =>
+            SubscriptionRef.changes(dispatcher.state).pipe(
+              Stream.filter(keep),
+              Stream.runHead,
+              // Half the poll interval: a publish that waited for the next
+              // tick would miss it.
+              Effect.timeout("30 seconds"),
+            );
           // The first tick has published once the reading carries a time; the
           // next one is a full poll interval (60 s) away.
-          yield* read.pipe(
-            Effect.filterOrFail((s) => s.observedAt !== undefined),
-            Effect.retry(Schedule.spaced("20 millis")),
-          );
-          const started = Date.now();
+          yield* reading((state) => state.observedAt !== undefined);
           yield* updatePolicy(policyPath(), (policy) => ({ ...policy, slots: 7 }));
-          yield* read.pipe(
-            Effect.filterOrFail((s) => s.policy.slots === 7),
-            Effect.retry(Schedule.spaced("20 millis")),
-            Effect.timeout("3 seconds"),
-          );
-          return Date.now() - started;
+          yield* reading((state) => state.policy.slots === 7);
         }),
       ).pipe(Effect.provide(layerFor(new World()))),
     );
-
-    expect(waited).toBeLessThan(1000);
   });
 });
 
 describe("change signals", () => {
-  // File reads finish on the real event loop. Advance virtual time only once
-  // the dispatcher is waiting on its poll, debounce or minimum gap again.
+  // File reads finish on the real event loop, and a tick sleeps on the test
+  // clock itself (a probe's time limit), so a pending sleep does not say the
+  // dispatcher is idle. It is idle when a tick has begun, none is still open,
+  // and it waits on its poll, debounce or minimum gap again. The tick's own
+  // span says when one ends.
+  const ticksSeen = { begun: 0, open: 0 };
+  const tickTracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      if (options.name !== "foreman.tick") return span;
+      ticksSeen.begun += 1;
+      ticksSeen.open += 1;
+      return Object.assign(span, {
+        end: (endTime: bigint, exit: Exit.Exit<unknown, unknown>) => {
+          if (span.status._tag !== "Ended") ticksSeen.open -= 1;
+          Tracer.NativeSpan.prototype.end.call(span, endTime, exit);
+        },
+      });
+    },
+  });
   const settled = TestClock.testClockWith((clock) =>
     Effect.gen(function* () {
-      while (clock.stateUnsafe().sleeps.length === 0) {
+      while (
+        ticksSeen.begun === 0 ||
+        ticksSeen.open > 0 ||
+        clock.stateUnsafe().sleeps.length === 0
+      ) {
         yield* Effect.promise(() => new Promise<void>((resume) => setImmediate(resume)));
       }
     }),
@@ -3249,6 +3270,8 @@ describe("change signals", () => {
     use: (ticks: () => number) => Effect.Effect<void, unknown>,
   ) => {
     const world = new World();
+    ticksSeen.begun = 0;
+    ticksSeen.open = 0;
     return Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -3266,6 +3289,7 @@ describe("change signals", () => {
             TestClock.layer(),
           ),
         ),
+        Effect.provideService(Tracer.Tracer, tickTracer),
       ),
     );
   };

@@ -9,12 +9,14 @@ import { makeWireHost } from "../../src/wire-host.ts";
 import type { Policy } from "foreman/policy";
 import { TopBar } from "./index.ts";
 import { makePanelBoard } from "./panels.ts";
+import { quiet } from "foreman/test-wait";
 
 const policy = {
   default: { author: "on", climb: "off", review: "on", publish: "ask", land: "on" },
 } as unknown as Policy;
 
-const settle = Effect.sleep("30 millis");
+/** Lets every fiber the last step woke run; no clock is involved, so load cannot cut it short. */
+const settle = Effect.promise(() => quiet());
 
 const reading = (over: Partial<FactoryView> = {}) =>
   ({

@@ -7,6 +7,7 @@ import { makeWireHost } from "../../src/wire-host.ts";
 import type { Item as Waiting } from "../agent-attention/attention.ts";
 import { boxOf, reading, token } from "../dashboard/fixtures.ts";
 import { NeedsYouList, needsYou } from "./index.ts";
+import { until } from "foreman/test-wait";
 
 const alert = (over: Partial<FactoryAlert>): FactoryAlert => ({
   scope: "floor",
@@ -77,14 +78,7 @@ describe("needs you", () => {
     };
     const commands: Array<unknown> = [];
     const patches: Array<Op> = [];
-    const rendered = Promise.withResolvers<void>();
-    const navigated = Promise.withResolvers<void>();
-    const wire = makeWireHost((ops) => {
-      patches.push(...ops);
-      if (ops.some((op) => op._tag === "Prop" && op.name === "figure" && op.value !== "")) {
-        rendered.resolve();
-      }
-    });
+    const wire = makeWireHost((ops) => void patches.push(...ops));
     const scope = Scope.makeUnsafe();
     await Effect.runPromise(
       viewOf(
@@ -97,13 +91,19 @@ describe("needs you", () => {
           command: (command) =>
             Effect.sync(() => {
               commands.push(command);
-              if (commands.length === 2) navigated.resolve();
             }),
           ...NO_CANVAS,
         })
         .pipe(Effect.provideService(Scope.Scope, scope)),
     );
-    await rendered.promise;
+    // The rows' ages and the title that counts them come in separate commits.
+    await until(
+      () =>
+        patches.some(
+          (op) => op._tag === "Prop" && op.name === "title" && op.value === "needs you · 3",
+        ) && patches.some((op) => op._tag === "Prop" && op.name === "figure" && op.value !== ""),
+      "the rows and their title",
+    );
     const prop = (id: number, name: string) => {
       const found = patches.findLast(
         (op) => op._tag === "Prop" && op.id === id && op.name === name,
@@ -129,7 +129,7 @@ describe("needs you", () => {
     const buttons = [lines[0]!, lines[2]!];
     wire.event(buttons[0]!, "click", {});
     wire.event(buttons[1]!, "click", {});
-    await navigated.promise;
+    await until(() => commands.length === 2, "both clicks' commands");
     expect(commands).toEqual([
       { _tag: "PanToTask", project: "demo", id: "ts-2" },
       { _tag: "FocusTerminal", address: "t9" },

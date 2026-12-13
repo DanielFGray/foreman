@@ -6,6 +6,7 @@ import type { Op } from "../../src/contract.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import { AlertFeed, FEED_LENGTH, clock, keptTitles, withEvent } from "./index.ts";
+import { quiet } from "foreman/test-wait";
 
 const event = (id: number, over: Partial<FleetEvent> = {}): FleetEvent => ({
   id,
@@ -50,7 +51,7 @@ describe("the alert feed", () => {
         .mount(wire, { ...NO_CANVAS, command: (c) => Effect.sync(() => void commands.push(c)) })
         .pipe(Effect.provideService(Scope.Scope, scope)),
     );
-    await Effect.runPromise(Effect.sleep("30 millis"));
+    await quiet();
     const lines = ops.flatMap((op) => (op._tag === "Create" && op.tag === "line" ? [op.id] : []));
     const prop = (id: number, name: string) => {
       const found = ops.findLast((op) => op._tag === "Prop" && op.id === id && op.name === name);
@@ -68,7 +69,7 @@ describe("the alert feed", () => {
     expect(prop(dispatched, "role")).toBe("");
     expect(ops.some((op) => op._tag === "Create" && op.tag === "button")).toBe(false);
     wire.event(landed, "click", {});
-    await Effect.runPromise(Effect.sleep("30 millis"));
+    await quiet();
     expect(commands).toEqual([{ _tag: "PanToTask", project: "demo", id: "ts-2" }]);
     await Effect.runPromise(Scope.close(scope, Exit.void));
   });

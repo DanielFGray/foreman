@@ -7,8 +7,10 @@ import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import { said } from "../command-card/offers.ts";
 import { endLeftover, leftoverOffers, PowerView, type Ran, type RunProgram } from "./index.ts";
+import { quiet } from "foreman/test-wait";
 
-const settle = Effect.sleep("30 millis");
+/** Lets every fiber the last step woke run; no clock is involved, so load cannot cut it short. */
+const settle = Effect.promise(() => quiet());
 const GiB = 1024 ** 3;
 
 const reading = { power: POWER, availableMemory: 2 * GiB } as unknown as FactoryView;

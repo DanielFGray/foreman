@@ -5,6 +5,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import type { Op } from "./contract.ts";
 import { makeWireHost } from "./wire-host.ts";
 import { component } from "./vocabulary.ts";
+import { quiet } from "foreman/test-wait";
 
 const Msg = UiSchema.TaggedEnum({ Clicked: {} });
 
@@ -21,7 +22,8 @@ const Counter = component({
     h.stack(h.text(`count ${model.n}`), h.button().on("click", Msg.Clicked()).children("+")).gap(4),
 });
 
-const settle = Effect.sleep("20 millis");
+/** Lets every fiber the last step woke run; no clock is involved, so load cannot cut it short. */
+const settle = Effect.promise(() => quiet());
 
 describe("WireHost", () => {
   test("a mount, an event and an unmount are ops as data", async () => {

@@ -9,6 +9,7 @@ import { definePlugin, makePluginHost } from "./plugin-host.ts";
 import { pluginServer } from "./server.ts";
 import { viewFor, type CameraView, type FloorView } from "./views.ts";
 import { component } from "./vocabulary.ts";
+import { listening, until as untilTrue } from "foreman/test-wait";
 
 // A port far from foreman serve's (7341), the plugin host's (7342) and the other tests'.
 const PORT = 17445;
@@ -80,7 +81,7 @@ describe("the canvas's floor and camera", () => {
       const host = yield* makePluginHost;
       yield* host.load(echo);
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
-      yield* Effect.sleep("300 millis");
+      yield* Effect.promise(() => listening(PORT));
 
       const connect = Effect.gen(function* () {
         const client = yield* RpcClient.make(PluginContract).pipe(
@@ -100,13 +101,7 @@ describe("the canvas's floor and camera", () => {
           );
         return { client, shown };
       });
-      const until = (check: () => boolean) =>
-        Effect.gen(function* () {
-          for (let waited = 0; waited < 8000 && !check(); waited += 50) {
-            yield* Effect.sleep("50 millis");
-          }
-          expect(check()).toBe(true);
-        });
+      const until = (check: () => boolean) => Effect.promise(() => untilTrue(check));
 
       const first = yield* connect;
       const second = yield* connect;
@@ -119,10 +114,12 @@ describe("the canvas's floor and camera", () => {
       yield* first.client.Camera({ view: rect, zoom: 0.5 });
       yield* until(() => first.shown().includes("floor 1 projects alpha / 1"));
       yield* until(() => first.shown().includes("camera zoom 0.5"));
-      yield* Effect.sleep("200 millis");
+      // A round trip on the second client: the server answers it after any frame it sent that
+      // client earlier, so the absence below is read once those frames would have arrived.
+      yield* second.client.Status();
       expect(second.shown().filter((text) => text.startsWith("floor 1"))).toEqual([]);
       expect(second.shown()).not.toContain("camera zoom 0.5");
     }).pipe(Effect.scoped);
     await Effect.runPromise(program);
-  }, 30_000);
+  });
 });

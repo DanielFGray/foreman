@@ -9,6 +9,7 @@ import { definePlugin, makePluginHost } from "./plugin-host.ts";
 import { pluginServer } from "./server.ts";
 import { viewFor } from "./views.ts";
 import { component } from "./vocabulary.ts";
+import { listening, until as untilTrue } from "foreman/test-wait";
 
 // A port far from foreman serve's (7341) and the plugin host's (7342).
 const PORT = 17444;
@@ -56,7 +57,7 @@ describe("the canvas's focus", () => {
       const host = yield* makePluginHost;
       yield* host.load(echo);
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
-      yield* Effect.sleep("300 millis");
+      yield* Effect.promise(() => listening(PORT));
 
       const connect = Effect.gen(function* () {
         const client = yield* RpcClient.make(PluginContract).pipe(
@@ -76,13 +77,7 @@ describe("the canvas's focus", () => {
           );
         return { client, shown };
       });
-      const until = (check: () => boolean) =>
-        Effect.gen(function* () {
-          for (let waited = 0; waited < 8000 && !check(); waited += 50) {
-            yield* Effect.sleep("50 millis");
-          }
-          expect(check()).toBe(true);
-        });
+      const until = (check: () => boolean) => Effect.promise(() => untilTrue(check));
 
       const first = yield* connect;
       const second = yield* connect;
@@ -91,7 +86,9 @@ describe("the canvas's focus", () => {
 
       yield* first.client.Focus({ project: "alpha" });
       yield* until(() => first.shown().includes("focus: alpha"));
-      yield* Effect.sleep("200 millis");
+      // A round trip on the second client: the server answers it after any frame it sent that
+      // client earlier, so the absence below is read once those frames would have arrived.
+      yield* second.client.Status();
       expect(second.shown()).not.toContain("focus: alpha");
 
       // The camera leaves every project.
@@ -99,5 +96,5 @@ describe("the canvas's focus", () => {
       yield* until(() => first.shown().at(-1) === "focus: none");
     }).pipe(Effect.scoped);
     await Effect.runPromise(program);
-  }, 30_000);
+  });
 });

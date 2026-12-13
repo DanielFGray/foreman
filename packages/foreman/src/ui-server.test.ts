@@ -54,6 +54,7 @@ import {
   uiServerOn,
 } from "./ui-server.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
+import { HANG_GUARD, HANG_GUARD_MILLIS, listening } from "./test-wait.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-ui-server-"));
 const path = join(folder, "pipelines.json");
@@ -576,7 +577,7 @@ describe("UiContract over a WebSocket", () => {
 
     const server = runtime.runFork(Layer.launch(uiServerOn(port, { page: false })));
     try {
-      await new Promise((ready) => setTimeout(ready, 300));
+      await listening(port);
       const clientLayer = RpcClient.layerProtocolSocket().pipe(
         Layer.provide(BunSocket.layerWebSocket(`ws://127.0.0.1:${port}/rpc`)),
         Layer.provide(RpcSerialization.layerJson),
@@ -586,7 +587,7 @@ describe("UiContract over a WebSocket", () => {
           const client = yield* RpcClient.make(UiContract);
           yield* client.PipelineEdit({ project: "amux", change, flow: "across" });
           return yield* client.Readings().pipe(Stream.take(1), Stream.runHead);
-        }).pipe(Effect.scoped, Effect.provide(clientLayer), Effect.timeout("10 seconds")),
+        }).pipe(Effect.scoped, Effect.provide(clientLayer), Effect.timeout(HANG_GUARD)),
       );
       expect(JSON.parse(readFileSync(drafts, "utf8"))).toEqual(JSON.parse(fromCli));
       expect(Option.isSome(first)).toBe(true);
@@ -634,10 +635,10 @@ describe("UiContract over a WebSocket", () => {
           const replay = yield* Effect.replicateEffect(Queue.take(values), held);
           yield* then;
           return [...replay, ...(yield* Effect.replicateEffect(Queue.take(values), count))];
-        }).pipe(Effect.scoped, Effect.provide(clientLayer), Effect.timeout("15 seconds")),
+        }).pipe(Effect.scoped, Effect.provide(clientLayer), Effect.timeout(HANG_GUARD)),
       );
     try {
-      await new Promise((ready) => setTimeout(ready, 300));
+      await listening(port);
       const live = await received(
         2 + 102 + 1,
         Effect.gen(function* () {
@@ -678,22 +679,30 @@ describe("UiContract over a WebSocket", () => {
     const port = freePort();
     const server = runtime.runFork(Layer.launch(uiServerOn(port)));
     // A page that keeps Readings open — the hang Bun's graceful stop had.
-    const page = Effect.runFork(
-      Effect.gen(function* () {
-        const client = yield* RpcClient.make(UiContract);
-        yield* client.Readings().pipe(Stream.runDrain);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          RpcClient.layerProtocolSocket().pipe(
-            Layer.provide(BunSocket.layerWebSocket(`ws://127.0.0.1:${port}/rpc`)),
-            Layer.provide(RpcSerialization.layerJson),
+    const pageReading = Promise.withResolvers<void>();
+    const connectPage = () =>
+      Effect.runFork(
+        Effect.gen(function* () {
+          const client = yield* RpcClient.make(UiContract);
+          yield* client.Readings().pipe(
+            Stream.tap(() => Effect.sync(() => pageReading.resolve())),
+            Stream.runDrain,
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            RpcClient.layerProtocolSocket().pipe(
+              Layer.provide(BunSocket.layerWebSocket(`ws://127.0.0.1:${port}/rpc`)),
+              Layer.provide(RpcSerialization.layerJson),
+            ),
           ),
         ),
-      ),
-    );
+      );
+    let page: ReturnType<typeof connectPage> | undefined;
     try {
-      await Effect.runPromise(Effect.sleep("500 millis"));
+      await listening(port);
+      page = connectPage();
+      await pageReading.promise;
       const probe = new WebSocket(`ws://127.0.0.1:${port}/rpc`);
       await new Promise<void>((resolve, reject) => {
         probe.addEventListener("open", () => resolve(), { once: true });
@@ -706,14 +715,17 @@ describe("UiContract over a WebSocket", () => {
       });
       const finished = await Promise.race([
         Effect.runPromise(Fiber.interrupt(server)).then(() => "stopped" as const),
-        new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 3000)),
+        new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), HANG_GUARD_MILLIS)),
       ]);
       expect(finished).toBe("stopped");
       expect(
-        await Promise.race([closed, new Promise<number>((r) => setTimeout(() => r(-1), 1000))]),
+        await Promise.race([
+          closed,
+          new Promise<number>((r) => setTimeout(() => r(-1), HANG_GUARD_MILLIS)),
+        ]),
       ).toBe(WebSocket.CLOSED);
     } finally {
-      await Effect.runPromise(Fiber.interrupt(page).pipe(Effect.ignore));
+      if (page !== undefined) await Effect.runPromise(Fiber.interrupt(page).pipe(Effect.ignore));
       await Effect.runPromise(Fiber.interrupt(server).pipe(Effect.ignore));
     }
   });
@@ -738,7 +750,7 @@ describe("page assets", () => {
     const port = freePort();
     const server = runtime.runFork(Layer.launch(uiServerOn(port, { page: true })));
     try {
-      const deadline = Date.now() + 20_000;
+      const deadline = Date.now() + HANG_GUARD_MILLIS;
       let home: Response | undefined;
       while (Date.now() < deadline) {
         try {
@@ -749,7 +761,8 @@ describe("page assets", () => {
         } catch {
           // build still running
         }
-        await new Promise((ready) => setTimeout(ready, 100));
+        // fixed wait: poll cadence while the page build runs; the loop ends at the first 200.
+        await Bun.sleep(100);
       }
       expect(home?.status).toBe(200);
       const html = await home!.text();
@@ -852,8 +865,8 @@ describe("Origin and Host checks", () => {
 });
 
 /**
- * Runs `stream` until its second value. The write runs after the first value
- * and a short wait, so the file watches are attached before the change lands.
+ * Runs `stream` until its second value. The write runs after the first value:
+ * a stream attaches its file watches before it sends the first value.
  */
 const secondValueAfter = <A, E, R, WriteError>(
   stream: Stream.Stream<A, E, R>,
@@ -866,9 +879,8 @@ const secondValueAfter = <A, E, R, WriteError>(
       Effect.forkScoped,
     );
     yield* Queue.take(values);
-    yield* Effect.sleep("300 millis");
     yield* write;
-    const second = yield* Queue.take(values).pipe(Effect.timeout("5 seconds"));
+    const second = yield* Queue.take(values).pipe(Effect.timeout(HANG_GUARD));
     yield* Fiber.interrupt(fiber);
     return second;
   });
@@ -944,10 +956,7 @@ describe("Pipeline and Queue streams", () => {
           const client = yield* RpcTest.makeClient(UiContract);
           return yield* secondValueAfter(
             client.Pipeline({ project: "amux", flow: "across" }),
-            write({ amux: pinned, other: pinned }).pipe(
-              Effect.andThen(Effect.sleep("300 millis")),
-              Effect.andThen(write({})),
-            ),
+            write({ amux: pinned, other: pinned }).pipe(Effect.andThen(write({}))),
           );
         }).pipe(Effect.scoped, Effect.provide(handlersOn(paths))),
       );
@@ -1245,7 +1254,7 @@ describe("Events stream", () => {
         const records = yield* Records;
         const tracker = yield* Tracker;
         const next = (values: Queue.Queue<FleetEvent>) =>
-          Queue.take(values).pipe(Effect.timeout("5 seconds"));
+          Queue.take(values).pipe(Effect.timeout(HANG_GUARD));
         const subscribe = Effect.gen(function* () {
           const values = yield* Queue.make<FleetEvent>();
           yield* client.Events().pipe(
@@ -1271,6 +1280,7 @@ describe("Events stream", () => {
         const live = yield* Effect.replicateEffect(next(first), 61);
         // A reading with nothing new sends nothing.
         yield* nextReading(2);
+        // fixed wait: nothing is to arrive, so there is no event to wait on; a late arrival only weakens the check.
         const extra = yield* Queue.take(first).pipe(Effect.timeout("300 millis"), Effect.option);
 
         const second = yield* subscribe;
@@ -1319,12 +1329,11 @@ describe("Hud stream", () => {
         const first = yield* Queue.take(values);
         // An equal reading sends nothing, so the next value is the paused one.
         yield* SubscriptionRef.set(readings, publishedOf(EMPTY_FLEET, Option.none()));
-        yield* Effect.sleep("300 millis");
         yield* SubscriptionRef.set(
           readings,
           publishedOf(EMPTY_FLEET, Option.some({ state: "paused" as const })),
         );
-        const second = yield* Queue.take(values).pipe(Effect.timeout("5 seconds"));
+        const second = yield* Queue.take(values).pipe(Effect.timeout(HANG_GUARD));
         return [first, second] as const;
       }).pipe(Effect.scoped),
     );

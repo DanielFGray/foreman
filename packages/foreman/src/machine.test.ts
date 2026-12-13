@@ -3,6 +3,7 @@ import { Effect, FileSystem, Option, PlatformError, Sink, Stream } from "effect"
 import { ChildProcessSpawner } from "effect/process";
 import type { LiveTerminal } from "./fleet.ts";
 import { Machine } from "./machine.ts";
+import { until } from "./test-wait.ts";
 
 /** A `/proc` that holds only what a test puts in it; the test may change it between readings. */
 const fakeProc = () => {
@@ -193,8 +194,9 @@ describe("Machine.power", () => {
       Effect.gen(function* () {
         const m = yield* machineOver(proc, quiet);
         const first = yield* m.power([agent], places);
-        // Elapsed time is the real clock's, so wait a little for it to be non-zero.
-        yield* Effect.sleep("20 millis");
+        // Elapsed time is the real clock's: wait for it to be non-zero.
+        const read = Date.now();
+        yield* Effect.promise(() => until(() => Date.now() > read, "the clock to move"));
         proc.process(100, "claude", 1, { pssKb: 600 }, "/data/worktrees/app/ts-1", 50);
         proc.files.set("/proc/stat", "cpu  250 0 150 850 150 0 0 0\nbtime 1000\n");
         return [first, yield* m.power([agent], places)] as const;

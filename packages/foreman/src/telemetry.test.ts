@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Effect, Layer } from "effect";
 import { Settings } from "./config.ts";
 import { telemetry } from "./telemetry.ts";
+import { HANG_GUARD_MILLIS } from "./test-wait.ts";
 
 /**
  * Port 1 is not listening, so every export is refused at once. That is the
@@ -46,8 +47,9 @@ describe("telemetry", () => {
 
     // Timed inside the scope on purpose. A tick's cost is what it waits for
     // while running, and the export is not on this fiber — a regression that
-    // put it there would spend a connection refusal here instead.
-    expect(elapsed).toBeLessThan(100);
+    // put it there would wait on the exporter's connect and shutdown budget,
+    // which is more than the hang guard.
+    expect(elapsed).toBeLessThan(HANG_GUARD_MILLIS);
   });
 
   test("shutdown against a dead collector is bounded, not a hang", async () => {
@@ -58,7 +60,7 @@ describe("telemetry", () => {
     // endpoint that flush spends the exporter's whole shutdown budget. So
     // quitting the dashboard costs a few seconds per signal — bounded, which is
     // the property that matters, but not free.
-    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(Date.now() - started).toBeLessThan(HANG_GUARD_MILLIS);
   });
 
   test("the span is real, so the previous test is not passing on a layer that does nothing", async () => {

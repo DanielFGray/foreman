@@ -5,6 +5,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import type { Op } from "./contract.ts";
 import { Chord, component } from "./vocabulary.ts";
 import { makeWireHost } from "./wire-host.ts";
+import { quiet } from "foreman/test-wait";
 
 const Msg = UiSchema.TaggedEnum({ Pressed: { x: Schema.Finite, y: Schema.Finite }, Bound: {} });
 
@@ -47,7 +48,7 @@ const mount = async () => {
       Effect.provideService(Scope.Scope, scope),
     ),
   );
-  await Effect.runPromise(Effect.sleep("20 millis"));
+  await quiet();
   const idOf = (tag: string) => {
     const made = ops.find((op) => op._tag === "Create" && op.tag === tag);
     return made?._tag === "Create" ? made.id : -1;
@@ -67,7 +68,7 @@ describe("the key element", () => {
     expect(view.ops).toContainEqual({ _tag: "Prop", id: view.key, name: "chord", value: "ctrl+k" });
     expect(view.ops).toContainEqual({ _tag: "Listen", id: view.key, events: ["press"] });
     expect(view.wire.event(view.key, "press", {})).toBe(true);
-    await Effect.runPromise(Effect.sleep("20 millis"));
+    await quiet();
     expect(view.ops).toContainEqual(
       expect.objectContaining({ _tag: "SetText", text: "at none bound 1" }),
     );
@@ -107,7 +108,7 @@ describe("the shapes element", () => {
     expect(view.wire.event(view.shapes, "press", { x: 40, y: 12.5 })).toBe(true);
     expect(view.wire.event(view.shapes, "press", { x: "40", y: 1 })).toBe(false);
     expect(view.wire.event(view.shapes, "click", {})).toBe(false);
-    await Effect.runPromise(Effect.sleep("20 millis"));
+    await quiet();
     expect(view.ops).toContainEqual(
       expect.objectContaining({ _tag: "SetText", text: "at 40 bound 0" }),
     );

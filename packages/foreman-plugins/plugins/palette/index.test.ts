@@ -6,8 +6,10 @@ import type { FloorView } from "../../src/views.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import { Palette } from "./index.ts";
+import { quiet } from "foreman/test-wait";
 
-const settle = Effect.sleep("30 millis");
+/** Lets every fiber the last step woke run; no clock is involved, so load cannot cut it short. */
+const settle = Effect.promise(() => quiet());
 
 const rect = { x: 0, y: 0, w: 10, h: 10 };
 const floor: FloorView = {

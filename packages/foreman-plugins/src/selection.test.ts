@@ -9,6 +9,7 @@ import { definePlugin, makePluginHost } from "./plugin-host.ts";
 import { pluginServer } from "./server.ts";
 import { viewFor } from "./views.ts";
 import { component } from "./vocabulary.ts";
+import { listening, until as untilTrue } from "foreman/test-wait";
 
 // A port far from foreman serve's (7341), the plugin host's (7342) and the other tests'.
 const PORT = 17446;
@@ -68,7 +69,7 @@ describe("the canvas's selection", () => {
       const host = yield* makePluginHost;
       yield* host.load(echo);
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
-      yield* Effect.sleep("300 millis");
+      yield* Effect.promise(() => listening(PORT));
 
       const connect = Effect.gen(function* () {
         const client = yield* RpcClient.make(PluginContract).pipe(
@@ -88,13 +89,7 @@ describe("the canvas's selection", () => {
           );
         return { client, shown };
       });
-      const until = (check: () => boolean) =>
-        Effect.gen(function* () {
-          for (let waited = 0; waited < 8000 && !check(); waited += 50) {
-            yield* Effect.sleep("50 millis");
-          }
-          expect(check()).toBe(true);
-        });
+      const until = (check: () => boolean) => Effect.promise(() => untilTrue(check));
 
       const first = yield* connect;
       const second = yield* connect;
@@ -109,12 +104,14 @@ describe("the canvas's selection", () => {
       yield* until(() => first.shown().includes("selected: task ts-1 of demo"));
       yield* first.client.Selection({ selection: { _tag: "Project", name: "demo" } });
       yield* until(() => first.shown().includes("selected: project demo"));
-      yield* Effect.sleep("200 millis");
+      // A round trip on the second client: the server answers it after any frame it sent that
+      // client earlier, so the absence below is read once those frames would have arrived.
+      yield* second.client.Status();
       expect(second.shown().filter((text) => text !== "selected: nothing")).toEqual([]);
 
       yield* first.client.Selection({ selection: null });
       yield* until(() => first.shown().at(-1) === "selected: nothing");
     }).pipe(Effect.scoped);
     await Effect.runPromise(program);
-  }, 30_000);
+  });
 });

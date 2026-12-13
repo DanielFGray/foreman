@@ -7,6 +7,7 @@ import { makeWireHost } from "../../src/wire-host.ts";
 import { makePluginHost } from "../../src/plugin-host.ts";
 import { boxOf, connectFactory, reading, token } from "./fixtures.ts";
 import dashboard, { ProjectCardView, slotOf } from "./index.ts";
+import { HANG_GUARD, until } from "foreman/test-wait";
 
 /** One project's card, mounted on a wire host, and the commands it sent. */
 const mounted = async (project: string, view: FactoryView) => {
@@ -51,12 +52,6 @@ const mounted = async (project: string, view: FactoryView) => {
       if (owner !== undefined) return owner;
     }
     return undefined;
-  };
-  const until = async (check: () => boolean) => {
-    for (let waited = 0; waited < 5000 && !check(); waited += 25) {
-      await Effect.runPromise(Effect.sleep("25 millis"));
-    }
-    expect(check()).toBe(true);
   };
   /** The colour role of the count before the step named `label`. */
   const roleOf = (label: string) => {
@@ -172,6 +167,6 @@ test("a factory disconnect releases project cards before the next connection", a
         yield* host.unload(provider);
         expect(yield* SubscriptionRef.get(host.views)).toHaveLength(0);
       }
-    }).pipe(Effect.scoped, Effect.timeout("3 seconds")),
+    }).pipe(Effect.scoped, Effect.timeout(HANG_GUARD)),
   );
 });

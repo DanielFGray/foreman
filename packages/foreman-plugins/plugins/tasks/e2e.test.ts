@@ -1,4 +1,5 @@
 import { world } from "foreman/scratch-demo-world";
+import { listening, until as untilTrue } from "foreman/test-wait";
 import { connectionAt } from "tasks";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { BunSocket } from "@effect/platform-bun";
@@ -54,7 +55,7 @@ describe("the tasks plugin in a real plugin host", () => {
       for (const plugin of surroundings) yield* host.load(plugin);
       yield* host.load(tasks);
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
-      yield* Effect.sleep("300 millis");
+      yield* Effect.promise(() => listening(PORT));
 
       const client = yield* RpcClient.make(PluginContract).pipe(
         Effect.provide(yield* Layer.build(canvasClient)),
@@ -71,13 +72,7 @@ describe("the tasks plugin in a real plugin host", () => {
           ),
         ),
       );
-      const until = (check: () => boolean) =>
-        Effect.gen(function* () {
-          for (let waited = 0; waited < 8000 && !check(); waited += 50) {
-            yield* Effect.sleep("50 millis");
-          }
-          expect(check()).toBe(true);
-        });
+      const until = (check: () => boolean) => Effect.promise(() => untilTrue(check));
       const ids = (tag: string) =>
         ops.flatMap((op) => (op._tag === "Create" && op.tag === tag ? [op.id] : []));
       const texts = () =>
@@ -109,7 +104,7 @@ describe("the tasks plugin in a real plugin host", () => {
       );
     }).pipe(Effect.scoped);
     await Effect.runPromise(program);
-  }, 30_000);
+  });
 
   // The test files of one process share the scratch store, so this one leaves it as it found it.
   afterAll(() =>

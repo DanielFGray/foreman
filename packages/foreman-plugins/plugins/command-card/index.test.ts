@@ -5,6 +5,7 @@ import { viewFor } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
 import { CommandCard, KeysOverlay } from "./index.ts";
 import { said, type Offer } from "./offers.ts";
+import { until } from "foreman/test-wait";
 
 const action = (
   name: string,
@@ -60,12 +61,6 @@ const mounted = async (selection: Option.Option<Selectable>, offers: ReadonlyArr
     canvas,
     scope,
   );
-  const until = async (check: () => boolean) => {
-    for (let waited = 0; waited < 5000 && !check(); waited += 25) {
-      await Effect.runPromise(Effect.sleep("25 millis"));
-    }
-    expect(check()).toBe(true);
-  };
   const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
   return { ...card, overlay, until, commands, select, close };
 };

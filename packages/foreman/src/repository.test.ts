@@ -2,8 +2,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Option } from "effect";
+import { Effect, Fiber } from "effect";
 import { noTarget, Repository } from "./repository.ts";
+import { until } from "./test-wait.ts";
 
 const run = <A, E>(f: (repository: Repository["Service"]) => Effect.Effect<A, E>) =>
   Effect.runPromise(Repository.use(f).pipe(Effect.provide(Repository.Default)));
@@ -318,20 +319,24 @@ describe("Repository", () => {
     await git("checkout", "-q", base);
     const before = (await git("rev-parse", "HEAD")).stdout.toString().trim();
 
-    const cut = await Effect.runPromise(
+    // The landing is cut off once its verify command is running.
+    const verifying = join(tmpdir(), `foreman-verifying-${process.pid}`);
+    const landing = Effect.runFork(
       Repository.use((repository) =>
         repository.merge(
           directory,
           "cut-off",
           "cut-off",
-          "sleep 30",
+          `touch ${verifying} && sleep 30`,
           groundFor(directory),
           "Merge cut-off",
           "merge",
         ),
-      ).pipe(Effect.timeoutOption("500 millis"), Effect.provide(Repository.Default)),
+      ).pipe(Effect.provide(Repository.Default)),
     );
-    expect(cut).toEqual(Option.none());
+    await until(() => Bun.file(verifying).exists(), "the verify command to start");
+    await Effect.runPromise(Fiber.interrupt(landing));
+    await rm(verifying, { force: true });
     expect((await git("rev-parse", "HEAD")).stdout.toString().trim()).toBe(before);
 
     expect(await merge(directory, "cut-off", "true")).toEqual({ _tag: "Merged", verified: true });
