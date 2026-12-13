@@ -881,10 +881,19 @@ func panel_layout_tests() -> void:
 		for edge in c["bands"]:
 			var b: Dictionary = c["bands"][edge]
 			bands[edge] = Rect2(b["x"], b["y"], b["w"], b["h"])
-		var edits := PanelLayout.target(bands, c["key"], Vector2(c["pointer"]["x"], c["pointer"]["y"]))
+		var held := { "size": Vector2(c["size"]["x"], c["size"]["y"]), "grab": Vector2(c["grab"]["x"], c["grab"]["y"]), "window": Vector2(c["window"]["x"], c["window"]["y"]) }
+		var edits := PanelLayout.target(bands, c["key"], Vector2(c["pointer"]["x"], c["pointer"]["y"]), held)
 		check("target: " + c["name"], same(edits, c["expect"]), edits)
 	var order := PanelLayout.placements({ "edges": { "right": { "groups": [{ "panels": ["b/y", "gone/z"] }] } } }, { "a/x": "left", "b/y": "left", "c/w": "right", "d/v": "right" })
-	check("placements: a listed panel goes to its edge, the unlisted follow by key, a missing plugin takes no place", same(order, { "left": ["a/x"], "right": ["b/y", "c/w", "d/v"] }), order)
+	check("placements: a listed panel goes to its edge, the unlisted follow by key, a missing plugin takes no place", same(order, { "left": ["a/x"], "right": ["b/y", "c/w", "d/v"], "floating": [] }), order)
+	var afloat := { "x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5 }
+	var floats := PanelLayout.placements({ "edges": { "left": { "groups": [{ "panels": ["a/x"] }] } }, "floating": { "c/w": afloat, "b/y": afloat } }, { "a/x": "left", "b/y": "right", "c/w": "left", "d/v": "float", "e/u": "float" })
+	check("placements: a listed float floats in layout order whatever its default, then the unlisted float panels by key", same(floats["floating"], ["c/w", "b/y", "d/v", "e/u"]), floats)
+	var moved := PanelLayout.apply({ "edges": {}, "floating": { "a/x": afloat, "b/y": afloat } }, { "_tag": "Move", "key": "a/x", "to": { "_tag": "Float", "x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5 } })
+	check("a panel moved to a rectangle goes last among the floats", moved["floating"].keys() == ["b/y", "a/x"], moved)
+	check("a float is drawn at its shares of the window", PanelLayout.float_rect({ "x": 0.25, "y": 0.5, "w": 0.25, "h": 0.25 }, Vector2(1600, 1000)) == Rect2(400, 500, 400, 250))
+	check("a float larger than the window is drawn inside it, at the least size or the window's", PanelLayout.float_rect({ "x": 0.95, "y": 0.95, "w": 0.01, "h": 0.01 }, Vector2(1600, 1000)) == Rect2(1440, 904, 160, 96) and PanelLayout.float_rect({ "x": 0.0, "y": 0.0, "w": 2.0, "h": 2.0 }, Vector2(100, 50)) == Rect2(0, 0, 100, 50))
+	check("a float's clamp is not written back: the saved shares stay what the operator set", PanelLayout.shares_of(Rect2(400, 500, 400, 250), Vector2(1600, 1000)) == { "x": 0.25, "y": 0.5, "w": 0.25, "h": 0.25 })
 	check("an edge with no size reads the default", PanelLayout.size_of(PanelLayout.empty(), "left") < 0.0)
 	check("an edge size reads back", is_equal_approx(PanelLayout.size_of(PanelLayout.apply(PanelLayout.empty(), { "_tag": "EdgeSize", "edge": "right", "size": 0.25 }), "right"), 0.25))
 

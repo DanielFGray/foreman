@@ -181,6 +181,100 @@
           }
         }
       }
+    },
+    {
+      "name": "floating panels decode to themselves",
+      "written": {
+        "edges": {},
+        "floating": {
+          "a/x": {
+            "x": 0.25,
+            "y": 0.5,
+            "w": 0.25,
+            "h": 0.25
+          },
+          "b/y": {
+            "x": 0,
+            "y": 0,
+            "w": 0.5,
+            "h": 0.5
+          }
+        }
+      },
+      "canonical": {
+        "edges": {},
+        "floating": {
+          "a/x": {
+            "x": 0.25,
+            "y": 0.5,
+            "w": 0.25,
+            "h": 0.25
+          },
+          "b/y": {
+            "x": 0,
+            "y": 0,
+            "w": 0.5,
+            "h": 0.5
+          }
+        }
+      }
+    },
+    {
+      "name": "a key docked and floating keeps its dock",
+      "written": {
+        "edges": {
+          "right": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        },
+        "floating": {
+          "a/x": {
+            "x": 0.25,
+            "y": 0.5,
+            "w": 0.25,
+            "h": 0.25
+          },
+          "b/y": {
+            "x": 0,
+            "y": 0,
+            "w": 0.5,
+            "h": 0.5
+          }
+        }
+      },
+      "canonical": {
+        "edges": {
+          "right": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        },
+        "floating": {
+          "b/y": {
+            "x": 0,
+            "y": 0,
+            "w": 0.5,
+            "h": 0.5
+          }
+        }
+      }
+    },
+    {
+      "name": "an empty floating record is dropped",
+      "written": {
+        "edges": {},
+        "floating": {}
+      },
+      "canonical": {
+        "edges": {}
+      }
     }
   ],
   "apply": [
@@ -487,6 +581,280 @@
           }
         }
       }
+    },
+    {
+      "name": "a panel the layout does not list floats at a rectangle",
+      "layout": {
+        "edges": {}
+      },
+      "edit": {
+        "_tag": "Move",
+        "key": "a/x",
+        "to": {
+          "_tag": "Float",
+          "x": 0.25,
+          "y": 0.5,
+          "w": 0.25,
+          "h": 0.25
+        }
+      },
+      "expect": {
+        "edges": {},
+        "floating": {
+          "a/x": {
+            "x": 0.25,
+            "y": 0.5,
+            "w": 0.25,
+            "h": 0.25
+          }
+        }
+      }
+    },
+    {
+      "name": "a docked panel leaves its edge to float",
+      "layout": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              },
+              {
+                "panels": ["b/y"]
+              }
+            ]
+          }
+        }
+      },
+      "edit": {
+        "_tag": "Move",
+        "key": "a/x",
+        "to": {
+          "_tag": "Float",
+          "x": 0.5,
+          "y": 0.5,
+          "w": 0.25,
+          "h": 0.25
+        }
+      },
+      "expect": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["b/y"]
+              }
+            ]
+          }
+        },
+        "floating": {
+          "a/x": {
+            "x": 0.5,
+            "y": 0.5,
+            "w": 0.25,
+            "h": 0.25
+          }
+        }
+      }
+    },
+    {
+      "name": "the last panel docked on an edge floating drops the edge",
+      "layout": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      },
+      "edit": {
+        "_tag": "Move",
+        "key": "a/x",
+        "to": {
+          "_tag": "Float",
+          "x": 0.5,
+          "y": 0.5,
+          "w": 0.25,
+          "h": 0.25
+        }
+      },
+      "expect": {
+        "edges": {},
+        "floating": {
+          "a/x": {
+            "x": 0.5,
+            "y": 0.5,
+            "w": 0.25,
+            "h": 0.25
+          }
+        }
+      }
+    },
+    {
+      "name": "a floating panel docks and leaves floating",
+      "layout": {
+        "edges": {},
+        "floating": {
+          "a/x": {
+            "x": 0.5,
+            "y": 0.5,
+            "w": 0.25,
+            "h": 0.25
+          },
+          "b/y": {
+            "x": 0,
+            "y": 0,
+            "w": 0.5,
+            "h": 0.5
+          }
+        }
+      },
+      "edit": {
+        "_tag": "Move",
+        "key": "a/x",
+        "to": {
+          "_tag": "Dock",
+          "edge": "right"
+        }
+      },
+      "expect": {
+        "edges": {
+          "right": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        },
+        "floating": {
+          "b/y": {
+            "x": 0,
+            "y": 0,
+            "w": 0.5,
+            "h": 0.5
+          }
+        }
+      }
+    },
+    {
+      "name": "the last floating panel docking drops the floating record",
+      "layout": {
+        "edges": {},
+        "floating": {
+          "a/x": {
+            "x": 0.5,
+            "y": 0.5,
+            "w": 0.25,
+            "h": 0.25
+          }
+        }
+      },
+      "edit": {
+        "_tag": "Move",
+        "key": "a/x",
+        "to": {
+          "_tag": "Dock",
+          "edge": "left"
+        }
+      },
+      "expect": {
+        "edges": {
+          "left": {
+            "groups": [
+              {
+                "panels": ["a/x"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a floating panel moved to a rectangle takes it",
+      "layout": {
+        "edges": {},
+        "floating": {
+          "a/x": {
+            "x": 0.5,
+            "y": 0.5,
+            "w": 0.25,
+            "h": 0.25
+          },
+          "b/y": {
+            "x": 0,
+            "y": 0,
+            "w": 0.5,
+            "h": 0.5
+          }
+        }
+      },
+      "edit": {
+        "_tag": "Move",
+        "key": "a/x",
+        "to": {
+          "_tag": "Float",
+          "x": 0.125,
+          "y": 0.25,
+          "w": 0.5,
+          "h": 0.5
+        }
+      },
+      "expect": {
+        "edges": {},
+        "floating": {
+          "a/x": {
+            "x": 0.125,
+            "y": 0.25,
+            "w": 0.5,
+            "h": 0.5
+          },
+          "b/y": {
+            "x": 0,
+            "y": 0,
+            "w": 0.5,
+            "h": 0.5
+          }
+        }
+      }
+    },
+    {
+      "name": "an edge size keeps the floating panels",
+      "layout": {
+        "edges": {},
+        "floating": {
+          "a/x": {
+            "x": 0.5,
+            "y": 0.5,
+            "w": 0.25,
+            "h": 0.25
+          }
+        }
+      },
+      "edit": {
+        "_tag": "EdgeSize",
+        "edge": "left",
+        "size": 0.25
+      },
+      "expect": {
+        "edges": {
+          "left": {
+            "size": 0.25,
+            "groups": []
+          }
+        },
+        "floating": {
+          "a/x": {
+            "x": 0.5,
+            "y": 0.5,
+            "w": 0.25,
+            "h": 0.25
+          }
+        }
+      }
     }
   ],
   "target": [
@@ -500,7 +868,7 @@
           "h": 700
         },
         "right": {
-          "x": 1512,
+          "x": 1192,
           "y": 100,
           "w": 408,
           "h": 700
@@ -520,7 +888,19 @@
             "edge": "left"
           }
         }
-      ]
+      ],
+      "window": {
+        "x": 1600,
+        "y": 1000
+      },
+      "size": {
+        "x": 400,
+        "y": 300
+      },
+      "grab": {
+        "x": 50,
+        "y": 10
+      }
     },
     {
       "name": "over the right band docks on the right",
@@ -532,7 +912,7 @@
           "h": 700
         },
         "right": {
-          "x": 1512,
+          "x": 1192,
           "y": 100,
           "w": 408,
           "h": 700
@@ -540,7 +920,7 @@
       },
       "key": "a/x",
       "pointer": {
-        "x": 1700,
+        "x": 1400,
         "y": 400
       },
       "expect": [
@@ -552,7 +932,19 @@
             "edge": "right"
           }
         }
-      ]
+      ],
+      "window": {
+        "x": 1600,
+        "y": 1000
+      },
+      "size": {
+        "x": 400,
+        "y": 300
+      },
+      "grab": {
+        "x": 50,
+        "y": 10
+      }
     },
     {
       "name": "at the window's own border still docks",
@@ -564,7 +956,7 @@
           "h": 700
         },
         "right": {
-          "x": 1512,
+          "x": 1192,
           "y": 100,
           "w": 408,
           "h": 700
@@ -584,10 +976,22 @@
             "edge": "left"
           }
         }
-      ]
+      ],
+      "window": {
+        "x": 1600,
+        "y": 1000
+      },
+      "size": {
+        "x": 400,
+        "y": 300
+      },
+      "grab": {
+        "x": 50,
+        "y": 10
+      }
     },
     {
-      "name": "between the bands the drop is refused",
+      "name": "between the bands the panel floats",
       "bands": {
         "left": {
           "x": 0,
@@ -596,7 +1000,7 @@
           "h": 700
         },
         "right": {
-          "x": 1512,
+          "x": 1192,
           "y": 100,
           "w": 408,
           "h": 700
@@ -604,13 +1008,37 @@
       },
       "key": "a/x",
       "pointer": {
-        "x": 960,
+        "x": 800,
         "y": 400
       },
-      "expect": []
+      "expect": [
+        {
+          "_tag": "Move",
+          "key": "a/x",
+          "to": {
+            "_tag": "Float",
+            "x": 0.46875,
+            "y": 0.39,
+            "w": 0.25,
+            "h": 0.3
+          }
+        }
+      ],
+      "window": {
+        "x": 1600,
+        "y": 1000
+      },
+      "size": {
+        "x": 400,
+        "y": 300
+      },
+      "grab": {
+        "x": 50,
+        "y": 10
+      }
     },
     {
-      "name": "under a band the drop is refused",
+      "name": "under a band the panel floats",
       "bands": {
         "left": {
           "x": 0,
@@ -619,7 +1047,7 @@
           "h": 700
         },
         "right": {
-          "x": 1512,
+          "x": 1192,
           "y": 100,
           "w": 408,
           "h": 700
@@ -630,10 +1058,34 @@
         "x": 200,
         "y": 850
       },
-      "expect": []
+      "expect": [
+        {
+          "_tag": "Move",
+          "key": "a/x",
+          "to": {
+            "_tag": "Float",
+            "x": 0.09375,
+            "y": 0.7,
+            "w": 0.25,
+            "h": 0.3
+          }
+        }
+      ],
+      "window": {
+        "x": 1600,
+        "y": 1000
+      },
+      "size": {
+        "x": 400,
+        "y": 300
+      },
+      "grab": {
+        "x": 50,
+        "y": 10
+      }
     },
     {
-      "name": "over the top bar the drop is refused",
+      "name": "over the top bar the panel floats",
       "bands": {
         "left": {
           "x": 0,
@@ -642,7 +1094,7 @@
           "h": 700
         },
         "right": {
-          "x": 1512,
+          "x": 1192,
           "y": 100,
           "w": 408,
           "h": 700
@@ -653,7 +1105,172 @@
         "x": 1700,
         "y": 40
       },
-      "expect": []
+      "expect": [
+        {
+          "_tag": "Move",
+          "key": "a/x",
+          "to": {
+            "_tag": "Float",
+            "x": 0.75,
+            "y": 0.03,
+            "w": 0.25,
+            "h": 0.3
+          }
+        }
+      ],
+      "window": {
+        "x": 1600,
+        "y": 1000
+      },
+      "size": {
+        "x": 400,
+        "y": 300
+      },
+      "grab": {
+        "x": 50,
+        "y": 10
+      }
+    },
+    {
+      "name": "a small panel floats at the least size",
+      "bands": {
+        "left": {
+          "x": 0,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        },
+        "right": {
+          "x": 1192,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        }
+      },
+      "key": "a/x",
+      "pointer": {
+        "x": 800,
+        "y": 400
+      },
+      "expect": [
+        {
+          "_tag": "Move",
+          "key": "a/x",
+          "to": {
+            "_tag": "Float",
+            "x": 0.46875,
+            "y": 0.39,
+            "w": 0.1,
+            "h": 0.096
+          }
+        }
+      ],
+      "window": {
+        "x": 1600,
+        "y": 1000
+      },
+      "size": {
+        "x": 100,
+        "y": 50
+      },
+      "grab": {
+        "x": 50,
+        "y": 10
+      }
+    },
+    {
+      "name": "a panel larger than the window floats at the window",
+      "bands": {
+        "left": {
+          "x": 0,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        },
+        "right": {
+          "x": 1192,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        }
+      },
+      "key": "a/x",
+      "pointer": {
+        "x": 800,
+        "y": 400
+      },
+      "expect": [
+        {
+          "_tag": "Move",
+          "key": "a/x",
+          "to": {
+            "_tag": "Float",
+            "x": 0,
+            "y": 0,
+            "w": 1,
+            "h": 1
+          }
+        }
+      ],
+      "window": {
+        "x": 1600,
+        "y": 1000
+      },
+      "size": {
+        "x": 2000,
+        "y": 1200
+      },
+      "grab": {
+        "x": 50,
+        "y": 10
+      }
+    },
+    {
+      "name": "a drop at the window's corner stays inside it",
+      "bands": {
+        "left": {
+          "x": 0,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        },
+        "right": {
+          "x": 1192,
+          "y": 100,
+          "w": 408,
+          "h": 700
+        }
+      },
+      "key": "a/x",
+      "pointer": {
+        "x": 1599,
+        "y": 999
+      },
+      "expect": [
+        {
+          "_tag": "Move",
+          "key": "a/x",
+          "to": {
+            "_tag": "Float",
+            "x": 0.75,
+            "y": 0.7,
+            "w": 0.25,
+            "h": 0.3
+          }
+        }
+      ],
+      "window": {
+        "x": 1600,
+        "y": 1000
+      },
+      "size": {
+        "x": 400,
+        "y": 300
+      },
+      "grab": {
+        "x": 50,
+        "y": 10
+      }
     }
   ]
 }

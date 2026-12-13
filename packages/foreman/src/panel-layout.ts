@@ -4,8 +4,9 @@
  *
  * A panel is named by its key, `<plugin id>/<view name>`, which outlives a
  * mount. A side edge holds an ordered list of groups, each a list of keys; a
- * panel the layout does not list stands at its default slot after the listed
- * ones. The layout is pure data and the rules are pure functions, so the
+ * floating panel has a rectangle, in shares of the window, so the layout holds
+ * for windows of any size. A panel the layout does not list stands at its
+ * default slot after the listed ones. The layout is pure data and the rules are pure functions, so the
  * browser bundle of the contract pulls no file system.
  *
  * The apply rule and the canonical decode exist twice, here and in the
@@ -36,11 +37,19 @@ const EdgeLayout = S.Struct({
 });
 type EdgeLayout = typeof EdgeLayout.Type;
 
+/**
+ * A floating panel's rectangle: position and size as shares of the window (x
+ * and w of its width, y and h of its height).
+ */
+const FloatRect = S.Struct({ x: S.Finite, y: S.Finite, w: S.Finite, h: S.Finite });
+
 const PanelLayoutShape = S.Struct({
   edges: S.Struct({
     left: S.optionalKey(EdgeLayout),
     right: S.optionalKey(EdgeLayout),
   }),
+  /** Absent while no panel floats. Keys are in layout order, which is the order a restart stacks them in. */
+  floating: S.optionalKey(S.Record(S.String, FloatRect)),
 });
 
 /** The layout in the canonical form: see {@link canonicalPanels}. */
@@ -62,20 +71,24 @@ export const EMPTY_PANELS: PanelLayout = { edges: {} };
 /** A move target. A panel docks at the end of an edge's listed groups. */
 const Dock = S.TaggedStruct("Dock", { edge: PanelEdge });
 
+/** A move target: float at a rectangle. A panel that floats already is moved or resized. */
+const Float = S.TaggedStruct("Float", { x: S.Finite, y: S.Finite, w: S.Finite, h: S.Finite });
+
 /**
  * One change to the layout, to one panel or one edge, so two windows that move
  * different panels never overwrite each other. `EdgeSize` with a null size
  * puts the default back.
  */
 export const PanelEdit = S.Union([
-  S.TaggedStruct("Move", { key: S.String, to: Dock }),
+  S.TaggedStruct("Move", { key: S.String, to: S.Union([Dock, Float]) }),
   S.TaggedStruct("EdgeSize", { edge: PanelEdge, size: S.NullOr(S.Finite) }),
 ]);
 export type PanelEdit = typeof PanelEdit.Type;
 
 /**
  * The layout with a key listed once, at its first place in the order of the
- * edges, empty groups dropped, and an edge that holds nothing dropped.
+ * edges, then floating, empty groups dropped, and an edge that holds nothing
+ * dropped. `floating` is absent while nothing floats.
  */
 export const canonicalPanels = (layout: PanelLayout): PanelLayout => {
   const seen = new Set<string>();
@@ -90,13 +103,17 @@ export const canonicalPanels = (layout: PanelLayout): PanelLayout => {
     if (groups.length === 0 && written.size === undefined) continue;
     edges[edge] = written.size === undefined ? { groups } : { size: written.size, groups };
   }
-  return { edges };
+  const floating = Object.fromEntries(
+    Object.entries(layout.floating ?? {}).filter(([key]) => !seen.has(key) && seen.add(key)),
+  );
+  return Object.keys(floating).length === 0 ? { edges } : { edges, floating };
 };
 
 /** The layout after `edit`. Never changes `layout`. */
 export const applyPanelEdit = (layout: PanelLayout, edit: PanelEdit): PanelLayout => {
   switch (edit._tag) {
     case "Move": {
+      const { [edit.key]: _left, ...stayingAfloat } = layout.floating ?? {};
       const without = canonicalPanels({
         edges: Object.fromEntries(
           PANEL_EDGES.flatMap((edge) => {
@@ -116,12 +133,23 @@ export const applyPanelEdit = (layout: PanelLayout, edit: PanelEdit): PanelLayou
                 ];
           }),
         ),
+        floating: stayingAfloat,
       });
-      const target = without.edges[edit.to.edge] ?? { groups: [] };
+      if (edit.to._tag === "Float") {
+        const { x, y, w, h } = edit.to;
+        // Last in the record, so the panel that was just moved stands in front after a restart.
+        return canonicalPanels({
+          ...without,
+          floating: { ...without.floating, [edit.key]: { x, y, w, h } },
+        });
+      }
+      const edge = edit.to.edge;
+      const target = without.edges[edge] ?? { groups: [] };
       return canonicalPanels({
+        ...without,
         edges: {
           ...without.edges,
-          [edit.to.edge]: { ...target, groups: [...target.groups, { panels: [edit.key] }] },
+          [edge]: { ...target, groups: [...target.groups, { panels: [edit.key] }] },
         },
       });
     }
@@ -129,6 +157,7 @@ export const applyPanelEdit = (layout: PanelLayout, edit: PanelEdit): PanelLayou
       const held = layout.edges[edit.edge] ?? { groups: [] };
       const { size: _forgotten, ...rest } = held;
       return canonicalPanels({
+        ...layout,
         edges: {
           ...layout.edges,
           [edit.edge]: edit.size === null ? rest : { ...rest, size: edit.size },
