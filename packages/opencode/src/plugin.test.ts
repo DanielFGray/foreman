@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { foremanPlugin, type Answer, type Context, type ToolCall } from "./plugin.ts";
 
 /** opencode's payload for a session whose execution failed with this error. */
@@ -51,7 +54,7 @@ const runOver = async (
 };
 
 describe("the foreman plugin", () => {
-  test("registers nothing in a session no foreman launch named a task for", async () => {
+  test("reports nothing in a session no foreman launch named a task for", async () => {
     const { subscribed, ran } = await runOver({}, [failed("provider.free-limit", "spent")]);
     expect(subscribed).toBe(false);
     expect(ran).toEqual([]);
@@ -87,7 +90,12 @@ describe("the foreman plugin", () => {
  * Sets the plugin up and runs its shell hook on one call. Answers the call's
  * input after the hook, or the error the hook rejected it with.
  */
-const shellCall = async (env: Record<string, string>, input: unknown, tool = "shell") => {
+const shellCall = async (
+  env: Record<string, string>,
+  input: unknown,
+  tool = "shell",
+  directory = "/build/proj",
+) => {
   let before: ((call: ToolCall) => Promise<void>) | undefined;
   const context: Context = {
     tool: {
@@ -99,7 +107,7 @@ const shellCall = async (env: Record<string, string>, input: unknown, tool = "sh
   };
   await foremanPlugin(
     env,
-    "/build/proj",
+    directory,
     async () => ({ ok: true }),
     () => {},
   ).setup(context);
@@ -116,8 +124,32 @@ const shellCall = async (env: Record<string, string>, input: unknown, tool = "sh
 describe("the shell rules", () => {
   const worker = { FOREMAN_TASK: "ts-1", FOREMAN_CHECKOUT: "/build/proj" };
 
-  test("are not hooked in a session no foreman launch named a task for", async () => {
-    expect(await shellCall({}, { command: "git push" })).toEqual({ hooked: false });
+  test("hold in a session the operator started: heavy runs queue, a push is the operator's call", async () => {
+    expect(await shellCall({}, { command: "bun run test" })).toEqual({
+      hooked: true,
+      input: { command: "foreman heavy --label proj-test -- bun run test" },
+    });
+    expect(await shellCall({}, { command: "git push" })).toEqual({
+      hooked: true,
+      input: { command: "git push" },
+    });
+    const filtered = await shellCall({}, { command: "bun test | tail -6" });
+    expect(filtered.hooked && "error" in filtered && filtered.error).toContain("tee");
+  });
+
+  test("refuse npm in a bun project, found from the directory the call runs in", async () => {
+    const project = mkdtempSync(join(tmpdir(), "foreman-plugin-"));
+    try {
+      writeFileSync(join(project, "bun.lock"), "");
+      const answer = await shellCall({}, { command: "npm install" }, "shell", project);
+      expect(answer.hooked && "error" in answer && answer.error).toContain("bun and bunx");
+      expect(await shellCall({}, { command: "npm install" })).toEqual({
+        hooked: true,
+        input: { command: "npm install" },
+      });
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
   });
 
   test("queue a heavy run through foreman heavy without asking", async () => {

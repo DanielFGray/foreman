@@ -17,7 +17,7 @@ mechanism", "partial: what is missing" or "no".
 | Extension loaded per launch, inert outside a worker                                                                       | yes: the `plugin` list in `OPENCODE_CONFIG_CONTENT` names `packages/opencode`; it does nothing without `FOREMAN_TASK`                                                                                                                                                                                                                                                         | not built: a plugin directory or settings passed at launch would carry hooks                                                                                                      | not built: hooks in a config passed at launch                                                                                                                                                                                                                             |
 | Agent shell environment (`GIT_OPTIONAL_LOCKS=0`, `FOREMAN_TASK`, `FOREMAN_ROLE`)                                          | yes: the launch environment; its shells inherit it (seen live)                                                                                                                                                                                                                                                                                                                | yes: the launch environment, which its Bash tool inherits (`foreman exit` already relies on it); a SessionStart hook writing `CLAUDE_ENV_FILE` is not needed                      | yes: the launch environment; `shell_environment_policy` inherits everything by default (read from source)                                                                                                                                                                 |
 | Usage wall                                                                                                                | yes: the plugin reads `session.execution.failed`, whose `error.type` names the limit, and runs `foreman wall`                                                                                                                                                                                                                                                                 | partial: a Stop hook fires on every end of a turn and carries no reason, so a wall and a finished turn look the same to it; the screen shows the wall text, which foreman matches | partial: as Claude Code: the Stop hook carries no reason, and the screen shows the wall text                                                                                                                                                                              |
-| Agent rules on shell commands (heavy runs queued, `git push` refused, reverting verbs refused in the operator's checkout) | yes: the plugin's `tool` hook `execute.before` judges each shell call with `agent-rules`; it replaces the input with the queued command, or throws, and the agent reads the reason as the tool's error (seen live)                                                                                                                                                            | possible, not built: a PreToolUse hook on Bash can answer `permissionDecision: "deny"` with a reason, or `updatedInput` with the queued command; it would call the same `judge`   | possible, not built: a PreToolUse hook can answer `permissionDecision: "deny"` with a reason, or `updatedInput` with `permissionDecision: "allow"`, which Codex applies to the call (read from source: `hooks/src/engine/output_parser.rs`, `core/src/tools/registry.rs`) |
+| Agent rules on shell commands (heavy runs queued; test output kept before it is filtered; bun projects use bun; no headless agents; for a foreman worker, `git push` and reverting verbs refused) | yes: the plugin's `tool` hook `execute.before` judges each shell call with `agent-rules`; it replaces the input with the queued command, or throws, and the agent reads the reason as the tool's error (seen live). It applies in every session that loads the plugin; the operator's own config must name it to cover sessions foreman did not launch                                                                                                                                                            | possible, not built: a PreToolUse hook on Bash can answer `permissionDecision: "deny"` with a reason, or `updatedInput` with the queued command; it would call the same `judge`   | possible, not built: a PreToolUse hook can answer `permissionDecision: "deny"` with a reason, or `updatedInput` with `permissionDecision: "allow"`, which Codex applies to the call (read from source: `hooks/src/engine/output_parser.rs`, `core/src/tools/registry.rs`) |
 | Tokens and cost per run                                                                                                   | yes: the plugin keeps each session's latest `session.usage.updated` totals, sums them, and runs `foreman usage` after each execution ends. A step adds only to its own session's totals, and a fork starts at 0, so a subagent's session is summed without counting twice (read from source: `session/projector.ts`). A $0 route still counts tokens (seen live, one session) | possible, not built: the session transcript records each assistant message's `usage`; a Stop hook could sum it and run `foreman usage`                                            | possible, not built: the rollout file records `token_count` events with running totals; a hook or a reader at settle could report the last one                                                                                                                            |
 
 ## The agent's environment
@@ -40,19 +40,58 @@ and the command after its `--` is judged like any other. It
 imports nothing from a harness, so a Claude Code or Codex PreToolUse hook can
 call it as opencode's plugin does.
 
+Two kinds of session reach it. A **worker** is a session foreman launched: it
+has a task (`FOREMAN_TASK`). Any other session is the operator's own. The
+rules that hold for every agent apply to both; the worker's git rules apply
+only to a worker, because the operator's own session pushes when the operator
+asks.
+
+Every session:
+
 - A full test suite, `scripts/verify`, a whole-project typecheck or build is
-  queued through `foreman heavy --label <task>-<kind>`. A run named with a
-  file or filter is targeted and runs as it is. A command line with several
-  commands is queued whole, in `sh -c`.
+  queued through `foreman heavy --label <name>-<kind>`; the name is the task,
+  or the directory's name outside a worker. A run named with a file or filter
+  is targeted and runs as it is. A command line with several commands is
+  queued whole, in `sh -c`. Verdict: rewrite.
+- A pipeline that runs tests (`bun test`, `bun run test`, `cargo test`,
+  `go test`, `vitest`, `jest`, `pytest`, `scripts/verify`; whole or targeted)
+  and then reaches `grep`, `rg`, `tail` or `head` with no `tee` between is
+  refused, and the reason shows the form `... 2>&1 | tee ./test-result.log |
+  tail -6`. A filter on anything else (`tail -f app.log`, `git log | head`) is
+  no test's and runs, so the test run is what tells the two apart. Verdict:
+  deny, because a rewrite would have to invent a log file in the project.
+- In a bun project (`bunProject`: the nearest lockfile upward is `bun.lock` or
+  `bun.lockb`), `npm`, `pnpm` and `yarn` are refused for what bun does too, and
+  so are `npx`, `pnpx` and `node <file>` or `node -e`. Their registry commands
+  (`npm publish`, `npm view`, `npm whoami`) and `node --version` run, since bun
+  has no twin for them. Verdict: deny with the bun commands to use, because
+  npm's flags and verbs do not map one to one onto bun's. The check reads the
+  directory the call starts in; a `cd` inside the command does not change it.
+- A headless agent (`claude -p`, `pi -p`, `codex exec`, `opencode run`) is
+  refused, and the reason says to start it in an hc terminal. Verdict: deny.
+
+A worker only:
+
 - `git push` is refused everywhere: foreman lands, the operator publishes.
 - `git stash`, `reset`, `clean` and `checkout -- <path>` are refused in the
   operator's checkout, which the launch names in `FOREMAN_CHECKOUT`, also when
   the agent reaches it with `cd` or `git -C`. In the agent's own worktree they
   run.
 
-The parse splits words and the operators `&&`, `||`, `;`, `|` and `&` outside
-quotes, and leaves out redirections. A command built at run time escapes it;
-the prompts carry what the parse cannot see.
+The parse splits words and the operators `&&`, `||`, `;`, `|`, `|&` and `&`
+outside quotes, keeps which commands are piped together, and leaves out
+redirections. A command built at run time escapes it; the prompts carry what
+the parse cannot see.
+
+The harness has no "ask" verdict: the hook can replace a call or fail it, so a
+rule is a rewrite or a deny.
+
+Not built: the rule that a delegate in a shared checkout runs no `git add`,
+`commit`, `checkout`, `restore`, `stash`, `reset` or `apply`. Nothing in a
+session says it is a delegate: a delegate, the coordinator and the operator
+launch the same way, and the coordinator must run those verbs. The rule needs
+a signal from the launch, such as the herd launch prefixing the agent's
+command with `env HERD_ROLE=delegate`, that the adapter would pass to `judge`.
 
 ## Tokens and cost
 
@@ -70,12 +109,16 @@ subscription, with the tokens still counted.
 Foreman's opencode launch passes its config in `OPENCODE_CONFIG_CONTENT`
 (`opencodeConfig` in `src/harness.ts`), and that config's `plugin` list names
 the absolute path of `packages/opencode`. opencode loads it for that session
-only, so nothing is installed and the operator's own opencode config is never
-written. A session the operator starts by hand does not load it.
+only, so nothing is installed and foreman never writes the operator's own
+opencode config. A session the operator starts by hand loads it only when the
+operator's config names the same path in its `plugin` list.
 
 The launch sets `FOREMAN_TASK` and `FOREMAN_ROLE` (`src/hc.ts`). The plugin
-reads `FOREMAN_TASK` once at setup, and without it registers no hook, so a
-copy of the config used outside foreman changes nothing.
+reads `FOREMAN_TASK` once at setup. Without it, the plugin hooks the shell
+rules and nothing else: no usage or wall report, because there is no run to
+write it on. A session that loads the plugin twice (the operator's config and
+the launch's) runs the shell hook twice; the second pass sees the queued
+command or the same refusal, so the verdict does not change.
 
 opencode 2.x loads plugins through its V2 API (a default export of
 `{ id, setup }`); the host supplies the hooks and the event stream, and the

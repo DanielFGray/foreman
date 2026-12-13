@@ -2,13 +2,15 @@
  * Foreman's opencode plugin: the harness side of the channel in
  * `packages/foreman/docs/design/harness-integrations.md`.
  *
- * opencode loads it only in the sessions foreman launches (the `plugin` list in
- * `OPENCODE_CONFIG_CONTENT`), and it registers nothing unless the launch named
- * a task in `FOREMAN_TASK`. It reports facts by running `foreman` commands in
- * the worker, as the agent does to name its exit.
+ * opencode loads it in the sessions foreman launches (the `plugin` list in
+ * `OPENCODE_CONFIG_CONTENT`) and in any session whose own config names it. The
+ * shell rules apply in every session that loads it. The reports of facts to
+ * foreman (usage, wall) are made only when the launch named a task in
+ * `FOREMAN_TASK`, by running `foreman` commands in the worker, as the agent
+ * does to name its exit.
  */
 import { resolve } from "node:path";
-import { judge } from "agent-rules";
+import { bunProject, judge } from "agent-rules";
 import { sessionUsageOf, totalOf, usageArgs, type Usage } from "./usage.ts";
 import { wallOf } from "./wall.ts";
 
@@ -49,8 +51,10 @@ export interface Plugin {
  * Each shell command is judged by foreman's agent rules (`agent-rules`)
  * before it runs: a heavy run is queued through `foreman heavy`, and a
  * forbidden one fails with the rule's reason, which the agent reads as the
- * tool's error. Each failed execution of a session that ends on a usage
- * limit is reported with `foreman wall`. After each execution ends, the
+ * tool's error. A session with no `FOREMAN_TASK` is the operator's own: it
+ * gets the rules that hold for every agent, and no worker's. Each failed
+ * execution of a session that ends on a usage limit is reported with
+ * `foreman wall`. After each execution ends, the
  * process's tokens and cost so far are reported with `foreman usage`, which
  * replaces the run's last report. A report foreman refuses is passed to
  * `complain`, because nothing else would show it.
@@ -63,19 +67,21 @@ export const foremanPlugin = (
 ): Plugin => ({
   id: "foreman",
   setup: async (context) => {
-    const task = env["FOREMAN_TASK"];
-    if (task === undefined || task === "") return undefined;
+    const task = env["FOREMAN_TASK"] || undefined;
     await context.tool.hook("execute.before", async (call) => {
       const input = shellInput(call);
       if (input === undefined) return;
+      const where = resolve(directory, input.workdir ?? ".");
       const verdict = judge(input.command, {
-        directory: resolve(directory, input.workdir ?? "."),
+        directory: where,
         checkout: env["FOREMAN_CHECKOUT"] || undefined,
         task,
+        bun: bunProject(where),
       });
       if (verdict._tag === "Deny") throw new Error(verdict.reason);
       if (verdict._tag === "Rewrite") call.input = { ...input, command: verdict.command };
     });
+    if (task === undefined) return undefined;
     const stop = new AbortController();
     const events = context.event.subscribe({
       types: ["session.usage.updated", ...EXECUTION_ENDS],
