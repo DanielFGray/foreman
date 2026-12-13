@@ -34,7 +34,7 @@ describe("Drag", () => {
     expect(drag.released()).toBeNull();
   });
 
-  test("a release runs the target the floating element is closest to", () => {
+  test("a release runs the target closest to the pointer", () => {
     const drag = new Drag();
     press(drag);
     drag.moved({ x: 210, y: 10 });
@@ -48,5 +48,17 @@ describe("Drag", () => {
     drag.moved({ x: 210, y: 10 });
     drag.pressedAnywhere();
     expect(drag.released()).toBeNull();
+  });
+
+  test("the pointer, not the floating element's centre, picks the target", () => {
+    // A press near the card's left edge keeps the floating centre ~40px right
+    // of the pointer: under the centre the card wins, under the pointer the
+    // narrow gap strip does.
+    const gap = { name: "gap", rect: { x: 0, y: 0, width: 10, height: 100 } };
+    const card = { name: "card", rect: { x: 50, y: 0, width: 100, height: 40 } };
+    const drag = new Drag();
+    drag.press("t1", { x: 10, y: 10 }, { x: 0, y: 0, width: 100, height: 40 }, () => [gap, card]);
+    drag.moved({ x: 15, y: 10 });
+    expect(drag.released()).toBe(gap);
   });
 });
