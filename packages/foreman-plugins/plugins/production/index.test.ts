@@ -23,6 +23,7 @@ const mounted = async (answers: ReadonlyArray<Answer>) => {
     viewOf(
       "production",
       "hud.overlay",
+      "Production",
       ProductionTab({
         ask: (query) =>
           Effect.suspend(() => {

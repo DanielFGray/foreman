@@ -372,7 +372,7 @@ describe("UiContract handlers", () => {
     );
     expect(JSON.parse(readFileSync(join(folder, "floor-layout.json"), "utf8"))).toEqual({
       cards: { graphp: { x: 40, y: 20 } },
-      canvas: { projects: {}, terminals: {}, strips: {} },
+      canvas: { projects: {}, terminals: {}, strips: {}, panels: { edges: {} } },
     });
   });
 
@@ -394,8 +394,39 @@ describe("UiContract handlers", () => {
           projects: { graphp: { x: 10, y: 20 } },
           terminals: { "b@2": { x: 3, y: 4 } },
           strips: { graphp: [{ cards: ["b@2"], width: "1" }] },
+          panels: { edges: {} },
         });
         expect(forgot.cards).toEqual({ graphp: { x: 40, y: 20 } });
+      }).pipe(Effect.scoped),
+    );
+  });
+
+  test("CanvasPlace applies one panel edit and FloorLayout reads the layout back", async () => {
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        const moved = yield* client.CanvasPlace({
+          projects: {},
+          terminals: {},
+          panels: [
+            { _tag: "Move", key: "needs-you/list", to: { _tag: "Dock", edge: "right" } },
+            { _tag: "EdgeSize", edge: "right", size: 0.3 },
+          ],
+        });
+        const expected = {
+          edges: { right: { size: 0.3, groups: [{ panels: ["needs-you/list"] }] } },
+        };
+        expect(moved.canvas.panels).toEqual(expected);
+        const layout = yield* client.FloorLayout().pipe(Stream.take(1), Stream.runHead);
+        expect(Option.getOrThrow(layout).canvas.panels).toEqual(expected);
+        yield* client.CanvasPlace({
+          projects: {},
+          terminals: {},
+          panels: [
+            { _tag: "Move", key: "needs-you/list", to: { _tag: "Dock", edge: "left" } },
+            { _tag: "EdgeSize", edge: "right", size: null },
+          ],
+        });
       }).pipe(Effect.scoped),
     );
   });

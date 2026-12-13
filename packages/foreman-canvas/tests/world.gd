@@ -53,7 +53,7 @@ func _init() -> void:
 	check("the project is named alpha", name == "alpha", name)
 
 	# A plugin opens a view in the world's slot of that project.
-	canvas.plugins.apply({ "_tag": "Opened", "view": "card/alpha#1", "slot": "world.project:alpha" })
+	canvas.plugins.apply({ "_tag": "Opened", "view": "card/alpha#1", "slot": "world.project:alpha", "key": "card/test", "title": "Card" })
 	canvas.plugins.apply({ "_tag": "Patch", "view": "card/alpha#1", "ops": [
 		{ "_tag": "Create", "id": 1, "tag": "text" },
 		{ "_tag": "Text", "id": 2, "text": "alpha · 2 terminals" },
@@ -139,7 +139,7 @@ func _init() -> void:
 ## colour, so it reads over a tower or a belt.
 func two_views_one_place() -> void:
 	for id in ["card/alpha#2", "power/alpha#3"]:
-		canvas.plugins.apply({ "_tag": "Opened", "view": id, "slot": "world.project:alpha" })
+		canvas.plugins.apply({ "_tag": "Opened", "view": id, "slot": "world.project:alpha", "key": "card/test", "title": "Card" })
 		canvas.plugins.apply({ "_tag": "Patch", "view": id, "ops": [
 			{ "_tag": "Create", "id": 1, "tag": "text" },
 			{ "_tag": "Text", "id": 2, "text": "%s · 205 tasks · 98M" % id },
@@ -180,7 +180,7 @@ func dead_connection_frames() -> void:
 			views_id = id
 	check("the plugins stream Views", views_id != "", client._streams.keys())
 	client.receive(JSON.stringify({ "_tag": "Chunk", "requestId": views_id, "values": [
-		{ "_tag": "Opened", "view": "card/alpha#9", "slot": "world.project:alpha" },
+		{ "_tag": "Opened", "view": "card/alpha#9", "slot": "world.project:alpha", "key": "card/test", "title": "Card" },
 	] }))
 	client._lost("the host went away")
 	await settle()
@@ -220,7 +220,7 @@ func crowded_views(terminals: Dictionary) -> void:
 	await settle()
 	for name in names:
 		var id := "facts/%s#1" % name
-		canvas.plugins.apply({ "_tag": "Opened", "view": id, "slot": "world.project:" + name })
+		canvas.plugins.apply({ "_tag": "Opened", "view": id, "slot": "world.project:" + name, "key": "card/test", "title": "Card" })
 		canvas.plugins.apply({ "_tag": "Patch", "view": id, "ops": [
 			{ "_tag": "Create", "id": 1, "tag": "text" },
 			{ "_tag": "Text", "id": 2, "text": "%s · 12 queued · 3 writing · 4 blocked · a long line of facts" % name },
@@ -244,7 +244,7 @@ func crowded_views(terminals: Dictionary) -> void:
 	check("no view or label touches another", clashes == 0, clashes)
 	check("a shown view's project draws no name or stats of its own", shown.all(func(n): return not drawn.any(func(d): return d["id"] in ["name:" + n, "stats:" + n])), drawn.map(func(d): return d["id"]))
 	# A view with nothing to show hides its own root, and takes no place.
-	canvas.plugins.apply({ "_tag": "Opened", "view": "keys/alpha#1", "slot": "world.project:echo" })
+	canvas.plugins.apply({ "_tag": "Opened", "view": "keys/alpha#1", "slot": "world.project:echo", "key": "card/test", "title": "Card" })
 	canvas.plugins.apply({ "_tag": "Patch", "view": "keys/alpha#1", "ops": [
 		{ "_tag": "Create", "id": 1, "tag": "key" },
 		{ "_tag": "Prop", "id": 1, "name": "chord", "value": "ctrl+k" },

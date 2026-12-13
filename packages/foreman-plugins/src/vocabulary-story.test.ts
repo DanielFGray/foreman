@@ -16,11 +16,13 @@ const view = "spike/vocabulary#1";
 
 /** Mount the Story, drive each event once, and unmount: every frame, in order. */
 const session = async () => {
-  const frames: Array<Frame> = [{ _tag: "Opened", view, slot: "hud.right" }];
+  const frames: Array<Frame> = [
+    { _tag: "Opened", view, slot: "hud.right", key: "spike/story", title: "Story" },
+  ];
   const wire = makeWireHost((ops) => frames.push({ _tag: "Patch", view, ops }));
   const scope = Scope.makeUnsafe();
   await Effect.runPromise(
-    viewOf("story", "hud.right", Story)
+    viewOf("story", "hud.right", "Story", Story)
       .mount(wire, {
         command: (command) => Effect.sync(() => void frames.push({ _tag: "Command", command })),
         ...NO_CANVAS,
@@ -130,7 +132,7 @@ describe("the vocabulary's Story", () => {
     const again = makeWireHost(() => {});
     const scope = Scope.makeUnsafe();
     await Effect.runPromise(
-      viewOf("story", "hud.right", Story)
+      viewOf("story", "hud.right", "Story", Story)
         .mount(again, { command: () => Effect.void, ...NO_CANVAS })
         .pipe(Effect.provideService(Scope.Scope, scope)),
     );

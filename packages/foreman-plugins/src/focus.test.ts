@@ -20,7 +20,7 @@ const echo = definePlugin({
   id: "focus-echo",
   activate: (context) =>
     context.view(
-      viewFor("focus-echo", "hud.left", (canvas) =>
+      viewFor("focus-echo", "hud.left", "Focus echo", (canvas) =>
         component({
           name: "FocusEcho",
           props: Schema.Struct({}),

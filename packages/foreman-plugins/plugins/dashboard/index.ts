@@ -221,6 +221,7 @@ export default definePlugin({
                   viewOf(
                     `dashboard/${project}`,
                     slotOf(project),
+                    "Project card",
                     ProjectCardView(project, factory),
                   ),
                 )

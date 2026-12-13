@@ -291,7 +291,7 @@ carries `{ project }`, a project name or null, and the canvas sends it when the
 camera has been still over a project's box, and again when it reconnects. The
 host keeps the latest value per client, and a view reads it as `canvas.focus`, a
 `Stream<Option<string>>` that starts at the current value, so a view mounted late
-still sees it. A view made with `viewFor(name, slot, (canvas) => component)`
+still sees it. A view made with `viewFor(name, slot, title, (canvas) => component)`
 follows its own client's focus; `viewOf` is the same with no canvas.
 
 ### The canvas's selection

@@ -99,6 +99,90 @@
       }
      ]
     }
+   },
+   "panels": {
+    "type": "array",
+    "items": {
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "_tag": {
+         "type": "string",
+         "enum": [
+          "Move"
+         ]
+        },
+        "key": {
+         "type": "string"
+        },
+        "to": {
+         "type": "object",
+         "properties": {
+          "_tag": {
+           "type": "string",
+           "enum": [
+            "Dock"
+           ]
+          },
+          "edge": {
+           "type": "string",
+           "enum": [
+            "left",
+            "right"
+           ]
+          }
+         },
+         "required": [
+          "_tag",
+          "edge"
+         ],
+         "additionalProperties": true
+        }
+       },
+       "required": [
+        "_tag",
+        "key",
+        "to"
+       ],
+       "additionalProperties": true
+      },
+      {
+       "type": "object",
+       "properties": {
+        "_tag": {
+         "type": "string",
+         "enum": [
+          "EdgeSize"
+         ]
+        },
+        "edge": {
+         "type": "string",
+         "enum": [
+          "left",
+          "right"
+         ]
+        },
+        "size": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        }
+       },
+       "required": [
+        "_tag",
+        "edge",
+        "size"
+       ],
+       "additionalProperties": true
+      }
+     ]
+    }
    }
   },
   "required": [

@@ -142,7 +142,7 @@ export default definePlugin({
     Effect.gen(function* () {
       yield* offers.offer(factory.pipe(Stream.map((view) => offersOf(view, actions))));
       yield* context.view(
-        viewFor("task-card", "hud.bottom", (canvas) =>
+        viewFor("task-card", "hud.bottom", "Task", (canvas) =>
           TaskCard({ board, factory, selection: canvas.selection }),
         ),
       );

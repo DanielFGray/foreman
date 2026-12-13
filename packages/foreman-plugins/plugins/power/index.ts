@@ -283,7 +283,7 @@ export const powerPlugin = (run: RunProgram = runOnThisMachine) =>
           title: "power: show or hide the RAM panel",
           run: SubscriptionRef.update(open, (shown) => !shown).pipe(Effect.as(Option.none())),
         });
-        yield* context.view(viewOf("power", "hud.top", PowerView({ factory, open })));
+        yield* context.view(viewOf("power", "hud.top", "Power", PowerView({ factory, open })));
       }),
   });
 

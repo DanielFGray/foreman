@@ -55,6 +55,7 @@ describe("minimap view", () => {
       viewOf(
         "minimap",
         "hud.bottom",
+        "Minimap",
         Minimap({ floor: Stream.make(floor), camera: Stream.make(Option.some(camera)) }),
       )
         .mount(wire, {

@@ -20,7 +20,7 @@ const echo = definePlugin({
   id: "selection-echo",
   activate: (context) =>
     context.view(
-      viewFor("selection-echo", "hud.left", (canvas) =>
+      viewFor("selection-echo", "hud.left", "Selection echo", (canvas) =>
         component({
           name: "SelectionEcho",
           props: Schema.Struct({}),

@@ -228,7 +228,7 @@ func _ready() -> void:
 	plugins.connect_to($PluginClient)
 	plugins.route_input = route_plugin_key
 	plugins.keys_changed.connect(_rebuild_keymap)
-	plugins.edges_changed.connect(func(_widths): _save_settings())
+	plugins.panels_edited.connect(_send_panel_edits)
 	load_keys()
 	attention.setup(self)
 	attention.settled_changed.connect(_on_settled_changed)
@@ -1758,12 +1758,20 @@ func toggle_float(address: String) -> void:
 ## foreman's FloorLayout: the places of every client's drags. A drag in
 ## progress keeps its own; its release is sent and comes back.
 func _on_layout(value: Dictionary) -> void:
+	# The panels' places go to the HUD, which holds them while a panel is dragged.
+	plugins.set_panels(value.get("canvas", {}).get("panels"))
 	if _move_started:
 		return
 	spots = FloorPlan.spots_of(value)
 	_spots_seen = true
 	_forget_stale(feed.terminals)
 	_relayout(feed.terminals)
+
+
+## The operator's panel edits (already applied by the HUD) go to foreman, which
+## applies them to the saved layout in the same order.
+func _send_panel_edits(edits: Array) -> void:
+	ui.send_call("CanvasPlace", { "projects": {}, "terminals": {}, "panels": edits })
 
 
 ## A terminal's spot is keyed by its address and creation time, so one whose
@@ -1950,9 +1958,9 @@ func _load_view() -> void:
 			held[key] = Vector2i(int(g[0]), int(g[1]))
 
 
-## user://settings.json: { font_size, edges: { slot: width } }, the edge
-## lists' widths as the operator dragged them. Kept apart from layout.json,
-## whose holds go with their terminals.
+## user://settings.json: { font_size }. Kept apart from layout.json, whose holds
+## go with their terminals. The edge lists' widths and the panels' places are
+## foreman's (the FloorLayout stream's `panels`).
 func _load_settings() -> void:
 	if not FileAccess.file_exists(SETTINGS_FILE):
 		return
@@ -1961,13 +1969,11 @@ func _load_settings() -> void:
 		return
 	if typeof(parsed.get("font_size")) in [TYPE_INT, TYPE_FLOAT]:
 		font_size = clampi(int(parsed["font_size"]), Bands.FONT_MIN, Bands.FONT_MAX)
-	if typeof(parsed.get("edges")) == TYPE_DICTIONARY:
-		plugins.set_edge_widths(parsed["edges"])
 
 
 func _save_settings() -> void:
 	var file := FileAccess.open(SETTINGS_FILE, FileAccess.WRITE)
-	file.store_string(JSON.stringify({ "font_size": font_size, "edges": plugins.edge_widths }))
+	file.store_string(JSON.stringify({ "font_size": font_size }))
 
 
 func _save_view() -> void:

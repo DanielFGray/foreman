@@ -58,6 +58,7 @@ const mounted = async (view: FactoryView, refuse?: string) => {
     viewOf(
       "bar",
       "hud.top",
+      "Top bar",
       TopBar({ factory: Stream.make(view), fleet, policy: Stream.make(policy), panels }),
     )
       .mount(wire, { command: () => Effect.void, ...NO_CANVAS })

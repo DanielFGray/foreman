@@ -32,7 +32,7 @@ const mounted = async () => {
   );
   const open = await Effect.runPromise(SubscriptionRef.make(false));
   await Effect.runPromise(
-    viewOf("ladder-editor", "hud.right", LadderEditorPanel({ editor, open }))
+    viewOf("ladder-editor", "hud.right", "Ladder", LadderEditorPanel({ editor, open }))
       .mount(wire, {
         command: () => Effect.void,
         ...NO_CANVAS,

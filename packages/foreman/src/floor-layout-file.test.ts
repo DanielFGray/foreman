@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EMPTY_LAYOUT, editCanvas, placeCards } from "./floor-layout.ts";
 import { floorPlace, readFloorLayout } from "./floor-layout-file.ts";
+import { EMPTY_PANELS } from "./panel-layout.ts";
 import { Paths } from "./paths.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-floor-layout-"));
@@ -44,6 +45,7 @@ describe("editCanvas", () => {
         projects: { p: { x: 1, y: 1 } },
         terminals: { "t@1": { x: 5, y: 5 }, "u@2": { x: 6, y: 6 } },
         strips: { p: [{ cards: ["u@2"] }], r: [{ cards: ["w@4"] }] },
+        panels: EMPTY_PANELS,
       },
     };
     expect(
@@ -58,8 +60,49 @@ describe("editCanvas", () => {
         projects: { p: { x: 1, y: 1 }, q: { x: 2, y: 2 } },
         terminals: { "u@2": { x: 6, y: 6 }, "v@3": { x: 7, y: 7 } },
         strips: { p: [{ cards: ["u@2", "x@5"], width: "1/2" }, { cards: ["y@6"] }] },
+        panels: EMPTY_PANELS,
       },
     });
+  });
+
+  test("applies panel edits in order, to the panels alone", () => {
+    const edited = editCanvas(EMPTY_LAYOUT, {
+      projects: {},
+      terminals: {},
+      panels: [
+        { _tag: "Move", key: "a/x", to: { _tag: "Dock", edge: "right" } },
+        { _tag: "EdgeSize", edge: "right", size: 0.3 },
+        { _tag: "Move", key: "a/x", to: { _tag: "Dock", edge: "left" } },
+      ],
+    });
+    expect(edited.canvas.panels).toEqual({
+      edges: { left: { groups: [{ panels: ["a/x"] }] }, right: { size: 0.3, groups: [] } },
+    });
+    expect({ ...edited.canvas, panels: EMPTY_PANELS }).toEqual(EMPTY_LAYOUT.canvas);
+  });
+
+  test("a panel layout written with a key twice is read back canonical", async () => {
+    mkdirSync(join(folder, "nested"), { recursive: true });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        cards: {},
+        canvas: {
+          projects: {},
+          terminals: {},
+          panels: {
+            edges: {
+              left: { groups: [{ panels: ["a/x"] }] },
+              right: { groups: [{ panels: ["a/x"] }] },
+            },
+          },
+        },
+      }),
+    );
+    expect((await run(readFloorLayout)).canvas.panels).toEqual({
+      edges: { left: { groups: [{ panels: ["a/x"] }] } },
+    });
+    rmSync(file);
   });
 
   test("a canvas layout written before strips decodes with none", async () => {
@@ -72,6 +115,7 @@ describe("editCanvas", () => {
       projects: { p: { x: 1, y: 2 } },
       terminals: {},
       strips: {},
+      panels: EMPTY_PANELS,
     });
     rmSync(file);
   });

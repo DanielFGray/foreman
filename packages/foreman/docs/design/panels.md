@@ -339,6 +339,12 @@ on the floor is dropped, and a `home` that names a `before` key no longer in
 that edge's stack means the end of the edge. Serve sends only a canonical
 layout, so the canvas never meets a panel in two places.
 
+A panel the layout does not list stands on its default edge, each in a group of
+its own after the listed groups, in key order. So the end a drop docks at is the
+end of the listed groups: a panel docked on an edge stands before the unlisted
+panels that default there, until each of those has a place of its own. A drop
+that must land after or between named panels is the `before` of a later slice.
+
 ### The wire: one edit per panel
 
 `CanvasEdit.panels` is a list of edits, not a layout. Each edit changes one

@@ -37,6 +37,7 @@ const mounted = async () => {
     viewOf(
       "palette",
       "hud.overlay",
+      "Command palette",
       Palette({
         commands: Stream.make([
           { plugin: "demo", id: "hi", title: "say hi", run: Effect.succeedNone },

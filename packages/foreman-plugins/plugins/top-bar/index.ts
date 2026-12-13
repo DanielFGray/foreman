@@ -235,7 +235,9 @@ export default definePlugin({
   activate: (context, { factory, fleet, policy }) =>
     Effect.gen(function* () {
       const { board, panels } = yield* makePanelBoard;
-      yield* context.view(viewOf("bar", "hud.top", TopBar({ factory, fleet, policy, panels })));
+      yield* context.view(
+        viewOf("bar", "hud.top", "Top bar", TopBar({ factory, fleet, policy, panels })),
+      );
       yield* context.provide(Panels, board);
     }),
 });

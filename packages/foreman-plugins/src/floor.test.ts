@@ -23,7 +23,7 @@ const echo = definePlugin({
   id: "floor-echo",
   activate: (context) =>
     context.view(
-      viewFor("floor-echo", "hud.left", (canvas) =>
+      viewFor("floor-echo", "hud.left", "Floor echo", (canvas) =>
         component({
           name: "FloorEcho",
           props: Schema.Struct({}),

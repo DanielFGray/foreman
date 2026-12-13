@@ -19,6 +19,7 @@ const Towers := preload("res://src/towers.gd")
 const Links := preload("res://src/links.gd")
 const FloorScene := preload("res://src/floor_scene.gd")
 const Labels := preload("res://src/labels.gd")
+const PanelLayout := preload("res://src/panel_layout.gd")
 
 var failures := 0
 var count := 0
@@ -45,6 +46,7 @@ func _init() -> void:
 	scene_tests()
 	tower_tests()
 	contract_tests()
+	panel_layout_tests()
 	plugin_tests()
 	plugin_vocabulary_tests()
 	plugin_keys_and_shapes_tests()
@@ -861,6 +863,37 @@ func theme_tests() -> void:
 		check("block kind %s has a colour" % kind, Colours.has("block_" + kind))
 
 
+## The panel layout's rules, from the fixture foreman's suite reads too
+## (`packages/foreman/src/panel-layout.test.ts`): what a written layout decodes
+## to, what each edit does, and which edit a drop at a point asks for.
+func panel_layout_tests() -> void:
+	var fixture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/panel-layout.json"))
+	for c in fixture["decode"]:
+		var read := PanelLayout.read(c["written"])
+		check("decode: " + c["name"], same(read, c["canonical"]), read)
+	for c in fixture["apply"]:
+		var before: Dictionary = c["layout"].duplicate(true)
+		var after := PanelLayout.apply(PanelLayout.read(c["layout"]), c["edit"])
+		check("apply: " + c["name"], same(after, c["expect"]), after)
+		check("apply leaves its input alone: " + c["name"], same(c["layout"], before))
+	for c in fixture["target"]:
+		var bands := {}
+		for edge in c["bands"]:
+			var b: Dictionary = c["bands"][edge]
+			bands[edge] = Rect2(b["x"], b["y"], b["w"], b["h"])
+		var edits := PanelLayout.target(bands, c["key"], Vector2(c["pointer"]["x"], c["pointer"]["y"]))
+		check("target: " + c["name"], same(edits, c["expect"]), edits)
+	var order := PanelLayout.placements({ "edges": { "right": { "groups": [{ "panels": ["b/y", "gone/z"] }] } } }, { "a/x": "left", "b/y": "left", "c/w": "right", "d/v": "right" })
+	check("placements: a listed panel goes to its edge, the unlisted follow by key, a missing plugin takes no place", same(order, { "left": ["a/x"], "right": ["b/y", "c/w", "d/v"] }), order)
+	check("an edge with no size reads the default", PanelLayout.size_of(PanelLayout.empty(), "left") < 0.0)
+	check("an edge size reads back", is_equal_approx(PanelLayout.size_of(PanelLayout.apply(PanelLayout.empty(), { "_tag": "EdgeSize", "edge": "right", "size": 0.25 }), "right"), 0.25))
+
+
+## Whether two JSON-shaped values are equal, numbers by value.
+func same(a, b) -> bool:
+	return JSON.stringify(a, "", true) == JSON.stringify(b, "", true)
+
+
 func plugin_tests() -> void:
 	var frames: Array = JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/plugin-frames.json"))
 	var decoded := true
@@ -870,9 +903,9 @@ func plugin_tests() -> void:
 		if d.has("error"):
 			check("fixture frame decodes", false, d["error"])
 	check("every recorded frame decodes against the contract", decoded)
-	check("a frame the contract refuses is refused", Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "hud.middle" }).has("error"))
-	check("a world slot decodes against the contract", not Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "world.project:demo" }).has("error"))
-	check("a world slot with no project is refused", Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "world.other:demo" }).has("error"))
+	check("a frame the contract refuses is refused", Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "hud.middle", "key": "card/test", "title": "Card" }).has("error"))
+	check("a world slot decodes against the contract", not Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "world.project:demo", "key": "card/test", "title": "Card" }).has("error"))
+	check("a world slot with no project is refused", Contract.decode("Views", { "_tag": "Opened", "view": "v", "slot": "world.other:demo", "key": "card/test", "title": "Card" }).has("error"))
 	check("an event the contract refuses is refused", JsonSchema.check({ "view": "v", "node": 1.5, "event": "click", "payload": {} }, Contract.schema_of("PluginEvent")) != "")
 
 	# The recorded session, frame by frame: the Control tree after each one.
@@ -883,6 +916,7 @@ func plugin_tests() -> void:
 		match frame["_tag"]:
 			"Opened":
 				view = PluginView.new(frame["view"], frame["slot"])
+				check("the frame names its panel and its title", frame["key"] == "spike/counter" and frame["title"] == "Counter", frame)
 				check("opens in its slot", view.slot == "hud.right")
 				check("opens as an empty container", shape(view.root) == "PanelContainer[VBoxContainer[]]", shape(view.root))
 			"Patch":
@@ -1086,7 +1120,7 @@ func plugin_vocabulary_tests() -> void:
 	var world_plugins = load("res://src/plugins.gd").new()
 	var world := Node2D.new()
 	world_plugins.world = world
-	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#1", "slot": "world.project:demo" })
+	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#1", "slot": "world.project:demo", "key": "card/test", "title": "Card" })
 	check("a world slot's view opens in the world", world.get_child_count() == 1, world.get_child_count())
 	var holder: Node2D = world.get_child(0)
 	check("the world's holder is named for its project", holder.name == "World_demo", holder.name)
@@ -1096,7 +1130,7 @@ func plugin_vocabulary_tests() -> void:
 	world_plugins.set_floor([{ "name": "demo", "rect": Rect2(500, 600, 400, 300) }], {}, {}, {})
 	check("a world view follows its project's box", holder.position == Vector2(560, 630), holder.position)
 	# Two views of one project share the holder.
-	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#2", "slot": "world.project:demo" })
+	world_plugins.apply({ "_tag": "Opened", "view": "card/demo#2", "slot": "world.project:demo", "key": "card/test", "title": "Card" })
 	check("two views of one project share the holder's list", world_plugins.world_list(holder).get_child_count() == 2, world_plugins.world_list(holder).get_child_count())
 	# A closed view leaves no empty holder behind.
 	world_plugins.apply({ "_tag": "Closed", "view": "card/demo#1" })

@@ -333,7 +333,7 @@ export default definePlugin({
         run: SubscriptionRef.set(open, true).pipe(Effect.as(Option.none())),
       });
       yield* context.view(
-        viewOf("ladder-editor", "hud.right", LadderEditorPanel({ editor, open })),
+        viewOf("ladder-editor", "hud.right", "Ladder", LadderEditorPanel({ editor, open })),
       );
       yield* panels.list({ key: "ladder-editor", label: "ladder", open });
     }),

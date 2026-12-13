@@ -2,7 +2,9 @@
  {
   "_tag": "Opened",
   "view": "spike/vocabulary#1",
-  "slot": "hud.right"
+  "slot": "hud.right",
+  "key": "spike/story",
+  "title": "Story"
  },
  {
   "_tag": "Patch",

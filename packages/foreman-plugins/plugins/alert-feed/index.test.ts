@@ -38,6 +38,7 @@ describe("the alert feed", () => {
       viewOf(
         "alert-feed",
         "hud.right",
+        "Alert feed",
         AlertFeed(
           Stream.make(
             event(1, { kind: "dispatched", text: "to sonnet at author" }),

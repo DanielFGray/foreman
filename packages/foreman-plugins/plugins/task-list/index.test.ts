@@ -29,7 +29,7 @@ const mounted = async () => {
     ).pipe(Effect.map((context) => Context.get(context, TaskBoard))),
   );
   await Effect.runPromise(
-    viewFor("task-list", "hud.left", () =>
+    viewFor("task-list", "hud.left", "Tasks", () =>
       TaskListPanel({ board, focus: Stream.make(Option.some("demo")) }),
     )
       .mount(wire, {

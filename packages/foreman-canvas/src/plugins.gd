@@ -17,15 +17,19 @@ const Keymap := preload("res://src/keymap.gd")
 const Terminals := preload("res://src/terminals.gd")
 const FloorPlan := preload("res://src/floor_plan.gd")
 const Colours := preload("res://src/theme.gd")
+const PanelLayout := preload("res://src/panel_layout.gd")
 
 ## The camera is sent at most this often, in seconds, while it moves.
 const CAMERA_EVERY := 0.1
 
 ## The slots a view may name, as the contract lists them.
 const SLOTS := ["hud.left", "hud.right", "hud.top", "hud.bottom", "hud.overlay"]
-## The lists on the left and right edges. A list's texts wrap to its width, so
-## a long row grows down, not over the floor.
+## The lists on the left and right edges: the places a panel docks. A list's
+## texts wrap to its width, so a long row grows down, not over the floor.
 const EDGES := ["hud.left", "hud.right"]
+## How far the pointer moves from a title bar before it is a drag, in screen
+## pixels.
+const DRAG_START := 6.0
 ## The HUD's frame, in screen pixels: the space between a slot and the
 ## window's edge or the next slot; an edge list's width until the operator
 ## drags its grip, and the least it may be; the most of the window's width an
@@ -63,14 +67,23 @@ signal badges_changed(badges: Dictionary)
 ## The key actions of the open views changed: the canvas builds its keymap again.
 signal keys_changed
 
-## The operator dragged an edge list's grip to a new width: slot -> width, as
-## `edge_widths` holds them, for the canvas to keep.
-signal edges_changed(widths: Dictionary)
+## The operator changed the panel layout (a panel dropped on an edge, a grip
+## dragged): the edits, which the canvas sends to foreman. The change is already
+## applied here.
+signal panels_edited(edits: Array)
 signal top_height_changed
 
-## Each edge list's width, as the operator set it with its grip; `slot_rects`
-## keeps it between EDGE_MIN and EDGE_SHARE of the window.
-var edge_widths := { "hud.left": EDGE_WIDTH, "hud.right": EDGE_WIDTH }
+## Where each panel stands, as foreman keeps it (`panel_layout.gd`): the canvas
+## gives it with `set_panels`, and the operator's own edits change it at once.
+var panels := PanelLayout.empty()
+## The panel layout that arrived while the operator held a panel or a grip: it
+## is applied if the hold ends in nothing, and dropped if it ends in an edit,
+## whose own reply carries it.
+var _held_layout = null
+## A drag of a title bar or a grip is under way, so a layout that arrives waits.
+var _panel_drag := false
+## The layout when the hold began, to tell a hold that changed nothing.
+var _before := {}
 ## A card fills the window (the canvas's zoom): the edge lists, their grips
 ## and the bottom strip hide, and the top bar and the overlay stay.
 var zoomed := false:
@@ -79,6 +92,12 @@ var zoomed := false:
 		_layout()
 ## The grip on each edge list's inner side: slot -> Grip.
 var _grips := {}
+## The title bar under the pointer's press: the panel key, and where the press
+## was; `_dragging` once the pointer has gone DRAG_START from it.
+var _grab_key := ""
+var _grab_at := Vector2.ZERO
+var _dragging := false
+var _drag_overlay: DragOverlay
 
 ## A plugin asked for this selection (a contract `Selectable`: a Dictionary
 ## with `_tag` Card, Task or Project), or {} to clear it.
@@ -152,13 +171,19 @@ func _ready() -> void:
 		_lists[name] = _list_of(slot)
 	for edge in EDGES:
 		var grip := Grip.new()
+		grip.pressed.connect(_begin_hold)
 		grip.dragged.connect(_drag_edge.bind(edge))
-		grip.released.connect(func(): edges_changed.emit(edge_widths.duplicate()))
+		grip.released.connect(_release_edge.bind(edge))
 		grip.reset.connect(_reset_edge.bind(edge))
 		layer.add_child(grip)
 		_grips[edge] = grip
 		# A grip shows only beside a list that shows a view.
 		_lists[edge].sort_children.connect(_show_grip.bind(edge))
+	_drag_overlay = DragOverlay.new()
+	var drag_layer := CanvasLayer.new()
+	drag_layer.layer = 12
+	drag_layer.add_child(_drag_overlay)
+	add_child(drag_layer)
 	_slots["hud.top"].minimum_size_changed.connect(_layout)
 	_lists["hud.bottom"].minimum_size_changed.connect(_layout)
 	get_viewport().size_changed.connect(_layout)
@@ -235,7 +260,7 @@ func connect_to(ui_client: Node) -> void:
 func apply(frame: Dictionary) -> void:
 	match frame["_tag"]:
 		"Opened":
-			_open(frame["view"], frame["slot"])
+			_open(frame)
 		"Patch":
 			if views.has(frame["view"]):
 				views[frame["view"]].apply(frame["ops"])
@@ -271,9 +296,14 @@ func set_terminals(terminals: Dictionary) -> void:
 
 # --- views -----------------------------------------------------------------
 
-func _open(id: String, slot: String) -> void:
+func _open(frame: Dictionary) -> void:
+	var id: String = frame["view"]
+	var slot: String = frame["slot"]
 	_close(id)
-	var view := PluginView.new(id, slot)
+	# A panel on a side list wears a title bar the operator drags.
+	var view := PluginView.new(id, slot, frame["title"] if EDGES.has(slot) else "")
+	view.key = frame["key"]
+	view.grabbed.connect(_grab_panel.bind(view.key))
 	view.set_terminals(_terminals)
 	view.event.connect(_send_event)
 	view.badges_changed.connect(_tell_badges)
@@ -286,6 +316,8 @@ func _open(id: String, slot: String) -> void:
 		view.width = _view_width(slot)
 		_lists[slot].add_child(view.root)
 		_order(_lists[slot], id, view.root)
+		if EDGES.has(slot):
+			_place_panels()
 	else:
 		var holder := _world_of(project)
 		if holder == null:
@@ -297,18 +329,58 @@ func _open(id: String, slot: String) -> void:
 		_order(list, id, view.root)
 
 
-## Keep the same controls and event bindings when a panel changes place.
+## Keep the same controls and event bindings when a panel changes place: a
+## panel that floats stands in the overlay, any other on the edge the layout
+## gives its key.
 func _place_panel(id: String) -> void:
 	var view = views[id]
-	var place: String = "hud.overlay" if view.floating() else view.slot
-	var list: Control = _lists[place]
-	# A floating frame is its own input boundary. Docked frames pass wheel
-	# events up to the slot, which owns their scrollbars.
-	view.root.mouse_force_pass_scroll_events = place != "hud.overlay"
-	if view.root.get_parent() != list:
-		view.width = _view_width(place)
-		view.root.reparent(list, false)
-		_order(list, id, view.root)
+	view.show_title(not view.floating())
+	if view.floating():
+		if _stand(view, "hud.overlay"):
+			_order(_lists["hud.overlay"], id, view.root)
+	elif EDGES.has(view.slot):
+		_place_panels()
+	elif _stand(view, view.slot):
+		_order(_lists[view.slot], id, view.root)
+
+
+## Stands `view`'s frame in the list of `slot`, moving its controls, not
+## rebuilding them; whether it moved. A floating frame is its own input
+## boundary; docked frames pass wheel events up to the slot, which owns their
+## scrollbars.
+func _stand(view: PluginView, slot: String) -> bool:
+	var list: Control = _lists[slot]
+	view.root.mouse_force_pass_scroll_events = slot != "hud.overlay"
+	if view.root.get_parent() == list:
+		return false
+	view.width = _view_width(slot)
+	view.root.reparent(list, false)
+	return true
+
+
+## Stands every panel that is not floating on its edge, in the order the layout
+## gives (`PanelLayout.placements`).
+func _place_panels() -> void:
+	var defaults := {}
+	var by_key := {}
+	for id in views:
+		var view = views[id]
+		if EDGES.has(view.slot) and not view.floating():
+			defaults[view.key] = _edge_of_slot(view.slot)
+			by_key[view.key] = view
+	var order := PanelLayout.placements(panels, defaults)
+	for edge in order:
+		var slot: String = "hud." + edge
+		var at := 0
+		for key in order[edge]:
+			_stand(by_key[key], slot)
+			_lists[slot].move_child(by_key[key].root, at)
+			at += 1
+
+
+## The layout's name of an edge list: `left` for `hud.left`.
+static func _edge_of_slot(slot: String) -> String:
+	return slot.trim_prefix("hud.")
 
 
 func _view_width(slot: String) -> PluginView.Width:
@@ -678,27 +750,144 @@ static func edge_within(width: float, across: float) -> float:
 	return clampf(width, minf(EDGE_MIN, across * EDGE_SHARE), across * EDGE_SHARE)
 
 
-## Sets the edge lists' widths (slot -> width), as the canvas kept them.
-func set_edge_widths(widths: Dictionary) -> void:
-	for edge in EDGES:
-		if typeof(widths.get(edge)) in [TYPE_INT, TYPE_FLOAT]:
-			edge_widths[edge] = float(widths[edge])
+## Takes foreman's panel layout (the `panels` of its `FloorLayout`): where each
+## panel stands and each edge's size. A layout that arrives while the operator
+## holds a panel or a grip waits for the hold to end.
+func set_panels(layout: Variant) -> void:
+	if _panel_drag:
+		_held_layout = layout
+		return
+	panels = PanelLayout.read(layout)
+	_place_panels()
 	_layout()
+
+
+## An edge list's width in a window `across` wide: the size the operator gave
+## it as a share of the window, else EDGE_WIDTH, kept between EDGE_MIN and
+## EDGE_SHARE of the window.
+func edge_width(slot: String, across: float) -> float:
+	var share := PanelLayout.size_of(panels, _edge_of_slot(slot))
+	return edge_within(share * across if share >= 0.0 else EDGE_WIDTH, across)
 
 
 ## A grip's pointer at screen x `x`: the list's outer side stays put and its
-## inner side follows the pointer.
+## inner side follows the pointer. The size is saved when the grip lets go.
 func _drag_edge(x: float, edge: String) -> void:
 	var across := get_viewport().get_visible_rect().size.x
 	var wanted := x - GAP if edge == "hud.left" else across - GAP - x
-	edge_widths[edge] = edge_within(wanted, across)
+	_set_edge_size(edge, edge_within(wanted, across) / across)
+
+
+## The edge list's size, as a share of the window; null puts the default back.
+func _set_edge_size(slot: String, share: Variant) -> void:
+	panels = PanelLayout.apply(panels, { "_tag": "EdgeSize", "edge": _edge_of_slot(slot), "size": share })
 	_layout()
 
 
-func _reset_edge(edge: String) -> void:
-	edge_widths[edge] = EDGE_WIDTH
+func _release_edge(slot: String) -> void:
+	var edge := _edge_of_slot(slot)
+	_end_hold([{ "_tag": "EdgeSize", "edge": edge, "size": _size_json(edge) }])
+
+
+## The edge's size as the layout holds it: a share, or null for the default.
+func _size_json(edge: String) -> Variant:
+	var share := PanelLayout.size_of(panels, edge)
+	return share if share >= 0.0 else null
+
+
+func _reset_edge(slot: String) -> void:
+	_begin_hold()
+	_set_edge_size(slot, null)
+	_end_hold([{ "_tag": "EdgeSize", "edge": _edge_of_slot(slot), "size": null }])
+
+
+# --- holding a panel or a grip -----------------------------------------------
+
+## A press on a panel's title bar: a drag follows once the pointer moves.
+func _grab_panel(at: Vector2, key: String) -> void:
+	_grab_key = key
+	_grab_at = at
+
+
+func _input(event: InputEvent) -> void:
+	if _grab_key == "":
+		return
+	if event is InputEventMouseMotion:
+		if not _dragging and event.position.distance_to(_grab_at) >= DRAG_START:
+			_begin_drag()
+		if _dragging:
+			_drag_overlay.point_at(event.position, PanelLayout.target(_bands(), _grab_key, event.position))
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		if _dragging:
+			_end_hold(PanelLayout.target(_bands(), _grab_key, event.position))
+			get_viewport().set_input_as_handled()
+		_stop_drag()
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE and _dragging:
+		_end_hold([])
+		_stop_drag()
+		get_viewport().set_input_as_handled()
+
+
+func _begin_drag() -> void:
+	_dragging = true
+	_begin_hold()
+	var title := ""
+	for view in views.values():
+		if view.key == _grab_key:
+			title = view.title
+	_drag_overlay.begin(_bands(), title)
+
+
+func _stop_drag() -> void:
+	_grab_key = ""
+	_dragging = false
+	_drag_overlay.end()
+
+
+## The two side edges' drop targets: each edge's list, out to the window's
+## border.
+func _bands() -> Dictionary:
+	var rects := _rects()
+	var window := get_viewport().get_visible_rect().size
+	var left: Rect2 = rects["hud.left"]
+	var right: Rect2 = rects["hud.right"]
+	return {
+		"left": Rect2(0.0, left.position.y, left.end.x, left.size.y),
+		"right": Rect2(right.position.x, right.position.y, window.x - right.position.x, right.size.y),
+	}
+
+
+## From here until `_end_hold`, a layout that arrives from foreman waits: it
+## would put the panel the operator holds back in a place.
+func _begin_hold() -> void:
+	_panel_drag = true
+	_before = panels.duplicate(true)
+	_held_layout = null
+
+
+## The hold ends with `edits`. Edits that change nothing, or none, end it like
+## Escape: the layout from before the hold stands, and one that arrived meanwhile
+## is applied. Otherwise the edits are kept, sent, and the held layout dropped:
+## foreman's reply to them carries every edit it has applied.
+func _end_hold(edits: Array) -> void:
+	var after := _before
+	for edit in edits:
+		after = PanelLayout.apply(after, edit)
+	_panel_drag = false
+	if after == _before:
+		panels = _before
+		if _held_layout != null:
+			var held = _held_layout
+			_held_layout = null
+			set_panels(held)
+			return
+	else:
+		panels = after
+		_held_layout = null
+		panels_edited.emit(edits)
+	_place_panels()
 	_layout()
-	edges_changed.emit(edge_widths.duplicate())
 
 
 func _show_grip(edge: String) -> void:
@@ -715,7 +904,7 @@ func top_height() -> float:
 ## do not reduce it. A zoomed card hides the edges, so it leaves the window
 ## below the top bar. Derived on each call, so it follows every layout change.
 func free_rect() -> Rect2:
-	var rects := _current_rects()
+	var rects := _rects()
 	if zoomed:
 		var window := get_viewport().get_visible_rect().size
 		var below_bar: float = rects["hud.top"].end.y
@@ -723,13 +912,14 @@ func free_rect() -> Rect2:
 	return rects["free"]
 
 
-## `slot_rects` for the window and the views as they stand now.
-func _current_rects() -> Dictionary:
+## Where each slot stands now (`slot_rects`), from the window, the top bar, the
+## bottom strip's views and the edge sizes.
+func _rects() -> Dictionary:
 	var window := get_viewport().get_visible_rect().size
 	var bottom_list: Control = _lists["hud.bottom"]
 	var bottom_wants := bottom_list.get_combined_minimum_size().y if _shows_a_view(bottom_list) else 0.0
 	var top: Control = _slots["hud.top"]
-	return slot_rects(window, top.get_combined_minimum_size().y, bottom_wants, edge_widths["hud.left"], edge_widths["hud.right"], _shows_a_view(_lists["hud.left"]), _shows_a_view(_lists["hud.right"]))
+	return slot_rects(window, top.get_combined_minimum_size().y, bottom_wants, edge_width("hud.left", window.x), edge_width("hud.right", window.x), _shows_a_view(_lists["hud.left"]), _shows_a_view(_lists["hud.right"]))
 
 
 func _shows_a_view(list: Control) -> bool:
@@ -743,7 +933,7 @@ func _layout() -> void:
 		return
 	var top: Control = _slots["hud.top"]
 	var previous_top := top.size.y
-	var rects := _current_rects()
+	var rects := _rects()
 	_place(top, rects["hud.top"])
 	for name in ["hud.left", "hud.right", "hud.bottom"]:
 		_place(_slots[name], rects[name])
@@ -818,10 +1008,12 @@ func _list_of(slot: Control) -> Control:
 
 
 ## The strip on an edge list's inner side that the operator drags to set the
-## list's width. It sends the pointer's screen x while the left button holds
-## it, `released` when the button lets go, and `reset` on a double click. A
-## line in the label role shows it under the pointer.
+## list's width. It sends `pressed` when the left button goes down on it, the
+## pointer's screen x while the button holds it, `released` when the button lets
+## go, and `reset` on a double click. A line in the label role shows it under
+## the pointer.
 class Grip extends Control:
+	signal pressed
 	signal dragged(x: float)
 	signal released
 	signal reset
@@ -841,6 +1033,7 @@ class Grip extends Control:
 				reset.emit()
 			elif event.pressed:
 				_held = true
+				pressed.emit()
 			elif _held:
 				_held = false
 				released.emit()
@@ -853,3 +1046,50 @@ class Grip extends Control:
 	func _draw() -> void:
 		if _over or _held:
 			draw_rect(Rect2(size.x * 0.5 - 1.0, 0.0, 2.0, size.y), Colours.role("label"))
+
+
+## What shows while a panel is dragged: a band over each edge it may dock on,
+## brighter under the pointer when a drop there docks, and the panel's title
+## following the pointer.
+class DragOverlay extends Control:
+	var _bands := {}
+	var _title := ""
+	var _pointer := Vector2.ZERO
+	var _hot := ""
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		visible = false
+
+	func begin(bands: Dictionary, title: String) -> void:
+		_bands = bands
+		_title = title
+		_hot = ""
+		visible = true
+		queue_redraw()
+
+	## The pointer is at `pointer`, and a drop there would send `edits`.
+	func point_at(pointer: Vector2, edits: Array) -> void:
+		_pointer = pointer
+		_hot = edits[0]["to"]["edge"] if not edits.is_empty() else ""
+		queue_redraw()
+
+	func end() -> void:
+		visible = false
+
+	## The edge a drop at the pointer would dock on, or "".
+	func hot_edge() -> String:
+		return _hot
+
+	func _draw() -> void:
+		for edge in _bands:
+			var colour := Colours.role("label")
+			colour.a = 0.3 if edge == _hot else 0.1
+			draw_rect(_bands[edge], colour)
+		var font := get_theme_default_font()
+		var size := get_theme_default_font_size()
+		var at := _pointer + Vector2(14.0, 14.0)
+		var box := Rect2(at - Vector2(6.0, font.get_ascent(size) + 2.0), font.get_string_size(_title, HORIZONTAL_ALIGNMENT_LEFT, -1, size) + Vector2(12.0, 6.0))
+		draw_rect(box, Colours.role("surface"))
+		draw_string(font, at, _title, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Colours.role("text_bright"))

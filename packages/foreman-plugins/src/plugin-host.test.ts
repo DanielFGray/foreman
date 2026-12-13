@@ -166,6 +166,7 @@ describe("plugin host", () => {
     const spec = (name: string) => ({
       name,
       slot: "hud.right" as const,
+      title: name,
       mount: () => Effect.void,
     });
     /** A plugin whose generation `tag` shows one view and logs its life. */

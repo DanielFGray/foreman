@@ -430,7 +430,9 @@ export default definePlugin({
     Effect.gen(function* () {
       const open = yield* SubscriptionRef.make(false);
       yield* context.view(
-        viewFor("tech-tree", "hud.right", (canvas) => TechTree(graph, board, canvas.focus, open)),
+        viewFor("tech-tree", "hud.right", "Task graph", (canvas) =>
+          TechTree(graph, board, canvas.focus, open),
+        ),
       );
       yield* panels.list({ key: "tech-tree", label: "task graph", open });
     }),

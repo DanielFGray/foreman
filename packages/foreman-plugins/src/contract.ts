@@ -125,8 +125,13 @@ export type CanvasCommand = typeof CanvasCommand.Type;
 
 /** One item of the `Views` stream, in order. */
 export const Frame = S.Union([
-  /** A view mounts: the client makes node 0 in `slot`, empty. */
-  S.TaggedStruct("Opened", { view: ViewId, slot: Slot }),
+  /**
+   * A view mounts: the client makes node 0 in `slot`, empty. `slot` is the
+   * view's default place, `key` (`<plugin id>/<view name>`) names it across
+   * mounts, where a view id does not, and `title` is what the canvas's title
+   * bar shows.
+   */
+  S.TaggedStruct("Opened", { view: ViewId, slot: Slot, key: S.String, title: S.String }),
   /** Ops for one view, from one renderer commit, applied in order. */
   S.TaggedStruct("Patch", { view: ViewId, ops: S.Array(Op) }),
   /** A view unmounts: the client drops its container and every node in it. */
