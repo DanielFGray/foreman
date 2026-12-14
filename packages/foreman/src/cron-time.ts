@@ -34,8 +34,48 @@ const BOUNDS: ReadonlyArray<readonly [number, number]> = [
   [0, 7],
 ];
 
-/** How far back a slot search walks before it gives up: one leap year of minutes. */
-export const CRON_SCAN_MINUTES = 366 * 24 * 60;
+/** One minute, as milliseconds of an instant. */
+const MINUTE_MS = 60_000;
+/**
+ * How many local dates a slot search walks before it gives up. The sparsest
+ * date a 5-field expression can name is February 29, and across a skipped
+ * leap century (1900, 2100) the newest one sits eight years back.
+ */
+const SCAN_DAYS = 8 * 366;
+
+/**
+ * One local calendar date the search walks over, held as fields so a date
+ * the expression cannot fire on is stepped by arithmetic instead of being
+ * read back out of a Date at a timezone conversion each.
+ */
+interface CalendarDate {
+  readonly y: number;
+  /** The month, 0-based as Date's own field. */
+  readonly m: number;
+  readonly dom: number;
+  /** The day of the week, 0 Sunday, as Date's own field. */
+  readonly dow: number;
+}
+
+/** The calendar date of `moment`, read once where a walk starts. */
+const calendarOf = (moment: Date): CalendarDate => ({
+  y: moment.getFullYear(),
+  m: moment.getMonth(),
+  dom: moment.getDate(),
+  dow: moment.getDay(),
+});
+
+/** The calendar date one before `date`. */
+const dayBefore = (date: CalendarDate): CalendarDate => {
+  const dow = (date.dow + 6) % 7;
+  const dom = date.dom - 1;
+  if (dom > 0) return { ...date, dow, dom };
+  const m = date.m - 1;
+  if (m < 0) return { y: date.y - 1, m: 11, dom: 31, dow };
+  const lengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const leap = date.y % 4 === 0 && (date.y % 100 !== 0 || date.y % 400 === 0);
+  return { y: date.y, m, dom: m === 1 && leap ? 29 : (lengths[m] ?? 30), dow };
+};
 
 /** Whether `text` is a 5-field cron expression this module can fire on. */
 export const isCron = (text: string): boolean => parseCron(text) !== undefined;
@@ -158,34 +198,63 @@ const normalise = (
 /**
  * The latest minute at or before `at` the expression names, or undefined when
  * the expression names no minute on the calendar.
+ *
+ * The walk steps instants, never local fields: a local minute subtracted
+ * across a spring-forward gap maps forward into the missing hour, and the
+ * walk loops there without ever leaving the day. An instant step is a real
+ * minute, so a local time the zone skipped is simply never visited and one
+ * the zone repeated is found in both occurrences. Dates the expression
+ * cannot fire on are jumped whole — landing on the previous date's 23:59,
+ * which every zone's transitions leave in place — so a sparse expression
+ * (February 29) costs one construction per date, not a minute per date.
  */
 export const slotAtOrBefore = (expr: string, at: Date): Date | undefined => {
   const fields = parseCron(expr);
   if (fields === undefined) return undefined;
-  const minute = new Date(Math.floor(at.getTime() / 60_000) * 60_000);
-  for (let step = 0; step < CRON_SCAN_MINUTES; step += 1) {
-    if (matches(fields, minute)) return minute;
-    minute.setMinutes(minute.getMinutes() - 1);
+  let minute = new Date(Math.floor(at.getTime() / MINUTE_MS) * MINUTE_MS);
+  let date = calendarOf(minute);
+  for (let seen = 0; seen <= SCAN_DAYS; seen += 1) {
+    if (fields.month.has(date.m + 1) && dayRule(fields, date.dom, date.dow)) {
+      // A date the expression can hold a slot on: walk its instants, down
+      // to the minute its local midnight names — the construction skips
+      // forward over a zone that removes midnight, landing on the day's
+      // first real minute, so the walk covers the whole date.
+      const midnight = new Date(date.y, date.m, date.dom, 0, 0).getTime();
+      while (minute.getTime() >= midnight) {
+        if (matches(fields, minute)) return minute;
+        minute = new Date(minute.getTime() - MINUTE_MS);
+      }
+    } else {
+      // A date the expression cannot fire on: its instants cannot match, so
+      // the walk jumps to 23:59 of the date before it.
+      minute = new Date(date.y, date.m, date.dom - 1, 23, 59);
+    }
+    date = dayBefore(date);
   }
   return undefined;
 };
 
 /** Whether `at` is a minute the expression fires on. */
-export const matches = (fields: CronFields, at: Date): boolean =>
-  fields.minute.has(at.getMinutes()) &&
-  fields.hour.has(at.getHours()) &&
-  fields.month.has(at.getMonth() + 1) &&
-  dayMatches(fields, at);
+export const matches = (fields: CronFields, at: Date): boolean => {
+  const month = at.getMonth() + 1;
+  return (
+    fields.minute.has(at.getMinutes()) &&
+    fields.hour.has(at.getHours()) &&
+    fields.month.has(month) &&
+    dayRule(fields, at.getDate(), at.getDay())
+  );
+};
 
 /**
- * The standard cron day rule: both day fields a plain `*` is AND; either a
- * plain `*` is the other alone; both restricted is OR.
+ * The standard cron day rule, over the calendar fields the search holds:
+ * both day fields a plain `*` is AND; either a plain `*` is the other alone;
+ * both restricted is OR.
  */
-const dayMatches = (fields: CronFields, at: Date): boolean => {
-  const dom = fields.dayOfMonth.has(at.getDate());
-  const dow = fields.dayOfWeek.has(at.getDay());
-  if (fields.everyDayOfMonth && fields.everyDayOfWeek) return dom && dow;
-  if (fields.everyDayOfMonth) return dow;
-  if (fields.everyDayOfWeek) return dom;
-  return dom || dow;
+const dayRule = (fields: CronFields, dom: number, dow: number): boolean => {
+  const inDom = fields.dayOfMonth.has(dom);
+  const inDow = fields.dayOfWeek.has(dow);
+  if (fields.everyDayOfMonth && fields.everyDayOfWeek) return inDom && inDow;
+  if (fields.everyDayOfMonth) return inDow;
+  if (fields.everyDayOfWeek) return inDom;
+  return inDom || inDow;
 };

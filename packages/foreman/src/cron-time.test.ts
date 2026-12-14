@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { isCron, matches, parseCron, slotAtOrBefore } from "./cron-time.ts";
 
 const at = (text: string) => new Date(text);
@@ -140,6 +140,46 @@ describe("slotAtOrBefore", () => {
 
   test("an expression that is not cron has no slot", () => {
     expect(slotAtOrBefore("every morning", at("2026-07-01T09:00:00"))).toBeUndefined();
+  });
+
+  test("February 29 is found years after the last one", () => {
+    expect(slotAtOrBefore("0 9 29 2 *", at("2026-07-01T09:00:00"))).toEqual(
+      at("2024-02-29T09:00:00"),
+    );
+  });
+});
+
+describe("slotAtOrBefore across daylight saving", () => {
+  // Chicago springs forward on 2026-03-08 (02:00 goes to 03:00, so 02:00 to
+  // 02:59 do not exist) and falls back on 2026-11-01 (02:00 goes to 01:00, so
+  // 01:00 to 01:59 occur twice). Bun reads process.env.TZ as it changes.
+  const zone = process.env["TZ"];
+  beforeAll(() => {
+    process.env["TZ"] = "America/Chicago";
+  });
+  afterAll(() => {
+    if (zone === undefined) delete process.env["TZ"];
+    else process.env["TZ"] = zone;
+  });
+
+  test("the slot before a spring-forward gap is that morning's, not yesterday's", () => {
+    // Local 03:10; the walk must cross the missing 02:00 to reach 01:00 CST.
+    expect(slotAtOrBefore("0 1 * * *", new Date("2026-03-08T03:10:00"))).toEqual(
+      new Date("2026-03-08T07:00:00.000Z"),
+    );
+  });
+
+  test("a slot inside the missing hour falls to the previous day", () => {
+    expect(slotAtOrBefore("30 2 * * *", new Date("2026-03-08T03:10:00"))).toEqual(
+      new Date("2026-03-07T08:30:00.000Z"),
+    );
+  });
+
+  test("the fall-back hour's repeated slot is found in its second occurrence", () => {
+    // Local 03:10 CST: 01:30 has passed twice, and the latest is the second.
+    expect(slotAtOrBefore("30 1 * * *", new Date("2026-11-01T03:10:00"))).toEqual(
+      new Date("2026-11-01T07:30:00.000Z"),
+    );
   });
 });
 
