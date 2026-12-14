@@ -729,12 +729,14 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      * merge on `Red` (a red base hides new breakage), while a check passes on
      * it unverified (the work did not break the command).
      *
-     * No failure counts before it is seen twice, and an unanswered run is
+     * No failure counts before it is seen twice, on the tree or on its base,
+     * so a confirmed red base costs four runs. An unanswered run is
      * asked again, never read as red: a timeout, a missing command or a kill
      * says nothing about the tree. A run that answers nothing twice holds
-     * instead, and the next tick asks again. A run that fails once and passes
-     * once is not a pass either: it holds, and the flake is left to the flake
-     * work rather than read as green here.
+     * instead, and the next tick asks again. A tree that fails once and
+     * passes once is not a pass either: it holds, and the flake is left to the
+     * flake work rather than read as green here. A base that does the same is
+     * not red, so the tree's reproducible failure is its own.
      */
     const judge = (
       proving: string,
@@ -794,21 +796,34 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         const restored = yield* baseline;
         if (restored) return restored;
         const before = yield* check(proving, command, launch);
-        if (before._tag === "Unknown") {
-          // A target whose run produced no verdict is "unknown", never
-          // "already failing": it holds the landing, and its redness, when
-          // real, is its own problem.
-          return {
-            _tag: "Held",
-            detail: `${command} did not answer on the target either (${before.why}), so the target's own state says nothing yet`,
-          } as const;
+        if (before._tag === "Passed") return { _tag: "Failed", output } as const;
+
+        // The base's failure counts only when it is seen twice, as the
+        // tree's does: a landing records a red base and holds every other
+        // landing of the project on it without a run, so a base that failed
+        // once under load must not become one. A pass on either run is a
+        // base that works, and the failure is the tree's own.
+        const beforeAgain = yield* check(proving, command, launch);
+        if (beforeAgain._tag === "Passed") {
+          yield* Effect.logWarning(
+            `${command} did not pass once on the base in ${proving}, then passed; the base is green`,
+          );
+          return { _tag: "Failed", output } as const;
         }
-        if (before._tag === "Failed") {
+        if (before._tag === "Failed" && beforeAgain._tag === "Failed") {
           // The target fails on its own, so this failure is not the tree's.
           return { _tag: "Red", merged: output, target: before.output } as const;
         }
-        // The target passes: the failure is the tree's own.
-        return { _tag: "Failed", output } as const;
+        // A base run that produced no verdict is "unknown", never "already
+        // failing": it holds the landing until the base answers.
+        const why = [before, beforeAgain]
+          .map((run) => (run._tag === "Unknown" ? run.why : ""))
+          .filter((line) => line !== "")
+          .join(", ");
+        return {
+          _tag: "Held",
+          detail: `${command} did not answer twice on the target (${why}), so the target's own state says nothing yet`,
+        } as const;
       });
 
     /**

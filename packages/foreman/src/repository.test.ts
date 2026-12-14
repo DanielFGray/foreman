@@ -360,6 +360,28 @@ describe("Repository", () => {
     });
   });
 
+  // A red record holds every landing of the project without a run, so the
+  // base is named red only on two failures, as the tree's failure is. A base
+  // that fails once and then passes works, and the branch that broke the
+  // merged tree is returned, not held.
+  test("does not name a base red on one failure", async () => {
+    const counter = join(tmpdir(), `foreman-base-once-${process.pid}.count`);
+    await rm(counter, { force: true });
+    const verify = `test -f breaks && exit 1; test -f ${counter} && exit 0; touch ${counter}; exit 1`;
+
+    const base = (await git("branch", "--show-current")).stdout.toString().trim();
+    await git("checkout", "-qb", "breaks-it");
+    await writeFile(join(directory, "breaks"), "boom\n");
+    await git("add", "breaks");
+    await git("commit", "-qm", "breaks the suite");
+    await git("checkout", "-q", base);
+    const before = (await git("rev-parse", "HEAD")).stdout.toString().trim();
+
+    expect(await merge(directory, "breaks-it", verify)).toMatchObject({ _tag: "Broke" });
+    expect((await git("rev-parse", "HEAD")).stdout.toString().trim()).toBe(before);
+    await rm(counter, { force: true });
+  });
+
   // A red target is a fact about one commit. Named as red, a target still at
   // that commit is not proved again, which is three suite runs saved; a branch
   // it already contains still completes, and a target that moves is proved.
@@ -387,7 +409,8 @@ describe("Repository", () => {
       _tag: "Red",
       base: redTip,
     });
-    expect(await runs()).toBe(3);
+    // Twice on the merged tree, twice on the base: a red base is seen twice.
+    expect(await runs()).toBe(4);
 
     expect(await merge(directory, "waits-red", verify, undefined, redTip)).toEqual({
       _tag: "StillRed",
@@ -396,7 +419,7 @@ describe("Repository", () => {
     expect(await merge(directory, "contained-red", verify, undefined, redTip)).toEqual({
       _tag: "Present",
     });
-    expect(await runs()).toBe(3);
+    expect(await runs()).toBe(4);
 
     // The target moves, still red: the landing is proved again.
     await writeFile(join(directory, "moved.txt"), "moved\n");
@@ -406,7 +429,7 @@ describe("Repository", () => {
       _tag: "Red",
       base: await tip(),
     });
-    expect(await runs()).toBe(6);
+    expect(await runs()).toBe(8);
 
     await git("rm", "-q", "stillred");
     await git("commit", "-qm", "the target is green again");

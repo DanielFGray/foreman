@@ -258,14 +258,7 @@ export const makeLanding = Effect.gen(function* () {
    */
   const fileRedFix = (project: Project, red: string) =>
     Effect.gen(function* () {
-      const existing = yield* tracker.labeled(project.name, RED_TARGET_LABEL);
-      // Any fix task that is not finished means the request is already out for
-      // this red spell — filed, claimed by an author, or parked. It goes away
-      // when the fix lands (`done`) or the operator cancels it, and a later red
-      // spell files another.
-      if (existing.some((task) => task.status !== "done" && task.status !== "canceled")) {
-        return;
-      }
+      if (yield* redFixOpen(project.name)) return;
       const id = yield* tracker.add({
         project: project.name,
         title: `make ${project.name} green`,
@@ -279,6 +272,21 @@ export const makeLanding = Effect.gen(function* () {
           `could not file the task to make ${project.name}'s landing target green: ${error}`,
         ),
       ),
+    );
+
+  /**
+   * Whether the request to make a project's red target green is out: any fix
+   * task that is not finished — filed, claimed by an author, or parked. It
+   * goes away when the fix task completes or the operator cancels it. A
+   * tracker that does not answer reads as no request, so the caller proves or
+   * files again rather than waiting on a request that may not exist.
+   */
+  const redFixOpen = (project: string) =>
+    tracker.labeled(project, RED_TARGET_LABEL).pipe(
+      Effect.map((tasks) =>
+        tasks.some((task) => task.status !== "done" && task.status !== "canceled"),
+      ),
+      Effect.orElseSucceed(() => false),
     );
 
   /** Why a landing waits on its target's redness, as the hold shows it. */
@@ -370,15 +378,20 @@ export const makeLanding = Effect.gen(function* () {
       }
 
       // A landing onto a target known red at its tip waits for the target to
-      // move instead of being proved again: each proof is three suite runs on
+      // move instead of being proved again: each proof is four suite runs on
       // the one fiber, every tick, and almost every merge onto a red commit
       // stays red. The trade is that a branch which happens to turn the target
       // green waits too; the fix task is the path for that, so its landing is
-      // always proved.
+      // always proved. The wait lasts only while the fix task is out: once it
+      // completes or is canceled with the tip unmoved, the record may be
+      // stale, so the landing is proved again, and a target still red files
+      // the next fix task.
       const fixesRed = fixesRedTarget(task);
-      const knownRed = fixesRed
+      const recorded = fixesRed
         ? undefined
         : (yield* Ref.get(dispatcherState.targetRed)).get(project.name)?.tip;
+      const knownRed =
+        recorded !== undefined && (yield* redFixOpen(project.name)) ? recorded : undefined;
 
       const result = yield* repository.merge(
         project.directory,

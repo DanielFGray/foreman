@@ -88,20 +88,29 @@ freezing behind the red. For the fix task the redness is its job, so a merge
 that is still red is its own failure: it goes back to its author like `Broke`,
 with what the merged tree printed, so the author sees what is still failing.
 
-**A held landing waits on the target's tip, not on the tick.** The redness is a
-fact about one commit of the target, and almost every merge onto that commit
-stays red. So once a landing finds the target red, no landing but the fix
-task's is proved again — three suite runs on the one fiber — while the target's
-tip is that commit: `merge` is told the red tip, and a target still at it
-answers `StillRed` without a run. The plan still names each held landing every
-tick, and the hold is restated in silence. The trade is that a branch which
+**A held landing waits on the target's tip, not on the tick.** A target is
+named red only when its own run fails twice, as the merged tree's must: a red
+record holds every landing of the project without a run, so one failure under
+load must not make one, and a base that fails once and then passes is green —
+the merged tree's reproducible failure is then the branch's own, `Broke`. Once
+named, the redness is taken as a fact about that one commit of the target, and
+almost every merge onto it stays red. So no landing but the fix task's is
+proved again — four suite runs on the one fiber — while the target's tip is
+that commit and the fix task is out: `merge` is told the red tip, and a target
+still at it answers `StillRed` without a run. The plan still names each held
+landing every tick, and the hold is restated in silence. The record never
+outlives the request to fix it: once no unfinished fix task exists — it
+completed with the tip unmoved, say because its author found the target green,
+or the operator canceled it — the next landing is proved again, and lands if
+the target is green or files the next fix task if it is still red. The trade is that a branch which
 would happen to turn the target green waits as well; the fix task is the path
 for that, so its merge is always proved. `StillRed` is asked after `Present`,
 so a branch the target already contains still completes. A target that moves —
 the fix landing, or the operator committing — releases the held landings: each
 is proved again in order, and lands once the merged tree passes. A red spell
-therefore costs one proof to learn the red, then one per fix attempt and one
-per target move. The record is in memory and kept per project, so a restarted
+therefore costs one proof (four runs: two on the merged tree, two on the base)
+to learn the red, then one per fix attempt, one per target move and one per fix
+task that closes without moving the target. The record is in memory and kept per project, so a restarted
 dispatcher learns the red once more, and a green landing onto another target
 branch of the same project clears it at the cost of one extra proof.
 
@@ -115,8 +124,9 @@ is also repeated once on the same merged tree before the baseline, because a
 suite that fails and then passes is not a green run: it holds, and the flake is
 left to the flake work rather than read as either a pass or a break. A run that
 did not answer is asked again the same way, and one that answers nothing twice
-holds the landing, so a confirmed break costs three runs, and the question asked
-of the baseline is a confirmed failure. The tick is one fiber, so a verification
+holds the landing, so a confirmed break costs three runs and a confirmed red
+target four (the base's failure is asked twice too), and the question asked of
+the baseline is a confirmed failure. The tick is one fiber, so a verification
 run is time in which nothing else is dispatched, settled or landed, and an eager
 baseline made every good landing cost two full suite runs. Never worse where it
 matters, and half the price in the common case.

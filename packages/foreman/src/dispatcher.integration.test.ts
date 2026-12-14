@@ -1676,6 +1676,53 @@ describe("Dispatcher tick", () => {
     expect(cleared.targetRed.has("test")).toBe(false);
   });
 
+  // The red record spares a run only while the request to fix it is out. A
+  // fix task that completes with the target unmoved (its author found the
+  // target green) or is canceled leaves the record possibly stale, so the
+  // held landing is proved again: it lands if the target is green, and a
+  // target still red files the next fix task.
+  test("a red record outlives no fix task: the held landing is proved again", async () => {
+    const closeFix = (world: World, status: Item["status"]) => {
+      const fix = [...world.tasks.values()].find((task) => task.labels.includes(RED_TARGET_LABEL));
+      if (fix !== undefined) world.tasks.set(fix.id, { ...fix, status });
+    };
+    const run = async (status: Item["status"], greenAfterFirst: boolean) => {
+      const held = approvedAt("ts-waits", "c1");
+      const world = new World(held);
+      withBranches(world, [[held.id, "c1"]]);
+      world.movedTips.set(TRUNK, "t1");
+      // `merged` holds the proofs made before this one.
+      world.landing = () =>
+        greenAfterFirst && world.merged.length > 0
+          ? { _tag: "Merged", verified: true }
+          : redAt("t1");
+      const heldStatus = await Effect.runPromise(
+        Effect.gen(function* () {
+          const dispatcher = yield* Dispatcher;
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          closeFix(world, status);
+          yield* dispatcher.tick;
+          const heldStatus = world.tasks.get(held.id)?.status;
+          yield* dispatcher.tick;
+          return heldStatus;
+        }).pipe(Effect.provide(layerFor(world))),
+      );
+      return { world, proofs: world.merged.length, heldStatus };
+    };
+
+    // Completed with the target green at the recorded tip: proved again, lands.
+    const completed = await run("done", true);
+    expect(completed.heldStatus).toBe("done");
+
+    // Canceled with the target still red: proved again once, and the next fix
+    // task is filed, which the landing then waits on without a run.
+    const canceled = await run("canceled", false);
+    expect(canceled.proofs).toBe(2);
+    expect(canceled.world.writes.filter((write) => write === "tracker.add")).toHaveLength(2);
+    expect(canceled.heldStatus).toBe("in_progress");
+  });
+
   // A branch the target already contains has nothing to merge or prove, so a
   // red target does not hold it: it completes.
   test("a task with nothing to merge completes while the target is known red", async () => {
