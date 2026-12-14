@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { scoreOf } from "./rank.ts";
+import { RED_TARGET_LABEL, scoreOf } from "./rank.ts";
 
 const now = new Date("2026-11-01T12:00:00Z");
 const item = { priority: 2, project: "a", labels: [], createdAt: now };
@@ -11,5 +11,16 @@ describe("scoreOf", () => {
     expect(credit(0.5)).toBeCloseTo(0.5, 5);
     expect(credit(0.99)).toBeCloseTo(1.9602, 3);
     expect(credit(1)).toBeCloseTo(2, 5);
+  });
+
+  test("a red-target fix outranks a fully aged priority-1 defect", () => {
+    const fix = { ...item, labels: [RED_TARGET_LABEL] };
+    const worst = {
+      ...item,
+      priority: 1,
+      labels: ["bug"],
+      createdAt: new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000),
+    };
+    expect(scoreOf(fix, now, 0)).toBeLessThan(scoreOf(worst, now, 1));
   });
 });
