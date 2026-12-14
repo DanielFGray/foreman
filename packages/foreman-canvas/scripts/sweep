@@ -7,7 +7,8 @@
 # Config and data folders are scratch, so the canvas reads and writes none of
 # the operator's; pass --data=<dir> twice to time a start with a warm cache.
 #   scripts/sweep <out.json> [--headless] [--size=WxH] [--wayland=<socket>] [--data=<dir>] [--vsync=off] [--start-only] [--focus=<project>] [--no-plugins]
-# --wayland draws into a weston already running on that socket.
+# --wayland draws on the Wayland compositor already running on that socket,
+# such as the desktop's own (--wayland="$WAYLAND_DISPLAY").
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="$(realpath -m "${1:?usage: scripts/sweep <out.json> [options]}")"
