@@ -799,7 +799,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           // real, is its own problem.
           return {
             _tag: "Held",
-            detail: `${command} did not answer on the target either (${before.why}), so the comparison against it says nothing yet`,
+            detail: `${command} did not answer on the target either (${before.why}), so the target's own state says nothing yet`,
           } as const;
         }
         if (before._tag === "Failed") {
