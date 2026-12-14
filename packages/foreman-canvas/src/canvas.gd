@@ -72,6 +72,7 @@ const SNAP_AFTER := 0.15      # how long the camera is still before it snaps to 
 const FONT_NOTE_S := 3.0      # how long the HUD announces a font size change
 const DOT_SLACK_PX := 5.0     # how far past its edge, on screen, a pipeline dot is still hit
 const TIP_OFFSET := Vector2(16, 18)   # where a dot's tooltip stands from the pointer, in screen pixels
+const VIEW_LEAST := 0.7       # the least scale on screen a world view is shown at, so its text reads
 
 @onready var camera: Camera2D = $Camera
 @onready var floor_rect: ColorRect = $Floor/Rect
@@ -255,14 +256,28 @@ func _process(delta: float) -> void:
 		_update_lod()
 	_check_headers()
 	_update_hud()
+	_update_hover()
 	# A plugin's panel under the pointer takes the motion, so the tooltip would stay.
 	if _tip.visible and get_viewport().gui_get_hovered_control() != null:
 		_tip.visible = false
 
 
+## The project under the pointer, whose belts the floor draws: none while a
+## HUD panel has the pointer. A project's cards and world view are part of the
+## project. Read every frame, so a camera that moves under a still pointer
+## moves the hover too.
+func _update_hover() -> void:
+	var at := get_viewport().get_mouse_position()
+	var project := ""
+	if not _hud_boxes().any(func(r: Rect2) -> bool: return r.has_point(at)):
+		project = _project_under(screen_to_world(at))
+	if project != world.hovered:
+		world.show_floor({ "hovered": project })
+
+
 ## The header bands the world's views need, and whether they changed: a view
-## that grows, or a camera that pulls back, makes the band taller, and the
-## project's cards move down to make room.
+## that grows makes its band taller or wider, and the project's cards move to
+## make room.
 func _check_headers() -> void:
 	var headers: Dictionary = plugins.world_headers()
 	if headers.hash() == _headers.hash():
@@ -417,16 +432,13 @@ func _on_pipeline(name: String, shown: Dictionary) -> void:
 	_on_terminals(feed.terminals)
 
 
-## Each line fits the width of its project's strip, down to the minimum box width.
-func _belts_of(terminals: Dictionary, holds: Dictionary) -> Dictionary:
+## Each project's line, by project name, for the projects whose drawing has arrived.
+func _belts_of() -> Dictionary:
 	var out := {}
 	if factory.is_empty():
 		return out
-	var sizes := Cell.sizes_of(terminals, font_size, holds)
-	var strip := _strips_of(terminals)
-	var slots := FloorPlan.slot_sizes(sizes, strip["kids"])
 	for name in pipelines:
-		var belt := _belt_of(name, pipelines[name]["drawing"], FloorPlan.strip_width(strip["roots"].get(name, []), slots, terminals, spots["strips"].get(name, [])))
+		var belt := _belt_of(name, pipelines[name]["drawing"])
 		if not belt.is_empty():
 			out[name] = belt
 	return out
@@ -462,18 +474,16 @@ func _holds(terminals: Dictionary) -> Dictionary:
 	return holds
 
 
-## One project's line, or {} until its drawing has arrived: the scale that
-## fits it to its region (`rows` wide, at least a box's least width), its size
-## and its tokens.
-func _belt_of(name: String, drawing: Dictionary, rows: float) -> Dictionary:
+## One project's line, or {} until its drawing has arrived: its drawing at
+## Line.SCALE, its size and its tokens.
+func _belt_of(name: String, drawing: Dictionary) -> Dictionary:
 	var box = Line.box_of(factory, name)
 	if drawing.is_empty() or box == null:
 		return {}
-	var scale := Line.fit_scale(drawing, maxf(FloorPlan.MIN_BOX_W, rows))
 	return {
 		"drawing": drawing,
-		"scale": scale,
-		"size": Vector2(float(drawing["width"]), float(drawing["height"])) * scale,
+		"scale": Line.SCALE,
+		"size": Vector2(float(drawing["width"]), float(drawing["height"])) * Line.SCALE,
 		"origin": Vector2.ZERO,
 		"tokens": Line.token_places(box, drawing),
 	}
@@ -489,7 +499,7 @@ func _relayout(terminals: Dictionary, fresh := {}) -> void:
 	var holds := _holds(standing)
 	for address in cards:
 		cards[address].held = holds.get(Terminals.key_of(cards[address].record), Vector2i.ZERO)
-	belts = _belts_of(standing, holds)
+	belts = _belts_of()
 	var placed := _arranged(standing, spots)
 	places = placed["cards"]
 	project_boxes = placed["projects"]
@@ -606,13 +616,7 @@ func _stand_towers() -> void:
 	towers.show_towers(_scene["towers"], _xf, tilt)
 	var drawn := {} if dots.is_empty() else drawn_tokens()
 	for label in _scene["labels"]:
-		if label.has("tower"):
-			var tower = towers.tower(label["tower"])
-			if tower.visible:
-				label["at"] = _xf_inv * (tower.position - Vector2(0, tower.lift()))
-			else:
-				label.erase("at")
-		elif label.has("dot"):
+		if label.has("dot"):
 			var dot: Dictionary = drawn[label["dot"]]
 			label["at"] = _xf_inv * (dot["at"] + Vector2.RIGHT * dot["side"] * 0.75)
 
@@ -672,13 +676,14 @@ func _world_view_items() -> Array:
 		# the list gives a hidden view no room.
 		var list: Control = plugins.world_list(holder)
 		var content := Rect2(list.position, list.get_combined_minimum_size())
-		if content.size.y <= 0.0:
+		# A view scales with the floor; while its text is too small to read it
+		# takes no place, and the project's name and stats stand in for it.
+		var shown := FloorPlan.VIEW_SCALE * zoom
+		if content.size.y <= 0.0 or shown < VIEW_LEAST:
 			continue
-		# The holder is scaled by 1 / zoom, so its content keeps its size in
-		# screen pixels.
-		var at := flat_to_screen(holder.position) + content.position
+		var at := flat_to_screen(holder.position) + content.position * shown
 		out.append({
-			"id": "view:" + project, "kind": "view", "rect": Rect2(at, content.size),
+			"id": "view:" + project, "kind": "view", "rect": Rect2(at, content.size * shown),
 			"priority": (FloorScene.P_NEEDS if needs.get(project, 0) > 0 else FloorScene.P_PROJECT) + 1,
 			"covers": ["name:" + project, "stats:" + project],
 		})
@@ -704,14 +709,21 @@ func fit(rect: Rect2, now := false) -> void:
 		return
 	var free := free_rect()
 	var screen := free.size
-	# The floor is tilted by the zoom it ends at, and the tilt changes how much
-	# room the rect takes, so the fit settles over a few rounds.
-	var z := goal_zoom
-	var flat := rect
-	for _round in 4:
-		flat = Bands.floor_transform(_tilt_at(z)) * rect
-		z = clampf(minf(screen.x / flat.size.x, screen.y / flat.size.y) * 0.92, MIN_ZOOM, MAX_ZOOM)
-	goal_zoom = z
+	# The floor is tilted by the zoom it ends at, and a tilted rect takes less
+	# room, so the zoom that fits falls as the zoom rises. The fit is the
+	# largest zoom no greater than the zoom that fits at its own tilt.
+	var fits_at := func(z: float) -> float:
+		var flat: Rect2 = Bands.floor_transform(_tilt_at(z)) * rect
+		return minf(screen.x / flat.size.x, screen.y / flat.size.y) * 0.92
+	var low := MIN_ZOOM
+	var high := MAX_ZOOM
+	for _round in 30:
+		var mid := (low + high) * 0.5
+		if mid <= fits_at.call(mid):
+			low = mid
+		else:
+			high = mid
+	goal_zoom = low
 	goal_pos = _pos_holding(rect.get_center(), free.get_center(), goal_zoom)
 	anchor = null
 	if now:
@@ -1062,8 +1074,7 @@ func _update_lod() -> void:
 ## name goes and where a world slot's view stands. A project with a view
 ## standing there has a taller band, so the view does not lie over the cards.
 func _header_of(project: String) -> float:
-	var headers: Dictionary = plugins.world_headers()
-	return maxf(FloorPlan.PROJECT_HEADER, headers.get(project, 0.0))
+	return FloorPlan.header_least(plugins.world_headers().get(project, Vector2.ZERO)).y
 
 
 # --- input -----------------------------------------------------------------
@@ -1509,10 +1520,6 @@ func tower_at(at: Vector2, kind: String) -> Dictionary:
 ## project's tower selects the project.
 ## All stop typing. False when none is there.
 func _click_stand(at: Vector2) -> bool:
-	var marked: String = world.attention_at(screen_to_world(at))
-	if marked != "":
-		type_into("")
-		return attention.jump(marked)
 	var key := _dot_at(at)
 	if key != "":
 		type_into("")
@@ -1528,13 +1535,20 @@ func _click_stand(at: Vector2) -> bool:
 		block_selected = block["id"]
 		_labelled = []
 		return true
+	# A project's tower shows its state: a press on it goes to what waits for
+	# the operator there, if anything does. Tilted, it also selects the
+	# project; flat, the tower lies in the header, which a press drags.
 	var tower := tower_at(at, "project")
-	if not tower.is_empty() and tilt > 0.0:
-		type_into("")
-		block_selected = ""
-		set_selection({ "_tag": "Project", "name": tower["project"] })
-		return true
-	return false
+	if tower.is_empty():
+		return false
+	type_into("")
+	if Attention.project_states(feed.terminals).get(tower["project"], {}).get("needs", 0) > 0:
+		return attention.jump(tower["project"])
+	if tilt == 0.0:
+		return false
+	block_selected = ""
+	set_selection({ "_tag": "Project", "name": tower["project"] })
+	return true
 
 
 ## Hovering a dot shows its task's title, id, step and time in the step. It is

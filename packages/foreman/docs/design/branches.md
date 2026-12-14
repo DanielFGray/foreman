@@ -12,6 +12,13 @@ branch with none, or whose target git lacks, answers neither):
   committed on this branch.
 - Neither — the branch holds work its target has not taken.
 
+An empty upstream does not prevent `branches` from reading the refs: it reports
+the branch with a target error. If the branch read itself fails, the project is
+held unreadable and no partial branch list is used to settle work. In
+particular, a handoff whose branch might be empty stays in place until git can
+answer. A checked-out `foreman/*` branch with no upstream still holds its
+project busy, and the hold names the missing target.
+
 **`merged` cannot stand in for `empty`.** An author run proves foreman authored
 a branch; it does not prove the author wrote anything, and an agent can run
 `foreman exit <task> done` having committed nothing. Asking only "is this branch unmerged" and

@@ -40,9 +40,7 @@ func show_tower(next: Dictionary, xf: Transform2D, tilt: float) -> void:
 	for corner in [rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)]:
 		_base.append(xf * corner - centre)
 	_lift = Heights.shown(data["height"], tilt)
-	# A project's tower is the isometric view's way to show activity; flat, a
-	# project shows it with its mark and outline instead.
-	visible = data["kind"] != "project" or tilt > 0.01
+	visible = true
 	_dots = {}
 	for token in data["tokens"]:
 		var half: float = token["side"] * 0.5

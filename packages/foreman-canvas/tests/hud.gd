@@ -195,9 +195,8 @@ func dashboard_check() -> void:
 		var list: Control = canvas.plugins.world_list(holder)
 		check("startup mounts one project card after reconnects", list.get_child_count() == 1, list.get_child_count())
 		var height: float = list.get_child(0).get_combined_minimum_size().y
-		var header: float = canvas.plugins.world_headers().get("demo", 0.0)
-		var padding: float = 2 * preload("res://src/floor_plan.gd").PROJECT_HEADER_Y
-		check("reconnects leave a single card's header", height > 0 and is_equal_approx(header, height / canvas.zoom + padding), [header, height])
+		var header: Vector2 = canvas.plugins.world_headers().get("demo", Vector2.ZERO)
+		check("reconnects leave a single card's header", height > 0 and is_equal_approx(header.y, height * preload("res://src/floor_plan.gd").VIEW_SCALE), [header, height])
 
 
 ## The status moves a plugin offers on a selected task stand on the command

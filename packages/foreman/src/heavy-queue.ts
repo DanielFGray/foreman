@@ -11,9 +11,11 @@ import { HeavyError } from "./errors.ts";
 import {
   HEAVY_FOLDER,
   STOPGAP_LOCK,
+  cpusForSlot,
   heavyRow,
   holderText,
   parseHolder,
+  parseCpuList,
   parseTicket,
   peakFile,
   scopeUnit,
@@ -148,15 +150,26 @@ export const withHeavySlot = <A, E>(
     : Effect.scoped(
         Effect.gen(function* () {
           const queued = Date.now();
-          yield* waitForSlot(request);
+          const taken = yield* waitForSlot(request);
           const startedAt = new Date();
           const id = `${process.pid}-${randomBytes(3).toString("hex")}`;
           const unit = scopeUnit(id);
           const scoped = yield* Effect.promise(scopeAvailable);
+          const cpuList = yield* Effect.try({
+            try: () => {
+              const status = readFileSync("/proc/self/status", "utf8");
+              const allowed = /^Cpus_allowed_list:\s*(.+)$/m.exec(status)?.[1] ?? "";
+              return cpusForSlot(parseCpuList(allowed), taken.slots, taken.slot).join(",");
+            },
+            catch: (cause) =>
+              new HeavyError({
+                detail: `cannot assign CPUs to heavy slot ${taken.slot}: ${String(cause)}`,
+              }),
+          });
           const launch: Launch = {
             env: { [HELD_ENV]: "1", [STOPGAP_HELD_ENV]: "1" },
-            wrap: (argv) =>
-              scoped
+            wrap: (argv) => [
+              ...(scoped
                 ? [
                     "systemd-run",
                     "--user",
@@ -166,9 +179,13 @@ export const withHeavySlot = <A, E>(
                     "MemoryAccounting=yes",
                     `--unit=${unit}`,
                     "--",
-                    ...argv,
                   ]
-                : argv,
+                : []),
+              "taskset",
+              "-c",
+              cpuList,
+              ...argv,
+            ],
           };
           const peak = yield* Ref.make<number | null>(null);
           const sampler = yield* Effect.forkChild(
@@ -252,7 +269,7 @@ const waitForSlot = (request: HeavyRequest) =>
           rmSync(ticketPath, { force: true });
           writeFileSync(holderFile(runtime, taken.slot), holderText(facts));
           if (taken.slot === 0) writeFileSync(stopgapHolderFile(runtime), stopgapLine(facts));
-          return taken;
+          return { ...taken, slots };
         }
       }
       const message = waitingMessage({

@@ -111,8 +111,7 @@ func every_line() -> void:
 	check("each project draws its own line", canvas.belts.has("demo") and canvas.belts.has("other"), canvas.belts.keys())
 	var box: Rect2 = canvas._box_of("other")["rect"]
 	var line: Dictionary = canvas.belts["other"]
-	var row: float = canvas.cards["s2"].size().x
-	check("a line is drawn as wide as its project's row", is_equal_approx(line["size"].x, maxf(FloorPlan.MIN_BOX_W, row)) and line["scale"] < Line.SCALE, [line["size"], row, line["scale"]])
+	check("every line is drawn at one scale", line["scale"] == Line.SCALE and canvas.belts["demo"]["scale"] == Line.SCALE, [line["scale"], canvas.belts["demo"]["scale"]])
 	check("a line stands inside its project's region", box.encloses(Rect2(line["origin"], line["size"])), [line["origin"], line["size"], box])
 	look(0.3, line["origin"] + line["size"] * 0.5)
 	await frames(3)

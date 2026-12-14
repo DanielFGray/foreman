@@ -214,6 +214,8 @@ class World {
   readonly unreachable = new Set<string>();
   /** Checkouts that are no longer on disk. */
   readonly absent = new Set<string>();
+  /** A repository whose foreman branch refs cannot be read this tick. */
+  branchReadError: string | undefined = undefined;
   /** The project's `scripts/verify`; absent, foreman files a task asking for one. */
   verify: string | undefined = "./scripts/verify";
   readonly removed: string[] = [];
@@ -228,6 +230,8 @@ class World {
   readonly movedTips = new Map<string, string>();
   /** The worktrees holding uncommitted work, which `holdsWork` reports. */
   readonly dirty = new Set<string>();
+  /** The linked worktrees git has registered, by path, with the branch each has out. */
+  readonly linkedWorktrees = new Map<string, string | undefined>();
   /** The commit message of every work commit a tick made, in order. */
   readonly commits: string[] = [];
   /** The text each task's author terminal shows, which `screen` reads back. */
@@ -655,7 +659,12 @@ class World {
       }),
     tip: (_directory: string, branch: string) =>
       Effect.succeed(this.movedTips.get(branch) ?? this.branches.get(branch)?.tip),
-    branches: () => Effect.succeed([...this.branches.values()]),
+    branches: () =>
+      this.branchReadError === undefined
+        ? Effect.succeed([...this.branches.values()])
+        : Effect.fail(
+            new RepositoryError({ directory: "/build/test", detail: this.branchReadError }),
+          ),
     remove: (_directory: string, branch: string) =>
       this.write("repository.remove", () => {
         this.removed.push(branch);
@@ -683,7 +692,13 @@ class World {
         return this.checking;
       }),
     // Worktrees are the fleet adapter's concern; the world's fleet is faked whole.
-    worktrees: () => Effect.die("unused"),
+    worktrees: () =>
+      Effect.succeed([
+        // The main checkout is always listed first, on the operator's branch
+        // unless a branch-mode task has put its branch there.
+        { path: "/build/test", branch: this.checkedOut ?? "main", prunable: false },
+        ...[...this.linkedWorktrees].map(([path, branch]) => ({ path, branch, prunable: false })),
+      ]),
     detachedWorktrees: () => Effect.succeed([...this.detached]),
     removeIfSpent: (_directory: string, path: string) =>
       this.write("repository.removeIfSpent", () => {
@@ -1321,6 +1336,32 @@ describe("Dispatcher tick", () => {
 
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
     expect(world.spawned).toEqual([[task.id, "author"]]);
+  });
+
+  test("does not settle an empty review handoff when branch refs are unreadable", async () => {
+    const task = item("ts-branches-unreadable", "in_progress", [], "test", [authorDone("cheap")]);
+    const world = new World(task);
+    world.workers.set(task.id, worker(task.id, "author", "settled"));
+    world.branchReadError = "cannot read refs";
+
+    const state = await Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(layerFor(world))),
+    );
+
+    expect(state.held).toContainEqual({
+      project: "test",
+      reason: "unreadable",
+      detail: "cannot read refs",
+    });
+    expect(
+      rowsForView("attention", state).find((row) => row.column === "held" && row.key === "test")
+        ?.detail,
+    ).toBe("cannot read refs");
+    expect(world.tasks.get(task.id)?.status).toBe("in_progress");
+    expect(world.spawned).toEqual([]);
+    expect(world.removed).toEqual([]);
   });
 
   test("reviews an empty branch whose author found the trunk already satisfies it", async () => {
@@ -3861,6 +3902,79 @@ describe("a route's workspace blocks", () => {
 
     expect(state.held).toEqual([]);
     expect(world.spawned).toEqual([[first.id, "author"]]);
+  });
+
+  /** Answers the task's `intervene` row with diagnose, as the command and the dashboard do. */
+  const diagnose = (world: World, id: string) =>
+    Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.read;
+          const row = rowFor(yield* SubscriptionRef.get(dispatcher.state), id, "intervene");
+          if (row === undefined) return yield* Effect.die(`no row of ${id} takes intervene`);
+          const action = performIntervene(dispatcher, row, "diagnose", "cheap");
+          if (action === undefined) return yield* Effect.die(`no intervention for ${id}`);
+          return yield* action;
+        }),
+      ).pipe(Effect.provide(layerFor(world))),
+    );
+
+  test("branch only: a claimed task with no worker is resumable only while the checkout holds its edits", async () => {
+    draw(BRANCH_ONLY);
+    const task = item("ts-branch-holds", "in_progress", [], "test", [authorRun("cheap")]);
+    const world = new World(task);
+    world.checkedOut = `foreman/${task.id}`;
+
+    expect((await reading(world)).resumable.has(task.id)).toBe(false);
+
+    world.dirty.add("/build/test");
+    expect((await reading(world)).resumable.has(task.id)).toBe(true);
+  });
+
+  test("branch only: diagnose with no worker runs only while the checkout holds the task's edits", async () => {
+    draw(BRANCH_ONLY);
+    const clean = item("ts-branch-clean", "in_progress", [], "test", [authorRun("cheap")]);
+    const cleanWorld = new World(clean);
+    cleanWorld.checkedOut = `foreman/${clean.id}`;
+
+    await diagnose(cleanWorld, clean.id);
+    expect(cleanWorld.spawned).toEqual([]);
+
+    const held = item("ts-branch-held", "in_progress", [], "test", [authorRun("cheap")]);
+    const heldWorld = new World(held);
+    heldWorld.checkedOut = `foreman/${held.id}`;
+    heldWorld.dirty.add("/build/test");
+
+    await diagnose(heldWorld, held.id);
+    expect(heldWorld.spawned).toEqual([[held.id, "author"]]);
+    expect(heldWorld.prompts).toEqual(["diagnose"]);
+  });
+
+  test("worktree: diagnose finds uncommitted work in the task's registered worktree", async () => {
+    draw(EXAMPLE_PIPELINES.worktree.nodes);
+    const task = item("ts-tree-holds", "in_progress", [], "test", [authorRun("cheap")]);
+    const world = new World(task);
+    const worktree = directoryFor("test", task.id);
+    world.linkedWorktrees.set(worktree, `foreman/${task.id}`);
+    world.dirty.add(worktree);
+
+    await diagnose(world, task.id);
+    expect(world.spawned).toEqual([[task.id, "author"]]);
+  });
+
+  test("worktree: a worktree left off its branch still holds the task's edits", async () => {
+    draw(EXAMPLE_PIPELINES.worktree.nodes);
+    const task = item("ts-detached-holds", "in_progress", [], "test", [authorRun("cheap")]);
+    const world = new World(task);
+    const worktree = directoryFor("test", task.id);
+    // An agent that died mid-rebase leaves the worktree detached at foreman's path.
+    world.linkedWorktrees.set(worktree, undefined);
+    world.dirty.add(worktree);
+
+    expect((await reading(world)).resumable.has(task.id)).toBe(true);
+
+    await diagnose(world, task.id);
+    expect(world.spawned).toEqual([[task.id, "author"]]);
   });
 
   test("direct: queued tasks whose author runs recorded no base hold nothing", async () => {

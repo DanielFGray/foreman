@@ -1,6 +1,6 @@
 ## The canvas's attention: which terminals and projects need the operator, and
 ## one key (J) that flies to each in turn. What the floor shows of it (a
-## project's mark and outline) is drawn by `ground.gd` and `floor_scene.gd`.
+## project's tower and outline) is drawn by `ground.gd` and `floor_scene.gd`.
 ##
 ## It is core, not a plugin, because it hides a card and binds keys, and the
 ## plugin vocabulary has no element for either.

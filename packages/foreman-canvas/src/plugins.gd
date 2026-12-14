@@ -17,6 +17,7 @@ const Keymap := preload("res://src/keymap.gd")
 const Terminals := preload("res://src/terminals.gd")
 const FloorPlan := preload("res://src/floor_plan.gd")
 const Colours := preload("res://src/theme.gd")
+const Fonts := preload("res://src/fonts.gd")
 const PanelLayout := preload("res://src/panel_layout.gd")
 
 ## The camera is sent at most this often, in seconds, while it moves.
@@ -167,8 +168,6 @@ var to_flat := func(point: Vector2) -> Vector2: return point
 var _worlds := {}
 ## The world's project boxes, name -> the world rectangle it stands in.
 var _world_boxes := {}
-## The camera's zoom, for the world's level of detail.
-var _zoom := 0.0
 var _keys_seen := []
 var _terminals := {}
 var _focus := ""
@@ -538,11 +537,9 @@ func _world_of(project: String) -> Node:
 	list.theme = _floor_text_theme()
 	holder.add_child(list)
 	world.add_child(holder)
+	holder.scale = Vector2.ONE * FloorPlan.VIEW_SCALE
 	_worlds[project] = holder
 	_place_world(project)
-	# A view made after the camera last moved stands at the zoom the camera is
-	# at now, so it keeps its size on the screen.
-	holder.scale = Vector2.ONE / _zoom if _zoom > 0.0 else Vector2.ONE
 	return holder
 
 
@@ -563,14 +560,25 @@ static func world_list(holder: Node2D) -> Control:
 ## the floor's colour: it reads over a tower, a belt or another region's plate.
 ## A button there is text too: the HUD's frame would stand over the floor.
 static func _floor_text_theme() -> Theme:
+	if _floor_theme != null:
+		return _floor_theme
 	var theme: Theme = PluginView.hud_theme().duplicate()
+	# A world view scales with the floor, so its faces are the sharp ones.
+	theme.default_font = Fonts.sharp(ThemeDB.fallback_font)
+	for type in theme.get_font_type_list():
+		for name in theme.get_font_list(type):
+			theme.set_font(name, type, Fonts.sharp(theme.get_font(name, type)))
 	for type in ["Label", "Button", "LinkButton"]:
 		theme.set_constant("outline_size", type, FLOOR_TEXT_HALO)
 		theme.set_color("font_outline_color", type, Colours.role("floor"))
 	var bare := StyleBoxEmpty.new()
 	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
 		theme.set_stylebox(state, "Button", bare)
+	_floor_theme = theme
 	return theme
+
+
+static var _floor_theme: Theme
 
 
 ## The screen rectangles the views in the HUD slots take, which the floor's
@@ -594,22 +602,16 @@ func hud_rects() -> Array:
 	return rects
 
 
-## How tall each project's header band must be, in world units, so the world
-## view standing there does not lie over the project's cards. The view keeps
-## its size on the screen, so the band it needs grows as the camera pulls
-## back.
+## The size each project's world views take on the floor, in floor units, so
+## its header band can hold them (`FloorPlan.header_least`). A view is drawn
+## at VIEW_SCALE, so this changes only when the views' content does, never
+## with the camera.
 func world_headers() -> Dictionary:
 	var headers := {}
 	for project in _worlds:
-		var tall: float = world_list(_worlds[project]).get_combined_minimum_size().y
-		if tall > 0.0:
-			# The holder is scaled by the camera's zoom, so the view's size on
-			# the screen is the same whatever the zoom: the band it needs in
-			# world units is that size over the zoom.
-			var tall_world := tall
-			if _zoom > 0.0:
-				tall_world = tall / _zoom
-			headers[project] = tall_world + FloorPlan.PROJECT_HEADER_Y * 2.0
+		var size: Vector2 = world_list(_worlds[project]).get_combined_minimum_size()
+		if size.y > 0.0:
+			headers[project] = size * FloorPlan.VIEW_SCALE
 	return headers
 
 
@@ -687,23 +689,6 @@ func set_floor(boxes: Array, places: Dictionary, project_of: Dictionary, termina
 ## Where the camera looks: the world rectangle on screen, and the zoom.
 func set_camera(view: Rect2, zoom: float) -> void:
 	_camera = { "view": _rect_json(view), "zoom": zoom }
-	_zoom = zoom
-	_update_world_detail(zoom)
-
-
-## A world's view keeps its size on screen: the holder is scaled by the
-## camera's zoom, so the card does not shrink into unreadable text as the
-## camera pulls back, while its place in the world still follows the project.
-##
-## The card is drawn at the size of a card, and the world unit it stands at is
-## the project's, so a card is a fixed size on the screen and a fixed place on
-## the floor.
-func _update_world_detail(zoom: float) -> void:
-	if zoom <= 0.0:
-		return
-	for project in _worlds:
-		_worlds[project].scale = Vector2.ONE / zoom
-		_place_world(project)
 
 
 func _send_floor() -> void:

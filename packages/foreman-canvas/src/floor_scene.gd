@@ -8,14 +8,11 @@
 extends RefCounted
 
 const Attention := preload("res://src/attention.gd")
+const FloorPlan := preload("res://src/floor_plan.gd")
 const Heights := preload("res://src/heights.gd")
 const Line := preload("res://src/line.gd")
 const Links := preload("res://src/links.gd")
 const Terminals := preload("res://src/terminals.gd")
-
-## A project's tower is a square this long, at the right end of its header.
-const TOWER_SIDE := 300.0
-const TOWER_INSET := Vector2(60.0, 30.0)
 
 ## Label priorities: a label that collides with a higher one is dropped.
 const P_NEEDS := 90
@@ -56,23 +53,28 @@ static func build(model: Dictionary) -> Dictionary:
 		var tower := "project:" + name
 		towers.append({
 			"id": tower, "kind": "project", "project": name,
-			"rect": Rect2(Vector2(rect.end.x - TOWER_INSET.x - TOWER_SIDE, rect.position.y + TOWER_INSET.y), Vector2(TOWER_SIDE, TOWER_SIDE)),
+			"rect": FloorPlan.tower_rect(rect),
 			"height": Heights.tower(entry, fbox),
 			"state": Heights.state_of(entry, fbox), "needs": needs, "tokens": [],
 		})
 		# The name carries the count of what waits for the operator, so the two
-		# are one rectangle and one placement.
-		labels.append({ "id": "name:" + name, "text": name if needs == 0 else "%s · %d need you" % [name, needs], "area": rect, "tower": tower, "dy": 0.0, "px": 15.0, "priority": P_NEEDS if needs > 0 else P_PROJECT, "kind": "project" })
+		# are one rectangle and one placement. It stands where the project's
+		# world view stands, at the left of the header, and the view covers it.
+		var head := rect.position + Vector2(FloorPlan.PROJECT_HEADER_X, FloorPlan.PROJECT_HEADER_Y)
+		labels.append({ "id": "name:" + name, "text": name if needs == 0 else "%s · %d need you" % [name, needs], "at": head, "dy": 0.0, "px": 15.0, "priority": P_NEEDS if needs > 0 else P_PROJECT, "kind": "project" })
 		var stats := stats_text(fbox)
 		if stats != "":
-			labels.append({ "id": "stats:" + name, "text": stats, "area": rect, "tower": tower, "dy": 24.0, "px": 12.0, "priority": P_STATS, "kind": "stats" })
+			labels.append({ "id": "stats:" + name, "text": stats, "at": head, "dy": 24.0, "px": 12.0, "priority": P_STATS, "kind": "stats" })
 	for project in model["lines"]:
-		for tower in _block_towers(project, model["lines"][project], model.get("dots", {}), model["terminals"]):
-			towers.append(tower)
-			# A block's id shows once the block is as wide on screen as the id:
-			# a line far off is its stacks alone, and its ids rise as the
-			# camera nears.
-			labels.append({ "id": tower["id"], "text": tower["block"], "at": tower["rect"].position, "dy": -2.0, "px": 12.0, "priority": P_BLOCK, "kind": "block", "within": tower["rect"] })
+		var line: Dictionary = model["lines"][project]
+		towers.append_array(_block_towers(project, line, model.get("dots", {}), model["terminals"]))
+		# Every block's id shows once the block is as wide on screen as the
+		# id: a line far off is its shapes alone, and its ids rise as the
+		# camera nears.
+		for block in line["drawing"]["blocks"]:
+			var r := Line.rect_of(block)
+			var area := Rect2(line["origin"] + r.position * line["scale"], r.size * line["scale"])
+			labels.append({ "id": "block:%s:%s" % [project, block["id"]], "text": block["id"], "at": area.position, "dy": -2.0, "px": 12.0, "priority": P_BLOCK, "kind": "block", "within": area })
 	labels.append_array(_dot_counts(model.get("dots", {})))
 	# A deck names its top card and counts its cards; the cards under it are hidden.
 	var under := {}

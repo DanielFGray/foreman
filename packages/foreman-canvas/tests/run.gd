@@ -400,7 +400,7 @@ func pinned_neighbour_tests() -> void:
 	var sizes := Cell.sizes_of(terms, 14)
 	var alone := FloorPlan.arrange(terms, sizes)
 	var alpha_w: float = alone["projects"][0]["rect"].size.x
-	var beta_at := Vector2(alpha_w + FloorPlan.PROJECT_MARGIN * 2.0 + 40.0, 0)
+	var beta_at := Vector2(alpha_w + FloorPlan.PROJECT_GAP + 40.0, 0)
 	var side_by_side := { "projects": { "alpha": Vector2.ZERO, "beta": beta_at }, "terminals": {} }
 	var apart := FloorPlan.arrange(terms, sizes, side_by_side)
 	check("pinned side by side, both stand at their spots", apart["projects"][0]["origin"] == Vector2.ZERO and apart["projects"][1]["origin"] == beta_at, apart["projects"])
@@ -576,10 +576,20 @@ func line_tests() -> void:
 
 	dot_tests(drawing)
 
-	check("a line in a wide region is drawn at full scale", Line.fit_scale(drawing, 1e6) == Line.SCALE)
-	check("a line in a narrow region is drawn as wide as the region", is_equal_approx(Line.fit_scale(drawing, 1000.0) * 400.0, 1000.0))
-	var widths := { "w1": Vector2(300, 10), "w2": Vector2(500, 10) }
-	check("a strip is as wide as its columns and the gap", FloorPlan.strip_width(["w1", "w2"], widths, terms([term("w1", ""), term("w2", "")])) == 800 + FloorPlan.GAP)
+	var one := terms([term("w1", "")])
+	var line := { "size": Vector2(3000, 200) }
+	var lined := FloorPlan.arrange(one, { "w1": Vector2(300, 200) }, FloorPlan.no_spots(), 1.6, { "p": line })
+	var lined_box: Rect2 = lined["projects"][0]["rect"]
+	check("a box is as wide as its line, past its cards", lined_box.size.x >= 3000.0, lined_box)
+	check("a line stands under the header, its cards under the line", lined["cards"]["w1"].position.y >= lined_box.position.y + FloorPlan.PROJECT_HEADER + 200.0, lined["cards"]["w1"])
+
+	var header := FloorPlan.header_least(Vector2(900, 150))
+	var headed := Rect2(Vector2.ZERO, Vector2(header.x, 1000))
+	var tower := FloorPlan.tower_rect(headed)
+	var view := Rect2(Vector2(FloorPlan.PROJECT_HEADER_X, FloorPlan.PROJECT_HEADER_Y), Vector2(900, 150))
+	check("the tower stands inside the header band", tower.end.y <= headed.position.y + header.y and headed.encloses(tower), tower)
+	check("the view, the Tidy button and the tower each have their own place", not view.intersects(FloorPlan.tidy_rect(headed)) and not view.intersects(tower) and not FloorPlan.tidy_rect(headed).intersects(tower), [view, FloorPlan.tidy_rect(headed), tower])
+	check("a view taller than the tower makes the band taller", FloorPlan.header_least(Vector2(10, 400)).y == 400.0 + FloorPlan.PROJECT_HEADER_Y * 2.0)
 
 
 ## Heights, belts and what stands on the floor: the data the world draws from.
@@ -670,9 +680,10 @@ func tower_tests() -> void:
 	check("a stack is its walls, top, outlines and tokens as triangles", vertices.size() == (4 + 1 + 20 + 2) * 6 and colours.size() == vertices.size(), vertices.size())
 	var flat := Tower.new()
 	flat.show_tower({ "id": "p", "kind": "project", "state": "idle", "rect": Rect2(0, 0, 300, 300), "height": Heights.TOWER["idle"], "tokens": [] }, Bands.floor_transform(0.0), 0.0)
-	var none := PackedVector2Array()
-	flat.append_to(none, PackedColorArray())
-	check("a project's tower on a flat floor draws nothing", none.is_empty() and not flat.visible, none.size())
+	var footprint := PackedVector2Array()
+	flat.append_to(footprint, PackedColorArray())
+	# The top and its four outline segments, two triangles each.
+	check("a project's tower on a flat floor draws its footprint", flat.visible and footprint.size() == (1 + 4) * 6, footprint.size())
 
 	var towers := Towers.new()
 	towers.show_towers([stack.call("near", Vector2(0, 1000), 2), stack.call("far", Vector2(0, 0), 1)], xf, 1.0)

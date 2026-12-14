@@ -52,7 +52,7 @@ export const makeWorld = Effect.gen(function* () {
   const platform = dispatcherState.platform;
   const signedOut = dispatcherState.signedOut;
   const repoOf = dispatcherState.repoOf;
-  const { resolveProjects, targetHoldsOf, eachProject } = yield* makeWorkspaces;
+  const { resolveProjects, targetHoldsOf } = yield* makeWorkspaces;
 
   /**
    * One reading of the world, holding only what every consumer of it needs.
@@ -292,24 +292,33 @@ export const makeWorld = Effect.gen(function* () {
       // branches nothing in the pipeline accounts for, whether a task handed
       // back for review has anything on it, and which refs the sweep may
       // delete. One read keeps these answers consistent.
-      const branches = yield* eachProject(projects, (project) =>
+      const branchReads = yield* Effect.forEach(projects, (project) =>
         repository.branches(project.directory).pipe(
-          Effect.map((refs) =>
-            refs.flatMap((ref) => {
-              const task = taskOf(ref.branch);
-              return task
-                ? [
-                    {
-                      ...ref,
-                      project: project.name,
-                      directory: project.directory,
-                      task,
-                    },
-                  ]
-                : [];
-            }),
+          Effect.map((refs) => ({ project, refs, error: undefined as string | undefined })),
+          Effect.catch((error: RepositoryError) =>
+            Effect.logWarning(`skipped ${project.name}'s branches: ${error}`).pipe(
+              Effect.as({ project, refs: [], error: error.detail }),
+            ),
           ),
         ),
+      );
+      const branchReadHolds: ReadonlyArray<Held> = branchReads.flatMap(({ project, error }) =>
+        error === undefined ? [] : [{ project: project.name, reason: "unreadable", detail: error }],
+      );
+      const branches = branchReads.flatMap(({ project, refs }) =>
+        refs.flatMap((ref) => {
+          const task = taskOf(ref.branch);
+          return task
+            ? [
+                {
+                  ...ref,
+                  project: project.name,
+                  directory: project.directory,
+                  task,
+                },
+              ]
+            : [];
+        }),
       );
 
       // An approval is bound to the commit the reviewer read, so every task
@@ -376,7 +385,7 @@ export const makeWorld = Effect.gen(function* () {
           task: Option.map(task, withTip),
         })),
         roster,
-        held: [...checkoutHolds, ...targetHolds, ...occupancy],
+        held: [...checkoutHolds, ...branchReadHolds, ...targetHolds, ...occupancy],
         seats,
         claimed,
         reviewing,

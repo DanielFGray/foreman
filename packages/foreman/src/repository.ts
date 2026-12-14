@@ -817,11 +817,15 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         const head = yield* headBranch(directory);
         if (head === undefined) return { _tag: "Held", reason: "noBranch", detail: DETACHED };
         if (head.startsWith(ours)) {
+          const upstream = yield* upstreamOf(directory, head);
           return {
             _tag: "Held",
             reason: "busy",
             branch: head,
-            detail: `${head} is checked out here; other work waits until its task lands or ends`,
+            detail:
+              upstream === undefined
+                ? `${noTarget(head)}; it is checked out here, so other work waits until it lands or ends`
+                : `${head} is checked out here; other work waits until its task lands or ends`,
           };
         }
         return { _tag: "Clean" };
