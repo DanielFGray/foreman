@@ -38,32 +38,36 @@ import {
   type PluginDefinition,
 } from "../../foreman-plugins/src/plugin-host.ts";
 import { pluginServer } from "../../foreman-plugins/src/server.ts";
-import { events, factory, policy, selectedTask, waiting } from "./hud-fixture.ts";
+import type { FactoryView } from "foreman/factory-view";
+import { events, factory as hudFactory, policy, selectedTask, waiting } from "./hud-fixture.ts";
 
 const refused = Effect.fail(new TaskActionFailed({ detail: "a fixed fleet takes no action" }));
 
-/** foreman serve's services, over the fixed reading. Every verb is refused. */
-const fixedForeman = definePlugin({
-  id: "foreman-client",
-  provide: [Factory, TaskGraphs, FleetEvents, FleetPolicy, Production, TaskActions, Fleet],
-  activate: (context) =>
-    context
-      .provide(Factory, Stream.concat(Stream.make(factory), Stream.never))
-      .pipe(
-        Effect.andThen(context.provide(TaskGraphs, Stream.never)),
-        Effect.andThen(
-          context.provide(FleetEvents, Stream.concat(Stream.fromIterable(events), Stream.never)),
+/** foreman serve's services, over a fixed reading. Every verb is refused. */
+const fixedForeman = (factory: FactoryView) =>
+  definePlugin({
+    id: "foreman-client",
+    provide: [Factory, TaskGraphs, FleetEvents, FleetPolicy, Production, TaskActions, Fleet],
+    activate: (context) =>
+      context
+        .provide(Factory, Stream.concat(Stream.make(factory), Stream.never))
+        .pipe(
+          Effect.andThen(context.provide(TaskGraphs, Stream.never)),
+          Effect.andThen(
+            context.provide(FleetEvents, Stream.concat(Stream.fromIterable(events), Stream.never)),
+          ),
+          Effect.andThen(
+            context.provide(FleetPolicy, Stream.concat(Stream.make(policy), Stream.never)),
+          ),
+          Effect.andThen(
+            context.provide(Production, () => Effect.fail("a fixed fleet has no runs")),
+          ),
+          Effect.andThen(context.provide(TaskActions, { run: () => refused })),
+          Effect.andThen(
+            context.provide(Fleet, { pause: refused, resume: refused, setSlots: () => refused }),
+          ),
         ),
-        Effect.andThen(
-          context.provide(FleetPolicy, Stream.concat(Stream.make(policy), Stream.never)),
-        ),
-        Effect.andThen(context.provide(Production, () => Effect.fail("a fixed fleet has no runs"))),
-        Effect.andThen(context.provide(TaskActions, { run: () => refused })),
-        Effect.andThen(
-          context.provide(Fleet, { pause: refused, resume: refused, setSlots: () => refused }),
-        ),
-      ),
-});
+  });
 
 /** The terminals that wait for the operator, fixed. */
 const fixedAttention = definePlugin({
@@ -74,10 +78,15 @@ const fixedAttention = definePlugin({
 });
 
 /**
- * Serves the HUD set on 127.0.0.1:`port` until the scope closes; the scratch
- * world is removed with it.
+ * Serves `plugins` (the HUD set by default) on 127.0.0.1:`port` over
+ * `factory` (the HUD fixture's reading by default) until the scope closes;
+ * the scratch world is removed with it.
  */
-export const serveFixedHud = (port: number) =>
+export const serveFixedHud = (
+  port: number,
+  factory: FactoryView = hudFactory,
+  plugins: ReadonlyArray<string> = DEFAULT_PLUGINS,
+) =>
   Effect.gen(function* () {
     const world = yield* Effect.acquireRelease(
       Effect.sync(() => scratchWorld("atlas")),
@@ -91,13 +100,13 @@ export const serveFixedHud = (port: number) =>
       yield* store`INSERT INTO logs (item_id, message) VALUES (${selectedTask.key}, ${"The review asks whether to wait for the server's ready message or open the connection immediately and retry. The caller needs a clear error when the server exits before it answers."})`;
     }).pipe(Effect.provide(sql));
     const replaced: Record<string, PluginDefinition<any>> = {
-      "foreman-client": fixedForeman,
+      "foreman-client": fixedForeman(factory),
       "agent-attention": fixedAttention,
       "foreman-tracker": foremanTrackerOn(idleFleet, noQuota, sql, testLoginsLayer),
       "foreman-ladder": foremanLadderOn(sql, testLoginsLayer),
     };
     const host = yield* makePluginHost;
-    for (const name of DEFAULT_PLUGINS) {
+    for (const name of plugins) {
       yield* host.load(replaced[name] ?? (yield* definitionOf(name, "ws://127.0.0.1:1/rpc")));
     }
     yield* Effect.forkScoped(Layer.launch(pluginServer(host, port)));
