@@ -485,28 +485,6 @@ export default class Foreman extends View {
     });
   }
 
-  // Runs each command in turn, stopping at the first refusal: one action that
-  // writes several settings, such as a drop that sets a task's own mode for
-  // every held step.
-  actEach(commands, cx, after) {
-    this.busy = true;
-    this.problem = null;
-    cx.notify();
-    cx.spawn(async (cx) => {
-      let code = 0;
-      for (const args of commands) {
-        const result = await this.foreman(args);
-        if (result.code !== 0) {
-          this.problem = refusalOf(result);
-          code = result.code;
-          break;
-        }
-      }
-      this.busy = false;
-      after(code === 0, cx);
-    });
-  }
-
   // Runs save or discard on the project's pipeline draft, or on the open
   // composite definition draft. A refusal changed nothing, so the draft stays
   // on screen with the refusal above it: a reading would clear the refusal it answers.

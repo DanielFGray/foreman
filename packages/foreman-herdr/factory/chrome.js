@@ -148,9 +148,9 @@ export const fleetChip = (hud, connection) => {
       };
     default:
       return {
-        text: "idle",
-        tone: "idle",
-        tip: "The fleet is idle: every step is off at every level, so nothing starts.",
+        text: "unknown",
+        tone: "muted",
+        tip: `The dispatcher reported an unknown state (${String(dispatcher.state)}).`,
       };
   }
 };

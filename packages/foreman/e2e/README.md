@@ -10,7 +10,7 @@ bun src/main.ts ladder list         # opens the store once, which migrates it
 sqlite3 "$TASKS_DB" < e2e/registry.sql
 export FOREMAN_POLICY=/tmp/foreman-e2e-policy.json
 bun src/main.ts policy slots 1
-bun src/main.ts policy set author on   # and review, land: what the run should prove
+bun src/main.ts policy fallback 1     # the rig grants the task through fallback
 export FOREMAN_CONFIG=$PWD/e2e/config.jsonc FOREMAN_STATE=/tmp/foreman-e2e-state.json
 bun src/main.ts serve
 ```

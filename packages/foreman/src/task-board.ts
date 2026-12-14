@@ -8,8 +8,9 @@
  * to the adapter its tracker has. What a project's tracker can do is read off
  * that adapter (`Tracker.supports`), never listed here. A dispatch is
  * `dispatchQueued`, the verb `foreman dispatch` runs: the operator's override,
- * which does not obey the step modes. `hold` says what a dispatch would
- * override, from the policy's own mode lookup, so a front end can ask first.
+ * which does not obey a pause. `hold` says what pause a dispatch would
+ * override, from the dispatcher's own pause lookup, so a front end can ask
+ * first.
  */
 import { Context, Effect, FileSystem, Layer, Option, Schema as S, SubscriptionRef } from "effect";
 import { SqlClient } from "effect/sql";
@@ -161,7 +162,7 @@ export class TaskBoard extends Context.Service<TaskBoard>()("TaskBoard", {
 
     /**
      * Starts the task's author now: the verb `foreman dispatch` runs, the
-     * operator's override. It ignores the step modes and pauses (a full fleet
+     * operator's override. It ignores fleet and project pauses (a full fleet
      * still refuses); `hold` is how a front end learns what it overrides.
      */
     const dispatch = (task: string) =>
@@ -172,10 +173,10 @@ export class TaskBoard extends Context.Service<TaskBoard>()("TaskBoard", {
       }).pipe(Effect.provide(Dispatcher.Default), Effect.provideContext(needs), failing);
 
     /**
-     * What the policy holds a queued task's next step with, as a sentence
-     * ("the author step is ask for this task"), or none when its steps are on
-     * or the task is not queued. Read through the dispatcher's own mode lookup
-     * (`holdOf`), the one the tick plans with.
+     * What pause holds a queued task, as a sentence ("the project is paused" or
+     * "the fleet is paused"), or none when nothing pauses it or the task is not
+     * queued. Read through the dispatcher's own lookup (`holdOf`), the one the
+     * tick plans with.
      */
     const hold = (task: string) =>
       Effect.gen(function* () {

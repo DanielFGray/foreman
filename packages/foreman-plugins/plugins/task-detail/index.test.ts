@@ -229,7 +229,7 @@ describe("the task detail panel", () => {
     }
   });
 
-  test("the status offers move a task and dispatch it past a held step, through the real board", async () => {
+  test("the status offers move a task and dispatch it past a pause, through the real board", async () => {
     const scope = Scope.makeUnsafe();
     try {
       const board = await boardOn(scope);
