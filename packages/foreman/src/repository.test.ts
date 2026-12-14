@@ -921,6 +921,31 @@ describe("Repository in branch mode", () => {
     }
   });
 
+  test("names a checked-out task branch with no upstream in the project hold", async () => {
+    const { here, sh } = await checkout();
+    const repo = ofCheckout(here);
+    try {
+      await repo.checkoutBranch();
+      await sh("branch", "--unset-upstream", task);
+
+      expect(await repo.isFree()).toEqual({
+        _tag: "Held",
+        reason: "busy",
+        branch: task,
+        detail: `${task} records no branch it lands on: set one with git branch --set-upstream-to=<branch> ${task}; it is checked out here, so other work waits until it lands or ends`,
+      });
+      expect(await repo.branches()).toMatchObject([
+        {
+          branch: task,
+          targetError: `${task} records no branch it lands on: set one with git branch --set-upstream-to=<branch> ${task}`,
+        },
+      ]);
+    } finally {
+      await rm(here, { recursive: true, force: true });
+      await rm(`${here}.grounds`, { recursive: true, force: true });
+    }
+  });
+
   test("a landing holds while the task branch has uncommitted edits, and stays on it", async () => {
     const { here, sh, head } = await checkout();
     const repo = ofCheckout(here);

@@ -200,7 +200,13 @@ export const makeSettle = Effect.gen(function* () {
     // to read an empty diff. So the task goes back to the queue, which is
     // where unfinished work belongs.
     yield* Effect.forEach(
-      current.unbacked.filter(({ task }) => pipelineOf(task) !== undefined),
+      current.unbacked.filter(
+        ({ task }) =>
+          pipelineOf(task) !== undefined &&
+          !current.held.some(
+            (hold) => hold.project === task.project && hold.reason === "unreadable",
+          ),
+      ),
       ({ task, kind }) =>
         Effect.gen(function* () {
           yield* retryAttempt(
