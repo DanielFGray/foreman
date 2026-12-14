@@ -45,6 +45,11 @@ const BOUNDARIES: ReadonlyArray<Boundary> = [
     owners: ["quota.ts"],
   },
   {
+    name: "docker runs only in test-world.ts",
+    pattern: /["']docker["']/,
+    owners: ["test-world.ts"],
+  },
+  {
     name: "node's process API is not used: Bun spawns",
     pattern: /node:child_process|["']child_process["']/,
     owners: [],
