@@ -239,10 +239,18 @@ const local = Effect.gen(function* () {
   yield* Effect.retry(listening(localPort), Schedule.spaced("100 millis")).pipe(
     Effect.timeout("30 seconds"),
   );
-  const { waits, values } = yield* firstTwo(localPort);
+  const first = yield* firstTwo(localPort);
   console.log(
-    `local: first Factory reading in ${ms(waits[0] ?? 0)}, second in ${ms(waits[1] ?? 0)}; ` +
-      `bodies ~${values.map((value) => JSON.stringify(value).length).join(" and ")} bytes`,
+    `local: first client: reading 1 in ${ms(first.waits[0] ?? 0)}, reading 2 in ` +
+      `${ms(first.waits[1] ?? 0)}; bodies ` +
+      `~${first.values.map((value) => JSON.stringify(value).length).join(" and ")} bytes`,
+  );
+  // A second client joins the server the first one warmed: the same reading
+  // must not compute again.
+  const second = yield* firstTwo(localPort);
+  console.log(
+    `local: second client on the warm server: reading 1 in ${ms(second.waits[0] ?? 0)}, ` +
+      `reading 2 in ${ms(second.waits[1] ?? 0)}`,
   );
   yield* Fiber.interrupt(server).pipe(Effect.ignore);
   yield* Effect.sync(() => wipeScratch(copied));

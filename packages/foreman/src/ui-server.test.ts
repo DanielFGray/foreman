@@ -317,7 +317,7 @@ describe("sharedFactory", () => {
       sharedFactory(() =>
         Effect.gen(function* () {
           yield* Effect.sleep("50 millis");
-          return yield* Effect.fail(new Refused({ detail: "the tracker did not answer" }));
+          return yield* new Refused({ detail: "the tracker did not answer" });
         }),
       ),
     );
