@@ -149,6 +149,26 @@ describe("foreman schedule add", () => {
   });
 
   test("lists both actions", async () => {
+    // Its own file, not one the earlier tests in this file wrote: a test run
+    // filtered to this name still has both schedules to list.
+    writeFileSync(
+      policyPath,
+      JSON.stringify({
+        projects: {
+          demo: {
+            schedules: [
+              { name: "nightly", every: { cron: "0 9 * * 1-5" }, command: "bun run test" },
+              {
+                name: "retro",
+                every: { landed: 2 },
+                title: "Retro: {{ project }}",
+                template: "retro.md",
+              },
+            ],
+          },
+        },
+      }),
+    );
     const printed: string[] = [];
     const exit = await Effect.runPromiseExit(
       Command.runWith(scheduleCommand, { version: "test" })(["list", "--json", "demo"]).pipe(
