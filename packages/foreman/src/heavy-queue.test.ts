@@ -159,7 +159,7 @@ describe("withHeavySlot", () => {
     });
     expect(shares).toHaveLength(2);
     expect(new Set(shares.flat()).size).toBe(allowed.length);
-    expect(shares.flat().sort((left, right) => left - right)).toEqual(allowed);
+    expect(shares.flat().sort((left, right) => left - right)).toEqual([...allowed]);
   });
 
   test("a held slot leaves the wrapped argv unchanged", async () => {
