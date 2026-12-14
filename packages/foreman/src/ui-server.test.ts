@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { Settings } from "./config.ts";
 import { EMPTY_FLEET, Dispatcher } from "./dispatcher/index.ts";
 import { Fleet, type Worker } from "./fleet.ts";
-import { FleetError, PathsError } from "./errors.ts";
+import { FleetError, PathsError, Refused } from "./errors.ts";
 import { publishedOf } from "./published.ts";
 import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { Records } from "./records.ts";
@@ -37,7 +37,7 @@ import { newRunFor } from "./run-record.ts";
 import { type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 import { GRAPH_STATUSES } from "./pipeline-graph-view.ts";
-import { blockedTasks } from "./factory.ts";
+import { blockedTasks, factoryOf } from "./factory.ts";
 import type { TaskState } from "tasks/item";
 import { Paths, resolve } from "./paths.ts";
 import { offlineHost } from "./offline-host.ts";
@@ -48,6 +48,7 @@ import {
   ReadingsRef,
   resolvePageEntrypoint,
   serveGate,
+  sharedFactory,
   uiHandlersLayer,
   uiRoutesLayer,
   uiHosts,
@@ -279,6 +280,162 @@ describe("uiHosts", () => {
   test("is empty when unset, and splits a comma list with spaces and empties dropped", () => {
     expect(read(undefined)).toEqual([]);
     expect(read(" a.ts.net , ,b.ts.net:8443")).toEqual(["a.ts.net", "b.ts.net:8443"]);
+  });
+});
+
+describe("sharedFactory", () => {
+  const readingA = publishedOf(EMPTY_FLEET, Option.none());
+  const readingB = publishedOf(EMPTY_FLEET, Option.some({ state: "paused" as const }));
+
+  test("one computation per reading, shared by everyone who asks for it", async () => {
+    let computes = 0;
+    const shared = await Effect.runPromise(
+      sharedFactory((reading) =>
+        Effect.gen(function* () {
+          computes += 1;
+          // fixed wait: holds the computation open so the second asker joins it
+          yield* Effect.sleep("50 millis");
+          return factoryOf(reading, []);
+        }),
+      ),
+    );
+    const both = await Effect.runPromise(
+      Effect.all([shared(readingA), shared(readingA)], { concurrency: 2 }).pipe(Effect.scoped),
+    );
+    expect(computes).toBe(1);
+    expect(both[0]?.paused).toBe(both[1]?.paused);
+
+    // A different reading computes, and the memo holds only the latest one, so
+    // the first reading computes again.
+    await Effect.runPromise(shared(readingB).pipe(Effect.scoped));
+    expect(computes).toBe(2);
+    await Effect.runPromise(shared(readingA).pipe(Effect.scoped));
+    expect(computes).toBe(3);
+  });
+
+  test("a computation that fails ends the waiters, and the next asker computes again", async () => {
+    let computes = 0;
+    const shared = await Effect.runPromise(
+      sharedFactory(() =>
+        Effect.gen(function* () {
+          computes += 1;
+          // fixed wait: holds the computation open so the second asker joins it
+          yield* Effect.sleep("50 millis");
+          return yield* new Refused({ detail: "the tracker did not answer" });
+        }),
+      ),
+    );
+    const failed = await Effect.runPromise(
+      Effect.all([shared(readingA).pipe(Effect.exit), shared(readingA).pipe(Effect.exit)], {
+        concurrency: 2,
+      }).pipe(Effect.scoped),
+    );
+    expect(failed[0]?._tag).toBe("Failure");
+    expect(failed[1]?._tag).toBe("Failure");
+    // A computation that did not succeed is not memoised: the next asker
+    // computes again instead of reading the same failure forever.
+    const again = await Effect.runPromise(shared(readingA).pipe(Effect.exit, Effect.scoped));
+    expect(again._tag).toBe("Failure");
+    expect(computes).toBe(2);
+  });
+
+  test("an asker that leaves mid-computation does not end the others' wait", async () => {
+    let computes = 0;
+    const shared = await Effect.runPromise(
+      sharedFactory((reading) =>
+        Effect.gen(function* () {
+          computes += 1;
+          // fixed wait: the first asker leaves while this computation runs
+          yield* Effect.sleep("200 millis");
+          return factoryOf(reading, []);
+        }),
+      ),
+    );
+    const both = await Effect.runPromise(
+      Effect.gen(function* () {
+        const first = yield* shared(readingA).pipe(Effect.forkChild);
+        const second = yield* shared(readingA).pipe(Effect.forkChild);
+        // fixed wait: lets the second asker join the first's computation
+        yield* Effect.sleep("50 millis");
+        yield* Fiber.interrupt(first);
+        const third = yield* shared(readingA).pipe(Effect.forkChild);
+        return yield* Effect.all([Fiber.join(second), Fiber.join(third)], { concurrency: 2 });
+      }).pipe(Effect.scoped),
+    );
+    expect(computes).toBe(1);
+    expect(both[0]?.paused).toBe(both[1]?.paused);
+  });
+});
+
+/**
+ * A reading with one registered project, so a full factory differs from the
+ * primed one by the blocked token `ts-b` the seeded store holds.
+ */
+const graphpReading = () => ({
+  ...publishedOf(EMPTY_FLEET, Option.none()),
+  projects: ["graphp"].map((name) => ({
+    name,
+    directory: checkout,
+    heldSteps: [],
+    tracker: "tasks" as const,
+    repo: null,
+    unreachable: null,
+    steps: stepModesFor(DEFAULT_POLICY, name),
+  })),
+});
+
+/** The tracker that counts each read, so a test sees how many computations a reading costs. */
+const countedTracker = (reads: { list: number; dependencies: number }) =>
+  Layer.effect(
+    Tracker,
+    Effect.gen(function* () {
+      const inner = yield* Tracker;
+      return Tracker.of({
+        ...inner,
+        list: (input) => {
+          reads.list += 1;
+          return inner.list(input);
+        },
+        dependencies: (project) => {
+          reads.dependencies += 1;
+          return inner.dependencies(project);
+        },
+      });
+    }),
+  );
+
+describe("Factory stream shares one computation between clients", () => {
+  const reads = { list: 0, dependencies: 0 };
+  const runtime = ManagedRuntime.make(
+    uiHandlersLayer.pipe(
+      Layer.provideMerge(fixedReadings),
+      // The counted tracker needs the inner one the services provide, and the
+      // handlers must read through it, so it sits between them.
+      Layer.provideMerge(countedTracker(reads)),
+      Layer.provide(servicesFor(Paths.layer)),
+    ),
+  );
+  afterAll(() => runtime.dispose());
+
+  test("two concurrent Factory subscribers cost one computation of a reading", async () => {
+    reads.list = 0;
+    reads.dependencies = 0;
+    const values = await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        const readings = yield* ReadingsRef;
+        yield* SubscriptionRef.set(readings, graphpReading());
+        const first = client.Factory().pipe(Stream.take(2), Stream.runCollect);
+        const second = client.Factory().pipe(Stream.take(2), Stream.runCollect);
+        return yield* Effect.all([first, second], { concurrency: 2 }).pipe(
+          Effect.timeout(HANG_GUARD),
+        );
+      }).pipe(Effect.scoped),
+    );
+    expect(values[0]?.at(-1)?.boxes[0]?.tokens.some((token) => token.key === "ts-b")).toBe(true);
+    expect(values[1]?.at(-1)?.boxes[0]?.tokens.some((token) => token.key === "ts-b")).toBe(true);
+    expect(reads.list).toBe(1);
+    expect(reads.dependencies).toBe(1);
   });
 });
 
@@ -530,6 +687,45 @@ describe("UiContract handlers", () => {
       }).pipe(Effect.scoped),
     );
     expect(Option.map(first, (factory) => factory.lanes[0])).toEqual(Option.some("blocked"));
+  });
+
+  test("Factory stream sends the floor at once, then the full factory with its blocked tokens", async () => {
+    const values = await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        const readings = yield* ReadingsRef;
+        yield* SubscriptionRef.set(readings, graphpReading());
+        return yield* client
+          .Factory()
+          .pipe(Stream.take(2), Stream.runCollect, Effect.timeout(HANG_GUARD));
+      }).pipe(Effect.scoped),
+    );
+    expect(values.length).toBe(2);
+    // The first reading is the floor as the reading alone draws it: no blocked
+    // tokens, so a page draws its boxes without waiting for the tracker.
+    expect(values[0]?.boxes[0]?.tokens.some((token) => token.key === "ts-b")).toBe(false);
+    expect(values[0]?.heavy.slots).toBeDefined();
+    // The full factory follows, with the task that waits for an unfinished one.
+    const blocked = values[1]?.boxes[0]?.tokens.find((token) => token.key === "ts-b");
+    expect(blocked?.lane).toBe("blocked");
+    expect(blocked?.waitsFor.map((waits) => waits.key)).toEqual(["ts-a"]);
+  });
+
+  test("Factory stream sends two concurrent clients the same values", async () => {
+    const values = await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        const readings = yield* ReadingsRef;
+        yield* SubscriptionRef.set(readings, graphpReading());
+        const first = client.Factory().pipe(Stream.take(2), Stream.runCollect);
+        const second = client.Factory().pipe(Stream.take(2), Stream.runCollect);
+        return yield* Effect.all([first, second], { concurrency: 2 }).pipe(
+          Effect.timeout(HANG_GUARD),
+        );
+      }).pipe(Effect.scoped),
+    );
+    expect(JSON.stringify(values[0]?.at(-1))).toBe(JSON.stringify(values[1]?.at(-1)));
+    expect(values[0]?.at(-1)?.boxes[0]?.tokens.some((token) => token.key === "ts-b")).toBe(true);
   });
 
   test("Doctor stream sends the checks `foreman doctor` prints", async () => {
