@@ -43,7 +43,7 @@ const everyLanded = Flag.Int("every-landed").pipe(
 
 const cron = Flag.String("cron").pipe(
   Flag.withDescription(
-    "Fire at this 5-field cron time (local clock: `0 9 * * 1-5` at 09:00 weekdays); a missed firing runs once on the next tick",
+    "Fire at this 5-field cron time (local clock: `0 9 * * 1-5` at 09:00 weekdays); a missed firing runs once on the next tick, and the first tick after adding runs the command at once for the latest past slot, however old",
   ),
   Flag.optional,
 );

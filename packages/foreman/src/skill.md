@@ -133,7 +133,9 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
   proposed edits with `foreman add -p <project> --proposed`. A clock schedule
   runs its command in the project's checkout through the heavy queue and files
   a task only when it fails: `foreman schedule add <project> nightly --cron "0 9 * * *" --command "make test"`.
-  Give a cadence and one action; the two actions refuse each other's flags.
+  A missed firing runs once on the next tick; the first tick after adding runs
+  the command at once for the latest past slot. Give a cadence and one action;
+  the two actions refuse each other's flags.
 - Sending a reviewer to a finished task, and landing an approved branch, both
   wait for the policy. `foreman policy set land on --scope <id>` lands one.
 - A step set to `ask` stops at its task and waits. `foreman wait --asks` tells

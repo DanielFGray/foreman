@@ -118,6 +118,14 @@ expression (February 29) is found across the years between. A cron expression
 no calendar minute satisfies (`0 9 30 2 *`) is never due; the tick logs it
 and moves on.
 
+A schedule with no rows owes its latest past slot, however old it is: the
+first tick after `foreman schedule add` runs the command at once for that
+slot — `0 3 * * *` added at 14:00 runs the morning's 3 o'clock slot
+immediately — and from then on each slot fires at its time. The ledger keeps
+no start marker, so "has never fired" and "was off while slots passed" read
+the same; a first tick that waited for the *next* slot instead would need
+one.
+
 An unfinished row never holds: one serve holds the serve lock and the
 dispatcher's one fiber runs ticks serially, so while a tick reads, no row
 anywhere can be mid-run — an unfinished row can only be a claim whose

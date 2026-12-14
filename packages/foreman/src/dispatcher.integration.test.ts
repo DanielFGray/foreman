@@ -6055,6 +6055,21 @@ describe("Dispatcher clock schedules", () => {
     ]);
   });
 
+  test("a new schedule's first tick runs its latest past slot, however old", async () => {
+    withClockSchedule("echo clock ran", "0 9 29 2 *", "clock-first");
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    const firings = await Effect.runPromise(clockFirings("clock-first"));
+    expect(firings).toHaveLength(1);
+    expect(firings[0]).toMatchObject({ exit_code: 0, ended_at: expect.any(String) });
+    // The slot it ran is the latest February 29 at or before the clock, years
+    // old: the ledger keeps no start marker, so a schedule with no rows owes
+    // its latest past slot like any missed one.
+    const expected = slotAtOrBefore("0 9 29 2 *", new Date(0))!.toISOString();
+    expect(firings[0]?.slot_at).toBe(expected);
+    expect(Date.parse(expected)).toBeLessThan(0);
+  });
+
   test("a tracker that refuses the filing loses no report", async () => {
     withClockSchedule("echo the probe says boom >&2; exit 3", "* * * * *", "clock-report-retry");
     const world = new World();
