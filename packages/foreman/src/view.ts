@@ -588,7 +588,6 @@ const targetRedRow = (project: string, output: string): ColumnRow => {
     reason: undefined,
     unreviewed: undefined,
     stale: undefined,
-    ask: undefined,
     cause: undefined,
     provider: undefined,
     preview: undefined,
