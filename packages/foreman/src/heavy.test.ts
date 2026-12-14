@@ -7,8 +7,10 @@ import { Policy } from "./policy.ts";
 import { scratchStore } from "./scratch-store.ts";
 import {
   heavyRow,
+  cpusForSlot,
   holderText,
   parseHolder,
+  parseCpuList,
   parseTicket,
   scopeUnit,
   slotFile,
@@ -42,6 +44,26 @@ describe("slotOrder", () => {
   test("tries slots that look free before slots with a live holder", () => {
     expect(slotOrder(3, new Set([0]))).toEqual([1, 2, 0]);
     expect(slotOrder(2, new Set())).toEqual([0, 1]);
+  });
+});
+
+describe("CPU shares", () => {
+  test("parses the kernel CPU list format", () => {
+    expect(parseCpuList("0-2,5,7-8")).toEqual([0, 1, 2, 5, 7, 8]);
+  });
+
+  test("gives each slot a disjoint, even share, with remainder CPUs first", () => {
+    const cpus = [2, 4, 6, 8, 10];
+    const shares = [0, 1].map((slot) => cpusForSlot(cpus, 2, slot));
+    expect(shares).toEqual([
+      [2, 4, 6],
+      [8, 10],
+    ]);
+    expect(new Set(shares.flat()).size).toBe(cpus.length);
+  });
+
+  test("rejects more slots than available CPUs", () => {
+    expect(() => cpusForSlot([0, 1], 3, 0)).toThrow("2 available CPUs");
   });
 });
 

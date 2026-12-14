@@ -27,6 +27,38 @@ export const slotOrder = (slots: number, held: ReadonlySet<number>): ReadonlyArr
   return [...all.filter((slot) => !held.has(slot)), ...all.filter((slot) => held.has(slot))];
 };
 
+/** Parses Linux's comma-separated CPU list, including ranges from Cpus_allowed_list. */
+export const parseCpuList = (text: string): ReadonlyArray<number> => {
+  const cpus = text.split(",").flatMap((part) => {
+    const range = /^(\d+)(?:-(\d+))?$/.exec(part);
+    if (range === null) return [];
+    const first = Number(range[1]);
+    const last = Number(range[2] ?? range[1]);
+    return Number.isSafeInteger(first) && Number.isSafeInteger(last) && last >= first
+      ? Array.from({ length: last - first + 1 }, (_, index) => first + index)
+      : [];
+  });
+  return [...new Set(cpus)].sort((a, b) => a - b);
+};
+
+/** The contiguous, disjoint share of available CPUs assigned to one heavy slot. */
+export const cpusForSlot = (
+  cpus: ReadonlyArray<number>,
+  slots: number,
+  slot: number,
+): ReadonlyArray<number> => {
+  if (slots < 1 || slot < 0 || slot >= slots || cpus.length < slots) {
+    throw new RangeError(
+      `cannot assign slot ${slot} of ${slots} across ${cpus.length} available CPUs`,
+    );
+  }
+  const base = Math.floor(cpus.length / slots);
+  const extra = cpus.length % slots;
+  const size = base + (slot < extra ? 1 : 0);
+  const start = slot * base + Math.min(slot, extra);
+  return cpus.slice(start, start + size);
+};
+
 /**
  * How a command that holds a slot is started: the environment that tells a
  * nested heavy call it already has one, and the argv that puts the command in

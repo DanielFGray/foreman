@@ -34,6 +34,14 @@ stdin) holds the lock. The lock ends when foreman closes the pipe or dies, and
 the command never inherits the lock's descriptor, so a process the command
 leaves running does not keep the slot.
 
+When a slot starts, foreman reads the CPUs allowed to its own process and splits
+that set into N disjoint shares, where N is the current slot count. It starts
+the command with `taskset` on that slot's share. Child processes inherit this
+scheduler affinity, so runtimes such as Bun, Node and Go size their worker pools
+to the share. The assignment stays fixed for the run; idle slot CPUs stay idle.
+The host must have at least as many allowed CPUs as slots. If it does not,
+foreman reports an assignment error instead of starting an unpinned command.
+
 Order is first in, first out. A waiter writes a ticket
 (`foreman-heavy/queue/<millisecond stamp>-<pid>-<random>`) before its first
 attempt, and only the oldest ticket whose process lives may try the slots. A
