@@ -5810,13 +5810,24 @@ describe("Dispatcher clock schedules", () => {
   const checkout = mkdtempSync(join(tmpdir(), "foreman-clock-"));
   const heavyRuntime = mkdtempSync(join(tmpdir(), "foreman-clock-heavy-"));
   const operatorRuntime = process.env["XDG_RUNTIME_DIR"];
+  // A suite run through foreman heavy inherits FOREMAN_HEAVY_HELD, which
+  // would run the schedule's command outside the queue it is proving: the
+  // dispatcher this test stands in for holds no slot.
+  const operatorHeld = ["FOREMAN_HEAVY_HELD", "HEAVY_RUN_LOCK_HELD"].map(
+    (key) => [key, process.env[key]] as const,
+  );
 
   beforeAll(() => {
     process.env["XDG_RUNTIME_DIR"] = heavyRuntime;
+    for (const [key] of operatorHeld) delete process.env[key];
   });
   afterAll(() => {
     if (operatorRuntime === undefined) delete process.env["XDG_RUNTIME_DIR"];
     else process.env["XDG_RUNTIME_DIR"] = operatorRuntime;
+    for (const [key, value] of operatorHeld) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(checkout, { recursive: true, force: true });
     rmSync(heavyRuntime, { recursive: true, force: true });
   });
