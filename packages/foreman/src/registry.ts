@@ -214,12 +214,6 @@ export class Registry extends Context.Service<Registry>()("Registry", {
       }));
     }).pipe(storeStep("reading the ladder's record"));
 
-    /** Every model id the registry knows, for drift checks. */
-    const knownModels = Effect.gen(function* () {
-      const rows = yield* sql`SELECT model FROM models`.pipe(Effect.flatMap(rowsOf(ModelIdRow)));
-      return new Set(rows.map((row) => row.model)) as ReadonlySet<string>;
-    }).pipe(storeStep("reading the models"));
-
     /** Every model the registry knows, by model id. */
     const readModels = Effect.gen(function* () {
       const rows =
@@ -583,7 +577,6 @@ export class Registry extends Context.Service<Registry>()("Registry", {
     return {
       readLadder,
       readStatus,
-      knownModels,
       readModels,
       poolOf,
       addModel,
@@ -619,9 +612,6 @@ export const readLadder = Registry.use((registry) => registry.readLadder);
 
 /** The ladder joined to `model_status`, for `foreman ladder` to print. */
 export const readStatus = Registry.use((registry) => registry.readStatus);
-
-/** Every model id the registry knows, for drift checks. */
-export const knownModels = Registry.use((registry) => registry.knownModels);
 
 /** Every model the registry knows, by model id. */
 export const readModels = Registry.use((registry) => registry.readModels);

@@ -8,6 +8,7 @@ import {
   exhausted,
   freeAt,
   breakOf,
+  goUsageFrom,
   pacedSeats,
   PACE_FLOOR_PERCENT,
   windowBreak,
@@ -356,6 +357,54 @@ describe("pace", () => {
     const hot = { onBreak, rungs: ["a"], reviewers: ["ra"] };
     const cool = { onBreak: undefined, rungs: ["b"], reviewers: ["rb"] };
     expect(pacedSeats([hot, cool])).toEqual({ author: new Set(["a"]), review: new Set(["ra"]) });
+  });
+});
+
+describe("goUsageFrom", () => {
+  const goReading = {
+    usage: {
+      rolling: { status: "ok", percent: 21, resetsAt: "2026-12-15T01:49:37.000Z" },
+      weekly: { status: "ok", percent: 31, resetsAt: "2026-12-21T00:00:00.000Z" },
+      monthly: { status: "ok", percent: 58, resetsAt: "2027-01-07T16:33:50.000Z" },
+    },
+  };
+
+  const read = (body: unknown) => Effect.runPromise(goUsageFrom("opencode go", body));
+
+  test("today's reading puts the monthly window about 23% into its 31-day cycle, on break", async () => {
+    // The window is the month from 7 Dec 16:33:50Z to 7 Jan 16:33:50Z; at
+    // 22:52:58Z on 14 Dec about 23% of it has passed, while 58% is spent.
+    const found = breakOf(await read(goReading), new Date("2026-12-14T22:52:58Z"));
+    const monthly = found?.windows.find((one) => one.window === "monthly");
+    expect(monthly?.usedPercent).toBe(58);
+    expect(monthly?.elapsedPercent).toBeCloseTo(23.43, 1);
+  });
+
+  test("every window carries the length opencode's Go page states", async () => {
+    expect((await read(goReading)).allowances.map((one) => [one.window, one.minutes])).toEqual([
+      ["rolling", 300],
+      ["weekly", 10080],
+      ["monthly", 31 * 24 * 60],
+    ]);
+  });
+
+  test("the monthly length follows the billing month, not a fixed 30 days", async () => {
+    // 7 Feb to 7 Mar is 28 days, so the same percent spent is a different pace.
+    const february = {
+      usage: {
+        monthly: { status: "ok", percent: 58, resetsAt: "2027-03-07T16:33:50.000Z" },
+      },
+    };
+    expect((await read(february)).allowances[0]?.minutes).toBe(28 * 24 * 60);
+  });
+
+  test("a window whose length opencode does not state stays unpaced", async () => {
+    const unknown = {
+      usage: { daily: { status: "ok", percent: 90, resetsAt: "2026-12-15T00:00:00.000Z" } },
+    };
+    const found = await read(unknown);
+    expect(found.allowances[0]?.minutes).toBeUndefined();
+    expect(breakOf(found, new Date("2026-12-14T22:52:58Z"))).toBeUndefined();
   });
 });
 

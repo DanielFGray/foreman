@@ -389,6 +389,67 @@ const GoUsage = S.Struct({
 const GoRefusal = S.Struct({ error: S.Struct({ message: S.String }) });
 
 /**
+ * The instant the monthly window opened: one billing month before `resetsAt`.
+ *
+ * opencode's Go page states that the monthly allowance resets every month of
+ * the billing cycle, and the endpoint states only the next reset. A calendar
+ * month is not a fixed number of minutes, so the duration comes from that pair:
+ * the same day and time one month earlier, clamped to the shorter month's last
+ * day. Nothing else states the cycle's start.
+ */
+const billingMonthStart = (resetsAt: Date): Date => {
+  const year = resetsAt.getUTCFullYear();
+  const month = resetsAt.getUTCMonth();
+  const day = resetsAt.getUTCDate();
+  const lastDayOfPrevious = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return new Date(
+    Date.UTC(
+      year,
+      month - 1,
+      Math.min(day, lastDayOfPrevious),
+      resetsAt.getUTCHours(),
+      resetsAt.getUTCMinutes(),
+      resetsAt.getUTCSeconds(),
+      resetsAt.getUTCMilliseconds(),
+    ),
+  );
+};
+
+/**
+ * The length of a Go window, as opencode's Go page states it.
+ *
+ * The usage endpoint answers `{ status, percent, resetsAt }` and no duration,
+ * so the plan's own page is the source: the rolling limit is five hours, the
+ * weekly limit resets on Monday at 00:00 UTC, and the monthly allowance resets
+ * every month of the billing cycle. A window the endpoint adds without a length
+ * stated here stays unpaced, so unknown room stays room.
+ */
+const goWindowMinutes = (window: string, resetsAt: Date): number | undefined => {
+  if (window === "rolling") return 5 * 60;
+  if (window === "weekly") return 7 * 24 * 60;
+  if (window === "monthly") {
+    return (resetsAt.getTime() - billingMonthStart(resetsAt).getTime()) / 60_000;
+  }
+  return undefined;
+};
+
+/** Reads the Go usage reply into allowances, each carrying the window's stated length. */
+export const goUsageFrom = (account: string, body: unknown): Effect.Effect<Usage, S.SchemaError> =>
+  Effect.gen(function* () {
+    const decoded = yield* S.decodeUnknownEffect(GoUsage)(body);
+    return {
+      account,
+      plan: undefined,
+      allowances: Object.entries(decoded.usage).map(([window, allowance]) => ({
+        window,
+        usedPercent: allowance.percent,
+        resetsAt: allowance.resetsAt,
+        minutes: goWindowMinutes(window, allowance.resetsAt),
+      })),
+    } satisfies Usage;
+  });
+
+/**
  * Go states a subscription's usage on the host that serves its models.
  *
  * One GET answers every window. The endpoint accepts any key of the account —
@@ -426,16 +487,7 @@ const goProbe = Effect.gen(function* () {
           permanent: true,
         });
       }
-      const decoded = yield* S.decodeUnknownEffect(GoUsage)(yield* response.json);
-      return {
-        account,
-        plan: undefined,
-        allowances: Object.entries(decoded.usage).map(([window, allowance]) => ({
-          window,
-          usedPercent: allowance.percent,
-          resetsAt: allowance.resetsAt,
-        })),
-      } satisfies Usage;
+      return yield* goUsageFrom(account, yield* response.json);
     }).pipe(Effect.mapError((cause) => asQuotaError(account, cause)));
 });
 

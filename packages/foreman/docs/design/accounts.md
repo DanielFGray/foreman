@@ -164,8 +164,9 @@ the ordinary rung is chosen again once the account resets.
   passes over a reviewer on break while another can read, because a review
   finishes work already paid for. A break is the account's own pace, not
   evidence about a model, so the task records nothing. A window whose length
-  the provider does not state has no pace, and neither has an unreadable
-  account: unknown room stays room. A usage wall is still a wall. The break is
+  neither its endpoint nor its provider's stated plan page gives has no pace,
+  and neither has an unreadable account: unknown room stays room. A usage wall
+  is still a wall. The break is
   read once per tick with the allowances (`breakOf`, `pacedSeats` in
   `src/quota.ts`; `Provider.onBreak`) and passed like `walled`. It is
   published on each account (`onBreak`), the quota column shows "on break
@@ -191,13 +192,19 @@ the ordinary rung is chosen again once the account resets.
 - **opencode go is one GET, opencode zen is nothing.** The go subscription
   answers `/zen/go/v1/usage`, and the endpoint accepts any key of the account —
   the allowance is the account's, not the key's — which is how a zen key reads
-  as go and the two get conflated. The zen account's quota is a pay-as-you-go
-  balance and per-model free tiers, and no path on the public host answers for
-  either (`/zen/v1/usage` is not served), so `opencode zen` is carried to the
-  quota view as `unreadable` and never gated: its seats always dispatch, and an
-  agent meets a genuinely exhausted balance itself. The same holds for every key
-  account, `github-copilot`, `openrouter` and `zai`: foreman reads no allowance
-  for them.
+  as go and the two get conflated. The endpoint states each window's percent and
+  next reset but not its length; opencode's Go page states the lengths the probe
+  puts back (`goUsageFrom`): the rolling limit is five hours, the weekly limit is
+  a week from Monday 00:00 UTC, and the monthly allowance is a billing-cycle
+  month, counted from the reset back to the same day one month earlier, so a
+  31-day cycle is paced as 31 days rather than a fixed 30. A window the endpoint
+  adds without a stated length stays unpaced. The zen account's quota is a
+  pay-as-you-go balance and per-model free tiers, and no path on the public host
+  answers for either (`/zen/v1/usage` is not served), so `opencode zen` is
+  carried to the quota view as `unreadable` and never gated: its seats always
+  dispatch, and an agent meets a genuinely exhausted balance itself. The same
+  holds for every key account, `github-copilot`, `openrouter` and `zai`:
+  foreman reads no allowance for them.
 - **A rung the allowance does not describe is marked `unmetered`.** A model on
   promotional access draws on a pool the account's percentage does not measure,
   so walling it on that percentage is the one false wall there is: work the
