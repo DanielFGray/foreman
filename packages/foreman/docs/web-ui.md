@@ -363,6 +363,3 @@ evil.example` from its own origin is refused.
   reading for every client (`scripts/first-reading.ts` measures the wait);
   a task that waits for an unfinished task in another project stands in its
   project's `blocked` lane with that blocker in `waitsFor`.
-- The `Factory` stream sends the factory of a fixed reading, and a task that
-  waits for an unfinished task in another project stands in its project's
-  `blocked` lane with that blocker in `waitsFor`.
