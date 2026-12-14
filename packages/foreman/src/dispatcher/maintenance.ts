@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { Cause, DateTime, Effect, Exit, Option } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import { store } from "tasks";
 import { Settings } from "../config.ts";
 import { runtimeDir, runCaptured, withHeavySlot } from "../heavy-queue.ts";
@@ -469,16 +469,16 @@ export const makeMaintenance = Effect.gen(function* () {
         signature: signature.key,
         detail: signature.detail,
         output: outputTail(result.output),
-      }).pipe(Effect.provide(store), Effect.exit);
-      const refusal = Exit.isFailure(recorded)
-        ? Cause.findErrorOption(recorded.cause)
-        : Option.none();
-      if (Option.isSome(refusal)) {
-        yield* Effect.logWarning(
-          `recording the ${schedule.name} firing of ${project.name} failed, so the next tick will run it again: ${refusal.value}`,
-        );
-        return;
-      }
+      }).pipe(
+        Effect.provide(store),
+        Effect.as(true),
+        Effect.catch((error) =>
+          Effect.logWarning(
+            `recording the ${schedule.name} firing of ${project.name} failed, so the next tick will run it again: ${error}`,
+          ).pipe(Effect.as(false)),
+        ),
+      );
+      if (!recorded) return;
       const filed = yield* fileFailure(project, schedule, signature, result.output).pipe(
         Effect.catch((error) =>
           Effect.logWarning(
