@@ -1403,7 +1403,6 @@ const nextReading = (n: number, terminals: Readonly<Record<string, string>> = {}
         column: "authoring" as const,
         url: null,
         pr: null,
-        modes: [],
         terminal,
         startedAt: null,
         runs: [],
