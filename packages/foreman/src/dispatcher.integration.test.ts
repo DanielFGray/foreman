@@ -210,6 +210,8 @@ class World {
   readonly unreachable = new Set<string>();
   /** Checkouts that are no longer on disk. */
   readonly absent = new Set<string>();
+  /** A repository whose foreman branch refs cannot be read this tick. */
+  branchReadError: string | undefined = undefined;
   /** The project's `scripts/verify`; absent, foreman files a task asking for one. */
   verify: string | undefined = "./scripts/verify";
   readonly removed: string[] = [];
@@ -643,7 +645,12 @@ class World {
       }),
     tip: (_directory: string, branch: string) =>
       Effect.succeed(this.movedTips.get(branch) ?? this.branches.get(branch)?.tip),
-    branches: () => Effect.succeed([...this.branches.values()]),
+    branches: () =>
+      this.branchReadError === undefined
+        ? Effect.succeed([...this.branches.values()])
+        : Effect.fail(
+            new RepositoryError({ directory: "/build/test", detail: this.branchReadError }),
+          ),
     remove: (_directory: string, branch: string) =>
       this.write("repository.remove", () => {
         this.removed.push(branch);
@@ -1309,6 +1316,31 @@ describe("Dispatcher tick", () => {
 
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
     expect(world.spawned).toEqual([[task.id, "author"]]);
+  });
+
+  test("does not settle an empty review handoff when branch refs are unreadable", async () => {
+    const task = item("ts-branches-unreadable", "in_progress", [], "test", [authorDone("cheap")]);
+    const world = new World(task);
+    world.workers.set(task.id, worker(task.id, "author", "settled"));
+    world.branchReadError = "cannot read refs";
+
+    const state = await Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(layerFor(world))),
+    );
+
+    expect(state.held).toContainEqual({
+      project: "test",
+      reason: "unreadable",
+      detail: "cannot read refs",
+    });
+    expect(rowsForView("held", state).find((row) => row.key === "test")?.detail).toBe(
+      "cannot read refs",
+    );
+    expect(world.tasks.get(task.id)?.status).toBe("in_progress");
+    expect(world.spawned).toEqual([]);
+    expect(world.removed).toEqual([]);
   });
 
   test("reviews an empty branch whose author found the trunk already satisfies it", async () => {
