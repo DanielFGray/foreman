@@ -2,6 +2,7 @@ import { Context, Effect, Layer, Option, Schema as S } from "effect";
 import { SqlClient } from "effect/sql";
 import { heavyEndedSince } from "./heavy-records.ts";
 import {
+  RED_TARGET_LABEL,
   Runs,
   Tasks,
   type Charge,
@@ -516,6 +517,14 @@ export const agentLog = (role: AgentRole, rung: Seat, agent: AgentIdentity): str
  */
 export const isResearch = (item: { readonly labels: ReadonlyArray<string> }): boolean =>
   item.labels.includes(RESEARCH);
+
+/**
+ * Whether a task was filed to make a red landing target green. The red is its
+ * job, so its landing is proved however red the target is, and a merge that
+ * is still red is its own failure.
+ */
+export const fixesRedTarget = (item: { readonly labels: ReadonlyArray<string> }): boolean =>
+  item.labels.includes(RED_TARGET_LABEL);
 
 /**
  * Salvage work in a project's own checkout, which only the operator starts.

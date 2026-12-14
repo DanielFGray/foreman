@@ -26,9 +26,25 @@ const holdsWork = (directory: string, branch: string) =>
 // at $XDG_DATA_HOME/foreman/verify/<project> and nothing makes that first.
 const groundFor = (directory: string) => `${directory}.grounds/verify`;
 
-const merge = (directory: string, branch: string, verify?: string, message = `Merge ${branch}`) =>
+const merge = (
+  directory: string,
+  branch: string,
+  verify?: string,
+  message = `Merge ${branch}`,
+  red?: string,
+) =>
   run((repository) =>
-    repository.merge(directory, branch, branch, verify, groundFor(directory), message, "merge"),
+    repository.merge(
+      directory,
+      branch,
+      branch,
+      verify,
+      groundFor(directory),
+      message,
+      "merge",
+      undefined,
+      red,
+    ),
   );
 
 const setup = (directory: string) => run((repository) => repository.setup(directory));
@@ -342,6 +358,59 @@ describe("Repository", () => {
       _tag: "Merged",
       verified: true,
     });
+  });
+
+  // A red target is a fact about one commit. Named as red, a target still at
+  // that commit is not proved again, which is three suite runs saved; a branch
+  // it already contains still completes, and a target that moves is proved.
+  test("does not prove a merge onto a target still at the tip named red", async () => {
+    const counter = join(tmpdir(), `foreman-still-red-${process.pid}.count`);
+    await rm(counter, { force: true });
+    const verify = `printf x >> ${counter}; test ! -f stillred`;
+    const runs = async () =>
+      (await Bun.file(counter).exists()) ? (await Bun.file(counter).text()).length : 0;
+    const tip = async () => (await git("rev-parse", "HEAD")).stdout.toString().trim();
+
+    const base = (await git("branch", "--show-current")).stdout.toString().trim();
+    await writeFile(join(directory, "stillred"), "boom\n");
+    await git("add", "stillred");
+    await git("commit", "-qm", "the target fails by itself");
+    await git("checkout", "-qb", "waits-red");
+    await writeFile(join(directory, "waits-red.txt"), "fine\n");
+    await git("add", "waits-red.txt");
+    await git("commit", "-qm", "waits on the red");
+    await git("checkout", "-q", base);
+    await git("branch", "contained-red", base);
+    const redTip = await tip();
+
+    expect(await merge(directory, "waits-red", verify)).toMatchObject({
+      _tag: "Red",
+      base: redTip,
+    });
+    expect(await runs()).toBe(3);
+
+    expect(await merge(directory, "waits-red", verify, undefined, redTip)).toEqual({
+      _tag: "StillRed",
+      base: redTip,
+    });
+    expect(await merge(directory, "contained-red", verify, undefined, redTip)).toEqual({
+      _tag: "Present",
+    });
+    expect(await runs()).toBe(3);
+
+    // The target moves, still red: the landing is proved again.
+    await writeFile(join(directory, "moved.txt"), "moved\n");
+    await git("add", "moved.txt");
+    await git("commit", "-qm", "the target moves");
+    expect(await merge(directory, "waits-red", verify, undefined, redTip)).toMatchObject({
+      _tag: "Red",
+      base: await tip(),
+    });
+    expect(await runs()).toBe(6);
+
+    await git("rm", "-q", "stillred");
+    await git("commit", "-qm", "the target is green again");
+    await rm(counter, { force: true });
   });
 
   // The baseline is what the whole fleet waits out: the tick is one fiber, so

@@ -89,16 +89,21 @@ that is still red is its own failure: it goes back to its author like `Broke`,
 with what the merged tree printed, so the author sees what is still failing.
 
 **A held landing waits on the target's tip, not on the tick.** The redness is a
-fact about one commit of the target, and every merge onto that commit fails the
-same way. So a landing held on it is not proved again — three suite runs on the
-one fiber — while the target's tip is the commit it was red at; the plan still
-names the landing every tick, and the hold is restated without a run. The fix
-task is the exception, because its merge is the one expected to turn the target
-green. A target that moves — the fix landing, or the operator committing — is
-what releases the held landings: each is proved again in order, and lands once
-the merged tree passes. A red spell therefore costs one proof to learn the red,
-then one per fix attempt and one per target move. The record is in memory, so a
-restarted dispatcher learns the red once more.
+fact about one commit of the target, and almost every merge onto that commit
+stays red. So once a landing finds the target red, no landing but the fix
+task's is proved again — three suite runs on the one fiber — while the target's
+tip is that commit: `merge` is told the red tip, and a target still at it
+answers `StillRed` without a run. The plan still names each held landing every
+tick, and the hold is restated in silence. The trade is that a branch which
+would happen to turn the target green waits as well; the fix task is the path
+for that, so its merge is always proved. `StillRed` is asked after `Present`,
+so a branch the target already contains still completes. A target that moves —
+the fix landing, or the operator committing — releases the held landings: each
+is proved again in order, and lands once the merged tree passes. A red spell
+therefore costs one proof to learn the red, then one per fix attempt and one
+per target move. The record is in memory and kept per project, so a restarted
+dispatcher learns the red once more, and a green landing onto another target
+branch of the same project clears it at the cost of one extra proof.
 
 A project with no `scripts/verify` lands on the merge's success alone, and
 the task log says so.

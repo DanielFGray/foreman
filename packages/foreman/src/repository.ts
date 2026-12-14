@@ -859,6 +859,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         message: string,
         how: How,
         reuse?: Reuse,
+        red?: string,
       ): Effect.Effect<Landing, RepositoryError> =>
         Effect.gen(function* () {
           const ref = `refs/heads/${target}`;
@@ -873,6 +874,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           }
 
           const base = yield* gitOutput(directory, "rev-parse", ref);
+          if (base === red) return { _tag: "StillRed", base } as const;
 
           const proof = yield* gitProve(
             proving,
@@ -1780,6 +1782,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
        * `commit` is what lands: the commit the reviewer approved, merged by its
        * id. `branch` is the task's branch, which a branch-mode checkout has out
        * and must leave first.
+       *
+       * `red` is a target tip already found red on its own. A target still at
+       * that commit answers `StillRed` without a proof: the proof would cost
+       * the full suite three times, and the caller has chosen to wait for the
+       * target to move. It is asked after `Present`, so a branch the target
+       * already contains still completes.
        */
       merge: (
         directory: string,
@@ -1790,6 +1798,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         message: string,
         how: How,
         reuse?: Reuse,
+        red?: string,
       ): Effect.Effect<Landing, RepositoryError> =>
         Effect.gen(function* () {
           // A branch-mode task has its branch out in this checkout. Landing it
@@ -1832,6 +1841,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             message,
             how,
             reuse,
+            red,
           );
         }),
 
@@ -1895,6 +1905,11 @@ export type Landing =
       readonly target: string;
       readonly merged: string;
     }
+  /**
+   * The target is still at `base`, the tip the caller named as red on its
+   * own, so nothing was proved and nothing landed.
+   */
+  | { readonly _tag: "StillRed"; readonly base: string }
   /**
    * The checkout already holds the commits, so nothing is merged and nothing
    * is verified. Distinct from `Merged` because no write happens: foreman

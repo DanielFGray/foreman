@@ -681,12 +681,21 @@ class World {
       _verify: string | undefined,
       _proving: string,
       message: string,
+      _how?: unknown,
+      _reuse?: unknown,
+      red?: string,
     ) =>
       this.write("repository.merge", () => {
         this.leave(branch);
+        const answer = typeof this.landing === "function" ? this.landing(commit) : this.landing;
+        // As the real merge: a target still at the tip named red is not
+        // proved, and a branch it already contains is asked about first.
+        if (answer._tag !== "Present" && red !== undefined && red === this.movedTips.get("main")) {
+          return { _tag: "StillRed", base: red } satisfies Landing;
+        }
         this.merged.push(commit);
         this.mergeMessages.push(message);
-        return typeof this.landing === "function" ? this.landing(commit) : this.landing;
+        return answer;
       }),
     check: (_directory: string, commit: string, base: string, command: string) =>
       this.write("repository.check", () => {
@@ -1665,6 +1674,31 @@ describe("Dispatcher tick", () => {
     });
     expect(statuses).toEqual(["done", "done"]);
     expect(cleared.targetRed.has("test")).toBe(false);
+  });
+
+  // A branch the target already contains has nothing to merge or prove, so a
+  // red target does not hold it: it completes.
+  test("a task with nothing to merge completes while the target is known red", async () => {
+    const held = approvedAt("ts-waits", "c1");
+    const present = approvedAt("ts-present", "p1");
+    const world = new World(held);
+    withBranches(world, [[held.id, "c1"]]);
+    world.movedTips.set(TRUNK, "t1");
+    world.landing = (commit) => (commit === "p1" ? { _tag: "Present" } : redAt("t1"));
+    const status = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        // The first tick finds the target red; the contained branch comes after.
+        yield* dispatcher.tick;
+        world.tasks.set(present.id, present);
+        withBranches(world, [[present.id, "p1"]]);
+        yield* dispatcher.tick;
+        return world.tasks.get(present.id)?.status;
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+
+    expect(status).toBe("done");
+    expect(world.tasks.get(held.id)?.status).toBe("in_progress");
   });
 
   // The fix task's job is the redness, so its merge is proved however red the

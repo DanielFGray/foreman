@@ -11,7 +11,7 @@ import { reuseGreen, reuseMessage } from "../heavy-reuse.ts";
 import { recordHeavyRun } from "../heavy-records.ts";
 import { runtimeDir, withHeavySlot } from "../heavy-queue.ts";
 import { store, RED_TARGET_LABEL } from "tasks";
-import { type Item, isResearch } from "../records.ts";
+import { fixesRedTarget, type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { outputTail } from "../output-tail.ts";
 import { Repository } from "../repository.ts";
@@ -369,24 +369,16 @@ export const makeLanding = Effect.gen(function* () {
         );
       }
 
-      // A target known red at its current tip fails the same way under every
-      // merge onto it, so a landing that only waits on it is not proved again
-      // — three suite runs on the one fiber, every tick — until the target
-      // moves. The fix task is proved: its branch is the one merge expected
-      // to turn the target green.
-      const fixesRed = task.labels.includes(RED_TARGET_LABEL);
-      const known = (yield* Ref.get(dispatcherState.targetRed)).get(project.name);
-      if (known !== undefined && !fixesRed) {
-        const trunk = yield* repository
-          .trunkBranch(project.directory, labelFor(task.id))
-          .pipe(Effect.orElseSucceed(() => undefined));
-        const trunkTip =
-          trunk === undefined ? undefined : yield* repository.tip(project.directory, trunk);
-        if (trunkTip === known.tip) {
-          yield* holdLanding(task, redHold(project.name, known.tip));
-          return yield* stopAgents(worker);
-        }
-      }
+      // A landing onto a target known red at its tip waits for the target to
+      // move instead of being proved again: each proof is three suite runs on
+      // the one fiber, every tick, and almost every merge onto a red commit
+      // stays red. The trade is that a branch which happens to turn the target
+      // green waits too; the fix task is the path for that, so its landing is
+      // always proved.
+      const fixesRed = fixesRedTarget(task);
+      const knownRed = fixesRed
+        ? undefined
+        : (yield* Ref.get(dispatcherState.targetRed)).get(project.name)?.tip;
 
       const result = yield* repository.merge(
         project.directory,
@@ -409,7 +401,14 @@ export const makeLanding = Effect.gen(function* () {
                 Effect.map((reused) => reused !== undefined),
                 Effect.orElseSucceed(() => false),
               ),
+        knownRed,
       );
+      // The hold was stated when the target was found red; restating it each
+      // tick keeps the reason on the row without a line in the log.
+      if (result._tag === "StillRed") {
+        yield* holdLanding(task, redHold(project.name, result.base));
+        return yield* stopAgents(worker);
+      }
       // The approval is a run that names the commit it read, so a later tick
       // lands from it with no pane at all — and a project can stay dirty for hours.
       if (result._tag === "Held") {
