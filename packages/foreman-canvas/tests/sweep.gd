@@ -25,7 +25,7 @@
 ## times each frame uncapped.
 ##
 ## Writes every frame to `--out=<file.json>`: its delta, its segment, the
-## process and render times Godot measures, and the live cards.
+## zoom, the process and render times Godot measures, and the live cards.
 ##   godot --path . --script res://tests/sweep.gd -- --out=<file> [--start-only] [--focus=<project>] [--vsync=disabled]
 extends SceneTree
 
@@ -132,6 +132,7 @@ func run() -> void:
 				"t": snappedf(t, 0.0001),
 				"dt": (now - last) / 1000.0,
 				"seg": at["seg"],
+				"zoom": snappedf(at["zoom"], 0.0001),
 				"process": Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
 				"render_cpu": RenderingServer.get_frame_setup_time_cpu() + RenderingServer.viewport_get_measured_render_time_cpu(root.get_viewport_rid()),
 				"render_gpu": RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid()),
@@ -198,14 +199,22 @@ func keyframes(sweep: Dictionary) -> Array:
 	var box: Dictionary = canvas._box_of(focus)
 	if box.is_empty():
 		return []
-	var card_rects := []
+	# The close view frames one card, so the camera comes near enough for
+	# cards to go live whatever size the project's terminals are.
+	var card: Rect2 = box["rect"]
+	var largest := ""
 	for address in canvas.project_of:
-		if canvas.project_of[address] == focus and canvas.places.has(address):
-			card_rects.append(canvas.places[address])
+		if canvas.project_of[address] != focus or not canvas.places.has(address):
+			continue
+		var r: Rect2 = canvas.places[address]
+		var best: float = canvas.places[largest].get_area() if largest != "" else -1.0
+		if r.get_area() > best or (r.get_area() == best and address < largest):
+			largest = address
+			card = r.grow(100)
 	var targets := {
 		"floor": canvas._all_bounds(),
 		"project": box["rect"].grow(FloorPlan.PROJECT_MARGIN),
-		"cards": FloorPlan.bounds(card_rects).grow(100) if not card_rects.is_empty() else box["rect"],
+		"card": card,
 	}
 	var was := [canvas.pos, canvas.zoom, canvas.goal_pos, canvas.goal_zoom]
 	var screen: Vector2 = canvas.get_viewport_rect().size
