@@ -46,8 +46,7 @@ const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;
 /** Durations a runner appends to a name, which differ between runs. */
 const TIMING = /\s+[[(]?\d[\d.,]*\s*(?:ms|s|m[is]?|µs|seconds?|minutes?)[)\]]?\s*$/gi;
 
-const clean = (line: string): string =>
-  line.replaceAll(ANSI, "").replaceAll(TIMING, "").trim();
+const clean = (line: string): string => line.replaceAll(ANSI, "").replaceAll(TIMING, "").trim();
 
 /** The name of the first failing case the output names, or undefined. */
 export const firstFailure = (output: string): string | undefined => {
@@ -56,7 +55,7 @@ export const firstFailure = (output: string): string | undefined => {
     for (const pattern of PATTERNS) {
       const found = pattern.exec(text);
       if (found !== null) {
-        const name = clean(found[1]);
+        const name = clean(found[1] ?? "");
         if (name !== "") return name;
       }
     }

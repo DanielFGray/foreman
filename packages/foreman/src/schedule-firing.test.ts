@@ -30,9 +30,7 @@ describe("firingDue", () => {
 
   test("a missed slot is due once, whatever nights were missed", () => {
     expect(firingDue([row()], later, alive)).toBe(true);
-    expect(
-      firingDue([row({ slot: "2026-06-01T09:00:00.000Z" })], later, alive),
-    ).toBe(true);
+    expect(firingDue([row({ slot: "2026-06-01T09:00:00.000Z" })], later, alive)).toBe(true);
   });
 
   test("an unfinished firing a live process holds is not due", () => {

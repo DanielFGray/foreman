@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option, Schema as S } from "effect";
 import { Paths } from "./paths.ts";
-import { Policy, schedulesOf } from "./policy.ts";
+import { isRunSchedule, Policy, schedulesOf } from "./policy.ts";
 import { type AgentNode, instructionProblems, instructionsOf, type Workspace } from "./pipeline.ts";
 import { renameExit } from "./pipeline-belt.ts";
 import { pipelineOf, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
@@ -579,7 +579,9 @@ describe("a schedule's template read through the real reader", () => {
       },
     });
     const [schedule] = schedulesOf(policy, "alpha");
-    if (schedule === undefined) throw new Error("the policy has no schedule");
+    if (schedule === undefined || isRunSchedule(schedule)) {
+      throw new Error("the policy has no filing schedule");
+    }
     return schedule.template;
   };
 

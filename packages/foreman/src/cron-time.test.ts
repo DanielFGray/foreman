@@ -12,13 +12,36 @@ describe("parseCron", () => {
   });
 
   test("refuses the wrong shape", () => {
-    for (const bad of ["", "0 9 * *", "0 9 * * * *", "* * * *", "0 9 * * MON", "60 9 * * *", "0 24 * * *", "0 9 0 * *", "0 9 * 13 *", "0 9 * * 8", "0 9 * * */0", "0 9 * * 1,-", "0 9 * * 5-2x", "1 2 3 4"]) {
+    for (const bad of [
+      "",
+      "0 9 * *",
+      "0 9 * * * *",
+      "* * * *",
+      "0 9 * * MON",
+      "60 9 * * *",
+      "0 24 * * *",
+      "0 9 0 * *",
+      "0 9 * 13 *",
+      "0 9 * * 8",
+      "0 9 * * */0",
+      "0 9 * * 1,-",
+      "0 9 * * 5-2x",
+      "1 2 3 4",
+    ]) {
       expect(parseCron(bad)).toBeUndefined();
     }
   });
 
   test("accepts every spelling of the bounds", () => {
-    for (const good of ["* * * * *", "0 0 1 1 0", "59 23 31 12 7", "*/5 * * * *", "1-30/2 * * * *", "0 9,18 1,15 1-6 0,6", "0 9 * * 7"]) {
+    for (const good of [
+      "* * * * *",
+      "0 0 1 1 0",
+      "59 23 31 12 7",
+      "*/5 * * * *",
+      "1-30/2 * * * *",
+      "0 9,18 1,15 1-6 0,6",
+      "0 9 * * 7",
+    ]) {
       expect(parseCron(good)).toBeDefined();
     }
   });
@@ -74,12 +97,18 @@ describe("slotAtOrBefore", () => {
   test("answers the most recent slot, down to the minute", () => {
     const slot = slotAtOrBefore("0 9 * * *", at("2026-07-01T09:07:13"))!;
     expect(slot).toEqual(at("2026-07-01T09:00:00"));
-    expect(slotAtOrBefore("0 9 * * *", at("2026-07-01T09:00:00"))).toEqual(at("2026-07-01T09:00:00"));
-    expect(slotAtOrBefore("0 9 * * *", at("2026-07-01T08:59:59"))).toEqual(at("2026-06-30T09:00:00"));
+    expect(slotAtOrBefore("0 9 * * *", at("2026-07-01T09:00:00"))).toEqual(
+      at("2026-07-01T09:00:00"),
+    );
+    expect(slotAtOrBefore("0 9 * * *", at("2026-07-01T08:59:59"))).toEqual(
+      at("2026-06-30T09:00:00"),
+    );
   });
 
   test("a late tick after a missed night still answers once", () => {
-    expect(slotAtOrBefore("0 9 * * *", at("2026-07-06T07:00:00"))).toEqual(at("2026-07-05T09:00:00"));
+    expect(slotAtOrBefore("0 9 * * *", at("2026-07-06T07:00:00"))).toEqual(
+      at("2026-07-05T09:00:00"),
+    );
   });
 
   test("an expression no minute satisfies has no slot", () => {

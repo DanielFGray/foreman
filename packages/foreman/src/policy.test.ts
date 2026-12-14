@@ -17,6 +17,7 @@ import {
   dropNext,
   setNext,
   spentNextIds,
+  isRunSchedule,
   markRemoving,
   modeForTask,
   modeOf,
@@ -32,6 +33,7 @@ import {
   setScopeStep,
   unregisterProjects,
   pullRequestOf,
+  type RunSchedule,
   type Schedule,
 } from "./policy.ts";
 import type { Item } from "./records.ts";
@@ -512,6 +514,55 @@ describe("schedules", () => {
     expect(schedulesOf(decoded, "alpha")).toEqual([retro]);
     const written = S.encodeSync(Policy)(decoded);
     expect(written.projects?.["alpha"]?.schedules?.[0]?.template).toBe("retro");
+  });
+
+  test("a clock schedule decodes with its command and none of the filing's fields", () => {
+    const nightly: RunSchedule = {
+      name: "nightly",
+      every: { cron: "0 9 * * 1-5" },
+      command: "bun run test",
+    };
+    const decoded = S.decodeSync(Policy)({ projects: { alpha: { schedules: [nightly] } } });
+    const [schedule] = schedulesOf(decoded, "alpha");
+    expect(schedule).toEqual({ ...nightly, labels: [] });
+    expect(isRunSchedule(schedule!)).toBe(true);
+    const written = S.encodeSync(Policy)(decoded);
+    expect(written.projects?.["alpha"]?.schedules?.[0]).toEqual({ ...nightly, labels: [] });
+  });
+
+  test("a cron expression the calendar cannot name refuses to decode", () => {
+    expect(() =>
+      S.decodeSync(Policy)({
+        projects: {
+          alpha: { schedules: [{ name: "nightly", every: { cron: "tomorrow" }, command: "x" }] },
+        },
+      }),
+    ).toThrow();
+  });
+
+  test("a schedule that mixes the two actions refuses to decode", () => {
+    // A landed cadence with a command would decode to a filing that silently
+    // drops the command, so the fields of the other action fail the member.
+    expect(() =>
+      S.decodeUnknownSync(Policy)({
+        projects: {
+          alpha: {
+            schedules: [
+              { name: "x", every: { landed: 1 }, title: "t", template: "r", command: "ls" },
+            ],
+          },
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      S.decodeUnknownSync(Policy)({
+        projects: {
+          alpha: {
+            schedules: [{ name: "x", every: { cron: "0 9 * * *" }, command: "ls", title: "t" }],
+          },
+        },
+      }),
+    ).toThrow();
   });
 
   test("a clear keeps schedules with the tracker and pull-request settings", () => {

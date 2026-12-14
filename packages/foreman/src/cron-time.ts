@@ -47,12 +47,17 @@ export const isCron = (text: string): boolean => parseCron(text) !== undefined;
  */
 export const parseCron = (text: string): CronFields | undefined => {
   const parts = text.trim().split(/\s+/);
-  if (parts.length !== 5) return undefined;
-  const fields = parts.map((part, index) => parseField(part, BOUNDS[index]));
+  if (parts.length !== BOUNDS.length) return undefined;
+  const fields = BOUNDS.map((bounds, index) => parseField(parts[index] ?? "", bounds));
   if (fields.some((field) => field === undefined)) return undefined;
-  const [minute, hour, dayOfMonth, month, dayOfWeek] = fields as ReadonlyArray<
-    readonly [ReadonlySet<number>, boolean]
-  >;
+  // Every field parsed, so the five slots hold a pair each.
+  const [minute, hour, dayOfMonth, month, dayOfWeek] = fields as [
+    readonly [ReadonlySet<number>, boolean],
+    readonly [ReadonlySet<number>, boolean],
+    readonly [ReadonlySet<number>, boolean],
+    readonly [ReadonlySet<number>, boolean],
+    readonly [ReadonlySet<number>, boolean],
+  ];
   return {
     minute: minute[0],
     hour: hour[0],
@@ -90,7 +95,7 @@ const expandPart = (
   part: string,
   bounds: readonly [number, number],
 ): ReadonlySet<number> | undefined => {
-  const [baseText, stepText] = part.split("/", 2);
+  const [baseText = "", stepText] = part.split("/", 2);
   if (baseText === "" || (stepText !== undefined && stepText === "")) return undefined;
   const step = stepText === undefined ? 1 : Number(stepText);
   if (!Number.isInteger(step) || step < 1) return undefined;
@@ -126,15 +131,11 @@ const one = (text: string, low: number, high: number): ReadonlySet<number> | und
 };
 
 /** A range `a`-`b`, both ends in range and in order. */
-const spanOf = (
-  text: string,
-  low: number,
-  high: number,
-): ReadonlySet<number> | undefined => {
+const spanOf = (text: string, low: number, high: number): ReadonlySet<number> | undefined => {
   const parts = text.split("-");
   if (parts.length !== 2) return undefined;
-  const from = one(parts[0], low, high);
-  const to = one(parts[1], low, high);
+  const from = one(parts[0] ?? "", low, high);
+  const to = one(parts[1] ?? "", low, high);
   if (from === undefined || to === undefined) return undefined;
   const [start, end] = [Math.min(...from), Math.max(...to)];
   return new Set(Array.from({ length: end - start + 1 }, (_, index) => start + index));
