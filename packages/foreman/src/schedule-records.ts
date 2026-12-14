@@ -7,6 +7,7 @@
  */
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
+import { RecordsError } from "./errors.ts";
 import type { FiringRow } from "./schedule-firing.ts";
 
 const rowOf = (row: {
@@ -72,7 +73,10 @@ export const startFiring = (claim: {
       RETURNING id`;
     const claimed = rows[0];
     if (claimed === undefined) {
-      return yield* Effect.fail(new Error("the firing's row came back without an id"));
+      return yield* new RecordsError({
+        command: "schedule firing",
+        detail: "the claimed firing's row came back without an id",
+      });
     }
     return claimed.id;
   });
