@@ -64,8 +64,6 @@ const alive = (pid: number): boolean => {
   }
 };
 
-export { alive as processAlive };
-
 const readText = (path: string): string | undefined => {
   try {
     return readFileSync(path, "utf8");
@@ -449,5 +447,7 @@ export const runCaptured = (
         }
       }),
   );
+
+export { alive as processAlive };
 
 export type { HeavyView };

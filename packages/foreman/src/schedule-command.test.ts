@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
-import { Cause, Effect, Layer } from "effect";
+import { Cause, Console, Effect, Layer } from "effect";
 import { callerFleet } from "./fleet-fixture.ts";
 import { Command } from "effect/cli";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -146,5 +146,24 @@ describe("foreman schedule add", () => {
     if (both._tag === "Failure") {
       expect(Cause.pretty(both.cause)).toContain("not both");
     }
+  });
+
+  test("lists both actions", async () => {
+    const printed: string[] = [];
+    const exit = await Effect.runPromiseExit(
+      Command.runWith(scheduleCommand, { version: "test" })(["list", "--json", "demo"]).pipe(
+        Effect.provide(Layer.merge(BunServices.layer, callerFleet(false))),
+        Effect.provideService(Console.Console, {
+          ...console,
+          log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),
+        }),
+      ),
+    );
+    expect(exit._tag).toBe("Success");
+    const rows = JSON.parse(printed.join("\n")) as Array<Record<string, unknown>>;
+    const nightly = rows.find((row) => row.name === "nightly");
+    expect(nightly).toMatchObject({ every: { cron: "0 9 * * 1-5" }, command: "bun run test" });
+    const retro = rows.find((row) => row.name === "retro");
+    expect(retro).toMatchObject({ every: { landed: 2 }, template: "retro" });
   });
 });
