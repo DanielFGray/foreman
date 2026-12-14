@@ -617,7 +617,7 @@ describe("UiContract handlers", () => {
     expect(blocked?.waitsFor.map((waits) => waits.key)).toEqual(["ts-a"]);
   });
 
-  test("Factory stream sends two clients the same full factory from one computation", async () => {
+  test("Factory stream sends two concurrent clients the same values", async () => {
     const values = await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
