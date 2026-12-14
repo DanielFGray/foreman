@@ -90,18 +90,23 @@ const parseField = (
   return [normalise(bounds, values), field === "*"];
 };
 
-/** Expands one comma-free part of a field. */
+/**
+ * Expands one comma-free part of a field: a base — `*`, a number, or a range
+ * — optionally with a step, every nth value from the base's first to its
+ * last. A lone number's last is the field's high end, so `10/2` walks 10
+ * through 58; a range's last is its own, so `10-20/2` stops at 20.
+ */
 const expandPart = (
   part: string,
   bounds: readonly [number, number],
 ): ReadonlySet<number> | undefined => {
-  const [baseText = "", stepText] = part.split("/", 2);
-  if (baseText === "" || (stepText !== undefined && stepText === "")) return undefined;
+  const [baseText = "", stepText, ...further] = part.split("/");
+  if (baseText === "" || further.length > 0) return undefined;
+  // Digits only: `1e1` and `+2` are not step counts.
+  if (stepText !== undefined && !/^\d+$/.test(stepText)) return undefined;
   const step = stepText === undefined ? 1 : Number(stepText);
   if (!Number.isInteger(step) || step < 1) return undefined;
   const [low, high] = bounds;
-  // A step walks from the base's first value to its last; a lone number's
-  // last is the field's high end, so `10/2` reaches 58.
   const base: ReadonlySet<number> | undefined =
     baseText === "*"
       ? full(low, high)
@@ -111,7 +116,7 @@ const expandPart = (
   if (base === undefined) return undefined;
   if (stepText === undefined) return base;
   const start = Math.min(...base);
-  const end = baseText === "*" ? high : Math.max(...base);
+  const end = baseText.includes("-") ? Math.max(...base) : high;
   const values = new Set<number>();
   for (let at = start; at <= end; at += step) values.add(at);
   return values;

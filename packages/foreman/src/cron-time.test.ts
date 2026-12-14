@@ -45,6 +45,20 @@ describe("parseCron", () => {
       expect(parseCron(good)).toBeDefined();
     }
   });
+
+  test("a lone number with a step walks to the field's high end", () => {
+    const evenFromTen = [10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58];
+    expect([...(parseCron("10/2 * * * *")?.minute ?? [])].sort((a, b) => a - b)).toEqual(evenFromTen);
+    expect([...(parseCron("* 5/2 * * *")?.hour ?? [])].sort((a, b) => a - b)).toEqual([5, 7, 9, 11, 13, 15, 17, 19, 21, 23]);
+    // A range with a step stops at the range's own end.
+    expect([...(parseCron("10-20/3 * * * *")?.minute ?? [])].sort((a, b) => a - b)).toEqual([10, 13, 16, 19]);
+  });
+
+  test("refuses a second slash and a step that is not digits", () => {
+    for (const bad of ["*/2/3 * * * *", "*/1e1 * * * *", "*/+2 * * * *", "10/ * * * *", "*/0 * * * *", "5/2x * * * *"]) {
+      expect(parseCron(bad)).toBeUndefined();
+    }
+  });
 });
 
 describe("matches", () => {
@@ -67,6 +81,15 @@ describe("matches", () => {
     const fields = parseCron("*/15 * * * *")!;
     expect(matches(fields, at("2026-07-01T09:15:00"))).toBe(true);
     expect(matches(fields, at("2026-07-01T09:16:00"))).toBe(false);
+  });
+
+  test("a lone number's step fires through the field's high end", () => {
+    const fields = parseCron("10/2 * * * *")!;
+    expect(matches(fields, at("2026-07-01T00:10:00"))).toBe(true);
+    expect(matches(fields, at("2026-07-01T00:12:00"))).toBe(true);
+    expect(matches(fields, at("2026-07-01T00:11:00"))).toBe(false);
+    expect(matches(fields, at("2026-07-01T00:09:00"))).toBe(false);
+    expect(matches(fields, at("2026-07-01T00:58:00"))).toBe(true);
   });
 
   test("7 in the day-of-week field is Sunday, like 0", () => {
