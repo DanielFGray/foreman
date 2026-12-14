@@ -1,17 +1,18 @@
 /**
- * Preloaded into every `bun test` process (bunfig.toml): points every
- * operator-owned location at a scratch folder, so a test that forgets its own
- * override still cannot resolve the live policy, pipelines, state or task
- * store. A test that wants a particular file sets its own `FOREMAN_*` variable
- * over this default.
+ * Preloaded into every `bun test` process (bunfig.toml): gives the process a
+ * test world (`test-world.ts`), so a test that forgets its own override still
+ * cannot reach the live policy, pipelines, state, task store, the operator's
+ * hc core, or a Docker resource that another run owns. A test that wants a
+ * particular file sets its own `FOREMAN_*` variable over this default. The
+ * world is torn down after the file set, and a leftover is reported.
  */
 import { afterAll } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { applyEnvironment, closeWorld, openWorld, worldEnvironment } from "./test-world.ts";
 
-const scratch = mkdtempSync(join(tmpdir(), "foreman-test-"));
-afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+const world = openWorld();
+afterAll(async () => {
+  for (const problem of await closeWorld(world)) console.error(`bun test: left behind: ${problem}`);
+});
 
 for (const key of [
   "FOREMAN_POLICY",
@@ -24,7 +25,5 @@ for (const key of [
 ]) {
   delete process.env[key];
 }
-process.env["XDG_CONFIG_HOME"] = join(scratch, "config");
-process.env["XDG_STATE_HOME"] = join(scratch, "state");
-process.env["XDG_DATA_HOME"] = join(scratch, "data");
-process.env["TASKS_DB"] = join(scratch, "tasks.db");
+applyEnvironment(worldEnvironment(world));
+process.env["TASKS_DB"] = `${world.scratch}/tasks.db`;
