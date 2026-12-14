@@ -17,6 +17,7 @@ import {
   dropNext,
   setNext,
   spentNextIds,
+  isRunSchedule,
   markRemoving,
   modeForTask,
   modeOf,
@@ -32,12 +33,16 @@ import {
   setScopeStep,
   unregisterProjects,
   pullRequestOf,
+  type RunSchedule,
   type Schedule,
 } from "./policy.ts";
 import type { Item } from "./records.ts";
 import { readPolicy, updatePolicy } from "./policy-file.ts";
 
 const withScopes = (scopes: Policy["scopes"]): Policy => ({ ...DEFAULT_POLICY, scopes });
+
+/** A clock schedule's start, as the policy file writes it. */
+const START = "2026-07-01T14:00:00.000Z";
 
 const task = (id: string, project = "alpha") => ({ id, project });
 
@@ -512,6 +517,114 @@ describe("schedules", () => {
     expect(schedulesOf(decoded, "alpha")).toEqual([retro]);
     const written = S.encodeSync(Policy)(decoded);
     expect(written.projects?.["alpha"]?.schedules?.[0]?.template).toBe("retro");
+  });
+
+  test("a clock schedule decodes with its command, its start and none of the filing's fields", () => {
+    const nightly = {
+      name: "nightly",
+      every: { cron: "0 9 * * 1-5", from: START },
+      command: "bun run test",
+    };
+    const decoded = S.decodeSync(Policy)({ projects: { alpha: { schedules: [nightly] } } });
+    const [schedule] = schedulesOf(decoded, "alpha");
+    const expected: RunSchedule = {
+      ...nightly,
+      every: { cron: "0 9 * * 1-5", from: new Date(START) },
+      labels: [],
+    };
+    expect(schedule).toEqual(expected);
+    expect(isRunSchedule(schedule!)).toBe(true);
+    const written = S.encodeSync(Policy)(decoded);
+    expect(written.projects?.["alpha"]?.schedules?.[0]).toEqual({ ...nightly, labels: [] });
+  });
+
+  test("a clock schedule that states no start, or a start that is no instant, refuses to decode", () => {
+    // Without a start the first tick could not tell a new schedule from one
+    // that was off while its slots passed.
+    for (const every of [{ cron: "0 9 * * *" }, { cron: "0 9 * * *", from: "soon" }]) {
+      expect(() =>
+        S.decodeUnknownSync(Policy)({
+          projects: { alpha: { schedules: [{ name: "nightly", every, command: "x" }] } },
+        }),
+      ).toThrow();
+    }
+  });
+
+  test("a cron expression the calendar cannot name refuses to decode", () => {
+    expect(() =>
+      S.decodeSync(Policy)({
+        projects: {
+          alpha: {
+            schedules: [
+              { name: "nightly", every: { cron: "tomorrow", from: START }, command: "x" },
+            ],
+          },
+        },
+      }),
+    ).toThrow();
+  });
+
+  test("a schedule that mixes the two actions refuses to decode", () => {
+    // A landed cadence with a command would decode to a filing that silently
+    // drops the command, so the fields of the other action fail the member.
+    expect(() =>
+      S.decodeUnknownSync(Policy)({
+        projects: {
+          alpha: {
+            schedules: [
+              { name: "x", every: { landed: 1 }, title: "t", template: "r", command: "ls" },
+            ],
+          },
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      S.decodeUnknownSync(Policy)({
+        projects: {
+          alpha: {
+            schedules: [
+              { name: "x", every: { cron: "0 9 * * *", from: START }, command: "ls", title: "t" },
+            ],
+          },
+        },
+      }),
+    ).toThrow();
+  });
+
+  test("a cadence that names both kinds refuses to decode", () => {
+    // The union would otherwise take one member and silently drop the other
+    // cadence, so each kind refuses the other's field.
+    expect(() =>
+      S.decodeUnknownSync(Policy)({
+        projects: {
+          alpha: {
+            schedules: [
+              {
+                name: "x",
+                every: { landed: 2, cron: "0 1 * * *", from: START },
+                command: "true",
+              },
+            ],
+          },
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      S.decodeUnknownSync(Policy)({
+        projects: {
+          alpha: {
+            schedules: [
+              {
+                name: "x",
+                every: { landed: 2, cron: "0 1 * * *", from: START },
+                title: "t",
+                template: "r",
+              },
+            ],
+          },
+        },
+      }),
+    ).toThrow();
   });
 
   test("a clear keeps schedules with the tracker and pull-request settings", () => {

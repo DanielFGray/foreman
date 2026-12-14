@@ -36,6 +36,7 @@
  * Bun's file system.
  */
 import { Effect, Option, Schema as S, SchemaGetter } from "effect";
+import { isCron } from "./cron-time.ts";
 import type { Item } from "./records.ts";
 
 export const STEPS = ["author", "climb", "review", "publish", "land"] as const;
@@ -100,28 +101,65 @@ export const PullRequestPolicy = S.Struct({
 });
 export type PullRequestPolicy = typeof PullRequestPolicy.Type;
 
+/** A field that must be absent. Present with any value, the decode fails. */
+const Absent = S.optional(S.Never);
+
 /**
  * The cadence a schedule fires on. A tagged union keyed by the kind's field
- * (`{ landed: N }` now; `{ days: N }` later), because the kinds are the same
- * question asked differently and a later kind is one more case, not a new field.
+ * (`{ landed: N }` for work, `{ cron: "0 9 * * *" }` for a clock time), because
+ * the kinds are the same question asked differently and a later kind is one
+ * more case, not a new field. The clock kind reads `cron-time.ts`, in the
+ * machine's local wall clock. Each kind refuses the other's field, so a
+ * hand-edited file that sets both fails the read instead of silently
+ * dropping one.
+ *
+ * A clock cadence starts at `from`, the instant `foreman schedule add` wrote
+ * it: a slot before it is not the schedule's to fire, so a new schedule waits
+ * for its next slot instead of running the latest past one at once. The
+ * firing ledger cannot tell "never fired" from "off while slots passed", and
+ * `from` is what tells them apart. It is required, so a hand-written clock
+ * schedule states when it starts.
  */
 const Landed = S.Struct({
   landed: S.Int.check(S.isGreaterThan(0)),
+  cron: Absent,
 });
-export const Every = S.Union([Landed]);
+const Clock = S.Struct({
+  cron: S.String.pipe(
+    S.refine((expr): expr is string => isCron(expr), {
+      message: "a 5-field cron expression",
+    }),
+  ),
+  from: S.DateFromString,
+  landed: Absent,
+});
+export const Every = S.Union([Landed, Clock]);
 export type Every = typeof Every.Type;
 
 /**
- * One operator pattern: a cadence, the task it files, and the instructions
- * that shape the work the task means.
+ * The fields both actions of a schedule share. The action is part of the
+ * shape, not a setting on it: a schedule either files a task from a template
+ * or runs a command, and the fields the other action reads refuse to decode,
+ * so a file that mixes them (a landed cadence with a command) fails the read
+ * instead of silently losing the command.
  */
-export const Schedule = S.Struct({
+const ScheduleCore = {
   name: S.String,
-  every: Every,
+  /** The operator's own labels on what the schedule fires, beside its own. */
+  labels: S.optional(S.Array(S.String)).pipe(S.withDecodingDefault(Effect.succeed([]))),
+};
+
+/**
+ * One operator pattern that files a task: the landed-work cadence, the task
+ * it files, and the instructions that shape the work the task means.
+ */
+const Filing = S.Struct({
+  ...ScheduleCore,
+  every: Landed,
   /** The task's title, as a template: `{{ project }}` and `{{ since }}`. */
   title: S.String,
   /** The operator's own labels on the filed task, beside the schedule's. */
-  labels: S.optional(S.Array(S.String)).pipe(S.withDecodingDefault(Effect.succeed([]))),
+  command: Absent,
   /**
    * The instructions file the filed task's author reads, by its name without
    * `.md`. `retro` and `retro.md` both decode to `retro`, which is the name
@@ -135,7 +173,29 @@ export const Schedule = S.Struct({
     }),
   ),
 });
-export type Schedule = typeof Schedule.Type;
+export type FilingSchedule = typeof Filing.Type;
+
+/**
+ * One operator pattern that runs a command: the clock-time cadence and the
+ * shell line a firing runs in the project's checkout, through the machine's
+ * heavy queue. A passing firing files nothing; a failing one files the
+ * schedule's failure task (`fire` in `dispatcher/maintenance.ts`).
+ */
+const Run = S.Struct({
+  ...ScheduleCore,
+  every: Clock,
+  title: Absent,
+  command: S.String,
+  template: Absent,
+});
+export type RunSchedule = typeof Run.Type;
+
+/** One operator pattern: a cadence, and the action a firing takes. */
+export const Schedule = S.Union([Filing, Run]);
+export type Schedule = FilingSchedule | RunSchedule;
+
+/** Whether the schedule runs a command rather than filing a task. */
+export const isRunSchedule = (schedule: Schedule): schedule is RunSchedule => "command" in schedule;
 
 /**
  * One project's own settings. A step set here replaces the fleet default for

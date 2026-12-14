@@ -653,6 +653,15 @@ export const SCHEDULE = "schedule";
 export const scheduleLabel = (name: string): string => `${SCHEDULE}:${name}`;
 
 /**
+ * The label kind carrying a failure signature on the task a schedule's failed
+ * firing filed: `failure:<exit>:<key>`. The next firing that fails the same
+ * way finds the open task with this label and logs on it, instead of filing
+ * another one (`failureSignature` in `src/schedule-failure.ts` reads the key).
+ */
+export const FAILURE = "failure";
+export const failureLabel = (signature: string): string => `${FAILURE}:${signature}`;
+
+/**
  * The label kind marking the one task foreman files in a project that keeps
  * no `scripts/verify`, asking for one: `setup:verify`. Any task carrying it,
  * in any status, means the project was asked, so foreman files it once.

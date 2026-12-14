@@ -1,18 +1,17 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   Console,
+  DateTime,
   Duration,
   Effect,
   Exit,
   Layer,
   Option,
   Queue,
-  Schedule,
-  Schema as S,
   Stream,
   SubscriptionRef,
   Tracer,
@@ -21,7 +20,6 @@ import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { publishedOf } from "./published.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
-import { Published } from "./published-schema.ts";
 import { Command } from "effect/cli";
 import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
@@ -48,7 +46,7 @@ import {
 import { applyRow, NO_WRITES, openAgentOf, type Row } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
-import type { Run } from "tasks";
+import { store, type Run } from "tasks";
 import { type AgentRun, Prompts } from "./prompt.ts";
 import { Machine } from "./machine.ts";
 import type { Power } from "./power-view.ts";
@@ -76,6 +74,9 @@ import { breakNotes } from "./host.ts";
 import { fakeGh } from "./github-fixture.ts";
 import type { GhOptions, GhResult } from "./github.ts";
 import { scheduleLabel, VERIFY_REQUEST_LABEL } from "./records.ts";
+import { slotAtOrBefore } from "./cron-time.ts";
+import { scheduleCommand } from "./schedule-command.ts";
+import { callerFleet } from "./fleet-fixture.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { HANG_GUARD } from "./test-wait.ts";
 
@@ -201,6 +202,11 @@ class World {
   readonly spawned: Array<[string, string]> = [];
   /** Tasks whose next spawn fails, as when a harness will not start. */
   readonly spawnFails = new Set<string>();
+  /**
+   * How many times the next `tracker.add` refuses, as a tracker that will
+   * not take the write; a schedule's failure report is filed through it.
+   */
+  addRefuses = 0;
   /**
    * Tasks whose next completion fails after the records are written, as on a
    * tracker that shares no transaction with them.
@@ -429,17 +435,25 @@ class World {
           .map(([, message]) => ({ message, createdAt: now })),
       ),
     add: (filed) =>
-      this.write("tracker.add", () => {
-        this.filed += 1;
-        const id = `ts-filed-${this.filed}`;
-        this.tasks.set(id, item(id, filed.status ?? "open", filed.labels, filed.project));
-        const created = this.tasks.get(id)!;
-        this.tasks.set(id, {
-          ...created,
-          title: filed.title,
-          description: filed.description,
-        });
-        return id;
+      Effect.suspend(() => {
+        if (this.addRefuses === 0) {
+          return this.write("tracker.add", () => {
+            this.filed += 1;
+            const id = `ts-filed-${this.filed}`;
+            this.tasks.set(id, item(id, filed.status ?? "open", filed.labels, filed.project));
+            const created = this.tasks.get(id)!;
+            this.tasks.set(id, {
+              ...created,
+              title: filed.title,
+              description: filed.description,
+            });
+            return id;
+          });
+        }
+        this.addRefuses -= 1;
+        return Effect.fail(
+          new TrackerError({ command: "add", detail: "the tracker refused the write" }),
+        );
       }),
     reopen: () => Effect.die("unused"),
     complete: () => Effect.die("unused"),
@@ -5892,6 +5906,410 @@ describe("Dispatcher schedules", () => {
     await tick(world);
     expect(filed(world)).toEqual([]);
     expect(world.writes).toEqual([]);
+  });
+});
+
+/** A clock schedule's ledger rows, oldest first. */
+const clockFirings = (schedule: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{
+      slot_at: string;
+      ended_at: string | null;
+      pid: number;
+      exit_code: number | null;
+      signature: string | null;
+      task: string | null;
+    }>`SELECT slot_at, ended_at, pid, exit_code, signature, task FROM schedule_firings
+       WHERE schedule = ${schedule} ORDER BY id`;
+  }).pipe(Effect.provide(store));
+
+/** The heavy runs a schedule's command made, oldest first. */
+const clockHeavyRuns = (schedule: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{ exit_code: number }>`SELECT exit_code FROM heavy_runs
+       WHERE label = ${`schedule ${schedule}`} ORDER BY id`;
+  }).pipe(Effect.provide(store));
+
+/** Seeds one firing row directly, as a process that claimed a slot would. */
+const seedFiring = (schedule: string, slot: string, pid: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO schedule_firings (project, schedule, slot_at, started_at, pid)
+      VALUES ('test', ${schedule}, ${slot}, ${slot}, ${pid})`;
+  }).pipe(Effect.provide(store));
+
+/** Refuses every outcome write on the firing ledger, as a store that will not take it. */
+const refuseFiringWrites = () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TRIGGER refuse_firing_writes BEFORE UPDATE ON schedule_firings
+        BEGIN SELECT RAISE(ABORT, 'the store refused the write'); END`;
+    }).pipe(Effect.provide(store)),
+  );
+const allowFiringWrites = () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DROP TRIGGER refuse_firing_writes`;
+    }).pipe(Effect.provide(store)),
+  );
+
+/** Refuses only the write that records a report's task, as a store that will not take it. */
+const refuseTaskRecording = () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TRIGGER refuse_task_recording
+        BEFORE UPDATE ON schedule_firings WHEN new.task IS NOT NULL
+        BEGIN SELECT RAISE(ABORT, 'the store refused the write'); END`;
+    }).pipe(Effect.provide(store)),
+  );
+const allowTaskRecording = () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DROP TRIGGER refuse_task_recording`;
+    }).pipe(Effect.provide(store)),
+  );
+
+describe("Dispatcher clock schedules", () => {
+  // The command runs in the project's checkout, so the checkout must be a
+  // real directory even though the repository under test is a fake.
+  const checkout = mkdtempSync(join(tmpdir(), "foreman-clock-"));
+  const heavyRuntime = mkdtempSync(join(tmpdir(), "foreman-clock-heavy-"));
+  const operatorRuntime = process.env["XDG_RUNTIME_DIR"];
+  // A suite run through foreman heavy inherits FOREMAN_HEAVY_HELD, which
+  // would run the schedule's command outside the queue it is proving: the
+  // dispatcher this test stands in for holds no slot.
+  const operatorHeld = ["FOREMAN_HEAVY_HELD", "HEAVY_RUN_LOCK_HELD"].map(
+    (key) => [key, process.env[key]] as const,
+  );
+
+  beforeAll(() => {
+    process.env["XDG_RUNTIME_DIR"] = heavyRuntime;
+    for (const [key] of operatorHeld) delete process.env[key];
+  });
+  afterAll(() => {
+    if (operatorRuntime === undefined) delete process.env["XDG_RUNTIME_DIR"];
+    else process.env["XDG_RUNTIME_DIR"] = operatorRuntime;
+    for (const [key, value] of operatorHeld) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(checkout, { recursive: true, force: true });
+    rmSync(heavyRuntime, { recursive: true, force: true });
+  });
+
+  const withClockSchedules = (schedules: ReadonlyArray<object>) =>
+    usePolicy({
+      slots: 1,
+      // Author off so nothing claims the failure task in the same tick: the
+      // assertion is about what the schedule filed, not the author gate.
+      default: { author: "off", climb: "on", review: "on", land: "on" },
+      projects: { test: { checkout, schedules } },
+    });
+
+  // The schedule starts when the test clock does, at the epoch, so the
+  // first tick's slot is its own.
+  const withClockSchedule = (command: string, cron: string, name: string) =>
+    withClockSchedules([{ name, every: { cron, from: new Date(0).toISOString() }, command }]);
+
+  /**
+   * Adds a clock schedule through `foreman schedule add`, on a test clock at
+   * `at`, so the start the tick reads is the one the command wrote.
+   */
+  const addClockSchedule = (name: string, cron: string, at: Duration.Duration) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust(at);
+      yield* Command.runWith(scheduleCommand, { version: "test" })([
+        "add",
+        "test",
+        name,
+        "--cron",
+        cron,
+        "--command",
+        "echo clock ran",
+      ]);
+    }).pipe(
+      Effect.provideService(Console.Console, { ...console, log: () => {} }),
+      Effect.provide(Layer.mergeAll(BunServices.layer, callerFleet(false), TestClock.layer())),
+      Effect.runPromise,
+    );
+
+  /**
+   * Ticks under one test clock, so `advance` moves the clock between the
+   * ticks and a cron slot is a fact of the clock, not of wall time. The
+   * heavy run itself is a real `sh`.
+   */
+  const clockTick = (world: World, advance?: Duration.Duration) =>
+    Effect.gen(function* () {
+      if (advance !== undefined) yield* TestClock.adjust(advance);
+      yield* Dispatcher.use((dispatcher) => dispatcher.tick);
+    }).pipe(Effect.provide(Layer.merge(layerFor(world), TestClock.layer())));
+
+  const failureTasks = (world: World, name: string) =>
+    [...world.tasks.values()].filter((task) => task.labels.includes(scheduleLabel(name)));
+
+  /**
+   * The slot a tick at `advance` on the test clock will find due. The clock
+   * starts at the epoch and every tick builds a fresh one, so this is the
+   * tick's own arithmetic — the same search the dispatcher runs — never a
+   * timestamp written by hand.
+   */
+  const pendingSlot = (advance: Duration.Duration) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust(advance);
+      const now = yield* DateTime.now;
+      return slotAtOrBefore("* * * * *", new Date(DateTime.toEpochMillis(now)))!.toISOString();
+    }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
+
+  test("a due slot runs the command once through the heavy queue, and a pass files nothing", async () => {
+    withClockSchedule("echo clock ran", "* * * * *", "clock-pass");
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    // The same slot, again: the recorded row covers it.
+    await Effect.runPromise(clockTick(world));
+    expect(await Effect.runPromise(clockHeavyRuns("clock-pass"))).toEqual([{ exit_code: 0 }]);
+    const firings = await Effect.runPromise(clockFirings("clock-pass"));
+    expect(firings).toHaveLength(1);
+    expect(firings[0]).toMatchObject({ exit_code: 0, ended_at: expect.any(String) });
+    expect(failureTasks(world, "clock-pass")).toEqual([]);
+    expect(world.writes).not.toContain("tracker.add");
+  });
+
+  test("a failure files one task with the signature on it", async () => {
+    withClockSchedule("echo the probe says boom >&2; exit 3", "* * * * *", "clock-fail");
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    const tasks = failureTasks(world, "clock-fail");
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({
+      status: "open",
+      title: "schedule clock-fail failed (exit 3)",
+    });
+    expect(tasks[0]?.labels).toContain("schedule:clock-fail");
+    expect(tasks[0]?.labels.some((label) => label.startsWith("failure:3:"))).toBe(true);
+    expect(tasks[0]?.description).toContain("the probe says boom");
+    const firings = await Effect.runPromise(clockFirings("clock-fail"));
+    expect(firings).toHaveLength(1);
+    expect(firings[0]).toMatchObject({
+      exit_code: 3,
+      signature: expect.stringMatching(/^[0-9a-f]{12}$/),
+      task: tasks[0]?.id,
+    });
+  });
+
+  test("a second failure with the same signature logs on that task", async () => {
+    withClockSchedule("echo the probe says boom >&2; exit 3", "* * * * *", "clock-again");
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    const first = failureTasks(world, "clock-again")[0];
+    // The next slot: the same command fails the same way.
+    await Effect.runPromise(clockTick(world, Duration.minutes(2)));
+    const tasks = failureTasks(world, "clock-again");
+    if (first === undefined) throw new Error("the failure task did not file");
+    expect(tasks.map((task) => task.id)).toEqual([first.id]);
+    const logged = world.logs.some(
+      ([task, message]) => task === first.id && message.includes("failed the same way again"),
+    );
+    expect(logged).toBe(true);
+  });
+
+  test("a missed firing runs once on the next tick, not once per missed slot", async () => {
+    withClockSchedule("echo clock ran", "* * * * *", "clock-miss");
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    // A machine off for two days: the next tick owes one firing, the latest
+    // slot's.
+    await Effect.runPromise(clockTick(world, Duration.days(2)));
+    expect(await Effect.runPromise(clockFirings("clock-miss"))).toHaveLength(2);
+    // And the same slot is covered from then on.
+    await Effect.runPromise(clockTick(world));
+    expect(await Effect.runPromise(clockFirings("clock-miss"))).toHaveLength(2);
+  });
+
+  test("the covered slot is not re-fired, in this process or a restarted one", async () => {
+    withClockSchedule("echo clock ran", "* * * * *", "clock-covered");
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    // A restart in process is the same ledger: the next tick re-reads it and
+    // the covered slot does not fire again.
+    await Effect.runPromise(clockTick(world));
+    expect(await Effect.runPromise(clockFirings("clock-covered"))).toHaveLength(1);
+    expect(await Effect.runPromise(clockHeavyRuns("clock-covered"))).toEqual([{ exit_code: 0 }]);
+  });
+
+  test("a claim a dead process left on the pending slot runs once more, at that slot", async () => {
+    withClockSchedule("echo clock ran", "* * * * *", "clock-dead-claim");
+    const world = new World();
+    // The slot the next tick — four minutes on the test clock — will find due.
+    const pending = await pendingSlot(Duration.minutes(4));
+    await Effect.runPromise(seedFiring("clock-dead-claim", pending, 2147483646));
+    await Effect.runPromise(clockTick(world, Duration.minutes(4)));
+    const rows = await Effect.runPromise(clockFirings("clock-dead-claim"));
+    expect(rows).toHaveLength(2);
+    // The re-run records the pending slot itself, the one the dead claim held.
+    expect(rows[1]).toMatchObject({ slot_at: pending, exit_code: 0, ended_at: expect.any(String) });
+    expect(await Effect.runPromise(clockHeavyRuns("clock-dead-claim"))).toEqual([{ exit_code: 0 }]);
+  });
+
+  test("a claim a reboot left, whose pid another process now owns, runs once more", async () => {
+    withClockSchedule("echo clock ran", "* * * * *", "clock-reused-pid");
+    const world = new World();
+    // The claim outlived the boot and its pid number now belongs to some
+    // other process — pid 1 is alive and is not the reader. Nothing holds:
+    // the ledger's cover is the recorded outcome, never the pid.
+    await Effect.runPromise(seedFiring("clock-reused-pid", "1969-12-01T00:00:00.000Z", 1));
+    await Effect.runPromise(clockTick(world));
+    const rows = await Effect.runPromise(clockFirings("clock-reused-pid"));
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({
+      slot_at: await pendingSlot(Duration.zero),
+      exit_code: 0,
+      ended_at: expect.any(String),
+    });
+    expect(await Effect.runPromise(clockHeavyRuns("clock-reused-pid"))).toEqual([{ exit_code: 0 }]);
+  });
+
+  test("a refused outcome write stops nothing: later slots still fire", async () => {
+    withClockSchedule("echo clock ran", "* * * * *", "clock-write-refused");
+    const world = new World();
+    await refuseFiringWrites();
+    try {
+      await Effect.runPromise(clockTick(world));
+    } finally {
+      await allowFiringWrites();
+    }
+    // Two days later, with the write restored: the later slot fires. The
+    // refused write left the first claim unconfirmed, and an unconfirmed
+    // claim never holds the schedule back.
+    await Effect.runPromise(clockTick(world, Duration.days(2)));
+    // And the restored write covers again: the same slot does not re-fire.
+    await Effect.runPromise(clockTick(world));
+    const firings = await Effect.runPromise(clockFirings("clock-write-refused"));
+    expect(firings).toHaveLength(2);
+    expect(firings[1]).toMatchObject({ exit_code: 0, ended_at: expect.any(String) });
+    expect(await Effect.runPromise(clockHeavyRuns("clock-write-refused"))).toEqual([
+      { exit_code: 0 },
+      { exit_code: 0 },
+    ]);
+  });
+
+  test("a new schedule waits for its next slot, then fires it once", async () => {
+    withClockSchedules([]);
+    // Added a minute past the epoch, so the latest 9 o'clock is before the
+    // start in every zone, the one where the epoch is 09:00 included.
+    await addClockSchedule("clock-first", "0 9 * * *", Duration.minutes(1));
+    const world = new World();
+    // The morning's 9 o'clock passed before the schedule was added: not its.
+    await Effect.runPromise(clockTick(world, Duration.minutes(1)));
+    expect(await Effect.runPromise(clockFirings("clock-first"))).toEqual([]);
+    expect(await Effect.runPromise(clockHeavyRuns("clock-first"))).toEqual([]);
+    // A day on, the next 9 o'clock has passed: it fires, once.
+    await Effect.runPromise(clockTick(world, Duration.days(1)));
+    await Effect.runPromise(clockTick(world, Duration.days(1)));
+    const firings = await Effect.runPromise(clockFirings("clock-first"));
+    expect(firings).toHaveLength(1);
+    expect(firings[0]?.slot_at).toBe(
+      slotAtOrBefore("0 9 * * *", new Date(Duration.toMillis(Duration.days(1))))!.toISOString(),
+    );
+    expect(Date.parse(firings[0]!.slot_at)).toBeGreaterThan(0);
+  });
+
+  test("a schedule added while the dispatcher is off fires its latest slot once", async () => {
+    withClockSchedules([]);
+    await addClockSchedule("clock-added-off", "0 9 * * *", Duration.zero);
+    const world = new World();
+    // No tick until three days on: three slots passed since the start, and
+    // the missed-firing rule runs the latest of them once.
+    await Effect.runPromise(clockTick(world, Duration.days(3)));
+    const firings = await Effect.runPromise(clockFirings("clock-added-off"));
+    expect(firings).toHaveLength(1);
+    expect(firings[0]?.slot_at).toBe(
+      slotAtOrBefore("0 9 * * *", new Date(Duration.toMillis(Duration.days(3))))!.toISOString(),
+    );
+  });
+
+  test("adding a schedule again starts it again: the new cadence waits for its next slot", async () => {
+    withClockSchedules([]);
+    await addClockSchedule("clock-readded", "* * * * *", Duration.zero);
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    expect(await Effect.runPromise(clockFirings("clock-readded"))).toHaveLength(1);
+    // Replaced with an hourly cadence at 2h10m: its latest top of the hour
+    // is after every old row, so the old rows cannot cover it, and before
+    // the new start, so it is not the new schedule's to fire.
+    const readded = Duration.sum(Duration.hours(2), Duration.minutes(10));
+    await addClockSchedule("clock-readded", "0 * * * *", readded);
+    await Effect.runPromise(clockTick(world, readded));
+    expect(await Effect.runPromise(clockFirings("clock-readded"))).toHaveLength(1);
+    // The next top of the hour is the new cadence's first slot.
+    await Effect.runPromise(clockTick(world, Duration.sum(readded, Duration.hours(1))));
+    expect(await Effect.runPromise(clockFirings("clock-readded"))).toHaveLength(2);
+  });
+
+  test("a tracker that refuses the filing loses no report", async () => {
+    withClockSchedule("echo the probe says boom >&2; exit 3", "* * * * *", "clock-report-retry");
+    const world = new World();
+    world.addRefuses = 1;
+    await Effect.runPromise(clockTick(world));
+    // The command failed and the filing was refused. The outcome is
+    // recorded, so the report can be filed without running it again.
+    expect(failureTasks(world, "clock-report-retry")).toEqual([]);
+    await Effect.runPromise(clockTick(world));
+    const tasks = failureTasks(world, "clock-report-retry");
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]?.description).toContain("the probe says boom");
+    expect(tasks[0]?.labels.some((label) => label.startsWith("failure:3:"))).toBe(true);
+    expect(await Effect.runPromise(clockHeavyRuns("clock-report-retry"))).toEqual([
+      { exit_code: 3 },
+    ]);
+    const firings = await Effect.runPromise(clockFirings("clock-report-retry"));
+    expect(firings).toHaveLength(1);
+    expect(firings[0]).toMatchObject({
+      exit_code: 3,
+      task: tasks[0]?.id,
+      ended_at: expect.any(String),
+    });
+  });
+
+  test("a report the store would not record logs on the task it belongs to", async () => {
+    withClockSchedule(
+      "echo the probe says boom >&2; exit 3",
+      "* * * * *",
+      "clock-report-unrecorded",
+    );
+    const world = new World();
+    // The filing lands; the write that records it on the firing is refused.
+    await refuseTaskRecording();
+    let filed: ReadonlyArray<Item>;
+    try {
+      await Effect.runPromise(clockTick(world));
+      filed = failureTasks(world, "clock-report-unrecorded");
+      expect(filed).toHaveLength(1);
+      expect(await Effect.runPromise(clockFirings("clock-report-unrecorded"))).toMatchObject([
+        { exit_code: 3, task: null },
+      ]);
+    } finally {
+      await allowTaskRecording();
+    }
+    await Effect.runPromise(clockTick(world));
+    // The recovered report finds the task the same failure filed and logs
+    // on it, as a repeat failure would.
+    expect(failureTasks(world, "clock-report-unrecorded")).toHaveLength(1);
+    expect(
+      world.logs.some(
+        ([task, message]) => task === filed[0]?.id && message.includes("failed the same way again"),
+      ),
+    ).toBe(true);
+    const rows = await Effect.runPromise(clockFirings("clock-report-unrecorded"));
+    expect(rows[0]?.task).toBe(filed[0]?.id);
+    expect(await Effect.runPromise(clockHeavyRuns("clock-report-unrecorded"))).toEqual([
+      { exit_code: 3 },
+    ]);
   });
 });
 
