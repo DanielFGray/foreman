@@ -291,7 +291,7 @@ export const makeLanding = Effect.gen(function* () {
 
   /** Why a landing waits on its target's redness, as the hold shows it. */
   const redHold = (project: string, tip: string) =>
-    `${project}'s landing target fails its verification on its own at ${tip.slice(0, 8)}, so nothing lands until it is green; the landing is proved again once the target moves`;
+    `${project}'s landing target fails its verification on its own at ${tip.slice(0, 8)}, so nothing lands until it is green; the landing is proved again once the target moves or its fix task closes`;
 
   /**
    * Returns a task whose merge fails the project's verification to the
