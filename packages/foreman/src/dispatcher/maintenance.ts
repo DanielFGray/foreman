@@ -18,6 +18,7 @@ import {
   unreportedFirings,
 } from "../schedule-records.ts";
 import { slotAtOrBefore } from "../cron-time.ts";
+import { outputTail } from "../output-tail.ts";
 import { Paths, worktreeIn } from "../paths.ts";
 import { Repository } from "../repository.ts";
 import { Tracker } from "../tracker.ts";
@@ -265,18 +266,6 @@ export const makeMaintenance = Effect.gen(function* () {
       });
       yield* Effect.logInfo(`schedule ${schedule.name} filed ${id} for ${project}`);
     });
-
-  /**
-   * The end of a run's output, as a failure task or log carries it: the last
-   * lines, each trimmed to a width a task body keeps readable. The head of a
-   * failure is the runner's banner; the failure itself is at the end.
-   */
-  const outputTail = (output: string, lines = 60, width = 400): string =>
-    output
-      .split("\n")
-      .slice(-lines)
-      .map((line) => (line.length > width ? `${line.slice(0, width)} …` : line))
-      .join("\n");
 
   /**
    * Files the failure task a failed firing owes, or logs on the open task the

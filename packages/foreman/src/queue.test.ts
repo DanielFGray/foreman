@@ -5,6 +5,7 @@ import type { Ladder } from "./ladder.ts";
 import { interleave, queueFrom } from "./queue.ts";
 import type { Item } from "./records.ts";
 import { charged } from "./task-fixture.ts";
+import { RED_TARGET_LABEL } from "tasks";
 
 const now = new Date("2026-08-14T00:00:00Z");
 
@@ -130,6 +131,18 @@ describe("interleave", () => {
     );
 
     expect(result.map(({ id }) => id)).toEqual(["closer", "feature"]);
+  });
+
+  test("a red-target fix ranks before a fresh priority-1 defect", () => {
+    // The fix unblocks the project's whole landing queue, so its credit clears
+    // even the lowest score another non-chosen task can reach.
+    const result = interleave(
+      [bug("defect", "a", 1), task("red-fix", "a", 2, now, [RED_TARGET_LABEL])],
+      ["a"],
+      now,
+    );
+
+    expect(result.map(({ id }) => id)).toEqual(["red-fix", "defect"]);
   });
 
   test("early epic progress barely moves the score", () => {

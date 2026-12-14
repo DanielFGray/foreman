@@ -131,6 +131,7 @@ const state: FleetState = {
   pullRequests: new Map(),
   merging: new Set(),
   landingHolds: new Map(),
+  targetRed: new Map(),
   providers: [],
   orphans: [],
   workers: [],
@@ -282,6 +283,23 @@ describe("a task whose landing is held", () => {
       expect(held?.column).toBe("review");
     }
     expect(detail("x".repeat(500))?.length).toBeLessThan(300);
+  });
+});
+
+describe("a project whose landing target is red on its own", () => {
+  test("has its own attention row, with the failure on it and no action", () => {
+    const reading: FleetState = {
+      ...state,
+      targetRed: new Map([["foreman", "src/heavy-queue.test.ts(55,24): error TS2769"]]),
+    };
+    const row = rowsForView("attention", reading).find((each) => each.key === "foreman");
+    expect(row).toMatchObject({ column: "target", label: "target red", project: "foreman" });
+    expect(row?.detail).toContain("error TS2769");
+    expect(actionsFor("target", row)).toEqual([]);
+    const published = publishedOf(reading, Option.some(statusOf(reading))).rows.find(
+      (each) => each.view === "attention" && each.key === "foreman",
+    );
+    expect(published?.detail).toContain("error TS2769");
   });
 });
 

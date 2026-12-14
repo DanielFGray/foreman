@@ -46,6 +46,17 @@ export interface FleetState {
   readonly landingHolds: ReadonlyMap<string, string>;
 
   /**
+   * The end of what each project's landing target prints when it fails its
+   * verification on its own, by project.
+   *
+   * A merge onto a red target does not land, and the branch is not blamed;
+   * the target's redness is the project's own problem, so it is named here
+   * for the operator. A verification that shows the target green takes the
+   * entry out again.
+   */
+  readonly targetRed: ReadonlyMap<string, string>;
+
+  /**
    * Branches holding commits the project never took, that no reviewer is
    * going to read on its own.
    */
@@ -427,6 +438,7 @@ export const EMPTY_FLEET: FleetState = {
   committed: new Set(),
   resumable: new Set(),
   landingHolds: new Map(),
+  targetRed: new Map(),
   unreviewed: [],
   stale: [],
   orphans: [],

@@ -3,10 +3,12 @@
  *
  * One continuous score: priority, minus a bounded credit for waiting, minus a
  * fixed credit for the `bug` label, minus a credit that grows with the square of
- * how much of the task's epic is done. Every credit is derived from the aging
- * cap, so none is tuned against nothing. The defect credit exceeds the cap: a
- * backlog states priority in three coarse bands, so age alone would otherwise
- * decide nearly everything, and age is only the order work was filed in.
+ * how much of the task's epic is done, minus a larger credit for the one task
+ * that makes a red landing target green again. Every credit is derived from the
+ * aging cap, so none is tuned against nothing. The defect credit exceeds the
+ * cap: a backlog states priority in three coarse bands, so age alone would
+ * otherwise decide nearly everything, and age is only the order work was filed
+ * in.
  *
  * A task the operator chose scores below every other, by its place in their
  * list: the operator's order is a term of the score, not a second sort.
@@ -34,6 +36,22 @@ const EPIC_CLOSE_CREDIT = DEFECT_CREDIT;
  * rotation window and the operator's order holds across projects.
  */
 const CHOSEN_CREDIT = 1000;
+
+/**
+ * The label foreman puts on the one task it files to make a red landing target
+ * green again. It is also the score's key: such a task holds its project's
+ * whole landing queue, so fixing it outranks every other non-chosen term.
+ */
+export const RED_TARGET_LABEL = "target:red";
+
+/**
+ * A red landing target holds every landing in its project, so the task that
+ * fixes it is the one task that unblocks them. Its credit clears the lowest
+ * score any other non-chosen task can reach — a priority-1, fully aged defect
+ * closing its epic — with room for a rotation window: four defect credits put
+ * even a default-priority fix at the head of the queue.
+ */
+const RED_TARGET_CREDIT = 4 * DEFECT_CREDIT;
 
 export interface Rankable {
   readonly priority: number;
@@ -103,6 +121,7 @@ export const scoreOf = (item: Rankable, now: Date, epicDone: number, chosenAt?: 
     item.priority -
     AGING_PER_DAY * Math.min(ageDays, AGING_CAP_DAYS) -
     (item.labels.includes("bug") ? DEFECT_CREDIT : 0) -
+    (item.labels.includes(RED_TARGET_LABEL) ? RED_TARGET_CREDIT : 0) -
     EPIC_CLOSE_CREDIT * epicDone * epicDone
   );
 };
