@@ -225,7 +225,7 @@ class World {
   /** The worktrees holding uncommitted work, which `holdsWork` reports. */
   readonly dirty = new Set<string>();
   /** The linked worktrees git has registered, by path, with the branch each has out. */
-  readonly linkedWorktrees = new Map<string, string>();
+  readonly linkedWorktrees = new Map<string, string | undefined>();
   /** The commit message of every work commit a tick made, in order. */
   readonly commits: string[] = [];
   /** The text each task's author terminal shows, which `screen` reads back. */
@@ -3912,6 +3912,21 @@ describe("a route's workspace blocks", () => {
     const worktree = directoryFor("test", task.id);
     world.linkedWorktrees.set(worktree, `foreman/${task.id}`);
     world.dirty.add(worktree);
+
+    await diagnose(world, task.id);
+    expect(world.spawned).toEqual([[task.id, "author"]]);
+  });
+
+  test("worktree: a worktree left off its branch still holds the task's edits", async () => {
+    draw(EXAMPLE_PIPELINES.worktree.nodes);
+    const task = item("ts-detached-holds", "in_progress", [], "test", [authorRun("cheap")]);
+    const world = new World(task);
+    const worktree = directoryFor("test", task.id);
+    // An agent that died mid-rebase leaves the worktree detached at foreman's path.
+    world.linkedWorktrees.set(worktree, undefined);
+    world.dirty.add(worktree);
+
+    expect((await reading(world)).resumable.has(task.id)).toBe(true);
 
     await diagnose(world, task.id);
     expect(world.spawned).toEqual([[task.id, "author"]]);

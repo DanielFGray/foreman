@@ -57,7 +57,7 @@ export const makeReading = Effect.gen(function* () {
   const landingHolds = dispatcherState.landingHolds;
   const { publishPolicy } = yield* makePolicyModule;
   const { observe } = yield* makeWorld;
-  const { eachProject, holdsUncommittedWork } = yield* makeWorkspaces;
+  const { eachProject, holdingUncommittedWork } = yield* makeWorkspaces;
 
   /**
    * Reads the world once and publishes it, acting on nothing.
@@ -285,14 +285,15 @@ export const makeReading = Effect.gen(function* () {
           )
           .map((task) => [task.id, task]),
       );
-      const holdingWork = yield* Effect.forEach(workCandidates.values(), (task) => {
-        const project = projects.find((candidate) => candidate.name === task.project);
-        return project === undefined
-          ? Effect.succeed([] as ReadonlyArray<string>)
-          : holdsUncommittedWork(task, project).pipe(
-              Effect.map((holdsWork) => (holdsWork ? [task.id] : [])),
-            );
-      }).pipe(Effect.map((ids) => ids.flat()));
+      const holdingWork = yield* Effect.forEach(
+        [...Map.groupBy([...workCandidates.values()], (task) => task.project)],
+        ([projectName, tasks]) => {
+          const project = projects.find((candidate) => candidate.name === projectName);
+          return project === undefined
+            ? Effect.succeed([] as ReadonlyArray<string>)
+            : holdingUncommittedWork(tasks, project);
+        },
+      ).pipe(Effect.map((ids) => ids.flat()));
       const resumable = new Set([...committed, ...holdingWork]);
 
       // Every branch, joined to whatever the task store still says about its task. Read

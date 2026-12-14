@@ -2,12 +2,12 @@ import { DateTime, Effect, Option, SubscriptionRef } from "effect";
 import type { CommitRangeInput } from "tasks";
 import { directBase } from "../lap.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
-import { Paths } from "../paths.ts";
+import { Paths, worktreeIn } from "../paths.ts";
 import { type AgentNode, type Pipeline, targetsOf } from "../pipeline.ts";
 import { Prompts } from "../prompt.ts";
 import { type Project, projectSet } from "../projects.ts";
 import { type Item, Records } from "../records.ts";
-import { missingTarget, Repository, wrongBranch } from "../repository.ts";
+import { missingTarget, Repository, type Worktree, wrongBranch } from "../repository.ts";
 import { Refused, RepositoryError } from "../errors.ts";
 import type { Policy } from "../policy.ts";
 import { Tracker } from "../tracker.ts";
@@ -320,23 +320,61 @@ export const makeWorkspaces = Effect.gen(function* () {
     });
 
   /**
-   * Whether the task's branch holds uncommitted work, wherever git has the
-   * branch out.
+   * The worktree that has the task's work in it: one on its branch, else the
+   * one at foreman's path for it.
    *
-   * The directory must come from git, not from foreman's usual worktree path:
-   * a branch-mode task has no worktree of its own, and its edits sit in the
-   * operator's checkout on the task's branch. A branch no worktree has out
-   * holds nothing a person could resume.
+   * The second is a worktree left off its branch — a crash or a rebase — and
+   * it is the one `Fleet.open` puts back on the branch by path
+   * (`resolveOpen`). Reading only the branch would drop the work of such a
+   * worktree.
    */
-  const holdsUncommittedWork = (task: Item, project: Pick<Project, "directory">) =>
-    Effect.gen(function* () {
-      const branch = labelFor(task.id);
-      const holding = (yield* repository.worktrees(project.directory)).find(
-        (worktree) => worktree.branch === branch && !worktree.prunable,
-      );
-      if (holding === undefined) return false;
-      return yield* repository.holdsWork(holding.path, branch);
-    }).pipe(Effect.orElseSucceed(() => false));
+  const worktreeForTask = (
+    worktrees: ReadonlyArray<Worktree>,
+    task: Item,
+    project: Pick<Project, "name">,
+  ): Worktree | undefined => {
+    const branch = labelFor(task.id);
+    return (
+      worktrees.find((worktree) => worktree.branch === branch && !worktree.prunable) ??
+      worktrees.find(
+        (worktree) =>
+          worktree.path === worktreeIn(paths.checkouts, project.name, task.id) &&
+          !worktree.prunable,
+      )
+    );
+  };
+
+  /**
+   * The ids of `tasks` whose worktree holds uncommitted work, wherever git
+   * has it out. Reads the project's worktree list once for all of them.
+   *
+   * A branch-mode task has no worktree of its own: its edits sit in the
+   * operator's checkout on the task's branch. A worktree left off its branch
+   * still holds the task's work, which is why the path is the fallback. A
+   * branch no worktree has out holds nothing a person could resume.
+   */
+  const holdingUncommittedWork = (
+    tasks: ReadonlyArray<Item>,
+    project: Pick<Project, "name" | "directory">,
+  ) =>
+    repository.worktrees(project.directory).pipe(
+      Effect.flatMap((worktrees) =>
+        Effect.forEach(tasks, (task) => {
+          const holding = worktreeForTask(worktrees, task, project);
+          return holding === undefined
+            ? Effect.succeed([] as ReadonlyArray<string>)
+            : repository.holdsWork(holding.path, labelFor(task.id)).pipe(
+                Effect.map((holds) => (holds ? [task.id] : [])),
+                Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+              );
+        }),
+      ),
+      Effect.map((held) => held.flat()),
+      Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+    );
+
+  const holdsUncommittedWork = (task: Item, project: Pick<Project, "name" | "directory">) =>
+    holdingUncommittedWork([task], project).pipe(Effect.map((held) => held.length > 0));
 
   const holdsIntervenableWork = (task: Item, worker: Worker | undefined) =>
     worker
@@ -458,7 +496,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     projectFor,
     targetHoldsOf,
     branchCommitted,
-    holdsUncommittedWork,
+    holdingUncommittedWork,
     holdsIntervenableWork,
     repositoryFor,
     teardown,
