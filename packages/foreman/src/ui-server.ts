@@ -391,8 +391,12 @@ const factoryChanges = <E, R>(
  * that one result, whatever their connection. The memo holds only the entry
  * most recently asked for, so readings that are no longer current cost no
  * memory, and a subscriber that holds an older reading keeps the Deferred it
- * waits on. A computation that fails, dies or is interrupted ends the others'
- * wait the same way instead of hanging them.
+ * waits on.
+ *
+ * The computation runs detached from the asking fiber, so a subscriber that
+ * leaves mid-computation cannot end the others' wait; only the process's end
+ * does. A computation that did not succeed is not memoised: the waiters read
+ * its failure, and the next asker for the reading computes again.
  */
 export const sharedFactory = <E, R>(
   compute: (reading: Published) => Effect.Effect<FactoryView, E, R>,
@@ -409,7 +413,23 @@ export const sharedFactory = <E, R>(
       }).pipe(
         Effect.flatMap(([deferred, mine]) =>
           mine
-            ? compute(reading).pipe(Effect.onExit((exit) => Deferred.done(deferred, exit)))
+            ? Effect.forkDetach(
+                compute(reading).pipe(
+                  Effect.onExit((exit) =>
+                    exit._tag === "Success"
+                      ? Deferred.done(deferred, exit)
+                      : Ref.update(memo, (held) => {
+                          if (held.get(reading) !== deferred) return held;
+                          const next = new Map(held);
+                          next.delete(reading);
+                          return next;
+                        }).pipe(Effect.andThen(Deferred.done(deferred, exit))),
+                  ),
+                ),
+              ).pipe(
+                Effect.asVoid,
+                Effect.flatMap(() => Deferred.await(deferred)),
+              )
             : Deferred.await(deferred),
         ),
       );

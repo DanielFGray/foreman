@@ -263,10 +263,11 @@ const main: Effect.Effect<void, unknown> =
       ? local.pipe(Effect.provide(Layer.mergeAll(Paths.layer, BunServices.layer)))
       : Effect.gen(function* () {
           const paths = yield* Paths;
-          process.env["TASKS_DB"] = copiedStore();
+          const copied = copiedStore();
+          process.env["TASKS_DB"] = copied;
           const reading = readingOf(paths);
           yield* parts(reading).pipe(Effect.provide(probeLayer));
-          yield* Effect.sync(() => wipeScratch(process.env["TASKS_DB"] ?? ""));
+          yield* Effect.sync(() => wipeScratch(copied));
         }).pipe(Effect.provide(Layer.mergeAll(Paths.layer, BunServices.layer)));
 
 await Effect.runPromise(main);
