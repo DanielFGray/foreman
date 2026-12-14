@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Deferred, Effect, Fiber } from "effect";
 import { HELD_ENV, STOPGAP_HELD_ENV, readQueue, withHeavySlot } from "./heavy-queue.ts";
-import type { HeavyRunRow } from "./heavy.ts";
-import { ticketName } from "./heavy.ts";
+import { parseCpuList, ticketName, type HeavyRunRow } from "./heavy.ts";
 import { quiet, until } from "./test-wait.ts";
 
 // Real flock on a scratch runtime directory: the stopgap's lock name is made
@@ -114,6 +113,74 @@ describe("withHeavySlot", () => {
     expect(at(log, "a", "end")).toBe(-1);
     await open(held);
     await finish(a, b);
+  });
+
+  test("wraps concurrent slot commands with disjoint CPU shares", async () => {
+    const allowed = parseCpuList(
+      /^Cpus_allowed_list:\s*(.+)$/m.exec(readFileSync("/proc/self/status", "utf8"))?.[1] ?? "",
+    );
+    expect(allowed.length).toBeGreaterThanOrEqual(2);
+
+    const held = gate();
+    const wrapped = new Map<string, ReadonlyArray<string>>();
+    const startWrapped = (name: string) =>
+      Effect.runFork(
+        withHeavySlot(
+          {
+            argv: ["bun", "test"],
+            cwd: runtime,
+            label: null,
+            runtime,
+            slots: Effect.succeed(2),
+            say: () => {},
+            record: () => Effect.void,
+          },
+          (launch) =>
+            Effect.gen(function* () {
+              wrapped.set(name, launch.wrap(["bun", "test"]));
+              yield* Deferred.await(held);
+              return 0;
+            }),
+          (code) => code,
+        ),
+      );
+    const a = startWrapped("a");
+    const b = startWrapped("b");
+    await until(() => wrapped.size === 2, "both slot commands to be wrapped");
+    await open(held);
+    await finish(a, b);
+
+    const shares = [...wrapped.values()].map((argv) => {
+      const taskset = argv.indexOf("taskset");
+      expect(taskset).toBeGreaterThanOrEqual(0);
+      expect(argv.slice(taskset, taskset + 2)).toEqual(["taskset", "-c"]);
+      expect(argv.slice(taskset + 3)).toEqual(["bun", "test"]);
+      return parseCpuList(argv[taskset + 2]!);
+    });
+    expect(shares).toHaveLength(2);
+    expect(new Set(shares.flat()).size).toBe(allowed.length);
+    expect(shares.flat().sort((left, right) => left - right)).toEqual(allowed);
+  });
+
+  test("a held slot leaves the wrapped argv unchanged", async () => {
+    process.env[HELD_ENV] = "1";
+    const argv = ["bun", "test"];
+    const wrapped = await Effect.runPromise(
+      withHeavySlot(
+        {
+          argv,
+          cwd: runtime,
+          label: null,
+          runtime,
+          slots: Effect.succeed(2),
+          say: () => {},
+          record: () => Effect.void,
+        },
+        (launch) => Effect.succeed(launch.wrap(argv)),
+        () => 0,
+      ),
+    );
+    expect(wrapped).toBe(argv);
   });
 
   test("waiters take the slot in the order they arrived", async () => {
