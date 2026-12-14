@@ -1,0 +1,15 @@
+{
+  "about": "A scripted camera sweep, the same for every front end that draws the floor. Each view is where the camera stands when its segment ends: `to` names a rectangle the front end fits on screen (floor: every project; project: the focus project's box; cards: the focus project's cards), `zoom` multiplies the fitted zoom, and `pan` moves the view by that fraction of the screen. Between views the camera moves on a smoothstep in time, the zoom geometrically and the centre in a straight line. `warm` seconds stand at the first view before timing starts.",
+  "warm": 2.0,
+  "views": [
+    { "name": "floor", "seconds": 1.5, "to": "floor" },
+    { "name": "floor-to-project", "seconds": 3.0, "to": "project" },
+    { "name": "project-to-cards", "seconds": 3.0, "to": "cards" },
+    { "name": "pan-cards-right", "seconds": 3.0, "to": "cards", "pan": [1.0, 0.0] },
+    { "name": "pan-cards-back", "seconds": 3.0, "to": "cards" },
+    { "name": "cards-to-floor", "seconds": 3.0, "to": "floor" },
+    { "name": "floor-zoom-in", "seconds": 2.0, "to": "floor", "zoom": 2.0, "pan": [-0.5, 0.0] },
+    { "name": "pan-floor-right", "seconds": 4.0, "to": "floor", "zoom": 2.0, "pan": [0.5, 0.0] },
+    { "name": "floor-zoom-out", "seconds": 2.0, "to": "floor" }
+  ]
+}
