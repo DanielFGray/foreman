@@ -101,15 +101,21 @@ export const PullRequestPolicy = S.Struct({
 });
 export type PullRequestPolicy = typeof PullRequestPolicy.Type;
 
+/** A field that must be absent. Present with any value, the decode fails. */
+const Absent = S.optional(S.Never);
+
 /**
  * The cadence a schedule fires on. A tagged union keyed by the kind's field
  * (`{ landed: N }` for work, `{ cron: "0 9 * * *" }` for a clock time), because
  * the kinds are the same question asked differently and a later kind is one
  * more case, not a new field. The clock kind reads `cron-time.ts`, in the
- * machine's local wall clock.
+ * machine's local wall clock. Each kind refuses the other's field, so a
+ * hand-edited file that sets both fails the read instead of silently
+ * dropping one.
  */
 const Landed = S.Struct({
   landed: S.Int.check(S.isGreaterThan(0)),
+  cron: Absent,
 });
 const Clock = S.Struct({
   cron: S.String.pipe(
@@ -117,6 +123,7 @@ const Clock = S.Struct({
       message: "a 5-field cron expression",
     }),
   ),
+  landed: Absent,
 });
 export const Every = S.Union([Landed, Clock]);
 export type Every = typeof Every.Type;
@@ -133,9 +140,6 @@ const ScheduleCore = {
   /** The operator's own labels on what the schedule fires, beside its own. */
   labels: S.optional(S.Array(S.String)).pipe(S.withDecodingDefault(Effect.succeed([]))),
 };
-
-/** A field that must be absent. Present with any value, the decode fails. */
-const Absent = S.optional(S.Never);
 
 /**
  * One operator pattern that files a task: the landed-work cadence, the task

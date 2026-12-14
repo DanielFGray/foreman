@@ -565,6 +565,33 @@ describe("schedules", () => {
     ).toThrow();
   });
 
+  test("a cadence that names both kinds refuses to decode", () => {
+    // The union would otherwise take one member and silently drop the other
+    // cadence, so each kind refuses the other's field.
+    expect(() =>
+      S.decodeUnknownSync(Policy)({
+        projects: {
+          alpha: {
+            schedules: [
+              { name: "x", every: { landed: 2, cron: "0 1 * * *" }, command: "true" },
+            ],
+          },
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      S.decodeUnknownSync(Policy)({
+        projects: {
+          alpha: {
+            schedules: [
+              { name: "x", every: { landed: 2, cron: "0 1 * * *" }, title: "t", template: "r" },
+            ],
+          },
+        },
+      }),
+    ).toThrow();
+  });
+
   test("a clear keeps schedules with the tracker and pull-request settings", () => {
     const policy = clearProject(
       setProjectStep(addSchedule(DEFAULT_POLICY, "alpha", retro), "alpha", "author", "on"),

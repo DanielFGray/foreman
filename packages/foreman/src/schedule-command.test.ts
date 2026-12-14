@@ -3,7 +3,7 @@ import { BunServices } from "@effect/platform-bun";
 import { Cause, Console, Effect, Layer } from "effect";
 import { callerFleet } from "./fleet-fixture.ts";
 import { Command } from "effect/cli";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { scheduleCommand } from "./schedule-command.ts";
@@ -165,5 +165,33 @@ describe("foreman schedule add", () => {
     expect(nightly).toMatchObject({ every: { cron: "0 9 * * 1-5" }, command: "bun run test" });
     const retro = rows.find((row) => row.name === "retro");
     expect(retro).toMatchObject({ every: { landed: 2 }, template: "retro" });
+  });
+
+  test("a cadence that names both kinds is refused, not read as one", async () => {
+    writeFileSync(
+      policyPath,
+      JSON.stringify({
+        projects: {
+          demo: {
+            schedules: [{ name: "x", every: { landed: 2, cron: "0 1 * * *" }, command: "true" }],
+          },
+        },
+      }),
+    );
+    const printed: string[] = [];
+    const failed: string[] = [];
+    const exit = await Effect.runPromiseExit(
+      Command.runWith(scheduleCommand, { version: "test" })(["list", "--json", "demo"]).pipe(
+        Effect.provide(Layer.merge(BunServices.layer, callerFleet(false))),
+        Effect.provideService(Console.Console, {
+          ...console,
+          log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),
+          error: (...args: ReadonlyArray<string>) => failed.push(args.join(" ")),
+        }),
+      ),
+    );
+    expect(exit._tag).toBe("Success");
+    expect(failed.join("\n")).toContain("does not decode");
+    expect(JSON.parse(printed.join("\n"))).toEqual([]);
   });
 });
