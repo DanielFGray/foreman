@@ -57,48 +57,44 @@ commit, so a refusal there cannot be about content — it is `Held`, always.
 the same reviewed commit; nothing about a lock invalidates a diff a reviewer
 already read.
 
-A local landing also runs `verify`, and the gate is the comparison, not an
-absolute pass. A run that produces no verdict — a timeout (exit 124), a command
-that could not be launched (exit 127), an exit above 128 or a death by signal —
-is asked again, and one that answers nothing twice holds the landing: "unknown"
-is never read as green and never as "already failing", because a non-verdict is
-evidence about the machine, and reading it as "already failing" is how a merge
-the gate never saw passes through it. A failure counts only when it is seen
-twice; one that then passes found nothing, lands verified, and the flake is
-logged for the operator to file.
+A local landing also runs `verify`, and the gate is an absolute pass: a merge
+lands only when the merged tree passes the command. A run that produces no
+verdict — a timeout (exit 124), a command that could not be launched (exit 127),
+an exit above 128 or a death by signal — is asked again, and one that answers
+nothing twice holds the landing: "unknown" is never read as green and never as
+"already failing", because a non-verdict is evidence about the machine, and
+reading it as "already failing" is how a merge the gate never saw passes through
+it.
 
-**The gate passes on "no new failures".** A reproducible failure on the merged
-tree is compared against the target's own run, stage by stage: the command runs
-its stages in order and stops at the first failing one, so a failure line the
-target's run never printed is one the merge added. A new failure refuses the
-landing — the branch broke the project, the output is logged, and the task
-returns to the queue. A failure the target's run shows too adds nothing, and
-the merge lands without a green run: a branch cannot be blamed for damage that
-predates it, and gating on an absolute pass would freeze the whole fleet behind
-one broken test forever. But the target's redness is its own problem, not a
-licence: the landing that rests on it says so in the task log, and the failure
-goes to attention (the `target` column, one row per project) until a landing
-verifies green again. The comparison reads failure lines with timings stripped,
-because two runs of one failing suite print different durations for the same
-failures, and counts are not trusted: a merge that leaves the target red with
-fewer failures than the target's own run shows is refused too, since a count
-cannot tell a fixed failure from a changed one. Such a refusal is transient —
-the target is red either way, and landing resumes when it is fixed.
+**A red target holds, it does not licence.** A reproducible failure on the
+merged tree is measured against the target's own run, and only to place the
+blame: a target that fails the same way is not the branch's fault, so the
+landing **holds** — the branch is not blamed (`Held`, not `Broke`), the checkout
+is left untouched, and the landing retries on a later tick. The target's own
+failure is surfaced in attention (the `target` column, one row per project), and
+foreman files one task — `make <project> green`, carrying the `target:red`
+label — that asks for the target to be made green. It is filed once per red
+spell, not once per held landing, and the label ranks it first through the queue
+score. When the target reads green again, the held landings retry and land. A
+red base hides new breakage: a merge that fails behind it cannot be told apart
+from the target's own failure, so it must not land, and the fix task keeps the
+fleet from freezing behind it. A target that passes on its own but fails after
+the merge is the branch's own break: `Broke`, the output logged, the task back
+in the queue.
 
 A project with no `scripts/verify` lands on the merge's success alone, and
 the task log says so.
 
 **The baseline is lazy, and that is not an optimisation.** The merged ground is
 verified first; only if that fails reproducibly is the pre-merge baseline worth
-running, because only then is "what did the target show?" a live question. A
-failure is also repeated once on the same merged tree before the baseline,
-because a suite that fails and then passes found nothing: a pass on the retry
-is a flake, the branch lands verified, and the failure is logged for the
-operator to file. A run that did not answer is asked again the same way, and
-one that answers nothing twice holds the landing, so a flake costs two runs, a
-confirmed break costs three, and the question asked of the baseline is a
-confirmed failure. The tick is one fiber, so a verification run is
-time in which nothing else is dispatched, settled or landed, and an eager
+running, because only then is "whose failure is it?" a live question. A failure
+is also repeated once on the same merged tree before the baseline, because a
+suite that fails and then passes is not a green run: it holds, and the flake is
+left to the flake work rather than read as either a pass or a break. A run that
+did not answer is asked again the same way, and one that answers nothing twice
+holds the landing, so a confirmed break costs three runs, and the question asked
+of the baseline is a confirmed failure. The tick is one fiber, so a verification
+run is time in which nothing else is dispatched, settled or landed, and an eager
 baseline made every good landing cost two full suite runs. Never worse where it
 matters, and half the price in the common case.
 

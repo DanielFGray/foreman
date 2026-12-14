@@ -405,10 +405,11 @@ So a valid gate change is judged by the reviewer, not by the gate it replaces.
 - The review prompt lists each gate file the diff changes: the gate's script,
   the package configuration it reads, and the helpers it calls. The reviewer
   judges each one.
-- A red gate on the merged tree is judged against the target's own run, by the
-  comparison `docs/design/landing.md` holds: a failure the target's run never
-  printed refuses the landing, and one the target printed does not blame the
-  branch — the target's redness is surfaced on its own instead.
+- A red gate on the merged tree is measured against the target's own run only to
+  place the blame, as `docs/design/landing.md` holds: a target that fails the
+  same way holds the landing — the branch is not blamed, and the target's
+  redness is surfaced on its own — while a target that passes on its own but
+  fails after the merge is the branch's break.
 - A check block that runs before the review tests the unreviewed tip. Its
   result is evidence for the reviewer, not an approval.
 - A target with no gate has no landing gate, as today. A branch that adds the
