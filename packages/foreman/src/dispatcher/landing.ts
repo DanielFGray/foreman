@@ -229,6 +229,25 @@ export const makeLanding = Effect.gen(function* () {
   const holdLanding = (task: Item, why: string) =>
     Ref.update(dispatcherState.landingHolds, (current) => new Map(current).set(task.id, why));
 
+  /**
+   * Records what a landing's comparison learned about the landing target's
+   * own state, for attention to show.
+   *
+   * `red` is the target's own failure output, when the landing rests on it:
+   * every failure the merged tree shows, the target shows too. `undefined` is
+   * evidence the other way — a green run on the merged tree, or a target that
+   * passed under a refused branch — and takes the entry out. A hold says
+   * nothing, so it changes nothing.
+   */
+  const surfaceTarget = (project: string, red: string | undefined) =>
+    Ref.update(dispatcherState.targetRed, (current) => {
+      if (red !== undefined) return new Map(current).set(project, red);
+      if (!current.has(project)) return current;
+      const next = new Map(current);
+      next.delete(project);
+      return next;
+    });
+
   const land = Effect.fn("foreman.land")(function* (
     task: Item,
     worker: Worker | undefined,
@@ -362,6 +381,10 @@ export const makeLanding = Effect.gen(function* () {
           task.id,
           `foreman: merging this branch fails ${project.name}'s verification, so it was not landed and the task is back in the queue.\n\n${result.output}`,
         );
+        // The comparison against the target's own run made the refusal: when
+        // the target failed too, its redness is part of the answer, and it
+        // belongs in attention beside the branch's part.
+        yield* surfaceTarget(project.name, result.red);
         yield* record(task, { _tag: "Broke" }, undefined);
         return yield* fleet.notify(
           "Landing reverted",
@@ -390,11 +413,23 @@ export const makeLanding = Effect.gen(function* () {
               : `foreman: ${project.name}'s checkout already contained this branch, so there was nothing to merge. An earlier landing put the commits in without reaching this step.`,
         );
       } else {
-        if (!result.verified) {
+        // What the landing may honestly say it did. A green run speaks for
+        // itself. A landing without one names what it rests on, and the
+        // target's own redness, when that is the reason, goes to attention as
+        // the target's problem rather than being spent silently as a licence.
+        if (result.red !== undefined) {
           yield* tracker.log(
             task.id,
-            `foreman: landed on git's exit code alone — ${project.name} names no verification command, or its checkout was already failing before the merge.`,
+            `foreman: landed without a green verification — ${project.name}'s landing target fails the verification on its own, and the comparison of the merged tree against it found no failure the merge added. The failure below is the target's own, shown in attention until a landing verifies green.\n\n${result.red}`,
           );
+          yield* surfaceTarget(project.name, result.red);
+        } else if (!result.verified) {
+          yield* tracker.log(
+            task.id,
+            `foreman: landed without verification — ${project.name} names no verification command.`,
+          );
+        } else {
+          yield* surfaceTarget(project.name, undefined);
         }
 
         // The one line in this file that records a write to a directory a
@@ -506,7 +541,7 @@ export const makeLanding = Effect.gen(function* () {
         if (!result.verified) {
           yield* tracker.log(
             task.id,
-            `foreman: \`${command}\` fails at the commit its work started from as well, so it says nothing about this work, and the check ${block.id} passes it.`,
+            `foreman: \`${command}\` fails at the commit its work started from as well — no failure the work added — so it says nothing about this work, and the check ${block.id} passes it.`,
           );
         }
         return;

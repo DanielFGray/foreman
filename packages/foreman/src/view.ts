@@ -40,6 +40,7 @@ const COLUMNS = [
   "unreviewed",
   "stale",
   "orphans",
+  "target",
   "quota",
 ] as const;
 export type ColumnName = (typeof COLUMNS)[number];
@@ -182,6 +183,10 @@ const ACTIONS: Record<ColumnName, ReadonlyArray<Action>> = {
   // No task remains to retry, release, or lower — the store has forgotten it.
   // Closing the workspace is the only thing left that is true.
   orphans: ["close"],
+  // A red target is the project's own failure, older than every task on it:
+  // nothing an action on the row can do changes it. Fixing the target is the
+  // operator's own work, wherever they do it.
+  target: [],
   // The quota view is a reading, not a set of commands: an account that is
   // spent is spent until it resets, and the way past it is to move a task to a
   // rung on another account — which is a key on that task, in the queue, not
@@ -291,6 +296,7 @@ const rowsFor = (column: ColumnName, state: FleetState): ReadonlyArray<ColumnRow
     Match.when("unreviewed", () => state.unreviewed.map(unreviewedRow)),
     Match.when("stale", () => state.stale.map(staleRow)),
     Match.when("orphans", () => state.orphans.map(orphanRow)),
+    Match.when("target", () => rowsForTarget(state)),
     // Only the spent accounts and those on break. One with room left is the ordinary case rather
     // than news, and a permanent row per provider would push the work that
     // needs a person down the column.
@@ -329,6 +335,10 @@ export const rowsForView = (view: ViewName, state: FleetState): ReadonlyArray<Co
     ...rowsFor("stale", state),
     ...rowsFor("unreviewed", state),
     ...rowsFor("orphans", state),
+    // A target that fails on its own sits under the orphans: it names no task,
+    // and it is the cause behind any landing that rests on it, but the landings
+    // it does not stop keep moving.
+    ...rowsFor("target", state),
     ...state.review
       .filter(({ task }) => state.landingHolds.has(task.id))
       .map((active) => activeRow(active, "review", state)),
@@ -618,6 +628,40 @@ const orphanRow = (worker: Worker): ColumnRow => ({
   hasWork: false,
   committed: false,
 });
+
+/**
+ * One project whose landing target fails on its own.
+ *
+ * The row is the project, not a task: the failure predates every branch that
+ * compares against it, and it stays until a landing verifies green again. The
+ * second line is the failure itself — the one thing the operator needs to go
+ * and fix.
+ */
+const targetRedRow = (project: string, output: string): ColumnRow => {
+  const line = output.trim().replace(/\s+/g, " ");
+  return {
+    column: "target",
+    key: project,
+    label: "target red",
+    detail: `${project}: ${line.length > 240 ? `${line.slice(0, 239)}…` : line}`,
+    task: undefined,
+    ready: undefined,
+    worker: undefined,
+    project,
+    reason: undefined,
+    unreviewed: undefined,
+    stale: undefined,
+    ask: undefined,
+    cause: undefined,
+    provider: undefined,
+    preview: undefined,
+    hasWork: false,
+    committed: false,
+  };
+};
+
+const rowsForTarget = (state: FleetState): ReadonlyArray<ColumnRow> =>
+  [...state.targetRed].map(([project, output]) => targetRedRow(project, output));
 
 const heldRow = (held: Held): ColumnRow => ({
   column: "held",

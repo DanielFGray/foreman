@@ -1586,6 +1586,51 @@ describe("Dispatcher tick", () => {
     expect(landed.landingHolds.has(task.id)).toBe(false);
   });
 
+  // The landing that rests on the target's redness still lands, but the
+  // redness goes to attention as the target's own problem, and a landing that
+  // verifies green takes it back out.
+  test("a landing resting on the target's redness surfaces it, and green clears it", async () => {
+    const approved = (id: string) =>
+      item(id, "in_progress", [], "test", [
+        authorDone("cheap"),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]);
+    const first = approved("ts-on-red");
+    const second = approved("ts-on-green");
+    const world = new World(first, second);
+    for (const task of [first, second]) {
+      world.branches.set(`foreman/${task.id}`, {
+        branch: `foreman/${task.id}`,
+        merged: false,
+        empty: false,
+        stale: undefined,
+        tip: "c1",
+      });
+    }
+    const { resting, cleared } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        world.landing = {
+          _tag: "Merged",
+          verified: false,
+          red: "broken: heavy-queue.test.ts",
+        } satisfies Landing;
+        yield* dispatcher.tick;
+        // The reading is taken before the landing step, so the second tick
+        // shows what the first one's landing wrote.
+        yield* dispatcher.tick;
+        const resting = yield* SubscriptionRef.get(dispatcher.state);
+        world.landing = { _tag: "Merged", verified: true } satisfies Landing;
+        yield* dispatcher.tick;
+        yield* dispatcher.tick;
+        return { resting, cleared: yield* SubscriptionRef.get(dispatcher.state) };
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+
+    expect(resting.targetRed.get("test")).toBe("broken: heavy-queue.test.ts");
+    expect(cleared.targetRed.has("test")).toBe(false);
+  });
+
   test("a held landing's reason goes when the task leaves the landing, and does not return with it", async () => {
     const approvedAt = (commit: string) =>
       reviewRun("cheap", { ending: "approved", commit, open: false });
