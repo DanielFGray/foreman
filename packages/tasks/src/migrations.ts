@@ -438,8 +438,12 @@ const FLEET_EVENTS = `CREATE TABLE IF NOT EXISTS fleet_events (
 /**
  * `schedule_firings`: one row per attempt a clock schedule made at a cron
  * slot, in fire order. A row written is the firing claimed; its `ended_at`
- * set is the outcome recorded. Nothing updates a slot but the process that
- * claimed it.
+ * set is the outcome recorded — the exit code, and on a failure the
+ * signature's key, the first failing case's name and the output tail, which
+ * are what the failure task is filed from when the tracker refused it. The
+ * `task` column is set once that report has landed on a task. The outcome
+ * columns are written only by the process that claimed the row; the task
+ * column by whichever tick lands the report.
  */
 const SCHEDULE_FIRINGS = [
   `CREATE TABLE IF NOT EXISTS schedule_firings (
@@ -452,6 +456,8 @@ const SCHEDULE_FIRINGS = [
     pid       INTEGER NOT NULL,
     exit_code INTEGER,
     signature TEXT,
+    detail    TEXT,
+    output    TEXT,
     task      TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_schedule_firings_key

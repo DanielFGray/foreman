@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { DateTime, Effect, Option } from "effect";
+import { Cause, DateTime, Effect, Exit, Option } from "effect";
 import { store } from "tasks";
 import { Settings } from "../config.ts";
 import { runtimeDir, processAlive, runCaptured, withHeavySlot } from "../heavy-queue.ts";
@@ -9,8 +9,14 @@ import { type FilingSchedule, isRunSchedule, type RunSchedule, schedulesOf } fro
 import { Prompts } from "../prompt.ts";
 import { failureLabel, Records, scheduleLabel, VERIFY_REQUEST_LABEL } from "../records.ts";
 import { failureSignature, type FailureSignature } from "../schedule-failure.ts";
-import { firingDue } from "../schedule-firing.ts";
-import { endFiring, recentFirings, startFiring } from "../schedule-records.ts";
+import { firingDue, type FiringRow } from "../schedule-firing.ts";
+import {
+  endFiring,
+  recentFirings,
+  reportFiling,
+  startFiring,
+  unreportedFirings,
+} from "../schedule-records.ts";
 import { slotAtOrBefore } from "../cron-time.ts";
 import { Paths, worktreeIn } from "../paths.ts";
 import { Repository } from "../repository.ts";
@@ -261,87 +267,6 @@ export const makeMaintenance = Effect.gen(function* () {
     });
 
   /**
-   * Runs the command one clock schedule's firing owes, through the machine's
-   * heavy queue, in the project's checkout.
-   *
-   * The ledger (`schedule_firings`) decides whether this tick owes a firing:
-   * the latest cron slot the expression names at or before now, covered by a
-   * confirmed row, needs nothing; an unfinished row a live process holds is
-   * that process's firing; anything else is a slot to fire, a missed night
-   * included, once, for its latest slot. The row is written before the
-   * command starts and finished after, so a restart neither re-fires the slot
-   * nor skips it (`firingDue` in `src/schedule-firing.ts`).
-   *
-   * A passing firing files nothing. A failing one signs its output
-   * (`failureSignature`) and finds the schedule's failure task: an open task
-   * labeled `schedule:<name>` carrying the same `failure:` signature logs the
-   * run and moves on; any other failure files one task with the signature on
-   * it, so the same failing command keeps one task and a changed failure
-   * opens a new one.
-   */
-  const runOne = (project: Interpretation["projects"][number], schedule: RunSchedule) =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const slot = slotAtOrBefore(schedule.every.cron, new Date(DateTime.toEpochMillis(now)));
-      if (slot === undefined) {
-        // The expression names no minute on any calendar, so it is never due;
-        // this is logged once per tick, not once per minute of scanning.
-        return yield* Effect.logWarning(
-          `the ${schedule.name} schedule of ${project.name} has no cron slot: ${schedule.every.cron}`,
-        );
-      }
-      const rows = yield* recentFirings(project.name, schedule.name).pipe(Effect.provide(store));
-      if (!firingDue(rows, slot.toISOString(), processAlive)) return;
-      const id = yield* startFiring({
-        project: project.name,
-        schedule: schedule.name,
-        slot: slot.toISOString(),
-        pid: process.pid,
-      }).pipe(Effect.provide(store));
-      const argv = ["sh", "-c", schedule.command];
-      const result = yield* withHeavySlot(
-        {
-          argv,
-          cwd: project.directory,
-          label: `schedule ${schedule.name}`,
-          runtime: runtimeDir(),
-          slots: readPolicy(paths.policy).pipe(
-            Effect.map(({ policy }) => policy.heavy.slots),
-            Effect.provideContext(platform),
-            Effect.orElseSucceed(() => 1),
-          ),
-          say: (text) => void Effect.runFork(Effect.logInfo(`${project.name}: ${text}`)),
-          record: (row) => recordHeavyRun(row).pipe(Effect.provide(store)),
-        },
-        (launch) => runCaptured(launch.wrap(argv), project.directory, launch.env),
-        (ran) => ran.code,
-      ).pipe(
-        // A run that never started (the queue refused, the shell is missing)
-        // is a failed firing, not a lost one: its record and its task are how
-        // the operator finds out.
-        Effect.catch((error) => Effect.succeed({ code: 1, output: String(error) })),
-      );
-      if (result.code === 0) {
-        yield* endFiring(id, 0, undefined, undefined).pipe(Effect.provide(store));
-        return yield* Effect.logInfo(`schedule ${schedule.name} of ${project.name} ran and passed`);
-      }
-      const signature = failureSignature(result.code, result.output);
-      const task = yield* fileFailure(project, schedule, signature, result.output).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning(
-            `the ${schedule.name} schedule of ${project.name} failed and its task did not file: ${error}`,
-          ).pipe(Effect.as(undefined)),
-        ),
-      );
-      yield* endFiring(id, result.code, `${signature.exit}:${signature.key}`, task?.id).pipe(
-        Effect.provide(store),
-      );
-      yield* Effect.logWarning(
-        `schedule ${schedule.name} of ${project.name} failed (exit ${result.code})`,
-      );
-    });
-
-  /**
    * The end of a run's output, as a failure task or log carries it: the last
    * lines, each trimmed to a width a task body keeps readable. The head of a
    * failure is the runner's banner; the failure itself is at the end.
@@ -403,6 +328,173 @@ export const makeMaintenance = Effect.gen(function* () {
         labels: [scheduleLabel(schedule.name), label, ...(schedule.labels ?? [])],
       });
       return { id };
+    });
+
+  /**
+   * Files or logs the failure task each recorded firing still owes, without
+   * running the command again: the outcome is in the row, and only the report
+   * was lost — a tracker that refused the filing, or a task write the store
+   * refused after it. `fileFailure` finds the task a recovered report belongs
+   * on the same way a fresh failure does, so a report that lands late either
+   * files its own task or logs on the one the same failure already filed.
+   */
+  const reportOwed = (project: Interpretation["projects"][number], schedule: RunSchedule) =>
+    Effect.gen(function* () {
+      const owed = yield* unreportedFirings(project.name, schedule.name).pipe(
+        Effect.provide(store),
+      );
+      const failed = owed.filter(
+        (row): row is FiringRow & { exitCode: number; signature: string } =>
+          row.exitCode !== null && row.signature !== null,
+      );
+      for (const row of failed) {
+        const filed = yield* fileFailure(
+          project,
+          schedule,
+          {
+            exit: row.exitCode,
+            key: row.signature,
+            detail: row.detail ?? undefined,
+          },
+          row.output ?? "",
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(
+              `the ${schedule.name} schedule of ${project.name} failed and its task did not file: ${error}`,
+            ).pipe(Effect.as(undefined)),
+          ),
+        );
+        if (filed !== undefined) {
+          yield* reportFiling(row.id, filed.id).pipe(
+            Effect.provide(store),
+            Effect.catch((error) =>
+              Effect.logWarning(
+                `recording the ${schedule.name} schedule's report on the firing failed: ${error}`,
+              ),
+            ),
+          );
+        }
+      }
+    });
+
+  /**
+   * Runs the command one clock schedule's firing owes, through the machine's
+   * heavy queue, in the project's checkout.
+   *
+   * The ledger (`schedule_firings`) decides whether this tick owes a firing:
+   * the latest cron slot the expression names at or before now, covered by a
+   * recorded row, needs nothing; an unfinished row a foreign live process
+   * holds is that process's firing; anything else is a slot to fire, a missed
+   * night included, once, for its latest slot. The row is written before the
+   * command starts and the outcome recorded after, so a restart neither
+   * re-fires the slot nor skips it (`firingDue` in `src/schedule-firing.ts`).
+   *
+   * A passing firing files nothing. A failing one signs its output
+   * (`failureSignature`) and finds the schedule's failure task: an open task
+   * labeled `schedule:<name>` carrying the same `failure:` signature logs the
+   * run and moves on; any other failure files one task with the signature on
+   * it, so the same failing command keeps one task and a changed failure
+   * opens a new one. The outcome is recorded before the report is filed, so
+   * a tracker that refuses the filing costs the report, never the slot; the
+   * row keeps what the report needs and the next tick files it.
+   */
+  const runOne = (project: Interpretation["projects"][number], schedule: RunSchedule) =>
+    Effect.gen(function* () {
+      yield* reportOwed(project, schedule);
+      const now = yield* DateTime.now;
+      const slot = slotAtOrBefore(schedule.every.cron, new Date(DateTime.toEpochMillis(now)));
+      if (slot === undefined) {
+        // The expression names no minute on any calendar, so it is never due;
+        // this is logged once per tick, not once per minute of scanning.
+        return yield* Effect.logWarning(
+          `the ${schedule.name} schedule of ${project.name} has no cron slot: ${schedule.every.cron}`,
+        );
+      }
+      const rows = yield* recentFirings(project.name, schedule.name).pipe(Effect.provide(store));
+      if (!firingDue(rows, slot.toISOString(), processAlive, process.pid)) return;
+      const id = yield* startFiring({
+        project: project.name,
+        schedule: schedule.name,
+        slot: slot.toISOString(),
+        pid: process.pid,
+      }).pipe(Effect.provide(store));
+      const argv = ["sh", "-c", schedule.command];
+      const result = yield* withHeavySlot(
+        {
+          argv,
+          cwd: project.directory,
+          label: `schedule ${schedule.name}`,
+          runtime: runtimeDir(),
+          slots: readPolicy(paths.policy).pipe(
+            Effect.map(({ policy }) => policy.heavy.slots),
+            Effect.provideContext(platform),
+            Effect.orElseSucceed(() => 1),
+          ),
+          say: (text) => void Effect.runFork(Effect.logInfo(`${project.name}: ${text}`)),
+          record: (row) => recordHeavyRun(row).pipe(Effect.provide(store)),
+        },
+        (launch) => runCaptured(launch.wrap(argv), project.directory, launch.env),
+        (ran) => ran.code,
+      ).pipe(
+        // A run that never started (the queue refused, the shell is missing)
+        // is a failed firing, not a lost one: its record and its task are how
+        // the operator finds out.
+        Effect.catch((error) => Effect.succeed({ code: 1, output: String(error) })),
+      );
+      if (result.code === 0) {
+        yield* Effect.logInfo(`schedule ${schedule.name} of ${project.name} ran and passed`);
+        // The outcome write is the slot's cover. A store that refuses it
+        // leaves the row unconfirmed, and the next tick runs the command
+        // once more — at-least-once, like a process that died mid-run.
+        return yield* endFiring(id, { exitCode: 0 }).pipe(
+          Effect.provide(store),
+          Effect.catch((error) =>
+            Effect.logWarning(
+              `recording the ${schedule.name} firing of ${project.name} failed, so the next tick will run it again: ${error}`,
+            ),
+          ),
+        );
+      }
+      yield* Effect.logWarning(
+        `schedule ${schedule.name} of ${project.name} failed (exit ${result.code})`,
+      );
+      const signature = failureSignature(result.code, result.output);
+      // The outcome first: the row is what covers the slot and what a later
+      // tick files the report from, so a refused write here leaves the row
+      // unconfirmed and the command runs again rather than the failure
+      // being reported from a record the store never took.
+      const recorded = yield* endFiring(id, {
+        exitCode: result.code,
+        signature: signature.key,
+        detail: signature.detail,
+        output: outputTail(result.output),
+      }).pipe(Effect.provide(store), Effect.exit);
+      const refusal = Exit.isFailure(recorded)
+        ? Cause.findErrorOption(recorded.cause)
+        : Option.none();
+      if (Option.isSome(refusal)) {
+        yield* Effect.logWarning(
+          `recording the ${schedule.name} firing of ${project.name} failed, so the next tick will run it again: ${refusal.value}`,
+        );
+        return;
+      }
+      const filed = yield* fileFailure(project, schedule, signature, result.output).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(
+            `the ${schedule.name} schedule of ${project.name} failed and its task did not file: ${error}`,
+          ).pipe(Effect.as(undefined)),
+        ),
+      );
+      if (filed !== undefined) {
+        yield* reportFiling(id, filed.id).pipe(
+          Effect.provide(store),
+          Effect.catch((error) =>
+            Effect.logWarning(
+              `recording the ${schedule.name} schedule's report on the firing failed: ${error}`,
+            ),
+          ),
+        );
+      }
     });
 
   /**

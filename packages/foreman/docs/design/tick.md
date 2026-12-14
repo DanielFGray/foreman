@@ -73,7 +73,9 @@ policy file under `projects.<project>.schedules`, and a firing takes one of
 two actions. The action is part of the shape, not a setting on it — the two
 kinds decode as separate members of the `Schedule` union, and the fields of
 the other action refuse to decode, so a hand-edited file that mixes them
-fails the read instead of silently losing a command.
+fails the read instead of silently losing a command. The two cadences are a
+union the same way: `every` takes one of `landed` and `cron`, and a file that
+sets both fails the read instead of silently dropping one.
 
 A filing schedule is `{ name, every: { landed: N }, title, labels, template }`
 and files a task from a template once N distinct tasks have landed. Foreman
@@ -104,29 +106,42 @@ gate like any task.
 
 A command schedule's cadence is read from its ledger. The `schedule_firings`
 table in the task store holds one row per firing attempt: written before the
-command starts, finished after its outcome is known. The decision
-(`firingDue` in `src/schedule-firing.ts`) reads the ledger, never memory, so a
-restart neither re-fires the slot a confirmed row covers nor skips the slot
-that passed while the machine was off: the tick that finds missed slots fires
-once, for the latest one, however many were missed. An unfinished row (written
-before a run that never recorded its outcome) is left to the process named in
-it while that process lives; a process that died mid-run has left a firing
-that never proved itself done, and the next tick runs the command once more.
-That is at-least-once by choice: a firing that finished but died before its
-row could be finished can run a second time, but a firing cannot vanish
-without a trace. A cron expression no calendar minute satisfies
-(`0 9 30 2 *`) is never due; the tick logs it and moves on.
+command starts, the outcome recorded after it. The decision (`firingDue` in
+`src/schedule-firing.ts`) reads the ledger, never memory, so a restart neither
+re-fires the slot a recorded row covers nor skips the slot that passed while
+the machine was off: the tick that finds missed slots fires once, for the
+latest one, however many were missed. The slot itself is the latest minute the
+expression names at or before now, walked back over real instants
+(`slotAtOrBefore` in `src/cron-time.ts`), so a zone's spring-forward gap holds
+no slot that morning and its fall-back hour holds the slot twice; a sparse
+expression (February 29) is found across the years between. A cron expression
+no calendar minute satisfies (`0 9 30 2 *`) is never due; the tick logs it
+and moves on.
+
+An unfinished row is left to the process named in it only while that process
+lives and is not the reader: the dispatcher's ticks are serial within one
+process, so a claim another live process holds is a run in flight, while a
+claim of the reader's own — an outcome write the store refused, or a run that
+died before recording one — is unconfirmed, exactly like a dead process's
+claim, and the next tick runs the command once more. That is at-least-once by
+choice: a firing that ran but never proved it ran cannot be told from one
+that never ran, and skipping either would let a firing vanish without a
+trace, which a cadence the operator set must not do.
 
 A passing firing files nothing. A failing one signs its output — the exit code
 plus the first failing case's name when a recognised runner names one, else
-the hash of the output (`failureSignature` in `src/schedule-failure.ts`) — and
-finds the schedule's failure task: an open task labeled `schedule:<name>`
-carrying the same `failure:<exit>:<key>` label logs the run and its output and
-moves on; any other failure files one task with the signature on its label,
-the command, and the tail of the output. The same failing command therefore
-keeps one task, and a changed failure opens a new one; the operator's own
-labels on the schedule ride along. The ledger row records the signature and
-the task beside the exit code.
+the hash of the output (`failureSignature` in `src/schedule-failure.ts`) —
+and the outcome is recorded before the report is filed, so a tracker that
+refuses the filing costs the report, never the slot. The row holds what the
+report needs — the signature's key, the first failing case, the output tail —
+and the next tick files it from the row without running the command again.
+The report finds the schedule's failure task the way a fresh failure does:
+an open task labeled `schedule:<name>` carrying the same
+`failure:<exit>:<key>` label logs the run and its output and moves on; any
+other failure files one task with the signature on its label, the command,
+and the tail of the output. The same failing command therefore keeps one
+task, and a changed failure opens a new one; the operator's own labels on the
+schedule ride along, and the row records the task the report landed on.
 
 The same pass asks a project that keeps no `scripts/verify` for one, once, by
 filing a task labeled `setup:verify` (docs/design/checkout.md).
