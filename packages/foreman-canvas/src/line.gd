@@ -4,27 +4,20 @@
 ##
 ## foreman places each block (the drawing's x, y, w, h) and each task (the
 ## token's `node`); this file only puts things inside or under those places.
-## The drawing is in foreman's pixels. Every project draws its own line, at
-## the scale that fits the line to its project's region (`fit_scale`), so a
-## long pipeline does not make its region wider than its terminals.
+## The drawing is in foreman's pixels. Every line is drawn at one scale
+## (`SCALE`), so the same pipeline is the same size in every project, and a
+## project's box is at least as wide as its line.
 extends RefCounted
 
 const Terminals := preload("res://src/terminals.gd")
 
-## The largest scale a line is drawn at: a block is then about as wide as the
-## card of the agent working at it. A short line in a wide region stops here.
-const SCALE := 8.0
+## The scale every line is drawn at, in floor units per drawing pixel: an
+## agent block is then about a fifth of a terminal card's width, and its text
+## reads at the zoom that fits one project on the screen.
+const SCALE := 1.0
 ## A token's side, in drawing pixels, when its block has room (the herdr
 ## floor's TOKEN).
 const TOKEN := 12.0
-
-
-## The scale that draws `drawing` `width` world units wide, at most SCALE.
-static func fit_scale(drawing: Dictionary, width: float) -> float:
-	var drawn := float(drawing["width"])
-	if drawn <= 0.0:
-		return SCALE
-	return minf(SCALE, width / drawn)
 
 
 static func box_of(factory: Dictionary, project: String) -> Variant:

@@ -261,12 +261,15 @@ A view in a world slot follows the project, so a card about a project belongs
 there and not in a HUD panel: a panel shows the same card whatever the camera
 is over, which is the fleet's view, not the project's.
 
-A world view keeps its size on the screen. The canvas scales it by the
-camera's zoom, so a card does not shrink into unreadable text as the camera
-pulls back, while its place in the world still follows the project. The
-project's header band grows to fit the view standing in it, so the view does
-not lie over the project's own cards; the band is in world units and the
-view is in screen pixels, so the band grows as the camera pulls back.
+A world view scales with the floor, as everything else about its project
+does. The canvas draws it at a fixed number of floor units per pixel
+(`FloorPlan.VIEW_SCALE`), so it keeps its place and its share of the
+project's header at every zoom, and the project's layout never changes with
+the camera. While the view is drawn too small to read, the canvas hides it
+and the project's own name and stats stand in its place. The header band is
+as tall as the view needs and at least as tall as the project's tower, and
+the box is wide enough for the view, the Tidy button and the tower side by
+side, so the view lies over neither the project's cards nor its tower.
 
 A world view has no frame. A panel on the screen is a panel; a card standing
 on the floor is not a box lying on the floor. Its text wears a halo of the

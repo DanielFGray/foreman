@@ -10,17 +10,27 @@
 extends RefCounted
 
 const GAP := 60.0
-const PROJECT_HEADER := 150.0
 const PROJECT_MARGIN := 60.0      # how far a project's drawn plate reaches past its box
-const MIN_BOX_W := 600.0
-const MIN_BOX_H := 450.0         # room for a region with no card to hold its tower
+## How far apart two projects' boxes stand, flowed or dropped: their plates
+## keep this less twice the margin between them.
+const PROJECT_GAP := 200.0
 const TIDY_SIZE := Vector2(380, 120)
-const PROJECT_GAP := 320.0
 
-## Where a project's name is drawn inside its box, and where a world slot's
-## view stands in its place: the header band, at the left of the box.
+## The header band runs along the top of a project's box. From the left: the
+## project's name, or the world slot's view that stands in for it, at
+## (PROJECT_HEADER_X, PROJECT_HEADER_Y); then the Tidy button; then the
+## project's tower, TOWER_SIDE square, TOWER_INSET from the box's top-right
+## corner. Each has its own place, so none draws over another at any zoom.
 const PROJECT_HEADER_X := 60.0
 const PROJECT_HEADER_Y := 30.0
+const TOWER_SIDE := 240.0
+const TOWER_INSET := Vector2(60.0, 30.0)
+## The band's height when no view needs more: the tower and its inset.
+const PROJECT_HEADER := TOWER_SIDE + TOWER_INSET.y * 2.0
+## A world slot's view is laid out in pixels and drawn this many floor units
+## per pixel: it scales with the floor like everything else about a project,
+## and the floor's own labels stand in for it while it is too small to read.
+const VIEW_SCALE := 2.5
 
 const Terminals := preload("res://src/terminals.gd")
 const Attention := preload("res://src/attention.gd")
@@ -43,7 +53,9 @@ const Attention := preload("res://src/attention.gd")
 ## `also` names projects that have no terminal but still get a region.
 ##
 ## `belts` holds each project's line, by project name ({ size }): a line
-## fills the top of its project's box, and the project's cards stand below.
+## stands under its project's header, and the project's cards stand below.
+## `headers` holds the size of each project's world views, in floor units
+## (`header_least`).
 ## A task's agents stand on its dot, not here, so `terminals` leaves them out.
 ## Returns { cards: {address: Rect2}, projects: [{ name, rect, origin }],
 ## project_of: {address: name}, columns: {project: [{ cards, width }]} }: `columns`
@@ -75,7 +87,7 @@ static func arrange(terminals: Dictionary, sizes: Dictionary, spots := {}, aspec
 	for project in names:
 		var members: Array = by_project[project]
 		members = flow_order(members, terminals)
-		built[project] = _project_box(members, sizes, belts.get(project, {}), terminals, offsets, maxf(PROJECT_HEADER, headers.get(project, 0.0)), strips.get(project, []))
+		built[project] = _project_box(members, sizes, belts.get(project, {}), terminals, offsets, header_least(headers.get(project, Vector2.ZERO)), strips.get(project, []))
 		if not pinned.has(project):
 			var padded: Vector2 = built[project].box.size + Vector2(PROJECT_GAP, PROJECT_GAP)
 			area += padded.x * padded.y
@@ -142,10 +154,10 @@ static func _first_free(size: Vector2, cursor: Vector2, row_h: float, wrap: floa
 	return { "at": cursor, "cursor": cursor, "row_h": row_h }
 
 
-## The first rect of `taken` whose plate `region`'s plate touches, or null.
+## The first rect of `taken` that stands nearer `region` than PROJECT_GAP, or null.
 static func _blocking(region: Rect2, taken: Array[Rect2]):
 	for other in taken:
-		if region.grow(PROJECT_MARGIN).intersects(other.grow(PROJECT_MARGIN)):
+		if region.grow(PROJECT_GAP * 0.5).intersects(other.grow(PROJECT_GAP * 0.5)):
 			return other
 	return null
 
@@ -156,7 +168,7 @@ static func _blocking(region: Rect2, taken: Array[Rect2]):
 ## candidates, in no order; a region at any of them intersects nothing. One
 ## always exists: left of the leftmost obstacle is clear of all of them.
 static func free_spots(size: Vector2, want: Vector2, obstacles: Array[Rect2]) -> Array[Vector2]:
-	var gap := PROJECT_MARGIN * 2.0
+	var gap := PROJECT_GAP
 	var xs: Array[float] = [want.x]
 	var ys: Array[float] = [want.y]
 	for o in obstacles:
@@ -182,20 +194,6 @@ static func nearest_free(size: Vector2, want: Vector2, obstacles: Array[Rect2]) 
 			best = at
 			best_cost = cost
 	return best
-
-
-## How wide `members`' strip stands (`strip_columns` with the project's
-## `saved` strip): each column as wide as its widest card, GAP apart. A
-## project's line is drawn this wide (`Line.fit_scale`), so it fits the region
-## its terminals make. 0 for no members.
-static func strip_width(members: Array, sizes: Dictionary, terminals: Dictionary, saved := []) -> float:
-	var width := 0.0
-	for column in strip_columns(members, terminals, saved):
-		var widest := 0.0
-		for address in column["cards"]:
-			widest = maxf(widest, sizes[address].x)
-		width += (GAP if width > 0.0 else 0.0) + widest
-	return width
 
 
 ## The order a project's cards flow in (`Terminals.before`).
@@ -253,10 +251,10 @@ static func nearest(places: Dictionary, point: Vector2) -> String:
 ## stands at its offset; the rest stand in the strip below the belt (`strip_columns` with the project's
 ## `saved` strip), each column's cards top to bottom, GAP apart.
 ##
-## `header` is how tall the project's header band is: the strip above its
-## cards, where its name goes and where a world slot's view stands. It is
-## taller when a view stands there, so the view does not lie over the cards.
-static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, terminals: Dictionary, offsets: Dictionary, header: float, saved: Array) -> Dictionary:
+## `header` is the least size of the project's header band (`header_least`):
+## the box is at least as wide, and its cards stand below it.
+static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, terminals: Dictionary, offsets: Dictionary, header_size: Vector2, saved: Array) -> Dictionary:
+	var header := header_size.y
 	var places := {}
 	var belt_size: Vector2 = belt.get("size", Vector2.ZERO)
 	var top := header + (belt_size.y + GAP if not belt.is_empty() else 0.0)
@@ -283,8 +281,8 @@ static func _project_box(members: Array, sizes: Dictionary, belt: Dictionary, te
 	if not belt.is_empty():
 		rects.append(Rect2(Vector2(0, header), belt_size))
 	var content := bounds(rects)
-	# The header sits above the topmost card; a box is never narrower than its name.
-	var box := Rect2(content.position - Vector2(0, header), Vector2(maxf(content.size.x, MIN_BOX_W), maxf(content.size.y + header, MIN_BOX_H)))
+	# The header sits above the topmost card; a box is never narrower than its header.
+	var box := Rect2(content.position - Vector2(0, header), Vector2(maxf(content.size.x, header_size.x), content.size.y + header))
 	return { "places": places, "box": box, "columns": columns }
 
 
@@ -295,10 +293,23 @@ static func header_rect(box: Rect2) -> Rect2:
 	return Rect2(box.position - Vector2(PROJECT_MARGIN, PROJECT_MARGIN), Vector2(box.size.x + PROJECT_MARGIN * 2.0, PROJECT_HEADER + PROJECT_MARGIN))
 
 
-## The Tidy button in a project's header, at its right end.
+## The least size of a project's header band for world views of `view` floor
+## units (zero for none): tall enough for the view and the tower, wide enough
+## for the view, the Tidy button and the tower side by side.
+static func header_least(view: Vector2) -> Vector2:
+	var tall := maxf(PROJECT_HEADER, view.y + PROJECT_HEADER_Y * 2.0)
+	return Vector2(PROJECT_HEADER_X + view.x + GAP + TIDY_SIZE.x + GAP + TOWER_SIDE + TOWER_INSET.x, tall)
+
+
+## A project's tower, at the right end of its header.
+static func tower_rect(box: Rect2) -> Rect2:
+	return Rect2(Vector2(box.end.x - TOWER_INSET.x - TOWER_SIDE, box.position.y + TOWER_INSET.y), Vector2(TOWER_SIDE, TOWER_SIDE))
+
+
+## The Tidy button in a project's header, just left of its tower.
 static func tidy_rect(box: Rect2) -> Rect2:
-	var header := header_rect(box)
-	return Rect2(Vector2(header.end.x - PROJECT_MARGIN - TIDY_SIZE.x, header.position.y + 30.0), TIDY_SIZE)
+	var tower := tower_rect(box)
+	return Rect2(Vector2(tower.position.x - GAP - TIDY_SIZE.x, tower.get_center().y - TIDY_SIZE.y * 0.5), TIDY_SIZE)
 
 
 # --- the operator's arrangement ----------------------------------------------

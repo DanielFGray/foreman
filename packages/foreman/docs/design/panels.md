@@ -473,8 +473,9 @@ its frame and title bar, and it zooms with the camera.
 
 - **Where it is drawn**: in the flat plane under the camera
   (`$Flat/PluginWorld`, where project views stand today), at the flat point of
-  its floor position (`flat_of`). It is not scaled by `1 / zoom`, as project
-  views are, so it grows and shrinks with the zoom like a card. It stands
+  its floor position (`flat_of`). It grows and shrinks with the zoom like a
+  card, as project views do; unlike a project view, it is not hidden when its
+  text is too small to read. It stands
   upright under the tilt, as project views do; only its position follows the
   tilted floor. Its control is built in floor units (see "Units").
 - **Input**: its controls take the mouse directly. Godot gives GUI input to
@@ -565,8 +566,8 @@ What changes in `plugins.md`:
    place after that. Points to this record.
 3. "A slot is named in the `Opened` frame": the slot is the default; the frame
    also carries the key, the title and `closable`.
-4. "A world view has no frame" and "keeps its size on the screen": these hold
-   for project views only. A floor panel has a frame and zooms.
+4. "A world view has no frame": this holds for project views only. A floor
+   panel has a frame.
 5. "Anything about the whole fleet ... is fixed on screen": this is where a
    fleet panel starts. The operator may put it on the floor, and a floor
    panel takes floor space.

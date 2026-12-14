@@ -1,6 +1,6 @@
 ## The floor itself: each project's plate, each project's line (its blocks and
-## wires), and the belts between
-## projects. Drawn in floor
+## wires), and the belts between the hovered project and the projects it links
+## to. Drawn in floor
 ## units, under the floor transform the canvas sets on this node, so a tilted
 ## floor is Godot's own transform and picking inverts through it.
 extends Node2D
@@ -10,17 +10,18 @@ const Line := preload("res://src/line.gd")
 const Fonts := preload("res://src/fonts.gd")
 const Colours := preload("res://src/theme.gd")
 
-const MARK_PX := 11.0          # a project's dot, in screen pixels
 const OUTLINE_PX := 4.0
 const ARROW := 2.2             # an arrowhead is this many belt widths long
 
 ## What to draw; the canvas sets it with `show_floor`.
 var boxes := []        # [{ name, rect }]
 var states := {}       # project -> { state, needs }
-var belts := []        # Links.belts
+var belts := []        # Links.belts, every one
+## The project under the pointer, or "": only its belts are drawn, so the
+## floor shows one project's links at a time and none while the pointer is away.
+var hovered := ""
 var lines := []        # [{ drawing, origin, scale }], one per project with a line
 var placed := {}       # project -> true when the operator has placed something in it
-var named := []        # projects whose world view carries the name (no Tidy clash)
 var tilt := 0.0
 var zoom := 1.0
 
@@ -29,23 +30,6 @@ func show_floor(next: Dictionary) -> void:
 	for key in next:
 		set(key, next[key])
 	queue_redraw()
-
-
-## The same circle is drawn and picked in floor coordinates.
-func mark_radius() -> float:
-	return maxf(MARK_PX / maxf(zoom, 0.001), 40.0)
-
-
-func mark_centre(box: Dictionary) -> Vector2:
-	var r: Rect2 = box["rect"].grow(FloorPlan.PROJECT_MARGIN)
-	return Vector2(r.end.x, r.position.y) + Vector2(-1, 1) * mark_radius() * 1.6
-
-
-func attention_at(point: Vector2) -> String:
-	for box in boxes:
-		if states.get(box["name"], {}).get("needs", 0) > 0 and point.distance_to(mark_centre(box)) <= mark_radius():
-			return box["name"]
-	return ""
 
 
 func _draw() -> void:
@@ -61,7 +45,6 @@ func _draw() -> void:
 			var colour := Colours.pick("status_", entry["state"])
 			if entry["needs"] > 0:
 				draw_rect(r, colour, false, maxf(OUTLINE_PX / z, 8.0))
-			draw_circle(mark_centre(box), mark_radius(), colour)
 		# The Tidy button is a flat control: a tilted floor leaves it out.
 		if tilt == 0.0 and placed.get(box["name"], false):
 			var button := FloorPlan.tidy_rect(box["rect"])
@@ -70,7 +53,8 @@ func _draw() -> void:
 			draw_string(font, button.position + Vector2(40, 90), "Tidy", HORIZONTAL_ALIGNMENT_LEFT, button.size.x - 80, 80, Colours.role("text"))
 	_lines(plate_edges, Colours.role("project_edge"), 4.0)
 	for belt in belts:
-		_draw_belt(belt)
+		if hovered in [belt["from"], belt["to"]]:
+			_draw_belt(belt)
 	for line in lines:
 		_draw_line(line)
 

@@ -19,9 +19,6 @@ extends SceneTree
 const FloorPlan := preload("res://src/floor_plan.gd")
 const TIMEOUT := 30.0
 const QUIET := 1.0
-## The close shot's zoom: just under the band where terminals go live, so no
-## card starts an `hc attach` for the fixture's made-up addresses.
-const CLOSE_ZOOM := 0.24
 
 var canvas
 var out := ""
@@ -81,6 +78,7 @@ func run(stub: Node) -> void:
 	var focus: String = fixture["focus"]
 	await fit(func(): return canvas._all_bounds())
 	shoot("1-floor")
+	expect(canvas.world.hovered == "", "with no project under the pointer, no belt is drawn")
 	await fit(func(): return canvas._box_of(focus)["rect"].grow(FloorPlan.PROJECT_MARGIN))
 	shoot("2-project")
 	await fit(func(): return Rect2(canvas.belts[focus]["origin"], canvas.belts[focus]["size"]))
@@ -92,19 +90,23 @@ func run(stub: Node) -> void:
 	root.push_input(_motion(canvas.world_to_screen(over.get_center())))
 	await settle()
 	shoot("5-hover")
+	expect(canvas.world.hovered == fixture["hovered"], "the project under the pointer has its belts drawn")
 	quit(0 if failures == 0 else 1)
 
 
-## Fits the camera to the rect `area` answers, twice: the first fit can change
-## the floor (a header band that follows the zoom), so the rect is read again.
+func expect(ok: bool, what: String) -> void:
+	if not ok:
+		failures += 1
+		printerr("floor_shot: FAIL: " + what)
+
+
+## Fits the camera to the rect `area` answers.
 func fit(area: Callable) -> void:
-	for i in 2:
-		canvas.fit(area.call(), true)
-		await settle()
+	canvas.fit(area.call(), true)
+	await settle()
 
 
-## Frames for the camera, the header bands and the label placer to settle:
-## a band that grows moves the cards, which moves the labels again.
+## Frames for the camera and the label placer to settle.
 func settle() -> void:
 	for i in 30:
 		await process_frame

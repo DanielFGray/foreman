@@ -45,11 +45,11 @@ not a fork build.
   each task (its token's `node`). `src/line.gd` places tokens in their
   blocks and matches agents to dots. `src/ground.gd` draws blocks and wires.
   `src/tower.gd` draws the tokens and their agent decks above each block.
-  Each project's line fits its strip (at least a
-  box's least width), at most `Line.SCALE` times
-  foreman's pixels (`Line.fit_scale`), so a long pipeline does not make its
-  region wider than its terminals. A block's id shows once the block is as
-  wide on screen as the id, so a far line is its stacks alone and its ids
+  Every line is drawn at one scale, `Line.SCALE` floor units per foreman
+  pixel, so one pipeline is the same size in every project and reads at the
+  zoom that fits its project; a project's box is at least as wide as its line,
+  and its cards stand under the line. Every block's id shows once the block is
+  as wide on screen as the id, so a far line is its shapes alone and its ids
   appear as the camera nears. A stack's height counts its tokens whatever the
   line's scale, so heights compare work across projects.
 - **The floor is isometric, and flattens when you come close.** At the overview
@@ -65,21 +65,37 @@ not a fork build.
   thing on the floor), and a tower per project that is higher with more to do
   (idle, done, working, needs you; a running task counts as working). The
   heights are `src/heights.gd`; `src/floor_scene.gd` is the data every tower,
-  belt and label is drawn from. Heights show only as far as the floor is tilted.
+  belt and label is drawn from. Heights show only as far as the floor is tilted;
+  flat, a project's tower is its footprint in its state's colour.
+- **A project's header.** A band along the top of the box
+  (`FloorPlan.PROJECT_HEADER`, or taller for a tall world view) holds, from the
+  left, the project's name or its world view, the Tidy button, and the
+  project's tower (`FloorPlan.tower_rect`), each in its own place, so none
+  draws over another at any zoom. A press on the tower goes to the card that
+  needs the operator there, if one does; tilted, it also selects the project.
+- **One spacing.** Projects stand `FloorPlan.PROJECT_GAP` apart, flowed or
+  dropped. `scripts/floor-shot <dir>` shoots a fixed floor of eight projects
+  (the whole floor, one project, its line up close, a one-card project, and
+  the floor with the pointer over one project) and fails when a project's
+  tower, line, cards or world view overlap, or two labels touch.
 - **Belts between projects.** `Factory.links` (`{from, to, count}`: `from`
   waits for `to`) are belts on the floor from the producing region to the
-  waiting one, as wide as the number of waits (`src/links.gd`).
+  waiting one, as wide as the number of waits (`src/links.gd`). Only the belts
+  of the project under the pointer are drawn: a straight belt crosses the
+  projects between its ends, so the floor shows one project's links at a time.
 - **Text never draws over text.** Names, stats rows, block ids, task ids and the
   names of cards that are not live are placed by `src/labels.gd` in screen
   pixels, highest priority first; a label that would touch one already placed
-  is dropped. A project's stats row is one label. A plugin's world view (a
-  `world.project:<name>` slot, such as the dashboard's project card) is placed
-  by the same rule, at a priority just above its project's name: a placed view
-  stands in for that project's name and stats labels, and a view that would
-  touch something placed before it is hidden until a later placement fits it,
-  so far out the floor shows as many project cards as fit without overlap. Two
-  views of one project stand one under the other, and their text wears a halo
-  of the floor's colour, so it reads over a tower. A message the client
+  is dropped. A project's name and stats row stand at the left of its header.
+  A plugin's world view (a `world.project:<name>` slot, such as the
+  dashboard's project card) stands in the same place and scales with the
+  floor (`FloorPlan.VIEW_SCALE` floor units per pixel), as the rest of the
+  project does. It is placed by the same rule, at a priority just above its
+  project's name: a placed view stands in for that project's name and stats
+  labels. While a view is drawn too small to read (below `VIEW_LEAST` of its
+  size, in `canvas.gd`) it takes no place, and the name and stats stand in
+  for it. Two views of one project stand one under the other, and their text
+  wears a halo of the floor's colour. A message the client
   decodes after its connection dropped is not handed over: the canvas let go
   of every view at the drop, and a late `Opened` would stand up a card that no
   later frame updates or closes.
@@ -163,8 +179,8 @@ not a fork build.
   or, if none does, was active most recently. Click the dot or its deck to
   open the cards beside it, top agent first. Zoom and type as on any card.
   Esc or a click elsewhere closes them. Opening a deck saves no positions.
-  A new request for attention opens the deck automatically. J and the
-  project's attention mark take you to the waiting card. The open row
+  A new request for attention opens the deck automatically. J and a
+  press on the project's tower take you to the waiting card. The open row
   follows changes of agent and closes when the last agent leaves.
 - **One selection.** The canvas keeps one selection, shared with the plugin host: a card (the arrow keys), a task (a click on a pipeline dot), a project (a plugin's `Select` Command), or nothing. It sends each change as a `Selection` call and again when the plugin host connects; a plugin reads it as `canvas.selection`. Hovering a dot shows its task's title, id, step and time in step; clicking it selects the task, and so does a row of the tasks list or a node of its graph; the `task-detail` plugin (`packages/foreman-plugins/plugins/task-detail`, in the right HUD slot) then shows its fields, editable in place, and its log, and the command card offers its row actions. The dot under the pointer is `Line.token_at`, over the positions the towers draw now. The tooltip is core code: the plugin vocabulary has no element that follows the pointer over the floor; the detail panel is a plugin in a HUD slot because world slots are not built.
 - **Keys move between cards.** The arrow keys, when nobody is typing, select
@@ -244,7 +260,7 @@ not a fork build.
   exactly; cell widths are not proportional to heights, so the frame is drawn
   around the text it shows (`Card.frame_size`), not at the layout's width.
   Zooms beyond the smallest and largest font's keep the zoom they have.
-- **Attention.** `src/attention.gd` (pure) and `src/attention_desk.gd` (the node) show what needs the operator. A terminal's state is the program's own report (hc's `status`); a project's is its most urgent terminal's, blocked > done > working > idle (`error` ranks with blocked). A card that needs you (blocked, error, or a `done` the operator has not seen) gets a frame in its state's colour, and its project gets a dot, a count and an outline. hc counts a `turn` each time a status leaves `working`, and herdr-app keeps the last turn the operator saw in the terminal's `herdr.seen` label; a `done` above it is unseen, and a seen one reads as `idle`, as in herdr-app. The canvas writes the label (`hc label <t> herdr.seen=<turn>`) when the operator types into a card or arrives at it with J. The kept plugin `agent-attention` (`packages/foreman-plugins/plugins/agent-attention`) raises a desktop notification and a sound when a terminal becomes blocked or done, and hands the waiting terminals to `needs-you`, which lists them in the left HUD slot below foreman's alerts, oldest first, one row per card that flies to it. To mute either channel, edit `$XDG_CONFIG_HOME/foreman/options.json` (default `~/.config/foreman/options.json`) beside `plugins.json`. For example, `{"alerts.notifications": true, "alerts.sounds": false}` keeps notifications and silences sounds. Each omitted option defaults to true. Foreman reads the file for each alert. An invalid file mutes both channels until corrected. The waiting list and marks stay visible. J cycles through every card that needs you and every task with a Factory alert whose agent has no card that does, oldest first (a card's time is hc's `status_ms`; an alert has none, so it counts from when the canvas first saw it), flying to each. Alt+S settles the hovered card away (the command card's button settles the card that was selected when it was pressed) (it keeps running, off the floor) until it needs the operator, then it comes back; the settled set is kept in `user://layout.json`. The marks, the seen label, settling and J are core code: the plugin vocabulary has no element that draws on a card or project, hides a card or binds a key.
+- **Attention.** `src/attention.gd` (pure) and `src/attention_desk.gd` (the node) show what needs the operator. A terminal's state is the program's own report (hc's `status`); a project's is its most urgent terminal's, blocked > done > working > idle (`error` ranks with blocked). A card that needs you (blocked, error, or a `done` the operator has not seen) gets a frame in its state's colour, and its project gets a count beside its name, an outline, and a tower in the state's colour. hc counts a `turn` each time a status leaves `working`, and herdr-app keeps the last turn the operator saw in the terminal's `herdr.seen` label; a `done` above it is unseen, and a seen one reads as `idle`, as in herdr-app. The canvas writes the label (`hc label <t> herdr.seen=<turn>`) when the operator types into a card or arrives at it with J. The kept plugin `agent-attention` (`packages/foreman-plugins/plugins/agent-attention`) raises a desktop notification and a sound when a terminal becomes blocked or done, and hands the waiting terminals to `needs-you`, which lists them in the left HUD slot below foreman's alerts, oldest first, one row per card that flies to it. To mute either channel, edit `$XDG_CONFIG_HOME/foreman/options.json` (default `~/.config/foreman/options.json`) beside `plugins.json`. For example, `{"alerts.notifications": true, "alerts.sounds": false}` keeps notifications and silences sounds. Each omitted option defaults to true. Foreman reads the file for each alert. An invalid file mutes both channels until corrected. The waiting list and marks stay visible. J cycles through every card that needs you and every task with a Factory alert whose agent has no card that does, oldest first (a card's time is hc's `status_ms`; an alert has none, so it counts from when the canvas first saw it), flying to each. Alt+S settles the hovered card away (the command card's button settles the card that was selected when it was pressed) (it keeps running, off the floor) until it needs the operator, then it comes back; the settled set is kept in `user://layout.json`. The marks, the seen label, settling and J are core code: the plugin vocabulary has no element that draws on a card or project, hides a card or binds a key.
 - **Sub-agents.** `hc run` records the terminal that started another as its `parent`. Outside task decks, a terminal whose parent is on the floor stands in its parent's strip column, under it, indented, in the parent's project, and the strip gives the parent the room for them (`FloorPlan.arrange_family`: it places the roots with `FloorPlan.arrange`, then stands the sub-agents under them, so moving a parent carries its column). A card says `of <parent>` in its title bar. A sub-agent stands alone as a root when it is pinned, when its parent is absent or settled, when the operator placed it (drag it out; Tidy brings it back), and when parents loop.
 - **Pin.** P pins the hovered card, or unpins it (the command card's button acts on the card that was selected when it was pressed). A pin is the `herdr.pinned` label on the terminal, the one herdr-app's `terminal.pin` writes (any non-empty value is a pin; hc reports it back), so both screens show the same pins and the canvas keeps none of its own; it lasts as long as the terminal. A pinned card starts at the front of its project's strip (the operator's strip order, once saved, wins), shows `pinned` in its title bar, stays on the floor when the operator settles (Alt+S does nothing to it), and stands alone when it is a sub-agent.
 - **Peek.** Ctrl+click an hc address in a live card's screen (`t7`, `t1b`, `machine/t7`, of a live terminal) and the camera flies to that terminal's card, as herdr-app's Ctrl+click opens a peek. A settled card comes back first. godotty gives no text of its screen, so the canvas reads it with `hc read --json` (off the main thread) and finds the address under the cell (`src/screen_link.gd`). A typing card's terminal still gets the click. A card scrolled into its history shows rows that `hc read`'s screen does not have, and a wide character shifts the columns after it, so a click there can miss. All three are core code: the plugin vocabulary has no world slot to stand a card in a column, no element that draws on a card or binds a key, and no pointer event on a terminal's screen.

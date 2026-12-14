@@ -48,6 +48,10 @@ display() {
 # of its parts overlap and no text runs out of its panel (tests/hud_shot.gd).
 if command -v bun >/dev/null; then
   "$here/scripts/hud-shot" "$scratch/hud" 2>&1 | quiet
+  # A fixed floor of eight projects at five views: no project's tower, line,
+  # cards or world view overlap, and no two labels touch (tests/floor_shot.gd).
+  mkdir -p "$scratch/floor"
+  "$here/scripts/floor-shot" "$scratch/floor" 2>&1 | quiet
 fi
 display res://tests/input.gd
 display res://tests/navigate.gd
