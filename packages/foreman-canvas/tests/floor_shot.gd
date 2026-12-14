@@ -87,10 +87,19 @@ func run(stub: Node) -> void:
 	shoot("4-narrow")
 	await fit(func(): return canvas._all_bounds())
 	var over: Rect2 = canvas._box_of(fixture["hovered"])["rect"]
-	root.push_input(_motion(canvas.world_to_screen(over.get_center())))
+	point_at(canvas.world_to_screen(over.get_center()))
 	await settle()
 	shoot("5-hover")
 	expect(canvas.world.hovered == fixture["hovered"], "the project under the pointer has its belts drawn")
+	# Over the project's own card the project is still hovered; the card is part of it.
+	await fit(func(): return canvas._box_of(fixture["focus"])["rect"].grow(FloorPlan.PROJECT_MARGIN))
+	var card: Rect2 = canvas.labels.drawn.filter(func(d): return d["id"] == "view:" + focus)[0]["rect"]
+	point_at(card.get_center())
+	await settle()
+	expect(canvas.world.hovered == focus, "over a project's own world view, that project is hovered")
+	# A camera that moves under a still pointer moves the hover with it.
+	await fit(func(): return canvas._box_of(fixture["narrow"])["rect"].grow(FloorPlan.PROJECT_MARGIN))
+	expect(canvas.world.hovered == fixture["narrow"], "a camera move under a still pointer moves the hover")
 	quit(0 if failures == 0 else 1)
 
 
@@ -115,11 +124,10 @@ func settle() -> void:
 		await process_frame
 
 
-func _motion(at: Vector2) -> InputEventMouseMotion:
-	var e := InputEventMouseMotion.new()
-	e.position = at
-	e.global_position = at
-	return e
+## Moves the display's pointer to `at`, as the operator's hand would: the
+## canvas reads where the pointer is, so a pushed event alone does not move it.
+func point_at(at: Vector2) -> void:
+	Input.warp_mouse(at)
 
 
 func shoot(name: String) -> void:

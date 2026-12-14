@@ -256,12 +256,23 @@ func _process(delta: float) -> void:
 		_update_lod()
 	_check_headers()
 	_update_hud()
-	# A plugin's panel under the pointer takes the motion, so the tooltip and
-	# the hovered project's belts would stay.
-	if get_viewport().gui_get_hovered_control() != null:
+	_update_hover()
+	# A plugin's panel under the pointer takes the motion, so the tooltip would stay.
+	if _tip.visible and get_viewport().gui_get_hovered_control() != null:
 		_tip.visible = false
-		if world.hovered != "":
-			world.show_floor({ "hovered": "" })
+
+
+## The project under the pointer, whose belts the floor draws: none while a
+## HUD panel has the pointer. A project's cards and world view are part of the
+## project. Read every frame, so a camera that moves under a still pointer
+## moves the hover too.
+func _update_hover() -> void:
+	var at := get_viewport().get_mouse_position()
+	var project := ""
+	if not _hud_boxes().any(func(r: Rect2) -> bool: return r.has_point(at)):
+		project = _project_under(screen_to_world(at))
+	if project != world.hovered:
+		world.show_floor({ "hovered": project })
 
 
 ## The header bands the world's views need, and whether they changed: a view
@@ -1276,14 +1287,10 @@ func _on_motion(event: InputEventMouseMotion) -> void:
 		_move_to(screen_to_world(event.position))
 	elif _panning:
 		_pan_by(-event.relative)
-	var at := screen_to_world(event.position)
-	var hit := _card_at(at)
+	var hit := _card_at(screen_to_world(event.position))
 	for address in cards:
 		cards[address].set_hover(address == hit)
 	_show_tip(event.position, hit)
-	var project := _project_under(at)
-	if project != world.hovered:
-		world.show_floor({ "hovered": project })
 
 
 # --- keymap ----------------------------------------------------------------

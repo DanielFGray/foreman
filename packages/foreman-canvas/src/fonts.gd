@@ -29,6 +29,19 @@ static func ui() -> Font:
 	return _ui
 
 
+## A copy of `font` drawn from a signed distance field, so it stays sharp at
+## any scale: text that stands on the floor scales with it.
+static func sharp(font: Font) -> Font:
+	if font is FontVariation:
+		var variation: FontVariation = font.duplicate()
+		variation.base_font = sharp(font.base_font)
+		return variation
+	var copy = font.duplicate()
+	copy.multichannel_signed_distance_field = true
+	copy.msdf_pixel_range = 16
+	return copy
+
+
 ## The body face, emboldened: a panel's title.
 static func bold() -> Font:
 	if _bold == null:

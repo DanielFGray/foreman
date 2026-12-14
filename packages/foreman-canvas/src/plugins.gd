@@ -17,6 +17,7 @@ const Keymap := preload("res://src/keymap.gd")
 const Terminals := preload("res://src/terminals.gd")
 const FloorPlan := preload("res://src/floor_plan.gd")
 const Colours := preload("res://src/theme.gd")
+const Fonts := preload("res://src/fonts.gd")
 const PanelLayout := preload("res://src/panel_layout.gd")
 
 ## The camera is sent at most this often, in seconds, while it moves.
@@ -559,14 +560,25 @@ static func world_list(holder: Node2D) -> Control:
 ## the floor's colour: it reads over a tower, a belt or another region's plate.
 ## A button there is text too: the HUD's frame would stand over the floor.
 static func _floor_text_theme() -> Theme:
+	if _floor_theme != null:
+		return _floor_theme
 	var theme: Theme = PluginView.hud_theme().duplicate()
+	# A world view scales with the floor, so its faces are the sharp ones.
+	theme.default_font = Fonts.sharp(ThemeDB.fallback_font)
+	for type in theme.get_font_type_list():
+		for name in theme.get_font_list(type):
+			theme.set_font(name, type, Fonts.sharp(theme.get_font(name, type)))
 	for type in ["Label", "Button", "LinkButton"]:
 		theme.set_constant("outline_size", type, FLOOR_TEXT_HALO)
 		theme.set_color("font_outline_color", type, Colours.role("floor"))
 	var bare := StyleBoxEmpty.new()
 	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
 		theme.set_stylebox(state, "Button", bare)
+	_floor_theme = theme
 	return theme
+
+
+static var _floor_theme: Theme
 
 
 ## The screen rectangles the views in the HUD slots take, which the floor's
