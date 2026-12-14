@@ -19,13 +19,16 @@ import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import {
   Config,
   Context,
+  Deferred,
   Effect,
   FileSystem,
   Layer,
   Option,
+  Ref,
   Stream,
   SubscriptionRef,
 } from "effect";
+import { SqlClient } from "effect/sql";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { RpcServer } from "effect/rpc";
 import { layerUiSerialization } from "./ui-serialization.ts";
@@ -82,7 +85,13 @@ import type { RowAction } from "./ui-contract.ts";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
-import { blockedTasks, factoryOf, hudOf, sameFactory } from "./factory.ts";
+import {
+  blockedTasks,
+  factoryOf,
+  hudOf,
+  sameFactory,
+} from "./factory.ts";
+import type { FactoryView } from "./factory-view.ts";
 import { canvasPlace, floorPlace, readFloorLayout } from "./floor-layout-file.ts";
 import { taskEvidence } from "./task-evidence.ts";
 import { changeSummaries, taskChanges, taskDiff } from "./task-changes.ts";
@@ -217,6 +226,13 @@ export const uiHandlersLayer = UiContract.toLayer(
     const readings = yield* ReadingsRef;
     const catalog = yield* ModelCatalog;
     const records = yield* Records;
+    const fullFactory = yield* sharedFactory((reading) =>
+      Effect.all([
+        blockedTasks(reading.projects.map((project) => project.name)),
+        heavyReading(reading.policy.heavy.slots),
+        changeSummaries(reading),
+      ]).pipe(Effect.map(([blocked, heavy, changes]) => factoryOf(reading, blocked, heavy, changes))),
+    );
     return UiContract.of({
       Readings: () =>
         SubscriptionRef.changes(readings).pipe(
@@ -227,21 +243,7 @@ export const uiHandlersLayer = UiContract.toLayer(
           Stream.mapEffect((reading) => infraAsDefects(taskGraph(reading.projects, projects))),
           Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
         ),
-      Factory: () =>
-        SubscriptionRef.changes(readings).pipe(
-          Stream.mapEffect((reading) =>
-            Effect.all([
-              blockedTasks(reading.projects.map((project) => project.name)),
-              heavyReading(reading.policy.heavy.slots),
-              changeSummaries(reading),
-            ]).pipe(
-              Effect.map(([blocked, heavy, changes]) =>
-                factoryOf(reading, blocked, heavy, changes),
-              ),
-            ),
-          ),
-          Stream.changesWith(sameFactory),
-        ),
+      Factory: () => factoryChanges(readings, fullFactory),
       Hud: () =>
         SubscriptionRef.changes(readings).pipe(
           Stream.map(hudOf),
@@ -361,6 +363,66 @@ const sentEvent = (event: LoggedEvent, reading: Published): FleetEvent => ({
   },
   text: event.text,
 });
+
+/**
+ * The Factory stream: a first reading at once, then the full factory of every
+ * reading. The first reading is the floor as the reading alone draws it — the
+ * placed tokens and the heavy queue, no blocked tokens and no changes — so a
+ * page draws its boxes without waiting for the tracker and git reads the
+ * full factory needs; the shared computation fills those in.
+ */
+const factoryChanges = <E, R>(
+  readings: SubscriptionRef.SubscriptionRef<Published>,
+  full: (reading: Published) => Effect.Effect<FactoryView, E, R>,
+): Stream.Stream<FactoryView, E, R | SqlClient.SqlClient> =>
+  Stream.concat(
+    Stream.fromEffect(
+      SubscriptionRef.get(readings).pipe(
+        Effect.flatMap((reading) =>
+          heavyReading(reading.policy.heavy.slots).pipe(
+            Effect.map((heavy) => factoryOf(reading, [], heavy, new Map())),
+          ),
+        ),
+      ),
+    ),
+    SubscriptionRef.changes(readings).pipe(
+      Stream.mapEffect(full),
+      Stream.changesWith(sameFactory),
+    ),
+  ).pipe(Stream.changesWith(sameFactory));
+
+/**
+ * The Factory computation every subscriber reads: the first to ask for a
+ * reading computes it, and everyone else who asks for the same reading reads
+ * that one result, whatever their connection. The memo holds only the entry
+ * most recently asked for, so readings that are no longer current cost no
+ * memory, and a subscriber that holds an older reading keeps the Deferred it
+ * waits on. A computation that fails, dies or is interrupted ends the others'
+ * wait the same way instead of hanging them.
+ */
+export const sharedFactory = <E, R>(
+  compute: (reading: Published) => Effect.Effect<FactoryView, E, R>,
+): Effect.Effect<(reading: Published) => Effect.Effect<FactoryView, E, R>, never, R> =>
+  Effect.gen(function* () {
+    type Entry = Deferred.Deferred<FactoryView, E>;
+    const memo = yield* Ref.make(new Map<Published, Entry>());
+    return (reading) =>
+      Ref.modify(
+        memo,
+        (held): [readonly [Entry, boolean], Map<Published, Entry>] => {
+          const found = held.get(reading);
+          if (found !== undefined) return [[found, false], new Map([[reading, found]])];
+          const deferred = Deferred.makeUnsafe<FactoryView, E>();
+          return [[deferred, true], new Map([[reading, deferred]])];
+        },
+      ).pipe(
+        Effect.flatMap(([deferred, mine]) =>
+          mine
+            ? compute(reading).pipe(Effect.onExit((exit) => Deferred.done(deferred, exit)))
+            : Deferred.await(deferred),
+        ),
+      );
+  });
 
 /**
  * The FloorLayout stream: the layout at once, then again when its folder
