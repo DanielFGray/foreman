@@ -75,6 +75,8 @@ import { fakeGh } from "./github-fixture.ts";
 import type { GhOptions, GhResult } from "./github.ts";
 import { scheduleLabel, VERIFY_REQUEST_LABEL } from "./records.ts";
 import { slotAtOrBefore } from "./cron-time.ts";
+import { scheduleCommand } from "./schedule-command.ts";
+import { callerFleet } from "./fleet-fixture.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { HANG_GUARD } from "./test-wait.ts";
 
@@ -6001,14 +6003,41 @@ describe("Dispatcher clock schedules", () => {
     rmSync(heavyRuntime, { recursive: true, force: true });
   });
 
-  const withClockSchedule = (command: string, cron: string, name: string) =>
+  const withClockSchedules = (schedules: ReadonlyArray<object>) =>
     usePolicy({
       slots: 1,
       // Author off so nothing claims the failure task in the same tick: the
       // assertion is about what the schedule filed, not the author gate.
       default: { author: "off", climb: "on", review: "on", land: "on" },
-      projects: { test: { checkout, schedules: [{ name, every: { cron }, command }] } },
+      projects: { test: { checkout, schedules } },
     });
+
+  // The schedule starts when the test clock does, at the epoch, so the
+  // first tick's slot is its own.
+  const withClockSchedule = (command: string, cron: string, name: string) =>
+    withClockSchedules([{ name, every: { cron, from: new Date(0).toISOString() }, command }]);
+
+  /**
+   * Adds a clock schedule through `foreman schedule add`, on a test clock at
+   * `at`, so the start the tick reads is the one the command wrote.
+   */
+  const addClockSchedule = (name: string, cron: string, at: Duration.Duration) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust(at);
+      yield* Command.runWith(scheduleCommand, { version: "test" })([
+        "add",
+        "test",
+        name,
+        "--cron",
+        cron,
+        "--command",
+        "echo clock ran",
+      ]);
+    }).pipe(
+      Effect.provideService(Console.Console, { ...console, log: () => {} }),
+      Effect.provide(Layer.mergeAll(BunServices.layer, callerFleet(false), TestClock.layer())),
+      Effect.runPromise,
+    );
 
   /**
    * Ticks under one test clock, so `advance` moves the clock between the
@@ -6169,19 +6198,55 @@ describe("Dispatcher clock schedules", () => {
     ]);
   });
 
-  test("a new schedule's first tick runs its latest past slot, however old", async () => {
-    withClockSchedule("echo clock ran", "0 9 29 2 *", "clock-first");
+  test("a new schedule waits for its next slot, then fires it once", async () => {
+    withClockSchedules([]);
+    await addClockSchedule("clock-first", "0 9 * * *", Duration.zero);
     const world = new World();
+    // The morning's 9 o'clock passed before the schedule was added: not its.
     await Effect.runPromise(clockTick(world));
+    expect(await Effect.runPromise(clockFirings("clock-first"))).toEqual([]);
+    expect(await Effect.runPromise(clockHeavyRuns("clock-first"))).toEqual([]);
+    // A day on, the next 9 o'clock has passed: it fires, once.
+    await Effect.runPromise(clockTick(world, Duration.days(1)));
+    await Effect.runPromise(clockTick(world, Duration.days(1)));
     const firings = await Effect.runPromise(clockFirings("clock-first"));
     expect(firings).toHaveLength(1);
-    expect(firings[0]).toMatchObject({ exit_code: 0, ended_at: expect.any(String) });
-    // The slot it ran is the latest February 29 at or before the clock, years
-    // old: the ledger keeps no start marker, so a schedule with no rows owes
-    // its latest past slot like any missed one.
-    const expected = slotAtOrBefore("0 9 29 2 *", new Date(0))!.toISOString();
-    expect(firings[0]?.slot_at).toBe(expected);
-    expect(Date.parse(expected)).toBeLessThan(0);
+    expect(firings[0]?.slot_at).toBe(
+      slotAtOrBefore("0 9 * * *", new Date(Duration.toMillis(Duration.days(1))))!.toISOString(),
+    );
+    expect(Date.parse(firings[0]!.slot_at)).toBeGreaterThan(0);
+  });
+
+  test("a schedule added while the dispatcher is off fires its latest slot once", async () => {
+    withClockSchedules([]);
+    await addClockSchedule("clock-added-off", "0 9 * * *", Duration.zero);
+    const world = new World();
+    // No tick until three days on: three slots passed since the start, and
+    // the missed-firing rule runs the latest of them once.
+    await Effect.runPromise(clockTick(world, Duration.days(3)));
+    const firings = await Effect.runPromise(clockFirings("clock-added-off"));
+    expect(firings).toHaveLength(1);
+    expect(firings[0]?.slot_at).toBe(
+      slotAtOrBefore("0 9 * * *", new Date(Duration.toMillis(Duration.days(3))))!.toISOString(),
+    );
+  });
+
+  test("adding a schedule again starts it again: the new cadence waits for its next slot", async () => {
+    withClockSchedules([]);
+    await addClockSchedule("clock-readded", "* * * * *", Duration.zero);
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    expect(await Effect.runPromise(clockFirings("clock-readded"))).toHaveLength(1);
+    // Replaced with an hourly cadence at 2h10m: its latest top of the hour
+    // is after every old row, so the old rows cannot cover it, and before
+    // the new start, so it is not the new schedule's to fire.
+    const readded = Duration.sum(Duration.hours(2), Duration.minutes(10));
+    await addClockSchedule("clock-readded", "0 * * * *", readded);
+    await Effect.runPromise(clockTick(world, readded));
+    expect(await Effect.runPromise(clockFirings("clock-readded"))).toHaveLength(1);
+    // The next top of the hour is the new cadence's first slot.
+    await Effect.runPromise(clockTick(world, Duration.sum(readded, Duration.hours(1))));
+    expect(await Effect.runPromise(clockFirings("clock-readded"))).toHaveLength(2);
   });
 
   test("a tracker that refuses the filing loses no report", async () => {

@@ -89,6 +89,7 @@ describe("foreman schedule add", () => {
   });
 
   test("adds a clock schedule that runs a command, and refuses a bad cron", async () => {
+    const before = Date.now();
     const nightly = await run([
       "add",
       "demo",
@@ -98,16 +99,22 @@ describe("foreman schedule add", () => {
       "--command",
       "bun run test",
     ]);
+    const after = Date.now();
     expect(nightly._tag).toBe("Success");
     const written = JSON.parse(readFileSync(policyPath, "utf8"));
-    expect(
-      written.projects.demo.schedules.find((s: { name: string }) => s.name === "nightly"),
-    ).toEqual({
+    const schedule = written.projects.demo.schedules.find(
+      (s: { name: string }) => s.name === "nightly",
+    );
+    expect(schedule).toEqual({
       name: "nightly",
       labels: [],
-      every: { cron: "0 9 * * 1-5" },
+      every: { cron: "0 9 * * 1-5", from: expect.any(String) },
       command: "bun run test",
     });
+    // The cadence starts when it was added, so its first firing is its next slot.
+    const from = Date.parse(schedule.every.from);
+    expect(from).toBeGreaterThanOrEqual(before);
+    expect(from).toBeLessThanOrEqual(after);
 
     const titled = await run([
       "add",
@@ -157,7 +164,11 @@ describe("foreman schedule add", () => {
         projects: {
           demo: {
             schedules: [
-              { name: "nightly", every: { cron: "0 9 * * 1-5" }, command: "bun run test" },
+              {
+                name: "nightly",
+                every: { cron: "0 9 * * 1-5", from: "2026-07-01T14:00:00.000Z" },
+                command: "bun run test",
+              },
               {
                 name: "retro",
                 every: { landed: 2 },
@@ -182,7 +193,10 @@ describe("foreman schedule add", () => {
     expect(exit._tag).toBe("Success");
     const rows = JSON.parse(printed.join("\n")) as Array<Record<string, unknown>>;
     const nightly = rows.find((row) => row.name === "nightly");
-    expect(nightly).toMatchObject({ every: { cron: "0 9 * * 1-5" }, command: "bun run test" });
+    expect(nightly).toMatchObject({
+      every: { cron: "0 9 * * 1-5", from: "2026-07-01T14:00:00.000Z" },
+      command: "bun run test",
+    });
     const retro = rows.find((row) => row.name === "retro");
     expect(retro).toMatchObject({ every: { landed: 2 }, template: "retro" });
   });
@@ -193,7 +207,13 @@ describe("foreman schedule add", () => {
       JSON.stringify({
         projects: {
           demo: {
-            schedules: [{ name: "x", every: { landed: 2, cron: "0 1 * * *" }, command: "true" }],
+            schedules: [
+              {
+                name: "x",
+                every: { landed: 2, cron: "0 1 * * *", from: "2026-07-01T14:00:00.000Z" },
+                command: "true",
+              },
+            ],
           },
         },
       }),

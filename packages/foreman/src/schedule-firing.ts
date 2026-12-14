@@ -28,7 +28,7 @@
  * the output tail — so the report is filed from the row on a later tick,
  * without running the command again.
  *
- * Pure module: the rows and the liveness check are the caller's.
+ * Pure module: the rows, the slot and the start are the caller's.
  */
 export interface FiringRow {
   readonly id: number;
@@ -53,10 +53,12 @@ export interface FiringRow {
 }
 
 /**
- * Whether the schedule must fire now, given its rows and the slot a firing
- * now would cover. A recorded row at or after that slot means it fired
- * already; anything else is a slot to fire, a missed night included, once,
- * for its latest slot.
+ * Whether the schedule must fire now, given its rows, the slot a firing now
+ * would cover, and the instant the schedule starts (its cadence's `from`). A
+ * slot before the start is not the schedule's, so a new schedule waits for
+ * its next slot. A recorded row at or after the slot means it fired already;
+ * anything else is a slot to fire, a missed night included, once, for its
+ * latest slot.
  *
  * An unfinished row never holds. One serve holds the serve lock and the
  * dispatcher's one fiber runs ticks serially, so no row anywhere can be
@@ -66,5 +68,6 @@ export interface FiringRow {
  * process, and the ledger outlives the boot, so the pid's liveness proves
  * nothing — a claim is proven done only by its recorded outcome.
  */
-export const firingDue = (rows: ReadonlyArray<FiringRow>, slot: string): boolean =>
-  !rows.some((row) => row.endedAt !== null && row.slot >= slot);
+export const firingDue = (rows: ReadonlyArray<FiringRow>, slot: Date, from: Date): boolean =>
+  slot.getTime() >= from.getTime() &&
+  !rows.some((row) => row.endedAt !== null && Date.parse(row.slot) >= slot.getTime());

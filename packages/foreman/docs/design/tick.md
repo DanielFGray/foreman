@@ -84,11 +84,11 @@ plus a template. Both `title` and `template` render `{{ project }}` and
 `{{ since }}`; the template is an instructions file in `prompts/`, read through
 `src/prompt.ts` so the operator's copy wins.
 
-A command schedule is `{ name, every: { cron }, command, labels }` and runs the
-command — a shell line, `sh -c` — in the project's checkout at the cron time,
-through the machine's heavy queue, with the output captured. A `landed`
-cadence files and a `cron` cadence runs: a clock time has no landed work to
-count, and landings have no clock to read. `every` is the union of the two
+A command schedule is `{ name, every: { cron, from }, command, labels }` and
+runs the command — a shell line, `sh -c` — in the project's checkout at the
+cron time, through the machine's heavy queue, with the output captured. A
+`landed` cadence files and a `cron` cadence runs: a clock time has no landed
+work to count, and landings have no clock to read. `every` is the union of the two
 kinds; `src/cron-time.ts` reads the 5-field cron expression in the machine's
 local wall clock, lists, ranges, steps and the standard day rule among them.
 
@@ -118,13 +118,16 @@ expression (February 29) is found across the years between. A cron expression
 no calendar minute satisfies (`0 9 30 2 *`) is never due; the tick logs it
 and moves on.
 
-A schedule with no rows owes its latest past slot, however old it is: the
-first tick after `foreman schedule add` runs the command at once for that
-slot — `0 3 * * *` added at 14:00 runs the morning's 3 o'clock slot
-immediately — and from then on each slot fires at its time. The ledger keeps
-no start marker, so "has never fired" and "was off while slots passed" read
-the same; a first tick that waited for the *next* slot instead would need
-one.
+A new schedule waits for its next slot. `from` is the instant the schedule
+starts, which `foreman schedule add` writes as the time it ran, and a slot
+before it is not the schedule's to fire: `0 3 * * *` added at 14:00 first
+fires at 3 o'clock the next morning. The ledger alone cannot tell "has never
+fired" from "was off while slots passed", and `from` is what tells them
+apart: a slot that passed after `from` while the machine was off is a missed
+firing and runs once on the next tick. Adding a schedule again under the same
+name renews `from`, so a changed cadence waits for its own next slot instead
+of reading the old rows as missed ones. `from` is required, so a clock
+schedule written by hand states when it starts.
 
 An unfinished row never holds: one serve holds the serve lock and the
 dispatcher's one fiber runs ticks serially, so while a tick reads, no row

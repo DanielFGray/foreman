@@ -41,6 +41,9 @@ import { readPolicy, updatePolicy } from "./policy-file.ts";
 
 const withScopes = (scopes: Policy["scopes"]): Policy => ({ ...DEFAULT_POLICY, scopes });
 
+/** A clock schedule's start, as the policy file writes it. */
+const START = "2026-07-01T14:00:00.000Z";
+
 const task = (id: string, project = "alpha") => ({ id, project });
 
 /** A stand-in for a tracker item, which the cleanup reads only `status` of. */
@@ -516,25 +519,46 @@ describe("schedules", () => {
     expect(written.projects?.["alpha"]?.schedules?.[0]?.template).toBe("retro");
   });
 
-  test("a clock schedule decodes with its command and none of the filing's fields", () => {
-    const nightly: RunSchedule = {
+  test("a clock schedule decodes with its command, its start and none of the filing's fields", () => {
+    const nightly = {
       name: "nightly",
-      every: { cron: "0 9 * * 1-5" },
+      every: { cron: "0 9 * * 1-5", from: START },
       command: "bun run test",
     };
     const decoded = S.decodeSync(Policy)({ projects: { alpha: { schedules: [nightly] } } });
     const [schedule] = schedulesOf(decoded, "alpha");
-    expect(schedule).toEqual({ ...nightly, labels: [] });
+    const expected: RunSchedule = {
+      ...nightly,
+      every: { cron: "0 9 * * 1-5", from: new Date(START) },
+      labels: [],
+    };
+    expect(schedule).toEqual(expected);
     expect(isRunSchedule(schedule!)).toBe(true);
     const written = S.encodeSync(Policy)(decoded);
     expect(written.projects?.["alpha"]?.schedules?.[0]).toEqual({ ...nightly, labels: [] });
+  });
+
+  test("a clock schedule that states no start, or a start that is no instant, refuses to decode", () => {
+    // Without a start the first tick could not tell a new schedule from one
+    // that was off while its slots passed.
+    for (const every of [{ cron: "0 9 * * *" }, { cron: "0 9 * * *", from: "soon" }]) {
+      expect(() =>
+        S.decodeUnknownSync(Policy)({
+          projects: { alpha: { schedules: [{ name: "nightly", every, command: "x" }] } },
+        }),
+      ).toThrow();
+    }
   });
 
   test("a cron expression the calendar cannot name refuses to decode", () => {
     expect(() =>
       S.decodeSync(Policy)({
         projects: {
-          alpha: { schedules: [{ name: "nightly", every: { cron: "tomorrow" }, command: "x" }] },
+          alpha: {
+            schedules: [
+              { name: "nightly", every: { cron: "tomorrow", from: START }, command: "x" },
+            ],
+          },
         },
       }),
     ).toThrow();
@@ -558,7 +582,9 @@ describe("schedules", () => {
       S.decodeUnknownSync(Policy)({
         projects: {
           alpha: {
-            schedules: [{ name: "x", every: { cron: "0 9 * * *" }, command: "ls", title: "t" }],
+            schedules: [
+              { name: "x", every: { cron: "0 9 * * *", from: START }, command: "ls", title: "t" },
+            ],
           },
         },
       }),
@@ -572,7 +598,13 @@ describe("schedules", () => {
       S.decodeUnknownSync(Policy)({
         projects: {
           alpha: {
-            schedules: [{ name: "x", every: { landed: 2, cron: "0 1 * * *" }, command: "true" }],
+            schedules: [
+              {
+                name: "x",
+                every: { landed: 2, cron: "0 1 * * *", from: START },
+                command: "true",
+              },
+            ],
           },
         },
       }),
@@ -582,7 +614,12 @@ describe("schedules", () => {
         projects: {
           alpha: {
             schedules: [
-              { name: "x", every: { landed: 2, cron: "0 1 * * *" }, title: "t", template: "r" },
+              {
+                name: "x",
+                every: { landed: 2, cron: "0 1 * * *", from: START },
+                title: "t",
+                template: "r",
+              },
             ],
           },
         },

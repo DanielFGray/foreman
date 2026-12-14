@@ -112,6 +112,13 @@ const Absent = S.optional(S.Never);
  * machine's local wall clock. Each kind refuses the other's field, so a
  * hand-edited file that sets both fails the read instead of silently
  * dropping one.
+ *
+ * A clock cadence starts at `from`, the instant `foreman schedule add` wrote
+ * it: a slot before it is not the schedule's to fire, so a new schedule waits
+ * for its next slot instead of running the latest past one at once. The
+ * firing ledger cannot tell "never fired" from "off while slots passed", and
+ * `from` is what tells them apart. It is required, so a hand-written clock
+ * schedule states when it starts.
  */
 const Landed = S.Struct({
   landed: S.Int.check(S.isGreaterThan(0)),
@@ -123,6 +130,7 @@ const Clock = S.Struct({
       message: "a 5-field cron expression",
     }),
   ),
+  from: S.DateFromString,
   landed: Absent,
 });
 export const Every = S.Union([Landed, Clock]);

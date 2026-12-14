@@ -1,5 +1,5 @@
 import { Argument, Command, Flag } from "effect/cli";
-import { Console, Effect, Option, Schema } from "effect";
+import { Console, DateTime, Effect, Option, Schema } from "effect";
 import {
   addSchedule,
   isRunSchedule,
@@ -43,7 +43,7 @@ const everyLanded = Flag.Int("every-landed").pipe(
 
 const cron = Flag.String("cron").pipe(
   Flag.withDescription(
-    "Fire at this 5-field cron time (local clock: `0 9 * * 1-5` at 09:00 weekdays); a missed firing runs once on the next tick, and the first tick after adding runs the command at once for the latest past slot, however old",
+    "Fire at this 5-field cron time (local clock: `0 9 * * 1-5` at 09:00 weekdays); the first firing is the next slot after adding, and a missed firing runs once on the next tick",
   ),
   Flag.optional,
 );
@@ -103,7 +103,7 @@ const list = Command.make("list", { project: listProject, json }, (args) =>
         (schedule.labels ?? []).length === 0 ? "" : ` labels ${(schedule.labels ?? []).join(",")}`;
       yield* Console.log(
         isRunSchedule(schedule)
-          ? `${project}  ${schedule.name}  cron ${schedule.every.cron}  command ${schedule.command}${labelText}`
+          ? `${project}  ${schedule.name}  cron ${schedule.every.cron}  from ${schedule.every.from.toISOString()}  command ${schedule.command}${labelText}`
           : `${project}  ${schedule.name}  every-landed ${schedule.every.landed}  template ${schedule.template}  ${schedule.title}${labelText}`,
       );
     }
@@ -124,7 +124,9 @@ const add = Command.make(
                   "give a cadence: --every-landed N to file after N landings, or --cron to fire at a clock time",
               })
             : Option.isSome(args.cron)
-              ? { cron: args.cron.value }
+              ? // A clock cadence starts now: the slots before it are not the
+                // new schedule's, so its first firing is its next slot.
+                { cron: args.cron.value, from: DateTime.formatIso(yield* DateTime.now) }
               : { landed: Option.getOrThrow(args.everyLanded) };
       const runs = Option.isSome(args.command);
       if (runs && (Option.isSome(args.title) || Option.isSome(args.template))) {

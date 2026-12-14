@@ -384,8 +384,9 @@ export const makeMaintenance = Effect.gen(function* () {
    * The ledger (`schedule_firings`) decides whether this tick owes a firing:
    * the latest cron slot the expression names at or before now, covered by a
    * recorded row, needs nothing; anything else is a slot to fire, a missed
-   * night included, once, for its latest slot — and a schedule with no rows
-   * owes that slot on its first tick, however old it is. An unfinished claim
+   * night included, once, for its latest slot. A slot before the cadence's
+   * `from` is not the schedule's, so a new schedule waits for its next slot
+   * instead of running a past one at once. An unfinished claim
    * never holds (`firingDue` in `src/schedule-firing.ts`): the outcome write
    * is the only cover, so a claim whose write failed or whose process died
    * runs once more, at-least-once.
@@ -412,7 +413,7 @@ export const makeMaintenance = Effect.gen(function* () {
         );
       }
       const rows = yield* recentFirings(project.name, schedule.name).pipe(Effect.provide(store));
-      if (!firingDue(rows, slot.toISOString())) return;
+      if (!firingDue(rows, slot, schedule.every.from)) return;
       const id = yield* startFiring({
         project: project.name,
         schedule: schedule.name,
