@@ -33,15 +33,12 @@ export interface World {
 export type Environment = Readonly<Record<string, string | undefined>>;
 
 export const openWorld = (): World => {
+  // Probed before the scratch folder exists, so a probe that throws leaks nothing.
+  const volumesBefore = dockerVolumeNames();
   const id = randomBytes(5).toString("hex");
   const scratch = mkdtempSync(join(tmpdir(), `foreman-test-${id}-`));
   for (const dir of ["tmp", "config", "data", "state"]) mkdirSync(join(scratch, dir));
-  return {
-    id,
-    session: `test-${id}`,
-    scratch,
-    volumesBefore: dockerVolumeNames(),
-  };
+  return { id, session: `test-${id}`, scratch, volumesBefore };
 };
 
 export const worldEnvironment = (world: World): Environment => ({
@@ -105,6 +102,8 @@ export const closeWorld = async (world: World): Promise<Array<string>> => {
  */
 const stopCore = async (session: string): Promise<string | null> => {
   if (!session.startsWith("test-")) throw new Error(`refusing to stop hc session "${session}"`);
+  // Without hc on PATH no core can be running, so there is nothing to stop.
+  if (Bun.which("hc") === null) return null;
   // Its stdout says `stopped:true` or `stopped:false`; both are success.
   const result = await hcCommand(session, ["server", "stop"]);
   if (result.code !== 0)
@@ -127,7 +126,9 @@ export const dockerRemovalPlan = (input: {
   return [...new Set([...input.labeledVolumes, ...fresh])];
 };
 
+/** The named volumes now, or null when docker is absent or its daemon does not answer. */
 const dockerVolumeNames = (): ReadonlySet<string> | null => {
+  if (Bun.which("docker") === null) return null;
   const result = Bun.spawnSync(["docker", "volume", "ls", "-q"], {
     stdout: "pipe",
     stderr: "pipe",
@@ -136,15 +137,22 @@ const dockerVolumeNames = (): ReadonlySet<string> | null => {
   return new Set(result.stdout.toString().split("\n").filter(Boolean));
 };
 
-const hcCommand = async (session: string, args: ReadonlyArray<string>) => {
-  const child = Bun.spawn(["hc", ...args], {
-    env: withEnvironment(process.env, {
-      ...Object.fromEntries(UNSET_FOR_WORLD.map((key) => [key, undefined])),
-      HC_SESSION: session,
-    }),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+type Outcome = { code: number; out: string; err: string };
+
+/**
+ * Runs a command to its end. A command that cannot start (not on PATH) gives
+ * status 127 and its reason on stderr, so a caller reports it instead of throwing.
+ */
+const runCommand = async (
+  argv: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>> | undefined,
+): Promise<Outcome> => {
+  let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
+  try {
+    child = Bun.spawn([...argv], { env, stdout: "pipe", stderr: "pipe" });
+  } catch (cause) {
+    return { code: 127, out: "", err: String(cause) };
+  }
   const [code, out, err] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
@@ -153,17 +161,17 @@ const hcCommand = async (session: string, args: ReadonlyArray<string>) => {
   return { code, out, err };
 };
 
-const docker = async (
-  args: ReadonlyArray<string>,
-): Promise<{ code: number; out: string; err: string }> => {
-  const child = Bun.spawn(["docker", ...args], { stdout: "pipe", stderr: "pipe" });
-  const [code, out, err] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  return { code, out, err };
-};
+const hcCommand = (session: string, args: ReadonlyArray<string>): Promise<Outcome> =>
+  runCommand(
+    ["hc", ...args],
+    withEnvironment(process.env, {
+      ...Object.fromEntries(UNSET_FOR_WORLD.map((key) => [key, undefined])),
+      HC_SESSION: session,
+    }),
+  );
+
+const docker = (args: ReadonlyArray<string>): Promise<Outcome> =>
+  runCommand(["docker", ...args], undefined);
 
 const lines = (text: string): Array<string> => text.split("\n").filter(Boolean);
 

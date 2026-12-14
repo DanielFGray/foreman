@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Effect } from "effect";
 import {
   applyEnvironment,
@@ -118,5 +120,40 @@ describe("applyEnvironment", () => {
     expect(process.env.TEST_WORLD_KEEP).toBe("new");
     expect(process.env).not.toHaveProperty("TEST_WORLD_DROP");
     delete process.env.TEST_WORLD_KEEP;
+  });
+});
+
+describe("a machine without docker or hc", () => {
+  // Runs the world in a child process whose PATH holds only bun: the parent's
+  // PATH has docker and hc, so only a child can see them missing.
+  test("opens and closes a world with no leftovers, and volumesBefore is null", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "foreman-test-path-"));
+    try {
+      symlinkSync(process.execPath, join(bin, "bun"));
+      const script = `
+        const { openWorld, closeWorld } = await import(${JSON.stringify(join(import.meta.dir, "test-world.ts"))});
+        const world = openWorld();
+        const problems = await closeWorld(world);
+        console.log(JSON.stringify({ volumesBefore: world.volumesBefore === null, problems, scratch: world.scratch, exists: require("node:fs").existsSync(world.scratch) }));
+      `;
+      const child = Bun.spawn([process.execPath, "-e", script], {
+        env: { PATH: bin, HOME: bin, TMPDIR: bin },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [code, out, err] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expect(err).toBe("");
+      expect(code).toBe(0);
+      const result = JSON.parse(out.trim().split("\n").at(-1) ?? "{}");
+      expect(result.volumesBefore).toBe(true);
+      expect(result.problems).toEqual([]);
+      expect(result.exists).toBe(false);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
   });
 });
