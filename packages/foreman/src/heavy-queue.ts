@@ -333,9 +333,12 @@ let scopeProbe: Promise<boolean> | undefined;
 const scopeAvailable = (): Promise<boolean> => {
   scopeProbe ??= (async () => {
     try {
+      // Probed under the env a run will get, not the inherited one, so the
+      // probe and the wrapped run cannot disagree about what systemd-run sees.
       const probe = Bun.spawn(["systemd-run", "--user", "--scope", "--quiet", "true"], {
         stdout: "ignore",
         stderr: "ignore",
+        env: { ...process.env },
       });
       return (await probe.exited) === 0;
     } catch {

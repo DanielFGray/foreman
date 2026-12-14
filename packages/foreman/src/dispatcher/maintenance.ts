@@ -9,7 +9,6 @@ import {
   type FilingSchedule,
   isRunSchedule,
   type RunSchedule,
-  type Schedule,
   schedulesOf,
 } from "../policy.ts";
 import { Prompts } from "../prompt.ts";

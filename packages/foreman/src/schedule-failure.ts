@@ -41,7 +41,8 @@ const PATTERNS: ReadonlyArray<RegExp> = [
 ];
 
 /** Control sequences a terminal report leaves in captured output. */
-const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;
+const ESCAPE = String.fromCharCode(27); // the ANSI escape control character
+const ANSI = new RegExp(`${ESCAPE}\\[[0-9;]*[A-Za-z]`, "g");
 
 /** Durations a runner appends to a name, which differ between runs. */
 const TIMING = /\s+[[(]?\d[\d.,]*\s*(?:ms|s|m[is]?|µs|seconds?|minutes?)[)\]]?\s*$/gi;

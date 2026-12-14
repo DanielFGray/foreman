@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,7 +48,7 @@ import {
 import { applyRow, NO_WRITES, openAgentOf, type Row } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
-import type { Run } from "tasks";
+import { store, type Run } from "tasks";
 import { type AgentRun, Prompts } from "./prompt.ts";
 import { Machine } from "./machine.ts";
 import type { Power } from "./power-view.ts";
@@ -5778,6 +5778,176 @@ describe("Dispatcher schedules", () => {
     await tick(world);
     expect(filed(world)).toEqual([]);
     expect(world.writes).toEqual([]);
+  });
+});
+
+/** A clock schedule's ledger rows, oldest first. */
+const clockFirings = (schedule: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{
+      slot_at: string;
+      ended_at: string | null;
+      pid: number;
+      exit_code: number | null;
+      signature: string | null;
+      task: string | null;
+    }>`SELECT slot_at, ended_at, pid, exit_code, signature, task FROM schedule_firings
+       WHERE schedule = ${schedule} ORDER BY id`;
+  }).pipe(Effect.provide(store));
+
+/** The heavy runs a schedule's command made, newest first. */
+const clockHeavyRuns = (schedule: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{ exit_code: number }>`SELECT exit_code FROM heavy_runs
+       WHERE label = ${`schedule ${schedule}`} ORDER BY id`;
+  }).pipe(Effect.provide(store));
+
+describe("Dispatcher clock schedules", () => {
+  // The command runs in the project's checkout, so the checkout must be a
+  // real directory even though the repository under test is a fake.
+  const checkout = mkdtempSync(join(tmpdir(), "foreman-clock-"));
+  const heavyRuntime = mkdtempSync(join(tmpdir(), "foreman-clock-heavy-"));
+  const operatorRuntime = process.env["XDG_RUNTIME_DIR"];
+
+  beforeAll(() => {
+    process.env["XDG_RUNTIME_DIR"] = heavyRuntime;
+  });
+  afterAll(() => {
+    if (operatorRuntime === undefined) delete process.env["XDG_RUNTIME_DIR"];
+    else process.env["XDG_RUNTIME_DIR"] = operatorRuntime;
+    rmSync(checkout, { recursive: true, force: true });
+    rmSync(heavyRuntime, { recursive: true, force: true });
+  });
+
+  const withClockSchedule = (command: string, cron: string, name: string) =>
+    usePolicy({
+      slots: 1,
+      // Author off so nothing claims the failure task in the same tick: the
+      // assertion is about what the schedule filed, not the author gate.
+      default: { author: "off", climb: "on", review: "on", land: "on" },
+      projects: { test: { checkout, schedules: [{ name, every: { cron }, command }] } },
+    });
+
+  /**
+   * Ticks under one test clock, so `advance` moves the clock between the
+   * ticks and a cron slot is a fact of the clock, not of wall time. The
+   * heavy run itself is a real `sh`.
+   */
+  const clockTick = (world: World, advance?: Duration.Duration) =>
+    Effect.gen(function* () {
+      if (advance !== undefined) yield* TestClock.adjust(advance);
+      yield* Dispatcher.use((dispatcher) => dispatcher.tick);
+    }).pipe(Effect.provide(Layer.merge(layerFor(world), TestClock.layer())));
+
+  const failureTasks = (world: World, name: string) =>
+    [...world.tasks.values()].filter((task) => task.labels.includes(scheduleLabel(name)));
+
+  test("a due slot runs the command once through the heavy queue, and a pass files nothing", async () => {
+    withClockSchedule("echo clock ran", "* * * * *", "clock-pass");
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    // The same slot, again: the confirmed row covers it.
+    await Effect.runPromise(clockTick(world));
+    expect(await Effect.runPromise(clockHeavyRuns("clock-pass"))).toEqual([{ exit_code: 0 }]);
+    const firings = await Effect.runPromise(clockFirings("clock-pass"));
+    expect(firings).toHaveLength(1);
+    expect(firings[0]).toMatchObject({ exit_code: 0, ended_at: expect.any(String) });
+    expect(failureTasks(world, "clock-pass")).toEqual([]);
+    expect(world.writes).not.toContain("tracker.add");
+  });
+
+  test("a failure files one task with the signature on it", async () => {
+    withClockSchedule("echo the probe says boom >&2; exit 3", "* * * * *", "clock-fail");
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    const tasks = failureTasks(world, "clock-fail");
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({
+      status: "open",
+      title: "schedule clock-fail failed (exit 3)",
+    });
+    expect(tasks[0]?.labels).toContain("schedule:clock-fail");
+    expect(tasks[0]?.labels.some((label) => label.startsWith("failure:3:"))).toBe(true);
+    expect(tasks[0]?.description).toContain("the probe says boom");
+    const firings = await Effect.runPromise(clockFirings("clock-fail"));
+    expect(firings).toHaveLength(1);
+    expect(firings[0]).toMatchObject({
+      exit_code: 3,
+      signature: expect.stringMatching(/^3:/),
+      task: tasks[0]?.id,
+    });
+  });
+
+  test("a second failure with the same signature logs on that task", async () => {
+    withClockSchedule("echo the probe says boom >&2; exit 3", "* * * * *", "clock-again");
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    const first = failureTasks(world, "clock-again")[0];
+    // The next slot: the same command fails the same way.
+    await Effect.runPromise(clockTick(world, Duration.minutes(2)));
+    const tasks = failureTasks(world, "clock-again");
+    if (first === undefined) throw new Error("the failure task did not file");
+    expect(tasks.map((task) => task.id)).toEqual([first.id]);
+    const logged = world.logs.some(
+      ([task, message]) => task === first.id && message.includes("failed the same way again"),
+    );
+    expect(logged).toBe(true);
+  });
+
+  test("a missed firing runs once on the next tick, not once per missed slot", async () => {
+    withClockSchedule("echo clock ran", "* * * * *", "clock-miss");
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    // A machine off for two days: the next tick owes one firing, the latest
+    // slot's.
+    await Effect.runPromise(clockTick(world, Duration.days(2)));
+    expect(await Effect.runPromise(clockFirings("clock-miss"))).toHaveLength(2);
+    // And the same slot is covered from then on.
+    await Effect.runPromise(clockTick(world));
+    expect(await Effect.runPromise(clockFirings("clock-miss"))).toHaveLength(2);
+  });
+
+  test("a restart neither re-fires the covered slot nor skips the one that passed", async () => {
+    withClockSchedule("echo clock ran", "* * * * *", "clock-restart");
+    const world = new World();
+    await Effect.runPromise(clockTick(world));
+    expect(await Effect.runPromise(clockFirings("clock-restart"))).toHaveLength(1);
+    // A restart in process is the same ledger: the next tick re-reads it and
+    // the covered slot does not fire again.
+    await Effect.runPromise(clockTick(world));
+    expect(await Effect.runPromise(clockFirings("clock-restart"))).toHaveLength(1);
+    // The next slot's command was claimed by a process that died before it
+    // could record anything: the next tick runs it once more.
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO schedule_firings
+          (project, schedule, slot_at, started_at, pid)
+          VALUES ('test', 'clock-restart', '1969-12-31T18:04:00.000Z', '1969-12-31T18:04:00.000Z', 2147483646)`;
+      }).pipe(Effect.provide(store)),
+    );
+    await Effect.runPromise(clockTick(world, Duration.minutes(4)));
+    const claimed = await Effect.runPromise(clockFirings("clock-restart"));
+    expect(claimed).toHaveLength(3);
+    expect(claimed[2]).toMatchObject({ exit_code: 0, ended_at: expect.any(String) });
+  });
+
+  test("an unfinished firing a live process holds is left to that process", async () => {
+    withClockSchedule("echo clock ran", "* * * * *", "clock-held");
+    const world = new World();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO schedule_firings
+          (project, schedule, slot_at, started_at, pid)
+          VALUES ('test', 'clock-held', '1969-12-31T18:02:00.000Z', '1969-12-31T18:02:00.000Z', ${process.pid})`;
+      }).pipe(Effect.provide(store)),
+    );
+    await Effect.runPromise(clockTick(world));
+    expect(await Effect.runPromise(clockFirings("clock-held"))).toHaveLength(1);
+    expect(world.writes).not.toContain("tracker.add");
   });
 });
 

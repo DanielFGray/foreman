@@ -69,24 +69,64 @@ new work while reviews pile up grows a permanent tail of almost-done tasks.
 ## Schedules
 
 A schedule is the operator's intention to repeat a pattern: it lives in the
-policy file under `projects.<project>.schedules` as
-`{ name, every, title, labels, template }`, and files a task from a template
-on a cadence. Foreman holds no code for any one pattern — a pattern such as a
-retro is a schedule plus a template. `every` is a tagged union; the one kind
-now is `{ landed: N }`. Both `title` and `template` render `{{ project }}` and
+policy file under `projects.<project>.schedules`, and a firing takes one of
+two actions. The action is part of the shape, not a setting on it — the two
+kinds decode as separate members of the `Schedule` union, and the fields of
+the other action refuse to decode, so a hand-edited file that mixes them
+fails the read instead of silently losing a command.
+
+A filing schedule is `{ name, every: { landed: N }, title, labels, template }`
+and files a task from a template once N distinct tasks have landed. Foreman
+holds no code for any one pattern — a pattern such as a retro is a schedule
+plus a template. Both `title` and `template` render `{{ project }}` and
 `{{ since }}`; the template is an instructions file in `prompts/`, read through
 `src/prompt.ts` so the operator's copy wins.
 
-Firing reads the world each running tick, after settle: for each managed
-project and each of its schedules, `since` is the creation time of the newest
-task labeled `schedule:<name>`, else the start of time. The count is the
-distinct tasks whose author run closed `committed` or `answered` at or after
-`since`, leaving out the schedule's own filings. When the count reaches N and
-no task labeled `schedule:<name>` is open or in progress, one task is filed
-with the rendered title, description and labels (plus `schedule:<name>`).
-Filing spends nothing; the filed task waits for the author gate like any task.
-A paused or idle tick files nothing. Nothing is held in memory between ticks,
-so a restart changes nothing.
+A command schedule is `{ name, every: { cron }, command, labels }` and runs the
+command — a shell line, `sh -c` — in the project's checkout at the cron time,
+through the machine's heavy queue, with the output captured. A `landed`
+cadence files and a `cron` cadence runs: a clock time has no landed work to
+count, and landings have no clock to read. `every` is the union of the two
+kinds; `src/cron-time.ts` reads the 5-field cron expression in the machine's
+local wall clock, lists, ranges, steps and the standard day rule among them.
+
+Firing reads the world each running tick, after settle, for each managed
+project and each of its schedules, and a paused project fires nothing.
+
+A filing schedule's cadence is read from the world: `since` is the creation
+time of the newest task labeled `schedule:<name>`, else the start of time; the
+count is the distinct tasks whose author run closed `committed` or `answered`
+at or after `since`, leaving out the schedule's own filings. When the count
+reaches N and no task labeled `schedule:<name>` is open or in progress, one
+task is filed with the rendered title, description and labels (plus
+`schedule:<name>`). Filing spends nothing; the filed task waits for the author
+gate like any task.
+
+A command schedule's cadence is read from its ledger. The `schedule_firings`
+table in the task store holds one row per firing attempt: written before the
+command starts, finished after its outcome is known. The decision
+(`firingDue` in `src/schedule-firing.ts`) reads the ledger, never memory, so a
+restart neither re-fires the slot a confirmed row covers nor skips the slot
+that passed while the machine was off: the tick that finds missed slots fires
+once, for the latest one, however many were missed. An unfinished row (written
+before a run that never recorded its outcome) is left to the process named in
+it while that process lives; a process that died mid-run has left a firing
+that never proved itself done, and the next tick runs the command once more.
+That is at-least-once by choice: a firing that finished but died before its
+row could be finished can run a second time, but a firing cannot vanish
+without a trace. A cron expression no calendar minute satisfies
+(`0 9 30 2 *`) is never due; the tick logs it and moves on.
+
+A passing firing files nothing. A failing one signs its output — the exit code
+plus the first failing case's name when a recognised runner names one, else
+the hash of the output (`failureSignature` in `src/schedule-failure.ts`) — and
+finds the schedule's failure task: an open task labeled `schedule:<name>`
+carrying the same `failure:<exit>:<key>` label logs the run and its output and
+moves on; any other failure files one task with the signature on its label,
+the command, and the tail of the output. The same failing command therefore
+keeps one task, and a changed failure opens a new one; the operator's own
+labels on the schedule ride along. The ledger row records the signature and
+the task beside the exit code.
 
 The same pass asks a project that keeps no `scripts/verify` for one, once, by
 filing a task labeled `setup:verify` (docs/design/checkout.md).

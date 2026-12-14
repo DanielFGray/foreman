@@ -36,6 +36,7 @@ Run `foreman <command> --help` for the options.
 | `foreman intake <project> [words...]`                                                                           | Starts the project's intake agent, or sends it the words, and prints its terminal; it asks you, then files tasks                                                   |
 | `foreman schedule list [project] [--json]`                                                                      | Prints the schedules in the policy file                                                                                                                            |
 | `foreman schedule add <project> <name> --every-landed N --title <t> --template <file> [--label L]...`           | Adds or replaces a schedule that files a task from a template after N landings                                                                                     |
+| `foreman schedule add <project> <name> --cron "0 9 * * 1-5" --command <sh> [--label L]...`                      | Adds or replaces a schedule that runs a command at a cron time (local clock) through foreman heavy; a failure files one task, deduplicated by signature            |
 | `foreman schedule remove <project> <name>`                                                                      | Removes one schedule of a project                                                                                                                                  |
 | `foreman project list [--json]`                                                                                 | Prints the registered projects, their trackers and checkouts                                                                                                       |
 | `foreman project add <path> [--name N] [--tracker tasks                                                         | github                                                                                                                                                             | linear]`                                                                                      | Registers a git checkout; the tracker comes from a GitHub remote when not given, else it is required |
@@ -124,12 +125,15 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
   `slots`: each starts the author you asked for when a slot is free, and
   refuses when the busy agents already fill the limit.
   They refuse a caller in a fleet worker's terminal: workers file, you dispatch.
-- A schedule files a task from a template on a cadence. Enable the shipped
-  retro with
+- A schedule files a task from a template on a cadence, or runs a command at a
+  cron time. Enable the shipped retro with
   `foreman schedule add <project> retro --every-landed 5 --title "Retro: {{ project }} since {{ since }}" --template retro.md --label research`.
   The filed task waits for the author gate; the retro agent reads
   `foreman runs -p <project> --since <iso> --work review --notes` and files
-  proposed edits with `foreman add -p <project> --proposed`.
+  proposed edits with `foreman add -p <project> --proposed`. A clock schedule
+  runs its command in the project's checkout through the heavy queue and files
+  a task only when it fails: `foreman schedule add <project> nightly --cron "0 9 * * *" --command "make test"`.
+  Give a cadence and one action; the two actions refuse each other's flags.
 - Sending a reviewer to a finished task, and landing an approved branch, both
   wait for the policy. `foreman policy set land on --scope <id>` lands one.
 - A step set to `ask` stops at its task and waits. `foreman wait --asks` tells
