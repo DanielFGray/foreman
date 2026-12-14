@@ -10,10 +10,8 @@
 // done, and the heads come in the order of their first cards. A click on a
 // head folds that epic in every column, and the pane keeps the fold.
 //
-// A Queue card dragged onto Authoring sets the task's own mode to `on` for
-// each of the project's held steps (`foreman policy set <step> on --scope
-// <task>`); with none, the card lists no drop.
-// target but where it stands. A click selects a card and opens its detail
+// A Queue card can be dragged, but no column grants a step: the work queue is
+// the only grant of new work. A drop lists only the card's own place. A click selects a card and opens its detail
 // under the board (`detail.js`), where its row's actions run.
 //
 // The board lays its cards out itself, in absolute rectangles from `layout`,
@@ -81,10 +79,10 @@ export class Board {
     const needsYou = COLUMNS.findIndex((column) => column.key === "needs-you");
     for (const row of this.pane.rows()) {
       if (row.view !== "attention" || placed.has(row.key.match(TASK_ID)?.[0])) continue;
-      columns[needsYou].push({ key: row.key, label: row.label, parent: row.parent, column: "needs-you", modes: [], runs: [], gates: [], url: row.url, pr: row.pr, row });
+      columns[needsYou].push({ key: row.key, label: row.label, parent: row.parent, column: "needs-you", runs: [], gates: [], url: row.url, pr: row.pr, row });
     }
     columns[COLUMNS.length - 1] = this.pane.landed()
-      .map((task) => ({ ...task, parent: task.parent ?? null, column: "landed", modes: [], runs: [], gates: [], url: null, pr: null, row: rowOf(byTask.get(task.key), "landed") }));
+      .map((task) => ({ ...task, parent: task.parent ?? null, column: "landed", runs: [], gates: [], url: null, pr: null, row: rowOf(byTask.get(task.key), "landed") }));
     return columns;
   }
 
@@ -114,23 +112,12 @@ export class Board {
     return { entries, rects, xs, columnW, overflow, reach };
   }
 
-  // A Queue card lists two target states: where it stands, which runs
-  // nothing, and running, at the foot of Authoring. A card with no held step
-  // to widen lists only where it stands.
+  // A Queue card has only where it stands to drop on: columns grant no step.
   targets(card, columns) {
     if (this.bounds === null) return [];
     const window = (rect) => ({ ...rect, x: rect.x + this.bounds.x, y: rect.y + this.bounds.y });
     const stay = { rect: window(this.layout(columns).rects.get(slot(columnOf(card), card.key))), run: null };
-    const steps = this.pane.heldSteps();
-    if (card.column !== "queue" || steps.length === 0) return [stay];
-    const moved = columns.map((cards, index) =>
-      index === AUTHORING ? [...cards, card] : cards.filter((one) => one.key !== card.key));
-    const running = window(this.layout(moved).rects.get(slot(AUTHORING, card.key)));
-    return [stay, {
-      rect: running,
-      run: (cx) =>
-        this.pane.actEach(steps.map((step) => ["policy", "set", step, "on", "--scope", card.key]), cx, (_done, cx) => cx.notify()),
-    }];
+    return [stay];
   }
 
   press(card, event) {
@@ -209,8 +196,7 @@ export class Board {
         .child(h_flex().gap(6).text_size(10).text_color(t.muted)
           .child(div().truncate().child(card.key))
           .child(div().flex_1())
-          .when(rung !== null, (el) => el.child(div().flex_none().child(rung)))
-          .when(card.modes !== undefined && card.modes.some((one) => one.scope !== null), (el) => el.child(div().flex_none().text_color(t.done).child(modeMark(card)))))
+          .when(rung !== null, (el) => el.child(div().flex_none().child(rung))))
         .child(div().text_size(12).truncate().child(card.label))
         .when(line !== null, (el) => el.child(div().text_size(10).text_color(card.column === "needs-you" ? t.blocked : t.dim).truncate().child(line))));
   }
@@ -250,12 +236,3 @@ const lineOf = (card) => card.column === "needs-you" ? card.row?.detail ?? null 
 const outline = (rect, origin, t) =>
   div().absolute().left(rect.x - origin.x).top(rect.y - origin.y).w(rect.width).h(rect.height)
     .rounded(6).border(2).border_color(t.accent);
-
-// A card's scope modes in a few words: which steps the task's own or an
-// epic's entry decides, and by which scope when it is not the card's own.
-const modeMark = (card) => {
-  const scoped = card.modes.filter((one) => one.scope !== null);
-  const what = scoped.map((one) => `${one.step}:${one.mode}`).join(", ");
-  const scopes = [...new Set(scoped.map((one) => one.scope))];
-  return scopes.length === 1 && scopes[0] === card.key ? what : `${what} by ${scopes.join(", ")}`;
-};

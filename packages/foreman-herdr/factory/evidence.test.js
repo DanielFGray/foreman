@@ -20,20 +20,11 @@ const evidence = {
 };
 
 describe("verbsOf", () => {
-  test("accept is approve at a gate, adopt for an unreviewed branch", () => {
-    expect(verbsOf(["approve"]).accept.action).toEqual({ _tag: "approve" });
+  test("accept is adopt for an unreviewed branch", () => {
     expect(verbsOf(["adopt"]).accept.action).toEqual({ _tag: "adopt" });
   });
-  test("send back is reject at a gate, and asks for notes", () => {
-    const { sendBack } = verbsOf(["approve", "reject"]);
-    expect(sendBack.action).toEqual({ _tag: "reject" });
-    expect(sendBack.needsNotes).toBe(true);
-  });
-  test("a gate no review put the task at offers no send back", () => {
-    expect(verbsOf(["approve", "release"]).sendBack).toBeNull();
-  });
-  test("a task that offers neither has neither", () => {
-    expect(verbsOf(["focus"])).toEqual({ accept: null, sendBack: null });
+  test("a task that offers no accept has none", () => {
+    expect(verbsOf(["focus"])).toEqual({ accept: null });
   });
 });
 

@@ -1,11 +1,10 @@
 /**
- * What the top bar shows, as plain functions of foreman's factory reading and
- * policy: the dispatcher's state, the slots, the step modes, one meter per
- * account's quota, and the machine-wide heavy queue. The fleet's state and
- * slots tip are the herdr floor's own, shared through `foreman-herdr/chrome-rules`.
+ * What the top bar shows, as plain functions of foreman's factory reading:
+ * the dispatcher's state, the slots, one meter per account's quota, and the
+ * machine-wide heavy queue. The fleet's state and slots tip are the herdr
+ * floor's own, shared through `foreman-herdr/chrome-rules`.
  */
 import type { FactoryMeter, FactoryView } from "foreman/factory-view";
-import { type Policy, STEPS, type StepMode } from "foreman/policy";
 import { fleetChip, slotsChip } from "foreman-herdr/chrome-rules";
 
 /** A meter's parts, as the `meter` element takes them. */
@@ -73,21 +72,3 @@ export const heavyMeter = (view: FactoryView): MeterParts => {
     ].join("\n"),
   };
 };
-
-/** The status role of each step mode: `on` runs, `ask` waits on the operator, `off` stops. */
-export const MODE_ROLE = {
-  on: "status_done",
-  ask: "status_working",
-  off: "status_blocked",
-} as const satisfies Record<StepMode, string>;
-
-/**
- * One chip per spending step, in pipeline order, coloured by its fleet-wide
- * mode. A project, epic or task may set its own; `foreman policy` lists those.
- */
-export const stepChips = (policy: Policy) =>
-  STEPS.map((step) => ({
-    step,
-    mode: policy.default[step],
-    role: MODE_ROLE[policy.default[step]],
-  }));

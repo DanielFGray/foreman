@@ -1,8 +1,7 @@
 /**
  * top-bar: the fleet's state in slot `hud.top`: the dispatcher (running,
- * paused, idle, failed), a pause or resume button, running agents against
- * slots with a button each to take one away or add one, the fleet-wide mode of
- * each step (author, climb, review, publish, land), a meter per account's
+ * paused, failed), a pause or resume button, running agents against slots
+ * with a button each to take one away or add one, a meter per account's
  * quota, and the machine-wide heavy queue. It leads with a button for each
  * panel another plugin lists on its `Panels` board (`panels.ts`), such as the
  * ladder and the tasks panel. The RAM meter is the `power`
@@ -18,20 +17,12 @@ import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
-import type { Policy } from "foreman/policy";
-import { Factory, Fleet, FleetPolicy, type FleetControl } from "../../src/foreman-client.ts";
+import { Factory, Fleet, type FleetControl } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
 import { makePanelBoard, Panels, type Panel } from "./panels.ts";
-import {
-  fleetState,
-  heavyMeter,
-  type MeterParts,
-  quotaMeter,
-  slotsMeter,
-  stepChips,
-} from "./state.ts";
+import { fleetState, heavyMeter, type MeterParts, quotaMeter, slotsMeter } from "./state.ts";
 
 const Meter = Schema.Struct({
   label: Schema.String,
@@ -49,12 +40,10 @@ const Reading = Schema.Struct({
   heavy: Meter,
 });
 
-const Chip = Schema.Struct({ step: Schema.String, mode: Schema.String, role: Schema.String });
 const PanelButton = Schema.Struct({ key: Schema.String, label: Schema.String });
 
 const Message = UiSchema.TaggedEnum({
   Read: { reading: Schema.NullOr(Reading) },
-  Steps: { steps: Schema.Array(Chip) },
   Panels: { panels: Schema.Array(PanelButton) },
   Flip: { key: Schema.String },
   Pause: {},
@@ -80,7 +69,6 @@ const readingOf = (view: FactoryView): typeof Reading.Type => ({
 export const TopBar = (sources: {
   readonly factory: Stream.Stream<FactoryView>;
   readonly fleet: FleetControl;
-  readonly policy: Stream.Stream<Policy, string>;
   readonly panels: SubscriptionRef.SubscriptionRef<ReadonlyArray<Panel>>;
 }) => {
   const ask = (verb: Effect.Effect<void, { readonly detail: string }>) =>
@@ -110,18 +98,16 @@ export const TopBar = (sources: {
     props: Schema.Struct({}),
     model: Schema.Struct({
       reading: Schema.NullOr(Reading),
-      steps: Schema.NullOr(Schema.Array(Chip)),
       panels: Schema.Array(PanelButton),
       failure: Schema.NullOr(Schema.String),
     }),
     message: Message,
     events: Schema.Never,
   }).make({
-    init: () => ({ reading: null, steps: null, panels: [], failure: null }),
+    init: () => ({ reading: null, panels: [], failure: null }),
     update: ($, message) =>
       Message.match(message, {
         Read: ({ reading }) => $.evolve({ reading }),
-        Steps: ({ steps }) => $.evolve({ steps }),
         Panels: ({ panels }) => $.evolve({ panels }),
         Flip: ({ key }) => $.run(FlipPanel.make({ key })),
         Pause: () => $.evolve({ failure: null }).run(Pause.make({})),
@@ -145,13 +131,6 @@ export const TopBar = (sources: {
         sources.factory.pipe(
           Stream.map((view) => Message.Read({ reading: readingOf(view) })),
           // A reading that stops flowing is the plugin deactivating, not a failure to show.
-          Stream.catchCause(() => Stream.empty),
-        ),
-      ),
-      Subscription.make(
-        "policy",
-        sources.policy.pipe(
-          Stream.map((policy) => Message.Steps({ steps: stepChips(policy) })),
           Stream.catchCause(() => Stream.empty),
         ),
       ),
@@ -210,15 +189,6 @@ export const TopBar = (sources: {
                 .children("+"),
             )
             .gap(6),
-          model.steps === null
-            ? null
-            : h
-                .row(
-                  model.steps.map((chip) =>
-                    h.chip().role(chip.role).tip(`${chip.step}: ${chip.mode}`).children(chip.step),
-                  ),
-                )
-                .gap(6),
           reading.meters.map((one) => meter(one)),
           meter(reading.heavy, "status_working"),
           model.failure === null ? null : h.text(model.failure).role("status_error"),
@@ -230,14 +200,12 @@ export const TopBar = (sources: {
 
 export default definePlugin({
   id: "top-bar",
-  inject: { factory: Factory, fleet: Fleet, policy: FleetPolicy },
+  inject: { factory: Factory, fleet: Fleet },
   provide: [Panels],
-  activate: (context, { factory, fleet, policy }) =>
+  activate: (context, { factory, fleet }) =>
     Effect.gen(function* () {
       const { board, panels } = yield* makePanelBoard;
-      yield* context.view(
-        viewOf("bar", "hud.top", "Top bar", TopBar({ factory, fleet, policy, panels })),
-      );
+      yield* context.view(viewOf("bar", "hud.top", "Top bar", TopBar({ factory, fleet, panels })));
       yield* context.provide(Panels, board);
     }),
 });
