@@ -47,15 +47,31 @@ describe("parseCron", () => {
   });
 
   test("a lone number with a step walks to the field's high end", () => {
-    const evenFromTen = [10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58];
-    expect([...(parseCron("10/2 * * * *")?.minute ?? [])].sort((a, b) => a - b)).toEqual(evenFromTen);
-    expect([...(parseCron("* 5/2 * * *")?.hour ?? [])].sort((a, b) => a - b)).toEqual([5, 7, 9, 11, 13, 15, 17, 19, 21, 23]);
+    const evenFromTen = [
+      10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54,
+      56, 58,
+    ];
+    expect([...(parseCron("10/2 * * * *")?.minute ?? [])].sort((a, b) => a - b)).toEqual(
+      evenFromTen,
+    );
+    expect([...(parseCron("* 5/2 * * *")?.hour ?? [])].sort((a, b) => a - b)).toEqual([
+      5, 7, 9, 11, 13, 15, 17, 19, 21, 23,
+    ]);
     // A range with a step stops at the range's own end.
-    expect([...(parseCron("10-20/3 * * * *")?.minute ?? [])].sort((a, b) => a - b)).toEqual([10, 13, 16, 19]);
+    expect([...(parseCron("10-20/3 * * * *")?.minute ?? [])].sort((a, b) => a - b)).toEqual([
+      10, 13, 16, 19,
+    ]);
   });
 
   test("refuses a second slash and a step that is not digits", () => {
-    for (const bad of ["*/2/3 * * * *", "*/1e1 * * * *", "*/+2 * * * *", "10/ * * * *", "*/0 * * * *", "5/2x * * * *"]) {
+    for (const bad of [
+      "*/2/3 * * * *",
+      "*/1e1 * * * *",
+      "*/+2 * * * *",
+      "10/ * * * *",
+      "*/0 * * * *",
+      "5/2x * * * *",
+    ]) {
       expect(parseCron(bad)).toBeUndefined();
     }
   });
