@@ -293,6 +293,7 @@ describe("sharedFactory", () => {
       sharedFactory((reading) =>
         Effect.gen(function* () {
           computes += 1;
+          // fixed wait: holds the computation open so the second asker joins it
           yield* Effect.sleep("50 millis");
           return factoryOf(reading, []);
         }),
@@ -316,6 +317,7 @@ describe("sharedFactory", () => {
     const shared = await Effect.runPromise(
       sharedFactory(() =>
         Effect.gen(function* () {
+          // fixed wait: holds the computation open so the second asker joins it
           yield* Effect.sleep("50 millis");
           return yield* new Refused({ detail: "the tracker did not answer" });
         }),
