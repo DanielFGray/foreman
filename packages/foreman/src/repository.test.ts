@@ -383,7 +383,7 @@ describe("Repository", () => {
   });
 
   // A red target is a fact about one commit. Named as red, a target still at
-  // that commit is not proved again, which is three suite runs saved; a branch
+  // that commit is not proved again, which is four suite runs saved; a branch
   // it already contains still completes, and a target that moves is proved.
   test("does not prove a merge onto a target still at the tip named red", async () => {
     const counter = join(tmpdir(), `foreman-still-red-${process.pid}.count`);
