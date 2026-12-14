@@ -46,7 +46,9 @@ index holds rather than climbs. Everything not a conflict is `Held`, and `Held` 
 a `reason` and a `detail` — the same verdict the dispatch gate's `isFree`
 returns, so landing and gate never disagree about why a checkout is busy. A
 `dirty` hold clears itself and is not worth a line every poll; any other reason
-never clears and must not retry in silence.
+never clears and must not retry in silence. A landing that waits on a red
+target says so once, when the target is found red, and then waits without a
+run: the target's row in attention is the standing signal.
 
 That distinction lives wholly in the proving ground. By the time the branch
 reaches the operator's checkout it is proved mergeable against exactly that
@@ -68,19 +70,35 @@ it.
 
 **A red target holds, it does not licence.** A reproducible failure on the
 merged tree is measured against the target's own run, and only to place the
-blame: a target that fails the same way is not the branch's fault, so the
-landing **holds** — the branch is not blamed (`Held`, not `Broke`), the checkout
-is left untouched, and the landing retries on a later tick. The target's own
-failure is surfaced in attention (the `target` column, one row per project), and
-foreman files one task — `make <project> green`, carrying the `target:red`
-label — that asks for the target to be made green. It is filed once per red
-spell, not once per held landing, and the label ranks it first through the queue
-score. When the target reads green again, the held landings retry and land. A
-red base hides new breakage: a merge that fails behind it cannot be told apart
-from the target's own failure, so it must not land, and the fix task keeps the
-fleet from freezing behind it. A target that passes on its own but fails after
-the merge is the branch's own break: `Broke`, the output logged, the task back
-in the queue.
+blame. A target that passes on its own but fails after the merge is the
+branch's own break: `Broke`, the output logged, the task back in the queue. A
+target that fails as well is `Red`: nothing lands and the checkout is left
+untouched. A red base hides new breakage — a merge that fails behind it cannot
+be told apart from the target's own failure — so it must not land.
+
+Whose failure `Red` is depends on the task. For any task but one, it is not the
+branch's: the landing holds, and the approval stays on the task. The target's
+own failure (the end of its output) is surfaced in attention (the `target`
+column, one row per project), and foreman files one task — `make <project>
+green`, carrying the `target:red` label — that asks for the target to be made
+green. It is filed once per red spell, not once per held landing: any
+unfinished task with the label is the request already out. The label ranks it
+first through the queue score, and that fix task is what keeps the fleet from
+freezing behind the red. For the fix task the redness is its job, so a merge
+that is still red is its own failure: it goes back to its author like `Broke`,
+with what the merged tree printed, so the author sees what is still failing.
+
+**A held landing waits on the target's tip, not on the tick.** The redness is a
+fact about one commit of the target, and every merge onto that commit fails the
+same way. So a landing held on it is not proved again — three suite runs on the
+one fiber — while the target's tip is the commit it was red at; the plan still
+names the landing every tick, and the hold is restated without a run. The fix
+task is the exception, because its merge is the one expected to turn the target
+green. A target that moves — the fix landing, or the operator committing — is
+what releases the held landings: each is proved again in order, and lands once
+the merged tree passes. A red spell therefore costs one proof to learn the red,
+then one per fix attempt and one per target move. The record is in memory, so a
+restarted dispatcher learns the red once more.
 
 A project with no `scripts/verify` lands on the merge's success alone, and
 the task log says so.

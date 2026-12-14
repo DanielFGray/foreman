@@ -528,18 +528,26 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      *
      * `Proven` is the only outcome that reaches the operator's checkout, and it
      * carries the one thing the proof learned that the merge itself cannot
-     * say: that the project's own command passed on the merged tree. `Held`
-     * carries the target's own failure output (`red`) when the merge was held
-     * because the target fails by itself, so the landing can surface it and
-     * file the task that fixes it.
-     * Every other outcome is a `Landing` verdict already and passes straight
+     * say: that the project's own command passed on the merged tree. Every
+     * other outcome is a `Landing` verdict already and passes straight
      * through.
      */
     type Proof =
       | { readonly _tag: "Proven"; readonly commit: string; readonly verified: boolean }
-      | { readonly _tag: "Held"; readonly detail: string; readonly red?: string }
+      | { readonly _tag: "Held"; readonly detail: string }
       | { readonly _tag: "Rejected"; readonly detail: string }
-      | { readonly _tag: "Broke"; readonly output: string };
+      | { readonly _tag: "Broke"; readonly output: string }
+      | Extract<Landing, { readonly _tag: "Red" }>;
+
+    /**
+     * What `judge` concluded: a check block's verdict, or `Red` — the tree
+     * fails and so does its base. A check passes on `Red`; a landing holds.
+     */
+    type Judged =
+      | { readonly _tag: "Held"; readonly detail: string }
+      | { readonly _tag: "Passed" }
+      | { readonly _tag: "Failed"; readonly output: string }
+      | { readonly _tag: "Red"; readonly merged: string; readonly target: string };
 
     /**
      * Makes the directory a proving ground is about to be created in, leaving
@@ -698,16 +706,11 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         );
         switch (judged._tag) {
           case "Passed":
-            // `verified: false` is the target failing on its own: the merge
-            // holds, and the target's output rides the hold so the landing can
-            // surface it and file the task that fixes it.
-            return judged.verified
-              ? ({ _tag: "Proven", commit, verified: true } as const)
-              : ({
-                  _tag: "Held",
-                  detail: `the merged tree fails ${verify}, and the target fails it on its own too, so the landing holds until the target is green again`,
-                  red: judged.red,
-                } as const);
+            return { _tag: "Proven", commit, verified: true } as const;
+          case "Red":
+            // Both outputs ride the verdict: the landing surfaces the target's
+            // and, when the task's job is the redness, returns the merged one.
+            return { _tag: "Red", base, merged: judged.merged, target: judged.target } as const;
           case "Failed":
             return { _tag: "Broke", output: judged.output } as const;
           case "Held":
@@ -719,14 +722,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      * What `command` says about the tree the proving ground holds.
      *
      * The verdict is an absolute pass: only a run that passes on the tree
-     * reads as `Passed` with `verified: true`. A reproducible failure is
-     * measured against the base — develop at a landing, the commit the work
-     * started from at a check — and a base that fails the same way is not the
-     * tree's fault: it reads as `Passed` with `verified: false` and the base's
-     * own output (`red`). The two callers answer that differently: a landing
-     * holds rather than merging on `verified: false` (a red base hides new
-     * breakage, and the landing waits for the target to go green), while a
-     * check passes on it (the work did not break the command).
+     * reads as `Passed`. A reproducible failure is measured against the base
+     * — the target's tip at a landing, the commit the work started from at a
+     * check — and a base that fails as well reads as `Red`, with both
+     * outputs. The two callers answer that differently: a landing does not
+     * merge on `Red` (a red base hides new breakage), while a check passes on
+     * it unverified (the work did not break the command).
      *
      * No failure counts before it is seen twice, and an unanswered run is
      * asked again, never read as red: a timeout, a missing command or a kill
@@ -744,15 +745,15 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       >,
       launch?: Launch,
       reuse?: Reuse,
-    ): Effect.Effect<Checked, RepositoryError> =>
+    ): Effect.Effect<Judged, RepositoryError> =>
       Effect.gen(function* () {
         // A green run of this command on this very tree answers the question;
         // the retry and baseline rules below apply only to a run that happened.
         if (reuse !== undefined && (yield* reuse(proving))) {
-          return { _tag: "Passed", verified: true } as const;
+          return { _tag: "Passed" } as const;
         }
         const first = yield* check(proving, command, launch);
-        if (first._tag === "Passed") return { _tag: "Passed", verified: true } as const;
+        if (first._tag === "Passed") return { _tag: "Passed" } as const;
 
         // One more run on the same tree. A run that did not answer is asked
         // again, and one that fails once then passes is not a pass: it holds,
@@ -771,7 +772,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           // A run that did not answer then passed: the non-verdict said nothing
           // about the tree, and the pass is the answer.
           yield* Effect.logWarning(`${command} did not answer once, then passed in ${proving}`);
-          return { _tag: "Passed", verified: true } as const;
+          return { _tag: "Passed" } as const;
         }
 
         // No green answer. The two runs decide: a verdict needs two agreeing
@@ -804,7 +805,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         }
         if (before._tag === "Failed") {
           // The target fails on its own, so this failure is not the tree's.
-          return { _tag: "Passed", verified: false, red: before.output } as const;
+          return { _tag: "Red", merged: output, target: before.output } as const;
         }
         // The target passes: the failure is the tree's own.
         return { _tag: "Failed", output } as const;
@@ -822,11 +823,19 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       base: string,
       command: string,
       launch?: Launch,
-    ) =>
+    ): Effect.Effect<Checked, RepositoryError> =>
       Effect.gen(function* () {
         const ready = yield* gitGround(proving, directory, commit);
         if (ready) return ready;
-        return yield* judge(proving, command, gitGround(proving, directory, base), launch);
+        const judged = yield* judge(proving, command, gitGround(proving, directory, base), launch);
+        switch (judged._tag) {
+          case "Passed":
+            return { _tag: "Passed", verified: true } as const;
+          case "Red":
+            return { _tag: "Passed", verified: false } as const;
+          default:
+            return judged;
+        }
       });
 
     /**
@@ -1756,13 +1765,11 @@ export class Repository extends Context.Service<Repository>()("Repository", {
        * landing, by one command, and there is nothing to undo when a branch
        * turns out to break the project.
        *
-       * A project whose target is red on its own is not landed into: the merge
-       * holds (the branch is not blamed, and the checkout is left untouched),
-       * the target's own failure is surfaced, and the landing retries once the
-       * target reads green again. A red base hides new breakage, so landing
+       * A merge onto a target that is red on its own is not landed: the answer
+       * is `Red`, with both outputs and the tip it was proved against, and the
+       * checkout is left untouched. A red base hides new breakage, so landing
        * through it would let a branch's own failure past the one gate built to
-       * stop it; the fix task that makes the target green keeps the fleet from
-       * freezing behind it.
+       * stop it. Whose failure it is, the landing decides.
        *
        * `message` is the subject of the merge commit. Without it git names the
        * commit after the detached HEAD the proof runs on, which reads as noise
@@ -1871,15 +1878,22 @@ export type Landing =
    * the checkout — so the verdict stays on the task and a later tick tries
    * again. `reason` is present when the cleanliness gate itself said no, and
    * `detail` names the obstacle when it was not simply the operator working
-   * there. `red` carries the target's own failure output when the landing was
-   * held because the target fails its verification on its own; the landing
-   * surfaces it and files the one task that makes the target green.
+   * there.
+   */
+  | { readonly _tag: "Held"; readonly reason?: HoldReason; readonly detail: string | undefined }
+  /**
+   * The merged tree fails the project's verify, and so does the target at
+   * `base`, the tip the merge was proved against: nothing lands, and the
+   * checkout is untouched. `target` is the target's own output and `merged`
+   * the merged tree's. Whose failure it is depends on the task, so the
+   * landing decides: a task filed to make the target green answers for it,
+   * any other task waits for the target to move.
    */
   | {
-      readonly _tag: "Held";
-      readonly reason?: HoldReason;
-      readonly detail: string | undefined;
-      readonly red?: string;
+      readonly _tag: "Red";
+      readonly base: string;
+      readonly target: string;
+      readonly merged: string;
     }
   /**
    * The checkout already holds the commits, so nothing is merged and nothing
@@ -1893,7 +1907,7 @@ export type Landing =
   /**
    * The branch is in the target. `verified` is false only when the project
    * names no verification command; a merge that fails the project's verify is
-   * never landed — it is held (a red target) or refused (`Broke`).
+   * never landed — it is `Red` or refused (`Broke`).
    */
   | { readonly _tag: "Merged"; readonly verified: boolean }
   | { readonly _tag: "Broke"; readonly output: string };
@@ -1902,12 +1916,8 @@ export type Landing =
 export type Checked =
   /** The proving ground could not be made ready, which is no evidence about the commit. */
   | { readonly _tag: "Held"; readonly detail: string }
-  /**
-   * `verified` is false when the command fails on the commit's base as well,
-   * so the failure is not the commit's. `red` carries the base's own failure
-   * output, for the log to say what the pass rests on.
-   */
-  | { readonly _tag: "Passed"; readonly verified: boolean; readonly red?: string }
+  /** `verified` is false when the command fails on the commit's base as well. */
+  | { readonly _tag: "Passed"; readonly verified: boolean }
   | { readonly _tag: "Failed"; readonly output: string };
 
 /** One of foreman's branches, as git sees it against the branch it lands on. */

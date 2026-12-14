@@ -289,7 +289,8 @@ class World {
   readonly opened: string[] = [];
   /** The branch every `open` was told its task lands on, in order. */
   readonly ontos: Array<string | undefined> = [];
-  landing: Landing = { _tag: "Merged", verified: false };
+  /** What a landing answers: one verdict for every commit, or one per approved commit. */
+  landing: Landing | ((commit: string) => Landing) = { _tag: "Merged", verified: false };
   /** What every check block's command answers. */
   checking: Checked = { _tag: "Passed", verified: true };
   /** The commit and command of every check run, in order. */
@@ -685,7 +686,7 @@ class World {
         this.leave(branch);
         this.merged.push(commit);
         this.mergeMessages.push(message);
-        return this.landing;
+        return typeof this.landing === "function" ? this.landing(commit) : this.landing;
       }),
     check: (_directory: string, commit: string, base: string, command: string) =>
       this.write("repository.check", () => {
@@ -1586,49 +1587,75 @@ describe("Dispatcher tick", () => {
     expect(landed.landingHolds.has(task.id)).toBe(false);
   });
 
-  // A landing held because the target is red surfaces the target in attention
-  // and files one task to make it green, and a landing that verifies green
-  // takes the target back out.
-  test("a red target holds, surfaces, files one fix task, and green clears it", async () => {
-    const approved = (id: string) =>
-      item(id, "in_progress", [], "test", [
-        authorDone("cheap"),
-        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
-      ]);
-    const first = approved("ts-on-red");
-    const second = approved("ts-on-green");
-    const world = new World(first, second);
-    for (const task of [first, second]) {
-      world.branches.set(`foreman/${task.id}`, {
-        branch: `foreman/${task.id}`,
+  // The landing target's branch, as `trunkBranch` names it in this world.
+  const TRUNK = "main";
+  const approvedAt = (id: string, commit: string, labels: ReadonlyArray<string> = []) =>
+    item(id, "in_progress", labels, "test", [
+      authorDone("cheap"),
+      reviewRun("cheap", { ending: "approved", commit, open: false }),
+    ]);
+  const withBranches = (world: World, tips: ReadonlyArray<[string, string]>) => {
+    for (const [id, tip] of tips) {
+      world.branches.set(`foreman/${id}`, {
+        branch: `foreman/${id}`,
         merged: false,
         empty: false,
         stale: undefined,
-        tip: "c1",
+        tip,
       });
     }
-    const { resting, cleared } = await Effect.runPromise(
+  };
+  const redAt = (base: string, output = "broken: heavy-queue.test.ts"): Landing => ({
+    _tag: "Red",
+    base,
+    target: output,
+    merged: `${output}\nbroken: merged-only.test.ts`,
+  });
+
+  // A red target holds every landing without blaming the branch, surfaces the
+  // target in attention, files one fix task, and is not proved again until the
+  // target moves: the redness is a fact about one commit of the target.
+  test("a red target holds, files one fix task, and is not proved again until it moves", async () => {
+    const first = approvedAt("ts-on-red", "c1");
+    const second = approvedAt("ts-also-red", "c2");
+    const world = new World(first, second);
+    withBranches(world, [
+      [first.id, "c1"],
+      [second.id, "c2"],
+    ]);
+    world.movedTips.set(TRUNK, "t1");
+    world.landing = redAt("t1");
+    const { resting, cleared, proofsWhileRed, statuses } = await Effect.runPromise(
       Effect.gen(function* () {
         const dispatcher = yield* Dispatcher;
-        world.landing = {
-          _tag: "Held",
-          detail: "the target fails its own verification",
-          red: "broken: heavy-queue.test.ts",
-        } satisfies Landing;
         yield* dispatcher.tick;
-        // The reading is taken before the landing step, so the second tick
-        // shows what the first one's landing wrote.
+        yield* dispatcher.tick;
         yield* dispatcher.tick;
         const resting = yield* SubscriptionRef.get(dispatcher.state);
+        const proofsWhileRed = world.merged.length;
+        // The target moves and reads green: the held landings are proved again and land.
+        world.movedTips.set(TRUNK, "t2");
         world.landing = { _tag: "Merged", verified: true } satisfies Landing;
         yield* dispatcher.tick;
+        const statuses = [first, second].map((task) => world.tasks.get(task.id)?.status);
         yield* dispatcher.tick;
-        return { resting, cleared: yield* SubscriptionRef.get(dispatcher.state) };
+        return {
+          resting,
+          cleared: yield* SubscriptionRef.get(dispatcher.state),
+          proofsWhileRed,
+          statuses,
+        };
       }).pipe(Effect.provide(layerFor(world))),
     );
 
+    // One proof learned the target is red at t1; three ticks did not prove again.
+    expect(proofsWhileRed).toBe(1);
     expect(resting.targetRed.get("test")).toBe("broken: heavy-queue.test.ts");
-    // Two held landings on one red target file the fix task once, not once each.
+    for (const task of [first, second]) {
+      expect(resting.landingHolds.get(task.id)).toContain("fails its verification on its own");
+    }
+    // Neither branch is blamed: no task went back to the queue.
+    expect(world.rows.some((row) => JSON.stringify(row).includes("Broke"))).toBe(false);
     expect(world.writes.filter((write) => write === "tracker.add")).toHaveLength(1);
     const fix = [...world.tasks.values()].find((task) => task.labels.includes(RED_TARGET_LABEL));
     expect(fix).toMatchObject({
@@ -1636,7 +1663,77 @@ describe("Dispatcher tick", () => {
       title: "make test green",
       labels: [RED_TARGET_LABEL],
     });
+    expect(statuses).toEqual(["done", "done"]);
     expect(cleared.targetRed.has("test")).toBe(false);
+  });
+
+  // The fix task's job is the redness, so its merge is proved however red the
+  // target is known to be, and a merged tree still red is its own failure.
+  test("a fix task whose merge is still red goes back to its author with the merged output", async () => {
+    const held = approvedAt("ts-waits", "c1");
+    const fix = approvedAt("ts-fix", "f1", [RED_TARGET_LABEL]);
+    const world = new World(held, fix);
+    withBranches(world, [
+      [held.id, "c1"],
+      [fix.id, "f1"],
+    ]);
+    world.movedTips.set(TRUNK, "t1");
+    world.landing = redAt("t1");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        yield* dispatcher.tick;
+        yield* dispatcher.tick;
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+
+    expect(world.merged).toContain("f1");
+    const fixLog = world.logs
+      .filter(([task]) => task === fix.id)
+      .map(([, message]) => message)
+      .join("\n");
+    expect(fixLog).toContain("fails test's verification");
+    expect(fixLog).toContain("broken: merged-only.test.ts");
+    expect(world.tasks.get(held.id)?.status).toBe("in_progress");
+    // The open fix task is the request for this red spell: nothing more is filed.
+    expect(world.writes.filter((write) => write === "tracker.add")).toHaveLength(0);
+  });
+
+  // A fix that turns the target green lands through the red, takes the target
+  // out of attention, and the landing it held is proved again and lands.
+  test("a fix task that turns the target green lands and releases the held landing", async () => {
+    const held = approvedAt("ts-waits", "c1");
+    const fix = approvedAt("ts-fix", "f1", [RED_TARGET_LABEL]);
+    const world = new World(held, fix);
+    withBranches(world, [
+      [held.id, "c1"],
+      [fix.id, "f1"],
+    ]);
+    world.movedTips.set(TRUNK, "t1");
+    world.landing = (commit) => {
+      if (commit === "f1") {
+        world.movedTips.set(TRUNK, "t2");
+        return { _tag: "Merged", verified: true };
+      }
+      return world.movedTips.get(TRUNK) === "t2" ? { _tag: "Merged", verified: true } : redAt("t1");
+    };
+    const { state, statuses } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        const statuses: Array<ReadonlyArray<string | undefined>> = [];
+        for (let round = 0; round < 2; round += 1) {
+          yield* dispatcher.tick;
+          statuses.push([fix, held].map((task) => world.tasks.get(task.id)?.status));
+        }
+        yield* dispatcher.tick;
+        return { state: yield* SubscriptionRef.get(dispatcher.state), statuses };
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+
+    // The fix lands on the first tick; the landing it held, on the next.
+    expect(statuses[0]).toEqual(["done", "in_progress"]);
+    expect(statuses[1]?.[1]).toBe("done");
+    expect(state.targetRed.has("test")).toBe(false);
   });
 
   test("a held landing's reason goes when the task leaves the landing, and does not return with it", async () => {

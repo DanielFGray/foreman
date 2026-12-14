@@ -13,6 +13,7 @@ import { runtimeDir, withHeavySlot } from "../heavy-queue.ts";
 import { store, RED_TARGET_LABEL } from "tasks";
 import { type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
+import { outputTail } from "../output-tail.ts";
 import { Repository } from "../repository.ts";
 import { routedCommit } from "../lap.ts";
 import { Tracker } from "../tracker.ts";
@@ -21,7 +22,7 @@ import { makeDispatch } from "./dispatch.ts";
 import { claimsAlreadyDone } from "./placement.ts";
 import { type PullRequestLanding } from "./model.ts";
 import { makeRunActions } from "./run-actions.ts";
-import { DispatcherState } from "./state.ts";
+import { DispatcherState, type RedTarget } from "./state.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 import { reviewToken } from "./world.ts";
 
@@ -230,15 +231,15 @@ export const makeLanding = Effect.gen(function* () {
     Ref.update(dispatcherState.landingHolds, (current) => new Map(current).set(task.id, why));
 
   /**
-   * Records what a landing learned about the landing target's own state, for
-   * attention to show.
+   * Records what a landing learned about the landing target's own state: for
+   * attention to show, and for later landings to wait on without a run.
    *
-   * `red` is the target's own failure output, when a landing held because the
-   * target fails its verification on its own. `undefined` is evidence the
-   * other way — a green run on the merged tree — and takes the entry out. A
-   * hold without `red` says nothing, so it changes nothing.
+   * `red` is the target failing its verification on its own, at the tip it
+   * was proved against. `undefined` is evidence the other way — a run that
+   * passed on the merged tree, or a break the target did not share — and
+   * takes the entry out.
    */
-  const surfaceTarget = (project: string, red: string | undefined) =>
+  const surfaceTarget = (project: string, red: RedTarget | undefined) =>
     Ref.update(dispatcherState.targetRed, (current) => {
       if (red !== undefined) return new Map(current).set(project, red);
       if (!current.has(project)) return current;
@@ -268,7 +269,7 @@ export const makeLanding = Effect.gen(function* () {
       const id = yield* tracker.add({
         project: project.name,
         title: `make ${project.name} green`,
-        description: `${project.name}'s landing target fails its own verification, so every landing in ${project.name} holds until it passes again. The failure below is the target's own.\n\n${red}`,
+        description: `${project.name}'s landing target fails its own verification, so every landing in ${project.name} holds until it passes again. Done when the project's verification passes on the target with this task's branch merged; a merge that is still red returns this task to its author. The failure below is the end of the target's own output.\n\n${red}`,
         labels: [RED_TARGET_LABEL],
       });
       yield* Effect.logInfo(`filed ${id} to make ${project.name}'s red landing target green`);
@@ -279,6 +280,30 @@ export const makeLanding = Effect.gen(function* () {
         ),
       ),
     );
+
+  /** Why a landing waits on its target's redness, as the hold shows it. */
+  const redHold = (project: string, tip: string) =>
+    `${project}'s landing target fails its verification on its own at ${tip.slice(0, 8)}, so nothing lands until it is green; the landing is proved again once the target moves`;
+
+  /**
+   * Returns a task whose merge fails the project's verification to the
+   * queue, with the merged tree's output: the next author's whole job is the
+   * failure below. Nothing reached the checkout.
+   */
+  const returnBroken = (task: Item, project: Project, output: string) =>
+    Effect.gen(function* () {
+      yield* Effect.annotateCurrentSpan("verification", "broken");
+      yield* Effect.logWarning(`landing ${task.id} broke ${project.name}'s verification`);
+      yield* tracker.log(
+        task.id,
+        `foreman: merging this branch fails ${project.name}'s verification, so it was not landed and the task is back in the queue.\n\n${output}`,
+      );
+      yield* record(task, { _tag: "Broke" }, undefined);
+      yield* fleet.notify(
+        "Landing reverted",
+        `${task.id} broke ${project.name} — back in the queue`,
+      );
+    });
 
   const land = Effect.fn("foreman.land")(function* (
     task: Item,
@@ -344,6 +369,25 @@ export const makeLanding = Effect.gen(function* () {
         );
       }
 
+      // A target known red at its current tip fails the same way under every
+      // merge onto it, so a landing that only waits on it is not proved again
+      // — three suite runs on the one fiber, every tick — until the target
+      // moves. The fix task is proved: its branch is the one merge expected
+      // to turn the target green.
+      const fixesRed = task.labels.includes(RED_TARGET_LABEL);
+      const known = (yield* Ref.get(dispatcherState.targetRed)).get(project.name);
+      if (known !== undefined && !fixesRed) {
+        const trunk = yield* repository
+          .trunkBranch(project.directory, labelFor(task.id))
+          .pipe(Effect.orElseSucceed(() => undefined));
+        const trunkTip =
+          trunk === undefined ? undefined : yield* repository.tip(project.directory, trunk);
+        if (trunkTip === known.tip) {
+          yield* holdLanding(task, redHold(project.name, known.tip));
+          return yield* stopAgents(worker);
+        }
+      }
+
       const result = yield* repository.merge(
         project.directory,
         labelFor(task.id),
@@ -373,20 +417,29 @@ export const makeLanding = Effect.gen(function* () {
           task,
           result.detail ?? `${project.name}'s checkout is not ready (${result.reason})`,
         );
-        // A hold whose reason is the target's own redness is a different
-        // problem from a dirty checkout: it is the project's, not the task's,
-        // so the redness goes to attention and the one task that fixes it is
-        // filed — once per red spell, never once per held landing.
-        if (result.red !== undefined) {
-          yield* surfaceTarget(project.name, result.red);
-          yield* fileRedFix(project, result.red);
-        }
         // An operator editing, or another task's branch out in the checkout,
         // clears itself and is not worth a line every poll. Any other hold — a missing landing target, a machine foreman
         // could not run — never clears and must not retry in silence.
         if (result.reason !== "dirty" && result.reason !== "busy" && result.detail) {
           yield* Effect.logWarning(`landing ${task.id} (${project.name}) held: ${result.detail}`);
         }
+        return yield* stopAgents(worker);
+      }
+
+      // The target fails on its own. That is the project's problem, so it goes
+      // to attention, and the one task that fixes it is filed — once per red
+      // spell, never once per held landing. The fix task is the exception:
+      // the redness is its job, so a merged tree still red is its own failure,
+      // and it goes back to its author with what the merged tree printed.
+      if (result._tag === "Red") {
+        const red = { tip: result.base, output: outputTail(result.target) };
+        yield* surfaceTarget(project.name, red);
+        if (fixesRed) return yield* returnBroken(task, project, outputTail(result.merged));
+        yield* holdLanding(task, redHold(project.name, red.tip));
+        yield* Effect.logWarning(
+          `landing ${task.id} (${project.name}) held: ${redHold(project.name, red.tip)}`,
+        );
+        yield* fileRedFix(project, red.output);
         return yield* stopAgents(worker);
       }
 
@@ -411,21 +464,11 @@ export const makeLanding = Effect.gen(function* () {
         );
       }
 
-      // The branch broke the project. Nothing reached the checkout, so what
-      // the task needs is the output — the next author's whole job is the
-      // failure below.
+      // The branch broke the project. `Broke` means the target passed on its
+      // own, so it is green, whatever an earlier landing saw.
       if (result._tag === "Broke") {
-        yield* Effect.annotateCurrentSpan("verification", "broken");
-        yield* Effect.logWarning(`landing ${task.id} broke ${project.name}'s verification`);
-        yield* tracker.log(
-          task.id,
-          `foreman: merging this branch fails ${project.name}'s verification, so it was not landed and the task is back in the queue.\n\n${result.output}`,
-        );
-        yield* record(task, { _tag: "Broke" }, undefined);
-        return yield* fleet.notify(
-          "Landing reverted",
-          `${task.id} broke ${project.name} — back in the queue`,
-        );
+        yield* surfaceTarget(project.name, undefined);
+        return yield* returnBroken(task, project, result.output);
       }
 
       // Both remaining verdicts end the task, and differ only in what foreman

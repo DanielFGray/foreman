@@ -208,12 +208,14 @@ describe("Repository", () => {
     const before = (await git("rev-parse", "HEAD")).stdout.toString().trim();
 
     // A branch cannot be blamed for damage that predates it, but a red target
-    // no longer licenses a merge: the landing holds (not `Broke`), the checkout
-    // is untouched, and the target's own failure output comes back so the
-    // landing can surface it and file the task that fixes it.
-    expect(await merge(directory, "innocent", "false")).toMatchObject({
-      _tag: "Held",
-      red: "",
+    // no longer licenses a merge: the verdict is `Red`, not `Broke`, the
+    // checkout is untouched, and the tip it was proved against comes back so
+    // the landing can wait on it.
+    expect(await merge(directory, "innocent", "false")).toEqual({
+      _tag: "Red",
+      base: before,
+      target: "",
+      merged: "",
     });
     expect((await git("rev-parse", "HEAD")).stdout.toString().trim()).toBe(before);
   });
@@ -234,7 +236,7 @@ describe("Repository", () => {
     await git("checkout", "-q", base);
 
     const verify = "test ! -f target";
-    expect(await merge(directory, "waiting", verify)).toMatchObject({ _tag: "Held" });
+    expect(await merge(directory, "waiting", verify)).toMatchObject({ _tag: "Red" });
 
     // The target becomes green, and the same branch now merges and lands.
     await rm(join(directory, "target"));
@@ -282,11 +284,11 @@ describe("Repository", () => {
     await rm(counter, { force: true });
   });
 
-  // A target that is red on its own holds every landing, whether or not the
-  // branch adds a failure of its own: without a stage-by-stage comparison a red
-  // base hides new breakage, so the landing waits for the target to go green
-  // instead of guessing which failures are the branch's.
-  test("a red target holds a landing whether or not the branch adds its own failure", async () => {
+  // A target that is red on its own refuses every merge that leaves it red,
+  // whether or not the branch adds a failure of its own: a red base hides new
+  // breakage. The verdict carries both outputs, so a fix task can be shown
+  // what is still failing. A branch that removes the redness lands through it.
+  test("a red target refuses a merge that stays red, and lands one that turns it green", async () => {
     const red = (...files: Array<string>) =>
       [
         "red=0",
@@ -307,9 +309,12 @@ describe("Repository", () => {
     await git("add", "rests.txt");
     await git("commit", "-qm", "rests on the red");
     await git("checkout", "-q", base);
-    expect(await merge(directory, "rests-on-red", red("target"))).toMatchObject({
-      _tag: "Held",
-      red: "broken: target",
+    const redTip = (await git("rev-parse", "HEAD")).stdout.toString().trim();
+    expect(await merge(directory, "rests-on-red", red("target"))).toEqual({
+      _tag: "Red",
+      base: redTip,
+      target: "broken: target",
+      merged: "broken: target",
     });
 
     // Its own failure on top: still held, not refused — a red base hides the
@@ -320,11 +325,23 @@ describe("Repository", () => {
     await git("commit", "-qm", "adds its own failure");
     await git("checkout", "-q", base);
     const before = (await git("rev-parse", "HEAD")).stdout.toString().trim();
-    expect(await merge(directory, "red-on-red", red("target", "branch"))).toMatchObject({
-      _tag: "Held",
-      red: "broken: target",
+    expect(await merge(directory, "red-on-red", red("target", "branch"))).toEqual({
+      _tag: "Red",
+      base: redTip,
+      target: "broken: target",
+      merged: "broken: target\nbroken: branch",
     });
     expect((await git("rev-parse", "HEAD")).stdout.toString().trim()).toBe(before);
+
+    // A branch that removes the target's failure is green once merged: it lands.
+    await git("checkout", "-qb", "makes-green");
+    await git("rm", "-q", "target");
+    await git("commit", "-qm", "the target is green again");
+    await git("checkout", "-q", base);
+    expect(await merge(directory, "makes-green", red("target"))).toEqual({
+      _tag: "Merged",
+      verified: true,
+    });
   });
 
   // The baseline is what the whole fleet waits out: the tick is one fiber, so
@@ -675,9 +692,8 @@ describe("Repository", () => {
     });
     expect((await Bun.file(seen).text()).trim()).not.toBe(directory);
     expect(await check(tip, "test ! -f checked.txt")).toMatchObject({ _tag: "Failed" });
-    // Red where the branch was cut as well, in the same way: the branch is not
-    // the cause, and the base's own failure comes back with the pass.
-    expect(await check(tip, "false")).toEqual({ _tag: "Passed", verified: false, red: "" });
+    // Red where the branch was cut as well: the branch is not the cause.
+    expect(await check(tip, "false")).toEqual({ _tag: "Passed", verified: false });
 
     expect((await git("rev-parse", "HEAD")).stdout.toString().trim()).toBe(head);
     expect(await Bun.file(join(directory, "checked.txt")).exists()).toBe(false);

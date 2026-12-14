@@ -184,8 +184,8 @@ const ACTIONS: Record<ColumnName, ReadonlyArray<Action>> = {
   // Closing the workspace is the only thing left that is true.
   orphans: ["close"],
   // A red target is the project's own failure, older than every task on it:
-  // nothing an action on the row can do changes it. Fixing the target is the
-  // operator's own work, wherever they do it.
+  // nothing an action on the row can do changes it. Foreman files the task
+  // that makes it green.
   target: [],
   // The quota view is a reading, not a set of commands: an account that is
   // spent is spent until it resets, and the way past it is to move a task to a
@@ -336,8 +336,8 @@ export const rowsForView = (view: ViewName, state: FleetState): ReadonlyArray<Co
     ...rowsFor("unreviewed", state),
     ...rowsFor("orphans", state),
     // A target that fails on its own sits under the orphans: it names no task,
-    // and it is the cause behind any landing that rests on it, but the landings
-    // it does not stop keep moving.
+    // and it is the cause behind every landing held on it, which each show
+    // their own row below.
     ...rowsFor("target", state),
     ...state.review
       .filter(({ task }) => state.landingHolds.has(task.id))
@@ -632,10 +632,9 @@ const orphanRow = (worker: Worker): ColumnRow => ({
 /**
  * One project whose landing target fails on its own.
  *
- * The row is the project, not a task: the failure predates every branch that
- * compares against it, and it stays until a landing verifies green again. The
- * second line is the failure itself — the one thing the operator needs to go
- * and fix.
+ * The row is the project, not a task: the failure predates every branch
+ * merged onto it, and it stays until a verification shows the target green
+ * again. The second line is the failure itself.
  */
 const targetRedRow = (project: string, output: string): ColumnRow => {
   const line = output.trim().replace(/\s+/g, " ");

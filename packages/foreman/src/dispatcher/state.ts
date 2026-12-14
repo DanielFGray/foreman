@@ -10,6 +10,17 @@ import { EMPTY_FLEET, type FleetState } from "./model.ts";
  * Dispatcher-local observations and services. The world records the work,
  * but only this dispatcher knows why its last dispatch or landing failed.
  */
+/**
+ * A landing target seen failing its verification on its own. `tip` is the
+ * commit it failed at: the redness is a fact about that commit, so a landing
+ * that only waits on it need not run again until the target moves. `output`
+ * is the end of what the target's run printed.
+ */
+export interface RedTarget {
+  readonly tip: string;
+  readonly output: string;
+}
+
 export interface DispatcherStateShape {
   /** The dashboard state, replaced as a whole on every tick. */
   readonly fleet: SubscriptionRef.SubscriptionRef<FleetState>;
@@ -23,11 +34,12 @@ export interface DispatcherStateShape {
    */
   readonly landingHolds: Ref.Ref<ReadonlyMap<string, string>>;
   /**
-   * What each project's landing target fails on its own, by project. The
-   * landing writes it when it holds because the target fails on its own, and
-   * takes it out when a landing verifies green.
+   * Each project's landing target that fails its verification on its own, by
+   * project. The landing writes it on a `Red` verdict, and takes it out when
+   * a verification shows the target green: a landing that passes, or one
+   * that broke a target that passed.
    */
-  readonly targetRed: Ref.Ref<ReadonlyMap<string, string>>;
+  readonly targetRed: Ref.Ref<ReadonlyMap<string, RedTarget>>;
   /** Whether the accounts have been read at all yet. */
   readonly everProbed: Ref.Ref<boolean>;
   /** The queue that wakes the loop after a command. */
@@ -60,7 +72,7 @@ export const makeDispatcherState = Effect.gen(function* () {
   const fleetState = yield* SubscriptionRef.make<FleetState>(EMPTY_FLEET);
   const dispatchFailures = yield* Ref.make<ReadonlyMap<string, DispatchFailure>>(new Map());
   const landingHolds = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
-  const targetRed = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+  const targetRed = yield* Ref.make<ReadonlyMap<string, RedTarget>>(new Map());
   const everProbed = yield* Ref.make(false);
   const wake = yield* Queue.sliding<void>(1);
   const signedOut = yield* Ref.make(Option.none<string>());

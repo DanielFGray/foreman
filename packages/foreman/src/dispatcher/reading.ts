@@ -401,7 +401,9 @@ export const makeReading = Effect.gen(function* () {
           const landing = new Set(current.lands.map(({ task }) => task.id));
           return new Map([...holds].filter(([task]) => landing.has(task)));
         }),
-        targetRed: yield* Ref.get(targetRed),
+        targetRed: new Map(
+          [...(yield* Ref.get(targetRed))].map(([project, red]) => [project, red.output]),
+        ),
         unreviewed,
         // Newest landing first: the column is history, and the task store returns it
         // grouped by project in config order rather than by when work landed.

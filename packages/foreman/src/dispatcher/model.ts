@@ -46,12 +46,13 @@ export interface FleetState {
   readonly landingHolds: ReadonlyMap<string, string>;
 
   /**
-   * What each project's landing target fails on its own, by project.
+   * The end of what each project's landing target prints when it fails its
+   * verification on its own, by project.
    *
-   * A landing whose merged tree fails, on a target that fails the same
-   * command by itself, holds without blaming the branch; the target's
-   * redness is its own problem, so it is named here for the operator. A
-   * landing whose verification passes green takes the entry out again.
+   * A merge onto a red target does not land, and the branch is not blamed;
+   * the target's redness is the project's own problem, so it is named here
+   * for the operator. A verification that shows the target green takes the
+   * entry out again.
    */
   readonly targetRed: ReadonlyMap<string, string>;
 
