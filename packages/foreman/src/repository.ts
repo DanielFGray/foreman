@@ -759,15 +759,19 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         // because a tree that flaked is neither green nor a reproducible break.
         const again = yield* check(proving, command, launch);
         if (again._tag === "Passed") {
-          yield* Effect.logWarning(
-            first._tag === "Failed"
-              ? `${command} failed then passed in ${proving}; a flake is not a pass, so the landing holds`
-              : `${command} did not answer once, then passed in ${proving}`,
-          );
-          return {
-            _tag: "Held",
-            detail: `${command} failed once and passed once in ${proving}; not a green run, and the flake is left to the flake work`,
-          } as const;
+          if (first._tag === "Failed") {
+            yield* Effect.logWarning(
+              `${command} failed then passed in ${proving}; a flake is not a pass, so the landing holds`,
+            );
+            return {
+              _tag: "Held",
+              detail: `${command} failed once and passed once in ${proving}; not a green run, and the flake is left to the flake work`,
+            } as const;
+          }
+          // A run that did not answer then passed: the non-verdict said nothing
+          // about the tree, and the pass is the answer.
+          yield* Effect.logWarning(`${command} did not answer once, then passed in ${proving}`);
+          return { _tag: "Passed", verified: true } as const;
         }
 
         // No green answer. The two runs decide: a verdict needs two agreeing

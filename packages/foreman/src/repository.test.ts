@@ -391,6 +391,28 @@ describe("Repository", () => {
     await rm(counter, { force: true });
   });
 
+  // A run that produces no verdict and then passes is not a flake: the
+  // non-verdict said nothing about the tree, so the pass is the answer.
+  test("lands a branch whose verification did not answer once and then passed", async () => {
+    const counter = join(tmpdir(), `foreman-unknown-once-${process.pid}.count`);
+    await rm(counter, { force: true });
+    const command = `if test -f ${counter}; then exit 0; else touch ${counter}; exit 124; fi`;
+
+    const base = (await git("branch", "--show-current")).stdout.toString().trim();
+    await git("checkout", "-qb", "answered-second");
+    await writeFile(join(directory, "answered-second.txt"), "fine\n");
+    await git("add", "answered-second.txt");
+    await git("commit", "-qm", "answers on the second run");
+    await git("checkout", "-q", base);
+
+    expect(await merge(directory, "answered-second", command)).toEqual({
+      _tag: "Merged",
+      verified: true,
+    });
+
+    await rm(counter, { force: true });
+  });
+
   // A landing is several steps, and only the merge is atomic. Interrupt it
   // after the merge — a stranded index.lock is enough — and the commits are in
   // while the task still reads as awaiting one, so every later tick lands the
