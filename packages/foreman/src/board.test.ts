@@ -4,7 +4,6 @@ import { DateTime, Option, Schema as S } from "effect";
 import type { BoardColumn } from "./board-columns.ts";
 import { EMPTY_FLEET, placementIn, type FleetState } from "./dispatcher/index.ts";
 import { POWER } from "foreman-herdr/power-fixture";
-import { Policy } from "./policy.ts";
 import { Power } from "./power-view.ts";
 import { publishedOf } from "./published.ts";
 import { Published } from "./published-schema.ts";
@@ -122,14 +121,6 @@ describe("the task board", () => {
     expect(columns(published)).toEqual({ "ts-reopened": "queue" });
   });
 
-  test("a task a gate holds for approval needs you", () => {
-    const asked = task("ts-asked", "open");
-    const published = board([asked], {
-      asks: [{ task: asked, step: "author", rung: "cheap", sendBack: undefined }],
-    });
-    expect(columns(published)).toEqual({ "ts-asked": "needs-you" });
-  });
-
   test("a claim no agent works on needs you, not Authoring", () => {
     const claimed = task("ts-claimed", "in_progress");
     const published = board([claimed], {
@@ -141,54 +132,6 @@ describe("the task board", () => {
       view: "attention",
       label: expect.stringMatching(/^author vanished {2}\S/),
       actions: expect.arrayContaining(["retry"]),
-    });
-  });
-
-  test("the task's own scope decides the held steps' modes", () => {
-    const policy = S.decodeSync(Policy)({
-      default: { author: "off", climb: "ask", review: "on", land: "on" },
-      scopes: { "ts-scoped": { author: "on" } },
-    });
-    const published = board([task("ts-scoped", "open"), task("ts-plain", "open")], { policy });
-    expect(published.projects.map(({ heldSteps }) => heldSteps)).toEqual([["author", "climb"]]);
-    expect(Object.fromEntries(published.placements.map(({ key, modes }) => [key, modes]))).toEqual({
-      "ts-scoped": [
-        { step: "author", mode: "on", scope: "ts-scoped" },
-        { step: "climb", mode: "ask", scope: null },
-        { step: "review", mode: "on", scope: null },
-        { step: "land", mode: "on", scope: null },
-      ],
-      "ts-plain": [
-        { step: "author", mode: "off", scope: null },
-        { step: "climb", mode: "ask", scope: null },
-        { step: "review", mode: "on", scope: null },
-        { step: "land", mode: "on", scope: null },
-      ],
-    });
-  });
-
-  test("holds nothing where every gated step is on, or the pipeline is stopped", () => {
-    const on = S.decodeSync(Policy)({
-      default: { author: "on", climb: "on", review: "on", land: "on" },
-    });
-    expect(board([], { policy: on }).projects[0]?.heldSteps).toEqual([]);
-    const stopped = board([], {
-      pipelines: new Map([["fibrae", { _tag: "Stopped", problems: ["no source"] }]]),
-    });
-    expect(stopped.projects[0]?.heldSteps).toEqual([]);
-  });
-
-  test("publishes each step's mode for the project, its own before the default", () => {
-    const policy = S.decodeSync(Policy)({
-      default: { author: "off", climb: "ask", review: "on", land: "on" },
-      projects: { fibrae: { steps: { review: "ask" } } },
-    });
-    expect(board([], { policy }).projects[0]?.steps).toEqual({
-      author: "off",
-      climb: "ask",
-      review: "ask",
-      publish: policy.default.publish,
-      land: "on",
     });
   });
 

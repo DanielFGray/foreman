@@ -375,20 +375,10 @@ git reads (`scripts/first-reading.ts` measures the wait).
   the task's key (`token.node`, else its lane); a click on that step opens the
   project's pipeline window with that task's block selected. With no open task
   the window says how to add one.
-  A click picks a task and shift-click adds or removes one
-  (`pickedAfter`, `send-set.js`). **Send through** opens a confirmation, "This
-  sets the modes of N tasks:" and one `<id> <title>` line per task: the picks
-  plus every unfinished task a pick waits for, found by walking `waitsFor` over
-  the graph's items (`sendSetOf`; a prerequisite outside the graph is listed by
-  id and marked). A task whose scopes already run every held step is left out.
-  Confirm sends `PolicySet` ({step, mode: "on", scope: task}) for each task per
-  held step, then loads the graph again. A task a scope decides a step for
-  shows a mark; **Clear** sends `PolicyClear` for each picked task whose own
-  scope holds a mode. With no `heldSteps` (every gated step is on), nothing
-  picked, or every pick already running, the Send through button says why on
-  the window's line. A failed call shows on the title bar's flash line. The
-  step name on an in-progress node is the link to the pipeline window, so a
-  click elsewhere on the node only picks it.
+  The step name on an in-progress node is the link to the pipeline window.
+  Tasks have no step modes: the graph is a read of what waits for what and
+  where each task stands. The work queue and fallback are the only grant of
+  new work; there are no scope modes, asks or approve action in the floor.
 - **Window sizes.** herdr-app has no resize for a floating window, and sizes
   one to its content when its spec names no size. So the pipeline and Tasks
   windows carry their own size (`packages/foreman-herdr/factory/resize.js`): the grip in the
@@ -473,7 +463,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
     bar's own connection to the UI server, not the floor's `Factory` stream
     and not a shared value: every `setShared` re-renders every mod, too often
     for a value that changes with each reading. It shows a state chip
-    (`running`, `paused`, `idle`, `failed`, `no dispatcher`; `connecting`,
+    (`running`, `paused`, `failed`, `no dispatcher`; `connecting`,
     `offline` while the UI server does not answer, and `waiting` before its
     first value), the needs-you count, running agents against slots, and the
     machine meter. Each has a tooltip in plain words (`fleetChip`,

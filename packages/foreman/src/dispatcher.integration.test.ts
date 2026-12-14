@@ -882,10 +882,10 @@ const fakeMachine = Layer.succeed(
 
 const prompts = Layer.merge(Paths.layer, promptText);
 
-/** A policy that lets the fleet take every step by itself, one agent at a time. */
+/** A policy that lets fallback take any ready work, one agent at a time. */
 const ALLOWED = {
   slots: 1,
-  default: { author: "on", climb: "on", review: "on", land: "on" } as const,
+  fallback: 100,
 };
 
 /**
@@ -1925,9 +1925,7 @@ describe("Dispatcher tick", () => {
     expect(world.tasks.get(task.id)?.runs.some((run) => run.open)).toBe(false);
   });
 
-  test("a rejected landing returns the task, and a scope dispatches its author at the same rung", async () => {
-    const quiet = { author: "off", climb: "off", review: "off", land: "on" } as const;
-    usePolicy({ slots: 1, default: quiet });
+  test("a rejected landing returns the task, and the next author runs at the same rung", async () => {
     writeFileSync(
       join(policies, "pipelines.json"),
       JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.checkout } }),
@@ -1949,18 +1947,8 @@ describe("Dispatcher tick", () => {
 
     await tick(world);
 
-    expect(world.tasks.get(task.id)?.status).toBe("open");
-    expect(world.spawned).toEqual([]);
-
-    usePolicy({
-      slots: 1,
-      default: quiet,
-      scopes: { [task.id]: { author: "on" } },
-    });
-    await tick(world);
-
-    expect(world.spawned).toEqual([[task.id, "author"]]);
     expect(world.tasks.get(task.id)?.runs.at(-1)?.rung).toEqual(Option.some("cheap"));
+    expect(world.tasks.get(task.id)?.status).toBe("in_progress");
   });
 });
 
@@ -2377,26 +2365,14 @@ describe("a fleet that is not running", () => {
 
   const everything = {
     slots: 5,
-    default: { author: "on", climb: "on", review: "on", land: "on" } as const,
-    scopes: { "ts-nowhere": { land: "on" } },
+    fallback: 100,
+    queue: ["ts-nowhere", "ts-queued"],
   };
 
   const policyText = () => readFileSync(process.env["FOREMAN_POLICY"] ?? "", "utf8");
 
   test("a paused tick writes nothing, whatever the policy would otherwise allow", async () => {
     usePolicy({ ...everything, paused: true });
-    const before = policyText();
-    const world = busy();
-
-    await tick(world);
-    await tick(world);
-
-    expect(world.writes).toEqual([]);
-    expect(policyText()).toBe(before);
-  });
-
-  test("an idle tick, with every step off at every level, writes nothing", async () => {
-    usePolicy({ slots: 5 });
     const before = policyText();
     const world = busy();
 
@@ -2428,30 +2404,13 @@ describe("a fleet that is not running", () => {
     expect(policyText()).not.toBe(before);
   });
 
-  test("a running tick drops a scope whose task is closed or gone, and keeps an open one", async () => {
-    usePolicy({
-      slots: 5,
-      default: { author: "off", climb: "off", review: "off", land: "on" } as const,
-      scopes: { "ts-nowhere": { land: "on" }, "ts-queued": { author: "on" } },
-    });
+  test("a running tick drops a closed or gone task from the work queue, and keeps an open one", async () => {
+    usePolicy({ slots: 5, queue: ["ts-nowhere", "ts-queued"] });
     const world = busy();
 
     await tick(world);
 
-    expect(JSON.parse(policyText()).scopes).toEqual({ "ts-queued": { author: "on" } });
-  });
-
-  test("a running tick drops a task from the operator's order once it is gone or started", async () => {
-    usePolicy({
-      slots: 5,
-      default: { author: "off", climb: "off", review: "off", land: "on" } as const,
-      next: ["ts-nowhere", "ts-queued"],
-    });
-    const world = busy();
-
-    await tick(world);
-
-    expect(JSON.parse(policyText()).next).toEqual(["ts-queued"]);
+    expect(JSON.parse(policyText()).queue).toEqual(["ts-queued"]);
   });
 
   test("a project whose tracker does not answer takes no step and orphans no worker", async () => {
@@ -2612,12 +2571,6 @@ describe("quota probing", () => {
   test("a paused fleet stops asking after that first one", async () => {
     const quota = countingQuota();
     await ticking(quota.layer, { ...ALLOWED, paused: true }, 3);
-    expect(quota.calls()).toBe(1);
-  });
-
-  test("an idle fleet stops asking too, since no step reads the answer", async () => {
-    const quota = countingQuota();
-    await ticking(quota.layer, { slots: 1 }, 3);
     expect(quota.calls()).toBe(1);
   });
 
@@ -3006,123 +2959,6 @@ describe("a spent account and the reviewers", () => {
     await tickWith(world, []);
 
     expect(failuresOf(world.tasks.get(task.id)!)).toEqual(["cheap"]);
-  });
-});
-
-/**
- * Ticks once, then reads back the asks that tick published. Asks are part of
- * the reading, so the test sees what `foreman approve` and the Foreman pane would.
- */
-const asksAfter = (world: World) =>
-  Effect.runPromise(
-    Dispatcher.use((dispatcher) =>
-      dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
-    ).pipe(Effect.provide(layerFor(world))),
-  ).then((state) => state.asks.map(({ task, step, rung }) => ({ task: task.id, step, rung })));
-
-describe("a step set to ask", () => {
-  const off = { author: "off", climb: "off", review: "off", land: "off" } as const;
-  const unmerged = (task: string): Branch => ({
-    branch: `foreman/${task}`,
-    merged: false,
-    empty: false,
-    stale: undefined,
-    tip: "c1",
-  });
-
-  test("a review ask writes nothing and reports the reviewer it is waiting on", async () => {
-    usePolicy({ slots: 1, default: { ...off, review: "ask" } });
-    const task = item("ts-ask-review", "in_progress", [], "test", [authorDone("cheap")]);
-    const world = new World(task);
-    world.branches.set(`foreman/${task.id}`, unmerged(task.id));
-
-    const asks = await asksAfter(world);
-
-    expect(asks).toEqual([{ task: task.id, step: "review", rung: "cheap" }]);
-    expect(world.spawned).toEqual([]);
-    expect(world.writes).toEqual([]);
-  });
-
-  test("approving a review ask starts exactly that review on the next tick", async () => {
-    const task = item("ts-approve-review", "in_progress", [], "test", [authorDone("cheap")]);
-    const world = new World(task);
-    world.branches.set(`foreman/${task.id}`, unmerged(task.id));
-    usePolicy({
-      slots: 1,
-      default: { ...off, review: "ask" },
-      scopes: { [task.id]: { review: "on" } },
-    });
-
-    await asksAfter(world);
-
-    expect(world.spawned).toEqual([[task.id, "review"]]);
-    expect(world.writes).not.toContain("repository.merge");
-  });
-
-  test("a land ask writes nothing until its approval lands the task", async () => {
-    usePolicy({ slots: 1, default: { ...off, land: "ask" } });
-    const task = item("ts-ask-land", "in_progress", [], "test", [
-      authorDone("cheap"),
-      reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
-    ]);
-    const world = new World(task);
-    world.branches.set(`foreman/${task.id}`, unmerged(task.id));
-
-    const asks = await asksAfter(world);
-
-    expect(asks).toEqual([{ task: task.id, step: "land", rung: "cheap" }]);
-    expect(world.tasks.get(task.id)?.status).toBe("in_progress");
-    expect(world.writes).toEqual([]);
-
-    usePolicy({
-      slots: 1,
-      default: { ...off, land: "ask" },
-      scopes: { [task.id]: { land: "on" } },
-    });
-    await asksAfter(world);
-
-    expect(world.tasks.get(task.id)?.status).toBe("done");
-  });
-
-  test("an author ask lists at most the policy's slots and starts nothing", async () => {
-    usePolicy({ slots: 1, default: { ...off, author: "ask" } });
-    const world = new World(item("ts-a", "open", []), item("ts-b", "open", []));
-
-    const asks = await asksAfter(world);
-
-    expect(asks.map(({ task }) => task)).toEqual(["ts-a"]);
-    expect(world.spawned).toEqual([]);
-    expect(world.writes).toEqual([]);
-  });
-});
-
-describe("approving an ask", () => {
-  test("writes the task's own mode the next tick takes, and only for the asked step", async () => {
-    usePolicy({ slots: 1, default: { author: "off", climb: "off", review: "ask", land: "ask" } });
-    const task = item("ts-approve-real", "in_progress", [], "test", [authorDone("cheap")]);
-    const world = new World(task);
-    world.branches.set(`foreman/${task.id}`, {
-      branch: `foreman/${task.id}`,
-      merged: false,
-      empty: false,
-      stale: undefined,
-      tip: "c1",
-    });
-    const [ask] = await asksAfter(world).then((asks) => asks);
-    expect(ask).toEqual({ task: task.id, step: "review", rung: "cheap" });
-
-    await Effect.runPromise(
-      Dispatcher.use((dispatcher) =>
-        dispatcher.approve({ task, step: "review", rung: "cheap", sendBack: undefined }),
-      ).pipe(Effect.provide(layerFor(world))),
-    );
-
-    expect(JSON.parse(readFileSync(process.env["FOREMAN_POLICY"] ?? "", "utf8")).scopes).toEqual({
-      [task.id]: { review: "on" },
-    });
-    await tick(world);
-    expect(world.spawned).toEqual([[task.id, "review"]]);
-    expect(world.tasks.get(task.id)?.status).toBe("in_progress");
   });
 });
 
@@ -4586,31 +4422,8 @@ describe("a reviewer that stops without naming an exit, and one that names retur
     await exitNamed("returned");
     expect(world.tasks.get(id)?.status).toBe("in_progress");
     settle("review");
-    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, climb: "ask" } });
-    await Effect.runPromise(
-      Dispatcher.use((dispatcher) => dispatcher.tick).pipe(Effect.provide(layerFor(world))),
-    );
-
-    expect(failuresOf(world.tasks.get(id)!)).toContain("low");
-    expect(world.spawned.at(-1)).toEqual([id, "review"]);
-    const store = scratchStore();
-    const printed: string[] = [];
-    await Effect.runPromise(
-      Command.runWith(pipelineCommand(layerFor(world)), { version: "test" })(["place"]).pipe(
-        Effect.provideService(Console.Console, {
-          ...console,
-          log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),
-        }),
-        Effect.provide(
-          Layer.merge(store.registry, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
-        ),
-        Effect.ensuring(Effect.sync(store.cleanup)),
-      ),
-    );
-    expect(printed).toEqual([
-      `${id}  test  at author waiting  gates: climb (climb)  ahead: 2  ${id}`,
-    ]);
     await tick(world);
+    expect(failuresOf(world.tasks.get(id)!)).toContain("low");
     expect(world.spawned.at(-1)).toEqual([id, "author"]);
     expect(authoredBy(world.tasks.get(id)!)).toBe("mid");
     expect(world.workers.get(id)?.directory).toBe(workspace);
@@ -4733,8 +4546,7 @@ describe("a drawn pipeline", () => {
     expect((await readingOf(world)).decisions).toEqual([]);
   });
 
-  test("a returned review held at a climb gate that is off is no vanished author", async () => {
-    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, climb: "off" } });
+  test("a returned review waiting at an author is no vanished author", async () => {
     const world = new World({
       ...item("ts-held", "in_progress", [], "test", [
         authorDone("cheap", "c1"),
@@ -4755,7 +4567,7 @@ describe("a drawn pipeline", () => {
     expect(reading.decisions).toEqual([]);
     expect(reading.working.map((row) => row.task.id)).toEqual(["ts-held"]);
     expect(rowsForView("working", reading).map((row) => row.detail)).toEqual([
-      expect.stringContaining("held at climb"),
+      expect.stringContaining("at author"),
     ]);
     expect(
       publishedOf(reading, Option.none()).placements.find((row) => row.key === "ts-held")?.column,
@@ -4787,7 +4599,7 @@ describe("a drawn pipeline", () => {
       rowsForView("working", reading)
         .filter((row) => row.key === "ts-slotless")
         .map((row) => row.detail),
-    ).toEqual([expect.stringContaining("held at climb")]);
+    ).toEqual([expect.stringContaining("at author")]);
     expect(
       publishedOf(reading, Option.none()).placements.find((row) => row.key === "ts-slotless")
         ?.column,
@@ -4821,53 +4633,7 @@ describe("a drawn pipeline", () => {
     return world;
   };
 
-  test("a returned review held at a climb gate ends the task's idle agents", async () => {
-    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, climb: "off" } });
-    const world = returnedWithIdlePanes("ts-held-panes");
-
-    await tick(world);
-
-    expect(world.stopped).toEqual(
-      expect.arrayContaining([
-        ["ts-held-panes", "author"],
-        ["ts-held-panes", "review"],
-      ]),
-    );
-    expect(world.spawned).toEqual([]);
-    expect(world.tasks.get("ts-held-panes")?.status).toBe("in_progress");
-  });
-
-  test("an author waiting at a review gate keeps its pane for the coach window, then it is ended", async () => {
-    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, review: "off" } });
-    const id = "ts-coached";
-    const world = new World(item(id, "in_progress", [], "test", [authorDone("cheap", "c1")]));
-    world.workers.set(id, worker(id, "author", "settled"));
-    world.branches.set(`foreman/${id}`, {
-      branch: `foreman/${id}`,
-      merged: false,
-      empty: false,
-      stale: undefined,
-      tip: "c1",
-    });
-
-    await tick(world);
-    expect(world.stopped).toEqual([]);
-
-    // The coach window is 60 minutes in the test settings.
-    world.tasks.set(id, {
-      ...world.tasks.get(id)!,
-      lastActivityAt: new Date(Date.now() - 61 * 60_000),
-    });
-    await tick(world);
-    expect(world.stopped).toEqual([[id, "author"]]);
-  });
-
-  test("a climb the task's own scope turns on dispatches past the idle panes of its last lap", async () => {
-    usePolicy({
-      ...ALLOWED,
-      default: { ...ALLOWED.default, climb: "off" },
-      scopes: { "ts-granted": { climb: "on" } },
-    });
+  test("a returned review dispatches its next author past the last lap's idle panes", async () => {
     const world = returnedWithIdlePanes("ts-granted");
 
     await tick(world);
@@ -5454,12 +5220,7 @@ describe("a pull-request landing", () => {
   };
   beforeEach(() => writeFileSync(drawn, JSON.stringify({ pipelines: { test: PULL_REQUEST } })));
 
-  const steps = (modes: { publish: string; land: string }, extra: object = {}) =>
-    usePolicy({
-      slots: 1,
-      default: { author: "off", climb: "off", review: "off", ...modes },
-      ...extra,
-    });
+  const steps = (extra: object = {}) => usePolicy({ ...ALLOWED, slots: 1, ...extra });
 
   interface Pull {
     readonly number: number;
@@ -5542,7 +5303,7 @@ describe("a pull-request landing", () => {
     );
 
   test("publish pushes the approved commit and opens a pull request", async () => {
-    steps({ publish: "on", land: "off" });
+    steps();
     const { world } = approvedOn([]);
 
     await tick(world);
@@ -5555,7 +5316,7 @@ describe("a pull-request landing", () => {
   });
 
   test("a publish stopped after its push pushes again and opens one pull request", async () => {
-    steps({ publish: "on", land: "off" });
+    steps();
     const { world, github } = approvedOn([]);
     github.createFails = true;
 
@@ -5584,7 +5345,7 @@ describe("a pull-request landing", () => {
   });
 
   test("an open pull request behind the approved commit takes the push and no new PR", async () => {
-    steps({ publish: "on", land: "off" });
+    steps();
     const { world } = approvedOn([pull({ headRefOid: "c0" })]);
     world.ancestors.add("c0..c1");
 
@@ -5594,19 +5355,8 @@ describe("a pull-request landing", () => {
     expect(verbs(world)).not.toContain("create");
   });
 
-  test("publish off pushes nothing; publish ask asks for it", async () => {
-    steps({ publish: "off", land: "on" });
-    const { world } = approvedOn([]);
-    await tick(world);
-    expect(world.pushed).toEqual([]);
-
-    steps({ publish: "ask", land: "on" });
-    expect(await asksAfter(world)).toEqual([{ task: "ts-pr", step: "publish", rung: "cheap" }]);
-    expect(world.pushed).toEqual([]);
-  });
-
   test("land on posts a comment review and merges at the approved commit", async () => {
-    steps({ publish: "on", land: "on" });
+    steps();
     const { world } = approvedOn([pull()]);
 
     await tick(world);
@@ -5620,7 +5370,7 @@ describe("a pull-request landing", () => {
   });
 
   test("a review already posted on the approved commit is not posted again", async () => {
-    steps({ publish: "on", land: "on" });
+    steps();
     const { world } = approvedOn([pull({ reviews: [{ commit: { oid: "c1" } }] })]);
 
     await tick(world);
@@ -5631,14 +5381,11 @@ describe("a pull-request landing", () => {
 
   test("the approve kind posts an approval with the token its variable names", async () => {
     process.env["FOREMAN_TEST_REVIEW_TOKEN"] = "secret";
-    steps(
-      { publish: "on", land: "on" },
-      {
-        projects: {
-          test: { pullRequest: { review: "approve", reviewTokenEnv: "FOREMAN_TEST_REVIEW_TOKEN" } },
-        },
+    steps({
+      projects: {
+        test: { pullRequest: { review: "approve", reviewTokenEnv: "FOREMAN_TEST_REVIEW_TOKEN" } },
       },
-    );
+    });
     const { world } = approvedOn([pull()]);
 
     await tick(world);
@@ -5650,14 +5397,11 @@ describe("a pull-request landing", () => {
   });
 
   test("the approve kind with its variable unset reads as unreachable and takes no step", async () => {
-    steps(
-      { publish: "on", land: "on" },
-      {
-        projects: {
-          test: { pullRequest: { review: "approve", reviewTokenEnv: "FOREMAN_TEST_UNSET" } },
-        },
+    steps({
+      projects: {
+        test: { pullRequest: { review: "approve", reviewTokenEnv: "FOREMAN_TEST_UNSET" } },
       },
-    );
+    });
     const { world } = approvedOn([pull()]);
 
     await tick(world);
@@ -5665,55 +5409,8 @@ describe("a pull-request landing", () => {
     expect(verbs(world)).toEqual([]);
   });
 
-  test("land ask posts the review, asks, and merges nothing until approved", async () => {
-    steps({ publish: "on", land: "ask" });
-    const { world } = approvedOn([pull()]);
-
-    expect(await asksAfter(world)).toEqual([{ task: "ts-pr", step: "land", rung: "cheap" }]);
-    expect(verbs(world)).toContain("review");
-    expect(verbs(world)).not.toContain("merge");
-
-    steps({ publish: "on", land: "ask" }, { scopes: { "ts-pr": { land: "on" } } });
-    await tick(world);
-    expect(verbs(world)).toContain("merge");
-  });
-
-  test("the reading says which pull requests the plan merges, a land scope included", async () => {
-    const mergingAfter = (world: World) =>
-      Effect.runPromise(
-        Dispatcher.use((dispatcher) =>
-          dispatcher.tick.pipe(
-            Effect.andThen(SubscriptionRef.get(dispatcher.state)),
-            Effect.map((state) => [...state.merging]),
-          ),
-        ).pipe(Effect.provide(layerFor(world))),
-      );
-    steps({ publish: "on", land: "off" });
-    const { world } = approvedOn([pull()]);
-    expect(await mergingAfter(world)).toEqual([]);
-
-    steps({ publish: "on", land: "off" }, { scopes: { "ts-pr": { land: "on" } } });
-    expect(await mergingAfter(world)).toEqual(["ts-pr"]);
-  });
-
-  test("land off posts the review and leaves the merge to the operator", async () => {
-    steps({ publish: "on", land: "off" });
-    const { world, github } = approvedOn([pull()]);
-
-    await tick(world);
-    expect(verbs(world)).toContain("review");
-    expect(verbs(world)).not.toContain("merge");
-
-    github.pulls[0] = pull({ state: "MERGED" });
-    await tick(world);
-
-    expect(world.tasks.get("ts-pr")?.status).toBe("done");
-    expect(world.removed).toContain("foreman/ts-pr");
-    expect(world.closed).toContain("ts-pr");
-  });
-
   test("required checks still pending hold the merge", async () => {
-    steps({ publish: "on", land: "on" });
+    steps();
     const { world } = approvedOn([pull()], [{ name: "ci", bucket: "pending" }]);
 
     await tick(world);
@@ -5722,7 +5419,7 @@ describe("a pull-request landing", () => {
   });
 
   test("a repo with no required checks merges on review alone, and says so", async () => {
-    steps({ publish: "on", land: "on" });
+    steps();
     const { world } = approvedOn([pull()], []);
 
     await tick(world);
@@ -5732,7 +5429,7 @@ describe("a pull-request landing", () => {
   });
 
   test("a head that moved is fetched into the branch, which voids the approval", async () => {
-    steps({ publish: "on", land: "on" });
+    steps();
     const { world } = approvedOn([pull({ headRefOid: "c9" })]);
     world.remoteHeads.set("foreman/ts-pr", "c9");
     world.ancestors.add("c1..c9");
@@ -5745,7 +5442,7 @@ describe("a pull-request landing", () => {
   });
 
   test("a head rewritten past the branch parks the task", async () => {
-    steps({ publish: "on", land: "on" });
+    steps();
     const { world } = approvedOn([pull({ headRefOid: "c9" })]);
     world.remoteHeads.set("foreman/ts-pr", "c9");
 
@@ -5755,7 +5452,7 @@ describe("a pull-request landing", () => {
   });
 
   test("a conflict returns the task to the queue at the same rung", async () => {
-    steps({ publish: "on", land: "on" });
+    steps({ fallback: 0 });
     const { world } = approvedOn([pull({ mergeStateStatus: "DIRTY" })]);
 
     await tick(world);
@@ -5769,7 +5466,7 @@ describe("a pull-request landing", () => {
   });
 
   test("a failed required check returns the task a rung up, with the checks in its log", async () => {
-    steps({ publish: "on", land: "on" });
+    steps();
     const { world } = approvedOn([pull()], [{ name: "ci", bucket: "fail" }]);
 
     await tick(world);
@@ -5782,7 +5479,7 @@ describe("a pull-request landing", () => {
   });
 
   test("a pull request closed without a merge parks the task by default", async () => {
-    steps({ publish: "on", land: "on" });
+    steps();
     const { world } = approvedOn([pull({ state: "CLOSED" })]);
 
     await tick(world);
@@ -5791,10 +5488,7 @@ describe("a pull-request landing", () => {
   });
 
   test("closed: requeue returns the task to the queue with no charge", async () => {
-    steps(
-      { publish: "on", land: "on" },
-      { projects: { test: { pullRequest: { closed: "requeue" } } } },
-    );
+    steps({ fallback: 0, projects: { test: { pullRequest: { closed: "requeue" } } } });
     const { world } = approvedOn([pull({ state: "CLOSED" })]);
 
     await tick(world);
@@ -5809,10 +5503,7 @@ describe("a pull-request landing", () => {
   });
 
   test("closed: cancel cancels the task", async () => {
-    steps(
-      { publish: "on", land: "on" },
-      { projects: { test: { pullRequest: { closed: "cancel" } } } },
-    );
+    steps({ projects: { test: { pullRequest: { closed: "cancel" } } } });
     const { world } = approvedOn([pull({ state: "CLOSED" })]);
 
     await tick(world);
@@ -5821,7 +5512,7 @@ describe("a pull-request landing", () => {
   });
 
   test("a pull request closed at another commit is passed over, and publish opens a new one", async () => {
-    steps({ publish: "on", land: "off" });
+    steps();
     const { world, github } = approvedOn([pull({ state: "CLOSED", headRefOid: "c0" })]);
 
     await tick(world);
@@ -5831,7 +5522,7 @@ describe("a pull-request landing", () => {
   });
 
   test("a paused project reads its pull request and writes nothing", async () => {
-    steps({ publish: "on", land: "on" }, { projects: { test: { paused: true } } });
+    steps({ projects: { test: { paused: true } } });
     const { world } = approvedOn([pull({ state: "MERGED" })]);
 
     await tick(world);
@@ -5967,7 +5658,7 @@ describe("Dispatcher verify request", () => {
     [...world.tasks.values()].filter((task) => task.labels.includes(VERIFY_REQUEST_LABEL));
 
   test("a project with no scripts/verify is asked for one, in a task of its own", async () => {
-    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, author: "off" } });
+    usePolicy({ ...ALLOWED, fallback: 0 });
     const world = new World();
     world.verify = undefined;
     await tick(world);
@@ -5977,7 +5668,7 @@ describe("Dispatcher verify request", () => {
   });
 
   test("it asks once: a task with the label in any status holds the request", async () => {
-    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, author: "off" } });
+    usePolicy({ ...ALLOWED, fallback: 0 });
     const world = new World(item("ts-asked", "canceled", [VERIFY_REQUEST_LABEL]));
     world.verify = undefined;
     await tick(world);
@@ -5987,7 +5678,7 @@ describe("Dispatcher verify request", () => {
   });
 
   test("a project that keeps scripts/verify is not asked", async () => {
-    usePolicy({ ...ALLOWED, default: { ...ALLOWED.default, author: "off" } });
+    usePolicy({ ...ALLOWED, fallback: 0 });
     const world = new World();
     await tick(world);
     expect(asks(world)).toEqual([]);
@@ -5996,7 +5687,7 @@ describe("Dispatcher verify request", () => {
   test("a project being removed is not asked", async () => {
     usePolicy({
       ...ALLOWED,
-      default: { ...ALLOWED.default, author: "off" },
+      fallback: 0,
       projects: { test: { checkout: "/build/test", removing: true } },
     });
     const world = new World();
@@ -6038,7 +5729,7 @@ describe("Dispatcher schedules", () => {
     // assertion is about what the schedule filed, not what the author gate did.
     usePolicy({
       slots: 1,
-      default: { author: "off", climb: "on", review: "on", land: "on" },
+      fallback: 0,
       projects: { test: { schedules: [schedule] } },
     });
     const world = new World(item("ts-a", "done", []), item("ts-b", "done", []));
@@ -6237,9 +5928,9 @@ describe("Dispatcher clock schedules", () => {
   const withClockSchedules = (schedules: ReadonlyArray<object>) =>
     usePolicy({
       slots: 1,
-      // Author off so nothing claims the failure task in the same tick: the
-      // assertion is about what the schedule filed, not the author gate.
-      default: { author: "off", climb: "on", review: "on", land: "on" },
+      // No queued work and no fallback, so nothing claims the failure task in
+      // the same tick: the assertion is about what the schedule filed.
+      fallback: 0,
       projects: { test: { checkout, schedules } },
     });
 
@@ -6851,5 +6542,127 @@ describe("the ladder a tick reads", () => {
     expect(world.spawned).toEqual([]);
     expect(state.held.map((row) => row.reason)).toEqual(["ladder"]);
     expect(state.held[0]?.detail).toMatch(/^registry unreadable: /);
+  });
+});
+
+describe("the work queue and fallback", () => {
+  const policy = () => JSON.parse(readFileSync(process.env["FOREMAN_POLICY"] ?? "", "utf8"));
+
+  test("queued work goes before fallback", async () => {
+    usePolicy({ slots: 1, fallback: 1, queue: ["ts-queued"] });
+    const world = new World(
+      { ...item("ts-fallback", "open", []), priority: 1 },
+      { ...item("ts-queued", "open", []), priority: 3 },
+    );
+
+    await tick(world);
+
+    expect(world.spawned).toEqual([["ts-queued", "author"]]);
+    expect(policy().queue).toEqual(["ts-queued"]);
+  });
+
+  test("fallback 0 starts nothing unqueued", async () => {
+    usePolicy({ slots: 2, fallback: 0 });
+    const world = new World(item("ts-a", "open", []), item("ts-b", "open", []));
+
+    await tick(world);
+
+    expect(world.spawned).toEqual([]);
+    expect(world.tasks.get("ts-a")?.status).toBe("open");
+  });
+
+  test("fallback N stops at N slots", async () => {
+    usePolicy({ slots: 5, fallback: 2 });
+    const world = new World(
+      { ...item("ts-a", "open", []), priority: 1 },
+      { ...item("ts-b", "open", []), priority: 2 },
+      { ...item("ts-c", "open", []), priority: 3 },
+    );
+
+    await tick(world);
+    expect(world.spawned).toEqual([
+      ["ts-a", "author"],
+      ["ts-b", "author"],
+    ]);
+
+    // The two fallback agents still hold the two fallback slots.
+    await tick(world);
+    expect(world.spawned).toHaveLength(2);
+    expect(world.tasks.get("ts-c")?.status).toBe("open");
+  });
+
+  test("fallback stops when quota is not spare", async () => {
+    usePolicy({ slots: 2, fallback: 2 });
+    const world = new World(item("ts-a", "open", []));
+    const layer = Layer.provideMerge(
+      Dispatcher.Default,
+      Layer.mergeAll(
+        seatsLayer(
+          [
+            testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
+            testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" }),
+          ],
+          [testReviewer("cheap", { harness: "opencode", model: "openai/gpt" })],
+        ),
+        Layer.succeed(Fleet, world.fleet),
+        Layer.succeed(Records, world.records),
+        Layer.succeed(Tracker, world.tracker),
+        Layer.succeed(Repository, world.repository),
+        world.github,
+        quotaSpending(["openai subscription", "anthropic subscription"]),
+        fakeMachine,
+        prompts,
+        BunServices.layer,
+      ),
+    );
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) => dispatcher.tick).pipe(Effect.provide(layer)),
+    );
+
+    expect(world.spawned).toEqual([]);
+    expect(world.tasks.get("ts-a")?.status).toBe("open");
+  });
+
+  test("done tasks and closed epics leave the work queue", async () => {
+    usePolicy({ slots: 1, fallback: 0, queue: ["ts-done", "ep-closed", "ts-missing"] });
+    const done = { ...item("ts-done", "done", []) };
+    const epic = { ...item("ep-closed", "open", []), type: "epic" as const };
+    const world = new World(done, epic);
+
+    await tick(world);
+
+    expect(policy().queue).toEqual(["ep-closed"]);
+    expect(world.spawned).toEqual([]);
+
+    world.tasks.set("ep-closed", { ...epic, status: "canceled" });
+    await tick(world);
+
+    expect(policy().queue).toEqual([]);
+  });
+
+  test("an epic entry expands to its ready tasks in score order and leaves when the epic closes", async () => {
+    usePolicy({ slots: 1, fallback: 0, queue: ["ep-abc"] });
+    const epic = { ...item("ep-abc", "open", []), type: "epic" as const };
+    const low = {
+      ...item("ts-low", "open", [], "test"),
+      parent: Option.some("ep-abc"),
+      priority: 3,
+    };
+    const high = {
+      ...item("ts-high", "open", [], "test"),
+      parent: Option.some("ep-abc"),
+      priority: 1,
+    };
+    const world = new World(epic, low, high);
+
+    await tick(world);
+
+    expect(world.spawned).toEqual([["ts-high", "author"]]);
+    expect(policy().queue).toEqual(["ep-abc"]);
+
+    world.tasks.set("ep-abc", { ...epic, status: "done" });
+    await tick(world);
+
+    expect(policy().queue).toEqual([]);
   });
 });

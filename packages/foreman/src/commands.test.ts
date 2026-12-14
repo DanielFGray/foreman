@@ -14,7 +14,7 @@ import { type Authored, EMPTY_FLEET, type FleetState } from "./dispatcher/index.
 import type { Worker } from "./fleet.ts";
 import type { Item } from "./records.ts";
 import type { Tracker } from "./tracker.ts";
-import { type Policy, setProjectStep } from "./policy.ts";
+import type { Policy } from "./policy.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { publishedOf } from "./published.ts";
 import type { Published, PublishedRow } from "./published-schema.ts";
@@ -360,21 +360,21 @@ describe("foreman dispatch", () => {
     expect(authored).toEqual([{ task: "ts-1", rung: Option.none() }]);
   });
 
-  test("a hand dispatch is the operator's override: an off or ask author step does not stop it", async () => {
-    for (const mode of ["off", "ask"] as const) {
-      const { refused, authored } = await dispatch("ts-1", {
-        queued: [task("ts-1")],
-        drawn: (policy) => setProjectStep(policy, "fibrae", "author", mode),
-      });
-      expect(refused).toEqual(Option.none());
-      expect(authored).toHaveLength(1);
-    }
-  });
-
-  test("a task whose author step is on starts its author under a drawn pipeline", async () => {
+  test("a hand dispatch is the operator's override: a paused project does not stop it", async () => {
     const { refused, authored } = await dispatch("ts-1", {
       queued: [task("ts-1")],
-      drawn: (policy) => setProjectStep(policy, "fibrae", "author", "on"),
+      drawn: (policy) => ({
+        ...policy,
+        projects: { ...policy.projects, fibrae: { paused: true } },
+      }),
+    });
+    expect(refused).toEqual(Option.none());
+    expect(authored).toHaveLength(1);
+  });
+
+  test("a task in the queue starts its author under a drawn pipeline", async () => {
+    const { refused, authored } = await dispatch("ts-1", {
+      queued: [task("ts-1")],
     });
     expect(refused).toEqual(Option.none());
     expect(authored).toHaveLength(1);

@@ -17,9 +17,7 @@ import type { EpicProgress, Item } from "./records.ts";
 import type { Placement } from "./pipeline.ts";
 import { terminalOf } from "./fleet.ts";
 import { columnOf, recentlyLanded } from "./board.ts";
-import { gatedSteps, modesOf } from "./pipeline-graph.ts";
-import type { GraphView } from "./pipeline-graph-view.ts";
-import { modeOf, stepModesFor, trackerOf } from "./policy.ts";
+import { modeOf, trackerOf } from "./policy.ts";
 import { commandName, type ViewName } from "./view-names.ts";
 import { actionsFor, pullRequestView, queueRows, rowsForView, type ColumnRow } from "./view.ts";
 import {
@@ -39,13 +37,7 @@ export const publishedOf = (
   state: FleetState,
   dispatcher: Option.Option<DispatcherStatus>,
 ): Published => {
-  const gatedOf = (project: string): Pick<GraphView, "steps" | "heldSteps"> => {
-    const found = state.pipelines.get(project);
-    return found?._tag === "Runs"
-      ? gatedSteps(found.pipeline, state.policy, project)
-      : { steps: [], heldSteps: [] };
-  };
-  const asksYou = new Set([...state.asks, ...state.decisions].map(({ task }) => task.id));
+  const decisionIds = new Set(state.decisions.map(({ task }) => task.id));
   return {
     version: PUBLISHED_VERSION,
     dispatcher: Option.getOrNull(dispatcher),
@@ -67,13 +59,11 @@ export const publishedOf = (
     ].map(({ name, directory }) => ({
       name,
       directory,
-      heldSteps: gatedOf(name).heldSteps,
       tracker: trackerOf(state.policy, name),
       repo: state.repos.get(name) ?? null,
       unreachable:
         state.held.find((held) => held.project === name && held.reason === "unreachable")?.detail ??
         null,
-      steps: stepModesFor(state.policy, name),
     })),
     accounts: state.providers.map((account) => ({
       account: account.account,
@@ -117,9 +107,8 @@ export const publishedOf = (
               project: task.project,
               parent: Option.getOrNull(task.parent),
               ...placementOf(placement),
-              column: columnOf(task, placement, asksYou.has(task.id)),
+              column: columnOf(task, placement, decisionIds.has(task.id)),
               ...linksOf(state, task.id),
-              modes: modesOf(state.policy, state.scopeChains, task, gatedOf(task.project).steps),
               terminal:
                 terminalOf(
                   state.workers.find((worker) => worker.task === task.id),
@@ -166,9 +155,7 @@ export const taskRowOf = (state: FleetState, task: string) => {
   const views = PUBLISHED_VIEWS.flatMap((view) =>
     rowsForView(view, state).map((row) => ({ view, row })),
   );
-  const found = views.find(
-    ({ row }) => row.task?.id === task || row.ready?.id === task || row.ask?.task.id === task,
-  );
+  const found = views.find(({ row }) => row.task?.id === task || row.ready?.id === task);
   const queued =
     found ??
     queueRows(state.queue, state.epics)
@@ -181,7 +168,6 @@ export const taskRowOf = (state: FleetState, task: string) => {
     label: published.label,
     detail: published.detail,
     actions: published.actions,
-    ask: queued.row.ask,
   };
 };
 

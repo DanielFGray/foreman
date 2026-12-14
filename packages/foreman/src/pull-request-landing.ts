@@ -7,7 +7,6 @@
  * landing's state.
  */
 import type { PullRequest, RequiredChecks } from "./github.ts";
-import type { Step } from "./policy.ts";
 
 /**
  * What the pull request of the task's branch says about the approved commit.
@@ -62,27 +61,6 @@ export const readingOf = (
   const closed = pulls.find((pr) => pr.state === "CLOSED" && pr.head === approved);
   if (closed !== undefined) return { _tag: "Closed", pr: closed };
   return { _tag: "Unpublished", open: undefined };
-};
-
-/**
- * The policy step a reading waits on. `publish` gates the push and the PR;
- * `land` gates the merge. The rest has one right answer each and takes no
- * step: a moved head is fetched, a merged PR completes the task, a closed one
- * does what the project's setting says. Land `off` still completes a task the
- * operator merged on GitHub, so completion cannot wait for the land step.
- */
-export const stepOf = (reading: PullRequestReading): Step | undefined => {
-  switch (reading._tag) {
-    case "Unpublished":
-      return "publish";
-    case "Open":
-      return "land";
-    case "Moved":
-    case "Merged":
-    case "Closed":
-    case "Unreadable":
-      return undefined;
-  }
 };
 
 /**

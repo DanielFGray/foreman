@@ -6,14 +6,7 @@ import { Paths } from "../paths.ts";
 import { Records } from "../records.ts";
 import { Signals } from "../signals.ts";
 import { burstWait, gapWait } from "./pacing.ts";
-import {
-  closedScopeIds,
-  dropClosedScopes,
-  dropNext,
-  modeOf,
-  spentNextIds,
-  unregisterProjects,
-} from "../policy.ts";
+import { closedQueueIds, dropClosedQueue, modeOf, unregisterProjects } from "../policy.ts";
 import { drainedOf } from "./drain.ts";
 import { makeCommands } from "./commands.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -55,19 +48,18 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
     /**
      * Reads the whole world and works out what to do about it.
      *
-     * A fleet that is not `running` stops after the reading. Every pass below
-     * can write to the task store, git or the multiplexer, and a paused or
-     * idle fleet must write nothing: the operator stops the fleet to look at
-     * the world without it moving, and a step nobody allowed is not foreman's
-     * to take.
+     * A paused fleet stops after the reading. Every pass below can write to
+     * the task store, git or the multiplexer, and a paused fleet must write
+     * nothing: the operator stops the fleet to look at the world without it
+     * moving.
      *
      * Order matters. The plan takes the tasks nearest the end of their
-     * pipeline first (fewest work blocks left), then in queue order. In an
-     * author, review, land pipeline that dispatches reviews before new work: a task waiting
-     * to be reviewed is nearly finished and is blocking whatever depends on it,
-     * whereas an unclaimed task has not started costing anything yet. Filling
-     * slots with new work while reviews pile up is how a queue grows a
-     * permanent tail of almost-done tasks.
+     * pipeline first (fewest work blocks left), then the work queue in the
+     * operator's order, then fallback from the top of the task list. In an
+     * author, review, land pipeline that dispatches reviews before new work: a
+     * task waiting to be reviewed is nearly finished and is blocking whatever
+     * depends on it, whereas an unclaimed task has not started costing anything
+     * yet.
      *
      * The tick answers `moved`, and acts no further, when `codeMoved` says the
      * checkout this process loaded its code from has a new commit ready to
@@ -112,21 +104,15 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
         // Reading them again here would be work whose one consumer is the
         // discard.
         yield* fill(yield* readDispatch(providers, reading.seats), reading.seats);
-        // A scope whose task or epic is closed or gone can do nothing more, so
-        // it is dropped: the file says only what still holds. This is the
-        // dispatcher's only write to the policy file, and it keeps no count, so
-        // a lost or repeated write costs nothing.
-        if (Object.keys(current.policy.scopes).length > 0) {
-          const closed = yield* closedScopeIds(current.policy, records.lookup);
+        // A work-queue entry whose task or epic is done or canceled, or gone
+        // from the tracker, can do nothing more, so it is dropped: the file
+        // says only what the operator still granted. This write keeps no count,
+        // so a lost or repeated one costs nothing.
+        if (current.policy.queue.length > 0) {
+          const closed = yield* closedQueueIds(current.policy, records.lookup);
           if (closed.length > 0) {
-            yield* writePolicy((policy) => dropClosedScopes(policy, new Set(closed)));
+            yield* writePolicy((policy) => dropClosedQueue(policy, new Set(closed)));
           }
-        }
-        // The operator's order drops each task as it starts or closes, for the
-        // same reason, and on the same single write path.
-        if (current.policy.next.length > 0) {
-          const spent = yield* spentNextIds(current.policy, records.lookup);
-          if (spent.length > 0) yield* writePolicy((policy) => dropNext(policy, new Set(spent)));
         }
         // A draining project with nothing left under way loses its registration.
         const drained = drainedOf(current);

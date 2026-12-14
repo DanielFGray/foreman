@@ -162,7 +162,5 @@ const policyCheck = (policy: DoctorReading["policy"]): Check => {
   if (policy.error !== undefined)
     return fail(name, policy.error, "repair the policy file; `foreman policy show` reads it");
   if (policy.mode === "running") return pass(name, "running");
-  return policy.mode === "paused"
-    ? fail(name, "the fleet is paused", "foreman policy resume", { act: "resume" })
-    : fail(name, "idle: no step is on, so nothing is dispatched", "foreman policy set author on");
+  return fail(name, "the fleet is paused", "foreman policy resume", { act: "resume" });
 };

@@ -170,10 +170,9 @@ id. Each queued, claimed and reviewing row and placement also carries:
   snapshot, so its rows carry `url: null`.
 - At a PR landing: `pr` with `number`, `url`, `state` (`open`, `merged`,
   `closed`), `checks` (`pending`, `passing`, `failing`), and `waiting` (what the
-  merge waits for: `checks`; `you` while a land gate asks; `github` while a land
-  gate denies the merge). `waiting` comes from the plan's own land-gate decision
-  (`FleetState.merging`), scope modes included, so a front end applies no policy rule
-  of its own.
+  merge waits for: `checks`; `github` while the plan does not merge it).
+  `waiting` comes from the plan's own decision (`FleetState.merging`), so a
+  front end applies no policy rule of its own.
 
 Each project in the reading carries `tracker` (`tasks`, `github` or `linear`),
 `repo` when its checkout is on GitHub, whatever its tracker (the same
@@ -208,7 +207,7 @@ foreman/<id> --state open`), foreman uses it and creates none. So a publish
    with the reviewer's summary from the task's log as the body. The project's
    `review` setting chooses the kind (see "The reviewer cannot approve its own
    PR" below).
-3. **Merge**, by the land step's mode (section 4). foreman merges with
+3. **Merge**, once the required checks pass (section 4). foreman merges with
    `gh pr merge <pr> --merge --match-head-commit <C>`. `--match-head-commit`
    makes GitHub refuse the merge when the PR head is not `C`, so what lands is
    what the reviewer read. `--merge` makes a merge commit. foreman never squashes
@@ -229,7 +228,7 @@ The PR is the record of this step, as git is the record of the branch:
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | no PR for the branch                                    | at the land block, waiting to publish                                                                                                                                                                                     |
 | open, head `C`, checks pending                          | at the land block, waiting for checks                                                                                                                                                                                     |
-| open, head `C`, checks pass, `mergeStateStatus` `CLEAN` | at the land block, ready to merge by its mode                                                                                                                                                                             |
+| open, head `C`, checks pass, `mergeStateStatus` `CLEAN` | at the land block, ready to merge                                                                                                                                                                                         |
 | open, `mergeStateStatus` `DIRTY` (conflict)             | returns to the queue at the same rung: record `Conflicted`, as a local conflict does                                                                                                                                      |
 | open, a required check failed on `C`                    | returns a rung up: record `Broke`, with `gh pr checks <pr> --required` output in the log                                                                                                                                  |
 | open, head is not `C`                                   | the tip moved. The tip of a PR landing is the PR's `headRefOid`, so the approval is void and placement puts the task at the review again. foreman fetches the head into `foreman/<id>` before it dispatches the reviewer. |
@@ -277,29 +276,16 @@ approved. A closed PR from an earlier lap has another head and is passed over.
 The record that the setting was applied is the run it writes (a park, a
 requeue's new author run, or the canceled status), so no extra state is kept.
 
-## 4. Two policy steps: `publish` opens the PR, `land` merges it
+## 4. Landing by pull request
 
-`STEPS` in `src/policy.ts` is `author`, `climb`, `review`, `publish`, `land`.
-Opening a PR is its own policy step, `publish`, with `on`, `ask` and `off` like
-the other gated steps. A scope mode, an approval and a project's own mode work for
-`publish` as for every other step.
-
-In every mode the task completes when the PR merges.
-
-| Step      | `on`                                                                  | `ask`                                                                                                              | `off`                                                                                                        |
-| --------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `publish` | foreman pushes and opens the PR                                       | the task waits in Needs you as an ask for `publish`; `foreman approve <id>` allows it                              | foreman opens no PR; the task waits at the land block                                                        |
-| `land`    | foreman merges when the review is posted and the required checks pass | the task waits in Needs you as an ask for `land`; `foreman approve <id>` allows it, then foreman merges as in `on` | foreman does not merge; the operator merges on GitHub, and foreman completes the task when it reads `MERGED` |
-
-A PR landing therefore has two gates: the `publish` gate before step 1 and the
-`land` gate before step 3. The review post (step 2) runs after publish with no
-step of its own, because it writes only to the PR that publish opened. A local
-landing keeps its one `land` gate.
-
-Publish spends no model. It is still visible outside this machine (a push and a
-PR), so it has a step the operator can stop. This follows the rule in
-`docs/pipeline-engine.md`: a step that spends without a policy step would be one
-the operator cannot stop.
+A pull-request land runs the whole landing with no asks: foreman pushes the
+approved commit and opens its pull request, posts the review, and merges when
+the PR's required checks pass. A task foreman started is granted its whole
+pipeline, so there is no `publish` or `land` step mode, no ask and no
+`foreman approve`. The project's landing settings still decide how the review
+is posted (`pullRequest.review`, `reviewTokenEnv`) and what a PR closed
+without a merge does (`pullRequest.closed`), and the pipeline's land block
+still names `how` and `onto`.
 
 A paused fleet or project still reads PR state and publishes it in the reading,
 and writes nothing: it neither pushes, opens, merges nor completes.
@@ -392,12 +378,12 @@ records them.
 Every issue can be worked, and the operator can limit the fleet to a selection.
 The mechanism is the same for every tracker, so no filter label is added:
 
-- With the `author` step `on`, every ready task is eligible.
-- With it `off`, only the tasks a scope allows run. A scope's mode covers one
-  task or every task under an epic (`foreman policy set <step> on --scope <id>`,
-  or a drag on the board). For GitHub an
-  epic is an issue with sub-issues. For Linear, an epic is an issue with children
-  (sections 1 and 7).
+Every ready task is in the task list, which grants nothing. Only the operator's
+work queue (`foreman queue add <task or epic>`) grants work; an epic entry
+expands to its ready tasks in score order. Fallback (`foreman policy fallback
+<n>`, default 0) may take the top of the task list only while no queued task
+is ready and quota is spare. For GitHub an epic is an issue with sub-issues.
+For Linear, an epic is an issue with children (sections 1 and 7).
 
 ### Project settings decide, labels do not
 

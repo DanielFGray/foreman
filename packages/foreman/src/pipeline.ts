@@ -23,8 +23,11 @@ import { EXIT_NAME, PROCESS_ENDINGS } from "tasks/endings";
 import type { TaskStatus } from "./records.ts";
 import { mayAuthor } from "./ladder.ts";
 import type { Seats } from "./reviewers.ts";
-import { STEPS, type Step } from "./policy.ts";
 import { taskOf } from "./fleet.ts";
+
+/** The step names a gate block can be configured with: the pipeline's structure, not a mode. */
+export const STEPS = ["author", "climb", "review", "publish", "land"] as const;
+export type Step = (typeof STEPS)[number];
 
 /** The `to` of an exit that returns the task to the queue. */
 export const QUEUE = "queue";

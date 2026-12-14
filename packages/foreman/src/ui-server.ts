@@ -54,18 +54,10 @@ import {
   pipelineSimulate,
   pipelineTrace,
 } from "./pipeline-command.ts";
-import {
-  policyClear,
-  policyPause,
-  policyResume,
-  policySet,
-  policySlots,
-} from "./policy-command.ts";
+import { policyPause, policyResume, policySlots } from "./policy-command.ts";
 import { projectAdd, projectList, projectRemove } from "./project-command.ts";
 import {
   taskAdopt,
-  taskApprove,
-  taskReject,
   taskClose,
   taskComplete,
   taskDescend,
@@ -294,23 +286,6 @@ export const uiHandlersLayer = UiContract.toLayer(
       Models: () => infraAsDefects(ladderDocument()),
       ModelsCandidates: () => catalog.candidates,
       ModelsWrite: (payload) => infraAsDefects(modelsWrite(payload.write)),
-      PolicySet: (payload) =>
-        infraAsDefects(
-          policySet({
-            step: payload.step,
-            setting: payload.mode,
-            project: payload.project,
-            scope: payload.scope,
-          }),
-        ),
-      PolicyClear: (payload) =>
-        infraAsDefects(
-          policyClear({
-            scope: Option.some(payload.scope),
-            project: Option.none(),
-            step: payload.step,
-          }),
-        ),
       PolicyPause: (payload) => infraAsDefects(policyPause(payload)),
       PolicyResume: (payload) => infraAsDefects(policyResume(payload)),
       PolicySlots: (payload) => infraAsDefects(policySlots(payload)),
@@ -660,8 +635,6 @@ const runRowAction = (id: string, action: RowAction) =>
     switch (action._tag) {
       case "complete":
         return yield* Effect.asVoid(taskComplete({ id, reason: action.reason }));
-      case "reject":
-        return yield* Effect.asVoid(taskReject({ id, notes: action.notes }));
       case "kill":
         return yield* Effect.asVoid(taskKill({ id, reason: action.reason }));
       case "intervene":
@@ -688,8 +661,6 @@ const runRowAction = (id: string, action: RowAction) =>
         return yield* Effect.asVoid(taskOnboard({ id }));
       case "adopt":
         return yield* Effect.asVoid(taskAdopt({ id }));
-      case "approve":
-        return yield* Effect.asVoid(taskApprove({ id }));
       case "preview":
         return yield* Effect.asVoid(taskPreview({ id }));
     }

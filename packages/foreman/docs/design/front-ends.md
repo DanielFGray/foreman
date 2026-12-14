@@ -83,7 +83,8 @@ Agents read, log and file tasks with `foreman show <id>`, `foreman log <id> -`,
 never dispatches: starting agents is the operator's, so `foreman dispatch` and
 `foreman add --dispatch` refuse a caller whose hc terminal, or a terminal it
 was started from, carries the fleet label (`Fleet.inWorker`), and `add` refuses before it files. `foreman policy`,
-`schedule` and `project` writes refuse a worker the same way.
+`foreman queue add|rm|move`, `schedule` and `project` writes refuse a worker
+the same way.
 
 `foreman --skill` prints `src/skill.md`, read at runtime like the prompts, so
 the usage an agent reads ships with the binary it describes.
@@ -103,15 +104,21 @@ the row there is the same one, carrying the rungs it stops — the answer to
 fix is moving a task onto another account's rung, and that action lives on the
 task in the queue.
 
-In `foreman queue`, each epic with a queued task leads as a row just before the
-first of its tasks (`queueRows`), not as a view of its own, because an epic is
-read to decide what the queue under it should do next. An epic row takes no
-action: it has no branch and no worker.
+`foreman queue` lists the operator's work queue apart from the task list: the
+work queue in the operator's order (task and epic entries), then the task list
+of every ready task in score order, with a mark on tasks the work queue covers.
+Each epic with a queued task leads as a row just before the first of its tasks
+(`queueRows`), not as a view of its own, because an epic is read to decide what
+the queue under it should do next. An epic row takes no action: it has no
+branch and no worker. The queue commands are `foreman queue add|rm|move <id>`;
+the work queue is the only grant of new work, and fallback is the policy's
+`fallback` slot count.
 
 Attention combines the exceptional states in urgency order: decisions
 (vanished workers, failed dispatches, lost exits and returned landings), yours, stale reviews,
 unreviewed branches, orphaned workers, held projects, and last the spent
-accounts. Each row keeps its source kind, so
+accounts. There is no asks column: whatever foreman starts runs its whole
+pipeline with no asks. Each row keeps its source kind, so
 combining their display does not combine their actions.
 
 Every reading carries `observedAt`, when the dispatcher last read the world. A
@@ -125,7 +132,10 @@ from Linux `/proc`. The figures are hints, never a dispatch gate; `slots` still
 meters concurrency.
 
 Each source kind allows only the actions that make sense there, and `rowFor`
-finds no row for an action the row cannot take, so `runAction` refuses it. Decisions are named from the task's
+finds no row for an action the row cannot take, so `runAction` refuses it.
+There is no per-task step mode: the old scope modes and `approve` action are
+gone, and the policy's queue fallback count is written with `foreman policy
+fallback <n>`. Decisions are named from the task's
 status, except the kinds whose cause names them (a failed dispatch, a lost exit,
 a returned landing): only the status — neither claimed nor under review — marks a
 worker as residue.

@@ -2,34 +2,32 @@
 
 What a tick does, in what order, and what wakes it.
 
-`modeOf` in `src/policy.ts` reads three states out of the policy file (`docs/design/state.md`). `paused` is the
-operator's stop; `idle` is every step off at every level; `running` is a step
-not off by default, for an unpaused project, or for an epic or task, so an
-`ask` step runs the fleet: it must read the world to find what to ask about.
-Only a running tick acts: a paused or idle tick reads the world and publishes
-the reading, and writes nothing to the task store, git, hc or the policy file — settle,
+`modeOf` in `src/policy.ts` reads two states out of the policy file (`docs/design/state.md`).
+`paused` is the operator's stop; `running` is every other policy. Only a
+running tick acts: a paused tick reads the world and publishes the reading,
+and writes nothing to the task store, git, hc or the policy file — settle,
 tidy, reclaim and recover wait too. Stopping the fleet must hold the world still
-while the operator looks at it. To empty the pipeline without taking on new
-work, turn `author` and `climb` off and leave `review` and `land` on.
+while the operator looks at it.
 
-An ask is a reading, not a record. `dispatchFrom` plans each tick's dispatches,
-landings, parks and asks together, from where each task stands in its project's
-pipeline. A slot is spent when a step runs, not when it is asked about,
-so an ask holds no slot: review, climb and land asks are listed whatever the free
-count and never hold back a task the policy allows behind them. Author asks are capped at
-`slots`, so an `ask` author step does not list the whole queue. An approved step
-waits for a free slot like any dispatch. `foreman approve <id>`
-answers one with the task's own `on` for the asked step, which the next
-tick takes; nothing else stores approvals. `foreman wait --asks` returns when a
-new ask appears, for a coordinator that answers asks while it talks to the operator.
+`dispatchFrom` plans each tick's dispatches, landings, checks and parks
+together, from where each task stands in its project's pipeline. A task foreman
+starts runs its whole pipeline with no asks: there are no step modes at a scope
+and no `foreman approve`. A slot is spent when a step runs. Author work comes
+first from the work queue, in the operator's order; only while no queued task
+is ready may fallback fill up to `policy.fallback` slots from the top of the
+task list, and only while the allowance gate says quota is spare. The task
+list itself grants nothing.
 
-A mode permits
-or holds a step; it never reorders the queue: the plan takes tasks with
-the fewest work blocks left first, then in queue order, and passes over each task
-that a gate on its route does not permit. Which mode applies at which
-scope: `docs/design/policy-scopes.md`. Which tasks may run
-at once is what `tasks ready` returns, so the plan's blockers decide it, and
-restating that here would be a second, weaker copy of the dependency graph.
+The plan takes tasks with the fewest work blocks left first, then the work
+queue order, then fallback, and passes over each task a hold on its route does
+not permit (its checkout is dirty, a project is paused, a review branch
+conflicts). Which tasks may run at once is what `tasks ready` returns, so the
+plan's blockers decide it, and restating that here would be a second, weaker
+copy of the dependency graph.
+
+When a task closes or is canceled, or an entry is gone from the tracker, the
+dispatcher drops its work-queue entry. That is its only policy write, beside
+dropping a drained project's registration, and keeps no count.
 
 Foreman keeps two things in process, each in a `Ref`: how a dispatch attempt
 failed, and why a task's last landing attempt was held. A hold's reason lasts
@@ -60,9 +58,9 @@ delay, never correctness.
 
 Settle (it lands, then runs checks), tidy, reclaim, recover, fire schedules,
 then fill — and **the work nearest the end is filled first**: the fewest
-work blocks left, then queue order. In an author, review, land pipeline that is landings,
-then reviews, then new work. A task
-awaiting review is nearly finished and is blocking whatever depends on it,
+work blocks left, then queued work in the operator's order, then fallback. In an
+author, review, land pipeline that is landings, then reviews, then new work. A
+task awaiting review is nearly finished and is blocking whatever depends on it,
 whereas an unclaimed task has not started costing anything. Filling slots with
 new work while reviews pile up grows a permanent tail of almost-done tasks.
 
@@ -101,8 +99,8 @@ count is the distinct tasks whose author run closed `committed` or `answered`
 at or after `since`, leaving out the schedule's own filings. When the count
 reaches N and no task labeled `schedule:<name>` is open or in progress, one
 task is filed with the rendered title, description and labels (plus
-`schedule:<name>`). Filing spends nothing; the filed task waits for the author
-gate like any task.
+`schedule:<name>`). Filing spends nothing; the filed task waits for the work
+queue or fallback like any task.
 
 A command schedule's cadence is read from its ledger. The `schedule_firings`
 table in the task store holds one row per firing attempt: written before the
@@ -133,8 +131,8 @@ An unfinished row never holds: one serve holds the serve lock and the
 dispatcher's one fiber runs ticks serially, so while a tick reads, no row
 anywhere can be mid-run — an unfinished row can only be a claim whose
 outcome write the store refused, or a run whose process died before recording
-one. A boot can hand the dead process's pid number to another process, and
-the ledger outlives the boot, so the pid's liveness proves nothing: a claim
+one. A boot can hand the dead process's pid number to another process, and the
+ledger outlives the boot, so the pid's liveness proves nothing: a claim
 is proven done only by its recorded outcome, and the next tick runs the
 command once more. That is at-least-once by choice: a firing that ran but
 never proved it ran cannot be told from one that never ran, and skipping

@@ -40,69 +40,62 @@ and `tasks list` together tell you everything foreman knows.
 3. **Reclaim.** A claim with no live worker and no activity for a day goes back
    to the queue. Ownership decides this, not age: a task with a live workspace
    is never touched.
-4. **Fill.** Reviews first, then new work. A task awaiting review is nearly
+4. **Fill.** Reviews first, then the work queue in the operator's order, then
+   fallback from the top of the task list. A task awaiting review is nearly
    finished and is blocking whatever depends on it; an unclaimed task has not
    started costing anything yet.
 
 ## What the fleet may do by itself
 
-Four steps spend tokens or write to your checkout, and each runs only where
-the policy in `~/.config/foreman/policy.json` (or `$FOREMAN_POLICY`) allows
-it:
+The work queue is the only grant of new work. `policy.queue` is an ordered
+list of task and epic ids; a task entry is that task, and an epic entry
+expands to its ready tasks in score order. An entry leaves when its task or
+epic is done or canceled, or is gone. `foreman queue add|rm|move <id>` writes
+the queue, and `foreman queue` prints the work queue apart from the task list.
+Queue writes refuse a fleet worker exactly as policy writes do.
 
-- **author** starts a task no attempt has touched.
-- **climb** starts a task again after an attempt that did not finish it. The
-  failure is recorded either way; this decides only whether the retry waits
-  for you.
-- **review** sends a reviewer to a finished branch.
-- **land** proves the merge in the proving ground and applies it.
+The task list is every ready task in score order, and grants nothing. When no
+queued task is ready, fallback may fill up to `policy.fallback` slots (default
+0, off) from the top of the task list, and only while the allowance gate says
+quota is spare. Priority leads the score: age, bug and epic credits stay below
+one priority band, so a fresh p1 outranks a week-old p2 bug.
+
+Whatever foreman starts runs its whole pipeline — author, review and land — with
+no asks. Per-step modes, scopes, asks and `foreman approve` are gone.
 
 ```json
 {
   "paused": false,
-  "default": { "author": "off", "climb": "off", "review": "on", "land": "off" },
-  "scopes": { "ep-1234": { "author": "on", "review": "on" }, "ts-abcd": { "land": "off" } }
+  "slots": 3,
+  "fallback": 0,
+  "queue": ["ts-abcd", "ep-1234"]
 }
 ```
 
-`default` holds for every task, and each step is one of three modes: `on` runs
-it, `ask` makes the dispatcher report the task and wait for one approval, and
-`off` does nothing. `foreman approve <id>` gives one approval: it sets that
-task's own mode for the step to `on`. `foreman reject <id> --notes <findings>`
-answers an ask that a review put there the other way: it sends the task back to
-its author, as a returned review does, with the notes as the findings. `foreman wait --asks` returns when a new ask
-appears. A step's mode is the most specific one set: the task's own (`scopes`),
-then its nearest epic's, then outer epics', then its project's
-(`projects.<p>.steps`), then `default`. A scope can narrow as well as widen
-(`off` on an epic while the project is `on`). A task stays under its epic until
-it is done, so a scope covers its work to the end. The dispatcher drops a scope
-whose task or epic is closed or gone from the tracker. `slots`
-is how many agents may work at once.
+The policy also says whether a tick acts at all:
 
-The policy also says whether a tick acts at all. The dispatcher is in one of
-three states:
-
-- **running**: a step is not `off` at some level. Each tick settles, tidies, reclaims,
+- **running**: `paused` is false. Each tick settles, tidies, reclaims,
   recovers and fills.
-- **paused**: `paused` is set. Scope modes are kept for later.
-- **idle**: every step is `off` at every level.
+- **paused**: `paused` is set. The tick reads the world and publishes the
+  reading, and writes nothing: no task-store change, no git change, no
+  workspace opened, stopped or closed, no policy change.
 
-A paused or idle tick reads the world and publishes the reading, and writes
-nothing: no task-store change, no git change, no workspace opened, stopped or
-closed, no policy change. Settle, tidy, reclaim and recover wait too, so a
-workspace whose agent stopped stays open until the fleet runs again.
+Change it with `foreman policy` (`pause`, `resume`, `slots <n>`, `fallback
+<n>`, `tracker`, `pull-request`, `heavy-slots <n>`), `foreman queue`, or the
+Foreman pane. Both write the file the same way, and the dispatcher reads it on
+every tick. With no file the fleet is running with an empty queue and fallback
+0, so nothing starts. A file that does not decode pauses the fleet, and the
+Foreman pane shows why.
 
-Change it with `foreman policy` (`pause`, `resume`, `set <step> on|ask|off
-[--project P | --scope ID]`, `clear --scope ID [--step S]`, `slots <n>`) or from
-the Foreman pane. Both write the file the same way, and the dispatcher reads it on every
-tick. With no file the fleet takes no step. A file that does not decode pauses
-the fleet, and the Foreman pane shows why.
+At cutover from the old step-mode policy, copy `next` into `queue`, and
+replace `author: on` (and scope entries) with explicit queue entries or
+`fallback: N`; that choice is the operator's at cutover.
 
-`foreman dispatch` and `foreman add --dispatch` ignore the step settings and
-scope modes, but not `slots`: each starts the author you asked for when a slot is free,
-and refuses when the busy agents already fill the limit, so `slots` bounds every
-agent foreman starts. They are the operator's: each refuses a caller
-in a fleet worker's terminal, and a worker files with `foreman add` alone.
+`foreman dispatch` and `foreman add --dispatch` ignore pauses but not `slots`:
+each starts the author you asked for when a slot is free, and refuses when the
+busy agents already fill the limit, so `slots` bounds every agent foreman
+starts. They are the operator's: each refuses a caller in a fleet worker's
+terminal, and a worker files with `foreman add` alone.
 
 The poll interval is how long foreman waits to notice something nobody told it
 about.

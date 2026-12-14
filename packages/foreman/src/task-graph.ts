@@ -14,7 +14,7 @@ export const taskGraph = (projects: Published["projects"], scope: readonly strin
       ({ name }) =>
         Effect.all({ items: tracker.list({ project: name }), edges: tracker.dependencies(name) }),
     );
-    const { queue } = yield* queueOf(Option.none());
+    const { taskList: queue } = yield* queueOf(Option.none());
     const dispatch = new Map(queue.map(({ id, score }, i) => [id, { position: i + 1, score }]));
     return graphNodes(
       sources.flatMap((s) => s.items),

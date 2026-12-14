@@ -14,7 +14,7 @@ import {
   Facing,
   WirePort,
 } from "./pipeline.ts";
-import { STEPS } from "./policy.ts";
+import { STEPS } from "./pipeline.ts";
 import { CommandKinds } from "./command-kinds.ts";
 
 /** Which way work moves through a drawing: left to right, or top to bottom. */

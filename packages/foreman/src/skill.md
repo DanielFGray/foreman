@@ -1,6 +1,6 @@
 ---
 name: foreman
-description: Drive foreman's task lifecycle by hand — dispatch a task, wait for it, read its prompt, act on any row, and set what the fleet may do by itself — from a shell. Use when coordinating agents on a project foreman manages.
+description: Drive foreman's task lifecycle by hand — queue work, dispatch a task, wait for it, read its prompt, act on any row, and set what the fleet may do by itself — from a shell. Use when coordinating agents on a project foreman manages.
 ---
 
 # Foreman by hand
@@ -9,7 +9,7 @@ Foreman moves tasks through agents in herdr workspaces. Each task gets
 its own git worktree and branch, `foreman/<task-id>`. One task goes through
 these steps:
 
-1. **Queue.** The task is ready in the task store.
+1. **Queue.** The task is ready in the task store and the operator granted it in the work queue (`foreman queue add`), or fallback takes it when no queued task is ready and quota is spare.
 2. **Author.** An agent works in the task's worktree, commits, and names its exit.
 3. **Review.** An agent one rung up reads the diff and names its exit with `foreman exit <id> approved` or `foreman exit <id> returned`, with its findings as the exit's notes (`foreman exit <id> returned -`, findings on stdin).
 4. **Land.** Foreman proves the merge in a scratch checkout, runs the project's verify command, merges, and marks the task done in its tracker. A pull-request landing opens a pull request instead, and merges it once its required checks pass.
@@ -18,7 +18,8 @@ Every command below reads the world (the task store, herdr, git) once, does one 
 and exits. Foreman keeps no state between runs. So you can run these commands
 while `foreman serve` runs the dispatcher: it reads your
 change on its next tick and continues the task from there. With the dispatcher
-stopped, paused or idle, nothing reviews or lands the task for you.
+stopped or paused, nothing reviews or lands the task for you. Whatever foreman
+starts runs its whole pipeline (author, review, land) with no asks.
 
 ## Commands
 
@@ -26,7 +27,10 @@ Run `foreman <command> --help` for the options.
 
 | Command                                                                                                         | Does                                                                                                                                                               |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `foreman queue [--project P] [--json]`                                                                          | Prints ready tasks in dispatch order, from the task store only                                                                                                     |
+| `foreman queue [--project P] [--json]`                                                                          | Prints the work queue apart from the task list: the operator's task and epic grants in order, then every ready task in score order                                 |
+| `foreman queue add <id>`                                                                                        | Adds a task or epic to the work queue; the work queue is the only grant of new work                                                                                |
+| `foreman queue rm <id>`                                                                                         | Removes a task or epic from the work queue                                                                                                                         |
+| `foreman queue move <id> <position>`                                                                            | Moves a work-queue entry to a one-based position                                                                                                                   |
 | `foreman show <id> [--json]`                                                                                    | Prints one task with its definition of done, caller reference and log                                                                                              |
 | `foreman log <id> <message\|->`                                                                                 | Appends to the task's log in its project's tracker; `-` reads stdin                                                                                                |
 | `foreman blocks <first> <second>`                                                                               | Records that the second task waits for the first; both must be in one tracker                                                                                      |
@@ -43,14 +47,11 @@ Run `foreman <command> --help` for the options.
 | `foreman project remove <name> [--stop                                                                          | --drain]`                                                                                                                                                          | Removes a project from the registry; refuses while work is under way unless one flag is given |
 | `foreman status [--json]`                                                                                       | Prints every row and the commands each takes; `--json` is the shape written to `state.json`                                                                        |
 | `foreman exit <id> <exit> [notes\|-]`                                                                           | Names the exit that ends the agent's run, with the notes the next agent reads in `foreman show`; `-` reads stdin                                                   |
-| `foreman dispatch <id> [--rung R]`                                                                              | Starts a queued task's author now, when a slot is free                                                                                                             |
+| `foreman dispatch <id> [--rung R]`                                                                              | Starts a ready task's author now, when a slot is free                                                                                                              |
 | `foreman wait <id> [--role R]`                                                                                  | Blocks until the task's agents (or one role) name an exit, block, are stopped or vanish, then prints its status                                                    |
 | `foreman wait <id> --settled`                                                                                   | Blocks until the task is dispatched (if queued) and leaves the pipeline (landed, back in the queue, canceled), then prints how and why; wakes on task store writes |
 | `foreman watch <id> --json [--interval N]`                                                                      | Prints one JSON line at start and after each state change; exits when the task leaves the pipeline (done, canceled, or back in the queue)                          |
-| `foreman wait --asks`                                                                                           | Blocks until a new step waits for your approval, then prints its task and the approve command                                                                      |
-| `foreman approve <id>`                                                                                          | Lets the step that task waits on run once, for that task alone                                                                                                     |
 | `foreman say <id> [--role R] <text>`                                                                            | Sends a message to a task's live agent                                                                                                                             |
-| `foreman reject <id> --notes <findings>`                                                                        | Sends a task that waits at a gate after a review back to its author, with the findings the author reads in `foreman show`                                          |
 | `foreman correct <id> <findings>`                                                                               | Sends the author a correction round (two at most), and counts it                                                                                                   |
 | `foreman prompt author\|review <id>`                                                                            | Prints the prompt foreman sends that role                                                                                                                          |
 | `foreman quota`                                                                                                 | Prints what each account has left                                                                                                                                  |
@@ -91,7 +92,7 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
 
 ## Use
 
-- Pick work with `foreman queue`, start it with `foreman dispatch`, and run
+- Pick work with `foreman queue` (the task list is ranked; the work queue is what grants work), grant a task or epic with `foreman queue add`, start work with `foreman dispatch`, and run
   `foreman wait` in the background; `foreman wait <id> --settled` returns when
   the task lands or comes back, so you never poll `tasks show` in a loop. The ladder chooses the model, so you do
   not choose launch flags.
@@ -115,20 +116,21 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
 - When an attempt is stuck, use `intervene`. Do not open the worktree and
   edit it yourself.
 - `foreman policy` sets what the dispatcher does without you: `pause`,
-  `resume`, `set <author|climb|review|land> on|ask|off`, `slots <n>`, and
-  `set <step> on --scope <task-or-epic>` to set one task's or epic's own mode.
-  `pause`, `resume` and `set` take `--project <name>` to apply to one project
-  only, and `clear --project <name>` returns it to the default. The
-  dispatcher reads the file on its next tick. A paused fleet, or one with no
-  step on at any level, writes nothing at all. `foreman dispatch` and
-  `foreman add --dispatch` ignore the step settings and scope modes, but not
+  `resume`, `slots <n>`, `fallback <n>` (default 0, off: how many slots may
+  take the top of the task list only while no queued task is ready and quota is
+  spare), `tracker`, `pull-request` and `heavy-slots`. `pause`, `resume` and
+  `pull-request` take `--project <name>` for one project. The dispatcher reads
+  the file on its next tick. A paused fleet writes nothing at all.
+  `foreman dispatch` and `foreman add --dispatch` ignore the pause, but not
   `slots`: each starts the author you asked for when a slot is free, and
-  refuses when the busy agents already fill the limit.
-  They refuse a caller in a fleet worker's terminal: workers file, you dispatch.
+  refuses when the busy agents already fill the limit. `foreman dispatch` and
+  `foreman add --dispatch` refuse a caller in a fleet worker's terminal:
+  workers file, you dispatch. Queue writes (`foreman queue add|rm|move`) refuse
+  a fleet worker the same way as policy writes.
 - A schedule files a task from a template on a cadence, or runs a command at a
   cron time. Enable the shipped retro with
   `foreman schedule add <project> retro --every-landed 5 --title "Retro: {{ project }} since {{ since }}" --template retro.md --label research`.
-  The filed task waits for the author gate; the retro agent reads
+  The filed task waits in the task list for the work queue or fallback; the retro agent reads
   `foreman runs -p <project> --since <iso> --work review --notes` and files
   proposed edits with `foreman add -p <project> --proposed`. A clock schedule
   runs its command in the project's checkout through the heavy queue and files
@@ -136,10 +138,7 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
   The first firing is the next slot after adding, and a missed firing runs once
   on the next tick. Give a cadence and one action;
   the two actions refuse each other's flags.
-- Sending a reviewer to a finished task, and landing an approved branch, both
-  wait for the policy. `foreman policy set land on --scope <id>` lands one.
-- A step set to `ask` stops at its task and waits. `foreman wait --asks` tells
-  you when one is waiting; `foreman approve <id>` lets that step run once.
+- Once foreman starts a task it runs author, review and land with no asks.
 - Foreman gives each task its own worktree. Shared-checkout multi-agent
   coordination is outside this skill.
 - Run every heavy command through `foreman heavy -- <command>`: a project's

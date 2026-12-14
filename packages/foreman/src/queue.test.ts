@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { spendsUnder } from "./scratch-store.ts";
 import { Option } from "effect";
 import type { Ladder } from "./ladder.ts";
-import { interleave, queueFrom } from "./queue.ts";
+import { coveredByQueue, interleave, queueFrom } from "./queue.ts";
 import type { Item } from "./records.ts";
 import { charged } from "./task-fixture.ts";
 import { RED_TARGET_LABEL } from "tasks";
@@ -15,6 +15,7 @@ const task = (
   priority: number,
   createdAt = now,
   labels: ReadonlyArray<string> = [],
+  parent: string | undefined = undefined,
 ): Item => ({
   id,
   project,
@@ -22,7 +23,7 @@ const task = (
   title: id,
   labels,
   description: "",
-  parent: Option.none(),
+  parent: Option.fromNullishOr(parent),
   createdAt: createdAt,
   updatedAt: new Date(0),
   lastActivityAt: new Date(0),
@@ -39,6 +40,7 @@ const bug = (id: string, project: string, priority: number, createdAt = now): It
   task(id, project, priority, createdAt, ["bug"]);
 
 const ancient = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
+const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
 describe("interleave", () => {
   test("never rotates lower-priority work ahead", () => {
@@ -73,22 +75,27 @@ describe("interleave", () => {
 
   test("ages waiting tasks within the bounded score", () => {
     const result = interleave(
-      [task("new-high", "a", 1), task("old-medium", "b", 2, new Date("2026-08-04T00:00:00Z"))],
+      [task("new-high", "a", 1), task("old-medium", "b", 2, weekAgo)],
       ["a", "b"],
       now,
     );
 
-    expect(result.map(({ id }) => id)).toEqual(["old-medium", "new-high"]);
+    expect(result.map(({ id }) => id)).toEqual(["new-high", "old-medium"]);
   });
 
-  test("does not let aging outrank fresh high priority work past the cap", () => {
+  test("a fresh p1 always outranks a week-old p2 bug", () => {
+    const result = interleave([bug("old-bug", "a", 2, weekAgo), task("fresh", "a", 1)], ["a"], now);
+    expect(result.map(({ id }) => id)).toEqual(["fresh", "old-bug"]);
+  });
+
+  test("a fresh p1 outranks a p2 with every credit", () => {
     const result = interleave(
-      [task("new-high", "a", 1), task("old-low", "b", 3, new Date("2026-07-01T00:00:00Z"))],
+      [bug("crowded-p2", "b", 2, ancient), task("fresh-p1", "a", 1)],
       ["a", "b"],
       now,
+      (t) => (t.id === "crowded-p2" ? 1 : 0),
     );
-
-    expect(result.map(({ id }) => id)).toEqual(["new-high", "old-low"]);
+    expect(result.map(({ id }) => id)).toEqual(["fresh-p1", "crowded-p2"]);
   });
 
   test("rotates projects across nearby continuous scores", () => {
@@ -113,15 +120,8 @@ describe("interleave", () => {
     expect(result.map(({ id }) => id)).toEqual(["defect", "feature"]);
   });
 
-  test("puts a defect ahead of fresh work one priority above it", () => {
-    const result = interleave([task("feature", "a", 1), bug("defect", "a", 2)], ["a"], now);
-
-    expect(result.map(({ id }) => id)).toEqual(["defect", "feature"]);
-  });
-
   test("still ranks defects among themselves by priority", () => {
     const result = interleave([bug("low", "a", 3), bug("high", "a", 1)], ["a"], now);
-
     expect(result.map(({ id }) => id)).toEqual(["high", "low"]);
   });
 
@@ -146,8 +146,6 @@ describe("interleave", () => {
   });
 
   test("early epic progress barely moves the score", () => {
-    // Half done earns only a quarter of the ceiling — nowhere near enough to
-    // beat a full priority band's worth of ordinary priority.
     const result = interleave(
       [task("urgent", "a", 1), task("half-done-epic", "a", 2)],
       ["a"],
@@ -171,12 +169,22 @@ describe("queueFrom", () => {
     unmetered: false,
   });
   const ladder: Ladder = [rung("cheap"), { ...rung("top"), level: 1 }];
-  const reading = (ready: ReadonlyArray<Item>, failed: ReadonlyArray<string> = []) => ({
+  const epic = (id: string, status: Item["status"]): Item => ({
+    ...task(id, "a", 1),
+    type: "epic",
+    status,
+  });
+  const reading = (
+    ready: ReadonlyArray<Item>,
+    failed: ReadonlyArray<string> = [],
+    entries: ReadonlyArray<{ id: string; item: Item | undefined }> = [],
+  ) => ({
     ready,
     ladder,
     projects: ["a"],
     epics: [],
     failed: new Set(failed),
+    entries: entries.map(({ id, item }) => ({ id, item: Option.fromNullishOr(item) })),
     now,
   });
   const ids = (tasks: ReadonlyArray<Item>) => tasks.map(({ id }) => id);
@@ -189,38 +197,60 @@ describe("queueFrom", () => {
         { ...task("ready", "a", 1), charges: [charged("cheap")] },
       ]),
     );
-    expect(ids(split.queue)).toEqual(["ready"]);
+    expect(ids(split.taskList)).toEqual(["ready"]);
     expect(ids(split.yours)).toEqual(["spent", "asked"]);
+    expect(split.queue).toEqual([]);
   });
 
-  test("keeps onboarding and twice-failed dispatches out of the queue", () => {
+  test("keeps onboarding and twice-failed dispatches out of the task list", () => {
     const split = queueFrom(
       reading(
         [task("salvage", "a", 1, now, ["onboard"]), task("broken", "a", 1), task("ok", "a", 1)],
         ["broken"],
       ),
     );
-    expect(ids(split.queue)).toEqual(["ok"]);
+    expect(ids(split.taskList)).toEqual(["ok"]);
     expect(split.yours).toEqual([]);
   });
 
-  test("the operator's order goes first, whatever the scores and projects", () => {
-    // Nine tasks of two projects at priority 1, and a priority-3 chore of each
-    // project that the operator chose: the chore leads, in the operator's order.
-    const crowd = Array.from({ length: 9 }, (_, index) =>
-      task(`urgent-${index}`, index % 2 === 0 ? "a" : "b", 1, now, ["bug"]),
+  test("the work queue takes the operator's entries in order, then epics expand in score order", () => {
+    const [low, high] = [task("low", "a", 3, now, [], "ep"), task("high", "a", 1, now, [], "ep")];
+    const split = queueFrom(
+      reading(
+        [low, high, task("other", "a", 1)],
+        [],
+        [
+          { id: "high", item: high },
+          { id: "ep", item: epic("ep", "in_progress") },
+          { id: "other", item: task("other", "a", 1) },
+        ],
+      ),
     );
-    const split = queueFrom({
-      ...reading([...crowd, task("chore-a", "a", 3), task("chore-b", "b", 3)]),
-      projects: ["a", "b"],
-      next: ["chore-b", "chore-a"],
-    });
-    expect(ids(split.queue).slice(0, 2)).toEqual(["chore-b", "chore-a"]);
-    expect(split.queue).toHaveLength(11);
+    expect(ids(split.queue)).toEqual(["high", "low", "other"]);
   });
 
-  test("an id in the operator's order that is not ready is passed over", () => {
-    const split = queueFrom({ ...reading([task("ok", "a", 1)]), next: ["gone", "ok"] });
+  test("an epic entry expands to its ready tasks in score order", () => {
+    const low = task("low", "a", 3, now, [], "ep");
+    const high = task("high", "a", 1, now, [], "ep");
+    const split = queueFrom(
+      reading([low, high], [], [{ id: "ep", item: epic("ep", "in_progress") }]),
+    );
+    expect(ids(split.queue)).toEqual(["high", "low"]);
+    expect(ids(split.taskList)).toEqual(["high", "low"]);
+  });
+
+  test("a closed entry contributes nothing, and an id that is not ready is passed over", () => {
+    const split = queueFrom(
+      reading(
+        [task("ok", "a", 1)],
+        [],
+        [
+          { id: "gone", item: undefined },
+          { id: "done", item: { ...task("done", "a", 1), status: "done" } },
+          { id: "ok", item: task("ok", "a", 1) },
+        ],
+      ),
+    );
     expect(ids(split.queue)).toEqual(["ok"]);
   });
 
@@ -228,35 +258,33 @@ describe("queueFrom", () => {
     const split = queueFrom(
       reading([task("elsewhere", "b", 1), { ...task("asked", "b", 1), parked: "asked" }]),
     );
-    expect(split.queue).toEqual([]);
+    expect(split.taskList).toEqual([]);
     expect(split.yours).toEqual([]);
   });
 
   test("ranks a task under a nearly done epic ahead of its band", () => {
     const child = (id: string, status: Item["status"]): Item => ({
-      id,
-      title: id,
+      ...task(id, "a", 2, now, [], "ep"),
       status,
-      project: "a",
-      type: "task",
-      priority: 2,
-      labels: [],
-      description: "",
-      lastActivityAt: now,
-      createdAt: now,
-      updatedAt: new Date(0),
-      definitionOfDone: Option.none(),
-      parent: Option.some("ep"),
-      runs: [],
-      charges: [],
-      parked: undefined,
-      tip: undefined,
     });
-    const epic = { ...child("ep", "in_progress"), type: "epic" as const, parent: Option.none() };
+    const epicItem = { ...epic("ep", "in_progress") };
     const split = queueFrom({
-      ...reading([task("plain", "a", 2), task("last", "a", 2)]),
-      epics: [{ epic, children: [child("done", "done"), child("last", "open")] }],
+      ...reading([task("plain", "a", 2), task("last", "a", 2, now, [], "ep")]),
+      epics: [{ epic: epicItem, children: [child("done", "done"), child("last", "open")] }],
     });
-    expect(ids(split.queue)).toEqual(["last", "plain"]);
+    expect(ids(split.taskList)).toEqual(["last", "plain"]);
+  });
+
+  test("coveredByQueue includes task entries and tasks under an epic entry", () => {
+    const taskEntry = task("t1", "a", 1);
+    const child = task("t2", "a", 1, now, [], "ep");
+    const covered = coveredByQueue(
+      [
+        { id: "t1", item: Option.some(taskEntry) },
+        { id: "ep", item: Option.some(epic("ep", "in_progress")) },
+      ],
+      [taskEntry, child, task("t3", "a", 1)],
+    );
+    expect([...covered].sort()).toEqual(["t1", "t2"]);
   });
 });
