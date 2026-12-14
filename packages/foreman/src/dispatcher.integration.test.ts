@@ -46,7 +46,7 @@ import {
 import { applyRow, NO_WRITES, openAgentOf, type Row } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
-import { store, type Run } from "tasks";
+import { store, RED_TARGET_LABEL, type Run } from "tasks";
 import { type AgentRun, Prompts } from "./prompt.ts";
 import { Machine } from "./machine.ts";
 import type { Power } from "./power-view.ts";
@@ -1586,10 +1586,10 @@ describe("Dispatcher tick", () => {
     expect(landed.landingHolds.has(task.id)).toBe(false);
   });
 
-  // The landing that rests on the target's redness still lands, but the
-  // redness goes to attention as the target's own problem, and a landing that
-  // verifies green takes it back out.
-  test("a landing resting on the target's redness surfaces it, and green clears it", async () => {
+  // A landing held because the target is red surfaces the target in attention
+  // and files one task to make it green, and a landing that verifies green
+  // takes the target back out.
+  test("a red target holds, surfaces, files one fix task, and green clears it", async () => {
     const approved = (id: string) =>
       item(id, "in_progress", [], "test", [
         authorDone("cheap"),
@@ -1611,8 +1611,8 @@ describe("Dispatcher tick", () => {
       Effect.gen(function* () {
         const dispatcher = yield* Dispatcher;
         world.landing = {
-          _tag: "Merged",
-          verified: false,
+          _tag: "Held",
+          detail: "the target fails its own verification",
           red: "broken: heavy-queue.test.ts",
         } satisfies Landing;
         yield* dispatcher.tick;
@@ -1628,6 +1628,14 @@ describe("Dispatcher tick", () => {
     );
 
     expect(resting.targetRed.get("test")).toBe("broken: heavy-queue.test.ts");
+    // Two held landings on one red target file the fix task once, not once each.
+    expect(world.writes.filter((write) => write === "tracker.add")).toHaveLength(1);
+    const fix = [...world.tasks.values()].find((task) => task.labels.includes(RED_TARGET_LABEL));
+    expect(fix).toMatchObject({
+      project: "test",
+      title: "make test green",
+      labels: [RED_TARGET_LABEL],
+    });
     expect(cleared.targetRed.has("test")).toBe(false);
   });
 

@@ -10,7 +10,7 @@ import { readPolicy } from "../policy-file.ts";
 import { reuseGreen, reuseMessage } from "../heavy-reuse.ts";
 import { recordHeavyRun } from "../heavy-records.ts";
 import { runtimeDir, withHeavySlot } from "../heavy-queue.ts";
-import { store } from "tasks";
+import { store, RED_TARGET_LABEL } from "tasks";
 import { type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { Repository } from "../repository.ts";
@@ -230,14 +230,13 @@ export const makeLanding = Effect.gen(function* () {
     Ref.update(dispatcherState.landingHolds, (current) => new Map(current).set(task.id, why));
 
   /**
-   * Records what a landing's comparison learned about the landing target's
-   * own state, for attention to show.
+   * Records what a landing learned about the landing target's own state, for
+   * attention to show.
    *
-   * `red` is the target's own failure output, when the landing rests on it:
-   * every failure the merged tree shows, the target shows too. `undefined` is
-   * evidence the other way — a green run on the merged tree, or a target that
-   * passed under a refused branch — and takes the entry out. A hold says
-   * nothing, so it changes nothing.
+   * `red` is the target's own failure output, when a landing held because the
+   * target fails its verification on its own. `undefined` is evidence the
+   * other way — a green run on the merged tree — and takes the entry out. A
+   * hold without `red` says nothing, so it changes nothing.
    */
   const surfaceTarget = (project: string, red: string | undefined) =>
     Ref.update(dispatcherState.targetRed, (current) => {
@@ -247,6 +246,39 @@ export const makeLanding = Effect.gen(function* () {
       next.delete(project);
       return next;
     });
+
+  /**
+   * Files the one task that asks for a red landing target to be made green,
+   * once per red spell. The task is deduplicated by its label: any unfinished
+   * task already carrying `RED_TARGET_LABEL` in this project means the request
+   * is out, so nothing new is filed. A landed fix completes the task, and the
+   * next red spell files another. The label also ranks the task first through
+   * the queue score (`packages/tasks/src/rank.ts`).
+   */
+  const fileRedFix = (project: Project, red: string) =>
+    Effect.gen(function* () {
+      const existing = yield* tracker.labeled(project.name, RED_TARGET_LABEL);
+      // Any fix task that is not finished means the request is already out for
+      // this red spell — filed, claimed by an author, or parked. It goes away
+      // when the fix lands (`done`) or the operator cancels it, and a later red
+      // spell files another.
+      if (existing.some((task) => task.status !== "done" && task.status !== "canceled")) {
+        return;
+      }
+      const id = yield* tracker.add({
+        project: project.name,
+        title: `make ${project.name} green`,
+        description: `${project.name}'s landing target fails its own verification, so every landing in ${project.name} holds until it passes again. The failure below is the target's own.\n\n${red}`,
+        labels: [RED_TARGET_LABEL],
+      });
+      yield* Effect.logInfo(`filed ${id} to make ${project.name}'s red landing target green`);
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning(
+          `could not file the task to make ${project.name}'s landing target green: ${error}`,
+        ),
+      ),
+    );
 
   const land = Effect.fn("foreman.land")(function* (
     task: Item,
@@ -341,6 +373,14 @@ export const makeLanding = Effect.gen(function* () {
           task,
           result.detail ?? `${project.name}'s checkout is not ready (${result.reason})`,
         );
+        // A hold whose reason is the target's own redness is a different
+        // problem from a dirty checkout: it is the project's, not the task's,
+        // so the redness goes to attention and the one task that fixes it is
+        // filed — once per red spell, never once per held landing.
+        if (result.red !== undefined) {
+          yield* surfaceTarget(project.name, result.red);
+          yield* fileRedFix(project, result.red);
+        }
         // An operator editing, or another task's branch out in the checkout,
         // clears itself and is not worth a line every poll. Any other hold — a missing landing target, a machine foreman
         // could not run — never clears and must not retry in silence.
@@ -381,10 +421,6 @@ export const makeLanding = Effect.gen(function* () {
           task.id,
           `foreman: merging this branch fails ${project.name}'s verification, so it was not landed and the task is back in the queue.\n\n${result.output}`,
         );
-        // The comparison against the target's own run made the refusal: when
-        // the target failed too, its redness is part of the answer, and it
-        // belongs in attention beside the branch's part.
-        yield* surfaceTarget(project.name, result.red);
         yield* record(task, { _tag: "Broke" }, undefined);
         return yield* fleet.notify(
           "Landing reverted",
@@ -414,16 +450,8 @@ export const makeLanding = Effect.gen(function* () {
         );
       } else {
         // What the landing may honestly say it did. A green run speaks for
-        // itself. A landing without one names what it rests on, and the
-        // target's own redness, when that is the reason, goes to attention as
-        // the target's problem rather than being spent silently as a licence.
-        if (result.red !== undefined) {
-          yield* tracker.log(
-            task.id,
-            `foreman: landed without a green verification — ${project.name}'s landing target fails the verification on its own, and the comparison of the merged tree against it found no failure the merge added. The failure below is the target's own, shown in attention until a landing verifies green.\n\n${result.red}`,
-          );
-          yield* surfaceTarget(project.name, result.red);
-        } else if (!result.verified) {
+        // itself; a landing without one names no verification command.
+        if (!result.verified) {
           yield* tracker.log(
             task.id,
             `foreman: landed without verification — ${project.name} names no verification command.`,
