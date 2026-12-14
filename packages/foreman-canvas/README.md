@@ -12,12 +12,13 @@ engine.
 scripts/canvas [-- --url=ws://…/rpc]
 scripts/test          # pure tests, contract and wire checks, then display tests under xvfb-run
 scripts/bench <recording.jsonl> [--workload=flood|stream|idle]   # frame time on the GPU, in a headless weston
+scripts/sweep <out.json> [--headless]   # frame time over a scripted pan and zoom of the live floor, read only
 tools/record.ts recordings/fleet.jsonl 15   # record the streams for the replay test
 tools/contract.ts     # rewrite contract/*.schema.json after the contract changes
 ```
 
 Requires `godot` (4.7+), `hc` and `gh` on PATH, `bun` for the tools, and
-`weston` for the bench. A running `foreman serve` feeds the production line.
+`weston` for the bench and the sweep. A running `foreman serve` feeds the production line.
 
 The terminals are drawn by a fork of godotty whose Terminal takes `palette`,
 `foreground_color`, `background_color` and `cursor_color`. A fresh checkout
