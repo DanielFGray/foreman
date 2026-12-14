@@ -256,15 +256,8 @@ func send(id: String, value) -> void:
 
 
 func finish(code: int, why: String) -> void:
-	# One budget for the whole teardown. Each workload also has its own
-	# deadline in case the server stops answering before receiving a kill.
-	if not names.is_empty():
-		var cleanup := ProjectSettings.globalize_path("res://scripts/stop-bench-terminals")
-		var args := ["--verbose", "--kill-after=1s", "5s", cleanup]
-		var result := OS.execute("timeout", PackedStringArray(args + names))
-		if result != 0:
-			printerr("FAIL bench terminal cleanup exited ", result)
-			code = 1
+	# The bench's terminals live in the run's own hc core, which scripts/bench
+	# (through foreman test-run) stops whatever the outcome.
 	if why != "":
 		printerr("FAIL ", why)
 	quit(code)

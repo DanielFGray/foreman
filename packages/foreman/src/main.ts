@@ -28,6 +28,7 @@ import { policyCommand } from "./policy-command.ts";
 import { projectCommand } from "./project-command.ts";
 import { pluginsCommand } from "./plugins-command.ts";
 import { heavyCommand } from "./heavy-command.ts";
+import { testRunCommand } from "./test-run-command.ts";
 import { intakeCommand } from "./intake-command.ts";
 import { linearCommand } from "./linear-auth.ts";
 import {
@@ -171,6 +172,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     projectCommand,
     pluginsCommand,
     heavyCommand,
+    testRunCommand,
     intakeCommand,
     Command.provide(scheduleCommand, HcFleet),
     linearCommand,
