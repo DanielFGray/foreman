@@ -572,9 +572,7 @@ describe("schedules", () => {
       S.decodeUnknownSync(Policy)({
         projects: {
           alpha: {
-            schedules: [
-              { name: "x", every: { landed: 2, cron: "0 1 * * *" }, command: "true" },
-            ],
+            schedules: [{ name: "x", every: { landed: 2, cron: "0 1 * * *" }, command: "true" }],
           },
         },
       }),
