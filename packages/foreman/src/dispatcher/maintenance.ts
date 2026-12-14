@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 import { Cause, DateTime, Effect, Exit, Option } from "effect";
 import { store } from "tasks";
 import { Settings } from "../config.ts";
-import { runtimeDir, processAlive, runCaptured, withHeavySlot } from "../heavy-queue.ts";
+import { runtimeDir, runCaptured, withHeavySlot } from "../heavy-queue.ts";
 import { recordHeavyRun } from "../heavy-records.ts";
 import { readPolicy } from "../policy-file.ts";
 import { type FilingSchedule, isRunSchedule, type RunSchedule, schedulesOf } from "../policy.ts";
@@ -383,11 +383,12 @@ export const makeMaintenance = Effect.gen(function* () {
    *
    * The ledger (`schedule_firings`) decides whether this tick owes a firing:
    * the latest cron slot the expression names at or before now, covered by a
-   * recorded row, needs nothing; an unfinished row a foreign live process
-   * holds is that process's firing; anything else is a slot to fire, a missed
-   * night included, once, for its latest slot. The row is written before the
-   * command starts and the outcome recorded after, so a restart neither
-   * re-fires the slot nor skips it (`firingDue` in `src/schedule-firing.ts`).
+   * recorded row, needs nothing; anything else is a slot to fire, a missed
+   * night included, once, for its latest slot — and a schedule with no rows
+   * owes that slot on its first tick, however old it is. An unfinished claim
+   * never holds (`firingDue` in `src/schedule-firing.ts`): the outcome write
+   * is the only cover, so a claim whose write failed or whose process died
+   * runs once more, at-least-once.
    *
    * A passing firing files nothing. A failing one signs its output
    * (`failureSignature`) and finds the schedule's failure task: an open task
@@ -411,7 +412,7 @@ export const makeMaintenance = Effect.gen(function* () {
         );
       }
       const rows = yield* recentFirings(project.name, schedule.name).pipe(Effect.provide(store));
-      if (!firingDue(rows, slot.toISOString(), processAlive, process.pid)) return;
+      if (!firingDue(rows, slot.toISOString())) return;
       const id = yield* startFiring({
         project: project.name,
         schedule: schedule.name,

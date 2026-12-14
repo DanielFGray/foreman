@@ -118,15 +118,17 @@ expression (February 29) is found across the years between. A cron expression
 no calendar minute satisfies (`0 9 30 2 *`) is never due; the tick logs it
 and moves on.
 
-An unfinished row is left to the process named in it only while that process
-lives and is not the reader: the dispatcher's ticks are serial within one
-process, so a claim another live process holds is a run in flight, while a
-claim of the reader's own — an outcome write the store refused, or a run that
-died before recording one — is unconfirmed, exactly like a dead process's
-claim, and the next tick runs the command once more. That is at-least-once by
-choice: a firing that ran but never proved it ran cannot be told from one
-that never ran, and skipping either would let a firing vanish without a
-trace, which a cadence the operator set must not do.
+An unfinished row never holds: one serve holds the serve lock and the
+dispatcher's one fiber runs ticks serially, so while a tick reads, no row
+anywhere can be mid-run — an unfinished row can only be a claim whose
+outcome write the store refused, or a run whose process died before recording
+one. A boot can hand the dead process's pid number to another process, and
+the ledger outlives the boot, so the pid's liveness proves nothing: a claim
+is proven done only by its recorded outcome, and the next tick runs the
+command once more. That is at-least-once by choice: a firing that ran but
+never proved it ran cannot be told from one that never ran, and skipping
+either would let a firing vanish without a trace, which a cadence the
+operator set must not do.
 
 A passing firing files nothing. A failing one signs its output — the exit code
 plus the first failing case's name when a recognised runner names one, else

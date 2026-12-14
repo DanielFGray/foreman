@@ -448,6 +448,4 @@ export const runCaptured = (
       }),
   );
 
-export { alive as processAlive };
-
 export type { HeavyView };

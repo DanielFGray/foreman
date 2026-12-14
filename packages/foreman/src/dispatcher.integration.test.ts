@@ -6013,24 +6013,22 @@ describe("Dispatcher clock schedules", () => {
     expect(await Effect.runPromise(clockHeavyRuns("clock-dead-claim"))).toEqual([{ exit_code: 0 }]);
   });
 
-  test("an unfinished firing a live process holds is left to that process", async () => {
-    withClockSchedule("echo clock ran", "* * * * *", "clock-held");
+  test("a claim a reboot left, whose pid another process now owns, runs once more", async () => {
+    withClockSchedule("echo clock ran", "* * * * *", "clock-reused-pid");
     const world = new World();
-    // A second process, live for the tick's extent. The reader's own pid
-    // cannot stand in for it: a row the reader claimed is never a run in
-    // flight, so only a foreign pid holds.
-    const holder = Bun.spawn(["sleep", "30"]);
-    try {
-      await Effect.runPromise(
-        seedFiring("clock-held", await pendingSlot(Duration.zero), holder.pid),
-      );
-      await Effect.runPromise(clockTick(world));
-      expect(await Effect.runPromise(clockFirings("clock-held"))).toHaveLength(1);
-      expect(await Effect.runPromise(clockHeavyRuns("clock-held"))).toEqual([]);
-    } finally {
-      holder.kill();
-      await holder.exited;
-    }
+    // The claim outlived the boot and its pid number now belongs to some
+    // other process — pid 1 is alive and is not the reader. Nothing holds:
+    // the ledger's cover is the recorded outcome, never the pid.
+    await Effect.runPromise(seedFiring("clock-reused-pid", "1969-12-01T00:00:00.000Z", 1));
+    await Effect.runPromise(clockTick(world));
+    const rows = await Effect.runPromise(clockFirings("clock-reused-pid"));
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({
+      slot_at: await pendingSlot(Duration.zero),
+      exit_code: 0,
+      ended_at: expect.any(String),
+    });
+    expect(await Effect.runPromise(clockHeavyRuns("clock-reused-pid"))).toEqual([{ exit_code: 0 }]);
   });
 
   test("a refused outcome write stops nothing: later slots still fire", async () => {

@@ -9,16 +9,17 @@
  * last tick left, so it neither fires the covered slot again nor skips the
  * slot that passed while the machine was off.
  *
- * An unfinished row names the process that claimed it. The dispatcher's ticks
- * are serial within one process, so the only process that could be running a
- * claim is one other than the reader: a row a foreign live process holds is
- * that process's firing and is left to it, while a row of the reader's own
- * process — a claim whose outcome write failed, or whose run died before
- * recording one — is unconfirmed, exactly like a dead process's row, and the
- * next tick runs the command once more. That is at-least-once by choice: a
- * firing that ran but never proved it ran cannot be told from one that never
- * ran, and skipping either would let a firing vanish without a trace, which
- * a cadence the operator set must not do.
+ * An unfinished row names the process that claimed it — provenance, not a
+ * decision. One serve holds the serve lock and the dispatcher's one fiber
+ * runs ticks serially, so an unfinished row can only be a claim whose
+ * outcome write the store refused, or a run whose process died before
+ * recording one: never a run in flight somewhere else, because there is no
+ * somewhere else. A boot can hand the dead process's pid number to another
+ * process, and the ledger outlives the boot, so liveness of the pid
+ * proves nothing; the next tick runs the command once more. That is
+ * at-least-once by choice: a firing that ran but never proved it ran cannot
+ * be told from one that never ran, and skipping either would let a firing
+ * vanish without a trace, which a cadence the operator set must not do.
  *
  * A row with its outcome recorded covers its slot however the command ended.
  * A failed one whose task column is empty still owes its failure report: the
@@ -38,6 +39,7 @@ export interface FiringRow {
   readonly startedAt: string;
   /** Absent while the command runs, set when its outcome is recorded. */
   readonly endedAt: string | null;
+  /** The process that claimed the firing, for the record: never a decision. */
   readonly pid: number;
   readonly exitCode: number | null;
   /** The failure signature's key, on a firing that failed. */
@@ -51,17 +53,18 @@ export interface FiringRow {
 }
 
 /**
- * Whether the schedule must fire now, given its rows, the slot a firing now
- * would cover, and the pid of the process deciding. A recorded row at or
- * after that slot means it fired already; an unfinished row a foreign live
- * process holds means that process is on it; anything else is a slot to fire,
- * a missed night included, once, for its latest slot.
+ * Whether the schedule must fire now, given its rows and the slot a firing
+ * now would cover. A recorded row at or after that slot means it fired
+ * already; anything else is a slot to fire, a missed night included, once,
+ * for its latest slot.
+ *
+ * An unfinished row never holds. One serve holds the serve lock and the
+ * dispatcher's one fiber runs ticks serially, so no row anywhere can be
+ * mid-run while a tick reads: an unfinished row can only be a claim whose
+ * outcome write the store refused, or a run whose process died before
+ * recording one. A boot can hand the dead process's pid number to any other
+ * process, and the ledger outlives the boot, so the pid's liveness proves
+ * nothing — a claim is proven done only by its recorded outcome.
  */
-export const firingDue = (
-  rows: ReadonlyArray<FiringRow>,
-  slot: string,
-  isLive: (pid: number) => boolean,
-  self: number,
-): boolean =>
-  !rows.some((row) => row.endedAt === null && row.pid !== self && isLive(row.pid)) &&
+export const firingDue = (rows: ReadonlyArray<FiringRow>, slot: string): boolean =>
   !rows.some((row) => row.endedAt !== null && row.slot >= slot);
