@@ -13,16 +13,19 @@
 # TOUR_DIR (a scratch folder by default).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
+# Each run gets its own hc core, scratch folders and Docker label, torn down
+# when the run ends (docs/design/hermetic-tests.md). Outside a run, the
+# script re-runs itself under `foreman test-run`.
+if [ -z "${FOREMAN_TEST_RUN:-}" ]; then
+  exec bun "$here/../foreman/src/main.ts" test-run -- "$0" "$@"
+fi
 if ! command -v godot >/dev/null; then
   echo "foreman-canvas: godot is not installed; its tests did not run" >&2
   exit 0
 fi
 quiet() { grep -v '^Godot Engine\|^Initialize godot-rust\|^$\|V-Sync\|set_use_vsync\|^OpenGL API'; }
-# No test reads or writes the operator's own keys.json.
-scratch="$(mktemp -d)"
-trap 'rm -rf "${scratch:?}"' EXIT
-config="$scratch/config"
-XDG_CONFIG_HOME="$config" "$here/scripts/deadline" godot --headless --path "$here" --script res://tests/run.gd 2>&1 | quiet
+# The run's XDG folders are scratch, so no test reads or writes the operator's own keys.json.
+"$here/scripts/deadline" godot --headless --path "$here" --script res://tests/run.gd 2>&1 | quiet
 
 if command -v bun >/dev/null; then
   bun "$here/tools/contract.ts" --check
@@ -40,18 +43,17 @@ display() {
   # No test reaches a foreman serve or plugin host that happens to run here:
   # empty urls leave both clients unconnected.
   local data
-  data="$(mktemp -d "$scratch/display.XXXXXX")"
+  data="$(mktemp -d)"
   XDG_DATA_HOME="$data" XDG_CONFIG_HOME="$data/config" xvfb-run -a -s "-screen 0 ${SCREEN:-1600x1000}x24" \
     "$here/scripts/deadline" godot --rendering-driver opengl3 ${RESOLUTION:+--resolution "$RESOLUTION"} --path "$here" --script "$1" -- --url= --plugins-url= "${@:2}" 2>&1 | quiet
 }
 # The default HUD set over a fixed fleet, at 1920x1080, 1280x800 and 960x1080: no two
 # of its parts overlap and no text runs out of its panel (tests/hud_shot.gd).
 if command -v bun >/dev/null; then
-  "$here/scripts/hud-shot" "$scratch/hud" 2>&1 | quiet
+  "$here/scripts/hud-shot" "$(mktemp -d)" 2>&1 | quiet
   # A fixed floor of eight projects at five views: no project's tower, line,
   # cards or world view overlap, and no two labels touch (tests/floor_shot.gd).
-  mkdir -p "$scratch/floor"
-  "$here/scripts/floor-shot" "$scratch/floor" 2>&1 | quiet
+  "$here/scripts/floor-shot" "$(mktemp -d)" 2>&1 | quiet
 fi
 display res://tests/input.gd
 display res://tests/navigate.gd
