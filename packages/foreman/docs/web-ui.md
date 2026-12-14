@@ -61,7 +61,13 @@ The procedures are of two kinds:
 
 - **Streams**, which send a value at once and again at each change:
   - `Readings`: each new `Published` value with the current alert options.
-  - `Factory`: the factory floor's view of each reading (`src/factory.ts`).
+  - `Factory`: the factory floor's view of each reading (`src/factory.ts`). A
+    new connection gets a first reading at once that the reading alone draws -
+    the placed tokens and the heavy queue, with no blocked tokens and no
+    changes - so a page shows its boxes without waiting for the trackers and
+    the git reads; the full factory of each reading follows, computed once per
+    reading and shared by every connected client (`sharedFactory`,
+    `src/ui-server.ts`).
   - `Hud`: what the factory mod's window bar shows of the fleet (`src/hud-view.ts`,
     built by `hudOf` in `src/factory.ts`): the dispatcher's state, running
     agents against slots, the count of the factory's alerts, the terminals of
@@ -352,6 +358,11 @@ evil.example` from its own origin is refused.
 - The `Events` stream replays the newest 50 events at once, then sends every
   later one once, however many a reading wrote, over the contract and the
   WebSocket; a later client's replay matches what the first was sent.
+- The `Factory` stream sends a new connection the floor the reading alone
+  draws at once, then the full factory of each reading, computed once per
+  reading for every client (`scripts/first-reading.ts` measures the wait);
+  a task that waits for an unfinished task in another project stands in its
+  project's `blocked` lane with that blocker in `waitsFor`.
 - The `Factory` stream sends the factory of a fixed reading, and a task that
   waits for an unfinished task in another project stands in its project's
   `blocked` lane with that blocker in `waitsFor`.

@@ -85,12 +85,7 @@ import type { RowAction } from "./ui-contract.ts";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
-import {
-  blockedTasks,
-  factoryOf,
-  hudOf,
-  sameFactory,
-} from "./factory.ts";
+import { blockedTasks, factoryOf, hudOf, sameFactory } from "./factory.ts";
 import type { FactoryView } from "./factory-view.ts";
 import { canvasPlace, floorPlace, readFloorLayout } from "./floor-layout-file.ts";
 import { taskEvidence } from "./task-evidence.ts";
@@ -231,7 +226,9 @@ export const uiHandlersLayer = UiContract.toLayer(
         blockedTasks(reading.projects.map((project) => project.name)),
         heavyReading(reading.policy.heavy.slots),
         changeSummaries(reading),
-      ]).pipe(Effect.map(([blocked, heavy, changes]) => factoryOf(reading, blocked, heavy, changes))),
+      ]).pipe(
+        Effect.map(([blocked, heavy, changes]) => factoryOf(reading, blocked, heavy, changes)),
+      ),
     );
     return UiContract.of({
       Readings: () =>
@@ -385,10 +382,7 @@ const factoryChanges = <E, R>(
         ),
       ),
     ),
-    SubscriptionRef.changes(readings).pipe(
-      Stream.mapEffect(full),
-      Stream.changesWith(sameFactory),
-    ),
+    SubscriptionRef.changes(readings).pipe(Stream.mapEffect(full), Stream.changesWith(sameFactory)),
   ).pipe(Stream.changesWith(sameFactory));
 
 /**
@@ -407,15 +401,12 @@ export const sharedFactory = <E, R>(
     type Entry = Deferred.Deferred<FactoryView, E>;
     const memo = yield* Ref.make(new Map<Published, Entry>());
     return (reading) =>
-      Ref.modify(
-        memo,
-        (held): [readonly [Entry, boolean], Map<Published, Entry>] => {
-          const found = held.get(reading);
-          if (found !== undefined) return [[found, false], new Map([[reading, found]])];
-          const deferred = Deferred.makeUnsafe<FactoryView, E>();
-          return [[deferred, true], new Map([[reading, deferred]])];
-        },
-      ).pipe(
+      Ref.modify(memo, (held): [readonly [Entry, boolean], Map<Published, Entry>] => {
+        const found = held.get(reading);
+        if (found !== undefined) return [[found, false], new Map([[reading, found]])];
+        const deferred = Deferred.makeUnsafe<FactoryView, E>();
+        return [[deferred, true], new Map([[reading, deferred]])];
+      }).pipe(
         Effect.flatMap(([deferred, mine]) =>
           mine
             ? compute(reading).pipe(Effect.onExit((exit) => Deferred.done(deferred, exit)))

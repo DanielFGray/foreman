@@ -77,7 +77,10 @@ export const filesOf = (input: {
 const pipelinesFile = pipelinesNow.pipe(Effect.option);
 
 /** The pipeline a project runs in `file`, or nothing when the file is unread or the project stopped. */
-export const pipelineIn = (file: Option.Option<PipelinesFile>, project: string): Pipeline | undefined => {
+export const pipelineIn = (
+  file: Option.Option<PipelinesFile>,
+  project: string,
+): Pipeline | undefined => {
   if (Option.isNone(file)) return undefined;
   const reading = pipelineFor(file.value, project);
   return reading._tag === "Expanded" ? reading.pipeline : undefined;

@@ -33,12 +33,7 @@ import { Repository } from "../src/repository.ts";
 import { Paths } from "../src/paths.ts";
 import { Logins } from "../src/logins.ts";
 import { ProjectTracker } from "../src/tracker.ts";
-import {
-  changeSummaries,
-  changesOfTask,
-  DIFF_LIMIT,
-  pipelineIn,
-} from "../src/task-changes.ts";
+import { changeSummaries, changesOfTask, DIFF_LIMIT, pipelineIn } from "../src/task-changes.ts";
 import { heavyReading } from "../src/heavy-queue.ts";
 import { pipelinesNow } from "../src/pipeline-check.ts";
 import { sendable } from "../src/ui-serialization.ts";

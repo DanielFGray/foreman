@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { Settings } from "./config.ts";
 import { EMPTY_FLEET, Dispatcher } from "./dispatcher/index.ts";
 import { Fleet, type Worker } from "./fleet.ts";
-import { FleetError, PathsError } from "./errors.ts";
+import { FleetError, PathsError, Refused } from "./errors.ts";
 import { publishedOf } from "./published.ts";
 import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { Records } from "./records.ts";
@@ -314,16 +314,17 @@ describe("sharedFactory", () => {
 
   test("a computation that fails or is interrupted ends the others' wait", async () => {
     const shared = await Effect.runPromise(
-      sharedFactory(() => Effect.gen(function* () {
-        yield* Effect.sleep("50 millis");
-        return yield* Effect.fail(new Error("the tracker did not answer"));
-      })),
+      sharedFactory(() =>
+        Effect.gen(function* () {
+          yield* Effect.sleep("50 millis");
+          return yield* Effect.fail(new Refused({ detail: "the tracker did not answer" }));
+        }),
+      ),
     );
     const failed = await Effect.runPromise(
-      Effect.all(
-        [shared(readingA).pipe(Effect.exit), shared(readingA).pipe(Effect.exit)],
-        { concurrency: 2 },
-      ).pipe(Effect.scoped),
+      Effect.all([shared(readingA).pipe(Effect.exit), shared(readingA).pipe(Effect.exit)], {
+        concurrency: 2,
+      }).pipe(Effect.scoped),
     );
     expect(failed[0]?._tag).toBe("Failure");
     expect(failed[1]?._tag).toBe("Failure");

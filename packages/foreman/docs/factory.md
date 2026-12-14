@@ -37,7 +37,11 @@ received.
 
 `src/factory.ts` gives the view from one reading; `src/factory-view.ts` holds
 its Schemas. The UI server's `Factory` stream sends it again with each
-reading.
+reading. A new connection first gets the floor the reading alone draws - the
+placed tokens and the heavy queue, no blocked tokens and no changes - and the
+full factory of each reading follows, computed once per reading and shared by
+every connected client, so no client waits twice for the same trackers and
+git reads (`scripts/first-reading.ts` measures the wait).
 
 - **Tokens** come from the reading's placements (lane = board column, node =
   the block the task stands at), its landed rows, and the blocked tasks.
