@@ -1800,7 +1800,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
        *
        * `red` is a target tip already found red on its own. A target still at
        * that commit answers `StillRed` without a proof: the proof would cost
-       * the full suite three times, and the caller has chosen to wait for the
+       * the full suite four times, and the caller has chosen to wait for the
        * target to move. It is asked after `Present`, so a branch the target
        * already contains still completes.
        */
