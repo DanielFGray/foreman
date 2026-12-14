@@ -24,8 +24,8 @@ export interface DispatcherStateShape {
   readonly landingHolds: Ref.Ref<ReadonlyMap<string, string>>;
   /**
    * What each project's landing target fails on its own, by project. The
-   * landing writes it when its comparison against the target's own run rests
-   * on the target's redness, and takes it out when a landing verifies green.
+   * landing writes it when it holds because the target fails on its own, and
+   * takes it out when a landing verifies green.
    */
   readonly targetRed: Ref.Ref<ReadonlyMap<string, string>>;
   /** Whether the accounts have been read at all yet. */

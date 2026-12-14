@@ -569,7 +569,7 @@ export const makeLanding = Effect.gen(function* () {
         if (!result.verified) {
           yield* tracker.log(
             task.id,
-            `foreman: \`${command}\` fails at the commit its work started from as well — no failure the work added — so it says nothing about this work, and the check ${block.id} passes it.`,
+            `foreman: \`${command}\` fails at the commit its work started from as well, so it says nothing about this work, and the check ${block.id} passes it.`,
           );
         }
         return;
