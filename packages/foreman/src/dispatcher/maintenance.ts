@@ -5,12 +5,7 @@ import { Settings } from "../config.ts";
 import { runtimeDir, processAlive, runCaptured, withHeavySlot } from "../heavy-queue.ts";
 import { recordHeavyRun } from "../heavy-records.ts";
 import { readPolicy } from "../policy-file.ts";
-import {
-  type FilingSchedule,
-  isRunSchedule,
-  type RunSchedule,
-  schedulesOf,
-} from "../policy.ts";
+import { type FilingSchedule, isRunSchedule, type RunSchedule, schedulesOf } from "../policy.ts";
 import { Prompts } from "../prompt.ts";
 import { failureLabel, Records, scheduleLabel, VERIFY_REQUEST_LABEL } from "../records.ts";
 import { failureSignature, type FailureSignature } from "../schedule-failure.ts";
