@@ -6200,10 +6200,12 @@ describe("Dispatcher clock schedules", () => {
 
   test("a new schedule waits for its next slot, then fires it once", async () => {
     withClockSchedules([]);
-    await addClockSchedule("clock-first", "0 9 * * *", Duration.zero);
+    // Added a minute past the epoch, so the latest 9 o'clock is before the
+    // start in every zone, the one where the epoch is 09:00 included.
+    await addClockSchedule("clock-first", "0 9 * * *", Duration.minutes(1));
     const world = new World();
     // The morning's 9 o'clock passed before the schedule was added: not its.
-    await Effect.runPromise(clockTick(world));
+    await Effect.runPromise(clockTick(world, Duration.minutes(1)));
     expect(await Effect.runPromise(clockFirings("clock-first"))).toEqual([]);
     expect(await Effect.runPromise(clockHeavyRuns("clock-first"))).toEqual([]);
     // A day on, the next 9 o'clock has passed: it fires, once.
