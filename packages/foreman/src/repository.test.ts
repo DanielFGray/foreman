@@ -198,7 +198,7 @@ describe("Repository", () => {
     expect(await Bun.file(ran).exists()).toBe(false);
   });
 
-  test("lands into a checkout that was already red, and says it did not verify", async () => {
+  test("lands into a checkout that is red on its own, and carries what the target printed", async () => {
     const base = (await git("branch", "--show-current")).stdout.toString().trim();
     await git("checkout", "-qb", "innocent");
     await writeFile(join(directory, "innocent.txt"), "fine\n");
@@ -207,12 +207,98 @@ describe("Repository", () => {
     await git("checkout", "-q", base);
 
     // A branch cannot be blamed for damage that predates it, and gating on an
-    // absolute pass would freeze the fleet behind one broken test forever.
+    // absolute pass would freeze the fleet behind one broken test forever. But
+    // the landing no longer reads "already red" as a licence: the target's own
+    // failure output comes back, and the landing surfaces it.
     expect(await merge(directory, "innocent", "false")).toEqual({
       _tag: "Merged",
       verified: false,
+      red: "",
     });
     expect(await Bun.file(join(directory, "innocent.txt")).text()).toBe("fine\n");
+  });
+
+  // A timeout and a command that cannot run produce no verdict. Reading one as
+  // "already failing" is what let a broken branch land; reading it as green
+  // would be worse. The landing holds instead, and the next tick asks again.
+  test("holds a landing whose verification did not answer", async () => {
+    const base = (await git("branch", "--show-current")).stdout.toString().trim();
+    await git("checkout", "-qb", "unanswered");
+    await writeFile(join(directory, "unanswered.txt"), "fine\n");
+    await git("add", "unanswered.txt");
+    await git("commit", "-qm", "no verdict");
+    await git("checkout", "-q", base);
+    const before = (await git("rev-parse", "HEAD")).stdout.toString().trim();
+
+    for (const command of ["exit 124", "exit 127", "kill -9 $$"]) {
+      const landed = await merge(directory, "unanswered", command);
+      expect(landed).toMatchObject({ _tag: "Held" });
+    }
+    expect((await git("rev-parse", "HEAD")).stdout.toString().trim()).toBe(before);
+  });
+
+  // A run that answers and a run that does not leave the question open: one
+  // failure is not a reproducible one, and an open question holds rather than
+  // blames.
+  test("holds when one run fails and the next does not answer", async () => {
+    const counter = join(tmpdir(), `foreman-mixed-${process.pid}`);
+    await rm(counter, { force: true });
+    const command = `if test -f ${counter}; then exit 1; else touch ${counter}; exit 124; fi`;
+
+    const base = (await git("branch", "--show-current")).stdout.toString().trim();
+    await git("checkout", "-qb", "mixed");
+    await writeFile(join(directory, "mixed.txt"), "fine\n");
+    await git("add", "mixed.txt");
+    await git("commit", "-qm", "one of each");
+    await git("checkout", "-q", base);
+
+    expect(await merge(directory, "mixed", command)).toMatchObject({ _tag: "Held" });
+    await rm(counter, { force: true });
+  });
+
+  // A target that is red on its own does not license a merge that adds a
+  // failure of its own: the comparison is stage by stage, and a failure the
+  // target's run does not show refuses the landing.
+  test("refuses a merge that adds a failure the red target does not show", async () => {
+    const red = (...files: Array<string>) =>
+      [
+        "red=0",
+        ...files.map((file) => `[ -f ${file} ] && { echo "broken: ${file}"; red=1; }`),
+        "exit $red",
+      ].join("\n");
+
+    const base = (await git("branch", "--show-current")).stdout.toString().trim();
+    // The target fails by itself, on the branch every landing compares against.
+    await writeFile(join(directory, "target"), "boom\n");
+    await git("add", "target");
+    await git("commit", "-qm", "the target fails by itself");
+
+    // No failure of its own: the landing rests on the target's redness, and
+    // carries the target's output so the landing can surface it.
+    await git("checkout", "-qb", "rests-on-red");
+    await writeFile(join(directory, "rests.txt"), "fine\n");
+    await git("add", "rests.txt");
+    await git("commit", "-qm", "rests on the red");
+    await git("checkout", "-q", base);
+    expect(await merge(directory, "rests-on-red", red("target"))).toEqual({
+      _tag: "Merged",
+      verified: false,
+      red: "broken: target",
+    });
+
+    // Its own failure on top: the target's run never printed it.
+    await git("checkout", "-qb", "red-on-red");
+    await writeFile(join(directory, "branch"), "boom\n");
+    await git("add", "branch");
+    await git("commit", "-qm", "adds its own failure");
+    await git("checkout", "-q", base);
+    const before = (await git("rev-parse", "HEAD")).stdout.toString().trim();
+    expect(await merge(directory, "red-on-red", red("target", "branch"))).toEqual({
+      _tag: "Broke",
+      output: expect.stringContaining("failures the merge added"),
+      red: "broken: target",
+    });
+    expect((await git("rev-parse", "HEAD")).stdout.toString().trim()).toBe(before);
   });
 
   // The baseline is what the whole fleet waits out: the tick is one fiber, so
@@ -540,8 +626,9 @@ describe("Repository", () => {
     });
     expect((await Bun.file(seen).text()).trim()).not.toBe(directory);
     expect(await check(tip, "test ! -f checked.txt")).toMatchObject({ _tag: "Failed" });
-    // Red where the branch was cut as well: the branch is not the cause.
-    expect(await check(tip, "false")).toEqual({ _tag: "Passed", verified: false });
+    // Red where the branch was cut as well, in the same way: the branch is not
+    // the cause, and the base's own failure comes back with the pass.
+    expect(await check(tip, "false")).toEqual({ _tag: "Passed", verified: false, red: "" });
 
     expect((await git("rev-parse", "HEAD")).stdout.toString().trim()).toBe(head);
     expect(await Bun.file(join(directory, "checked.txt")).exists()).toBe(false);

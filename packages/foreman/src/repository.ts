@@ -1,6 +1,18 @@
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
-import { Array as Arr, Context, Effect, FileSystem, Layer, Path, Schema, Stream } from "effect";
+import {
+  Array as Arr,
+  Context,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Result,
+  Schema,
+  Stream,
+} from "effect";
 import { RepositoryError } from "./errors.ts";
 import type { Launch } from "./heavy.ts";
 
@@ -419,13 +431,49 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       });
 
     /**
-     * Runs a project's verification command and says only whether it passed.
+     * What one run of a project's verification command said about the tree.
+     *
+     * `Unknown` is a run that produced no verdict: a timeout (exit 124), a
+     * command that could not be launched (exit 127), an exit above 128 —
+     * a shell's report that a signal killed the process — or a death by
+     * signal the spawner reports as a failure instead of a code. None of
+     * those is evidence about the tree, so none may read as either green or
+     * "already failing": the run is asked again.
+     */
+    type Run =
+      | { readonly _tag: "Passed" }
+      | { readonly _tag: "Failed"; readonly output: string }
+      | { readonly _tag: "Unknown"; readonly why: string; readonly output: string };
+
+    /** The exit codes that carry no verdict: a timeout, and a command not found. */
+    const NON_VERDICTS = new Set([124, 127]);
+
+    const verdictOf = (exitCode: number, output: string): Run =>
+      exitCode === 0
+        ? { _tag: "Passed" }
+        : NON_VERDICTS.has(exitCode) || exitCode < 0 || exitCode >= 128
+          ? { _tag: "Unknown", why: `exited ${exitCode}`, output }
+          : { _tag: "Failed", output };
+
+    /**
+     * What a worktree setup run reports: whether the directory is usable, and
+     * what it printed. A run that did not answer is not usable either, and
+     * the `why` is the evidence the dispatch failure shows.
+     */
+    const reported = (run: Run): { readonly passed: boolean; readonly output: string } =>
+      run._tag === "Passed"
+        ? { passed: true, output: "" }
+        : run._tag === "Unknown"
+          ? { passed: false, output: `did not answer (${run.why}):\n${run.output}` }
+          : { passed: false, output: run.output };
+
+    /**
+     * Runs a project's verification command and says what it said.
      *
      * Through a shell because the command comes from the config as a line the
-     * operator would type. Failure to launch counts as a failure to pass: a
-     * command that cannot run tells foreman nothing about the code, and
-     * treating "no answer" as "green" is how an ungated merge would sneak
-     * through the one gate built to stop it.
+     * operator would type. A run that answers anything but a pass is asked
+     * again before it counts: treating "no answer" as either green or red is
+     * how an ungated merge would sneak through the one gate built to stop it.
      */
     const check = (directory: string, command: string, launch?: Launch) =>
       Effect.scoped(
@@ -444,47 +492,83 @@ export class Repository extends Context.Service<Repository>()("Repository", {
               stderr: "pipe",
             }),
           );
-          const [exitCode, stdout, stderr] = yield* Effect.all(
+          const [ended, stdout, stderr] = yield* Effect.all(
             [
-              process.exitCode,
+              process.exitCode.pipe(Effect.exit),
               Stream.decodeText(process.stdout).pipe(Stream.mkString),
               Stream.decodeText(process.stderr).pipe(Stream.mkString),
             ],
             { concurrency: 3 },
           );
-          return { passed: Number(exitCode) === 0, output: `${stdout}${stderr}`.trim() };
+          const output = `${stdout}${stderr}`.trim();
+          // A signal death arrives as a failure of `exitCode` itself, not as
+          // a code, so it is read here: killed is no verdict either.
+          if (Exit.isFailure(ended)) {
+            return {
+              _tag: "Unknown",
+              why: Option.match(Result.getSuccess(Exit.findError(ended)), {
+                onSome: (error) => error.message,
+                onNone: () => "killed by a signal",
+              }),
+              output,
+            } as const;
+          }
+          return verdictOf(ended.value, output);
         }),
-      ).pipe(Effect.orElseSucceed(() => ({ passed: false, output: `could not run: ${command}` })));
+      ).pipe(
+        Effect.orElseSucceed((): Run => ({
+          _tag: "Unknown",
+          why: `could not run: ${command}`,
+          output: "",
+        })),
+      );
 
     /**
-     * A verification failure's output when it reproduces, or nothing when the
-     * first failure flaked.
+     * The failure lines one run shows that another does not.
      *
-     * A suite that fails and then passes on the same tree did not find a defect;
-     * it flaked. Returning a correct branch for that charges the task for the
-     * project's own test, so the retry is what separates a break from a flake —
-     * and only a reproducible failure is the branch's to answer for. The
-     * re-run happens before the pre-merge baseline, so a branch that did break
-     * the suite still costs the baseline its usual single run.
+     * This is the stage-by-stage comparison: the command runs its stages in
+     * order and stops at the first failing one, so a merged tree that fails
+     * an earlier stage than the target's run — or prints a failure the
+     * target's run never printed — has a failure the merge added. Timings
+     * are stripped first: two runs of one failing suite print different
+     * durations for the same failures. A line that survives the strip and is
+     * absent from the target's run is a new failure; when none is, the merge
+     * adds nothing.
      */
-    const reproduced = (directory: string, command: string, output: string, launch?: Launch) =>
-      check(directory, command, launch).pipe(
-        Effect.map((retry) => (retry.passed ? undefined : output)),
-      );
+    const addedFailures = (after: string, before: string): ReadonlyArray<string> => {
+      const volatile = /\d+(?:\.\d+)?(?:ms|µs|s)(?![\w])/g;
+      const lines = (output: string) =>
+        new Set(
+          output
+            .split("\n")
+            .map((line) => line.replace(volatile, "").trim())
+            .filter((line) => line !== ""),
+        );
+      const seen = lines(before);
+      return [...lines(after)].filter((line) => !seen.has(line));
+    };
 
     /**
      * What proving a landing somewhere disposable concluded.
      *
      * `Proven` is the only outcome that reaches the operator's checkout, and it
-     * carries the one thing the proof learned that the merge itself cannot say:
-     * whether the project's own command passed on the merged tree. Every other
-     * outcome is a `Landing` verdict already and passes straight through.
+     * carries the two things the proof learned that the merge itself cannot
+     * say: whether the project's own command passed on the merged tree, and —
+     * when it did not, but the target fails the same way on its own — the
+     * target's own failure output, which is surfaced, not silently spent.
+     * Every other outcome is a `Landing` verdict already and passes straight
+     * through.
      */
     type Proof =
-      | { readonly _tag: "Proven"; readonly commit: string; readonly verified: boolean }
+      | {
+          readonly _tag: "Proven";
+          readonly commit: string;
+          readonly verified: boolean;
+          readonly red?: string;
+        }
       | { readonly _tag: "Held"; readonly detail: string }
       | { readonly _tag: "Rejected"; readonly detail: string }
-      | { readonly _tag: "Broke"; readonly output: string };
+      | { readonly _tag: "Broke"; readonly output: string; readonly red?: string };
 
     /**
      * Makes the directory a proving ground is about to be created in, leaving
@@ -513,9 +597,15 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         const present = yield* fs.exists(script).pipe(Effect.orElseSucceed(() => false));
         if (!present) return undefined;
         const result = yield* check(directory, `./${SETUP_SCRIPT}`);
-        return result.passed
+        return result._tag === "Passed"
           ? undefined
-          : ({ _tag: "Held", detail: `proving ground setup failed:\n${result.output}` } as const);
+          : ({
+              _tag: "Held",
+              detail:
+                result._tag === "Unknown"
+                  ? `proving ground setup did not answer (${result.why}):\n${result.output}`
+                  : `proving ground setup failed:\n${result.output}`,
+            } as const);
       });
 
     /**
@@ -637,9 +727,14 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         );
         switch (judged._tag) {
           case "Passed":
-            return { _tag: "Proven", commit, verified: judged.verified } as const;
+            return {
+              _tag: "Proven",
+              commit,
+              verified: judged.verified,
+              red: judged.red,
+            } as const;
           case "Failed":
-            return { _tag: "Broke", output: judged.output } as const;
+            return { _tag: "Broke", output: judged.output, red: judged.red } as const;
           case "Held":
             return judged;
         }
@@ -648,11 +743,21 @@ export class Repository extends Context.Service<Repository>()("Repository", {
     /**
      * What `command` says about the tree the proving ground holds.
      *
-     * A failure counts against the tree only when it reproduces and the
-     * command passes once `baseline` resets the ground to where the tree
-     * began. Red before the tree touched it, the tree is not the cause, and
-     * gating on an absolute pass would freeze the fleet behind one broken test
-     * forever. Such a pass is not `verified`.
+     * The comparison is against the tree's base — develop at a landing, the
+     * commit the work started from at a check — stage by stage: the command
+     * runs its stages in order and stops at the first failing one, so the
+     * merge is refused on a failure its base's run never printed, and lands
+     * when every failure it shows is one the base shows too. Passing on "no
+     * new failures" is what makes such a landing: the branch cannot be
+     * blamed for damage that predates it, and gating on an absolute pass
+     * would freeze the fleet behind one broken test forever. But a base that
+     * fails by itself is not the licence it once was: it is surfaced on its
+     * own (`red`), and the landing that uses it says so.
+     *
+     * No failure counts before it is seen twice, and an unanswered run is
+     * asked again, never read as red: a timeout, a missing command or a kill
+     * says nothing about the tree. A run that answers nothing twice holds
+     * the landing instead, and the next tick asks again.
      */
     const judge = (
       proving: string,
@@ -666,25 +771,67 @@ export class Repository extends Context.Service<Repository>()("Repository", {
     ): Effect.Effect<Checked, RepositoryError> =>
       Effect.gen(function* () {
         // A green run of this command on this very tree answers the question;
-        // the flake and baseline rules below apply only to a run that happened.
+        // the retry and baseline rules below apply only to a run that happened.
         if (reuse !== undefined && (yield* reuse(proving))) {
           return { _tag: "Passed", verified: true } as const;
         }
-        const after = yield* check(proving, command, launch);
-        if (after.passed) return { _tag: "Passed", verified: true } as const;
+        const first = yield* check(proving, command, launch);
+        if (first._tag === "Passed") return { _tag: "Passed", verified: true } as const;
 
-        const broke = yield* reproduced(proving, command, after.output, launch);
-        if (broke === undefined) {
-          yield* Effect.logWarning(`${command} failed then passed in ${proving}; a flake is green`);
+        // One more run on the same tree. A failure that then passes found
+        // nothing, and a run that did not answer is asked again.
+        const again = yield* check(proving, command, launch);
+        if (again._tag === "Passed") {
+          yield* Effect.logWarning(
+            first._tag === "Failed"
+              ? `${command} failed then passed in ${proving}; a flake is green`
+              : `${command} did not answer once, then passed in ${proving}`,
+          );
           return { _tag: "Passed", verified: true } as const;
         }
 
+        // No green answer. The two runs decide: a verdict needs two agreeing
+        // failures, so anything else is an open question and holds.
+        if (first._tag !== "Failed" || again._tag !== "Failed") {
+          const why = [first, again]
+            .filter((run) => run._tag === "Unknown")
+            .map((run) => (run._tag === "Unknown" ? run.why : ""))
+            .filter((line) => line !== "")
+            .join(", ");
+          return {
+            _tag: "Held",
+            detail: `the verification of ${command} did not answer (${why}); it runs again before anything lands`,
+          } as const;
+        }
+        const output = first.output;
+
+        // The failure reproduces. Now the base's own state is worth a run.
         const restored = yield* baseline;
         if (restored) return restored;
         const before = yield* check(proving, command, launch);
-        return before.passed
-          ? ({ _tag: "Failed", output: broke } as const)
-          : ({ _tag: "Passed", verified: false } as const);
+        if (before._tag === "Unknown") {
+          // A target whose run produced no verdict is "unknown", never
+          // "already failing": it holds the landing, and its redness, when
+          // real, is its own problem.
+          return {
+            _tag: "Held",
+            detail: `${command} did not answer on the target either (${before.why}), so the comparison against it says nothing yet`,
+          } as const;
+        }
+        if (before._tag === "Failed") {
+          const added = addedFailures(output, before.output);
+          if (added.length === 0) {
+            // Every failure the merge shows, the target shows too.
+            return { _tag: "Passed", verified: false, red: before.output } as const;
+          }
+          return {
+            _tag: "Failed",
+            output: `${output}\n\nfailures the merge added that the target's own run does not show:\n${added.join("\n")}`,
+            red: before.output,
+          } as const;
+        }
+        // The target passes: every failure is the merge's own.
+        return { _tag: "Failed", output } as const;
       });
 
     /**
@@ -791,7 +938,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
                 `git ${where === undefined ? "update-ref" : "merge"} exited ${applied.exitCode}`,
             } as const;
           }
-          return { _tag: "Merged", verified: proof.verified } as const;
+          return { _tag: "Merged", verified: proof.verified, red: proof.red } as const;
         }),
     };
 
@@ -1573,7 +1720,8 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         Effect.gen(function* () {
           const script = `${directory}/${SETUP_SCRIPT}`;
           const present = yield* fs.exists(script).pipe(Effect.orElseSucceed(() => false));
-          return present ? yield* check(directory, `./${SETUP_SCRIPT}`) : undefined;
+          if (!present) return undefined;
+          return reported(yield* check(directory, `./${SETUP_SCRIPT}`));
         }),
 
       /** Whether a registered checkout is on disk. A path that cannot be read counts as absent. */
@@ -1632,9 +1780,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
        * landing, by one command, and there is nothing to undo when a branch
        * turns out to break the project.
        *
-       * A project that was already red stays landable, because a branch cannot
-       * be blamed for damage that predates it, and gating on an absolute pass
-       * would freeze the fleet behind one broken test forever.
+       * A project whose target is red on its own stays landable, because a
+       * branch cannot be blamed for damage that predates it, and gating on an
+       * absolute pass would freeze the fleet behind one broken test forever.
+       * The landing is still gated: the comparison against the target's own
+       * run must find no failure the merge added, and a target whose run did
+       * not answer holds the landing instead of licensing it.
        *
        * `message` is the subject of the merge commit. Without it git names the
        * commit after the detached HEAD the proof runs on, which reads as noise
@@ -1754,16 +1905,27 @@ export type Landing =
    */
   | { readonly _tag: "Present" }
   | { readonly _tag: "Rejected"; readonly detail: string }
-  | { readonly _tag: "Merged"; readonly verified: boolean }
-  | { readonly _tag: "Broke"; readonly output: string };
+  /**
+   * The branch is in the target. `verified` is false when the target's own
+   * verification run did not pass: it names no command, or the comparison
+   * against it found no failure the merge added. `red` carries the target's
+   * own failure output when that is the reason, so the landing can surface
+   * it as the target's own problem instead of spending it as a licence.
+   */
+  | { readonly _tag: "Merged"; readonly verified: boolean; readonly red?: string }
+  | { readonly _tag: "Broke"; readonly output: string; readonly red?: string };
 
 /** What a check block's command said about one commit. */
 export type Checked =
   /** The proving ground could not be made ready, which is no evidence about the commit. */
   | { readonly _tag: "Held"; readonly detail: string }
-  /** `verified` is false when the command fails on the branch's base as well. */
-  | { readonly _tag: "Passed"; readonly verified: boolean }
-  | { readonly _tag: "Failed"; readonly output: string };
+  /**
+   * `verified` is false when the command fails on the commit's base as well,
+   * and the comparison found no failure the work added. `red` carries the
+   * base's own failure output, for the log to say what the pass rests on.
+   */
+  | { readonly _tag: "Passed"; readonly verified: boolean; readonly red?: string }
+  | { readonly _tag: "Failed"; readonly output: string; readonly red?: string };
 
 /** One of foreman's branches, as git sees it against the branch it lands on. */
 export interface Branch {
