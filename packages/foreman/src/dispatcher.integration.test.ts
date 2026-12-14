@@ -1335,9 +1335,10 @@ describe("Dispatcher tick", () => {
       reason: "unreadable",
       detail: "cannot read refs",
     });
-    expect(rowsForView("held", state).find((row) => row.key === "test")?.detail).toBe(
-      "cannot read refs",
-    );
+    expect(
+      rowsForView("attention", state).find((row) => row.column === "held" && row.key === "test")
+        ?.detail,
+    ).toBe("cannot read refs");
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
     expect(world.spawned).toEqual([]);
     expect(world.removed).toEqual([]);
