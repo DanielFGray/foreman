@@ -2,7 +2,7 @@ import { DateTime, Effect, Option, SubscriptionRef } from "effect";
 import type { CommitRangeInput } from "tasks";
 import { directBase } from "../lap.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
-import { Paths, worktreeIn } from "../paths.ts";
+import { Paths } from "../paths.ts";
 import { type AgentNode, type Pipeline, targetsOf } from "../pipeline.ts";
 import { Prompts } from "../prompt.ts";
 import { type Project, projectSet } from "../projects.ts";
@@ -319,6 +319,25 @@ export const makeWorkspaces = Effect.gen(function* () {
       return branches.find((branch) => branch.branch === labelFor(task.id))?.empty === false;
     });
 
+  /**
+   * Whether the task's branch holds uncommitted work, wherever git has the
+   * branch out.
+   *
+   * The directory must come from git, not from foreman's usual worktree path:
+   * a branch-mode task has no worktree of its own, and its edits sit in the
+   * operator's checkout on the task's branch. A branch no worktree has out
+   * holds nothing a person could resume.
+   */
+  const holdsUncommittedWork = (task: Item, project: Pick<Project, "directory">) =>
+    Effect.gen(function* () {
+      const branch = labelFor(task.id);
+      const holding = (yield* repository.worktrees(project.directory)).find(
+        (worktree) => worktree.branch === branch && !worktree.prunable,
+      );
+      if (holding === undefined) return false;
+      return yield* repository.holdsWork(holding.path, branch);
+    }).pipe(Effect.orElseSucceed(() => false));
+
   const holdsIntervenableWork = (task: Item, worker: Worker | undefined) =>
     worker
       ? Effect.succeed(true)
@@ -326,9 +345,13 @@ export const makeWorkspaces = Effect.gen(function* () {
           Effect.flatMap((committed) =>
             committed
               ? Effect.succeed(true)
-              : repository
-                  .holdsWork(worktreeIn(paths.checkouts, task.project, task.id), labelFor(task.id))
-                  .pipe(Effect.orElseSucceed(() => false)),
+              : projectFor(task.project).pipe(
+                  Effect.flatMap((project) =>
+                    project === undefined
+                      ? Effect.succeed(false)
+                      : holdsUncommittedWork(task, project),
+                  ),
+                ),
           ),
         );
 
@@ -435,6 +458,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     projectFor,
     targetHoldsOf,
     branchCommitted,
+    holdsUncommittedWork,
     holdsIntervenableWork,
     repositoryFor,
     teardown,

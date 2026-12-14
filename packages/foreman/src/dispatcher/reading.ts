@@ -7,10 +7,9 @@ import { spendsName } from "../account.ts";
 import { Logins } from "../logins.ts";
 import { Settings } from "../config.ts";
 import { Records } from "../records.ts";
-import { Repository } from "../repository.ts";
 import { authoredBy } from "../lap.ts";
-import { Paths, worktreeIn } from "../paths.ts";
-import { Fleet, labelFor } from "../fleet.ts";
+import { Paths } from "../paths.ts";
+import { Fleet } from "../fleet.ts";
 import { failedTasks, isUnread, landedColumn, waiting } from "./fleet-state.ts";
 import { Machine } from "../machine.ts";
 import { readQueue, runtimeDir } from "../heavy-queue.ts";
@@ -45,7 +44,6 @@ export const makeReading = Effect.gen(function* () {
   const settings = yield* Settings;
   const paths = yield* Paths;
   const records = yield* Records;
-  const repository = yield* Repository;
   const machine = yield* Machine;
   const fleet = yield* Fleet;
   const quota = yield* Quota;
@@ -59,7 +57,7 @@ export const makeReading = Effect.gen(function* () {
   const landingHolds = dispatcherState.landingHolds;
   const { publishPolicy } = yield* makePolicyModule;
   const { observe } = yield* makeWorld;
-  const { eachProject } = yield* makeWorkspaces;
+  const { eachProject, holdsUncommittedWork } = yield* makeWorkspaces;
 
   /**
    * Reads the world once and publishes it, acting on nothing.
@@ -287,14 +285,14 @@ export const makeReading = Effect.gen(function* () {
           )
           .map((task) => [task.id, task]),
       );
-      const holdingWork = yield* Effect.forEach(workCandidates.values(), (task) =>
-        repository
-          .holdsWork(worktreeIn(paths.checkouts, task.project, task.id), labelFor(task.id))
-          .pipe(
-            Effect.map((holdsWork) => (holdsWork ? [task.id] : [])),
-            Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-          ),
-      ).pipe(Effect.map((ids) => ids.flat()));
+      const holdingWork = yield* Effect.forEach(workCandidates.values(), (task) => {
+        const project = projects.find((candidate) => candidate.name === task.project);
+        return project === undefined
+          ? Effect.succeed([] as ReadonlyArray<string>)
+          : holdsUncommittedWork(task, project).pipe(
+              Effect.map((holdsWork) => (holdsWork ? [task.id] : [])),
+            );
+      }).pipe(Effect.map((ids) => ids.flat()));
       const resumable = new Set([...committed, ...holdingWork]);
 
       // Every branch, joined to whatever the task store still says about its task. Read
