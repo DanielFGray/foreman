@@ -312,6 +312,15 @@ export const MIGRATIONS = Migrator.fromRecord({
       for (const statement of RUN_COMMITS) yield* sql.unsafe(statement);
     }),
   ),
+  // One row per clock-schedule firing foreman attempted, written before the
+  // command runs and finished after it, so a restart reads which cron slots
+  // are covered instead of remembering (`packages/foreman/docs/design/tick.md`).
+  // Its `slot` is the instant the cron expression named; `signature` and `task`
+  // are set when the command failed.
+  "0020_schedule_firings": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    for (const statement of SCHEDULE_FIRINGS) yield* sql.unsafe(statement);
+  }),
 });
 
 /**
@@ -425,6 +434,29 @@ const FLEET_EVENTS = `CREATE TABLE IF NOT EXISTS fleet_events (
     project TEXT NOT NULL,
     text    TEXT NOT NULL
   )`;
+
+/**
+ * `schedule_firings`: one row per attempt a clock schedule made at a cron
+ * slot, in fire order. A row written is the firing claimed; its `ended_at`
+ * set is the outcome recorded. Nothing updates a slot but the process that
+ * claimed it.
+ */
+const SCHEDULE_FIRINGS = [
+  `CREATE TABLE IF NOT EXISTS schedule_firings (
+    id        INTEGER PRIMARY KEY,
+    project   TEXT NOT NULL,
+    schedule  TEXT NOT NULL,
+    slot_at   TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at  TEXT,
+    pid       INTEGER NOT NULL,
+    exit_code INTEGER,
+    signature TEXT,
+    task      TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_schedule_firings_key
+    ON schedule_firings(project, schedule, slot_at)`,
+];
 
 export const MIGRATIONS_TABLE = "tasks_migrations";
 

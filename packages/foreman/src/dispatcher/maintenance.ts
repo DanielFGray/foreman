@@ -1,13 +1,28 @@
 import { dirname } from "node:path";
 import { DateTime, Effect, Option } from "effect";
+import { store } from "tasks";
 import { Settings } from "../config.ts";
-import { type Schedule, schedulesOf } from "../policy.ts";
+import { runtimeDir, processAlive, runCaptured, withHeavySlot } from "../heavy-queue.ts";
+import { recordHeavyRun } from "../heavy-records.ts";
+import { readPolicy } from "../policy-file.ts";
+import {
+  type FilingSchedule,
+  isRunSchedule,
+  type RunSchedule,
+  type Schedule,
+  schedulesOf,
+} from "../policy.ts";
 import { Prompts } from "../prompt.ts";
-import { Records, scheduleLabel, VERIFY_REQUEST_LABEL } from "../records.ts";
+import { failureLabel, Records, scheduleLabel, VERIFY_REQUEST_LABEL } from "../records.ts";
+import { failureSignature, type FailureSignature } from "../schedule-failure.ts";
+import { firingDue } from "../schedule-firing.ts";
+import { endFiring, recentFirings, startFiring } from "../schedule-records.ts";
+import { slotAtOrBefore } from "../cron-time.ts";
 import { Paths, worktreeIn } from "../paths.ts";
 import { Repository } from "../repository.ts";
 import { Tracker } from "../tracker.ts";
 import { authoredBy, reviewedBy } from "../lap.ts";
+import { DispatcherState } from "./state.ts";
 import { recoverable } from "./fleet-state.ts";
 import { roleOf } from "tasks";
 import { type Interpretation } from "./model.ts";
@@ -32,6 +47,7 @@ export const makeMaintenance = Effect.gen(function* () {
   const repository = yield* Repository;
   const prompts = yield* Prompts;
   const paths = yield* Paths;
+  const { platform } = yield* DispatcherState;
   const { teardown } = yield* makeWorkspaces;
 
   /**
@@ -217,7 +233,7 @@ export const makeMaintenance = Effect.gen(function* () {
    * task is filed with the rendered title and instructions, and waits for the
    * author gate like any task.
    */
-  const fileOne = (project: string, schedule: Schedule) =>
+  const fileOne = (project: string, schedule: FilingSchedule) =>
     Effect.gen(function* () {
       const filed = yield* tracker.labeled(project, scheduleLabel(schedule.name));
       const since = filed.reduce<Date>(
@@ -251,13 +267,159 @@ export const makeMaintenance = Effect.gen(function* () {
     });
 
   /**
+   * Runs the command one clock schedule's firing owes, through the machine's
+   * heavy queue, in the project's checkout.
+   *
+   * The ledger (`schedule_firings`) decides whether this tick owes a firing:
+   * the latest cron slot the expression names at or before now, covered by a
+   * confirmed row, needs nothing; an unfinished row a live process holds is
+   * that process's firing; anything else is a slot to fire, a missed night
+   * included, once, for its latest slot. The row is written before the
+   * command starts and finished after, so a restart neither re-fires the slot
+   * nor skips it (`firingDue` in `src/schedule-firing.ts`).
+   *
+   * A passing firing files nothing. A failing one signs its output
+   * (`failureSignature`) and finds the schedule's failure task: an open task
+   * labeled `schedule:<name>` carrying the same `failure:` signature logs the
+   * run and moves on; any other failure files one task with the signature on
+   * it, so the same failing command keeps one task and a changed failure
+   * opens a new one.
+   */
+  const runOne = (project: Interpretation["projects"][number], schedule: RunSchedule) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const slot = slotAtOrBefore(schedule.every.cron, new Date(DateTime.toEpochMillis(now)));
+      if (slot === undefined) {
+        // The expression names no minute on any calendar, so it is never due;
+        // this is logged once per tick, not once per minute of scanning.
+        return yield* Effect.logWarning(
+          `the ${schedule.name} schedule of ${project.name} has no cron slot: ${schedule.every.cron}`,
+        );
+      }
+      const rows = yield* recentFirings(project.name, schedule.name).pipe(Effect.provide(store));
+      if (!firingDue(rows, slot.toISOString(), processAlive)) return;
+      const id = yield* startFiring({
+        project: project.name,
+        schedule: schedule.name,
+        slot: slot.toISOString(),
+        pid: process.pid,
+      }).pipe(Effect.provide(store));
+      const argv = ["sh", "-c", schedule.command];
+      const result = yield* withHeavySlot(
+        {
+          argv,
+          cwd: project.directory,
+          label: `schedule ${schedule.name}`,
+          runtime: runtimeDir(),
+          slots: readPolicy(paths.policy).pipe(
+            Effect.map(({ policy }) => policy.heavy.slots),
+            Effect.provideContext(platform),
+            Effect.orElseSucceed(() => 1),
+          ),
+          say: (text) => void Effect.runFork(Effect.logInfo(`${project.name}: ${text}`)),
+          record: (row) => recordHeavyRun(row).pipe(Effect.provide(store)),
+        },
+        (launch) => runCaptured(launch.wrap(argv), project.directory, launch.env),
+        (ran) => ran.code,
+      ).pipe(
+        // A run that never started (the queue refused, the shell is missing)
+        // is a failed firing, not a lost one: its record and its task are how
+        // the operator finds out.
+        Effect.catch((error) => Effect.succeed({ code: 1, output: String(error) })),
+      );
+      if (result.code === 0) {
+        yield* endFiring(id, 0, undefined, undefined).pipe(Effect.provide(store));
+        return yield* Effect.logInfo(`schedule ${schedule.name} of ${project.name} ran and passed`);
+      }
+      const signature = failureSignature(result.code, result.output);
+      const task = yield* fileFailure(project, schedule, signature, result.output).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(
+            `the ${schedule.name} schedule of ${project.name} failed and its task did not file: ${error}`,
+          ).pipe(Effect.as(undefined)),
+        ),
+      );
+      yield* endFiring(id, result.code, `${signature.exit}:${signature.key}`, task?.id).pipe(
+        Effect.provide(store),
+      );
+      yield* Effect.logWarning(
+        `schedule ${schedule.name} of ${project.name} failed (exit ${result.code})`,
+      );
+    });
+
+  /**
+   * The end of a run's output, as a failure task or log carries it: the last
+   * lines, each trimmed to a width a task body keeps readable. The head of a
+   * failure is the runner's banner; the failure itself is at the end.
+   */
+  const outputTail = (output: string, lines = 60, width = 400): string =>
+    output
+      .split("\n")
+      .slice(-lines)
+      .map((line) => (line.length > width ? `${line.slice(0, width)} …` : line))
+      .join("\n");
+
+  /**
+   * Files the failure task a failed firing owes, or logs on the open task the
+   * same failure already owns. The task's label carries the signature, which
+   * is what the next failed firing reads; the log carries the output.
+   */
+  const fileFailure = (
+    project: Interpretation["projects"][number],
+    schedule: RunSchedule,
+    signature: FailureSignature,
+    output: string,
+  ) =>
+    Effect.gen(function* () {
+      const label = failureLabel(`${signature.exit}:${signature.key}`);
+      const filed = yield* tracker.labeled(project.name, scheduleLabel(schedule.name));
+      const open = filed.filter((task) => task.status !== "done" && task.status !== "canceled");
+      const same = open.find((task) => task.labels.includes(label));
+      if (same !== undefined) {
+        yield* tracker.log(
+          same.id,
+          `foreman: the ${schedule.name} schedule failed the same way again (exit ${signature.exit}, signature ${signature.exit}:${signature.key}) at ${new Date().toISOString()}.\n\n${outputTail(output)}`,
+        );
+        yield* Effect.logInfo(
+          `schedule ${schedule.name} of ${project.name} failed again as ${scheduleLabel(schedule.name)} task ${same.id}`,
+        );
+        return same;
+      }
+      const detail =
+        signature.detail === undefined
+          ? "the output named no failing case, so the signature is the output's hash"
+          : `the first failing case is ${signature.detail}`;
+      const title =
+        signature.detail === undefined
+          ? `schedule ${schedule.name} failed (exit ${signature.exit})`
+          : `schedule ${schedule.name} failed: ${signature.detail}`.slice(0, 120);
+      const id = yield* tracker.add({
+        project: project.name,
+        title,
+        description: [
+          `The \`${schedule.name}\` schedule of ${project.name} runs \`sh -c "${schedule.command}"\` in ${project.directory} through the heavy queue, and its firing at the \`${schedule.every.cron}\` slot failed (exit ${signature.exit}). ${detail}.`,
+          "",
+          `The next firing that fails the same way (signature \`${signature.exit}:${signature.key}\`) logs on this task instead of filing another one; a different failure files its own task.`,
+          "",
+          "The run's output:",
+          "```",
+          outputTail(output),
+          "```",
+        ].join("\n"),
+        labels: [scheduleLabel(schedule.name), label, ...(schedule.labels ?? [])],
+      });
+      return { id };
+    });
+
+  /**
    * Fires every schedule of every open project the reading covers, after
    * settle. A paused project takes no step, schedules included.
    *
    * An intention is not work, and a schedule is the operator's intention to
-   * repeat a pattern: it files, and the filed task then waits for the author
-   * gate like any task. Nothing is held in memory between ticks, so a restart
-   * fires from the same world the last tick did.
+   * repeat a pattern: a filing schedule files, and the filed task then waits
+   * for the author gate like any task; a command schedule runs, through the
+   * heavy queue. Nothing but the command schedule's ledger is held between
+   * ticks, so a restart fires from the same world the last tick did.
    */
   const fire = Effect.fn("foreman.fire")(function* (current: Interpretation) {
     const { policy } = current;
@@ -265,10 +427,13 @@ export const makeMaintenance = Effect.gen(function* () {
       current.projects.filter((project) => !policy.projects[project.name]?.paused),
       (project) =>
         Effect.forEach(schedulesOf(policy, project.name), (schedule) =>
-          fileOne(project.name, schedule).pipe(
+          Effect.gen(function* () {
+            if (isRunSchedule(schedule)) yield* runOne(project, schedule);
+            else yield* fileOne(project.name, schedule);
+          }).pipe(
             Effect.catch((error) =>
               Effect.logWarning(
-                `the ${schedule.name} schedule of ${project.name} did not file: ${error}`,
+                `the ${schedule.name} schedule of ${project.name} did not fire: ${error}`,
               ),
             ),
           ),

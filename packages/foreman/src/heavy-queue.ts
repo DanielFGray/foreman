@@ -64,6 +64,8 @@ const alive = (pid: number): boolean => {
   }
 };
 
+export { alive as processAlive };
+
 const readText = (path: string): string | undefined => {
   try {
     return readFileSync(path, "utf8");
@@ -396,5 +398,53 @@ export const runInherited = (
   );
 
 const SIGNALS: Record<string, number> = { SIGHUP: 1, SIGINT: 2, SIGKILL: 9, SIGTERM: 15 };
+
+/**
+ * Runs `argv` capturing its output instead of inheriting the terminal, and
+ * returns the exit status and both streams joined. A caller that reads what a
+ * command said (a schedule's failure signature) takes this; one that shows
+ * the output live takes `runInherited`. An interrupt ends the command with
+ * SIGTERM, as `runInherited` does.
+ */
+export const runCaptured = (
+  argv: ReadonlyArray<string>,
+  cwd: string,
+  env: Readonly<Record<string, string>>,
+): Effect.Effect<{ readonly code: number; readonly output: string }, HeavyError> =>
+  Effect.acquireUseRelease(
+    Effect.try({
+      try: () =>
+        Bun.spawn([...argv], {
+          cwd,
+          env: { ...process.env, ...env },
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "pipe",
+        }),
+      catch: (cause) => new HeavyError({ detail: `cannot start ${argv[0]}: ${String(cause)}` }),
+    }),
+    (child) =>
+      Effect.promise(async () => {
+        const [stdout, stderr] = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+        ]);
+        const code = await child.exited;
+        return {
+          code: child.signalCode === null ? code : 128 + (SIGNALS[child.signalCode] ?? 0),
+          output: [stdout, stderr]
+            .filter((stream) => stream.trim() !== "")
+            .join("\n")
+            .trim(),
+        };
+      }),
+    (child) =>
+      Effect.promise(async () => {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGTERM");
+          await child.exited;
+        }
+      }),
+  );
 
 export type { HeavyView };
