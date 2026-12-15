@@ -236,6 +236,22 @@ describe("Repository", () => {
     expect((await git("rev-parse", "HEAD")).stdout.toString().trim()).toBe(before);
   });
 
+  // The end of the output is what a task quotes as the failure, so stderr
+  // written before the failing line must not land after it.
+  test("carries the verification's output in the order it was written", async () => {
+    await git("checkout", "-qb", "ordered");
+    await writeFile(join(directory, "ordered.txt"), "fine\n");
+    await git("add", "ordered.txt");
+    await git("commit", "-qm", "ordered work");
+    await git("checkout", "-q", "-");
+
+    const verify = "echo early warning >&2; sleep 0.2; echo the failing step; false";
+    expect(await merge(directory, "ordered", verify)).toMatchObject({
+      _tag: "Red",
+      target: "early warning\nthe failing step",
+    });
+  });
+
   // A red target holds the landing, and the hold releases itself: once the
   // target reads green again, the same branch re-merges and lands.
   test("a landing held by a red target lands once the target is green again", async () => {

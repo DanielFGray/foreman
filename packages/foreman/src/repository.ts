@@ -492,15 +492,17 @@ export class Repository extends Context.Service<Repository>()("Repository", {
               stderr: "pipe",
             }),
           );
-          const [ended, stdout, stderr] = yield* Effect.all(
+          // Both streams in the order they were written: a reader takes the
+          // end of this output as where the run failed, and stderr appended
+          // after stdout would put the first stage's warnings there instead.
+          const [ended, all] = yield* Effect.all(
             [
               process.exitCode.pipe(Effect.exit),
-              Stream.decodeText(process.stdout).pipe(Stream.mkString),
-              Stream.decodeText(process.stderr).pipe(Stream.mkString),
+              Stream.decodeText(process.all).pipe(Stream.mkString),
             ],
-            { concurrency: 3 },
+            { concurrency: 2 },
           );
-          const output = `${stdout}${stderr}`.trim();
+          const output = all.trim();
           // A signal death arrives as a failure of `exitCode` itself, not as
           // a code, so it is read here: killed is no verdict either.
           if (Exit.isFailure(ended)) {
