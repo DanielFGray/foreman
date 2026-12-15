@@ -36,7 +36,8 @@ import {
   waitStepOf,
 } from "./dispatcher/index.ts";
 import { AgentRole, Fleet, ROLE_ENV, terminalOf, untilDone } from "./fleet.ts";
-import { callerRunOf, isStaleWrite, latestRunOf, openRunOf } from "./run-fence.ts";
+import { callerRun, ignoreStale } from "./fenced-write.ts";
+import { openRunOf } from "./run-fence.ts";
 import { roundsOf } from "./lap.ts";
 import { callerReference, REF, Records } from "./records.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
@@ -625,12 +626,13 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
     // and names an exit on whichever agent run is open.
     const fromEnv = process.env[ROLE_ENV];
     const role = Schema.is(AgentRole)(fromEnv) ? fromEnv : undefined;
+    const caller = yield* callerRun;
     const named = yield* (yield* Dispatcher).exit(
       args.id,
       args.name,
       text === "" ? Option.none() : Option.some(text),
       role,
-      callerRunOf(process.env),
+      caller,
     );
     if (named._tag === "NoRun") {
       return yield* new Refused({
@@ -672,14 +674,16 @@ const wall = Command.make("wall", { id, reason: wallReason }, (args) =>
         detail: `foreman wall runs in an agent's terminal, whose launch sets ${ROLE_ENV}`,
       });
     }
+    const caller = yield* callerRun;
     const records = yield* Records;
-    const current = openRunOf((yield* records.show(args.id)).runs, fromEnv);
-    if (isStaleWrite(callerRunOf(process.env), current)) {
-      yield* Console.log(`${args.id}: usage wall ignored, its ${fromEnv} run has closed`);
-      return;
+    // A task with no open run of the role fails in the store, naming why. A
+    // caller that names its run lands only while that run is open, checked in
+    // the store's own write.
+    const written = yield* records.recordWall(args.id, fromEnv, args.reason, caller);
+    if (written === "stale" && caller !== undefined) {
+      const open = openRunOf((yield* records.show(args.id)).runs, fromEnv);
+      return yield* ignoreStale(args.id, "usage wall", caller, open);
     }
-    // A task with no open run of the role fails in the store, naming why.
-    yield* records.recordWall(args.id, fromEnv, args.reason);
     yield* Console.log(`${args.id}: usage wall recorded on the ${fromEnv} run`);
   }),
 ).pipe(
@@ -718,15 +722,18 @@ const usage = Command.make(
           detail: `foreman usage runs in an agent's terminal, whose launch sets ${ROLE_ENV}`,
         });
       }
+      const caller = yield* callerRun;
       const records = yield* Records;
-      const current = latestRunOf((yield* records.show(task)).runs, fromEnv);
-      if (isStaleWrite(callerRunOf(process.env), current)) {
-        yield* Console.log(
-          `${task}: usage ignored, it is not from the task's current ${fromEnv} run`,
-        );
-        return;
+      const written = yield* records.recordUsage(
+        task,
+        fromEnv,
+        { ...tokens, costUsd: cost },
+        caller,
+      );
+      if (written === "stale" && caller !== undefined) {
+        const open = openRunOf((yield* records.show(task)).runs, fromEnv);
+        return yield* ignoreStale(task, "token usage report", caller, open);
       }
-      yield* records.recordUsage(task, fromEnv, { ...tokens, costUsd: cost });
       yield* Console.log(`${task}: usage recorded on the ${fromEnv} run`);
     }),
 ).pipe(Command.withDescription("Record your run's tokens and cost; a harness plugin runs this"));

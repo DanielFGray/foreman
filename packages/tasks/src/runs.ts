@@ -559,33 +559,43 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      * role, and nothing else: settle decides how the run ends. A second report
      * replaces the first. Fails when no run of the role is open, so a report
      * never lands on another role's run.
+     *
+     * A caller that names the run it was launched for (`run`) writes only
+     * while that very run is open: the check and the write are one statement,
+     * so a run that replaced it between a read and this write is never
+     * touched. A write the fence refuses answers `"stale"` and changes nothing.
      */
-    const recordWall = (task: string, role: Role, reason: string) =>
+    const recordWall = (task: string, role: Role, reason: string, run?: number) =>
       Effect.gen(function* () {
         const changed = yield* sql`UPDATE runs SET wall = ${reason}
           WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
-                        AND ${ofRole(role)})
+                        AND ${ofRole(role)} AND (${run ?? null} IS NULL OR id = ${run ?? null}))
           RETURNING id`;
-        if (changed.length === 0)
-          return yield* new TaskError({ id: task, detail: `${task} has no open ${role} run` });
+        if (changed.length > 0) return "written" as const;
+        if (run !== undefined) return "stale" as const;
+        return yield* new TaskError({ id: task, detail: `${task} has no open ${role} run` });
       });
 
     /**
      * Writes a run's token counts and cost, as the harness's totals for the
-     * whole run, over any it reported before. It lands on the latest run of
-     * the role, open or closed: a harness reports after the agent's last
-     * turn, and settle may close the run first.
+     * whole run, over any it reported before. A caller that names no run lands
+     * on the latest run of the role, open or closed, as a person's shell does.
+     * A caller that names its run (`run`) lands only while that run is open,
+     * in the same statement, and a refused write answers `"stale"`: a harness
+     * total that arrives after its run closed is dropped.
      */
-    const recordUsage = (task: string, role: Role, usage: Usage) =>
+    const recordUsage = (task: string, role: Role, usage: Usage, run?: number) =>
       Effect.gen(function* () {
         const changed = yield* sql`UPDATE runs
           SET input_tokens = ${usage.input}, output_tokens = ${usage.output},
             reasoning_tokens = ${usage.reasoning}, cache_read_tokens = ${usage.cacheRead},
             cache_write_tokens = ${usage.cacheWrite}, actual_cost_usd = ${usage.costUsd}
-          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)})
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)}
+                        AND (${run ?? null} IS NULL OR (id = ${run ?? null} AND closed_at IS NULL)))
           RETURNING id`;
-        if (changed.length === 0)
-          return yield* new TaskError({ id: task, detail: `${task} has no ${role} run` });
+        if (changed.length > 0) return "written" as const;
+        if (run !== undefined) return "stale" as const;
+        return yield* new TaskError({ id: task, detail: `${task} has no ${role} run` });
       });
 
     /**

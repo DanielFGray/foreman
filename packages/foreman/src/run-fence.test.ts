@@ -1,19 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import type { Run } from "tasks";
-import { callerRunOf, isStaleWrite, latestRunOf, openRunOf, RUN_ENV } from "./run-fence.ts";
+import { callerRunOf, ignoredLine, isOpenRun, isStaleWrite, openRunOf, RUN_ENV } from "./run-fence.ts";
 
 const run = (id: number, role: Run["role"], open: boolean) => ({ id, role, open }) as Run;
 
 describe("callerRunOf", () => {
   test("reads the run id an agent was launched with", () => {
-    expect(callerRunOf({ [RUN_ENV]: "42" })).toBe(42);
+    expect(callerRunOf({ [RUN_ENV]: "42" })).toEqual({ _tag: "Named", run: 42 });
   });
 
-  test("a caller that names no run, or names something that is not a run id, names none", () => {
-    expect(callerRunOf({})).toBeUndefined();
-    expect(callerRunOf({ [RUN_ENV]: "" })).toBeUndefined();
-    expect(callerRunOf({ [RUN_ENV]: "0" })).toBeUndefined();
-    expect(callerRunOf({ [RUN_ENV]: "4x" })).toBeUndefined();
+  test("a caller that sets no run names none", () => {
+    expect(callerRunOf({})).toEqual({ _tag: "None" });
+  });
+
+  // A bad credential is never an unrestricted caller.
+  test("a value that is not a run id is malformed", () => {
+    for (const value of ["", "0", "4x", "1x", "-3", "1.5", " 2"]) {
+      expect(callerRunOf({ [RUN_ENV]: value })).toEqual({ _tag: "Malformed", value });
+    }
   });
 });
 
@@ -46,8 +50,18 @@ describe("run lookups by role", () => {
     expect(openRunOf(runs, "review")).toBeUndefined();
   });
 
-  test("the latest run of a role is its newest run, open or closed", () => {
-    expect(latestRunOf(runs, "author")).toBe(3);
-    expect(latestRunOf(runs, "review")).toBe(2);
+  test("a run is open only while it is open", () => {
+    expect(isOpenRun(runs, 3)).toBe(true);
+    expect(isOpenRun(runs, 1)).toBe(false);
+    expect(isOpenRun(runs, 9)).toBe(false);
+  });
+});
+
+describe("ignoredLine", () => {
+  test("names the write and the runs, and carries no text of the write", () => {
+    expect(ignoredLine("exit", 6, 7)).toBe("foreman: ignored the exit from run 6: the open run is 7");
+    expect(ignoredLine("log note", 6, undefined)).toBe(
+      "foreman: ignored the log note from run 6: the task has no open run",
+    );
   });
 });

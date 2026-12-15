@@ -291,6 +291,65 @@ describe("a reported token usage", () => {
   });
 });
 
+describe("a write that names its run", () => {
+  const usage = { input: 10, output: 5, reasoning: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
+
+  test("lands while that run is open", async () => {
+    const [wall, spent, row] = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const id = yield* runs.openRun(run({ work: "build" }));
+        return [
+          yield* runs.recordWall("ts-1", "author", "quota", id),
+          yield* runs.recordUsage("ts-1", "author", usage, id),
+          (yield* runs.recordsOf(["ts-1"]))[0]?.tokens,
+        ] as const;
+      }),
+    );
+    expect([wall, spent, row]).toEqual(["written", "written", Option.some(15)]);
+  });
+
+  test("changes nothing once the run closed, with or without a successor", async () => {
+    const [alone, replaced] = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const first = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.closeRun(first, { ending: "vanished" });
+        const alone = [
+          yield* runs.recordWall("ts-1", "author", "quota", first),
+          yield* runs.recordUsage("ts-1", "author", usage, first),
+        ];
+        const second = yield* runs.openRun(run({ work: "build" }));
+        const replaced = [
+          yield* runs.recordWall("ts-1", "author", "quota", first),
+          yield* runs.recordUsage("ts-1", "author", usage, first),
+          // The write that names the open run still lands.
+          yield* runs.recordUsage("ts-1", "author", usage, second),
+        ];
+        return [alone, replaced] as const;
+      }),
+    );
+    expect(alone).toEqual(["stale", "stale"]);
+    expect(replaced).toEqual(["stale", "stale", "written"]);
+  });
+
+  test("never reaches a replacement run, wherever the check and the write fall", async () => {
+    const rows = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const first = yield* runs.openRun(run({ work: "build" }));
+        // The caller read `first` as open; a replacement opens before it writes.
+        yield* runs.closeRun(first, { ending: "vanished" });
+        yield* runs.openRun(run({ work: "build" }));
+        yield* runs.recordWall("ts-1", "author", "quota", first);
+        yield* runs.recordUsage("ts-1", "author", usage, first);
+        return yield* runs.recordsOf(["ts-1"]);
+      }),
+    );
+    expect(rows.map((r) => r.tokens)).toEqual([Option.none(), Option.none()]);
+  });
+});
+
 describe("check runs", () => {
   const check = { project: "p", task: "ts-1", node: "lint", command: "bun run lint" } as const;
 

@@ -11,6 +11,9 @@ import {
   runsOfCommand,
 } from "./runs-commits.ts";
 import { Tracker } from "./tracker.ts";
+import { callerRun, ignoreStale } from "./fenced-write.ts";
+import { TASK_ENV } from "./fleet.ts";
+import { isOpenRun } from "./run-fence.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
 import { addToQueue, moveInQueue, removeFromQueue } from "./policy.ts";
 import { PublishedRow } from "./published-schema.ts";
@@ -301,11 +304,22 @@ const message = Argument.String("message").pipe(
  * Appends to a task's log in its project's tracker, which `ProjectTracker`
  * picks from the id. Agents log through this rather than the tracker's own
  * tool, so one prompt serves every tracker.
+ *
+ * An agent's note about its own task lands only while the run it was launched
+ * for is open; a closed run's note is dropped and an audit line takes its
+ * place. A note about another task is not the run's write and is never fenced.
  */
 export const logCommand = Command.make("log", { id, message }, (args) =>
   Effect.gen(function* () {
     const text = yield* prose(args.message);
     if (text.trim() === "") return yield* new Refused({ detail: "the message is empty" });
+    const caller = yield* callerRun;
+    if (caller !== undefined && args.id === process.env[TASK_ENV]) {
+      const { runs } = yield* (yield* Records).show(args.id);
+      if (!isOpenRun(runs, caller)) {
+        return yield* ignoreStale(args.id, "log note", caller, runs.findLast((run) => run.open)?.id);
+      }
+    }
     yield* (yield* Tracker).log(args.id, text.trim());
   }),
 ).pipe(Command.withDescription("Append to a task's log in its project's tracker"));

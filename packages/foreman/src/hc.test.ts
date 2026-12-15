@@ -160,6 +160,31 @@ describe("workersOf", () => {
     expect(worker!.state).toBe("working");
   });
 
+  // A hand author beside a finished dispatched review: the hand terminal holds
+  // only the author role, so the review stays the task's review.
+  test("a hand terminal stands in only for the role it holds", () => {
+    const review = terminal({
+      address: "t1",
+      state: "finished",
+      labels: { "fm.fleet": "foreman", "fm.task": "ts-1", "fm.role": "review", "fm.run": "42" },
+    });
+    const [worker, ...rest] = workersOf([review, byHand()]);
+    expect(rest).toEqual([]);
+    expect(worker!.owner).toBe("hand");
+    expect(worker!.roles.get("author")?.state).toBe("working");
+    expect(worker!.roles.has("review")).toBe(true);
+  });
+
+  test("a hand terminal beats a dispatched terminal of the same role", () => {
+    const author = terminal({
+      address: "t1",
+      state: "finished",
+      labels: { "fm.fleet": "foreman", "fm.task": "ts-1", "fm.role": "author", "fm.run": "7" },
+    });
+    const [worker] = workersOf([author, byHand()]);
+    expect(worker!.roles.get("author")?.address).toBe("t3");
+  });
+
   test("a finished hand terminal is not a worker", () => {
     expect(workersOf([byHand({ state: "finished" })])).toEqual([]);
   });

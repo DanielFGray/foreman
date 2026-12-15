@@ -696,6 +696,11 @@ const worktreeFor = (worktrees: ReadonlyArray<Worktree>, branch: string): Worktr
  * working the task, so the task reads as claimed. Hand terminals carry no
  * fleet label, so `Fleet` never acts on them.
  *
+ * A hand terminal stands in only for the role it holds. A role it does not
+ * hold keeps its foreman terminal, so a finished foreman review is still the
+ * task's review beside a hand author. A terminal carrying only `fm.task` is
+ * never taken for a dispatched one: that needs `fm.fleet`.
+ *
  * A role's state is its newest terminal's: `spawn` ends the spent ones after
  * the replacement starts, so for a moment both exist.
  */
@@ -709,12 +714,16 @@ export const workersOf = (all: ReadonlyArray<Terminal>): ReadonlyArray<Worker> =
   // live hand one.
   const handWorks = (task: string, mine: ReadonlyArray<Terminal>) =>
     !mine.some((terminal) => terminal.state === "live") && hand.has(task);
+  // The roles a hand terminal holds: its role label, or author when it has none.
+  const heldByHand = (terminals: ReadonlyArray<Terminal>) =>
+    new Set(terminals.map((terminal) => terminal.labels[ROLE] ?? "author"));
   return [
-    ...[...foreman].map(([task, mine]) =>
-      handWorks(task, mine)
-        ? workerOf(task, hand.get(task)!, "hand")
-        : workerOf(task, mine, "foreman"),
-    ),
+    ...[...foreman].map(([task, mine]) => {
+      if (!handWorks(task, mine)) return workerOf(task, mine, "foreman");
+      const held = heldByHand(hand.get(task)!);
+      const kept = mine.filter((terminal) => !held.has(terminal.labels[ROLE] ?? ""));
+      return workerOf(task, [...hand.get(task)!, ...kept], "hand");
+    }),
     ...[...hand]
       .filter(([task]) => !foreman.has(task))
       .map(([task, mine]) => workerOf(task, mine, "hand")),

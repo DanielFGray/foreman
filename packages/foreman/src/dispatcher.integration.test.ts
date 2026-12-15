@@ -1005,6 +1005,11 @@ describe("an exit from an agent's run", () => {
 
     expect(await exitForRun(world, task.id, "done", open.id + 1)).toEqual({ _tag: "NoRun" });
     expect(world.tasks.get(task.id)!.runs.find((run) => run.id === open.id)!.open).toBe(true);
+    // The refused write leaves an audit line naming the runs, and no exit.
+    expect(world.logs).toContainEqual([
+      task.id,
+      `foreman: ignored the exit from run ${open.id + 1}: the open run is ${open.id}`,
+    ]);
     expect(await exitForRun(world, task.id, "done", open.id)).toEqual({
       _tag: "Named",
       block: "author",

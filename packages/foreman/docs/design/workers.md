@@ -170,20 +170,29 @@ running agent to end.
 
 Each agent is launched for one run: the store id of the run foreman opened
 for it. The id reaches the agent twice: as the terminal's `fm.run` label, and
-as `FOREMAN_RUN` in its environment, which `foreman exit`, `foreman wall` and
-`foreman usage` read. A write that names a run changes nothing once that run
-is no longer the task's current one for the role (`isStaleWrite` in
-`src/run-fence.ts`):
+as `FOREMAN_RUN` in its environment, which `foreman exit`, `foreman wall`,
+`foreman usage` and `foreman log` read.
 
-- `exit` lands only on the open run, so an agent from a requeued run cannot end
-  the run that replaced it.
-- `usage` lands on the role's latest run, open or closed, so a late report from
-  a superseded run is dropped.
-- `wall` lands on the role's open run.
+A write that names a run changes nothing unless that run is open
+(`src/run-fence.ts`):
 
-A write with no `FOREMAN_RUN` (a person's shell, a hand-started agent) applies
-as before. A diagnostic intervention's agent is launched with no run, because
-none is recorded for it; its exits are refused as they always were.
+- `exit` lands on the open run of its role, and only if that run is the named one.
+- `wall` and `usage` land on the named run in the same store statement that
+  checks it is open, so a run that replaced it between a read and the write is
+  never touched. A harness total that arrives after its run closed is dropped.
+- `log` lands only for the agent's own task (`FOREMAN_TASK`). A note about
+  another task is not the run's write and is never fenced.
 
-Not fenced: `foreman log`, which writes a line to the task's log and no state,
-and the agents' own git pushes, which the agent rules forbid.
+Each refused write leaves one line in the task's log that names the write and
+the runs, never the write's text: `foreman: ignored the usage wall from run 1:
+the open run is 2`.
+
+A caller with no `FOREMAN_RUN` (a person's shell, a hand-started agent) writes
+as before. A `FOREMAN_RUN` that is not a whole positive number is refused, not
+read as no run. A diagnostic intervention's agent is launched with no run,
+because none is recorded for it.
+
+Not built: the agents' own pushes with a lease, and stopping a terminal whose
+`fm.run` is closed after a reconnect. Agents never push, and a correction
+round's author keeps a live pane after its run closes. Both wait on the remote
+machine work (the unknown-state rule and placement on a remote machine).
