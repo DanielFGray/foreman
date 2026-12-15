@@ -3,7 +3,7 @@ import { NO_SEATS, seatAt } from "../agent-rung.ts";
 import { type Item } from "../records.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
-import { authoredBy, directBase, landedCommit, reviewedBy } from "../lap.ts";
+import { authoredBy, directBase, landedCommit, reviewedBy, roleAtWork } from "../lap.ts";
 import {
   dirtyHoldsOf,
   isBusy,
@@ -190,7 +190,7 @@ export const dispatchFrom = (
         ownedByTask.get(task.id) ?? {
           task,
           worker: undefined,
-          kind: reviewedBy(task) ?? authoredBy(task),
+          kind: roleAtWork(task) === "review" ? reviewedBy(task) : authoredBy(task),
         },
     );
 

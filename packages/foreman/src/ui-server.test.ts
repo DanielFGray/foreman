@@ -122,6 +122,7 @@ const fakeFleet = Layer.succeed(
     spawn: () => Effect.fail(new FleetError({ operation: "spawn", detail: "unused" })),
     roster: Effect.succeed([] as ReadonlyArray<Worker>),
     awaitTurn: () => Effect.void,
+    sessionOf: () => Effect.succeedNone,
     say: () => Effect.void,
     screen: () => Effect.succeedNone,
     preview: () => Effect.succeed("preview"),
@@ -148,7 +149,6 @@ const testSettings = Layer.succeed(
     debounce: 200,
     minGap: 1000,
     staleAfter: 24,
-    coachWindow: 60,
     stallGrace: 5,
     idleGrace: 10,
     landedWindow: 7,
@@ -801,7 +801,7 @@ describe("UiContract over a WebSocket", () => {
       stepped("ts-ws", [
         startOf("ts-ws", "author"),
         { _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() },
-        { _tag: "HandedOff", tip: "c1" },
+        { _tag: "HandedOff", role: "author", tip: "c1" },
       ]),
     );
     const port = freePort();
@@ -838,7 +838,7 @@ describe("UiContract over a WebSocket", () => {
           yield* stepped("ts-ws", [
             startOf("ts-ws", "review", "c1"),
             { _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() },
-            { _tag: "HandedOff", tip: "c1" },
+            { _tag: "HandedOff", role: "review", tip: "c1" },
           ]);
           // More events than the replay holds land between the approval and the landing.
           yield* dispatchAndStop("ts-busy", 51);

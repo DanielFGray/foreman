@@ -75,21 +75,26 @@ the way to choose one from facts alone.
 **Land and done.** A land and a done have no exits. A conflict or a broken
 verification is a process outcome of the land, not an exit.
 
-**Correction rounds are not an exit.** A reviewer sends a correction to the live
-author with `foreman correct` inside its review run. The author stays live while
-it fixes, so the round does not move the task. The limit is `MAX_ROUNDS` in
-`src/commands.ts`, which is two.
+**A correction round is a run, not an exit.** A reviewer sends mechanical
+findings with `foreman correct`. Foreman opens a new author run (work
+`correction`) in a new terminal that resumes the author's harness session, and
+the reviewer's run stays open. The round's author names `done` when it has fixed
+the findings. That exit ends the round's run only: it never places the task, so
+the task stays at its review, and the reviewer names its own exit on the tip the
+round left. The limit is `MAX_ROUNDS` in `src/lap.ts`, which is two, and it is
+the count of the lap's correction runs.
 
 ## Rules
 
 1. **One exit per run.** An agent names exactly one exit, with `foreman exit
 <task> <name>`, or none. A second `foreman exit` in the same run takes the
    place of the first. A name the block does not declare is refused, and the refusal lists the
-   declared names. The exit ends the open run of the caller's own role: the
+   declared names. The exit ends the newest open run of the caller's own role: the
    spawn sets `FOREMAN_ROLE` in the agent's environment, and `foreman exit`
-   refuses when the task's open run belongs to the other role. So an author
-   answering a correction round cannot end the reviewer's run. A caller with no
-   `FOREMAN_ROLE` (a person's shell) names the exit on the open agent run.
+   refuses when the caller's role has no open run. A reviewer's run and an
+   author's correction round are open together, and each ends only with its own
+   exit. A caller with no `FOREMAN_ROLE` (a person's shell) names the exit on the
+   newest open agent run.
 2. **An exit records the commit it was named on.** `foreman exit` reads the
    task's tip by its route (the branch tip, or the checkout's HEAD on a direct
    route). It writes the exit, the commit and any charged rung in one

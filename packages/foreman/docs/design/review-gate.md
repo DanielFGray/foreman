@@ -71,12 +71,16 @@ tests and runs only those covering the code it touched. The review prompt's work
 the project's `scripts/verify` into the prompt; a project with none has no landing
 gate, and there the full run is the reviewer's after all.
 
-**Two correction rounds, counted.** A reviewer sends mechanical findings to the
-live author with `foreman correct`, which refuses a third round and counts each
-round on the lap's author run. The count belongs to one author, not the task, so
-a new author run starts at zero. An independent second look before approving is
-asked for in the review prompt and is not enforced: whether a finding is real is
-judgement, so foreman asks for it in prose and records nothing about it.
+**Two correction rounds, counted.** A reviewer sends mechanical findings with
+`foreman correct`, which refuses a third round. A round is an author run of its
+own (work `correction`) in a new terminal that resumes the author's harness
+session; the reviewer's run stays open while it works. The round's author names
+`done` after it fixes, which ends the round's run and places no task. The count
+is the lap's correction runs, so a new author starts at zero. A round is judged
+like any author run: it stalls, walls or vanishes on its own pane, whatever the
+reviewer's pane does. An independent second look before approving is asked for in
+the review prompt and is not enforced: whether a finding is real is judgement, so
+foreman asks for it in prose and records nothing about it.
 
 **A reviewer that stops without naming an exit is the reviewer's failure, not the
 author's.** The task stays `in_progress` at its review step, and its review run

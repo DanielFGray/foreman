@@ -26,7 +26,7 @@ import { Records } from "./records.ts";
 import { Tracker } from "./tracker.ts";
 import { type RunEvent, stepOf } from "./run-step.ts";
 import { newRunFor } from "./run-record.ts";
-import { authorRun, authorDone, reviewRun } from "./task-fixture.ts";
+import { authorRun, authorDone, reviewRun, roundRun } from "./task-fixture.ts";
 import { scratchStore, spendsUnder } from "./scratch-store.ts";
 
 const store = scratchStore();
@@ -119,15 +119,19 @@ describe("a task's lap", () => {
     expect(reviewedBy({ runs: cleared })).toBeUndefined();
   });
 
-  test("the author is the latest author run, and rounds are counted on it", () => {
+  test("the author is the latest lap author run, and rounds are the lap's correction runs", () => {
     const runs = [
       authorDone("low", "c1"),
       reviewRun("mid", { open: false, ending: "returned", commit: "c1" }),
-      authorRun("high", { rounds: 1 }),
+      authorRun("high"),
+      roundRun("high", { open: false, ending: "done" }),
     ];
 
     expect(authoredBy({ runs })).toBe("high");
     expect(roundsOf({ runs })).toBe(1);
+    expect(roundsOf({ runs: [...runs, roundRun("high")] })).toBe(2);
+    // a new author starts a new lap with no rounds
+    expect(roundsOf({ runs: [...runs, authorRun("top")] })).toBe(0);
     expect(authoredBy({ runs: [] })).toBeUndefined();
     expect(roundsOf({ runs: [reviewRun("mid")] })).toBe(0);
   });

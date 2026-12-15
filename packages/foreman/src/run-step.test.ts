@@ -121,19 +121,19 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
   "approved and landed": [
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     reviewOn("dear", "c1"),
     fixed({ _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "review", tip: "c1" }),
     fixed({ _tag: "Landed" }),
   ],
   "landed on a route that goes on, then completed at a done": [
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     reviewOn("dear", "c1"),
     fixed({ _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "review", tip: "c1" }),
     (id) => ({
       _tag: "Landed",
       onward: {
@@ -150,7 +150,7 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
   "returned with findings that fail the author": [
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     reviewOn("dear", "c1"),
     fixed({ _tag: "ExitNamed", exit: "returned", commit: "c1", notes: Option.none() }),
     fixed({ _tag: "ReviewReturned" }),
@@ -159,10 +159,10 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
   "an operator sends an approved task back to its author": [
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     reviewOn("dear", "c1"),
     fixed({ _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "review", tip: "c1" }),
     (id) => sentBack(id, "c1", "the migration drops a column"),
     authorOn("dear"),
   ],
@@ -178,7 +178,7 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
   "a stalled reviewer with no reviewer left parks": [
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     reviewOn("dear", "c1"),
     fixed({ _tag: "Stalled", role: "review", who: "reviewer dear" }),
   ],
@@ -187,14 +187,14 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
     fixed({ _tag: "Walled", role: "author" }),
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     reviewOn("dear", "c1"),
     fixed({ _tag: "Walled", role: "review" }),
   ],
   "checks pass, then fail back to the queue": [
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     (id) => checked(id, "passed", "c1"),
     (id) => checked(id, "failed", "c1"),
   ],
@@ -206,7 +206,7 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
   "a landing that conflicts, breaks, and is climbed by hand": [
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     fixed({ _tag: "Conflicted" }),
     authorOn("cheap"),
     fixed({ _tag: "Broke" }),
@@ -360,10 +360,10 @@ describe("applyRow agrees with the store", () => {
     const events: ReadonlyArray<RunEvent> = [
       authorOn("cheap")(id),
       { _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() },
-      { _tag: "HandedOff", tip: "c1" },
+      { _tag: "HandedOff", role: "author", tip: "c1" },
       reviewOn("dear", "c1")(id),
-      { _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() },
-      { _tag: "HandedOff", tip: "c1" },
+      { _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none(), role: "review" },
+      { _tag: "HandedOff", role: "review", tip: "c1" },
     ];
     for (const event of events) {
       const stored = await run((records) => records.show(id));

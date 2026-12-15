@@ -1,16 +1,16 @@
 import { Effect, Option, SubscriptionRef } from "effect";
 import { type AgentRole, type CloseOptions, labelFor, Fleet } from "../fleet.ts";
 import { dispatchable as dispatchableRungs } from "../ladder.ts";
-import { Prompts } from "../prompt.ts";
+import { Prompts, roundPrompt } from "../prompt.ts";
 import { agentLog, type DiagnosticIntent, type Item, isOnboarding, Records } from "../records.ts";
 import { Paths } from "../paths.ts";
 import { openAgentOf } from "../run-step.ts";
 import { handsOn, isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
-import { reviewedBy } from "../lap.ts";
-import { newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
+import { lapAuthor, MAX_ROUNDS, reviewedBy, roundsOf } from "../lap.ts";
+import { freeSlots, newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
 import { Tracker } from "../tracker.ts";
-import { killLogLine, makeAgents, runFor, spawnAs } from "./agents.ts";
+import { freshSession, killLogLine, makeAgents, runFor, spawnAs } from "./agents.ts";
 import type { Authored, InterventionTarget, Unreviewed } from "./model.ts";
 import type { Climbing } from "./fleet-state.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -139,6 +139,71 @@ export const makeCommands = Effect.gen(function* () {
         });
       }),
 
+    /**
+     * Sends the lap's author one correction round: a run of its own, in a new
+     * terminal that resumes the author's harness session. A harness whose
+     * session could not be found starts fresh and is told to read the
+     * worktree and the task log. The reviewer's run stays open; the round's
+     * exit, stall, wall or vanish is judged as any author run's.
+     */
+    correct: (id: string, findings: string) =>
+      commanded(
+        Effect.gen(function* () {
+          const task = yield* records.show(id);
+          if (reviewedBy(task) === undefined) return { _tag: "NoReview" } as const;
+          if (roundsOf(task) >= MAX_ROUNDS) return { _tag: "Limit", max: MAX_ROUNDS } as const;
+          const { current } = yield* readWorld;
+          const first = Option.getOrUndefined(lapAuthor(task));
+          const pipeline = runningPipeline(current.pipelines, task.project);
+          // One round at a time: a second author terminal would edit over the first.
+          if (openAgentOf(pipeline, task, "author") !== undefined) {
+            return { _tag: "RoundOpen" } as const;
+          }
+          if (freeSlots(current) <= 0) return { _tag: "Full" } as const;
+          const block = pipeline?.nodes.find(
+            (node) => first !== undefined && Option.contains(first.node, node.id),
+          );
+          const seats = yield* seatsNow;
+          const rung = seats.ladder.find(
+            (candidate) => first !== undefined && Option.contains(first.rung, candidate.name),
+          );
+          const worker = current.workers.find((candidate) => candidate.task === id);
+          if (
+            first === undefined ||
+            block?.kind !== "agent" ||
+            rung === undefined ||
+            worker === undefined
+          ) {
+            return { _tag: "NoAuthor" } as const;
+          }
+          const resume = Option.getOrUndefined(first.session);
+          const exit =
+            block.exits.find((candidate) => Option.contains(first.ending, candidate.id)) ??
+            block.exits[0];
+          const prompt = roundPrompt({
+            task: id,
+            findings,
+            exit: exit?.name ?? "done",
+            resumed: resume !== undefined,
+          });
+          const agent = yield* fleet.spawn(worker, { ...spawnAs(rung, prompt, "author"), resume });
+          yield* record(
+            task,
+            {
+              _tag: "RoundStarted",
+              run: runFor(task, rung, block, undefined, undefined, resume, true),
+            },
+            pipeline,
+          ).pipe(Effect.tapError(() => fleet.stop(worker, "author").pipe(Effect.ignore)));
+          yield* records.countRound(id);
+          yield* tracker.log(
+            id,
+            `foreman: correction round ${roundsOf(task) + 1} sent to ${rung.name} (${agent.model ?? rung.model ?? rung.harness}), ${resume === undefined ? "a fresh session: no session to resume" : "resuming its session"}.`,
+          );
+          return { _tag: "Started", fresh: resume === undefined } as const;
+        }),
+      ),
+
     /** Starts a fresh agent on a task whose worker vanished. */
     retry: (task: Item) =>
       commanded(
@@ -173,11 +238,15 @@ export const makeCommands = Effect.gen(function* () {
           // a retry re-adopts the same directory with its edits instead of
           // losing them.
           const { worker, prompt } = yield* authorWorkspace(task, project, block);
-          const agent = yield* fleet.spawn(worker, spawnAs(rung, prompt, "author"));
+          const session = freshSession(rung);
+          const agent = yield* fleet.spawn(worker, spawnAs(rung, prompt, "author", session));
           // The vanished author's run is still open; the new author starts a new lap.
           yield* record(
             task,
-            { _tag: "AuthorReplaced", run: runFor(task, rung, block) },
+            {
+              _tag: "AuthorReplaced",
+              run: runFor(task, rung, block, undefined, undefined, session),
+            },
             undefined,
           );
           yield* tracker.log(task.id, agentLog("author", rung, agent));
@@ -298,18 +367,17 @@ export const makeCommands = Effect.gen(function* () {
      * The name must be one the block of that run declares; otherwise nothing
      * is written and the answer lists the declared names. The exit records
      * the task's tip as its route reads it (the branch tip, or the checkout's
-     * HEAD on a direct route), so a correction round needs no special case:
-     * the reviewer names its exit after the round, on the tip the round left. The
-     * status move is the one the exit's wire implies: a return to the queue
+     * HEAD on a direct route), so the reviewer's exit after a correction round
+     * is named on the tip the round left. The status move is the one the exit's wire implies: a return to the queue
      * reopens the task, and settle releases it; a wire to another block leaves
      * the status alone — the task stays `in_progress` and placement reads the
      * step from the exit. The notes are stored on the run and replace any the
      * run's earlier exit carried.
      *
-     * An agent names its role, and its exit lands only on the open run of that
-     * role: while a reviewer's run is open, the author's pane answering a
-     * correction round has no run of its own, and an exit it names must not
-     * end the reviewer's.
+     * An agent names its role, and its exit lands on the newest open run of
+     * that role: a reviewer's run and the author's correction round are open
+     * together, and each ends only with its own exit. A caller with no role
+     * names it on the newest open agent run.
      *
      * An author may not hand on a branch that no longer merges into its
      * target: an exit whose route reaches a review or a land (`handsOn`) is
@@ -326,10 +394,8 @@ export const makeCommands = Effect.gen(function* () {
             (yield* SubscriptionRef.get(state)).pipelines,
             task.project,
           );
-          const open = openAgentOf(pipeline, task);
-          if (open === undefined || (role !== undefined && role !== open.run.role)) {
-            return { _tag: "NoRun" } as const;
-          }
+          const open = openAgentOf(pipeline, task, role);
+          if (open === undefined) return { _tag: "NoRun" } as const;
           const { block } = open;
           const exit = block.exits.find((candidate) => candidate.name === name);
           if (exit === undefined) {
@@ -355,7 +421,11 @@ export const makeCommands = Effect.gen(function* () {
             project && open.run.role === "author"
               ? yield* rangeOf(task, project, commit)
               : undefined;
-          yield* record(task, { _tag: "ExitNamed", exit: exit.id, commit, notes, range }, pipeline);
+          yield* record(
+            task,
+            { _tag: "ExitNamed", exit: exit.id, commit, notes, range, role },
+            pipeline,
+          );
           return { _tag: "Named", block: block.id, commit } as const;
         }),
       ),

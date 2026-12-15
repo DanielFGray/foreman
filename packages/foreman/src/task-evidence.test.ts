@@ -64,6 +64,8 @@ describe("verdictsOf", () => {
         id,
         task: "t",
         role,
+        work: role === "review" ? "review" : "build",
+        session: Option.none(),
         rung: Option.some(`r${id}`),
         node: Option.none(),
         commit: Option.some(`c${id}`),

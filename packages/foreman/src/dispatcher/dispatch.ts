@@ -11,7 +11,7 @@ import { pacedSeats, walledSeats } from "../quota.ts";
 import { Repository } from "../repository.ts";
 import { type Seats } from "../reviewers.ts";
 import { Tracker } from "../tracker.ts";
-import { instrumentRun, runFor, spawnAs } from "./agents.ts";
+import { freshSession, instrumentRun, runFor, spawnAs } from "./agents.ts";
 import type { Dispatchable } from "./dispatch-plan.ts";
 import { DispatcherState, makeFailures } from "./state.ts";
 import { type Authored, breakEndFor, noAuthorBlock, noSeat, type Park } from "./model.ts";
@@ -230,9 +230,10 @@ export const makeDispatch = Effect.gen(function* () {
     // A task on the operator's branch has no branch to diff against, so its
     // author run records where the checkout stood when it started.
     const base = workspace === "none" ? yield* repository.head(project.directory) : undefined;
+    const session = freshSession(rung);
     yield* record(
       task,
-      { _tag: "AuthorStarted", run: runFor(task, rung, block, undefined, base) },
+      { _tag: "AuthorStarted", run: runFor(task, rung, block, undefined, base, session) },
       undefined,
     );
     const agent = yield* instrumentRun(
@@ -240,7 +241,7 @@ export const makeDispatch = Effect.gen(function* () {
       rung,
       "author",
       seats.ladder,
-      fleet.spawn(worker, spawnAs(rung, prompt, "author")).pipe(
+      fleet.spawn(worker, spawnAs(rung, prompt, "author", session)).pipe(
         // The agent never started, so the claim would strand the task until
         // the stale sweep noticed, and its run never happened. Hand both back
         // immediately instead.
@@ -370,9 +371,10 @@ export const makeDispatch = Effect.gen(function* () {
     const base =
       (yield* routeOf(task)) === "none" ? yield* repository.head(project.directory) : undefined;
 
+    const session = freshSession(rung);
     yield* record(
       task,
-      { _tag: "AuthorStarted", run: runFor(task, rung, block, undefined, base) },
+      { _tag: "AuthorStarted", run: runFor(task, rung, block, undefined, base, session) },
       undefined,
     );
     const agent = yield* instrumentRun(
@@ -381,7 +383,7 @@ export const makeDispatch = Effect.gen(function* () {
       "author",
       seats.ladder,
       fleet
-        .spawn(worker, spawnAs(rung, prompt, "author"))
+        .spawn(worker, spawnAs(rung, prompt, "author", session))
         .pipe(Effect.tapError(() => records.abandon(task, "author"))),
     );
     yield* tracker.log(task.id, agentLog("author", rung, agent));

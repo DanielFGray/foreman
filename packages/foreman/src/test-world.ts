@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,6 +38,7 @@ export const openWorld = (): World => {
   const id = randomBytes(5).toString("hex");
   const scratch = mkdtempSync(join(tmpdir(), `foreman-test-${id}-`));
   for (const dir of ["tmp", "config", "data", "state"]) mkdirSync(join(scratch, dir));
+  writeFileSync(gitConfigOf(scratch), WORLD_GIT_CONFIG);
   return { id, session: `test-${id}`, scratch, volumesBefore };
 };
 
@@ -49,7 +50,19 @@ export const worldEnvironment = (world: World): Environment => ({
   XDG_CONFIG_HOME: join(world.scratch, "config"),
   XDG_DATA_HOME: join(world.scratch, "data"),
   XDG_STATE_HOME: join(world.scratch, "state"),
+  GIT_CONFIG_GLOBAL: gitConfigOf(world.scratch),
+  GIT_CONFIG_NOSYSTEM: "1",
 });
+
+/**
+ * The only git config a run reads. The operator's global and system configs
+ * can run hooks on every commit (`hook.<name>.event`), and a hook that cannot
+ * start inside the world refuses each commit a test makes. Scratch repos need
+ * only an identity to commit.
+ */
+const WORLD_GIT_CONFIG = "[user]\n\tname = foreman test\n\temail = test@example.com\n";
+
+const gitConfigOf = (scratch: string): string => join(scratch, "gitconfig");
 
 /** Sets the variables of `env` in this process, removing the ones it marks undefined. */
 export const applyEnvironment = (env: Environment): void => {

@@ -371,7 +371,7 @@ export const handedOff = <T extends Pretend>(
 ): T => {
   const settled: RunEvent =
     exit?.to !== QUEUE
-      ? { _tag: "HandedOff", tip: task.tip }
+      ? { _tag: "HandedOff", role: node.role, tip: task.tip }
       : node.role === "review"
         ? { _tag: "ReviewReturned" }
         : { _tag: "Requeued" };

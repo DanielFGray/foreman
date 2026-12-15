@@ -19,7 +19,6 @@ const settingsWith = (otlpEndpoint: string) =>
     debounce: 200,
     minGap: 1000,
     staleAfter: 24,
-    coachWindow: 60,
     stallGrace: 5,
     idleGrace: 10,
     landedWindow: 7,

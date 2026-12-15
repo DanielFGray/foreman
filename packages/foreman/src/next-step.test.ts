@@ -159,13 +159,6 @@ const PHASES: ReadonlyArray<{
     at: "review waiting via review-gate",
   },
   {
-    phase: "ReviewExpired",
-    after: "the author's pane stopped",
-    task: task("in_progress", {}, [authorDone("cheap", "c1")]),
-    step: "review",
-    at: "review waiting via review-gate",
-  },
-  {
     phase: "ReviewStopped",
     after: "the review run ended without a verdict, a rung left",
     task: task("in_progress", {}, [authorDone("cheap", "c1"), stoppedReview("cheap")]),

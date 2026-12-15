@@ -15,18 +15,24 @@ import type {
   Run,
   VerdictRun,
 } from "tasks";
-import { authoredBy, lapOf, reviewedBy, reviewFailedBy } from "./lap.ts";
+import { authoredBy, isRound, lapOf, reviewedBy, reviewFailedBy } from "./lap.ts";
 import { authorFor, type Choice, type Ladder, levelSpent, levelPeers } from "./ladder.ts";
 import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts";
 import type { AgentNode, CommandNode, Exit, Pipeline } from "./pipeline.ts";
 import { exitAt, QUEUE } from "./pipeline.ts";
 import { attemptsOf, failuresOf, isResearch, type Item, type TaskStatus } from "./records.ts";
 import { type FeedLine, oneLine } from "./fleet-events.ts";
+import type { AgentRole } from "./fleet.ts";
 
 /** What happened to a task: what the dispatcher observed, or what the tracer pretends. */
 export type RunEvent =
   /** An author starts at its block: the task is claimed and its run opens. */
   | { readonly _tag: "AuthorStarted"; readonly run: NewRunInput }
+  /**
+   * The lap's author starts a correction round: a run of its own, opened while
+   * the reviewer that sent the findings stays open. The task keeps its status.
+   */
+  | { readonly _tag: "RoundStarted"; readonly run: NewRunInput }
   /** A new author replaces one whose pane vanished, whose run ends `vanished`. */
   | { readonly _tag: "AuthorReplaced"; readonly run: NewRunInput }
   /**
@@ -51,13 +57,18 @@ export type RunEvent =
       readonly notes: Option.Option<string>;
       /** What an author's exit leaves: its commits, fork point to tip. Absent for a reviewer's. */
       readonly range?: CommitRangeInput | undefined;
+      /** The caller's role: the exit lands on its own open run, whichever is newest. */
+      readonly role?: AgentRole | undefined;
     }
   /**
    * The pane of an agent that named an exit is idle: its exit is charged and
-   * its runs close, an author that named none at the task's tip.
+   * its run closes, an author's that named none at the task's tip. Only the
+   * run of `role` closes: a correction round's author hands off while the
+   * reviewer that sent it is still reading.
    */
   | {
       readonly _tag: "HandedOff";
+      readonly role: AgentRole;
       readonly tip: string | undefined;
       readonly range?: CommitRangeInput | undefined;
     }
@@ -148,6 +159,8 @@ export interface Row {
         readonly commit: string | undefined;
         readonly notes: Option.Option<string>;
         readonly range?: CommitRangeInput | undefined;
+        /** The role of the run it is named on; absent, the newest open agent run. */
+        readonly role?: AgentRole | undefined;
       }
     | undefined;
   /** A check run, written closed. */
@@ -199,6 +212,8 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
   switch (event._tag) {
     case "AuthorStarted":
       return step({ move: "claim", open: event.run });
+    case "RoundStarted":
+      return step({ open: event.run });
     case "AuthorReplaced":
       return step({ move: "claim", close: { author: "vanished" }, open: event.run });
     case "ReviewStarted":
@@ -215,9 +230,17 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
       return named(task, event, rules);
     case "HandedOff":
       return adding(
-        exitCharge(task, openAgentOf(rules.pipeline, task)?.run.rung ?? Option.none(), rules),
+        exitCharge(
+          task,
+          openAgentOf(rules.pipeline, task, event.role)?.run.rung ?? Option.none(),
+          rules,
+          event.role,
+        ),
         {
-          close: { author: "done", review: "stopped", commit: event.tip, range: event.range },
+          close:
+            event.role === "author"
+              ? { author: "done", commit: event.tip, range: event.range }
+              : { review: "stopped" },
         },
       );
     case "ReviewReturned":
@@ -289,7 +312,8 @@ export const applyRow = <
 export const stoppedAt = (
   pipeline: Pipeline | undefined,
   task: Pick<Item, "runs">,
-): "retry" | "park" => openAgentOf(pipeline, task)?.block.stopped ?? "retry";
+  role?: AgentRole,
+): "retry" | "park" => openAgentOf(pipeline, task, role)?.block.stopped ?? "retry";
 
 /**
  * The exit the agent of the task's open run named, as the drawing declares it:
@@ -298,17 +322,28 @@ export const stoppedAt = (
 export const openExitOf = (
   pipeline: Pipeline | undefined,
   task: Pick<Item, "runs">,
+  role?: AgentRole,
 ): Exit | undefined => {
-  const open = openAgentOf(pipeline, task);
+  const open = openAgentOf(pipeline, task, role);
   return open?.block.exits.find((exit) => Option.contains(open.run.ending, exit.id));
 };
 
-/** The task's open agent run and its block in the drawing, while that block is still an agent. */
+/**
+ * The task's open agent run and its block in the drawing, while that block is
+ * still an agent: the newest, or the newest of `role` when it is given (a
+ * reviewer's run and the author's correction round are open together).
+ */
 export const openAgentOf = (
   pipeline: Pipeline | undefined,
   task: Pick<Item, "runs">,
+  role?: AgentRole,
 ): { readonly run: Run; readonly block: AgentNode } | undefined => {
-  const run = task.runs.findLast((candidate) => candidate.open && candidate.role !== "check");
+  const run = task.runs.findLast(
+    (candidate) =>
+      candidate.open &&
+      candidate.role !== "check" &&
+      (role === undefined || candidate.role === role),
+  );
   const block = pipeline?.nodes.find(
     (node) => run !== undefined && Option.contains(run.node, node.id),
   );
@@ -367,18 +402,28 @@ const named = (
   event: Extract<RunEvent, { _tag: "ExitNamed" }>,
   rules: StepRules,
 ): RunStep => {
-  const exit = openAgentOf(rules.pipeline, task)?.block.exits.find(
+  const exit = openAgentOf(rules.pipeline, task, event.role)?.block.exits.find(
     (candidate) => candidate.id === event.exit,
   );
   return step({
-    exit: { ending: event.exit, commit: event.commit, notes: event.notes, range: event.range },
+    exit: {
+      ending: event.exit,
+      commit: event.commit,
+      notes: event.notes,
+      range: event.range,
+      role: event.role,
+    },
     move: exit?.to === QUEUE ? "reopen" : undefined,
   });
 };
 
 /** Charges what the exit the open agent run named says, `self` being `rung`. */
-const exitCharge = (task: Stepping, rung: Option.Option<string>, rules: StepRules): RunStep =>
-  charge(task, openExitOf(rules.pipeline, task)?.fails, rung, rules);
+const exitCharge = (
+  task: Stepping,
+  rung: Option.Option<string>,
+  rules: StepRules,
+  role?: AgentRole,
+): RunStep => charge(task, openExitOf(rules.pipeline, task, role)?.fails, rung, rules);
 
 /**
  * An agent idle past the stall grace with no exit: parked when its block says
@@ -400,7 +445,7 @@ const stalled = (
       park: `${stop} while its branch conflicts with its target in ${event.conflicts.join(", ")}`,
     });
   }
-  if (stoppedAt(rules.pipeline, task) === "park") {
+  if (stoppedAt(rules.pipeline, task, event.role) === "park") {
     return step({
       ...releasing({ author: "stopped", review: "stopped" }),
       park: `${stop}, and its block parks such a task`,
@@ -468,6 +513,8 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
             id: nextId(named),
             task: task.id,
             role: "review" as const,
+            work: "review" as const,
+            session: Option.none(),
             rung: Option.none(),
             node: Option.some(verdict.node),
             commit: Option.some(verdict.commit),
@@ -489,6 +536,8 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
             id: nextId(judged),
             task: task.id,
             role: "check" as const,
+            work: "check" as const,
+            session: Option.none(),
             rung: Option.none(),
             node: Option.some(row.check.node),
             commit: Option.some(row.check.commit),
@@ -508,6 +557,8 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
       id: nextId(checked),
       task: task.id,
       role: "land",
+      work: "land",
+      session: Option.none(),
       rung: Option.none(),
       node: Option.some(row.landing.node),
       commit: Option.some(row.landing.commit),
@@ -524,7 +575,10 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
 
 /** Writes the exit and its commit on the newest open agent run. */
 const namedExit = (runs: ReadonlyArray<Run>, exit: NonNullable<Row["exit"]>) => {
-  const open = runs.findLast((run) => run.open && run.role !== "check");
+  const open = runs.findLast(
+    (run) =>
+      run.open && run.role !== "check" && (exit.role === undefined || run.role === exit.role),
+  );
   return runs.map((run) =>
     run === open
       ? {
@@ -546,6 +600,8 @@ const opened = (task: Stepping, runs: ReadonlyArray<Run>, open: NewRunInput | un
           id: nextId(runs),
           task: task.id,
           role: open.work === "review" ? ("review" as const) : ("author" as const),
+          work: open.work,
+          session: Option.fromNullishOr(open.session),
           rung: Option.fromNullishOr(open.rung),
           node: Option.some(open.node),
           commit: Option.fromNullishOr(open.commit),
@@ -562,7 +618,7 @@ const opened = (task: Stepping, runs: ReadonlyArray<Run>, open: NewRunInput | un
 /** Marks the newest author run landed, when it has closed. */
 const landed = (runs: ReadonlyArray<Run>, land: Row["land"]) => {
   if (land === undefined) return runs;
-  const author = runs.findLast((run) => run.role === "author");
+  const author = runs.findLast((run) => run.role === "author" && !isRound(run));
   return runs.map((run) => (run === author && !run.open ? { ...run, landed: true } : run));
 };
 
@@ -635,7 +691,7 @@ const reviewerStop = (task: Stepping, rules: StepRules): RunStep => {
     (run) => run.role === "review" && run.open && Option.isSome(run.ending),
   );
   const failed = [...reviewFailedBy(task), ...(ran === undefined || said ? [] : [ran])];
-  const rule = openAgentOf(rules.pipeline, task)?.block.model ?? "reviewers";
+  const rule = openAgentOf(rules.pipeline, task, "review")?.block.model ?? "reviewers";
   const author = rules.ladder.find((rung) => rung.name === authoredBy(task));
   const choice = reviewerFor(drawnBy(rules.reviewers, rule), author, new Set(), failed);
   const next = choice._tag === "Dispatch" ? choice.reviewer : undefined;
@@ -690,6 +746,7 @@ const feedOf = (
   switch (event._tag) {
     case "AuthorStarted":
     case "AuthorReplaced":
+    case "RoundStarted":
     case "ReviewStarted":
       return [line("dispatched", `to ${event.run.rung ?? event.run.model} at ${event.run.node}`)];
     case "ExitNamed": {

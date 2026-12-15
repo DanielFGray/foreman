@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -23,6 +23,38 @@ describe("worldEnvironment", () => {
     expect(env.XDG_CONFIG_HOME).toBe("/s/config");
     expect(env.XDG_DATA_HOME).toBe("/s/data");
     expect(env.XDG_STATE_HOME).toBe("/s/state");
+  });
+
+  test("gives git a config of the world's own, so the operator's hooks never reach a scratch repo", () => {
+    const world = { id: "abc", session: "test-abc", scratch: "/s", volumesBefore: null };
+    const env = worldEnvironment(world);
+    expect(env.GIT_CONFIG_GLOBAL).toBe("/s/gitconfig");
+    expect(env.GIT_CONFIG_NOSYSTEM).toBe("1");
+  });
+
+  test("a scratch repo commits under the world, whatever hook the operator's git config runs", async () => {
+    const world = openWorld();
+    const home = mkdtempSync(join(tmpdir(), "foreman-operator-home-"));
+    try {
+      // The operator's own config: a pre-commit hook that fails, as a scanner
+      // does when it cannot start inside the world, and no identity.
+      writeFileSync(
+        join(home, ".gitconfig"),
+        '[hook "refuse"]\n\tevent = pre-commit\n\tcommand = false\n',
+      );
+      const env = withEnvironment({ PATH: process.env.PATH, HOME: home }, worldEnvironment(world));
+      const repo = join(world.scratch, "tmp", "repo");
+      mkdirSync(repo);
+      const git = (...args: string[]) =>
+        Bun.spawnSync(["git", ...args], { cwd: repo, env, stderr: "pipe" });
+      git("init", "-q");
+      const commit = git("commit", "-q", "--allow-empty", "-m", "first");
+      expect(commit.stderr.toString()).toBe("");
+      expect(commit.exitCode).toBe(0);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      await closeWorld(world);
+    }
   });
 
   test("removes the variables that point at the operator's own terminal", () => {

@@ -1,6 +1,6 @@
 import { DateTime, Option } from "effect";
 import type { AgentRole, WaitStep, Worker } from "../fleet.ts";
-import { authoredBy, reviewerNamed, reviewedBy } from "../lap.ts";
+import { authoredBy, reviewerNamed, reviewedBy, roleAtWork } from "../lap.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
 import { isResearch, type Item } from "../records.ts";
 import { isExit, type Charge, type Run } from "tasks";
@@ -296,11 +296,14 @@ export const scopeRoster = (
     const worker = withoutSpentPanes(listed, task);
     kept.add(worker.task);
     scoped.set(worker.task, worker);
-    const pane = worker.roles.get(reviewedBy(task) ? "review" : "author");
+    // The pane judged is the agent at work: the author's while it answers a
+    // correction round, though the reviewer that sent it is still open.
+    const role = roleAtWork(task);
+    const pane = worker.roles.get(role);
     owned.push({
       task,
       worker: { ...worker, state: pane?.state ?? "gone", since: pane?.since },
-      kind: reviewedBy(task) ?? authoredBy(task),
+      kind: role === "review" ? reviewedBy(task) : authoredBy(task),
     });
   }
   return {
@@ -339,8 +342,8 @@ const withoutSpentPanes = (worker: Worker, task: Item): Worker => {
  * What a wait on a task's agents does next, for one role or every role.
  *
  * A working pane is waited on until its turn ends (`turn`), whatever its run
- * says: a reviewer waits this way on the correction turn it sent an author
- * whose run had closed. An idle pane whose run is open and has named no exit
+ * says: a reviewer waits this way on the correction round it sent, whose
+ * author run is open beside the reviewer's own. An idle pane whose run is open and has named no exit
  * is still at work, because an agent's turn can end mid-task (a retry, a turn
  * that ends before its next tool call) and only settle may call that a stop;
  * it waits for the next store write (`idle`), which an exit or settle's stop

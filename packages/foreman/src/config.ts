@@ -51,7 +51,6 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
       // every span to a doubled path the collector does not serve.
       otlpEndpoint: raw.otlpEndpoint.replace(/\/+$/, ""),
       staleAfter: raw.staleAfterHours,
-      coachWindow: raw.coachWindowMinutes,
       stallGrace: raw.stallGraceMinutes,
       idleGrace: raw.idleGraceMinutes,
       landedWindow: raw.landedWindowDays,
@@ -82,9 +81,6 @@ interface SettingsShape {
 
   /** OTLP/HTTP collector base URL, without the signal path. */
   readonly otlpEndpoint: string;
-
-  /** Minutes an author's agent survives its handoff, for a reviewer to coach. */
-  readonly coachWindow: number;
 
   /** Minutes an agent may sit idle without naming an exit before foreman takes over. */
   readonly stallGrace: number;
@@ -154,18 +150,6 @@ const ConfigFile = Schema.Struct({
    * interrupted.
    */
   staleAfterHours: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(24))),
-
-  /**
-   * How long an author's agent is kept alive after it hands off, so the
-   * reviewer can send mechanical findings back to the session that wrote the
-   * code instead of paying a rung climb to re-derive its context.
-   *
-   * The cost is a second resident model per task in review, so this bounds it:
-   * past the window foreman closes the pane itself and the reviewer simply
-   * loses the option. Reviews are filled before new work, so the window only
-   * matters when reviews are queued behind a held project.
-   */
-  coachWindowMinutes: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(30))),
 
   /**
    * How long an agent may sit idle without naming an exit before foreman takes

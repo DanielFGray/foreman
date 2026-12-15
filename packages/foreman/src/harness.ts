@@ -29,14 +29,25 @@ export const harnessLaunch = (options: {
   readonly directory: string;
   /** The project's main checkout; opencode may not edit siblings under its parent. */
   readonly repository?: string | undefined;
+  /** A session to continue: the harness resumes it, and `prompt` is its next message. */
+  readonly resume?: string | undefined;
+  /** A session id foreman chose for a fresh start, for a harness that takes one. */
+  readonly session?: string | undefined;
   /** The quota account to attach to this launch's status line. */
   readonly account?: string | undefined;
 }): Launch => {
-  const { kind, prompt } = options;
+  const { kind, prompt, resume, session } = options;
   switch (kind) {
     case "opencode":
       return {
-        argv: ["opencode", "--standalone", "--auto", "--prompt", prompt],
+        argv: [
+          "opencode",
+          "--standalone",
+          "--auto",
+          ...(resume === undefined ? [] : ["--session", resume]),
+          "--prompt",
+          prompt,
+        ],
         env: {
           OPENCODE_CONFIG_CONTENT: JSON.stringify(
             opencodeConfig({
@@ -50,12 +61,24 @@ export const harnessLaunch = (options: {
     case "codex":
       // The shared daemon runs whichever model it last loaded, so a rung's
       // model only holds in a process of its own.
-      return { argv: ["codex", "--no-daemon", ...launchArguments(options), prompt], env: {} };
+      return {
+        argv:
+          resume === undefined
+            ? ["codex", "--no-daemon", ...launchArguments(options), prompt]
+            : ["codex", "resume", "--no-daemon", ...launchArguments(options), resume, prompt],
+        env: {},
+      };
     case "cursor":
       // A task worktree is a folder cursor has never seen, and it asks before
       // working in one; foreman made this one, so the answer is known.
       return {
-        argv: [harnessProgram(kind), "--trust", ...launchArguments(options), prompt],
+        argv: [
+          harnessProgram(kind),
+          "--trust",
+          ...launchArguments(options),
+          ...(resume === undefined ? [] : ["--resume", resume]),
+          prompt,
+        ],
         env: {},
       };
     case "claude":
@@ -63,6 +86,12 @@ export const harnessLaunch = (options: {
         argv: [
           kind,
           ...launchArguments(options),
+          // Claude takes a session id at launch, so foreman knows it without reading it back.
+          ...(resume !== undefined
+            ? ["--resume", resume]
+            : session !== undefined
+              ? ["--session-id", session]
+              : []),
           "--settings",
           JSON.stringify({
             statusLine: {
@@ -75,7 +104,15 @@ export const harnessLaunch = (options: {
         env: {},
       };
     default:
-      return { argv: [kind, ...launchArguments(options), prompt], env: {} };
+      return {
+        argv: [
+          kind,
+          ...launchArguments(options),
+          ...(resume === undefined ? [] : ["--resume", resume]),
+          prompt,
+        ],
+        env: {},
+      };
   }
 };
 
