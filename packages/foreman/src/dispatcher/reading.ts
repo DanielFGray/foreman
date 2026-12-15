@@ -27,6 +27,7 @@ import { makePolicyModule } from "./policy.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 import { makeWorld, type Observation } from "./world.ts";
 import { dispatchFrom } from "./dispatch-plan.ts";
+import type { Idleness } from "./idle.ts";
 
 /** The tick's ladder and reviewers, or why they cannot dispatch. */
 export type SeatsReading =
@@ -107,13 +108,30 @@ export const makeReading = Effect.gen(function* () {
       const providers = wanted ? yield* Fiber.join(probing) : previous.providers;
 
       const interpreted = yield* interpret(observation, providers);
-      const current =
+      const held =
         reading._tag === "Usable" ? interpreted : withLadderHold(interpreted, reading.reason);
+      const idle = yield* idleAfterGrace(
+        interpreted.idleness,
+        DateTime.toDate(yield* DateTime.now),
+      );
+      const current = { ...held, idle };
       yield* SubscriptionRef.set(state, current);
       // The file may have changed after this reading took its copy, and then
       // this set overwrote the watcher's newer copy, so publish the file again.
       yield* publishPolicy;
       return { current, providers };
+    });
+
+  /**
+   * The idleness once it has lasted `idleGrace`. The start is remembered
+   * until a reading is not idle; a reason that changes while idle keeps it.
+   */
+  const idleAfterGrace = (why: Idleness | undefined, now: Date) =>
+    Ref.modify(dispatcherState.idleSince, (since) => {
+      if (why === undefined) return [undefined, undefined] as const;
+      const began = since ?? now;
+      const lasted = now.getTime() - began.getTime() >= settings.idleGrace * 60_000;
+      return [lasted ? { why, since: began } : undefined, began] as const;
     });
 
   /**
@@ -413,6 +431,8 @@ export const makeReading = Effect.gen(function* () {
         availableMemory: Option.getOrUndefined(availableMemory),
         power: Option.getOrUndefined(power),
         observedAt: now,
+        // The grace is counted in `read`, which holds the idleness's start.
+        idle: undefined,
       } satisfies Interpretation;
     });
 

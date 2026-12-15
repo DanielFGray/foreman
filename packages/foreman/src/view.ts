@@ -13,6 +13,7 @@ import type {
 import { reviewedBy } from "./lap.ts";
 import { blockOf } from "./pipeline.ts";
 import { exhausted, type Allowance } from "./quota.ts";
+import { idleText } from "./dispatcher/idle.ts";
 import { breakLabel, idleLabel, resetsLabel, usedLabel } from "./format.ts";
 import { askOf, type Worker } from "./fleet.ts";
 import { diagnosticIntent, failuresOf, needsYou, type EpicProgress, type Item } from "./records.ts";
@@ -40,6 +41,7 @@ const COLUMNS = [
   "orphans",
   "target",
   "quota",
+  "idle",
 ] as const;
 export type ColumnName = (typeof COLUMNS)[number];
 
@@ -184,6 +186,8 @@ const ACTIONS: Record<ColumnName, ReadonlyArray<Action>> = {
   // rung on another account — which is a key on that task, in the queue, not
   // on the row naming the account.
   quota: [],
+  // The remedy is outside the screen: queue work, unblock it, or wait.
+  idle: [],
 };
 
 /**
@@ -286,6 +290,7 @@ const rowsFor = (column: ColumnName, state: FleetState): ReadonlyArray<ColumnRow
     Match.when("stale", () => state.stale.map(staleRow)),
     Match.when("orphans", () => state.orphans.map(orphanRow)),
     Match.when("target", () => rowsForTarget(state)),
+    Match.when("idle", () => (state.idle === undefined ? [] : [idleRow(state.idle)])),
     // Only the spent accounts and those on break. One with room left is the ordinary case rather
     // than news, and a permanent row per provider would push the work that
     // needs a person down the column.
@@ -312,6 +317,8 @@ export const rowsForView = (view: ViewName, state: FleetState): ReadonlyArray<Co
   if (view === "quota") return state.providers.map(quotaRow);
   if (view !== "attention") return rowsFor(view, state);
   return [
+    // Nothing is running, so nothing below competes with it for the operator.
+    ...rowsFor("idle", state),
     ...rowsFor("decisions", state),
     // A live agent waiting on a person holds its slot until somebody answers.
     ...(["working", "review"] as const).flatMap((column) =>
@@ -585,6 +592,32 @@ const targetRedRow = (project: string, output: string): ColumnRow => {
     ready: undefined,
     worker: undefined,
     project,
+    reason: undefined,
+    unreviewed: undefined,
+    stale: undefined,
+    cause: undefined,
+    provider: undefined,
+    preview: undefined,
+    hasWork: false,
+    committed: false,
+  };
+};
+
+/**
+ * The fleet sitting idle, with the reason and what the operator can do.
+ * The row names no task: it is the whole fleet that waits.
+ */
+const idleRow = ({ why, since }: NonNullable<FleetState["idle"]>): ColumnRow => {
+  const { reason, remedy } = idleText(why);
+  return {
+    column: "idle",
+    key: "idle",
+    label: `fleet idle  ${reason}`,
+    detail: `${remedy}  ·  idle ${idleLabel(since, new Date())}`,
+    task: undefined,
+    ready: undefined,
+    worker: undefined,
+    project: undefined,
     reason: undefined,
     unreviewed: undefined,
     stale: undefined,

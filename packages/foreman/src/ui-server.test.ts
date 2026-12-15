@@ -150,6 +150,7 @@ const testSettings = Layer.succeed(
     staleAfter: 24,
     coachWindow: 60,
     stallGrace: 5,
+    idleGrace: 10,
     landedWindow: 7,
     attemptsPerLevel: 2,
   }),

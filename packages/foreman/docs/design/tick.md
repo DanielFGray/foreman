@@ -159,3 +159,25 @@ schedule ride along, and the row records the task the report landed on.
 
 The same pass asks a project that keeps no `scripts/verify` for one, once, by
 filing a task labeled `setup:verify` (docs/design/checkout.md).
+
+## An idle fleet
+
+A tick whose plan starts, lands and checks nothing, with no agent holding a
+slot and the fleet not paused, finds the fleet idle (`idleOf` in
+`src/dispatcher/idle.ts`). The reason is one of three:
+
+- queue empty: nothing is queued and fallback offers nothing;
+- nothing startable: tasks are offered, and the plan starts none (blocked,
+  parked, held, stale);
+- every account on break: each offered task waits on a spent or resting
+  account, or nothing is offered because no account has room. The reason names
+  when the first account frees: the earliest end of a break or reset of a spent
+  window.
+
+The dispatcher remembers when the idleness began (`idleSince` in
+`DispatcherState`) and clears it on the first reading that is not idle.
+Once it has lasted `idleGraceMinutes` (default 10) the reading carries
+`FleetState.idle`, the attention view leads with one `idle` row, and the tick
+notifies "Fleet idle" once when the idleness begins or its reason changes. The
+start is process memory: it restarts with the dispatcher, and a one-shot command
+reads no idleness.

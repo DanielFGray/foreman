@@ -188,6 +188,7 @@ const state: FleetState = {
   observedAt: undefined,
   availableMemory: undefined,
   power: undefined,
+  idle: undefined,
 };
 
 const row = (view: Parameters<typeof rowsForView>[0], key: string) => {
@@ -1023,5 +1024,35 @@ describe("pull requests and projects in the published reading", () => {
         unreachable: "gh auth status: signed out",
       },
     ]);
+  });
+});
+
+describe("the idle fleet row", () => {
+  const since = new Date(Date.now() - 20 * 60_000);
+
+  test("names why nothing runs and leads the attention view", () => {
+    const rows = rowsForView("attention", {
+      ...state,
+      idle: { why: { _tag: "QueueEmpty" }, since },
+    });
+    expect(rows[0]).toMatchObject({
+      column: "idle",
+      label: "fleet idle  queue empty",
+    });
+    expect(rows[0]?.detail).toContain("queue work");
+  });
+
+  test("an account break names when the first account frees", () => {
+    const freesAt = new Date(Date.now() + 3 * 3_600_000);
+    const [row] = rowsForView("attention", {
+      ...state,
+      idle: { why: { _tag: "AllOnBreak", freesAt }, since },
+    });
+    expect(row?.label).toBe("fleet idle  every account on break");
+    expect(row?.detail).toContain("first account frees in");
+  });
+
+  test("a fleet that is not idle has no row", () => {
+    expect(rowsForView("attention", state).some((row) => row.column === "idle")).toBe(false);
   });
 });

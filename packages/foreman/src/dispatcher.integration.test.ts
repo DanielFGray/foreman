@@ -122,6 +122,7 @@ const testSettings = () =>
     staleAfter: 24,
     coachWindow: 60,
     stallGrace: 5,
+    idleGrace: 10,
     landedWindow: 7,
     attemptsPerLevel: 2,
   }) as const;
@@ -986,6 +987,41 @@ const exit = (world: World, id: string, name: string, role?: AgentRole) =>
       Effect.provide(layerFor(world)),
     ),
   );
+
+describe("Dispatcher tick: idle fleet", () => {
+  test("an empty queue is published as idle and the operator is told once", async () => {
+    const world = new World();
+    // A grace of zero counts the idleness at once, so two empty ticks are enough.
+    const layer = layerFor(
+      world,
+      Layer.merge(
+        Layer.succeed(Settings, { ...testSettings(), idleGrace: 0 }),
+        registryOf([testRung("cheap")], [testReviewer("cheap")]),
+      ),
+    );
+    const state = await Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(
+          Effect.andThen(dispatcher.tick),
+          Effect.andThen(SubscriptionRef.get(dispatcher.state)),
+        ),
+      ).pipe(Effect.provide(layer)),
+    );
+    expect(state.idle?.why).toEqual({ _tag: "QueueEmpty" });
+    expect(world.notifications.filter((title) => title === "Fleet idle")).toHaveLength(1);
+  });
+
+  test("the idleness is not published before the grace has passed", async () => {
+    const world = new World();
+    const state = await Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(layerFor(world))),
+    );
+    expect(state.idle).toBeUndefined();
+    expect(world.notifications).not.toContain("Fleet idle");
+  });
+});
 
 describe("Dispatcher tick", () => {
   test("waiting reviews name the missing target, conflict or worker taking the last slot", async () => {

@@ -53,6 +53,7 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
       staleAfter: raw.staleAfterHours,
       coachWindow: raw.coachWindowMinutes,
       stallGrace: raw.stallGraceMinutes,
+      idleGrace: raw.idleGraceMinutes,
       landedWindow: raw.landedWindowDays,
       attemptsPerLevel: raw.attemptsPerLevel,
     });
@@ -87,6 +88,8 @@ interface SettingsShape {
 
   /** Minutes an agent may sit idle without naming an exit before foreman takes over. */
   readonly stallGrace: number;
+  /** Minutes the fleet may sit idle before the operator is told. */
+  readonly idleGrace: number;
   readonly landedWindow: number;
 
   /**
@@ -173,6 +176,14 @@ const ConfigFile = Schema.Struct({
    * foreman closes the pane and a new agent continues from the worktree.
    */
   stallGraceMinutes: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(5))),
+
+  /**
+   * How long the fleet may sit with no agent running and nothing startable
+   * before foreman says so: the attention view gains a row and the operator
+   * is notified once. Work that finishes and starts again within the window
+   * is not idleness.
+   */
+  idleGraceMinutes: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(10))),
 
   /**
    * How far back the dashboard's landed column reaches. tasks list has no

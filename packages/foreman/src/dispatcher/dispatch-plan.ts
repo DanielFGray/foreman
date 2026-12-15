@@ -9,6 +9,8 @@ import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
 import { starvedBlocks } from "../starved.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
+import { freesAtOf, idleOf } from "./idle.ts";
+import { isBusy } from "./placement.ts";
 
 /** What fill decides from: the plan, narrowed to what a dispatch turns on. */
 export type Dispatchable = ReturnType<typeof dispatchFrom>;
@@ -296,7 +298,23 @@ export const dispatchFrom = (
     branchHolds,
   );
 
+  // What the fleet would start if it could: the work queue, or the task list
+  // when the queue is empty and fallback has a slot. Taken before the quota
+  // gate empties the fallback list, so a fleet out of quota still names the
+  // work that waits.
+  const offered = ordered.length > 0 ? ordered : fallbackLimit > 0 ? taskList : [];
+  const idleness = idleOf({
+    busy: workers.filter(isBusy).length,
+    startable: plan.dispatches.length + plan.lands.length + plan.checks.length,
+    offered: offered.map(({ id }) => id),
+    outOfQuota,
+    noSpare: providers.length > 0 && !quotaSpare(providers),
+    freesAt: freesAtOf(providers),
+    paused: policy.paused,
+  });
+
   return {
+    idleness,
     projects: everyProject,
     urls,
     pullRequests,
