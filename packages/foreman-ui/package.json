@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "run-s format:check lint typecheck test:unit",
-    "test:unit": "bunx --bun vitest run",
+    "test:unit": "foreman test-run -- bunx --bun vitest run",
     "typecheck": "bunx tsc --noEmit",
     "lint": "oxlint --type-aware src test",
     "format": "oxfmt --write src test",
