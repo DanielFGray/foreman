@@ -107,3 +107,66 @@ describe("the web renderer's events", () => {
     expect(chordOf(keyboard({ key: "/", metaKey: true }))).toBe("meta+slash");
   });
 });
+
+describe("the web renderer's removal and re-listen", () => {
+  it("removing a node releases its descendants: a card is disposed and a key stops listening", () => {
+    const root = document.createElement("div");
+    document.body.replaceChildren(root);
+    const events: Array<{ node: number; event: string }> = [];
+    let disposed = 0;
+    const renderer = makeWebRenderer(root, {
+      emit: (node, event) => events.push({ node, event }),
+      card: () => ({
+        element: document.createElement("div"),
+        dispose: () => {
+          disposed += 1;
+        },
+      }),
+    });
+    renderer.apply([
+      { _tag: "Create", id: 1, tag: "stack" },
+      { _tag: "Create", id: 2, tag: "terminal" },
+      { _tag: "Create", id: 3, tag: "key" },
+      { _tag: "Insert", parent: 0, id: 1, before: null },
+      { _tag: "Insert", parent: 1, id: 2, before: null },
+      { _tag: "Insert", parent: 1, id: 3, before: null },
+      { _tag: "Prop", id: 2, name: "address", value: "t1" },
+      { _tag: "Prop", id: 3, name: "chord", value: "ctrl+k" },
+      { _tag: "Listen", id: 3, events: ["press"] },
+      { _tag: "Remove", id: 1 },
+    ]);
+    expect(disposed).toBe(1);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+    expect(events).toEqual([]);
+    renderer.dispose();
+  });
+
+  it("a re-sent Listen does not stack a button's click", () => {
+    const { root, events, renderer } = mount();
+    renderer.apply([
+      { _tag: "Create", id: 1, tag: "button" },
+      { _tag: "Insert", parent: 0, id: 1, before: null },
+      { _tag: "Listen", id: 1, events: ["click"] },
+      { _tag: "Listen", id: 1, events: ["click"] },
+    ]);
+    root.querySelector("button")?.click();
+    expect(events.map((event) => event.event)).toEqual(["click"]);
+    renderer.apply([{ _tag: "Listen", id: 1, events: [] }]);
+    root.querySelector("button")?.click();
+    expect(events.length).toBe(1);
+    renderer.dispose();
+  });
+
+  it("a re-sent Listen does not stack a line's click", () => {
+    const { root, events, renderer } = mount();
+    renderer.apply([
+      { _tag: "Create", id: 1, tag: "line" },
+      { _tag: "Insert", parent: 0, id: 1, before: null },
+      { _tag: "Listen", id: 1, events: ["click"] },
+      { _tag: "Listen", id: 1, events: ["click"] },
+    ]);
+    root.querySelector<HTMLElement>(".plugin-line")?.click();
+    expect(events.map((event) => event.event)).toEqual(["click"]);
+    renderer.dispose();
+  });
+});

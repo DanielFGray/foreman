@@ -26,6 +26,8 @@ interface Node {
   readonly id: number;
   readonly tag: TagName | null;
   readonly element: Drawn;
+  /** The node that holds this one, set by its `Insert`; null until it is inserted. */
+  parent: number | null;
   /** Undoes the document listeners the node installed for its events. */
   undo: Array<() => void>;
   /** Frees what the node holds for its lifetime (a terminal's card), when the node is removed. */
@@ -87,7 +89,7 @@ const textual = (tag: "span" | "button" | "chip"): Painter => ({
   },
   listen: (node, event, host) => {
     if (event !== "click") return;
-    html(node.element).addEventListener("click", () => host.emit(node.id, "click", {}));
+    listenOn(node, html(node.element), "click", () => host.emit(node.id, "click", {}));
   },
 });
 
@@ -271,7 +273,6 @@ const key: Painter = {
       host.emit(node.id, "press", {});
     };
     listenOn(node, document, "keydown", onKey);
-    node.undo.push(() => document.removeEventListener("keydown", onKey));
   },
 };
 
@@ -389,7 +390,7 @@ const line: Painter = {
   },
   listen: (node, event, host) => {
     if (event !== "click") return;
-    html(node.element).addEventListener("click", () => host.emit(node.id, "click", {}));
+    listenOn(node, html(node.element), "click", () => host.emit(node.id, "click", {}));
   },
 };
 
@@ -457,7 +458,7 @@ export const makeWebRenderer = (
   options: { readonly emit: Emit; readonly card: TerminalCard },
 ): WebRenderer => {
   const nodes = new Map<number, Node>([
-    [0, { id: 0, tag: null, element: root, undo: [], release: [] }],
+    [0, { id: 0, tag: null, element: root, parent: null, undo: [], release: [] }],
   ]);
 
   const renderer: WebRenderer = {
@@ -475,12 +476,28 @@ export const makeWebRenderer = (
     },
   };
 
+  /** The node and every node beneath it, parents before children. */
+  const subtreeOf = (id: number): number[] => {
+    const ids = [id];
+    for (let index = 0; index < ids.length; index++) {
+      for (const node of nodes.values()) if (node.parent === ids[index]) ids.push(node.id);
+    }
+    return ids;
+  };
+
   const applyOp = (op: Op) => {
     switch (op._tag) {
       case "Create": {
         const painter = painterOf(op.tag);
         const tag = op.tag as TagName;
-        nodes.set(op.id, { id: op.id, tag, element: painter.make(), undo: [], release: [] });
+        nodes.set(op.id, {
+          id: op.id,
+          tag,
+          element: painter.make(),
+          parent: null,
+          undo: [],
+          release: [],
+        });
         return;
       }
       case "Text":
@@ -488,6 +505,7 @@ export const makeWebRenderer = (
           id: op.id,
           tag: null,
           element: document.createTextNode(op.text),
+          parent: null,
           undo: [],
           release: [],
         });
@@ -510,15 +528,21 @@ export const makeWebRenderer = (
           return;
         const before = op.before === null ? null : (nodes.get(op.before)?.element ?? null);
         parent.element.insertBefore(child.element, before);
+        child.parent = op.parent;
         return;
       }
       case "Remove": {
-        const node = nodes.get(op.id);
-        if (node === undefined) return;
-        node.element.parentNode?.removeChild(node.element);
-        for (const undo of node.undo) undo();
-        for (const release of node.release) release();
-        nodes.delete(op.id);
+        // The host names only the removed node; its descendants go with it.
+        const removed = nodes.get(op.id);
+        if (removed === undefined) return;
+        removed.element.parentNode?.removeChild(removed.element);
+        for (const id of subtreeOf(op.id)) {
+          const node = nodes.get(id);
+          if (node === undefined) continue;
+          for (const undo of node.undo) undo();
+          for (const release of node.release) release();
+          nodes.delete(id);
+        }
         return;
       }
       case "Listen": {
