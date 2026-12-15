@@ -30,3 +30,28 @@ describe("a terminal card", () => {
     card.dispose();
   });
 });
+
+/** Resolves with the socket's close event, or rejects after the hang guard. */
+const closeOf = (socket: WebSocket) =>
+  new Promise<CloseEvent>((resolve, reject) => {
+    socket.addEventListener("close", resolve);
+    setTimeout(() => reject(new Error("the socket stayed open")), 15000);
+  });
+
+describe("the /term stream's end", () => {
+  it("closes the socket for an address hc does not name", async () => {
+    const socket = new WebSocket(`ws://127.0.0.1:${uiPort}/term?t=nosuch`);
+    await closeOf(socket);
+    expect(socket.readyState).toBe(WebSocket.CLOSED);
+  });
+
+  it("closes the socket when its terminal ends", async () => {
+    const socket = new WebSocket(`ws://127.0.0.1:${uiPort}/term?t=${address}`);
+    socket.binaryType = "arraybuffer";
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN), { timeout: 15000 });
+    const closed = closeOf(socket);
+    await commands.stopTerminal(address);
+    await closed;
+    expect(socket.readyState).toBe(WebSocket.CLOSED);
+  });
+});

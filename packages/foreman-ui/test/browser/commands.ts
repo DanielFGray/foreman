@@ -48,14 +48,18 @@ const readyIn = (text: string): { port: number; folder: string } | undefined => 
 };
 
 /** Starts the UI server in a child process and returns its port. */
-export const startUiServer: BrowserCommand<[origin: string, port?: number], number> = async (
-  _context,
-  origin,
-  port,
-) => {
+/**
+ * Starts the fixture UI server. With `terminal`, the server's floor carries one
+ * task placed on the `author` block, running in that hc terminal.
+ */
+export const startUiServer: BrowserCommand<
+  [origin: string, port?: number, terminal?: string],
+  number
+> = async (_context, origin, port, terminal) => {
   if (child !== undefined) throw new Error("UI server is already running");
   const listenPort = port ?? (await freePort());
-  const proc = Bun.spawn([process.execPath, serverScript, String(listenPort), origin], {
+  const args = [String(listenPort), origin, ...(terminal === undefined ? [] : [terminal])];
+  const proc = Bun.spawn([process.execPath, serverScript, ...args], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "inherit",

@@ -15,6 +15,7 @@ import { startFixtureServer } from "../src/fixtures.ts";
 const CLOCK_TICKS = 100; // sysconf(_SC_CLK_TCK) on Linux
 const RUNS = Number(process.env["RUNS"] ?? 3);
 const SWEEP_MS = Number(process.env["SWEEP_MS"] ?? 10_000);
+const VIEWPORT_WIDTH = Number(process.env["VIEWPORT_WIDTH"] ?? 1600);
 
 /** CPU seconds of a process and all its descendants, read from /proc. */
 const treeCpu = (root: number): number => {
@@ -70,7 +71,7 @@ try {
   for (let run = 0; run < RUNS; run++) {
     const cpuStart = treeCpu(process.pid);
     const load = loadavg()[0] ?? 0;
-    const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: VIEWPORT_WIDTH, height: 900 } });
     const page = await context.newPage();
 
     const coldStart = performance.now();
@@ -83,13 +84,19 @@ try {
     await page.getByTestId("floor-block").first().waitFor({ timeout: 60_000 });
     const reload = (performance.now() - reloadStart) / 1000;
 
-    // Frame deltas over a scripted sweep: scroll the floor from its top to its
-    // bottom and back, one step per frame.
-    const deltas: number[] = await page.evaluate(
+    // Frame deltas over a scripted sweep: the floor's overflow in both axes,
+    // from its start to its end and back, one step per frame. The floor only
+    // overflows where its region is wider or taller than the box, so the
+    // sweep reports the scroll it reached; a sweep that does not move fails.
+    const sweep = await page.evaluate(
       (sweepMs: number) =>
-        new Promise<number[]>((resolve) => {
+        new Promise<{ deltas: number[]; travel: { x: number; y: number } }>((resolve, reject) => {
           const floor = document.querySelector<HTMLElement>(".floor");
+          if (floor === null) return reject(new Error("no .floor on the page"));
+          const maxX = floor.scrollWidth - floor.clientWidth;
+          const maxY = floor.scrollHeight - floor.clientHeight;
           const out: number[] = [];
+          const seen = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
           const started = performance.now();
           let last = started;
           const step = () => {
@@ -98,14 +105,27 @@ try {
             last = now;
             const phase = ((now - started) % sweepMs) / sweepMs;
             const travel = phase < 0.5 ? phase * 2 : (1 - phase) * 2;
-            if (floor) floor.scrollTop = travel * (floor.scrollHeight - floor.clientHeight);
+            floor.scrollLeft = travel * maxX;
+            floor.scrollTop = travel * maxY;
+            seen.minX = Math.min(seen.minX, floor.scrollLeft);
+            seen.maxX = Math.max(seen.maxX, floor.scrollLeft);
+            seen.minY = Math.min(seen.minY, floor.scrollTop);
+            seen.maxY = Math.max(seen.maxY, floor.scrollTop);
             if (now - started < sweepMs) requestAnimationFrame(step);
-            else resolve(out.slice(1));
+            else
+              resolve({
+                deltas: out.slice(1),
+                travel: { x: seen.maxX - seen.minX, y: seen.maxY - seen.minY },
+              });
           };
           requestAnimationFrame(step);
         }),
       SWEEP_MS,
     );
+    if (sweep.travel.x + sweep.travel.y === 0) {
+      throw new Error("the sweep moved nothing: the floor does not overflow at this viewport");
+    }
+    const deltas = sweep.deltas;
     await context.close();
 
     const sorted = [...deltas].sort((a, b) => a - b);
@@ -114,6 +134,8 @@ try {
       p99: percentile(sorted, 99),
       max: sorted.at(-1) ?? 0,
       frames: deltas.length,
+      travelX: sweep.travel.x,
+      travelY: sweep.travel.y,
       cold,
       reload,
       load,
