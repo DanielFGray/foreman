@@ -27,7 +27,13 @@ export const terminalCard = (address: string, url: string): TerminalCardView => 
   const element = document.createElement("div");
   element.className = "terminal-card";
   element.dataset.terminal = address;
-  const screen = new Terminal({ disableStdin: true, fontSize: 11, scrollback: 0 });
+  // screenReaderMode puts the screen's rows in the DOM as text, for assistive technology and for tests.
+  const screen = new Terminal({
+    disableStdin: true,
+    fontSize: 11,
+    scrollback: 0,
+    screenReaderMode: true,
+  });
   screen.open(element);
   try {
     screen.loadAddon(new WebglAddon());

@@ -10,6 +10,7 @@ import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { landingAlerts } from "./landing-alerts.ts";
 import { pluginHostUrl } from "./plugin/hud.ts";
+import { termUrl as termUrlOf } from "./terminal-card.ts";
 import { UiContract, type DashboardReading } from "foreman/ui-contract";
 import * as Stream from "effect/Stream";
 
@@ -26,6 +27,8 @@ export interface PageInputs {
   readonly rpcUrl: string;
   /** The plugin host's WebSocket, which the HUD opens. */
   readonly pluginUrl: string;
+  /** The UI server's terminal stream, which each terminal card opens. */
+  readonly termUrl: string;
   readonly reload: () => void;
 }
 
@@ -37,6 +40,7 @@ export interface PageInputs {
 export const pageInputsAtom: Atom.Writable<PageInputs> = Atom.make<PageInputs>({
   rpcUrl: sameOriginRpcUrl(),
   pluginUrl: pluginHostUrl(globalThis.location),
+  termUrl: termUrlOf(globalThis.location),
   reload: () => globalThis.location.reload(),
 });
 

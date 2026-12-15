@@ -42,6 +42,7 @@ describe("the floor's live card", () => {
     const inputs = {
       rpcUrl: `ws://127.0.0.1:${uiPort}/rpc`,
       pluginUrl: "ws://127.0.0.1:1/rpc",
+      termUrl: `ws://127.0.0.1:${uiPort}/term`,
       reload: () => {},
     };
     root.render(
@@ -52,12 +53,16 @@ describe("the floor's live card", () => {
       ),
     );
     await expect.element(page.getByTestId("floor-token").first()).toBeInTheDocument();
+    // The card's screen rows are the terminal's output as text, so the probe
+    // shows only when the stream reached the card.
     await vi.waitFor(
       () => {
         const card = document.querySelector<HTMLElement>('[data-testid="floor-card"]');
-        expect(card).not.toBeNull();
         expect(card?.closest('[data-testid="floor-token"]')).not.toBeNull();
-        expect(card?.querySelector(`[data-terminal="${address}"] .xterm`)).not.toBeNull();
+        expect(card?.querySelector(`[data-terminal="${address}"]`)).not.toBeNull();
+        expect(card?.querySelector(".xterm-accessibility")?.textContent).toContain(
+          "floor-card-probe",
+        );
       },
       { timeout: 15000 },
     );

@@ -41,6 +41,7 @@ const mountFloor = () => {
   const inputs = {
     rpcUrl: `ws://127.0.0.1:${uiPort}/rpc`,
     pluginUrl: `ws://127.0.0.1:${pluginPort}/rpc`,
+    termUrl: "ws://127.0.0.1:1/term",
     reload: () => {},
   };
   root.render(

@@ -11,19 +11,20 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { FactoryBox } from "foreman/factory-view";
 import { projectFloor, type ProjectFloor } from "foreman/floor-view";
-import { UiRpc } from "./rpc.ts";
-import { termUrl, terminalCard } from "./terminal-card.ts";
+import { UiRpc, pageInputsAtom } from "./rpc.ts";
+import { terminalCard } from "./terminal-card.ts";
 
 /** A terminal's live card, drawn under its token; it closes its stream when it leaves the floor. */
 const LiveCard = ({ address }: { readonly address: string }) => {
   const ref = useRef<HTMLDivElement>(null);
+  const inputs = useAtomValue(pageInputsAtom);
   useEffect(() => {
     const container = ref.current;
     if (container === null) return;
-    const card = terminalCard(address, termUrl(globalThis.location));
+    const card = terminalCard(address, inputs.termUrl);
     container.replaceChildren(card.element);
     return card.dispose;
-  }, [address]);
+  }, [address, inputs.termUrl]);
   return <div ref={ref} className="floor-card" data-testid="floor-card" />;
 };
 

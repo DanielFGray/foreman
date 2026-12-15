@@ -9,7 +9,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Dashboard } from "./dashboard.tsx";
 import { Floor } from "./floor.tsx";
 import { startHud } from "./plugin/hud.ts";
-import { termUrl, terminalCard } from "./terminal-card.ts";
+import { terminalCard } from "./terminal-card.ts";
 import { connectionAtom, pageInputsAtom, readingsAtom } from "./rpc.ts";
 
 const hash = () => globalThis.location.hash;
@@ -63,8 +63,8 @@ const Hud = () => {
     const container = ref.current;
     if (container === null) return;
     return startHud(container, inputs.pluginUrl, (address) =>
-      terminalCard(address, termUrl(globalThis.location)),
+      terminalCard(address, inputs.termUrl),
     );
-  }, [inputs.pluginUrl]);
+  }, [inputs.pluginUrl, inputs.termUrl]);
   return <div ref={ref} className="hud" data-testid="hud" />;
 };
