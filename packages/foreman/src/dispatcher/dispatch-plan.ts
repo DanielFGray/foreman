@@ -86,7 +86,8 @@ export const dispatchFrom = (
 
   // A branch the trunk has overtaken, under a task still in review. The
   // branch cannot land, so the review of it cannot be applied either — the
-  // review pass holds it out and the operator decides instead. Only a task at
+  // review pass holds it out for the tick, and settle returns the task to its
+  // author (or parks it, on a second return). Only a task at
   // review surfaces: an open branch reaches this same row when its author
   // hands off, and one an author is working on shows in its own column.
   // Oldest first, the order the fleet spends on them.
@@ -274,6 +275,7 @@ export const dispatchFrom = (
     if (item && targetError !== undefined && workspaceOf(pipelines, item) !== "none")
       branchHolds.set(task, targetError);
   }
+  // Holds the review for the tick the row exists; settle returns the task.
   for (const row of stale) {
     branchHolds.set(row.task.id, `stale branch conflicts in ${row.paths.join(", ")}`);
   }

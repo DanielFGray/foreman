@@ -1992,30 +1992,66 @@ describe("Dispatcher tick", () => {
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
   });
 
-  test("a review whose branch the trunk overtook goes back to its author, and nobody reviews it", async () => {
-    writeFileSync(
-      join(policies, "pipelines.json"),
-      JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.checkout } }),
-    );
-    const task = item("ts-stale", "in_progress", [], "test", [
+  describe("a review whose branch the trunk overtook", () => {
+    const stale = (world: World, task: Item) =>
+      world.branches.set(`foreman/${task.id}`, {
+        branch: `foreman/${task.id}`,
+        merged: false,
+        empty: false,
+        stale: { paths: ["src/a.ts"], modifyDelete: false },
+        tip: "c1",
+      });
+    const overtaken = (id: string, runs: ReadonlyArray<Run>) => {
+      writeFileSync(
+        join(policies, "pipelines.json"),
+        JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.checkout } }),
+      );
+      const task = item(id, "in_progress", [], "test", runs);
+      const world = new World(task);
+      stale(world, task);
+      return { task, world };
+    };
+    const lapAfterReturn = [
       authorDone("cheap", "c1"),
+      reviewRun("cheap", { ending: "released", open: false }),
+      authorDone("cheap", "c2"),
       reviewRun("cheap"),
-    ]);
-    const world = new World(task);
-    world.branches.set(`foreman/${task.id}`, {
-      branch: `foreman/${task.id}`,
-      merged: false,
-      empty: false,
-      stale: { paths: ["src/a.ts"], modifyDelete: false },
-      tip: "c1",
+    ];
+
+    for (const state of ["settled", "working"] as const) {
+      test(`goes back to its author, with its ${state} reviewer ended and nobody parked`, async () => {
+        const { task, world } = overtaken("ts-stale", [
+          authorDone("cheap", "c1"),
+          reviewRun("cheap"),
+        ]);
+        world.workers.set(task.id, worker(task.id, "review", state));
+
+        await tick(world);
+
+        const after = world.tasks.get(task.id);
+        expect(after?.parked).toBeUndefined();
+        expect(after?.runs.map((run) => [run.role, run.open])).toEqual([
+          ["author", false],
+          ["review", false],
+          ["author", true],
+        ]);
+        expect(world.stopped).toContainEqual([task.id, "review"]);
+        expect(world.spawned).toEqual([[task.id, "author"]]);
+        expect(world.logs).toContainEqual([task.id, expect.stringContaining("src/a.ts")]);
+      });
+    }
+
+    test("parks the task, with its paths, when the lap before was returned the same way", async () => {
+      const { task, world } = overtaken("ts-stale-again", lapAfterReturn);
+      world.workers.set(task.id, worker(task.id, "review", "settled"));
+
+      await tick(world);
+      await tick(world);
+
+      const after = world.tasks.get(task.id);
+      expect(after?.parked).toContain("src/a.ts");
+      expect(world.spawned).toEqual([]);
     });
-    world.workers.set(task.id, worker(task.id, "review", "settled"));
-
-    await tick(world);
-
-    expect(world.tasks.get(task.id)?.status).toBe("open");
-    expect(world.logs).toContainEqual([task.id, expect.stringContaining("src/a.ts")]);
-    expect(world.spawned).not.toContainEqual([task.id, "review"]);
   });
 });
 

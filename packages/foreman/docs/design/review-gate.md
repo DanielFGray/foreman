@@ -88,15 +88,24 @@ reviewer is no rung, so a review block may not draw `fails: self`.
 
 **A review whose branch goes stale goes back to its author.** The trunk can move
 after a branch passed the review gate, so the branch no longer merges. Foreman
-does not hold it for a person: the settle step records `Conflicted` on the task,
+does not hold it for a person: the settle step records `Overtaken` on the task,
 which closes the review run `released` and reopens the task at the same rung, as
-a landing conflict does (`docs/design/landing.md`). The next author's catch-up
-merges the trunk in and resolves the conflicting paths, then names `done`, and
-the task returns to review on the new tip. A conflict the author cannot resolve
-without a design decision goes to the drawing's park exit, with the conflicting
-hunks logged on the task. Nothing stores this state: the stale row exists only
-while the branch conflicts, so a reopened task leaves the review and the row
-goes with it.
+a landing conflict (`Conflicted`, `docs/design/landing.md`) does. A reviewer still
+reading is ended first, as the landing ends one before it records a rejection:
+its verdict could no longer be applied, and the author takes the same worktree.
+The return passes the drawing's pipeline to the record, as settle's other
+records do; no event of the two reads it today.
+
+The next author's catch-up merges the trunk in and resolves the conflicting
+paths, then names `done`, and the task returns to review on the new tip. An
+author that cannot resolve a conflict without a design decision logs the
+hunks and names no exit; its block's `stopped` rule then parks or retries it.
+
+The return is bounded. A branch overtaken again while the lap before ended in a
+review run released without a verdict is parked for the operator with its
+paths, so an author that names `done` without merging cannot cycle. Nothing
+stores this state: the stale row exists only while the branch conflicts, and
+the lap before is read off the runs.
 
 **Review state is the current lap's runs.** A lap is the task's latest author
 run and every run after it. A new author run leaves the last lap's reviews

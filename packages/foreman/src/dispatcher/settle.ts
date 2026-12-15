@@ -179,6 +179,11 @@ export const makeSettle = Effect.gen(function* () {
     // which block they stand at, so no ending of theirs can be classified.
     const pipelineOf = (task: Item) => runningPipeline(current.pipelines, task.project);
 
+    // Tasks the stale step below returns this tick. Later steps read the
+    // reading taken before it, so they leave these alone.
+    const overtaken = current.stale.filter(({ task }) => pipelineOf(task) !== undefined);
+    const returned = new Set(overtaken.map(({ task }) => task.id));
+
     // Landing writes to the operator's checkout, so it waits for the policy
     // like every step that spends: an approved branch stays approved. The
     // plan holds only the landings the policy permits.
@@ -221,20 +226,27 @@ export const makeSettle = Effect.gen(function* () {
     );
 
     // A branch the trunk overtook while it waited for review cannot land as it
-    // stands. It goes back to its author the way a landing conflict does
-    // (`Conflicted`, as the landing's Rejected path records it), and the next
-    // author's catch-up merges the trunk in. Nothing is stored for this: the
-    // row exists only while the branch still conflicts, and the reopened task
-    // leaves review, so the row is gone on the next tick.
+    // stands. It goes back to its author the way a landing conflict does, and
+    // the next author's catch-up merges the trunk in. A reviewer still reading
+    // is ended first, as the landing ends one before it records a rejection:
+    // its verdict could no longer be applied, and the author takes the same
+    // worktree. Nothing is stored for this: the row exists only while the
+    // branch still conflicts, and the reopened task leaves review.
     yield* Effect.forEach(
-      current.stale.filter(({ task }) => pipelineOf(task) !== undefined),
+      overtaken,
       ({ task, paths }) =>
         Effect.gen(function* () {
+          yield* stopAgents(current.owned.find((entry) => entry.task.id === task.id)?.worker);
+          const { park } = (yield* record(task, { _tag: "Overtaken", paths }, pipelineOf(task)))
+            .row;
+          if (park !== undefined)
+            yield* fleet.notify("Needs a decision", `${task.id} ${task.title}: ${park}`);
           yield* tracker.log(
             task.id,
-            `foreman: this branch no longer merges into ${task.project}'s trunk, because the trunk moved after the branch was cut and merging conflicts in ${paths.join(", ")}. Returned to the queue at the same rung. Merge the current trunk into ${labelFor(task.id)} and resolve those paths before anything else.`,
+            park === undefined
+              ? `foreman: this branch no longer merges into ${task.project}'s trunk, because the trunk moved after the branch was cut and merging conflicts in ${paths.join(", ")}. Returned to the queue at the same rung. Merge the current trunk into ${labelFor(task.id)} and resolve those paths before anything else.`
+              : `foreman: ${park}. It is yours now.`,
           );
-          yield* record(task, { _tag: "Conflicted" }, pipelineOf(task));
         }),
       { discard: true },
     );
@@ -251,6 +263,7 @@ export const makeSettle = Effect.gen(function* () {
         const pipeline = pipelineOf(task);
         return (
           pipeline !== undefined &&
+          !returned.has(task.id) &&
           (worker === undefined || !isBusy(worker)) &&
           endedAt(pipeline, task)
         );
@@ -280,7 +293,12 @@ export const makeSettle = Effect.gen(function* () {
     yield* Effect.forEach(
       current.owned.flatMap(({ task, worker }) => {
         const pipeline = pipelineOf(task);
-        if (worker.owner !== "foreman" || pipeline === undefined || !waitsOnward(pipeline, task)) {
+        if (
+          worker.owner !== "foreman" ||
+          pipeline === undefined ||
+          returned.has(task.id) ||
+          !waitsOnward(pipeline, task)
+        ) {
           return [];
         }
         const coached = task.runs.at(-1)?.role === "author" && !handoffExpired(task, coachCutoff);
@@ -303,6 +321,7 @@ export const makeSettle = Effect.gen(function* () {
         ({ task, worker }) =>
           worker.owner === "foreman" &&
           pipelineOf(task) !== undefined &&
+          !returned.has(task.id) &&
           diagnosticIntent(task) !== undefined &&
           worker.state !== "working" &&
           worker.state !== "blocked",
@@ -325,7 +344,7 @@ export const makeSettle = Effect.gen(function* () {
     yield* Effect.forEach(
       current.owned.filter(({ task, worker }) => {
         // A hand worker is never settled: its turn ending is not the end of the task.
-        if (worker.owner !== "foreman") return false;
+        if (worker.owner !== "foreman" || returned.has(task.id)) return false;
         const pipeline = pipelineOf(task);
         const placement = pipeline && place(pipeline, factsOf(task, pipeline));
         return (
