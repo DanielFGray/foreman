@@ -120,7 +120,8 @@ the work queue is the only grant of new work, and fallback is the policy's
 `fallback` slot count.
 
 Attention combines the exceptional states in urgency order: decisions
-(vanished workers, failed dispatches, lost exits and returned landings), yours, stale reviews,
+(vanished workers, failed dispatches, lost exits and returned landings), yours, stale reviews
+(a branch the trunk overtook under review: the row lasts one tick, until settle returns the task to its author),
 unreviewed branches, orphaned workers, held projects, and last the spent
 accounts. There is no asks column: whatever foreman starts runs its whole
 pipeline with no asks. Each row keeps its source kind, so

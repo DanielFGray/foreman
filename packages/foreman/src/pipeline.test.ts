@@ -33,6 +33,7 @@ import {
   EMPTY_PIPELINE,
   LANDED_EXIT,
   looseEnds,
+  handsOn,
   toMermaid,
   warningsOf,
 } from "./pipeline.ts";
@@ -1544,5 +1545,34 @@ describe("a route that goes on past its land", () => {
     expect(problemsOf(skipsLand, OFFERS, COMMAND_KINDS)).toContain(
       "a route from branch ends at finished: work on this branch never lands",
     );
+  });
+});
+
+describe("handsOn", () => {
+  const checkout = EXAMPLE_PIPELINES.checkout;
+  const exitOf = (pipeline: Pipeline, block: string, id: string): Exit => {
+    const node = pipeline.nodes.find((candidate) => candidate.id === block);
+    const exit = node?.kind === "agent" ? node.exits.find((one) => one.id === id) : undefined;
+    if (exit === undefined) throw new Error(`no exit ${id} at ${block}`);
+    return exit;
+  };
+
+  test("an author's done reaches a review, through its gate", () => {
+    expect(handsOn(checkout, exitOf(checkout, "author", "done"))).toBe(true);
+  });
+
+  test("a return to the queue hands nothing on", () => {
+    expect(handsOn(checkout, { id: "back", name: "back", to: QUEUE })).toBe(false);
+  });
+
+  test("a park behind a router hands nothing on, and a route past an author stops there", () => {
+    const pipeline: Pipeline = {
+      nodes: [
+        ...checkout.nodes,
+        { kind: "router", id: "triage", routes: [{ when: "failed", to: "climb" }], else: "hold" },
+        { kind: "park", id: "hold" },
+      ],
+    };
+    expect(handsOn(pipeline, { id: "stuck", name: "stuck", to: "triage" })).toBe(false);
   });
 });

@@ -239,6 +239,22 @@ describe("Repository", () => {
     expect((await git("rev-parse", "HEAD")).stdout.toString().trim()).toBe(before);
   });
 
+  // The end of the output is what a task quotes as the failure, so stderr
+  // written before the failing line must not land after it.
+  test("carries the verification's output in the order it was written", async () => {
+    await git("checkout", "-qb", "ordered");
+    await writeFile(join(directory, "ordered.txt"), "fine\n");
+    await git("add", "ordered.txt");
+    await git("commit", "-qm", "ordered work");
+    await git("checkout", "-q", "-");
+
+    const verify = "echo early warning >&2; sleep 0.2; echo the failing step; false";
+    expect(await merge(directory, "ordered", verify)).toMatchObject({
+      _tag: "Red",
+      target: "early warning\nthe failing step",
+    });
+  });
+
   // A red target holds the landing, and the hold releases itself: once the
   // target reads green again, the same branch re-merges and lands.
   test("a landing held by a red target lands once the target is green again", async () => {
@@ -1560,6 +1576,50 @@ describe("Repository against a remote", () => {
     await run((repository) => repository.push(here, work, task));
 
     expect(await out(origin, "rev-parse", task)).toBe(work);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("push to a named remote puts the branch there and leaves origin alone", async () => {
+    const { root, origin, here, out, sh } = await remote();
+    const forge = join(root, "forge.git");
+    await Bun.$`git init -q --bare ${forge}`.quiet();
+    await sh(here, "remote", "add", "forge", forge);
+    const work = await out(here, "rev-parse", task);
+
+    await run((repository) => repository.push(here, work, task, "forge"));
+
+    expect(await out(forge, "rev-parse", task)).toBe(work);
+    expect(await out(origin, "branch", "--list", task)).toBe("");
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("pushUrls lists where pushes go, not the fetch URL, and every push URL of the remote", async () => {
+    const { root, here, sh } = await remote();
+    await sh(here, "remote", "add", "forge", "ssh://forge.example.net/r.git");
+    await sh(here, "config", "remote.forge.pushurl", "https://github.com/o/r.git");
+    await sh(here, "config", "--add", "remote.forge.pushurl", "https://codeberg.org/o/r.git");
+
+    expect(await run((repository) => repository.pushUrls(here, "forge"))).toEqual([
+      "https://github.com/o/r.git",
+      "https://codeberg.org/o/r.git",
+    ]);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("pushUrls follows a pushInsteadOf rewrite to the public URL it sends to", async () => {
+    const { root, here, sh } = await remote();
+    await sh(here, "remote", "add", "forge", "ssh://forge.example.net/r.git");
+    await sh(here, "config", "url.https://github.com/o/.pushInsteadOf", "ssh://forge.example.net/");
+
+    expect(await run((repository) => repository.pushUrls(here, "forge"))).toEqual([
+      "https://github.com/o/r.git",
+    ]);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("pushUrls is undefined for a remote the checkout does not have", async () => {
+    const { root, here } = await remote();
+    expect(await run((repository) => repository.pushUrls(here, "forge"))).toBeUndefined();
     await rm(root, { recursive: true, force: true });
   });
 

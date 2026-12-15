@@ -87,9 +87,17 @@ export const dispatchFrom = (
       .map((task) => task.id),
   ]);
 
+  // The conflicts of every task branch that no longer merges into its
+  // target, by task. An author may not hand such a branch on, and one that
+  // stops on it parks (`docs/design/review-gate.md`).
+  const conflicting = new Map(
+    branches.flatMap(({ task, stale }) => (stale === undefined ? [] : [[task, stale] as const])),
+  );
+
   // A branch the trunk has overtaken, under a task still in review. The
   // branch cannot land, so the review of it cannot be applied either — the
-  // review pass holds it out and the operator decides instead. Only a task at
+  // review pass holds it out for the tick, and settle returns the task to its
+  // author. Only a task at
   // review surfaces: an open branch reaches this same row when its author
   // hands off, and one an author is working on shows in its own column.
   // Oldest first, the order the fleet spends on them.
@@ -277,6 +285,7 @@ export const dispatchFrom = (
     if (item && targetError !== undefined && workspaceOf(pipelines, item) !== "none")
       branchHolds.set(task, targetError);
   }
+  // Holds the review for the tick the row exists; settle returns the task.
   for (const row of stale) {
     branchHolds.set(row.task.id, `stale branch conflicts in ${row.paths.join(", ")}`);
   }
@@ -331,6 +340,7 @@ export const dispatchFrom = (
     placed,
     epics,
     committed,
+    conflicting,
     prunable,
     stale,
     // A task whose dispatch failed is that decision, not whatever its

@@ -492,15 +492,17 @@ export class Repository extends Context.Service<Repository>()("Repository", {
               stderr: "pipe",
             }),
           );
-          const [ended, stdout, stderr] = yield* Effect.all(
+          // Both streams in the order they were written: a reader takes the
+          // end of this output as where the run failed, and stderr appended
+          // after stdout would put the first stage's warnings there instead.
+          const [ended, all] = yield* Effect.all(
             [
               process.exitCode.pipe(Effect.exit),
-              Stream.decodeText(process.stdout).pipe(Stream.mkString),
-              Stream.decodeText(process.stderr).pipe(Stream.mkString),
+              Stream.decodeText(process.all).pipe(Stream.mkString),
             ],
-            { concurrency: 3 },
+            { concurrency: 2 },
           );
-          const output = `${stdout}${stderr}`.trim();
+          const output = all.trim();
           // A signal death arrives as a failure of `exitCode` itself, not as
           // a code, so it is read here: killed is no verdict either.
           if (Exit.isFailure(ended)) {
@@ -1118,14 +1120,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         ),
 
       /**
-       * Pushes `commit` to `branch` on the `origin` remote. git refuses a push
+       * Pushes `commit` to `branch` on `remote`, `origin` unless named. git refuses a push
        * that would drop commits the remote branch has, so a branch somebody
        * else pushed to fails here rather than losing their work.
        */
-      push: (directory: string, commit: string, branch: string) =>
-        gitOutput(directory, "push", "origin", `${commit}:refs/heads/${branch}`).pipe(
-          Effect.asVoid,
-        ),
+      push: (directory: string, commit: string, branch: string, remote = "origin") =>
+        gitOutput(directory, "push", remote, `${commit}:refs/heads/${branch}`).pipe(Effect.asVoid),
 
       /**
        * Takes `branch` from the `origin` remote into the local branch of the
@@ -1763,6 +1763,27 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir").pipe(
           Effect.map((result) =>
             result.exitCode === 0 ? path.dirname(result.stdout.trim()) : undefined,
+          ),
+          Effect.orElseSucceed(() => undefined),
+        ),
+
+      /** The branch `branch` lands on (its upstream), or undefined when it records none. */
+      upstream: upstreamOf,
+
+      /**
+       * Every URL a push to `remote` is sent to, including `pushurl` and
+       * `pushInsteadOf` rewrites, or undefined when the checkout has no such
+       * remote. A remote's fetch URL says nothing about where its pushes go.
+       */
+      pushUrls: (directory: string, remote: string) =>
+        git(directory, "remote", "get-url", "--push", "--all", remote).pipe(
+          Effect.map((result) =>
+            result.exitCode === 0
+              ? result.stdout
+                  .split("\n")
+                  .map((line) => line.trim())
+                  .filter((line) => line !== "")
+              : undefined,
           ),
           Effect.orElseSucceed(() => undefined),
         ),

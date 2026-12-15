@@ -70,9 +70,15 @@ export type RunEvent =
   | { readonly _tag: "Requeued" }
   /**
    * An agent sat idle past the stall grace without naming an exit. `who` names
-   * it in the park reason, as the operator knows it.
+   * it in the park reason, as the operator knows it. `conflicts` are the paths
+   * an author's branch conflicts in with its target, absent when it merges.
    */
-  | { readonly _tag: "Stalled"; readonly role: "author" | "review"; readonly who: string }
+  | {
+      readonly _tag: "Stalled";
+      readonly role: "author" | "review";
+      readonly who: string;
+      readonly conflicts?: ReadonlyArray<string> | undefined;
+    }
   /**
    * The author stopped with no exit and its block is not asked: its pane is
    * gone (`vanished`), or it handed back an empty branch (`stopped`).
@@ -376,17 +382,28 @@ const exitCharge = (task: Stepping, rung: Option.Option<string>, rules: StepRule
 
 /**
  * An agent idle past the stall grace with no exit: parked when its block says
- * `park`, else a reviewer stop or an author retry.
+ * `park`, else a reviewer stop or an author retry. An author whose branch
+ * still conflicts with its target is parked too, whatever its block says: the
+ * merge is the work outstanding, a conflict says nothing about the model, so
+ * a retry or a climb would buy the same stop again
+ * (`docs/design/review-gate.md`).
  */
 const stalled = (
   task: Stepping,
   event: Extract<RunEvent, { _tag: "Stalled" }>,
   rules: StepRules,
 ): RunStep => {
+  const stop = `${event.who} stopped without naming an exit`;
+  if (event.conflicts !== undefined) {
+    return step({
+      ...releasing({ author: "stopped", review: "stopped" }),
+      park: `${stop} while its branch conflicts with its target in ${event.conflicts.join(", ")}`,
+    });
+  }
   if (stoppedAt(rules.pipeline, task) === "park") {
     return step({
       ...releasing({ author: "stopped", review: "stopped" }),
-      park: `${event.who} stopped without naming an exit`,
+      park: `${stop}, and its block parks such a task`,
     });
   }
   return event.role === "review" ? reviewerStop(task, rules) : retry(task, "stopped", rules);

@@ -640,6 +640,11 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
         detail: `${named.block} declares no exit ${args.name}; its exits are ${named.declared.join(", ")}`,
       });
     }
+    if (named._tag === "Conflicts") {
+      return yield* new Refused({
+        detail: `${args.id}'s branch no longer merges into its target: merging conflicts in ${named.paths.join(", ")}. Merge the target in, resolve those paths and commit before you name ${args.name}`,
+      });
+    }
     yield* Console.log(
       `${args.id}: ${args.name} at ${named.block}${named.commit ? ` on ${named.commit}` : ""}`,
     );

@@ -1,7 +1,14 @@
 import { Effect, Option } from "effect";
 import { rankWithScores } from "tasks";
 import { authorFor, type Ladder } from "./ladder.ts";
-import { failuresOf, isOnboarding, needsYou, type EpicProgress, type Item } from "./records.ts";
+import {
+  failuresOf,
+  fixesRedTarget,
+  isOnboarding,
+  needsYou,
+  type EpicProgress,
+  type Item,
+} from "./records.ts";
 
 type RankedItem = Item & { readonly score: number };
 
@@ -164,6 +171,10 @@ export const queueFrom = (reading: {
     added.add(task.id);
     queue.push(task);
   };
+  // A fix for a red landing target is granted without an entry and leads the
+  // queue: the red holds every landing in its project, so every other grant
+  // waits on it (docs/design/queue.md).
+  for (const task of taskList) if (fixesRedTarget(task)) include(task);
   for (const entry of reading.entries ?? []) {
     // A readable entry expands by its item. An unreadable one can still name
     // a ready task by its own id, which is the only part of the grant this
@@ -217,7 +228,9 @@ export const coveredByQueue = (
     tasks
       .filter(
         (task) =>
-          taskIds.has(task.id) || ancestorsOf(task, chains).some((parent) => epicIds.has(parent)),
+          fixesRedTarget(task) ||
+          taskIds.has(task.id) ||
+          ancestorsOf(task, chains).some((parent) => epicIds.has(parent)),
       )
       .map((task) => task.id),
   );

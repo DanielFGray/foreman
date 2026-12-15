@@ -88,6 +88,14 @@ freezing behind the red. For the fix task the redness is its job, so a merge
 that is still red is its own failure: it goes back to its author like `Broke`,
 with what the merged tree printed, so the author sees what is still failing.
 
+**A branch the trunk overtook under review is returned, not held.** A review
+whose branch no longer merges into its target records `Conflicted`, as the
+landing's own `Rejected` result does, so the approval is dropped and the
+author's catch-up merges the trunk in (`docs/design/review-gate.md`). Neither
+return has a bound of its own: an author cannot name `done` on a branch that
+still conflicts, and an author that stops on one parks the task with the
+paths.
+
 **A held landing waits on the target's tip, not on the tick.** A target is
 named red only when its own run fails twice, as the merged tree's must: a red
 record holds every landing of the project without a run, so one failure under
@@ -168,3 +176,20 @@ Landing waits for the reviewer's terminal to stop working (`readyToLand`): it
 stays `working` from the moment the exit is named until the turn ends, and
 teardown runs `worktree remove --force` on the directory the reviewer is
 standing in.
+
+**A merged target is pushed to the project's forge, and a failed push does not
+undo the merge.** A project names its private forge in its policy entry
+(`forge`, a git remote name). After a local merge lands, the landing pushes the
+target's tip to that remote (`pushForge` in `src/dispatcher/landing.ts`). The
+forge's mirror publishes from there. The push runs after the merge is final, so
+a failure holds nothing: it leaves the task landed and records one row per
+project in `forgeStalled`, which the attention view shows as "forge behind" until
+a later landing's push succeeds.
+
+The check reads every URL a push to the remote goes to, `pushurl` and
+`pushInsteadOf` rewrites included, not the fetch URL. A remote with any of those
+URLs on a public host (`src/forge.ts`: github.com, gitlab.com, codeberg.org,
+bitbucket.org) is refused before anything is sent, and so is a name the checkout
+does not have. A failure in any step of the push ends as the stall row, never as
+a held landing. Foreman pushes to no other remote. A pull-request landing is not
+pushed here: GitHub merges that branch, and the target moves on the remote.
