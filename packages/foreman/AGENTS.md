@@ -135,7 +135,9 @@ When you change a behaviour, edit the record that holds it. Do not copy it here.
 - Never patch around a wall. No flags, special cases, conversion shims, or
   parallel paths to make a broken design compile. Report a blocker instead.
 - Use `tasks` for task tracking.
-- Effect-TS throughout.
+- Effect-TS throughout. Before writing a helper, cache, retry, queue, fiber manager or
+  test fixture, use Effect's own module for it: `node_modules/effect/AGENTS.md` links an
+  example per topic.
 - Run tests with `./scripts/test-changed.sh` (repository root), not the full
   suite: it tests only the workspace packages changed since the merge-base with
   develop, and every package when a root file changed. The landing's

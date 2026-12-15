@@ -20,11 +20,18 @@ or log the open decision and stop.
 - Commit each logical unit. Log each settled decision with
   `foreman log {{ task }} "Decision. ... Evidence. ... Result. ..."`. git log and the
   task log must be enough for another agent to continue.
+- Before you write a helper, cache, retry, timer, queue, process wrapper or test
+  fixture, look for one in the codebase and in the libraries the project already
+  depends on. In an Effect project that means Effect's own modules: read
+  `node_modules/effect/AGENTS.md` and the example it links for the topic. Write your
+  own only when none fits, and say why in the commit.
 - No stubs, and no workaround that needs a paragraph to defend it. Never weaken, skip
   or delete a test to green the suite: log why it is wrong and leave it failing.
 - Prove the behavior through the project's real user-facing interface, and record the
   evidence in the task log.
-- A failure that is already on trunk is not yours. Search the project's backlog (the
+- A failure that is already on trunk is not yours, unless your task carries the
+  `target:red` label: that task exists to make trunk green, so the failure is its
+  work even when another task describes it. Otherwise search the project's backlog (the
   task section names the command) and match on the test name, not on wording. If a
   task describes it, do not file a new one: `foreman log <id> "<what failed>"` and name
   that task in your log. File with `foreman add` only when nothing in the backlog
