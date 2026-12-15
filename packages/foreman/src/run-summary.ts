@@ -45,7 +45,10 @@ export const summarizeRuns = (
     (from) => (latest - from) / MS_PER_MINUTE,
   );
 
-  const agentRuns = runs.filter((run) => roleOf(run.work) !== "check");
+  const agentRuns = runs.filter((run) => {
+    const role = roleOf(run.work);
+    return role === "author" || role === "review";
+  });
   const agentMinutes = sumOf(
     agentRuns.flatMap((run) => Option.toArray(durationOf(run))).map((ms) => ms / MS_PER_MINUTE),
   );

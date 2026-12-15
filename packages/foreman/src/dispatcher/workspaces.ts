@@ -1,6 +1,6 @@
 import { DateTime, Effect, Option, SubscriptionRef } from "effect";
 import type { CommitRangeInput } from "tasks";
-import { directBase } from "../lap.ts";
+import { directBase, landedCommit, landingOf } from "../lap.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
 import { Paths, worktreeIn } from "../paths.ts";
 import { type AgentNode, type Pipeline, targetsOf } from "../pipeline.ts";
@@ -47,6 +47,8 @@ export const makeWorkspaces = Effect.gen(function* () {
    */
   const tipOf = (task: Item, project: Project) =>
     Effect.gen(function* () {
+      const landed = landedCommit(task);
+      if (landed !== undefined) return landed;
       return (yield* routeOf(task)) === "none"
         ? yield* repository.head(project.directory)
         : yield* repository.tip(project.directory, labelFor(task.id));
@@ -58,6 +60,8 @@ export const makeWorkspaces = Effect.gen(function* () {
    */
   const baseOf = (task: Item, project: Project) =>
     Effect.gen(function* () {
+      const landing = landingOf(task);
+      if (landing !== undefined) return Option.getOrUndefined(landing.base);
       return (yield* routeOf(task)) === "none"
         ? directBase(task)
         : yield* repository.base(project.directory, labelFor(task.id));

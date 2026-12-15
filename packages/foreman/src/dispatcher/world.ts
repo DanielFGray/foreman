@@ -19,7 +19,7 @@ import type { Seats } from "../reviewers.ts";
 import { type Hold, Repository } from "../repository.ts";
 import { type Held } from "./model.ts";
 import { ours } from "./fleet-state.ts";
-import { routedCommit } from "../lap.ts";
+import { landedCommit, routedCommit } from "../lap.ts";
 import { type Item, Records } from "../records.ts";
 import { type RepositoryError, TrackerError } from "../errors.ts";
 import { type Project } from "../projects.ts";
@@ -319,17 +319,20 @@ export const makeWorld = Effect.gen(function* () {
 
       // An approval is bound to the commit the reviewer read, so every task
       // carries the tip its work has in this reading: its branch's, or, for a
-      // direct task, the checkout's while it holds the checkout.
+      // direct task, the checkout's while it holds the checkout. A task that
+      // landed on a route that goes on has no branch: its tip is the commit
+      // it landed as.
       const tips = new Map(branches.map((entry) => [entry.task, entry.tip] as const));
 
       const withTip = (task: Item): Item => ({
         ...task,
         tip:
-          workspaceOf(pipelines, task) === "none"
+          landedCommit(task) ??
+          (workspaceOf(pipelines, task) === "none"
             ? occupies(pipelines, task)
               ? heads.get(task.project)
               : undefined
-            : tips.get(task.id),
+            : tips.get(task.id)),
       });
 
       const tipped = inFlight.map(withTip);

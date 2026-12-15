@@ -942,7 +942,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
                 `git ${where === undefined ? "update-ref" : "merge"} exited ${applied.exitCode}`,
             } as const;
           }
-          return { _tag: "Merged", verified: proof.verified } as const;
+          return {
+            _tag: "Merged",
+            commit: proof.commit,
+            base,
+            verified: proof.verified,
+          } as const;
         }),
     };
 
@@ -1882,6 +1887,32 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         }),
 
       /**
+       * The move of `branch`'s target that brought `commit` in: the tip the
+       * move left the target at, and the tip it moved it from, which are what
+       * a landing's `Merged` names. The target's reflog records each move, so
+       * this reads it newest first back to the first entry that lacks
+       * `commit`. Undefined when the reflog does not reach back that far.
+       */
+      arrival: (directory: string, branch: string, commit: string) =>
+        Effect.gen(function* () {
+          const target = yield* landsOn(directory, branch);
+          const moves = yield* lines(
+            directory,
+            "reflog",
+            "show",
+            "--format=%H",
+            `refs/heads/${target}`,
+            "--",
+          );
+          for (const [index, tip] of moves.entries()) {
+            if (yield* contains(directory, commit, tip)) continue;
+            const after = moves[index - 1];
+            return after === undefined ? undefined : { commit: after, base: tip };
+          }
+          return undefined;
+        }),
+
+      /**
        * Runs a check block's `command` on `commit`, a commit of `directory`'s
        * repository, in the proving ground `proving` that landings use. Writes
        * nothing to `directory`. A failure the base shares does not count
@@ -1956,11 +1987,18 @@ export type Landing =
   | { readonly _tag: "Present" }
   | { readonly _tag: "Rejected"; readonly detail: string }
   /**
-   * The branch is in the target. `verified` is false only when the project
-   * names no verification command; a merge that fails the project's verify is
-   * never landed — it is `Red` or refused (`Broke`).
+   * The branch is in the target, whose tip moved from `base` to `commit`: the
+   * merge commit, or the approved commit itself after a fast-forward.
+   * `verified` is false only when the project names no verification command;
+   * a merge that fails the project's verify is never landed — it is `Red` or
+   * refused (`Broke`).
    */
-  | { readonly _tag: "Merged"; readonly verified: boolean }
+  | {
+      readonly _tag: "Merged";
+      readonly commit: string;
+      readonly base: string;
+      readonly verified: boolean;
+    }
   | { readonly _tag: "Broke"; readonly output: string };
 
 /** What a check block's command said about one commit. */

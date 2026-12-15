@@ -231,6 +231,7 @@ export class Records extends Context.Service<Records>()("Records", {
                 range: row.exit.range,
               });
             if (row.check !== undefined) yield* runs.recordCheck(row.check);
+            if (row.landing !== undefined) yield* runs.recordLanding(row.landing);
             if (row.verdict !== undefined) yield* runs.recordVerdict(row.verdict);
             for (const rung of row.charges) yield* runs.charge(task, rung);
             if (row.park !== undefined) yield* runs.park(task, row.park);

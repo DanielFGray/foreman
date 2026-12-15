@@ -65,7 +65,13 @@ import { authorRun, authorDone, charged, reviewRun, stoppedRun, withRuns } from 
 import { authorFor, type Ladder } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
 import { pipelineCommand } from "./pipeline-command.ts";
-import { type AgentNode, type Pipeline, type PipelineNode, place } from "./pipeline.ts";
+import {
+  type AgentNode,
+  LANDED_EXIT,
+  type Pipeline,
+  type PipelineNode,
+  place,
+} from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { traceOf, type TraceEvent } from "./pipeline-trace.ts";
 import { registryOf, scratchStore, spendsUnder } from "./scratch-store.ts";
@@ -299,7 +305,14 @@ class World {
   /** The branch every `open` was told its task lands on, in order. */
   readonly ontos: Array<string | undefined> = [];
   /** What a landing answers: one verdict for every commit, or one per approved commit. */
-  landing: Landing | ((commit: string) => Landing) = { _tag: "Merged", verified: false };
+  landing: Landing | ((commit: string) => Landing) = {
+    _tag: "Merged",
+    commit: "m1",
+    base: "t0",
+    verified: false,
+  };
+  /** The target move a reflog shows bringing a commit in, for every commit asked about. */
+  arrived: { readonly commit: string; readonly base: string } | undefined = undefined;
   /** What every check block's command answers. */
   checking: Checked = { _tag: "Passed", verified: true };
   /** The commit and command of every check run, in order. */
@@ -674,6 +687,7 @@ class World {
         this.dirty.delete(directory);
       }),
     base: () => Effect.succeed("base"),
+    arrival: () => Effect.sync(() => this.arrived),
     commitsSince: () => Effect.succeed<number | undefined>(this.trunkMoved),
     catchUp: (worktree: string) =>
       this.write("repository.catchUp", () => {
@@ -1658,7 +1672,7 @@ describe("Dispatcher tick", () => {
         yield* dispatcher.tick;
         yield* dispatcher.tick;
         const held = yield* SubscriptionRef.get(dispatcher.state);
-        world.landing = { _tag: "Merged", verified: false };
+        world.landing = { _tag: "Merged", commit: "m1", base: "t0", verified: false };
         yield* dispatcher.tick;
         const status = world.tasks.get(task.id)?.status;
         yield* dispatcher.tick;
@@ -1719,7 +1733,12 @@ describe("Dispatcher tick", () => {
         const proofsWhileRed = world.merged.length;
         // The target moves and reads green: the held landings are proved again and land.
         world.movedTips.set(TRUNK, "t2");
-        world.landing = { _tag: "Merged", verified: true } satisfies Landing;
+        world.landing = {
+          _tag: "Merged",
+          commit: "m1",
+          base: "t0",
+          verified: true,
+        } satisfies Landing;
         yield* dispatcher.tick;
         const statuses = [first, second].map((task) => world.tasks.get(task.id)?.status);
         yield* dispatcher.tick;
@@ -1769,7 +1788,7 @@ describe("Dispatcher tick", () => {
       // `merged` holds the proofs made before this one.
       world.landing = () =>
         greenAfterFirst && world.merged.length > 0
-          ? { _tag: "Merged", verified: true }
+          ? { _tag: "Merged", commit: "m1", base: "t0", verified: true }
           : redAt("t1");
       const heldStatus = await Effect.runPromise(
         Effect.gen(function* () {
@@ -1869,9 +1888,11 @@ describe("Dispatcher tick", () => {
     world.landing = (commit) => {
       if (commit === "f1") {
         world.movedTips.set(TRUNK, "t2");
-        return { _tag: "Merged", verified: true };
+        return { _tag: "Merged", commit: "m1", base: "t0", verified: true };
       }
-      return world.movedTips.get(TRUNK) === "t2" ? { _tag: "Merged", verified: true } : redAt("t1");
+      return world.movedTips.get(TRUNK) === "t2"
+        ? { _tag: "Merged", commit: "m1", base: "t0", verified: true }
+        : redAt("t1");
     };
     const { state, statuses } = await Effect.runPromise(
       Effect.gen(function* () {
@@ -5146,6 +5167,42 @@ describe("a drawn pipeline", () => {
     expect(world.spawned).toEqual([]);
   });
 
+  test("a claimed task whose exit leads to a park block is parked once", async () => {
+    draw(
+      withAuthor((author) => [
+        // A claim must pass a review before a park, so only `done` is checked.
+        {
+          ...author,
+          exits: author.exits.map((exit) =>
+            exit.name === "done" ? { ...exit, to: "lint-gate" } : exit,
+          ),
+        },
+        { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
+        {
+          kind: "command",
+          id: "lint",
+          of: "check",
+          set: { command: "bun run lint" },
+          exits: [
+            { id: "passed", name: "passed", to: "review-gate" },
+            { id: "failed", name: "failed", to: "operator" },
+          ],
+        },
+        { kind: "park", id: "operator" },
+      ]),
+    );
+    const world = handedOver("ts-to-park");
+    world.checking = { _tag: "Failed", output: "lint: 3 problems" };
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    const task = world.tasks.get("ts-to-park");
+    expect(task?.parked).toBeDefined();
+    expect(world.writes.filter((write) => write === "records.park")).toHaveLength(1);
+    expect(world.spawned).toEqual([]);
+  });
+
   describe("with a check after the author", () => {
     beforeEach(() =>
       draw(
@@ -5227,6 +5284,221 @@ describe("a drawn pipeline", () => {
       await tick(world);
       expect(world.checked).toHaveLength(2);
     });
+  });
+});
+
+describe("a route that goes on past its land", () => {
+  const drawn = join(policies, "pipelines.json");
+  afterEach(() => rmSync(drawn, { force: true }));
+
+  /** The worktree example, its land going on to a smoke check, then a done or a park. */
+  const drawOnward = () =>
+    writeFileSync(
+      drawn,
+      JSON.stringify({
+        pipelines: {
+          test: {
+            nodes: [
+              ...EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
+                node.kind === "land" ? { ...node, exits: [{ ...LANDED_EXIT, to: "smoke" }] } : node,
+              ),
+              {
+                kind: "command",
+                id: "smoke",
+                of: "check",
+                set: { command: "bun run smoke" },
+                exits: [
+                  { id: "passed", name: "passed", to: "finished" },
+                  { id: "failed", name: "failed", to: "held" },
+                ],
+              },
+              { kind: "done", id: "finished" },
+              { kind: "park", id: "held" },
+            ],
+          },
+        },
+      }),
+    );
+
+  /**
+   * A task its reviewer approved on c1, its branch's tip, which lands as the
+   * merge m1 onto t0. The fake merge leaves the branch as it found it, so the
+   * landing answer marks it merged, as git would read it after: an unmerged
+   * branch of a done task is work `recover` claims back.
+   */
+  const approved = (id: string) => {
+    const world = new World(
+      item(id, "in_progress", [], "test", [
+        authorDone("cheap"),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]),
+    );
+    world.branches.set(`foreman/${id}`, {
+      branch: `foreman/${id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    world.landing = () => {
+      const branch = world.branches.get(`foreman/${id}`);
+      if (branch !== undefined) world.branches.set(branch.branch, { ...branch, merged: true });
+      return { _tag: "Merged", commit: "m1", base: "t0", verified: true };
+    };
+    return world;
+  };
+  const completions = (world: World) => world.rows.filter((row) => row.move === "complete");
+
+  test("the landed commit is checked once, and the task completes once at the done after it", async () => {
+    drawOnward();
+    const world = approved("ts-onward");
+    await tick(world);
+
+    const landed = world.tasks.get("ts-onward");
+    expect(world.merged).toEqual(["c1"]);
+    expect(landed?.status).toBe("in_progress");
+    expect(landed?.runs.find((run) => run.role === "land")).toMatchObject({
+      node: Option.some("land"),
+      commit: Option.some("m1"),
+      base: Option.some("t0"),
+      ending: Option.some("landed"),
+    });
+    expect(world.closed).toEqual(["ts-onward"]);
+
+    // The branch is not what the rest of the route reads: a pull-request
+    // landing drops it at once, and the sweep may prune it.
+    world.branches.delete("foreman/ts-onward");
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    // The check judged the landed commit against the target before the landing.
+    expect(world.checked).toEqual([["m1", "bun run smoke"]]);
+    expect(world.checkBases).toEqual(["t0"]);
+    expect(world.tasks.get("ts-onward")?.status).toBe("done");
+    expect(completions(world)).toHaveLength(1);
+    expect(world.merged).toEqual(["c1"]);
+    expect(world.spawned).toEqual([]);
+  });
+
+  test("a failed check after the land parks the task, and lands nothing again", async () => {
+    drawOnward();
+    const world = approved("ts-smoky");
+    world.checking = { _tag: "Failed", output: "smoke: 502 from /health" };
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    const task = world.tasks.get("ts-smoky");
+    expect(task?.parked).toBeDefined();
+    expect(world.writes.filter((write) => write === "records.park")).toHaveLength(1);
+    expect(world.checked).toEqual([["m1", "bun run smoke"]]);
+    expect(world.merged).toEqual(["c1"]);
+    expect(completions(world)).toEqual([]);
+  });
+
+  // A landing interrupted after its merge finds the commits already in the
+  // target next time. The branch tip is no landed commit, and the commits it
+  // started from hold the same work, so the land run names the move the
+  // target's reflog records: the merge and the tip before it.
+  test("an interrupted landing writes the move its target's reflog records", async () => {
+    drawOnward();
+    const world = approved("ts-resumed");
+    world.landing = () => {
+      world.branches.set("foreman/ts-resumed", {
+        ...world.branches.get("foreman/ts-resumed")!,
+        merged: true,
+      });
+      return { _tag: "Present" };
+    };
+    world.arrived = { commit: "m1", base: "t0" };
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    const task = world.tasks.get("ts-resumed");
+    expect(task?.runs.find((run) => run.role === "land")).toMatchObject({
+      commit: Option.some("m1"),
+      base: Option.some("t0"),
+    });
+    expect(world.checked).toEqual([["m1", "bun run smoke"]]);
+    expect(world.checkBases).toEqual(["t0"]);
+    expect(task?.status).toBe("done");
+    expect(completions(world)).toHaveLength(1);
+  });
+
+  test("an interrupted landing whose move the reflog lost holds, and completes nothing", async () => {
+    drawOnward();
+    const world = approved("ts-lost");
+    world.landing = { _tag: "Present" };
+    const holds = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        yield* dispatcher.tick;
+        yield* dispatcher.tick;
+        return (yield* SubscriptionRef.get(dispatcher.state)).landingHolds;
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+
+    expect(holds.get("ts-lost")).toContain("does not record the move");
+    const task = world.tasks.get("ts-lost");
+    expect(task?.status).toBe("in_progress");
+    expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
+    expect(world.checked).toEqual([]);
+    expect(completions(world)).toEqual([]);
+  });
+
+  // A confirmed claim brought nothing into the target, so there is no landing
+  // for the blocks after the land to check: the task completes there.
+  test("a confirmed claim completes at a land that goes on, and writes no land run", async () => {
+    drawOnward();
+    const world = new World(
+      item("ts-claimed", "in_progress", [], "test", [
+        authorRun("cheap", { open: false, ending: "already-done" }),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]),
+    );
+    world.landing = { _tag: "Present" };
+    world.arrived = { commit: "m1", base: "t0" };
+    world.branches.set("foreman/ts-claimed", {
+      branch: "foreman/ts-claimed",
+      merged: true,
+      empty: true,
+      stale: undefined,
+      tip: "c1",
+    });
+    await tick(world);
+
+    const task = world.tasks.get("ts-claimed");
+    expect(task?.status).toBe("done");
+    expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
+    expect(world.checked).toEqual([]);
+  });
+
+  test("a land with no exits completes its task at the landing and writes no land run", async () => {
+    writeFileSync(drawn, JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.worktree } }));
+    const world = approved("ts-ends");
+    await tick(world);
+
+    const task = world.tasks.get("ts-ends");
+    expect(task?.status).toBe("done");
+    expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
+    expect(completions(world)).toHaveLength(1);
+  });
+
+  test("a land that declares an empty exit list ends its route like one with none", async () => {
+    const pipeline = EXAMPLE_PIPELINES.worktree;
+    const nodes = pipeline.nodes.map((node) =>
+      node.kind === "land" ? { ...node, exits: [] } : node,
+    );
+    writeFileSync(drawn, JSON.stringify({ pipelines: { test: { ...pipeline, nodes } } }));
+    const world = approved("ts-empty");
+    await tick(world);
+
+    const task = world.tasks.get("ts-empty");
+    expect(task?.status).toBe("done");
+    expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
+    expect(completions(world)).toHaveLength(1);
   });
 });
 
@@ -5428,7 +5700,8 @@ describe("foreman pipeline trace", () => {
   const OUTCOMES: Record<string, (world: World) => void> = {
     passed: (world) => (world.checking = { _tag: "Passed", verified: true }),
     failed: (world) => (world.checking = { _tag: "Failed", output: "lint: 3 problems" }),
-    landed: (world) => (world.landing = { _tag: "Merged", verified: true }),
+    landed: (world) =>
+      (world.landing = { _tag: "Merged", commit: "m1", base: "t0", verified: true }),
   };
 
   /**
