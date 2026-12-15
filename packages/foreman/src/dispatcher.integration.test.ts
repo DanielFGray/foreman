@@ -1,3 +1,4 @@
+import { refusalOf } from "./run-fence.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -628,6 +629,11 @@ class World {
     children: () => Effect.succeed([]),
     countRound: () => this.write("records.countRound", () => 1),
     // A wall comes from the harness's `foreman wall`, never from the dispatcher.
+    logFromRun: (id: string, run: number, note: string) =>
+      Effect.suspend(() => {
+        const refusal = refusalOf(this.tasks.get(id)?.runs ?? [], run, "log");
+        return this.tracker.log(id, refusal ?? note).pipe(Effect.as(refusal));
+      }),
     recordWall: () => Effect.die("the dispatcher does not record walls"),
     recordUsage: () => Effect.die("the dispatcher does not record usage"),
     // The fake keeps no run times, so it has no history to read.

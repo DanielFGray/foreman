@@ -13,7 +13,6 @@ import {
 import { Tracker } from "./tracker.ts";
 import { callerRun, fencedOut } from "./fenced-write.ts";
 import { TASK_ENV } from "./fleet.ts";
-import { refusalOf } from "./run-fence.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
 import { addToQueue, moveInQueue, removeFromQueue } from "./policy.ts";
 import { PublishedRow } from "./published-schema.ts";
@@ -328,15 +327,11 @@ export const logCommand = Command.make("log", { id, message }, (args) =>
     const text = yield* prose(args.message);
     if (text.trim() === "") return yield* new Refused({ detail: "the message is empty" });
     const caller = yield* callerRun;
-    const tracker = yield* Tracker;
-    if (caller !== undefined && args.id === process.env[TASK_ENV]) {
-      const refusal = refusalOf((yield* (yield* Records).show(args.id)).runs, caller, "log");
-      if (refusal !== undefined) {
-        yield* tracker.log(args.id, refusal);
-        return yield* fencedOut(args.id, refusal);
-      }
+    if (caller === undefined || args.id !== process.env[TASK_ENV]) {
+      return yield* (yield* Tracker).log(args.id, text.trim());
     }
-    yield* tracker.log(args.id, text.trim());
+    const refusal = yield* (yield* Records).logFromRun(args.id, caller, text.trim());
+    if (refusal !== undefined) return yield* fencedOut(args.id, refusal);
   }),
 ).pipe(Command.withDescription("Append to a task's log in its project's tracker"));
 

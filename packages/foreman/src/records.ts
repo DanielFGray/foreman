@@ -21,6 +21,7 @@ import { accountOf, type Seat } from "./ladder.ts";
 import { seatOf, type Seats } from "./reviewers.ts";
 import type { Row } from "./run-step.ts";
 import { EventKind, oneLine } from "./fleet-events.ts";
+import { refusalOf } from "./run-fence.ts";
 import { ProjectTracker, Tracker } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { RecordsError } from "./errors.ts";
@@ -371,6 +372,24 @@ export class Records extends Context.Service<Records>()("Records", {
         runs.recordWall(task, role, reason, run).pipe(as(`record wall ${task}`)),
       recordUsage: (task: string, role: AgentRole, usage: Usage, run?: number) =>
         runs.recordUsage(task, role, usage, run).pipe(as(`record usage ${task}`)),
+
+      /**
+       * Appends the note of the agent launched for `run` to its task's log, if
+       * that run still makes a `log` write (`refusalOf`); otherwise appends the
+       * refusal's audit line instead, and answers it. The read of the runs and
+       * the write are one transaction, so with a tracker in foreman's own
+       * store a run taken between the two never leaves its note. A tracker on
+       * another service shares no transaction: there the gap is one request.
+       */
+      logFromRun: (task: string, run: number, note: string) =>
+        together(
+          `log ${task}`,
+          Effect.gen(function* () {
+            const refusal = refusalOf((yield* show(task)).runs, run, "log");
+            yield* tracker.log(task, refusal ?? note);
+            return refusal;
+          }),
+        ),
 
       /**
        * Ends the task's open review run with a reason the reviewer did not

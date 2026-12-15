@@ -509,6 +509,25 @@ describe("Records against a scratch store", () => {
     expect(after.runs).toEqual([]);
   });
 
+  test("a note from a run lands while the run holds its task, and leaves an audit line once it is taken", async () => {
+    const id = await addTask("fenced note");
+    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+    const author = (await run((records) => records.show(id))).runs[0]!.id;
+
+    const held = await run((records) => records.logFromRun(id, author, "found the cause"));
+    await run((records) => records.release(id));
+    const taken = await run((records) => records.logFromRun(id, author, "still working"));
+    const logs = await run((records) => records.detail(id)).then((detail) =>
+      Option.getOrThrow(detail).logs.map((entry) => entry.message),
+    );
+
+    const line = `foreman: ignored the log note from run ${author}: it ended released`;
+    expect([held, taken]).toEqual([undefined, line]);
+    expect(logs).toContain("found the cause");
+    expect(logs).toContain(line);
+    expect(logs).not.toContain("still working");
+  });
+
   test("an author that never started is returned in the feed, after its dispatch", async () => {
     const id = await run((_, tracker) =>
       tracker.add({ project: "foreman", title: "did not start", description: "", labels: [] }),
