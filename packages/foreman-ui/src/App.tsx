@@ -8,9 +8,9 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Dashboard } from "./dashboard.tsx";
 import { Floor } from "./floor.tsx";
-import { startHud, pluginHostUrl } from "./plugin/hud.ts";
+import { startHud } from "./plugin/hud.ts";
 import { termUrl, terminalCard } from "./terminal-card.ts";
-import { connectionAtom, readingsAtom } from "./rpc.ts";
+import { connectionAtom, pageInputsAtom, readingsAtom } from "./rpc.ts";
 
 const hash = () => globalThis.location.hash;
 const subscribeHash = (notify: () => void) => {
@@ -58,12 +58,13 @@ const FloorPage = ({ project }: { readonly project: string | null }) => (
 /** The HUD column. The plugin host's panels are DOM this component's effect owns, so React does not render them. */
 const Hud = () => {
   const ref = useRef<HTMLDivElement>(null);
+  const inputs = useAtomValue(pageInputsAtom);
   useEffect(() => {
     const container = ref.current;
     if (container === null) return;
-    return startHud(container, pluginHostUrl(globalThis.location), (address) =>
+    return startHud(container, inputs.pluginUrl, (address) =>
       terminalCard(address, termUrl(globalThis.location)),
     );
-  }, []);
+  }, [inputs.pluginUrl]);
   return <div ref={ref} className="hud" data-testid="hud" />;
 };

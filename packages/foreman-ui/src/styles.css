@@ -304,6 +304,7 @@ section.dash-section h2 {
 
 .floor {
   position: relative;
+  width: 100%;
   border: 1px solid var(--border);
   background: var(--panel);
   overflow: auto;
@@ -435,4 +436,10 @@ section.dash-section h2 {
   color: var(--fg);
   padding: 0;
   border-radius: 0;
+}
+
+/* The floor's region can be wider than its column: it scrolls there, not over the HUD. */
+.floor-page > * {
+  min-width: 0;
+  max-width: 100%;
 }

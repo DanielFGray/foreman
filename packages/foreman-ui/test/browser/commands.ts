@@ -88,3 +88,45 @@ const onFixtures = <A, E>(use: (folder: string) => Effect.Effect<A, E, BunServic
   fixtureFolder === undefined
     ? Promise.reject(new Error("UI server is not running"))
     : Effect.runPromise(use(fixtureFolder).pipe(Effect.provide(BunServices.layer)));
+
+/** The plugin host test process, if one is running. */
+let pluginHost: ReturnType<typeof Bun.spawn> | undefined;
+
+/**
+ * Starts a plugin host with the test HUD view, admitting `origin` (the page
+ * vitest opened). Resolves with its port once the host prints `ready`.
+ */
+export const startPluginHost: BrowserCommand<[origin: string], number> = async (
+  _context,
+  origin,
+) => {
+  if (pluginHost !== undefined) throw new Error("plugin host is already running");
+  const port = await freePort();
+  const proc = Bun.spawn(
+    [
+      process.execPath,
+      fileURLToPath(new URL("./hud-plugin-process.ts", import.meta.url)),
+      String(port),
+      origin,
+    ],
+    { stdin: "ignore", stdout: "pipe", stderr: "inherit" },
+  );
+  const reader = proc.stdout.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  while (!text.includes("ready")) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error("plugin host exited before it was ready");
+    text += decoder.decode(value);
+  }
+  reader.releaseLock();
+  pluginHost = proc;
+  return port;
+};
+
+export const stopPluginHost: BrowserCommand<[], void> = async () => {
+  if (pluginHost === undefined) return;
+  pluginHost.kill();
+  await pluginHost.exited;
+  pluginHost = undefined;
+};

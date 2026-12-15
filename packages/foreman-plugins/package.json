@@ -8,7 +8,9 @@
   "exports": {
     "./plugin": "./src/plugin-api.ts",
     "./contract": "./src/contract.ts",
-    "./vocabulary": "./src/vocabulary.ts"
+    "./vocabulary": "./src/vocabulary.ts",
+    "./host": "./src/plugin-host.ts",
+    "./server": "./src/server.ts"
   },
   "scripts": {
     "start": "./src/main.ts",
