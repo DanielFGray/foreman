@@ -1,5 +1,6 @@
 import { Context, Effect, Option, Schema } from "effect";
 import { FleetError } from "./errors.ts";
+import type { Seat } from "./ladder.ts";
 
 /**
  * The multiplexer, as foreman needs it.
@@ -193,8 +194,8 @@ export interface IntakeOptions {
   readonly project: string;
   /** The project's checkout, where a new agent starts. */
   readonly checkout: string;
-  /** The model a new agent runs. */
-  readonly model: string;
+  /** The registry seat a new agent runs on: its harness, model, thinking level. */
+  readonly seat: Seat;
   /** What a new agent is told first: the rendered instructions. */
   readonly instructions: string;
   /** What the operator said; may be empty. */

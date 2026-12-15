@@ -39,18 +39,6 @@ describe("settings", () => {
     expect(await loadPollInterval()).toBe(5);
   });
 
-  const intakeModelOf = (contents: string) => {
-    const file = join(mkdtempSync(join(tmpdir(), "foreman-config-")), "config.jsonc");
-    writeFileSync(file, contents);
-    process.env["FOREMAN_CONFIG"] = file;
-    return Effect.gen(function* () {
-      return (yield* Settings).intakeModel;
-    }).pipe(
-      Effect.provide(Layer.fresh(settingsLayer).pipe(Layer.provide(Layer.fresh(Paths.layer)))),
-      Effect.runPromise,
-    );
-  };
-
   test("a missing config file loads every default", async () => {
     process.env["FOREMAN_CONFIG"] = join(
       mkdtempSync(join(tmpdir(), "foreman-config-")),
@@ -64,13 +52,5 @@ describe("settings", () => {
     writeFileSync(file, "{ not json");
     process.env["FOREMAN_CONFIG"] = file;
     expect(loadPollInterval()).rejects.toThrow();
-  });
-
-  test("intake.model defaults to opus", async () => {
-    expect(await intakeModelOf("{}")).toBe("opus");
-  });
-
-  test("intake.model reads the configured model", async () => {
-    expect(await intakeModelOf('{ "intake": { "model": "sonnet" } }')).toBe("sonnet");
   });
 });

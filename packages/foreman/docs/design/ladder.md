@@ -71,3 +71,15 @@ changes the list, and `foreman reviewers --json` prints each reviewer with its
 harness, account and `launchArguments`. `foreman ladder --json` prints the
 rungs, every model and the reviewers in one read, for a front end that draws
 both lists.
+
+## Intake runs on a rung
+
+`foreman intake` starts its agent on a rung, not on a model name. The rung is
+the policy's `intake` for the project, else the fleet's top-level `intake`;
+`foreman policy intake <rung> [--project <project>]` sets either. The rung's
+harness, model and thinking level launch the agent (`intakeLaunch` in
+`src/hc.ts`), so any harness a rung can name works, and the rung is read from
+the registry on each run. A rung that is disabled, or whose account is spent or
+on break, refuses the run with the reason rather than waiting: the operator
+asked now. No rung named refuses with the command that names one. Code:
+`intakeSeatOf` and `refuseIfHeld` in `src/intake-command.ts`.
