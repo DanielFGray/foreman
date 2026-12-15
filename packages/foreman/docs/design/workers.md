@@ -98,28 +98,17 @@ that ended `stopped` or `vanished` since the last charge on one of them
 number, and a level of several peers is not tried more often than a level of
 one.
 
-An agent is stalled when either of two rules holds. Neither trusts the
-harness's own report of its state alone.
-
-- **Idle.** A pane hc reports as settled, with no exit named, has sat idle for
-  `stallGraceMinutes` (default 5), counted from the time hc reports for its
-  last turn (`status_ms`). Inside the window the operator may steer the pane by
-  hand: typing starts a new turn, which resets the count.
-- **No progress.** A pane's screen (its last 40 lines) has not changed for
-  `stallGraceMinutes`. This applies whatever state hc reports, so a harness
-  that reports `working` while it sits idle is still stalled. Foreman reads each
-  live agent's screen once per settle and keeps the time the text last changed,
-  in memory. A restart starts every clock again, which only delays a stop.
-
-An agent whose directory holds a heavy command, running, waiting for a slot,
-or ended inside the window, is not stalled by either rule: it is waiting on
-that command (`docs/heavy.md`). An interrupted turn, a harness that stopped
-mid-task and an agent that forgot its exit look like an idle pane, and the
-grace lets the operator steer it. Past the grace foreman stops the pane and
-keeps the worktree when it holds work, so the next author is told to continue
-from it, as after a vanished pane; only an empty worktree is removed. A usage
-wall (below) is the one stop with its own path, and it ends the run without
-the grace.
+An agent whose pane is idle without an exit is not stopped until it has sat
+idle for `stallGraceMinutes` (default 5), counted from the time hc reports
+for its last turn (`status_ms`). An agent whose directory holds a heavy
+command, running, waiting for a slot, or ended inside the window, is not
+stalled: it is waiting on that command (`docs/heavy.md`). An interrupted turn, a harness that stopped
+mid-task and an agent that forgot its exit all look like this, and the window
+lets the operator steer the pane by hand: typing starts a new turn, which
+resets the count. Past the window foreman stops the pane and keeps the
+worktree when it holds work, so the next author is told to continue from it,
+as after a vanished pane; only an empty worktree is removed. A harness that
+reports no status (cursor-agent) reads as working and never reaches this.
 
 A usage wall is the one stop that says something, and it says it about the
 account, not the model. A harness plugin reports it on the run with `foreman

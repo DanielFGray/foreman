@@ -1,4 +1,4 @@
-import { DateTime, Effect, Match, Metric, Option, Ref } from "effect";
+import { DateTime, Effect, Match, Metric, Option } from "effect";
 import { Settings } from "../config.ts";
 import { type PerRole, taskWalls } from "../agent-rung.ts";
 import { Fleet, labelFor, type AgentRole, type Worker } from "../fleet.ts";
@@ -24,8 +24,6 @@ import { heavyUnder } from "../heavy.ts";
 import { readQueue, runtimeDir } from "../heavy-queue.ts";
 import { makeRunActions } from "./run-actions.ts";
 import { makeWorkspaces } from "./workspaces.ts";
-import { DispatcherState } from "./state.ts";
-import { observePane, unchangedSince, type PaneProgress } from "./pane-progress.ts";
 
 /**
  * Resolving every worker that stopped, by re-reading its task rather than by
@@ -47,7 +45,6 @@ export const makeSettle = Effect.gen(function* () {
   const { record, retryAttempt, parkStopped, reviewerStopped } = yield* makeRunActions;
   const { teardown, projectFor, rangeOf } = yield* makeWorkspaces;
   const { stopAgents } = yield* makeAgents;
-  const { paneProgress } = yield* DispatcherState;
 
   /**
    * The account a stopped agent ran on, when it stopped on that account's
@@ -306,36 +303,6 @@ export const makeSettle = Effect.gen(function* () {
       { discard: true },
     );
 
-    // The screen of each foreman agent's pane, read on every settle. A pane
-    // whose screen stays the same past the stall grace is stalled whatever
-    // its status says, so this read must come before the stall decision.
-    const previousPanes = yield* Ref.get(paneProgress);
-    const observedAt = DateTime.toEpochMillis(yield* DateTime.now);
-    const reads = yield* Effect.forEach(
-      current.owned.filter(
-        ({ task, worker }) =>
-          worker.owner === "foreman" && pipelineOf(task) !== undefined && !isOnboarding(task),
-      ),
-      ({ task, worker }) =>
-        fleet.screen(worker, progressRole(task), PROGRESS_READ_LINES).pipe(
-          Effect.map((screen) => Option.map(screen, (text) => [paneKey(task), text] as const)),
-          Effect.catch((error) =>
-            Effect.logWarning(`reading ${task.id}'s pane for progress failed: ${error}`).pipe(
-              Effect.as(Option.none<readonly [string, string]>()),
-            ),
-          ),
-        ),
-    );
-    const observed = new Map(
-      reads.flatMap((read) =>
-        Option.match(read, {
-          onNone: () => [],
-          onSome: ([key, text]) => [[key, observePane(previousPanes.get(key), text, observedAt)]],
-        }),
-      ),
-    );
-    yield* Ref.set(paneProgress, observed);
-
     yield* Effect.forEach(
       current.owned.filter(({ task, worker }) => {
         // A hand worker is never settled: its turn ending is not the end of the task.
@@ -357,10 +324,7 @@ export const makeSettle = Effect.gen(function* () {
           !waitsOnward(pipeline, task) &&
           // A canceled task's agent has no work left to finish: the operator
           // ended the task, so a live pane is torn down with its workspace.
-          // A working pane is judged only once its screen has stopped changing.
-          (worker.state !== "working" ||
-            task.status === "canceled" ||
-            unchangedSince(observed.get(paneKey(task)), stallCutoff))
+          (worker.state !== "working" || task.status === "canceled")
         );
       }),
       ({ task, worker, kind }) =>
@@ -369,15 +333,11 @@ export const makeSettle = Effect.gen(function* () {
           // A harness that reports no time for its idle turn gets no grace,
           // and neither does a run whose harness reported a usage wall: the
           // grace waits for an operator to steer, and the run cannot go on.
-          // A pane whose screen has not changed for the grace is stalled
-          // whatever its status says. A heavy command in the worktree is
-          // work the agent waits on, so it exempts both rules.
-          const heldByHeavy = heavyUnder(heavyFolders, worker.directory);
           const stalled =
-            (worker.state === "settled" &&
-              (reportedWall(task, reviewer === undefined ? "author" : "review") !== undefined ||
-                ((worker.since === undefined || worker.since <= stallCutoff) && !heldByHeavy))) ||
-            (!heldByHeavy && unchangedSince(observed.get(paneKey(task)), stallCutoff));
+            worker.state === "settled" &&
+            (reportedWall(task, reviewer === undefined ? "author" : "review") !== undefined ||
+              ((worker.since === undefined || worker.since <= stallCutoff) &&
+                !heavyUnder(heavyFolders, worker.directory)));
           const holdsWork =
             (worker.state === "gone" || stalled) && !isOnboarding(task)
               ? yield* repository.holdsWork(worker.directory, labelFor(task.id))
@@ -544,7 +504,7 @@ export const makeSettle = Effect.gen(function* () {
                       ).pipe(
                         Effect.flatMap((stopped) => parkStopped(task, worker, stopped.row.park!)),
                       )
-                    : // The pane made no progress past the stall grace. Its work stays for
+                    : // The pane sat idle past the stall grace. Its work stays for
                       // the next author, as a vanished author's does; only an
                       // empty worktree is removed.
                       stopAgents(worker).pipe(
@@ -552,7 +512,7 @@ export const makeSettle = Effect.gen(function* () {
                           current.committed.has(task.id) || holdsWork
                             ? retryAttempt(
                                 task,
-                                `foreman: ${kind ?? "agent"} made no progress for ${settings.stallGrace} minutes without naming an exit and left unfinished work in ${worker.directory}. Read git status and git log ${labelFor(task.id)} before you plan anything, and continue from what is there.`,
+                                `foreman: ${kind ?? "agent"} sat idle for ${settings.stallGrace} minutes without naming an exit and left unfinished work in ${worker.directory}. Read git status and git log ${labelFor(task.id)} before you plan anything, and continue from what is there.`,
                                 { _tag: "Stalled", role: "author", who: kind ?? "agent" },
                                 pipelineOf(task),
                               )
@@ -611,19 +571,6 @@ const runOutcomes = Metric.counter("foreman.run.outcomes", {
 
 /** History read above a stopped agent's screen when looking for a usage wall. */
 const WALL_READ_LINES = 40;
-
-/**
- * Lines of a pane read to see whether it changed. Enough that a tool call or
- * its output moves the text, and that a screen scrolled past them does not
- * look unchanged.
- */
-const PROGRESS_READ_LINES = 40;
-
-/** The role whose pane is the task's live agent: the reviewer while one owns the task, else the author. */
-const progressRole = (task: Item): AgentRole => (reviewedBy(task) === undefined ? "author" : "review");
-
-/** The key of a task's live pane in the progress map. */
-const paneKey = (task: Item): string => `${task.id}/${progressRole(task)}`;
 
 /** The account a stopped author ran on, and the wall text its screen ended on. */
 interface UsageWall {

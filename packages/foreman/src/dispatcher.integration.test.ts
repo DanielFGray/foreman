@@ -3335,67 +3335,6 @@ describe("a usage wall", () => {
     expect(world.stopped).toContainEqual(["ts-gate-old", "author"]);
   });
 
-  /** An author whose pane reports `working`, with the given screen and a worktree that holds edits. */
-  const workingAuthor = (id: string, screen: string) => {
-    const world = stoppedOn(id, screen, true);
-    world.workers.set(id, { ...worker(id, "author", "working"), repository: "/build/test" });
-    return world;
-  };
-
-  /** Two ticks on one test clock, `gap` apart, so the second reads the first's pane progress. */
-  const ticksApart = (world: World, gap: Duration.Duration) =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        yield* Dispatcher.use((dispatcher) => dispatcher.tick);
-        yield* TestClock.adjust(gap);
-        yield* Dispatcher.use((dispatcher) => dispatcher.tick);
-      }).pipe(Effect.provide(Layer.merge(layerFor(world), TestClock.layer()))),
-    );
-
-  test("a working author whose screen stays the same past the stall grace is stopped", async () => {
-    const world = workingAuthor("ts-frozen", "Compacting context...\n  ctrl+p commands");
-
-    await ticksApart(world, Duration.minutes(6));
-
-    expect(world.stopped).toContainEqual(["ts-frozen", "author"]);
-    expect(world.logs.map(([, message]) => message).join("\n")).toContain(
-      "made no progress for 5 minutes",
-    );
-  });
-
-  test("a working author whose screen changes between the ticks is not stopped", async () => {
-    const world = workingAuthor("ts-busy", "Compacting context...\n  ctrl+p commands");
-    const screens = [
-      "Compacting context...\n  ctrl+p commands",
-      "Editing src/queue.ts\n  ctrl+p commands",
-    ];
-    world.screens.set("ts-busy", screens[0]!);
-
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        yield* Dispatcher.use((dispatcher) => dispatcher.tick);
-        world.screens.set("ts-busy", screens[1]!);
-        yield* TestClock.adjust(Duration.minutes(6));
-        yield* Dispatcher.use((dispatcher) => dispatcher.tick);
-      }).pipe(Effect.provide(Layer.merge(layerFor(world), TestClock.layer()))),
-    );
-
-    expect(world.stopped).toEqual([]);
-    expect(world.tasks.get("ts-busy")?.runs[0]).toMatchObject({ open: true });
-  });
-
-  test("a working author with no progress is not stopped while a heavy gate run holds its worktree", async () => {
-    const world = workingAuthor("ts-gate-frozen", "verify is running\n  ctrl+p commands");
-    world.heavyEnded.push({
-      cwd: "/worktree/ts-gate-frozen",
-      endedAt: new Date(Date.now() + 60_000),
-    });
-
-    await ticksApart(world, Duration.minutes(6));
-
-    expect(world.stopped).toEqual([]);
-  });
-
   test("past the stall grace an empty worktree is removed", async () => {
     const world = stoppedOn("ts-stalled-empty", "all done\n  ctrl+p commands", false);
     idleFor(world, "ts-stalled-empty", 10);

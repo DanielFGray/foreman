@@ -21,9 +21,8 @@ export interface TaskPhaseInput {
    */
   readonly underReview: boolean;
   /**
-   * The agent has made no progress past the stall grace without naming an
-   * exit: it sat idle, or its screen stopped changing. Before that it may still
-   * be steered by hand, so settle leaves it alone.
+   * A settled agent has sat idle past the stall grace without naming an exit.
+   * Before that it may still be steered by hand, so settle leaves it alone.
    */
   readonly stalled: boolean;
 }
