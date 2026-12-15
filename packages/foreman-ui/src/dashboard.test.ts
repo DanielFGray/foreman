@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { landingAlerts } from "./landing-alerts.ts";
+import { dashboardAlerts } from "./dashboard-alerts.ts";
 import { assert, describe, it } from "@effect/vitest";
 import type { Published, PublishedPlacement, PublishedRow } from "foreman/published-schema";
 import { bytesLabel, dashboardOf, STALE_MS } from "./dashboard.ts";
@@ -125,7 +125,7 @@ describe("Landed alerts", () => {
   it("baselines each connection after startup and consumes muted arrivals", () => {
     const posted: string[] = [];
     const connect = () =>
-      landingAlerts((item, options) => posted.push(item.key + ":" + options.sounds));
+      dashboardAlerts((item, options) => posted.push(item.key + ":" + options.sounds));
     const frame = (keys: string[], notifications = true, sounds = false) => ({
       ...reading({ rows: keys.map((key) => row("landed", key)) }),
       alerts: { notifications, sounds },
@@ -166,7 +166,7 @@ it("posts a silent notification and handles sound alone without permission", () 
     },
   );
   try {
-    const receive = landingAlerts();
+    const receive = dashboardAlerts();
     const frame = (key: string, notifications: boolean) => ({
       ...reading({ rows: [row("landed", key)] }),
       alerts: { notifications, sounds: !notifications },
@@ -175,9 +175,21 @@ it("posts a silent notification and handles sound alone without permission", () 
     receive(frame("sound", false));
     receive(frame("new", true));
     receive(frame("new", true));
+    const idle = (reason: string, detail: string) => ({
+      ...frame("new", true),
+      rows: [row("landed", "new"), { ...row("attention", "idle"), label: reason, detail }],
+    });
+    receive(idle("fleet idle  queue empty", "queue work"));
+    receive(idle("fleet idle  queue empty", "queue work · idle 11m"));
+    receive(idle("fleet idle  nothing startable", "1 queued"));
+    receive(frame("new", true));
+    receive(idle("fleet idle  queue empty", "queue work"));
     assert.strictEqual(tones, 1);
     assert.deepStrictEqual(notices, [
       ["Landed new", { body: "new", tag: "foreman-landed-new", silent: true }],
+      ["fleet idle  queue empty", { body: "queue work", tag: "foreman-idle", silent: true }],
+      ["fleet idle  nothing startable", { body: "1 queued", tag: "foreman-idle", silent: true }],
+      ["fleet idle  queue empty", { body: "queue work", tag: "foreman-idle", silent: true }],
     ]);
   } finally {
     vi.unstubAllGlobals();

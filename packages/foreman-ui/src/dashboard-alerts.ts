@@ -1,17 +1,23 @@
 import type { PublishedRow } from "foreman/published-schema";
 import type { DashboardReading } from "foreman/ui-contract";
 
-/** One observer per subscription. An empty startup frame has no landing history. */
-export const landingAlerts = (announce = browserAlert) => {
+/** One observer per subscription. An empty startup frame has no alert history. */
+export const dashboardAlerts = (announce = browserAlert) => {
   let previous: Set<string> | undefined;
   return (reading: DashboardReading) => {
     if (reading.observedAt === null) return reading;
     const current = new Set<string>();
     const { alerts } = reading;
     for (const row of reading.rows) {
-      if (row.view !== "landed" || current.has(row.key)) continue;
-      current.add(row.key);
-      if (previous && !previous.has(row.key) && (alerts.notifications || alerts.sounds)) {
+      const id =
+        row.view === "landed"
+          ? `landed:${row.key}`
+          : row.view === "attention" && row.key === "idle"
+            ? `idle:${row.label}`
+            : undefined;
+      if (id === undefined || current.has(id)) continue;
+      current.add(id);
+      if (previous && !previous.has(id) && (alerts.notifications || alerts.sounds)) {
         announce(row, alerts);
       }
     }
@@ -23,9 +29,10 @@ export const landingAlerts = (announce = browserAlert) => {
 function browserAlert(row: PublishedRow, alerts: DashboardReading["alerts"]) {
   if (alerts.notifications && globalThis.Notification?.permission === "granted") {
     try {
-      new Notification(`Landed ${row.key}`, {
-        body: row.label,
-        tag: `foreman-landed-${row.key}`,
+      const landing = row.view === "landed";
+      new Notification(landing ? `Landed ${row.key}` : row.label, {
+        body: landing ? row.label : (row.detail ?? ""),
+        tag: landing ? `foreman-landed-${row.key}` : "foreman-idle",
         silent: !alerts.sounds,
       });
       return;

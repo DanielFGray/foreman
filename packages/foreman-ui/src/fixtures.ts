@@ -130,6 +130,7 @@ const testSettings = Layer.succeed(
     minGap: 1000,
     staleAfter: 24,
     stallGrace: 5,
+    idleGrace: 10,
     landedWindow: 7,
     attemptsPerLevel: 2,
   }),

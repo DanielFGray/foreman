@@ -119,7 +119,11 @@ branch and no worker. The queue commands are `foreman queue add|rm|move <id>`;
 the work queue is the only grant of new work, and fallback is the policy's
 `fallback` slot count.
 
-Attention combines the exceptional states in urgency order: decisions
+Attention leads with one fleet idle row after the grace period. The row gives
+the reason and, when known and relevant, the first account recovery time.
+See [An idle fleet](tick.md#an-idle-fleet) for the conditions and notices.
+
+The other exceptional states appear in urgency order: decisions
 (vanished workers, failed dispatches, lost exits and returned landings), yours, stale reviews
 (a branch the trunk overtook under review: the row lasts one tick, until settle returns the task to its author),
 unreviewed branches, orphaned workers, held projects, and last the spent

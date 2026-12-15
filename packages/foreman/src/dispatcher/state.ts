@@ -41,6 +41,12 @@ export interface DispatcherStateShape {
    */
   readonly targetRed: Ref.Ref<ReadonlyMap<string, RedTarget>>;
   /**
+   * When the fleet's current idleness began, as this process first saw it.
+   * Cleared by the first reading that is not idle. A restart begins a new
+   * grace period with the first idle reading.
+   */
+  readonly idleSince: Ref.Ref<Date | undefined>;
+  /**
    * Each project whose last push to its `forge` failed, by project, with the
    * reason. A landing that pushes clears it. A failed push never undoes the
    * merge, so this is the only record that the forge is behind the target.
@@ -79,6 +85,7 @@ export const makeDispatcherState = Effect.gen(function* () {
   const dispatchFailures = yield* Ref.make<ReadonlyMap<string, DispatchFailure>>(new Map());
   const landingHolds = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
   const targetRed = yield* Ref.make<ReadonlyMap<string, RedTarget>>(new Map());
+  const idleSince = yield* Ref.make<Date | undefined>(undefined);
   const forgeStalled = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
   const everProbed = yield* Ref.make(false);
   const wake = yield* Queue.sliding<void>(1);
@@ -88,6 +95,7 @@ export const makeDispatcherState = Effect.gen(function* () {
     dispatchFailures,
     landingHolds,
     targetRed,
+    idleSince,
     forgeStalled,
     everProbed,
     wake,

@@ -66,6 +66,17 @@ describe("exhausted", () => {
 });
 
 describe("freeAt", () => {
+  test("cannot give a reset while a spent window has no reset time", () => {
+    expect(
+      freeAt(
+        usage([
+          { window: "weekly", usedPercent: 100, resetsAt: new Date("2026-12-16T00:00:00Z") },
+          { window: "monthly", usedPercent: 100, resetsAt: undefined },
+        ]),
+      ),
+    ).toBeUndefined();
+  });
+
   test("waits out the last window to reset, not the first", () => {
     // Room returns only when every spent window has reset. Reporting the
     // earliest would promise a fleet that is still stopped.

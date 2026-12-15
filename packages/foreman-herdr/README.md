@@ -82,8 +82,9 @@ stop this project's pipeline.
   pays for.
 
 The pane reads the queue with `foreman queue --project <name> --json` every
-5 seconds, not from `state.json`. A row that newly appears under Landed, in any
-project, posts a notification. The pane never runs `tasks`.
+5 seconds, not from `state.json`. After its first complete reading, the pane
+posts a notification for each new landing and when the fleet idle row appears
+or its reason changes. The pane never runs `tasks`.
 
 The pane's only persisted state is the Tasks mode. It reads the file that
 `packages/foreman/src/published.ts` writes, and the schema there is the contract; a row from

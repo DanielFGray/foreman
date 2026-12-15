@@ -14,6 +14,7 @@ import type { ProjectHoldReason, Stale } from "../repository.ts";
 import type { AgentNode, CommandNode, DoneNode, LandNode, Placement } from "../pipeline.ts";
 import type { Break, Usage } from "../quota.ts";
 import type { Power } from "../power-view.ts";
+import type { Idleness } from "./idle.ts";
 
 /** Everything the dashboard draws, and everything the loop decided from. */
 export interface FleetState {
@@ -149,6 +150,15 @@ export interface FleetState {
    * inside something long. `undefined` before the first read completes.
    */
   readonly observedAt: DateTime.Utc | undefined;
+
+  /**
+   * Why the fleet has sat idle for `idleGraceMinutes`, and since when:
+   * no agent holds a slot and the plan starts nothing. `undefined` while work
+   * is under way, the fleet is paused, or the idleness is younger than the
+   * grace. The start is the dispatcher process's own memory, so a reading
+   * taken by a one-shot command has none.
+   */
+  readonly idle: { readonly why: Idleness; readonly since: Date } | undefined;
 
   /**
    * Bytes of RAM the kernel still has for new work (`MemAvailable`), or
@@ -367,6 +377,13 @@ export interface Interpretation extends FleetState {
   readonly owned: ReadonlyArray<Owned>;
 
   /**
+   * Why this reading's plan leaves the fleet idle, before the grace is
+   * counted. Not part of `FleetState`: `idle` is the same fact once it has
+   * lasted.
+   */
+  readonly idleness: Idleness | undefined;
+
+  /**
    * Tasks whose next agent would run on an account with nothing left.
    *
    * Not part of `FleetState`: the dashboard shows the accounts themselves,
@@ -458,6 +475,7 @@ export const EMPTY_FLEET: FleetState = {
   pullRequests: new Map(),
   merging: new Set(),
   observedAt: undefined,
+  idle: undefined,
   availableMemory: undefined,
   power: undefined,
 };
@@ -471,6 +489,8 @@ export interface DispatchState {
   readonly fallback?: ReadonlyArray<Item>;
   /** How many of this pass's slots fallback may fill. */
   readonly fallbackLimit?: number;
+  /** Fallback starts only when at least one account has spare allowance. */
+  readonly fallbackOnHold?: boolean;
   readonly held: ReadonlyArray<Held>;
   readonly review: ReadonlyArray<Pick<Active, "task" | "worker">>;
   readonly policy: Policy;
@@ -489,6 +509,12 @@ export interface DispatchState {
 
 /** What one tick would start, land and check. */
 export interface Plan {
+  /** Steps that reached the quota gate with all other start conditions met. */
+  readonly quotaHolds: ReadonlyArray<{
+    readonly task: Item;
+    readonly block: AgentNode | undefined;
+    readonly fallback: boolean;
+  }>;
   readonly reviewHolds: ReadonlyMap<string, string>;
   readonly dispatches: ReadonlyArray<PlannedDispatch>;
   readonly checks: ReadonlyArray<PlannedCheck>;
