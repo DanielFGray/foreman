@@ -412,9 +412,7 @@ describe("land runs", () => {
         const author = yield* runs.openRun(run());
         yield* runs.closeRun(author, { ending: "done", commit: "c1" });
         yield* runs.recordLanding(land);
-        const named = yield* runs
-          .recordExit("ts-1", { ending: "done" })
-          .pipe(Effect.flip);
+        const named = yield* runs.recordExit("ts-1", { ending: "done" }).pipe(Effect.flip);
         const identities = yield* sql<{ work: string }>`SELECT work FROM run_identity`;
         return [named._tag, identities] as const;
       }),
