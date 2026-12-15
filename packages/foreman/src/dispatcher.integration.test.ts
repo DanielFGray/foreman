@@ -4821,6 +4821,42 @@ describe("a drawn pipeline", () => {
     expect(world.spawned).toEqual([]);
   });
 
+  test("a claimed task whose exit leads to a park block is parked once", async () => {
+    draw(
+      withAuthor((author) => [
+        // A claim must pass a review before a park, so only `done` is checked.
+        {
+          ...author,
+          exits: author.exits.map((exit) =>
+            exit.name === "done" ? { ...exit, to: "lint-gate" } : exit,
+          ),
+        },
+        { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
+        {
+          kind: "command",
+          id: "lint",
+          of: "check",
+          set: { command: "bun run lint" },
+          exits: [
+            { id: "passed", name: "passed", to: "review-gate" },
+            { id: "failed", name: "failed", to: "operator" },
+          ],
+        },
+        { kind: "park", id: "operator" },
+      ]),
+    );
+    const world = handedOver("ts-to-park");
+    world.checking = { _tag: "Failed", output: "lint: 3 problems" };
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    const task = world.tasks.get("ts-to-park");
+    expect(task?.parked).toBeDefined();
+    expect(world.writes.filter((write) => write === "records.park")).toHaveLength(1);
+    expect(world.spawned).toEqual([]);
+  });
+
   describe("with a check after the author", () => {
     beforeEach(() =>
       draw(

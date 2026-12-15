@@ -198,8 +198,11 @@ export const candidatesFrom = (reading: {
   const outOfQuota = new Set(
     rungs.filter(({ rung }) => rung._tag === "Waiting").map(({ task }) => task.id),
   );
+  // A claimed task that an exit sent to a park block waits at no agent, so
+  // it is not a candidate; it is parked from the claimed column.
+  const stopped = reading.claimed.filter(({ task }) => waitingAt(pipelines, task) === undefined);
   const parks: ReadonlyArray<Park> = [
-    ...candidates.flatMap(({ task, worker }) => {
+    ...[...candidates, ...stopped].flatMap(({ task, worker }) => {
       const placement = placementIn(pipelines, task);
       return placement._tag === "Parked"
         ? [{ task, worker, why: `${task.project}'s pipeline parks it at ${placement.node}.` }]
