@@ -320,9 +320,9 @@ export const makeSettle = Effect.gen(function* () {
         fleet.screen(worker, progressRole(task), PROGRESS_READ_LINES).pipe(
           Effect.map((screen) => Option.map(screen, (text) => [paneKey(task), text] as const)),
           Effect.catch((error) =>
-            Effect.logWarning(`reading ${task.id}'s pane for progress failed: ${String(error)}`).pipe(
-              Effect.as(Option.none<readonly [string, string]>()),
-            ),
+            Effect.logWarning(
+              `reading ${task.id}'s pane for progress failed: ${String(error)}`,
+            ).pipe(Effect.as(Option.none<readonly [string, string]>())),
           ),
         ),
     );
