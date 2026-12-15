@@ -16,6 +16,7 @@ const row = (view: PublishedRow["view"], key: string): PublishedRow => ({
   parent: null,
   epic: false,
   actions: [],
+  queued: null,
   url: null,
   pr: null,
 });

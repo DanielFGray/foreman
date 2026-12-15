@@ -99,6 +99,9 @@ terminals, strips? }` sets a place or a strip or, given null, forgets it,
     changes it.
   - `Queue { project }`: what `foreman queue --json` prints, sent again with
     each reading.
+  - `QueueAdd { id }`, `QueueRemove { id }`, `QueueMove { id, position }`:
+    the work-queue writes `foreman queue add|rm|move` makes, each replying
+    with the queue. A fleet worker is refused, as every policy write is.
 - **Verbs**, which reply once. `AgentHistory { terminal, turns }` reads the last
   `turns` (default 4) of the agent in an hc terminal and replies
   `{ source, sessionId, turns: [{ kind: ask | report | note, text }] }`, or null
@@ -257,12 +260,16 @@ The status page shows the whole fleet, in the order the operator acts on it
   Resume (`PolicyPause`, `PolicyResume`) and the agent limit
   (`PolicySlots`). A reply shows at once; the next reading replaces it. Policy
   steps need no per-task mode: the dashboard has no scope-mode verbs and no
-  approve action; the work queue and its fallback setting live in the CLI and
-  the policy file.
+  approve action; the fallback setting lives in the CLI and the policy file.
 - **Sections**, in this order: Needs you (the `attention` rows), Working,
-  Review, Landed and Quota. The first three are open; Landed and Quota are
-  folded. Each row shows its project, label, detail, task page and pull
+  Review, Landed, Quota and Queue. The first three are open; Landed and Quota
+  are folded. Each row shows its project, label, detail, task page and pull
   request.
+- **Queue.** Each project's work queue, in the operator's order, then its
+  ready tasks, from its `Queue` stream. A ready task the queue does not hold
+  has `queue it` (`QueueAdd`). A queued entry has `unqueue` (`QueueRemove`) and
+  `up` and `down` (`QueueMove` to one place either way). An epic takes no
+  `queue it`, as an epic row takes no action.
 - **Notifications.** Select **Enable landing notifications** to let the browser
   ask once for permission. Each connection starts with the first completed
   reading. Later readings alert once for each new Landed key. The dashboard

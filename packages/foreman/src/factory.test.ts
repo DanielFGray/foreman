@@ -284,6 +284,7 @@ const row = (
   parent: null,
   epic: false,
   actions: [...actions],
+  queued: null,
   url: null,
   pr: null,
 });

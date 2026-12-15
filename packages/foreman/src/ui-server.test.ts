@@ -588,6 +588,27 @@ describe("UiContract handlers", () => {
     );
   });
 
+  test("QueueAdd, QueueMove and QueueRemove write the work queue in the policy file", async () => {
+    const policyFile = join(folder, "policy.json");
+    const stored = () =>
+      (JSON.parse(readFileSync(policyFile, "utf8")) as { queue?: string[] }).queue;
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(UiContract);
+        expect(yield* client.QueueAdd({ id: "ts-a" })).toEqual(["ts-a"]);
+        expect(yield* client.QueueAdd({ id: "ts-b" })).toEqual(["ts-a", "ts-b"]);
+        expect(yield* client.QueueMove({ id: "ts-b", position: 1 })).toEqual(["ts-b", "ts-a"]);
+        expect(stored()).toEqual(["ts-b", "ts-a"]);
+        expect(yield* client.QueueRemove({ id: "ts-b" })).toEqual(["ts-a"]);
+        expect(stored()).toEqual(["ts-a"]);
+        const refusal = yield* client
+          .QueueMove({ id: "ts-nowhere", position: 1 })
+          .pipe(Effect.flip);
+        expect(refusal).toMatchObject({ _tag: "Refused" });
+      }).pipe(Effect.scoped),
+    );
+  });
+
   test("TaskAction runs a row action through a one-shot dispatcher, and refuses a key no row has", async () => {
     const refusal = await runtime.runPromise(
       Effect.gen(function* () {
