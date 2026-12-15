@@ -1,5 +1,6 @@
 import { Option } from "effect";
-import { isExit, type Run } from "tasks";
+import { isExit } from "tasks/endings";
+import type { Run } from "tasks";
 
 /**
  * The environment variable that names the run an agent was launched for, by
