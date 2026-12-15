@@ -310,25 +310,27 @@ Facts about what a run did come from its row. No label records them.
   research.
 - `rounds`: the correction rounds the run received. A statistic for the model
   views; the round limit counts the lap's correction runs.
-- `work`: `build`, `research`, `review`, `check`, or `correction`. A correction
-  run is the lap's author answering a reviewer, in the harness session it
-  resumes. It is never an exit's place and counts in no model view.
+- `work`: `build`, `research`, `review`, `check`, `land`, or `correction`. A
+  correction run records the author's response to a reviewer. Its exit leaves
+  the task at the review block. Model statistics count this work on the
+  build or research run that started the lap.
 - `session`: the harness session id, for the lap's author. Foreman assigns it at
   spawn for claude; for the other harnesses it is read from the harness's
   session store at the handoff.
 
 ### The lap
 
-A **lap** is the task's latest author run and every run after it. The review
-facts read only the current lap:
+A **lap** starts at the latest build or research run and includes every run
+after it. The review facts read only the current lap:
 
 - `reviewedBy`: the lap's open review run.
 - `reviewFailedBy`: the lap's review runs that ended with no verdict.
 - `isApproved`: the lap's last review run has an approved verdict, and its
   `commit` is the branch tip now.
-- `authoredBy`: the rung of the task's latest author run.
+- `authoredBy`: the rung of the run that started the lap.
 
-A new author run starts a new lap, so the last lap's reviews fall out of scope.
+A new build or research run starts a new lap, so the last lap's reviews fall
+out of scope.
 No code clears them.
 
 ### The verdict
