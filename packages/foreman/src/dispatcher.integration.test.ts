@@ -5826,6 +5826,42 @@ describe("a drawn pipeline", () => {
     expect(world.spawned).toEqual([]);
   });
 
+  test("a fallback task waits to park until an account has room", async () => {
+    usePolicy({ slots: 1, fallback: 1 });
+    draw([
+      { kind: "source", id: "queue", filter: "", next: "operator" },
+      { kind: "park", id: "operator" },
+    ]);
+    const task = item("ts-fallback-park", "open", []);
+    const world = new World(task);
+    const rung = testRung("cheap", { harness: "opencode", model: "openai/gpt" });
+    const seats = Layer.merge(
+      Layer.succeed(Settings, { ...testSettings(), idleGrace: 0 }),
+      registryOf([rung], []),
+    );
+    const layer = (spent: ReadonlyArray<string>) =>
+      layerFor(world, seats, Paths.layer, Signals.silent, quotaSpending(spent));
+
+    const spentReading = await Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(layer([spendsName(rung.spends)]))),
+    );
+    expect(spentReading.idle?.why).toEqual({ _tag: "NothingStartable", queued: 1 });
+    expect(world.tasks.get(task.id)?.parked).toBeUndefined();
+    expect(world.writes).not.toContain("records.park");
+    expect(world.spawned).toEqual([]);
+
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) => dispatcher.tick.pipe(Effect.andThen(dispatcher.tick))).pipe(
+        Effect.provide(layer([])),
+      ),
+    );
+    expect(world.tasks.get(task.id)?.parked).toBe("test's pipeline parks it at operator.");
+    expect(world.writes.filter((write) => write === "records.park")).toHaveLength(1);
+    expect(world.spawned).toEqual([]);
+  });
+
   test("a claimed task whose exit leads to a park block is parked once", async () => {
     draw(
       withAuthor((author) => [

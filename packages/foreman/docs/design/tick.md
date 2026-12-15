@@ -174,7 +174,9 @@ waiting at its prompt. The reason is one of three:
   onboarding), a queued or fallback task the plan holds back, or a task under
   way that waits: a review held by a target error, or by a stale branch for the
   reading alone (settle returns it to its author the same tick,
-  `docs/design/review-gate.md`), or a task between two blocks;
+  `docs/design/review-gate.md`), or a task between two blocks. A fallback task
+  routed to a park block counts here while all accounts are spent. When an
+  account has room, the next tick can park it for the operator;
 - eligible accounts on break or spent: quota is the only remaining gate for
   every waiting task, or the fleet has no work and all accounts are resting or
   spent. The plan records each step that reaches the quota gate. The dispatcher
