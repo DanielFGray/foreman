@@ -104,6 +104,11 @@ the row there is the same one, carrying the rungs it stops — the answer to
 fix is moving a task onto another account's rung, and that action lives on the
 task in the queue.
 
+The web queue section and the herdr Tasks detail strip offer the same work-queue
+writes, `queue it`, `unqueue`, `up` and `down`, as `QueueAdd`, `QueueRemove` and
+`QueueMove` (web) and `foreman queue add|rm|move` (herdr). A row's `queued` is its
+one-based place in the work queue, null for any other row.
+
 `foreman queue` lists the operator's work queue apart from the task list: the
 work queue in the operator's order (task and epic entries), then the task list
 of every ready task in score order, with a mark on tasks the work queue covers.

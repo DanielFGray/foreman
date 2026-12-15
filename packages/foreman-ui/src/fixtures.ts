@@ -286,6 +286,7 @@ const fixtureRow = (
   parent: null,
   epic: false,
   actions,
+  queued: null,
   url: null,
   pr: null,
 });

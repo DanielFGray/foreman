@@ -4,7 +4,8 @@
  * (docs/web-ui.md, "The dashboard"). It reads only the `Readings` stream; a
  * control's effect shows in the next reading.
  */
-import { useAtomSet } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Exit, Option } from "effect";
 import type { Published, PublishedRow } from "foreman/published-schema";
 import type { Policy } from "foreman/policy";
@@ -21,7 +22,7 @@ import {
 import { useEffect, useState, type FormEvent } from "react";
 import { bytesLabel, dashboardOf, type DispatcherLine, type ProjectLine } from "./dashboard.ts";
 import { reasonOf } from "./reason.ts";
-import { UiRpc } from "./rpc.ts";
+import { queueAtom, UiRpc } from "./rpc.ts";
 
 /**
  * Key-only actions that ask before they run: on a phone a stray tap would
@@ -63,6 +64,12 @@ export const Dashboard = ({ reading }: { readonly reading: DashboardReading }) =
           )}
         </details>
       ))}
+      <section className="dash-section" data-testid="section-queue">
+        <h2>Queue</h2>
+        {shown.projects.map((project) => (
+          <ProjectQueue key={project.name} project={project.name} />
+        ))}
+      </section>
       <section className="dash-section" data-testid="section-projects">
         <h2>Projects</h2>
         {shown.projects.length === 0 ? (
@@ -451,3 +458,95 @@ function NotificationPermission() {
     </button>
   );
 }
+
+/**
+ * A project's work queue, in the operator's order, then its ready tasks. A
+ * ready task the queue does not hold can be queued; a queued entry can be
+ * moved one place or unqueued. Epics take no queue action from here.
+ */
+const ProjectQueue = ({ project }: { readonly project: string }) => {
+  const result = useAtomValue(queueAtom(project));
+  const add = useAtomSet(UiRpc.mutation("QueueAdd"), { mode: "promiseExit" });
+  const remove = useAtomSet(UiRpc.mutation("QueueRemove"), { mode: "promiseExit" });
+  const move = useAtomSet(UiRpc.mutation("QueueMove"), { mode: "promiseExit" });
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!AsyncResult.isSuccess(result)) return null;
+  const rows = result.value;
+  const queued = rows.filter((row) => row.queued !== null).length;
+  const send = async (exit: Promise<Exit.Exit<unknown, { readonly message: string }>>) => {
+    setProblem(null);
+    const done = await exit;
+    if (!Exit.isSuccess(done)) setProblem(reasonOf(done.cause));
+  };
+  return (
+    <div data-testid={`queue-${project}`}>
+      <h3>{project}</h3>
+      <ul className="dash-rows">
+        {rows.map((row) => (
+          <QueueLine
+            key={row.key}
+            row={row}
+            queuedCount={queued}
+            onAdd={() => void send(add({ payload: { id: row.key } }))}
+            onRemove={() => void send(remove({ payload: { id: row.key } }))}
+            onMove={(position) => void send(move({ payload: { id: row.key, position } }))}
+          />
+        ))}
+      </ul>
+      {problem === null ? null : (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+};
+
+const QueueLine = ({
+  row,
+  queuedCount,
+  onAdd,
+  onRemove,
+  onMove,
+}: {
+  readonly row: PublishedRow;
+  readonly queuedCount: number;
+  readonly onAdd: () => void;
+  readonly onRemove: () => void;
+  readonly onMove: (position: number) => void;
+}) => {
+  const place = row.queued;
+  return (
+    <li className="dash-row" data-testid={`queue-row-${row.key}`}>
+      <div className="dash-row-text">
+        {place === null ? null : <span className="chip">#{place}</span>}
+        <span className="dash-label">{row.label}</span>
+      </div>
+      <div className="dash-buttons">
+        {place === null ? (
+          row.epic ? null : (
+            <button type="button" onClick={onAdd}>
+              queue it
+            </button>
+          )
+        ) : (
+          <>
+            <button type="button" onClick={onRemove}>
+              unqueue
+            </button>
+            {place > 1 ? (
+              <button type="button" onClick={() => onMove(place - 1)}>
+                up
+              </button>
+            ) : null}
+            {place < queuedCount ? (
+              <button type="button" onClick={() => onMove(place + 1)}>
+                down
+              </button>
+            ) : null}
+          </>
+        )}
+      </div>
+    </li>
+  );
+};

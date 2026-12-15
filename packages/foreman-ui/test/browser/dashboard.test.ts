@@ -66,6 +66,7 @@ describe("dashboard", () => {
       "section-review",
       "section-landed",
       "section-quota",
+      "section-queue",
       "section-projects",
     ]);
     expect(document.querySelector<HTMLDetailsElement>("[data-testid=section-working]")?.open).toBe(

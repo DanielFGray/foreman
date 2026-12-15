@@ -55,6 +55,7 @@ import {
   pipelineTrace,
 } from "./pipeline-command.ts";
 import { policyPause, policyResume, policySlots } from "./policy-command.ts";
+import { addToWorkQueue, moveInWorkQueue, removeFromWorkQueue } from "./store-commands.ts";
 import { projectAdd, projectList, projectRemove } from "./project-command.ts";
 import {
   taskAdopt,
@@ -289,6 +290,9 @@ export const uiHandlersLayer = UiContract.toLayer(
       PolicyPause: (payload) => infraAsDefects(policyPause(payload)),
       PolicyResume: (payload) => infraAsDefects(policyResume(payload)),
       PolicySlots: (payload) => infraAsDefects(policySlots(payload)),
+      QueueAdd: (payload) => infraAsDefects(addToWorkQueue(payload.id)),
+      QueueRemove: (payload) => infraAsDefects(removeFromWorkQueue(payload.id)),
+      QueueMove: (payload) => infraAsDefects(moveInWorkQueue(payload.id, payload.position)),
       ProjectList: () => infraAsDefects(projectList),
       ProjectAdd: (payload) => infraAsDefects(projectAdd(payload)),
       ProjectRemove: (payload) =>
