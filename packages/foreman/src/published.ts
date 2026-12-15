@@ -213,6 +213,7 @@ export const publishedRow =
     parent: Option.getOrNull(row.task?.parent ?? row.ready?.parent ?? Option.none()),
     epic: row.task?.type === "epic",
     actions: actionsFor(row.column, row).map(commandName),
+    queued: null,
     ...(state === undefined
       ? { url: null, pr: null }
       : linksOf(state, row.task?.id ?? row.ready?.id ?? row.key)),
@@ -226,11 +227,22 @@ const linksOf = (state: FleetState, task: string): Pick<PublishedRow, "url" | "p
   };
 };
 
-/** The queue as a reader sees it, each epic before its first task: what `foreman queue --json` prints. */
+/**
+ * The queue as a reader sees it, each epic before its first task: what `foreman queue --json` prints.
+ * `workQueue` is the policy's work queue in the operator's order; a row whose key is in it carries its place.
+ */
 export const publishedQueue = (
   queue: ReadonlyArray<Item>,
   epics: ReadonlyArray<EpicProgress>,
-): ReadonlyArray<PublishedRow> => queueRows(queue, epics).map(publishedRow("queue", undefined));
+  workQueue: ReadonlyArray<string>,
+): ReadonlyArray<PublishedRow> =>
+  queueRows(queue, epics).map((row) => {
+    const place = workQueue.indexOf(row.key);
+    return {
+      ...publishedRow("queue", undefined)(row),
+      queued: place === -1 ? null : place + 1,
+    };
+  });
 /** An action as a command line writes it: `takeOver` is `take-over`. */
 /**
  * Replaces the published file whole.

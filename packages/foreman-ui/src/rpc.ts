@@ -97,3 +97,13 @@ export const readingsAtom: Atom.Atom<AsyncResult.AsyncResult<DashboardReading, u
       ),
     ),
   );
+
+/**
+ * One project's work queue and task list from the Queue stream, sent again
+ * with each reading. One atom per project, so each project's section reads its own.
+ */
+export const queueAtom = Atom.family((project: string) =>
+  UiRpc.runtime.atom(
+    Stream.unwrap(UiRpc.use((client) => Effect.sync(() => client("Queue", { project })))),
+  ),
+);

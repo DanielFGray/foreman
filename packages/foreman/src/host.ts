@@ -210,10 +210,10 @@ export const breakNotes = Effect.gen(function* () {
  */
 export const queueRowsOf = (project: Option.Option<string>) =>
   queueOf(project).pipe(
-    Effect.map(({ queue, taskList, epics }) => {
+    Effect.map(({ queue, taskList, epics, policy }) => {
       const queued = new Set(queue.map(({ id }) => id));
       const ordered = [...queue, ...taskList.filter(({ id }) => !queued.has(id))];
-      return publishedQueue(ordered, epics);
+      return publishedQueue(ordered, epics, policy.queue);
     }),
   );
 
