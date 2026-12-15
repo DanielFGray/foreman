@@ -12,7 +12,7 @@ import { factsOf } from "../pipeline-facts.ts";
 import { Repository } from "../repository.ts";
 import { pacedSeats, walledSeats } from "../quota.ts";
 import { reviewedBy, authoredBy, lapAuthor, reportedWall, roleAtWork } from "../lap.ts";
-import { stoppedAt } from "../run-step.ts";
+import { openAgentOf, stoppedAt } from "../run-step.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents, runAttributes } from "./agents.ts";
 import { awaitingLanding, endedAt, isBusy, runningPipeline } from "./placement.ts";
@@ -300,6 +300,33 @@ export const makeSettle = Effect.gen(function* () {
       { discard: true },
     );
 
+    // A correction round's author ends with its run while the reviewer's run is
+    // still open, so the task waits at no block and the sweep above never sees
+    // it. Its terminal is spent: a further round starts a new one.
+    yield* Effect.forEach(
+      current.owned.filter(({ task, worker }) => {
+        const pane = worker.roles.get("author");
+        return (
+          worker.owner === "foreman" &&
+          pane !== undefined &&
+          pane.state === "settled" &&
+          openAgentOf(pipelineOf(task), task, "review") !== undefined &&
+          openAgentOf(pipelineOf(task), task, "author") === undefined
+        );
+      }),
+      ({ worker }) =>
+        fleet
+          .stop(worker, "author")
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning(
+                `ending the spent author of ${worker.task} failed: ${String(error)}`,
+              ),
+            ),
+          ),
+      { discard: true },
+    );
+
     yield* Effect.forEach(
       current.owned.filter(
         ({ task, worker }) =>
@@ -489,7 +516,7 @@ export const makeSettle = Effect.gen(function* () {
                     pipelineOf(task),
                   ).pipe(
                     Effect.flatMap((stopped) =>
-                      stoppedAt(pipelineOf(task), task) === "park"
+                      stoppedAt(pipelineOf(task), task, "review") === "park"
                         ? parkStopped(task, worker, stopped.row.park!)
                         : reviewerStopped(task, worker, stopped.reviewer),
                     ),
@@ -518,7 +545,7 @@ export const makeSettle = Effect.gen(function* () {
             Match.when("AuthorStopped", () =>
               Option.match(wall, {
                 onNone: () =>
-                  stoppedAt(pipelineOf(task), task) === "park"
+                  stoppedAt(pipelineOf(task), task, "author") === "park"
                     ? record(
                         task,
                         { _tag: "Stalled", role: "author", who: kind ?? "agent" },

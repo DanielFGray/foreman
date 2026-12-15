@@ -158,6 +158,10 @@ export const makeCommands = Effect.gen(function* () {
             (yield* SubscriptionRef.get(state)).pipelines,
             task.project,
           );
+          // One round at a time: a second author terminal would edit over the first.
+          if (openAgentOf(pipeline, task, "author") !== undefined) {
+            return { _tag: "RoundOpen" } as const;
+          }
           const block = pipeline?.nodes.find(
             (node) => first !== undefined && Option.contains(first.node, node.id),
           );

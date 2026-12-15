@@ -127,11 +127,10 @@ every tick (`workersOf` in `src/hc.ts`), not from foreman's memory. Every agent
 of a task shares one herdr-app tab, so a reviewer opens beside the author it
 reads (`placementOf`).
 
-**A role with a live pane refuses a second agent.** Two agents in one worktree
-edit over each other, so a role whose pane is not `gone` rejects a second agent.
-A settled pane is live too: it has stopped, but it holds its model's memory. So
-settle ends a settled pane at once, and the refusal repeats only until the next
-tick ends it.
+**Only work in progress refuses a spawn.** A role that is `working` or
+`blocked` rejects a second agent, because two agents in one worktree edit over
+each other. A _settled_ pane does not: it has stopped and edits nothing. It still
+holds a slot (below), so the next seat waits one tick while settle ends it.
 
 So a terminal already carrying a role is never reused, not even by the same
 role. The replacement starts first and the spent terminal is ended after; that

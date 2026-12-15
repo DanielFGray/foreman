@@ -588,6 +588,11 @@ const correct = Command.make("correct", { id, text }, (args) =>
         detail: `${args.id} already had ${sent.max} correction rounds; return the task with foreman exit ${args.id} returned instead`,
       });
     }
+    if (sent._tag === "RoundOpen") {
+      return yield* new Refused({
+        detail: `${args.id} has a correction round still open; foreman wait ${args.id} --role author first`,
+      });
+    }
     if (sent._tag === "NoAuthor") {
       return yield* new Refused({ detail: `${args.id} has no author to send a round to` });
     }

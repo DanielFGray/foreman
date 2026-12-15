@@ -3882,13 +3882,72 @@ describe("a route's workspace blocks", () => {
     expect(world.prompts.at(-1)).toContain("git log");
   });
 
-  test("a third round is refused: two rounds at most", async () => {
+  /** The round's author fixes, commits and names its exit; its pane settles and settle ends it. */
+  const finishRound = async (world: World, id: string, tip: string) => {
+    world.branches.set(`foreman/${id}`, { ...world.branches.get(`foreman/${id}`)!, tip });
+    await exit(world, id, "done", "author");
+    panes(world, id, { author: "settled" });
+    await tick(world);
+    await tick(world);
+  };
+
+  test("a second round waits for the first to end, and a third is refused", async () => {
     const id = "ts-round-limit";
     const world = await underReview(id);
 
     expect((await correct(world, id, "one"))._tag).toBe("Started");
+    expect(await correct(world, id, "again")).toEqual({ _tag: "RoundOpen" });
+    await finishRound(world, id, "c2");
     expect((await correct(world, id, "two"))._tag).toBe("Started");
+    await finishRound(world, id, "c3");
     expect(await correct(world, id, "three")).toEqual({ _tag: "Limit", max: 2 });
+  });
+
+  test("the round's author terminal is ended after its exit, as the first one was", async () => {
+    const id = "ts-round-ends";
+    const world = await underReview(id);
+    await correct(world, id, "one");
+    await finishRound(world, id, "c2");
+
+    expect(world.stopped.filter(([, role]) => role === "author")).toHaveLength(2);
+  });
+
+  test("a reviewer's exit while the round runs waits for the round: nothing lands, and the task goes back once the round ends", async () => {
+    const id = "ts-round-reviewer-first";
+    const world = await underReview(id);
+    await correct(world, id, "one");
+
+    await exit(world, id, "returned", "review");
+    panes(world, id, { review: "settled" });
+    await tick(world);
+    await tick(world);
+
+    expect(world.merged).toEqual([]);
+    expect(world.spawned.filter(([, role]) => role === "author")).toHaveLength(2);
+
+    await finishRound(world, id, "c2");
+    await tick(world);
+    await tick(world);
+
+    const runs = world.tasks.get(id)!.runs;
+    expect(runs.some((run) => run.open && run.role === "review")).toBe(false);
+    expect(runs.some((run) => run.work === "correction" && run.open)).toBe(false);
+    expect(world.merged).toEqual([]);
+  });
+
+  test("a round's author whose pane vanished ends the round", async () => {
+    const id = "ts-round-vanished";
+    const world = await underReview(id);
+    await correct(world, id, "one");
+    const current = world.workers.get(id)!;
+    const roles = new Map(current.roles);
+    roles.delete("author");
+    world.workers.set(id, { ...current, roles });
+    await tick(world);
+    await tick(world);
+
+    const runs = world.tasks.get(id)!.runs;
+    expect(runs.some((run) => run.work === "correction" && run.open)).toBe(false);
   });
 
   test("a landing whose completion failed after its records is completed by the next landing", async () => {
