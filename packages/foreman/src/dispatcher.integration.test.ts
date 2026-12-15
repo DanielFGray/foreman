@@ -1080,6 +1080,18 @@ describe("Dispatcher tick: idle fleet", () => {
       ).pipe(Effect.provide(instant(world))),
     ).then((state) => state.idle?.why);
 
+  /**
+   * The idleness the first tick's reading publishes. Settle runs after the
+   * reading and may move the world it read — a stale review returns to its
+   * author within the same tick — so a held review is visible here alone.
+   */
+  const idleAfterFirstTick = (world: World) =>
+    Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(instant(world))),
+    ).then((state) => state.idle?.why);
+
   test("a queue entry whose task is parked is nothing startable, not queue empty", async () => {
     usePolicy({ slots: 1, fallback: 0, queue: ["ts-parked"] });
     const world = new World({ ...item("ts-parked", "open", []), parked: "waits for a person" });
@@ -1097,7 +1109,11 @@ describe("Dispatcher tick: idle fleet", () => {
       empty: false,
       stale: { paths: ["bun.lock"], modifyDelete: false },
     });
-    expect(await idleAfterTick(world)).toEqual({ _tag: "NothingStartable", queued: 1 });
+    // The hold lasts the reading: settle then returns the task to its author
+    // to merge the trunk, and with no queue entry the empty queue is the
+    // honest reading that follows.
+    expect(await idleAfterFirstTick(world)).toEqual({ _tag: "NothingStartable", queued: 1 });
+    expect(await idleAfterTick(world)).toEqual({ _tag: "QueueEmpty" });
   });
 
   test("a queued task under way counts once, not also as an entry nothing answers", async () => {
@@ -1111,7 +1127,11 @@ describe("Dispatcher tick: idle fleet", () => {
       empty: false,
       stale: { paths: ["bun.lock"], modifyDelete: false },
     });
-    expect(await idleAfterTick(world)).toEqual({ _tag: "NothingStartable", queued: 1 });
+    expect(await idleAfterFirstTick(world)).toEqual({ _tag: "NothingStartable", queued: 1 });
+    // The queue entry sends the returned task back to its author, whose
+    // catch-up run holds the slot: the fleet is not idle again.
+    expect(await idleAfterTick(world)).toBeUndefined();
+    expect(world.spawned).toContainEqual(["ts-stale", "author"]);
   });
 
   test("the notice repeats when the reason changes, and not when it stays", async () => {

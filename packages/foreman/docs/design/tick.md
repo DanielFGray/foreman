@@ -171,8 +171,9 @@ slot and the fleet not paused, finds the fleet idle (`idleOf` in
 - nothing startable: something waits and the plan starts none of it. That is a
   live queue entry no ready task answers for (blocked, parked, failed or
   onboarding), a queued or fallback task the plan holds back, or a task under
-  way that waits: a review held by a stale branch or a target error, or a task
-  between two blocks;
+  way that waits: a review held by a target error, or by a stale branch for the
+  reading alone (settle returns it to its author the same tick,
+  `docs/design/review-gate.md`), or a task between two blocks;
 - every account on break: every waiting task is held by a spent or resting
   account, or nothing waits because no account has room. The reason names when
   the first account frees: the earliest end of a break or reset of a spent
