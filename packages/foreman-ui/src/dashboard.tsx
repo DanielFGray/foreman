@@ -23,6 +23,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { bytesLabel, dashboardOf, type DispatcherLine, type ProjectLine } from "./dashboard.ts";
 import { reasonOf } from "./reason.ts";
 import { queueAtom, UiRpc } from "./rpc.ts";
+import { queueMoveTargets } from "./queue-moves.ts";
 
 /**
  * Key-only actions that ask before they run: on a phone a stray tap would
@@ -472,7 +473,7 @@ const ProjectQueue = ({ project }: { readonly project: string }) => {
   const [problem, setProblem] = useState<string | null>(null);
   if (!AsyncResult.isSuccess(result)) return null;
   const rows = result.value;
-  const queued = rows.filter((row) => row.queued !== null).length;
+  const visiblePlaces = rows.flatMap((row) => (row.queued === null ? [] : [row.queued]));
   const send = async (exit: Promise<Exit.Exit<unknown, { readonly message: string }>>) => {
     setProblem(null);
     const done = await exit;
@@ -486,7 +487,7 @@ const ProjectQueue = ({ project }: { readonly project: string }) => {
           <QueueLine
             key={row.key}
             row={row}
-            queuedCount={queued}
+            visiblePlaces={visiblePlaces}
             onAdd={() => void send(add({ payload: { id: row.key } }))}
             onRemove={() => void send(remove({ payload: { id: row.key } }))}
             onMove={(position) => void send(move({ payload: { id: row.key, position } }))}
@@ -504,18 +505,20 @@ const ProjectQueue = ({ project }: { readonly project: string }) => {
 
 const QueueLine = ({
   row,
-  queuedCount,
+  visiblePlaces,
   onAdd,
   onRemove,
   onMove,
 }: {
   readonly row: PublishedRow;
-  readonly queuedCount: number;
+  readonly visiblePlaces: ReadonlyArray<number>;
   readonly onAdd: () => void;
   readonly onRemove: () => void;
   readonly onMove: (position: number) => void;
 }) => {
   const place = row.queued;
+  const { up, down } =
+    place === null ? { up: null, down: null } : queueMoveTargets(visiblePlaces, place);
   return (
     <li className="dash-row" data-testid={`queue-row-${row.key}`}>
       <div className="dash-row-text">
@@ -534,16 +537,16 @@ const QueueLine = ({
             <button type="button" onClick={onRemove}>
               unqueue
             </button>
-            {place > 1 ? (
-              <button type="button" onClick={() => onMove(place - 1)}>
+            {up === null ? null : (
+              <button type="button" onClick={() => onMove(up)}>
                 up
               </button>
-            ) : null}
-            {place < queuedCount ? (
-              <button type="button" onClick={() => onMove(place + 1)}>
+            )}
+            {down === null ? null : (
+              <button type="button" onClick={() => onMove(down)}>
                 down
               </button>
-            ) : null}
+            )}
           </>
         )}
       </div>

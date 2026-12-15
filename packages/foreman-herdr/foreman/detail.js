@@ -77,7 +77,9 @@ export class Detail {
     if (card === undefined) return div();
     const row = card.row;
     const actions = (row?.actions ?? []).filter((action) => !NEEDS_INPUT.has(action));
-    const queueChoices = queueChoicesOf(row, (this.pane.queue ?? []).filter((item) => item.queued !== null).length);
+    // Only a queue card offers queue commands: any other card's row is queued: null.
+    const visiblePlaces = (this.pane.queue ?? []).flatMap((item) => (item.queued === null ? [] : [item.queued]));
+    const queueChoices = card.column === "queue" ? queueChoicesOf(row, visiblePlaces) : [];
     const launchable = card.column === "queue" && row?.epic !== true;
     const pr = card.pr ?? row?.pr ?? null;
     const url = card.url ?? row?.url ?? null;
