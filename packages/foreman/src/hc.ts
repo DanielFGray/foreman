@@ -326,7 +326,10 @@ export function hcFleetOver() {
               argv: launch.argv,
               // The agent names its role to `foreman exit`, so an exit lands on
               // its own run and never on another role's open run in the task.
-              env: { ...launch.env, ...agentEnv(worker.task, options.role, worker.repository) },
+              env: {
+                ...launch.env,
+                ...agentEnv(worker.task, options.role, options.run, worker.repository),
+              },
               cwd: worker.directory,
               // A worker belongs to the fleet, not to whichever terminal foreman
               // was started from: ending foreman must not end its agents.
@@ -335,6 +338,7 @@ export function hcFleetOver() {
                 [FLEET]: "foreman",
                 [TASK]: worker.task,
                 [ROLE]: options.role,
+                ...(options.run === undefined ? {} : { [RUN]: String(options.run) }),
                 ...(worker.repository === undefined ? {} : { [REPOSITORY]: worker.repository }),
                 "herdr.space": place.space,
                 "herdr.tab": place.tab,
@@ -569,6 +573,8 @@ export function hcFleetOver() {
 const FLEET = "fm.fleet";
 const TASK = "fm.task";
 const ROLE = "fm.role";
+/** The store id of the run a worker's terminal was launched for. */
+const RUN = "fm.run";
 const REPOSITORY = "fm.repo";
 const PID = "fm.pid";
 /** The task a preview terminal serves the worktree of. */

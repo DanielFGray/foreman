@@ -2,7 +2,9 @@ import { Effect, Option } from "effect";
 import { type Ladder, levelPeers, type Seat } from "../ladder.ts";
 import { Fleet, labelFor, type AgentRole, type SpawnOptions, type Worker } from "../fleet.ts";
 import type { AgentNode } from "../pipeline.ts";
-import { attemptsOf, type Item } from "../records.ts";
+import { attemptsOf, type Item, Records } from "../records.ts";
+import { openRunOf } from "../run-fence.ts";
+import type { AgentRole as Role } from "../fleet.ts";
 import { newRunFor } from "../run-record.ts";
 
 /**
@@ -19,13 +21,34 @@ export const killLogLine = (reason: Option.Option<string>): string => {
 };
 
 /** A rung, as the multiplexer needs it: which program, and which model inside it. */
-export const spawnAs = (rung: Seat, prompt: string, role: AgentRole): SpawnOptions => ({
+export const spawnAs = (
+  rung: Seat,
+  prompt: string,
+  role: AgentRole,
+  run?: number,
+): SpawnOptions => ({
   kind: rung.harness,
   model: rung.model,
   thinking: rung.thinking,
   prompt,
   role,
+  run,
 });
+
+/**
+ * The id of the open run of `role` that a record just opened for `taskId`.
+ * The agent is launched for this id, so its own writes are fenced to it. Dies
+ * when no run is open, since the spawn would then have no run to name.
+ */
+export const openRunStarted = (records: Records["Service"], taskId: string, role: Role) =>
+  Effect.gen(function* () {
+    const item = yield* records.show(taskId);
+    const run = openRunOf(item.runs, role);
+    if (run === undefined) {
+      return yield* Effect.die(`${taskId} has no open ${role} run after its start was recorded`);
+    }
+    return run;
+  });
 
 /** The run row for an agent about to start on this task at `block`. */
 export const runFor = (task: Item, rung: Seat, block: AgentNode, commit?: string, base?: string) =>

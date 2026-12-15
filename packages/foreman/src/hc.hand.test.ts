@@ -109,7 +109,13 @@ describe("a live hand terminal over a finished foreman one", () => {
       Effect.gen(function* () {
         const [worker] = yield* fleet.roster;
         yield* Effect.exit(
-          fleet.spawn(worker!, { kind: "claude", model: undefined, prompt: "x", role: "review" }),
+          fleet.spawn(worker!, {
+            kind: "claude",
+            model: undefined,
+            prompt: "x",
+            role: "review",
+            run: 42,
+          }),
         );
         return calls;
       }),
@@ -118,8 +124,14 @@ describe("a live hand terminal over a finished foreman one", () => {
     expect(run?.params.env).toMatchObject({
       FOREMAN_TASK: "ts-1",
       FOREMAN_ROLE: "review",
+      FOREMAN_RUN: "42",
       GIT_OPTIONAL_LOCKS: "0",
       FOREMAN_CHECKOUT: "/build/proj",
+    });
+    expect(run?.params.labels).toMatchObject({
+      "fm.task": "ts-1",
+      "fm.role": "review",
+      "fm.run": "42",
     });
   });
 

@@ -1,5 +1,6 @@
 import { Context, Effect, Option, Schema } from "effect";
 import { FleetError } from "./errors.ts";
+import { RUN_ENV } from "./run-fence.ts";
 
 /**
  * The multiplexer, as foreman needs it.
@@ -252,6 +253,11 @@ export interface SpawnOptions {
   readonly thinking?: string | undefined;
   readonly prompt: string;
   readonly role: AgentRole;
+  /**
+   * The store id of the run this agent is launched for, which its own writes
+   * name. Absent for an agent no run was recorded for (a diagnostic intervention).
+   */
+  readonly run?: number | undefined;
 }
 
 /** The agent identity available after it accepts its task. */
@@ -300,6 +306,7 @@ export const TASK_ENV = "FOREMAN_TASK";
 export const agentEnv = (
   task: string,
   role: AgentRole,
+  run: number | undefined,
   checkout: string | undefined,
 ): Readonly<Record<string, string>> => ({
   [ROLE_ENV]: role,
@@ -307,6 +314,7 @@ export const agentEnv = (
   GIT_OPTIONAL_LOCKS: "0",
   // The agent rules refuse the verbs that revert work in this checkout.
   ...(checkout === undefined ? {} : { [CHECKOUT_ENV]: checkout }),
+  ...(run === undefined ? {} : { [RUN_ENV]: String(run) }),
 });
 
 /** The environment variable that names the operator's checkout of the task's project. */

@@ -988,6 +988,31 @@ const exit = (world: World, id: string, name: string, role?: AgentRole) =>
     ),
   );
 
+/** Runs `foreman exit` as an agent launched for `run`, which names its run in its environment. */
+const exitForRun = (world: World, id: string, name: string, run: number) =>
+  Effect.runPromise(
+    Dispatcher.use((dispatcher) => dispatcher.exit(id, name, Option.none(), "author", run)).pipe(
+      Effect.provide(layerFor(world)),
+    ),
+  );
+
+describe("an exit from an agent's run", () => {
+  test("names the open run it was launched for, and a run no longer open changes nothing", async () => {
+    const task = item("ts-fenced", "open", []);
+    const world = new World(task);
+    await tick(world);
+    const open = world.tasks.get(task.id)!.runs.find((run) => run.open)!;
+
+    expect(await exitForRun(world, task.id, "done", open.id + 1)).toEqual({ _tag: "NoRun" });
+    expect(world.tasks.get(task.id)!.runs.find((run) => run.id === open.id)!.open).toBe(true);
+    expect(await exitForRun(world, task.id, "done", open.id)).toEqual({
+      _tag: "Named",
+      block: "author",
+      commit: undefined,
+    });
+  });
+});
+
 describe("Dispatcher tick", () => {
   test("waiting reviews name the missing target, conflict or worker taking the last slot", async () => {
     const tasks = ["missing", "stale", "waiting"].map((id) =>

@@ -5,12 +5,13 @@ import { Prompts } from "../prompt.ts";
 import { agentLog, type DiagnosticIntent, type Item, isOnboarding, Records } from "../records.ts";
 import { Paths } from "../paths.ts";
 import { openAgentOf } from "../run-step.ts";
+import { isStaleWrite } from "../run-fence.ts";
 import { isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { reviewedBy } from "../lap.ts";
 import { newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
 import { Tracker } from "../tracker.ts";
-import { killLogLine, makeAgents, runFor, spawnAs } from "./agents.ts";
+import { killLogLine, makeAgents, openRunStarted, runFor, spawnAs } from "./agents.ts";
 import type { Authored, InterventionTarget, Unreviewed } from "./model.ts";
 import type { Climbing } from "./fleet-state.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -173,13 +174,18 @@ export const makeCommands = Effect.gen(function* () {
           // a retry re-adopts the same directory with its edits instead of
           // losing them.
           const { worker, prompt } = yield* authorWorkspace(task, project, block);
-          const agent = yield* fleet.spawn(worker, spawnAs(rung, prompt, "author"));
-          // The vanished author's run is still open; the new author starts a new lap.
+          // The vanished author's run is still open until the new one is
+          // recorded; the new author starts a new lap. The run is recorded
+          // before the spawn, so the agent is launched for its id.
           yield* record(
             task,
             { _tag: "AuthorReplaced", run: runFor(task, rung, block) },
             undefined,
           );
+          const run = yield* openRunStarted(records, task.id, "author");
+          const agent = yield* fleet
+            .spawn(worker, spawnAs(rung, prompt, "author", run))
+            .pipe(Effect.tapError(() => records.abandon(task, "author")));
           yield* tracker.log(task.id, agentLog("author", rung, agent));
         }),
       ),
@@ -311,7 +317,13 @@ export const makeCommands = Effect.gen(function* () {
      * correction round has no run of its own, and an exit it names must not
      * end the reviewer's.
      */
-    exit: (id: string, name: string, notes: Option.Option<string>, role?: AgentRole) =>
+    exit: (
+      id: string,
+      name: string,
+      notes: Option.Option<string>,
+      role?: AgentRole,
+      run?: number,
+    ) =>
       commanded(
         Effect.gen(function* () {
           const task = yield* records.show(id);
@@ -321,7 +333,13 @@ export const makeCommands = Effect.gen(function* () {
             task.project,
           );
           const open = openAgentOf(pipeline, task);
-          if (open === undefined || (role !== undefined && role !== open.run.role)) {
+          // An exit from a run that is no longer the open one, such as a
+          // requeued author's, must not end the run that replaced it.
+          if (
+            open === undefined ||
+            (role !== undefined && role !== open.run.role) ||
+            isStaleWrite(run, open.run.id)
+          ) {
             return { _tag: "NoRun" } as const;
           }
           const { block } = open;

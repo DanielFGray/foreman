@@ -36,6 +36,7 @@ import {
   waitStepOf,
 } from "./dispatcher/index.ts";
 import { AgentRole, Fleet, ROLE_ENV, terminalOf, untilDone } from "./fleet.ts";
+import { callerRunOf, isStaleWrite, latestRunOf, openRunOf } from "./run-fence.ts";
 import { roundsOf } from "./lap.ts";
 import { callerReference, REF, Records } from "./records.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
@@ -629,6 +630,7 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
       args.name,
       text === "" ? Option.none() : Option.some(text),
       role,
+      callerRunOf(process.env),
     );
     if (named._tag === "NoRun") {
       return yield* new Refused({
@@ -670,8 +672,14 @@ const wall = Command.make("wall", { id, reason: wallReason }, (args) =>
         detail: `foreman wall runs in an agent's terminal, whose launch sets ${ROLE_ENV}`,
       });
     }
+    const records = yield* Records;
+    const current = openRunOf((yield* records.show(args.id)).runs, fromEnv);
+    if (isStaleWrite(callerRunOf(process.env), current)) {
+      yield* Console.log(`${args.id}: usage wall ignored, its ${fromEnv} run has closed`);
+      return;
+    }
     // A task with no open run of the role fails in the store, naming why.
-    yield* (yield* Records).recordWall(args.id, fromEnv, args.reason);
+    yield* records.recordWall(args.id, fromEnv, args.reason);
     yield* Console.log(`${args.id}: usage wall recorded on the ${fromEnv} run`);
   }),
 ).pipe(
@@ -710,7 +718,15 @@ const usage = Command.make(
           detail: `foreman usage runs in an agent's terminal, whose launch sets ${ROLE_ENV}`,
         });
       }
-      yield* (yield* Records).recordUsage(task, fromEnv, { ...tokens, costUsd: cost });
+      const records = yield* Records;
+      const current = latestRunOf((yield* records.show(task)).runs, fromEnv);
+      if (isStaleWrite(callerRunOf(process.env), current)) {
+        yield* Console.log(
+          `${task}: usage ignored, it is not from the task's current ${fromEnv} run`,
+        );
+        return;
+      }
+      yield* records.recordUsage(task, fromEnv, { ...tokens, costUsd: cost });
       yield* Console.log(`${task}: usage recorded on the ${fromEnv} run`);
     }),
 ).pipe(Command.withDescription("Record your run's tokens and cost; a harness plugin runs this"));

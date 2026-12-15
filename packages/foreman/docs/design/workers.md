@@ -165,3 +165,25 @@ uncommitted edits outlive it, and `Fleet.open` re-adopts them.
 
 The one settle deliberately not ended is a **vanished** worker, which has no
 running agent to end.
+
+## An agent's writes name its run
+
+Each agent is launched for one run: the store id of the run foreman opened
+for it. The id reaches the agent twice: as the terminal's `fm.run` label, and
+as `FOREMAN_RUN` in its environment, which `foreman exit`, `foreman wall` and
+`foreman usage` read. A write that names a run changes nothing once that run
+is no longer the task's current one for the role (`isStaleWrite` in
+`src/run-fence.ts`):
+
+- `exit` lands only on the open run, so an agent from a requeued run cannot end
+  the run that replaced it.
+- `usage` lands on the role's latest run, open or closed, so a late report from
+  a superseded run is dropped.
+- `wall` lands on the role's open run.
+
+A write with no `FOREMAN_RUN` (a person's shell, a hand-started agent) applies
+as before. A diagnostic intervention's agent is launched with no run, because
+none is recorded for it; its exits are refused as they always were.
+
+Not fenced: `foreman log`, which writes a line to the task's log and no state,
+and the agents' own git pushes, which the agent rules forbid.
