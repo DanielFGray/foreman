@@ -51,7 +51,8 @@
     "./scratch-demo-world": "./src/scratch-demo-world.ts",
     "./tracker": "./src/tracker.ts",
     "./test-wait": "./src/test-wait.ts",
-    "./plugin-status-contract": "./src/plugin-status-contract.ts"
+    "./plugin-status-contract": "./src/plugin-status-contract.ts",
+    "./floor-view": "./src/floor-view.ts"
   },
   "scripts": {
     "test": "run-s format:check lint typecheck test:unit",
