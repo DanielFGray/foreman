@@ -195,6 +195,36 @@ export interface LoginReading {
 
 export const NO_LOGINS: LoginReading = { sole: new Map(), opencode: Option.none() };
 
+/**
+ * `fresh`, with each transient failure answered by the login `known` last
+ * read for that program. A status command that is slow or answers in a new
+ * shape says nothing about which login its program holds, and the account's
+ * name keys its break, its walls and the tick's spread: renamed to its holder
+ * for one tick, an account on break would read as room. A permanent failure
+ * stands, because the operator changed something.
+ */
+export const keepAnswered = (known: LoginReading, fresh: LoginReading): LoginReading => ({
+  sole: new Map(
+    [...fresh.sole].map(([program, spends]) => {
+      const kept = known.sole.get(program);
+      return [
+        program,
+        isTransient(spends) && kept !== undefined && !isTransient(kept) ? kept : spends,
+      ];
+    }),
+  ),
+  opencode: Option.map(fresh.opencode, (connections) =>
+    Result.isFailure(connections) && isTransient(connections.failure)
+      ? Option.getOrElse(
+          Option.filter(known.opencode, (kept) => Result.isSuccess(kept)),
+          () => connections,
+        )
+      : connections,
+  ),
+});
+
+const isTransient = (spends: Spends): boolean => spends._tag === "Unread" && !spends.permanent;
+
 /** The account a seat on `route` spends, by the logins in `reading`. */
 export const spendsOf = (route: Route, reading: LoginReading): Spends =>
   Match.value(route).pipe(
