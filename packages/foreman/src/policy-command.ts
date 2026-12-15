@@ -2,71 +2,29 @@ import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, Option, Schema } from "effect";
 import {
   CLOSED_PULL_REQUESTS,
-  clearProject,
-  clearScope,
   pauseProject,
   PULL_REQUEST_REVIEWS,
+  setFallback,
   setPullRequest,
-  setProjectStep,
   setProjectTracker,
-  setScopeStep,
   Policy,
-  STEP_MODES,
-  STEPS,
   TRACKERS,
   type Policy as PolicyType,
-  type Step,
-  type StepMode,
 } from "./policy.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
-import { Records } from "./records.ts";
 import { Linear } from "./linear.ts";
 import { checkPlace } from "./linear-tracker.ts";
-import { Refused, TrackerError } from "./errors.ts";
+import { TrackerError } from "./errors.ts";
 
 /**
- * `foreman policy`: read and change what the fleet may do by itself.
+ * `foreman policy`: read and change the fleet's slots, fallback and project
+ * settings.
  *
  * Every subcommand writes through `updatePolicy` and prints the policy that
  * results, so the Foreman pane and a person at the shell change the file the
  * same way and see the same answer. The dispatcher reads the file on its next
- * tick. The pane's verbs (set, clear, slots, pause, resume) are exported
- * Effects the CLI and the coming UI contract both call.
+ * tick.
  */
-
-/**
- * Set one step's mode: for the whole fleet, for one project's tasks with
- * `project`, or for one epic or task with `scope`. A scope the tracker has no
- * item for is refused at write time, so a typo cannot leave a mode that
- * silently reaches nothing.
- */
-export const policySet = (input: {
-  readonly step: Step;
-  readonly setting: StepMode;
-  readonly project: Option.Option<string>;
-  readonly scope: Option.Option<string>;
-}) =>
-  Effect.gen(function* () {
-    if (Option.isSome(input.scope)) {
-      const id = input.scope.value;
-      const records = yield* Records;
-      const found = yield* records.lookup(id);
-      if (Option.isNone(found))
-        return yield* new TrackerError({
-          command: "policy set",
-          detail: `no task or epic ${id} in any tracker`,
-        });
-      return yield* updatePolicy(policyPath(), (policy) =>
-        setScopeStep(policy, id, input.step, input.setting),
-      );
-    }
-    return yield* updatePolicy(policyPath(), (policy) =>
-      Option.match(input.project, {
-        onNone: () => ({ ...policy, default: { ...policy.default, [input.step]: input.setting } }),
-        onSome: (project) => setProjectStep(policy, project, input.step, input.setting),
-      }),
-    );
-  });
 
 /** Stop every step until resumed; with `project`, stop that project only. */
 export const policyPause = (input: { readonly project: Option.Option<string> }) =>
@@ -97,29 +55,9 @@ export const policyHeavySlots = (input: { readonly count: number }) =>
     heavy: { ...policy.heavy, slots: input.count },
   }));
 
-/**
- * Drops what `clear` points at: a project's step and pause settings with
- * `project`, or one scope's mode for `step` (or all of them) with `scope`.
- */
-export const policyClear = (input: {
-  readonly project: Option.Option<string>;
-  readonly scope: Option.Option<string>;
-  readonly step: Option.Option<Step>;
-}) =>
-  Effect.gen(function* () {
-    const { project, scope, step } = input;
-    if (Option.isSome(scope)) {
-      return yield* updatePolicy(policyPath(), (policy) =>
-        clearScope(policy, scope.value, Option.getOrUndefined(step)),
-      );
-    }
-    if (Option.isSome(project)) {
-      return yield* updatePolicy(policyPath(), (policy) => clearProject(policy, project.value));
-    }
-    return yield* new Refused({
-      detail: "name what to clear: --project <project> or --scope <task or epic>",
-    });
-  });
+/** Set how many slots fallback may fill from the task list. */
+export const policyFallback = (input: { readonly count: number }) =>
+  updatePolicy(policyPath(), (policy) => setFallback(policy, input.count));
 
 const show = Command.make("show", {}, () =>
   Effect.gen(function* () {
@@ -141,55 +79,11 @@ const pauseOrResume = (name: "pause" | "resume") => {
   ).pipe(
     Command.withDescription(
       name === "pause"
-        ? "Stop every step until resumed; with --project, stop that project only"
-        : "Undo pause; the default and the scope modes apply again; with --project, resume that project only",
+        ? "Stop the fleet until resumed; with --project, stop that project only"
+        : "Undo pause; with --project, resume that project only",
     ),
   );
 };
-
-const step = Argument.Literals("step", STEPS);
-const setting = Argument.Literals("setting", STEP_MODES);
-
-const scopeFlag = Flag.String("scope").pipe(
-  Flag.withDescription("Set it for one epic or task only: the most specific mode wins"),
-  Flag.optional,
-);
-
-const set = Command.make("set", { step, setting, project: projectFlag, scope: scopeFlag }, (args) =>
-  policySet({
-    step: args.step,
-    setting: args.setting,
-    project: args.project,
-    scope: args.scope,
-  }).pipe(Effect.flatMap(print)),
-).pipe(
-  Command.withDescription(
-    "Set one step: for every task, one project's tasks with --project, or one epic or task with --scope. on runs it, ask waits for one approval per task, off does nothing",
-  ),
-);
-
-const clear = Command.make(
-  "clear",
-  {
-    project: Flag.String("project").pipe(Flag.optional),
-    scope: Flag.String("scope").pipe(
-      Flag.withDescription("Clear one epic or task's mode, for --step or for every step"),
-      Flag.optional,
-    ),
-    step: Flag.Literals("step", STEPS).pipe(
-      Flag.withDescription("Clear the scope's mode for this step only; every step when absent"),
-      Flag.optional,
-    ),
-  },
-  (args) =>
-    policyClear({ project: args.project, scope: args.scope, step: args.step }).pipe(
-      Effect.flatMap(print),
-    ),
-).pipe(
-  Command.withDescription(
-    "Drop a project's step and pause settings with --project (its tracker and pull-request settings stay), or a scope's mode for --step, or all of them, with --scope",
-  ),
-);
 
 const tracker = Command.make(
   "tracker",
@@ -270,9 +164,21 @@ const count = Argument.Int("count").pipe(
   Argument.withSchema(Schema.Int.check(Schema.isGreaterThan(0))),
 );
 
+const nonNegative = Argument.Int("count").pipe(
+  Argument.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+);
+
 const slots = Command.make("slots", { count }, ({ count }) =>
   policySlots({ count }).pipe(Effect.flatMap(print)),
 ).pipe(Command.withDescription("Set how many agents may work at once"));
+
+const fallback = Command.make("fallback", { count: nonNegative }, ({ count }) =>
+  policyFallback({ count }).pipe(Effect.flatMap(print)),
+).pipe(
+  Command.withDescription(
+    "Set how many slots fallback may fill from the top of the task list while no queued task is ready and quota is spare; 0 disables fallback",
+  ),
+);
 
 const heavySlots = Command.make("heavy-slots", { count }, ({ count }) =>
   policyHeavySlots({ count }).pipe(Effect.flatMap(print)),
@@ -289,10 +195,9 @@ export const policyCommand = Command.make("policy", {}).pipe(
     pauseOrResume("pause"),
     pauseOrResume("resume"),
     pullRequest,
-    set,
-    clear,
     tracker,
     slots,
+    fallback,
     heavySlots,
   ]),
 );

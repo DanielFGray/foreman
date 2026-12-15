@@ -2,7 +2,8 @@ import { Effect, Option, Ref } from "effect";
 import { Github, pullRequestsOf, requiredChecksOf } from "../github.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
 import { Prompts } from "../prompt.ts";
-import { type Policy, pullRequestOf, scopeChainsOf, trackerOf } from "../policy.ts";
+import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
+import { epicChainsOf, queueEntriesOf } from "../queue.ts";
 import { Paths } from "../paths.ts";
 import { readPolicy } from "../policy-file.ts";
 import {
@@ -282,11 +283,6 @@ export const makeWorld = Effect.gen(function* () {
         const pipeline = runningPipeline(pipelines, project.name);
         return pipeline === undefined ? Effect.succeed([]) : targetHoldsOf(project, pipeline);
       }).pipe(Effect.map((rows) => rows.flat()));
-      // Each task's scopes, most specific first: its own id, then each epic out
-      // to the root. The plan and the published modes read a task's step modes
-      // through them, so an epic's modes reach the tasks filed under it with no
-      // record of which tasks a step has started.
-      const scopeChains = yield* scopeChainsOf([...inFlight, ...queue], records.lookup);
 
       // Foreman's branches, in every project. One read, three questions: which
       // branches nothing in the pipeline accounts for, whether a task handed
@@ -377,6 +373,20 @@ export const makeWorld = Effect.gen(function* () {
         ).pipe(Effect.map((entries) => entries.flat())),
       );
 
+      // The policy's work-queue entries resolved to tracker items. A task's own
+      // id is read too, so the queue knows an entry is closed or gone; an epic
+      // entry carries its status and type. A lookup that fails is kept as an
+      // unreadable entry, so one unreachable tracker cannot stop the tick.
+      const queueEntries = yield* queueEntriesOf(policy.queue, records.lookup);
+      // The epics each task sits under, out to the root: an epic may hold
+      // another epic, so a queued outer epic grants its whole subtree. The
+      // entries already read answer for their own ids.
+      const epicChains = yield* epicChainsOf(
+        [...queue, ...claimed, ...reviewing],
+        records.lookup,
+        queueEntries,
+      );
+
       return {
         projects,
         taking,
@@ -391,10 +401,11 @@ export const makeWorld = Effect.gen(function* () {
         reviewing,
         epics,
         queue: tippedQueue,
+        queueEntries,
+        epicChains,
         policy,
         policyError,
         pipelines,
-        scopeChains,
         branches,
         changes,
         pullRequests,

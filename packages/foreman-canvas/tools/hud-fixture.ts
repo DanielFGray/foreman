@@ -197,7 +197,7 @@ export const factory: FactoryView = {
       project: "cartograph",
       text: "review asks: Proving lock on break",
       detail: null,
-      actions: ["approve"],
+      actions: ["release"],
     },
     {
       scope: "line",
@@ -320,12 +320,8 @@ export const events: ReadonlyArray<FleetEvent> = [
   event(12, "14:55", "decided", "ts-e55a05", "ember", "fable at review named approved"),
 ];
 
-/** The policy: author and climb off, review and land on, publish off. */
-export const policy: Policy = {
-  ...DEFAULT_POLICY,
-  slots: 3,
-  default: { author: "off", climb: "off", review: "on", publish: "off", land: "on" },
-};
+/** The policy: three slots and no queued work. */
+export const policy: Policy = { ...DEFAULT_POLICY, slots: 3 };
 
 /** The terminals that wait for the operator, `since` minutes before `now`. */
 export const waiting = (now: number): ReadonlyArray<WaitingTerminal> => [

@@ -4,21 +4,6 @@
  */
 import { Schema as S } from "effect";
 import type { TaskState } from "tasks/item";
-import { STEP_MODES, STEPS } from "./policy.ts";
-
-const Step = S.Literals(STEPS);
-
-/**
- * One gated step's effective mode for an item, and the scope that decided it:
- * the item's own id or an epic's when a scope set it, null when the project's
- * or the default did.
- */
-export const GraphItemModes = S.Struct({
-  step: Step,
-  mode: S.Literals(STEP_MODES),
-  scope: S.NullOr(S.String),
-});
-export type GraphItemModes = typeof GraphItemModes.Type;
 
 /** A task or epic in the graph, placed in its column and row. */
 export const GraphItemView = S.Struct({
@@ -34,8 +19,6 @@ export const GraphItemView = S.Struct({
   row: S.Int,
   /** Every unfinished item it waits for, shown or not. */
   waitsFor: S.Array(S.String),
-  /** Each gated step's effective mode for the item, and the scope that decided it. */
-  modes: S.Array(GraphItemModes),
 });
 export type GraphItemView = typeof GraphItemView.Type;
 
@@ -47,10 +30,6 @@ export const GraphView = S.Struct({
   items: S.Array(GraphItemView),
   /** The edges between shown items. */
   edges: S.Array(EdgeView),
-  /** Each step a gate in the project's pipeline names, with its mode for the project. */
-  steps: S.Array(S.Struct({ step: Step, mode: S.Literals(STEP_MODES) })),
-  /** The gated steps the policy holds at project level: the ones a task's own mode can widen. */
-  heldSteps: S.Array(Step),
 });
 export type GraphView = typeof GraphView.Type;
 

@@ -67,13 +67,13 @@ export const fixtureReading = (): Published => {
         },
       ],
     },
-    Option.some({ state: "idle" as const }),
+    Option.some({ state: "running" as const }),
   );
   return {
     ...base,
     rows: [
       fixtureRow("working", "ts-demo", "Wire the page", ["focus", "kill", "release"]),
-      fixtureRow("attention", "ts-ask", "asks  Land the page", ["approve"]),
+      fixtureRow("attention", "ts-ask", "needs you  Land the page", ["adopt"]),
       fixtureRow("landed", "ts-old", "Read the store once", []),
     ],
   };

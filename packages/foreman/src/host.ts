@@ -27,7 +27,7 @@ import { Machine } from "./machine.ts";
 import { breakLabel } from "./format.ts";
 import { breakOf, pacedSeats, Quota, walledSeats } from "./quota.ts";
 import { authorFor, accountsOf, rungsOn } from "./ladder.ts";
-import { queueFrom } from "./queue.ts";
+import { epicChainsOf, queueEntriesOf, queueFrom } from "./queue.ts";
 import { Registry, readLadder } from "./registry.ts";
 import { Logins } from "./logins.ts";
 import { Repository } from "./repository.ts";
@@ -123,8 +123,8 @@ export const uiServicesOn = <E, R, QE, QR, SE, SR, LE, LR>(
 export const uiServices = uiServicesOn(HcFleet, Quota.Default, store, Logins.layer);
 
 /**
- * The queue in the order the fleet would dispatch it, for one project or for
- * every registered project that takes work, with the epics it falls under.
+ * The work queue and the task list for one project or for every registered
+ * project that takes work, with the epics they fall under.
  *
  * `queueFrom` is the tick's own split, so this and a tick cannot disagree,
  * with one exception: a task whose dispatch failed twice is held out by the
@@ -144,16 +144,19 @@ export const queueOf = (project: Option.Option<string>) =>
     });
     const ready = yield* records.ready(project);
     const epics = yield* records.epicsOver(ready);
-    const { queue } = queueFrom({
+    const entries = yield* queueEntriesOf(policy.queue, records.lookup);
+    const chains = yield* epicChainsOf(ready, records.lookup, entries);
+    const split = queueFrom({
       ready,
       ladder: yield* readLadder,
       projects,
       epics,
       failed: new Set(),
-      next: policy.next,
+      entries,
+      chains,
       now: new Date(),
     });
-    return { queue, epics };
+    return { ...split, entries, epics, policy };
   });
 
 /**
@@ -198,9 +201,19 @@ export const breakNotes = Effect.gen(function* () {
   );
 });
 
-/** The queue as the rows `foreman queue --json` prints and the page draws. */
+/**
+ * The ready work as the rows `foreman queue --json` prints and the page draws:
+ * the work queue first in the operator's order, then the rest of the task
+ * list in score order.
+ */
 export const queueRowsOf = (project: Option.Option<string>) =>
-  queueOf(project).pipe(Effect.map(({ queue, epics }) => publishedQueue(queue, epics)));
+  queueOf(project).pipe(
+    Effect.map(({ queue, taskList, epics }) => {
+      const queued = new Set(queue.map(({ id }) => id));
+      const ordered = [...queue, ...taskList.filter(({ id }) => !queued.has(id))];
+      return publishedQueue(ordered, epics);
+    }),
+  );
 
 /**
  * Builds the services in the caller's scope and hands back one dispatcher with

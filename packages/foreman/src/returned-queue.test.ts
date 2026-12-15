@@ -123,15 +123,16 @@ describe("a task returned by a conflicted landing", () => {
     expect(task?.status).toBe("open");
     expect(task?.parked).toBeUndefined();
 
-    const { queue } = queueFrom({
+    const { taskList } = queueFrom({
       ready,
       ladder,
       projects: ["foreman"],
       epics: [],
       failed: new Set(),
+      chains: new Map(),
       now: new Date(),
     });
-    expect(queue.map((item) => item.id)).toContain(id);
+    expect(taskList.map((item) => item.id)).toContain(id);
   });
 });
 
@@ -151,14 +152,15 @@ describe("the same, after the operator raised the floor", () => {
     const ready = await run((records) => records.ready(Option.some("foreman")));
     const task = ready.find((item) => item.id === id);
     expect(task?.parked).toBeUndefined();
-    const { queue } = queueFrom({
+    const { taskList } = queueFrom({
       ready,
       ladder,
       projects: ["foreman"],
       epics: [],
       failed: new Set(),
+      chains: new Map(),
       now: new Date(),
     });
-    expect(queue.map((item) => item.id)).toContain(id);
+    expect(taskList.map((item) => item.id)).toContain(id);
   });
 });

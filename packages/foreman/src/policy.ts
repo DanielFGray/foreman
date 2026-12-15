@@ -1,32 +1,25 @@
 /**
- * The operator's policy: which steps the fleet may take by itself, for which
- * tasks, and how many agents may work at once.
+ * The operator's policy: the work queue, fallback, and how many agents may
+ * work at once.
  *
- * The five steps spend tokens or write to the operator's checkout, so each
- * runs only where the policy allows it:
- *
- * - `author` starts a task nobody has tried.
- * - `climb` starts a task again after an attempt that did not finish it, on
- *   the next rung or the same one. Its failures are recorded either way; this
- *   only decides whether the retry waits for the operator.
- * - `review` sends a reviewer to a finished branch.
- * - `publish` pushes an approved branch and opens its pull request, for a
- *   land block that lands by pull request. It spends no model, but a push and
- *   a pull request are visible outside this machine.
- * - `land` proves the merge in the proving ground and applies it to the
- *   checkout.
+ * The work queue (`queue`) is the only grant of new work: tasks and epics in
+ * the operator's order. An epic entry expands to its ready tasks in score
+ * order. When no queued task is ready, `fallback` may let up to N slots take
+ * the top of the task list while the allowance gate says quota is spare.
+ * Whatever foreman starts runs its whole pipeline with no asks.
  *
  * Settle, tidy, reclaim and recover have one right answer each, so they run
- * on every tick while the fleet is `running` (see `modeOf`). A `paused` or
- * `idle` fleet only reads the world and publishes the reading: no step can
- * run, and a tick that cannot act writes nothing, so the operator can stop
- * every write the fleet makes with one switch.
+ * on every tick while the fleet is `running` (see `modeOf`). A `paused` fleet
+ * only reads the world and publishes the reading: no step can run, and a tick
+ * that cannot act writes nothing, so the operator can stop every write the
+ * fleet makes with one switch.
  *
  * The policy is an intention, and an intention is the one thing foreman cannot
  * read back from the world. It lives in a file the operator edits through
- * `foreman policy` or the Foreman pane, so it survives a restart and both front ends
- * write it through `updatePolicy` in `policy-file.ts`. The dispatcher writes it
- * too, to drop a scope whose task or epic is closed or gone.
+ * `foreman policy`, `foreman queue` or the Foreman pane, so it survives a
+ * restart and both front ends write it through `updatePolicy` in
+ * `policy-file.ts`. The dispatcher writes it too, to drop a queue entry whose
+ * task or epic is done or gone.
  *
  * Commands the operator gives by hand (`foreman dispatch`, the Foreman pane's launch)
  * are not gated: the operator pressing the key is the permission.
@@ -38,31 +31,6 @@
 import { Effect, Option, Schema as S, SchemaGetter } from "effect";
 import { isCron } from "./cron-time.ts";
 import type { Item } from "./records.ts";
-
-export const STEPS = ["author", "climb", "review", "publish", "land"] as const;
-export type Step = (typeof STEPS)[number];
-
-/**
- * What the fleet does with a step by itself.
- *
- * - `on`: the dispatcher takes the step as soon as a task reaches it.
- * - `ask`: the dispatcher takes no action and reports the task as waiting for
- *   one approval; `foreman approve` sets the task's own mode for the step to
- *   `on`.
- * - `off`: nothing happens, and the step is not reported.
- */
-export const STEP_MODES = ["on", "ask", "off"] as const;
-export type StepMode = (typeof STEP_MODES)[number];
-
-/** The modes one scope (a task or epic) holds, by step; absent means unset there. */
-export const StepModes = S.Struct({
-  author: S.optional(S.Literals(STEP_MODES)),
-  climb: S.optional(S.Literals(STEP_MODES)),
-  review: S.optional(S.Literals(STEP_MODES)),
-  publish: S.optional(S.Literals(STEP_MODES)),
-  land: S.optional(S.Literals(STEP_MODES)),
-});
-export type StepModes = typeof StepModes.Type;
 
 /**
  * The tracker a project takes its tasks from. `tasks` is the local store;
@@ -198,9 +166,8 @@ export type Schedule = FilingSchedule | RunSchedule;
 export const isRunSchedule = (schedule: Schedule): schedule is RunSchedule => "command" in schedule;
 
 /**
- * One project's own settings. A step set here replaces the fleet default for
- * that project's tasks; a paused project takes no step; `tracker` names where
- * the project's tasks live.
+ * One project's own settings: its registration, drain mark, pause, tracker,
+ * pull-request landing settings and schedules.
  *
  * `checkout` registers the project: only an entry with one takes work, and
  * removing the registration clears it (and `removing`) while every other
@@ -218,14 +185,13 @@ export const ProjectPolicy = S.Struct({
   linear: S.optional(LinearPlace),
   /** How a land block that lands by pull request treats the PR. Absent means `PULL_REQUEST_DEFAULTS`. */
   pullRequest: S.optional(PullRequestPolicy),
-  steps: S.optional(StepModes),
   /** The recurring patterns this project keeps, filed from a template on a cadence. */
   schedules: S.optional(S.Array(Schedule)),
 });
 export type ProjectPolicy = typeof ProjectPolicy.Type;
 
 export const Policy = S.Struct({
-  /** Suspends every step without forgetting them. */
+  /** Suspends every pass without forgetting them. */
   paused: S.Boolean.pipe(S.withDecodingDefault(Effect.succeed(false))),
   /** How many agents may be working at once. */
   slots: S.Int.check(S.isGreaterThan(0)).pipe(S.withDecodingDefault(Effect.succeed(3))),
@@ -233,270 +199,90 @@ export const Policy = S.Struct({
   heavy: S.Struct({
     slots: S.Int.check(S.isGreaterThan(0)).pipe(S.withDecodingDefault(Effect.succeed(1))),
   }).pipe(S.withDecodingDefault(Effect.succeed({}))),
-  default: S.Struct({
-    author: S.Literals(STEP_MODES),
-    climb: S.Literals(STEP_MODES),
-    review: S.Literals(STEP_MODES),
-    // A policy file that names no `publish` step reads it as off.
-    publish: S.Literals(STEP_MODES).pipe(S.withDecodingDefault(Effect.succeed("off" as const))),
-    land: S.Literals(STEP_MODES),
-  }).pipe(
-    S.withDecodingDefault(
-      Effect.succeed({
-        author: "off",
-        climb: "off",
-        review: "off",
-        publish: "off",
-        land: "off",
-      }),
-    ),
-  ),
   /**
-   * A mode for any step, on one epic or task, keyed by the item's id. The most
-   * specific one set wins: the task's own, then its nearest epic's, then outer
-   * epics', then its project's, then `default`. A scope can narrow as well as
-   * widen (`off` on an epic while the project is `on`).
+   * How many slots fallback may fill from the top of the task list, while no
+   * queued task is ready and quota is spare. 0 disables fallback.
    */
-  scopes: S.Record(S.String, StepModes).pipe(S.withDecodingDefault(Effect.succeed({}))),
+  fallback: S.Int.check(S.isGreaterThanOrEqualTo(0)).pipe(S.withDecodingDefault(Effect.succeed(0))),
   /**
-   * The operator's own order for the dispatch queue: task ids the queue takes
-   * first, in this order, ahead of its own ranking. The dispatcher drops an id
-   * once its task has started or closed.
+   * The work queue: task or epic ids the operator granted, in the operator's
+   * order. An epic entry expands to its ready tasks in score order. A closed
+   * entry is dropped by the dispatcher.
    */
-  next: S.Array(S.String).pipe(S.withDecodingDefault(Effect.succeed([]))),
-  /** Per-project overrides of `default` and `paused`, keyed by project name. */
+  queue: S.Array(S.String).pipe(S.withDecodingDefault(Effect.succeed([]))),
+  /** Per-project settings, keyed by project name. */
   projects: S.Record(S.String, ProjectPolicy).pipe(S.withDecodingDefault(Effect.succeed({}))),
 });
 export type Policy = typeof Policy.Type;
 
-/** The policy with no file: the fleet takes no step until the operator says so. */
+/** The policy with no file: no queue, no fallback, nothing granted. */
 export const DEFAULT_POLICY: Policy = S.decodeSync(Policy)({});
 
 /**
  * What a tick may do under a policy.
  *
- * - `running`: a step or a scope mode is on, so the tick settles, tidies,
- *   reclaims, recovers and fills.
- * - `paused`: the operator stopped the fleet; scope modes are kept for later.
- * - `idle`: every step is off at every level, so no step could run.
- *
- * Only `running` writes to the world. The other two read and publish.
+ * - `running`: the fleet settles, tidies, reclaims, recovers and fills.
+ * - `paused`: the operator stopped the fleet; the tick only reads and publishes.
  */
-export const MODES = ["running", "paused", "idle"] as const;
+export const MODES = ["running", "paused"] as const;
 export type Mode = (typeof MODES)[number];
 
-/** What `step` is set to for `project`: its own entry, else the fleet default. */
-export const modeFor = (policy: Policy, project: string, step: Step): StepMode =>
-  policy.projects[project]?.steps?.[step] ?? policy.default[step];
+/** The global pause wins; otherwise every tick is running. */
+export const modeOf = (policy: Policy): Mode => (policy.paused ? "paused" : "running");
 
-/** Every step's mode for `project`, by `modeFor`. */
-export const stepModesFor = (policy: Policy, project: string): Record<Step, StepMode> => ({
-  author: modeFor(policy, project, "author"),
-  climb: modeFor(policy, project, "climb"),
-  review: modeFor(policy, project, "review"),
-  publish: modeFor(policy, project, "publish"),
-  land: modeFor(policy, project, "land"),
+/** The work queue with `id` appended, unless it is already there. */
+export const addToQueue = (policy: Policy, id: string): Policy =>
+  policy.queue.includes(id) ? policy : { ...policy, queue: [...policy.queue, id] };
+
+/** The work queue without `id`. */
+export const removeFromQueue = (policy: Policy, id: string): Policy => ({
+  ...policy,
+  queue: policy.queue.filter((entry) => entry !== id),
 });
 
 /**
- * Running when any project could take a step: a default step is on, an
- * unpaused project overrides a step to something other than off, or a scope
- * holds a mode for a task or epic. The global pause wins over all of it.
+ * Moves `id` to the one-based `position` in the work queue. A position past
+ * the end puts it last; a position below one puts it first.
  */
-export const modeOf = (policy: Policy): Mode =>
-  policy.paused
-    ? "paused"
-    : STEPS.some((step) => policy.default[step] !== "off") ||
-        Object.values(policy.projects).some(
-          (entry) =>
-            !entry.paused && STEPS.some((step) => (entry.steps?.[step] ?? "off") !== "off"),
-        ) ||
-        Object.values(policy.scopes).some((modes) =>
-          STEPS.some((step) => (modes[step] ?? "off") !== "off"),
-        )
-      ? "running"
-      : "idle";
-
-/** Why a step may or may not run for a task. */
-export type Permit =
-  | { readonly _tag: "Denied" }
-  /** The step runs: a scope set it `on`, or the project or default did. */
-  | { readonly _tag: "Run"; readonly scope: string | undefined }
-  /** The step waits for one approval: its mode is `ask` where the task stands. */
-  | { readonly _tag: "Ask"; readonly scope: string | undefined };
-
-/**
- * The scopes a task's modes read, most specific first: its own id, then each
- * epic out to the root. Keyed by task id, built per reading, since an epic's
- * descendants change as work is filed.
- */
-export type ScopeChains = ReadonlyMap<string, ReadonlyArray<string>>;
-
-/**
- * The mode of `step` where `task` stands, and the scope that decided it:
- * the task's own, then its nearest epic's, then outer epics', then its
- * project's, then the default. The scope is absent when the project or the
- * default decided.
- */
-export const modeForTask = (
-  policy: Policy,
-  chain: ReadonlyArray<string>,
-  task: { readonly project: string },
-  step: Step,
-): { readonly mode: StepMode; readonly scope: string | undefined } => {
-  for (const scope of chain) {
-    const mode = policy.scopes[scope]?.[step];
-    if (mode !== undefined) return { mode, scope };
-  }
-  return { mode: modeFor(policy, task.project, step), scope: undefined };
+export const moveInQueue = (policy: Policy, id: string, position: number): Policy => {
+  if (!policy.queue.includes(id)) return policy;
+  const rest = policy.queue.filter((entry) => entry !== id);
+  const at = Math.min(rest.length, Math.max(0, position - 1));
+  return { ...policy, queue: [...rest.slice(0, at), id, ...rest.slice(at)] };
 };
 
-/** The task's scope chain, or its own id when the reading built none for it. */
-export const chainFor = (chains: ScopeChains, id: string): ReadonlyArray<string> =>
-  chains.get(id) ?? [id];
+/** Sets the fallback slot count. */
+export const setFallback = (policy: Policy, count: number): Policy => ({
+  ...policy,
+  fallback: count,
+});
 
 /**
- * Whether `step` may run for `task` without the operator. The task's scope
- * chain (`chainFor`) orders the levels; a paused fleet or project denies
- * every step.
+ * The task ids in `policy.queue` whose entry is finished: its task or epic is
+ * done or canceled, or it is gone from the tracker. Entries whose task is in
+ * progress stay in the queue until the task is done. An entry the tracker
+ * could not answer for is kept: an unreadable grant is not a finished one.
  */
-export const permit = (
-  policy: Policy,
-  chains: ScopeChains,
-  task: { readonly id: string; readonly project: string },
-  step: Step,
-): Permit => {
-  if (policy.paused || policy.projects[task.project]?.paused) return { _tag: "Denied" };
-  const { mode, scope } = modeForTask(policy, chainFor(chains, task.id), task, step);
-  return mode === "on"
-    ? { _tag: "Run", scope }
-    : mode === "ask"
-      ? { _tag: "Ask", scope }
-      : { _tag: "Denied" };
-};
-
-/**
- * The chain of scopes a task's modes read: its own id, then each epic out to
- * the root, walked through the tracker's lookups. A parent the tracker has no
- * item for ends the walk; a parent seen already (a cycle) does too.
- */
-export const scopeChainOf = <E>(
-  item: Pick<Item, "id" | "parent">,
-  lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
-): Effect.Effect<ReadonlyArray<string>, E> =>
-  Effect.gen(function* () {
-    const chain = [item.id];
-    const seen = new Set([item.id]);
-    let parent = item.parent;
-    while (Option.isSome(parent) && !seen.has(parent.value)) {
-      seen.add(parent.value);
-      const found = yield* lookup(parent.value);
-      if (Option.isNone(found)) break;
-      chain.push(found.value.id);
-      parent = found.value.parent;
-    }
-    return chain;
-  });
-
-/**
- * Each task's scope chain (`scopeChainOf`).
- *
- * Tasks share their epics, so each epic is asked of the tracker once for the
- * whole set: a queue of thousands of tasks under a few hundred epics would
- * otherwise read the same epic once per task.
- */
-export const scopeChainsOf = <E>(
-  items: ReadonlyArray<Pick<Item, "id" | "parent">>,
-  lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
-): Effect.Effect<ScopeChains, E> => {
-  const answered = new Map<string, Option.Option<Item>>();
-  const once = (id: string) => {
-    const known = answered.get(id);
-    return known !== undefined
-      ? Effect.succeed(known)
-      : Effect.tap(lookup(id), (found) => Effect.sync(() => answered.set(id, found)));
-  };
-  return Effect.forEach(items, (item) =>
-    Effect.map(scopeChainOf(item, once), (chain) => [item.id, chain] as const),
-  ).pipe(Effect.map((entries): ScopeChains => new Map(entries)));
-};
-
-const FINISHED: ReadonlySet<string> = new Set(["done", "canceled"]);
-
-/** The scope ids whose task or epic is closed (`done`/`canceled`) or gone from the tracker. */
-export const closedScopeIds = <E>(
+export const closedQueueIds = <E>(
   policy: Policy,
   lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
-): Effect.Effect<ReadonlyArray<string>, E> =>
-  Effect.forEach(Object.keys(policy.scopes), (scope) =>
-    Effect.map(lookup(scope), (item) =>
-      Option.isSome(item) && !FINISHED.has(item.value.status) ? [] : [scope],
+): Effect.Effect<ReadonlyArray<string>> =>
+  Effect.forEach(policy.queue, (id) =>
+    lookup(id).pipe(
+      Effect.map((item) =>
+        Option.isSome(item) && item.value.status !== "done" && item.value.status !== "canceled"
+          ? []
+          : [id],
+      ),
+      Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
     ),
   ).pipe(Effect.map((rows) => rows.flat()));
 
-/**
- * The policy with each scope in `closed` dropped.
- *
- * This is the dispatcher's only write to the policy file. It keeps no count,
- * so a lost or repeated write costs nothing, and it stops a finished task's
- * approval from authorising it after a reopen, and finished scopes from
- * keeping an idle fleet `running`.
- */
-export const dropClosedScopes = (policy: Policy, closed: ReadonlySet<string>): Policy => ({
+/** The policy with `ids` taken out of the work queue. */
+export const dropClosedQueue = (policy: Policy, ids: ReadonlySet<string>): Policy => ({
   ...policy,
-  scopes: Object.fromEntries(Object.entries(policy.scopes).filter(([id]) => !closed.has(id))),
+  queue: policy.queue.filter((id) => !ids.has(id)),
 });
-
-/** The task ids in `policy.next` that no longer wait: started, closed or gone. */
-export const spentNextIds = <E>(
-  policy: Policy,
-  lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
-): Effect.Effect<ReadonlyArray<string>, E> =>
-  Effect.forEach(policy.next, (id) =>
-    Effect.map(lookup(id), (item) =>
-      Option.isSome(item) && item.value.status === "open" ? [] : [id],
-    ),
-  ).pipe(Effect.map((rows) => rows.flat()));
-
-/** The policy with `ids` taken out of the operator's order. */
-export const dropNext = (policy: Policy, ids: ReadonlySet<string>): Policy => ({
-  ...policy,
-  next: policy.next.filter((id) => !ids.has(id)),
-});
-
-/** The policy with the operator's order set to `ids`, repeats dropped; none clears it. */
-export const setNext = (policy: Policy, ids: ReadonlyArray<string>): Policy => ({
-  ...policy,
-  next: [...new Set(ids)],
-});
-
-/** Sets one step's mode for one scope, a task or epic. */
-export const setScopeStep = (
-  policy: Policy,
-  scope: string,
-  step: Step,
-  mode: StepMode,
-): Policy => ({
-  ...policy,
-  scopes: { ...policy.scopes, [scope]: { ...policy.scopes[scope], [step]: mode } },
-});
-
-/**
- * Drops one scope's mode for `step`, or all its modes when `step` is absent.
- * An emptied scope goes with its entry. A scope the policy holds nothing for
- * changes nothing.
- */
-export const clearScope = (policy: Policy, scope: string, step: Step | undefined): Policy => {
-  const modes = policy.scopes[scope];
-  if (modes === undefined) return policy;
-  const next =
-    step === undefined ? {} : (({ [step]: _dropped, ...rest }: StepModes) => rest)(modes);
-  const { [scope]: _gone, ...others } = policy.scopes;
-  return {
-    ...policy,
-    scopes: Object.keys(next).length === 0 ? others : { ...others, [scope]: next },
-  };
-};
 
 /** Changes one project's entry; an entry left holding nothing is dropped. */
 const editProject = (
@@ -511,8 +297,8 @@ const editProject = (
     next.removing === undefined &&
     next.paused === undefined &&
     next.tracker === undefined &&
+    next.linear === undefined &&
     next.pullRequest === undefined &&
-    Object.keys(next.steps ?? {}).length === 0 &&
     (next.schedules ?? []).length === 0;
   return { ...policy, projects: empty ? others : { ...others, [project]: next } };
 };
@@ -523,19 +309,10 @@ export const pauseProject = (policy: Policy, project: string, paused: boolean): 
     paused ? { ...rest, paused } : rest,
   );
 
-/** Sets one step for one project, replacing the fleet default there. */
-export const setProjectStep = (
-  policy: Policy,
-  project: string,
-  step: Step,
-  mode: StepMode,
-): Policy =>
-  editProject(policy, project, (entry) => ({ ...entry, steps: { ...entry.steps, [step]: mode } }));
-
 /**
- * Drops a project's step and pause settings, so it follows the fleet default
- * again. The registration, the tracker and pull-request choices stay: they say where the tasks
- * live and how they land, not settings with a fleet default.
+ * Drops a project's pause setting. The registration, the tracker, the
+ * pull-request choices and the schedules stay: they say where the tasks live
+ * and how they land.
  */
 export const clearProject = (policy: Policy, project: string): Policy =>
   editProject(
@@ -547,8 +324,7 @@ export const clearProject = (policy: Policy, project: string): Policy =>
       ...(tracker === undefined ? {} : { tracker }),
       ...(linear === undefined ? {} : { linear }),
       ...(pullRequest === undefined ? {} : { pullRequest }),
-      // A schedule is the operator's intention for the project, like its tracker:
-      // clearing the step overrides must not drop it.
+      // A schedule is the operator's intention for the project, like its tracker.
       ...((schedules ?? []).length === 0 ? {} : { schedules }),
     }),
   );

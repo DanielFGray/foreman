@@ -12,10 +12,10 @@ import {
 } from "./runs-commits.ts";
 import { Tracker } from "./tracker.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
-import { setNext } from "./policy.ts";
+import { addToQueue, moveInQueue, removeFromQueue } from "./policy.ts";
 import { PublishedRow } from "./published-schema.ts";
 import { breakNotes, queueOf, queueRowsOf } from "./host.ts";
-import { Refused } from "./errors.ts";
+import { Refused, TrackerError } from "./errors.ts";
 import { blockOf, place } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { pipelineFor, pipelinesPath, readPipelines } from "./pipeline-file.ts";
@@ -54,25 +54,58 @@ const project = Flag.String("project").pipe(
 export const taskQueue = (input: { readonly project: Option.Option<string> }) =>
   queueOf(input.project);
 
-const nextIds = Argument.String("id").pipe(
-  Argument.withDescription("A task id; none clears the operator's order"),
-  Argument.atLeast(0),
-);
+const id = Argument.String("id").pipe(Argument.withDescription("A task or epic id"));
 
-/** Sets the operator's order, which the queue takes before its own ranking. */
-const queueNext = Command.make("next", { ids: nextIds }, ({ ids }) =>
-  updatePolicy(policyPath(), (policy) => setNext(policy, ids)).pipe(
-    Effect.flatMap((policy) =>
-      Console.log(policy.next.length === 0 ? "operator order cleared" : policy.next.join("\n")),
-    ),
-  ),
+/** Adds one task or epic to the work queue, in the operator's order. */
+const queueAdd = Command.make("add", { id }, (args) =>
+  Effect.gen(function* () {
+    const records = yield* Records;
+    const found = yield* records.lookup(args.id);
+    if (Option.isNone(found)) {
+      return yield* new TrackerError({
+        command: "queue add",
+        detail: `no task or epic ${args.id} in any tracker`,
+      });
+    }
+    const policy = yield* updatePolicy(policyPath(), (current) => addToQueue(current, args.id));
+    return yield* Console.log(policy.queue.join("\n"));
+  }),
 ).pipe(
   Command.withDescription(
-    "Put these tasks first in the queue, in this order; the dispatcher drops each once it starts or closes",
+    "Add a task or epic to the work queue; adding an entry already there leaves it in place",
   ),
 );
 
-/** The queue in the order the fleet would dispatch it. */
+/** Removes one task or epic from the work queue. */
+const queueRm = Command.make("rm", { id }, (args) =>
+  Effect.gen(function* () {
+    const policy = yield* updatePolicy(policyPath(), (current) =>
+      removeFromQueue(current, args.id),
+    );
+    return yield* Console.log(policy.queue.join("\n") || "work queue empty");
+  }),
+).pipe(Command.withDescription("Remove a task or epic from the work queue"));
+
+const position = Argument.Int("position").pipe(
+  Argument.withDescription("One-based position in the work queue"),
+  Argument.withSchema(Schema.Int.check(Schema.isGreaterThan(0))),
+);
+
+/** Moves one work-queue entry to a position, keeping the rest in order. */
+const queueMove = Command.make("move", { id, position }, (args) =>
+  Effect.gen(function* () {
+    const { policy: before } = yield* readPolicy(policyPath());
+    if (!before.queue.includes(args.id)) {
+      return yield* new Refused({ detail: `${args.id} is not in the work queue` });
+    }
+    const policy = yield* updatePolicy(policyPath(), (current) =>
+      moveInQueue(current, args.id, args.position),
+    );
+    return yield* Console.log(policy.queue.join("\n"));
+  }),
+).pipe(Command.withDescription("Move a work-queue entry to a one-based position"));
+
+/** The work queue and the task list, apart. */
 export const queueCommand = Command.make("queue", { json, project }, (args) =>
   Effect.gen(function* () {
     if (args.json) {
@@ -81,29 +114,47 @@ export const queueCommand = Command.make("queue", { json, project }, (args) =>
         JSON.stringify(yield* Schema.encodeEffect(Schema.Array(PublishedRow))(rows)),
       );
     }
-    const { queue } = yield* taskQueue({ project: args.project });
-    // A queue that holds tasks and starts none says why, before the list.
-    if (queue.length > 0) {
+    const { queue, taskList, entries } = yield* taskQueue({ project: args.project });
+    const scope = Option.getOrUndefined(args.project);
+    const shownEntries = entries.filter(
+      (entry) =>
+        scope === undefined || Option.isNone(entry.item) || entry.item.value.project === scope,
+    );
+    if (taskList.length > 0) {
       for (const note of yield* breakNotes.pipe(Effect.catch(() => Effect.succeed([])))) {
         yield* Console.log(note);
       }
     }
-    if (queue.length === 0) return yield* Console.log("queue empty");
-    // The operator's order leads the queue (`queueFrom`), so the lines that
-    // start with it are the ones it names.
-    const { policy } = yield* readPolicy(policyPath());
-    const chosen = queue.filter((task) => policy.next.includes(task.id)).length;
-    if (chosen > 0) yield* Console.log(`operator order: first ${chosen}`);
-    for (const task of queue) {
-      yield* Console.log(`${task.id} [${task.project}] p${task.priority} ${task.title}`);
+    yield* Console.log("work queue:");
+    if (shownEntries.length === 0) yield* Console.log("  (empty)");
+    for (const entry of shownEntries) {
+      if (entry.unreadable !== undefined) {
+        yield* Console.log(`  ${entry.id} (unreadable: ${entry.unreadable})`);
+        continue;
+      }
+      if (Option.isNone(entry.item)) {
+        yield* Console.log(`  ${entry.id} (gone)`);
+        continue;
+      }
+      const item = entry.item.value;
+      yield* Console.log(
+        `  ${item.id} [${item.project}] ${item.type} ${item.status} ${item.title}`,
+      );
+    }
+    yield* Console.log("task list:");
+    if (taskList.length === 0) yield* Console.log("  (empty)");
+    const queued = new Set(queue.map(({ id }) => id));
+    for (const task of taskList) {
+      const mark = queued.has(task.id) ? "* " : "  ";
+      yield* Console.log(`${mark}${task.id} [${task.project}] p${task.priority} ${task.title}`);
     }
   }),
 ).pipe(
-  Command.withDescription("Print the ready queue in the order the fleet would dispatch it"),
-  Command.withSubcommands([queueNext]),
+  Command.withDescription(
+    "Print the work queue apart from the task list; the work queue lists the operator's grants in order, the task list every ready task in score order",
+  ),
+  Command.withSubcommands([queueAdd, queueRm, queueMove]),
 );
-
-const id = Argument.String("id").pipe(Argument.withDescription("A task id"));
 
 const MINUTES = (minutes: number) => minutes.toFixed(1);
 

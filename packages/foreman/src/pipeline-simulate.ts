@@ -57,7 +57,7 @@ import type {
 export const SIMULATE_ASSUMES = {
   accounts: TRACE_ASSUMES.accounts,
   gates:
-    "Every step is on and every gate permits it, whatever the policy says. Only the policy's slots are read.",
+    "Every gate permits its step, and every ready task is in the queue. Only the policy's slots are read.",
   landings:
     "Every landing merges and verifies. Landings and checks happen on the dispatcher's ticks, one poll interval apart, and take no time of their own.",
   checks:
@@ -307,7 +307,7 @@ interface Sim {
 }
 
 /**
- * The simulation at hour 0. Every step is on, whatever the policy says. An
+ * The simulation at hour 0. Every gate permits its step. An
  * agent at work when the store was read takes a fresh draw from the start;
  * one that named an exit and is not yet settled hands off at once.
  */
@@ -323,11 +323,7 @@ const startOf = (input: Parameters<typeof simulate>[0]): Sim => {
     pipelines: new Map([
       [world.project, { _tag: "Runs", pipeline: input.pipeline, drawn: input.drawn }],
     ]),
-    policy: {
-      ...DEFAULT_POLICY,
-      slots: world.slots,
-      default: { author: "on", climb: "on", review: "on", publish: "on", land: "on" },
-    },
+    policy: { ...DEFAULT_POLICY, slots: world.slots },
     random: mulberry32(input.seed),
     window: Math.max(0.05, input.hours / MAX_FRAMES),
     order: [...tasks.keys()],
@@ -383,15 +379,18 @@ const planOf = (sim: Sim) => {
   const tasks = live(sim);
   const open = tasks.filter((task) => task.status === "open");
   const claimed = tasks.filter((task) => task.status === "in_progress");
-  const { queue, yours } = queueFrom({
+  const { taskList, yours } = queueFrom({
     ready: open,
     ladder: rules.ladder,
     projects: [world.project],
     epics: world.epics,
     failed: new Set(),
-    next: [],
+    entries: [],
+    // The simulated tasks have no parent epic, so no chain reaches a queued epic.
+    chains: new Map(),
     now: world.now,
   });
+  const queue = taskList;
   const active = (task: Item) => ({ task, worker: workerOf(sim, task), kind: undefined });
   const underReview = (task: Item) => isUnderReview(placementOf(sim, task));
   const held = [
@@ -413,10 +412,11 @@ const planOf = (sim: Sim) => {
     workers: claimed.flatMap((task) => workerOf(sim, task) ?? []),
     outOfQuota: offered.outOfQuota,
     queue: offered.queue,
+    fallback: offered.fallback ?? [],
+    fallbackLimit: 0,
     held,
     review: offered.review,
     policy: sim.policy,
-    scopeChains: new Map(),
     pipelines,
     placed: tasks.map((task) => ({ task, placement: placementOf(sim, task) })),
     changes: new Map(),

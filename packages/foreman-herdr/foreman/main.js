@@ -3,8 +3,7 @@
 // records it. Three views, picked in the header (`header.js`):
 //
 // - Pipeline: the project's pipeline as foreman draws it, the tasks that
-//   stand at each block, each gate's mode for this project, and an editor for
-//   the project's draft.
+//   stand at each block, and an editor for the project's draft.
 // - Tasks: in Board mode (`board.js`), the dispatcher's board columns, with a
 //   detail strip for the selected card (`detail.js`); in Graph mode
 //   (`tasks.js`), the task graph by what each task waits for.
@@ -21,11 +20,7 @@
 // A mod cannot load foreman's own modules (they need web globals the mod
 // engine lacks), and a second copy of the layout here would drift from
 // `packages/foreman/src/pipeline-layout.ts`. Where each task stands is the dispatcher's placement in
-// state.json, with the task's runs so far; a task waiting at an ask is the
-// dispatcher's attention row that offers `approve`, which a button here runs.
-// A gate shows the mode its step has for this project, which state.json
-// publishes (`projects[].steps`), and a click sets the next one with
-// `foreman policy set <step> <mode> --project <project>`.
+// state.json, with the task's runs so far.
 //
 // Simulating (`simulate.js`) walks a pretend task through the draft with
 // `foreman pipeline trace`, and marks where it stands and the blocks it passed.
@@ -75,7 +70,6 @@ import { definitionRefusal } from "./definition.js";
 import { entrySummary } from "./editor-exits.js";
 import { Navigation, same } from "./navigation.js";
 import {
-  NEXT_MODE,
   TASK_ID,
   newlyLanded,
   projectOfCommonDir,
@@ -258,8 +252,8 @@ export default class Foreman extends View {
 
   // Reads the drawing again when the pipelines, drafts or policy file
   // changes, and the published file when the dispatcher publishes. Both live
-  // in folders herdr can watch. The task graph is read again on both: scope
-  // modes live in the policy file, and a publish follows each change to the tasks.
+  // in folders herdr can watch. The task graph is read again on both, and a
+  // publish follows each change to the tasks.
   //
   // Each folder has one loop, and its flag says whether it runs, so the timer
   // restarts only the loop that failed. Every loop holds one host task while it
@@ -384,26 +378,10 @@ export default class Foreman extends View {
     return byTask;
   }
 
-  // The asks the drawing shows: none while it shows simulated tasks.
-  shownAsks() {
-    if (this.fleet.on) return new Map();
-    return new Map(
-      this.rows()
-        .filter((row) => row.actions.includes("approve"))
-        .map((row) => [row.key, row]),
-    );
-  }
-
   // The shown project as state.json publishes it.
   projectInfo() {
     const project = this.project();
     return this.published?.projects.find((one) => one.name === project);
-  }
-
-  // The gated steps the policy holds for this project's tasks: the ones a
-  // drop onto a task widens by setting its own mode to `on`.
-  heldSteps() {
-    return this.projectInfo()?.heldSteps ?? [];
   }
 
   loadDrawing(cx) {
@@ -505,34 +483,6 @@ export default class Foreman extends View {
       if (result.code !== 0) this.problem = refusalOf(result);
       after(result.code === 0, cx);
     });
-  }
-
-  // Runs each command in turn, stopping at the first refusal: one action that
-  // writes several settings, such as a drop that sets a task's own mode for
-  // every held step.
-  actEach(commands, cx, after) {
-    this.busy = true;
-    this.problem = null;
-    cx.notify();
-    cx.spawn(async (cx) => {
-      let code = 0;
-      for (const args of commands) {
-        const result = await this.foreman(args);
-        if (result.code !== 0) {
-          this.problem = refusalOf(result);
-          code = result.code;
-          break;
-        }
-      }
-      this.busy = false;
-      after(code === 0, cx);
-    });
-  }
-
-  // Runs `foreman approve <task>`. The dispatcher starts the step on its next
-  // tick and publishes, and the watch reads the file again then.
-  approve(key, cx) {
-    this.act(["approve", key], cx, (_done, cx) => cx.notify());
   }
 
   // Runs save or discard on the project's pipeline draft, or on the open
@@ -887,41 +837,11 @@ export default class Foreman extends View {
     return { ...rect, x: rect.x - origin.x, y: rect.y - origin.y };
   }
 
-  // A gate's mode chip: the mode its step has for this project, as state.json
-  // publishes it. A click sets the next mode for this project only.
-  gateMode(block, t) {
-    const node = this.view().pipeline.nodes.find((one) => one.id === block.id);
-    const mode = node?.kind === "gate" ? this.projectInfo()?.steps[node.step] : undefined;
-    if (mode === undefined) return null;
-    const tone = mode === "on" ? t.working : mode === "ask" ? t.blocked : t.muted;
-    return div()
-      .id(`gate-mode-${block.id}`)
-      .flex_none()
-      .px(4 * this.zoom)
-      .rounded(4)
-      .border(1)
-      .border_color(tone)
-      .text_color(tone)
-      .hover((s) => s.bg(t.hover))
-      .on_click((_event, cx) => {
-        cx.stop_propagation();
-        this.act(
-          ["policy", "set", node.step, NEXT_MODE[mode], "--project", this.project()],
-          cx,
-          (_done, cx) => cx.notify(),
-        );
-      })
-      .child(mode);
-  }
-
   blockView(block, tasks, t) {
     const z = this.zoom;
     const running = tasks.filter((task) => task.state === "running").length;
-    const asks = this.shownAsks();
-    const asking = tasks.filter((task) => asks.has(task.key)).length;
     const card = block.h >= 40;
     const mark = this.definition === null ? this.sim.mark(block.id) : null;
-    const gate = this.definition === null ? this.gateMode(block, t) : null;
     const picked = this.selection.has(block.id);
     const border =
       this.editor.rejoining !== null
@@ -972,7 +892,6 @@ export default class Foreman extends View {
               .text_size(12 * z)
               .child(div().text_color(t.muted).child(block.icon))
               .child(div().font_semibold().truncate().child(block.id))
-              .when(gate !== null, (el) => el.child(gate))
               .when(mark === "here", (el) => el.child(div().text_color(t.working).child("◆")))
               .when(tasks.length > 0, (el) =>
                 el.child(
@@ -981,13 +900,6 @@ export default class Foreman extends View {
                     .child(String(tasks.length)),
                 ),
               )
-              .when(asking > 0, (el) =>
-                el.child(
-                  div()
-                    .text_color(t.blocked)
-                    .child(`${asking} ask${asking === 1 ? "" : "s"}`),
-                ),
-              ),
           )
           .when(card, (el) =>
             el.child(
@@ -1047,10 +959,8 @@ export default class Foreman extends View {
     );
   }
 
-  // One task at the selected block: its state, its ask and the button that
-  // answers it, and the runs it took to get here.
+  // One task at the selected block: its state and the runs it took to get here.
   taskView(task, t) {
-    const ask = this.shownAsks().get(task.key);
     return v_flex()
       .gap(1)
       .child(
@@ -1067,17 +977,6 @@ export default class Foreman extends View {
                 .child(`at ${task.gates.map((gate) => gate.step).join(", ")}`),
             ),
           )
-          .when(ask !== undefined, (el) =>
-            el.child(chip(t, "approve", `approve-${task.key}`, (cx) => this.approve(task.key, cx))),
-          ),
-      )
-      .when(ask !== undefined, (el) =>
-        el.child(
-          div()
-            .pl(78)
-            .text_color(t.blocked)
-            .child(ask.detail ?? ask.label),
-        ),
       )
       .when(task.runs.length > 0, (el) =>
         el.child(div().pl(78).text_color(t.dim).truncate().child(pathOf(task.runs))),

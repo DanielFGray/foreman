@@ -6,14 +6,9 @@ import type { Op } from "../../src/contract.ts";
 import { TaskActionFailed, type FleetControl } from "../../src/foreman-client.ts";
 import { NO_CANVAS, viewOf } from "../../src/views.ts";
 import { makeWireHost } from "../../src/wire-host.ts";
-import type { Policy } from "foreman/policy";
 import { TopBar } from "./index.ts";
 import { makePanelBoard } from "./panels.ts";
 import { quiet } from "foreman/test-wait";
-
-const policy = {
-  default: { author: "on", climb: "off", review: "on", publish: "ask", land: "on" },
-} as unknown as Policy;
 
 /** Lets every fiber the last step woke run; no clock is involved, so load cannot cut it short. */
 const settle = Effect.promise(() => quiet());
@@ -57,12 +52,7 @@ const mounted = async (view: FactoryView, refuse?: string) => {
   const scope = Scope.makeUnsafe();
   const { board, panels } = await Effect.runPromise(makePanelBoard);
   await Effect.runPromise(
-    viewOf(
-      "bar",
-      "hud.top",
-      "Top bar",
-      TopBar({ factory: Stream.make(view), fleet, policy: Stream.make(policy), panels }),
-    )
+    viewOf("bar", "hud.top", "Top bar", TopBar({ factory: Stream.make(view), fleet, panels }))
       .mount(wire, { command: () => Effect.void, ...NO_CANVAS })
       .pipe(Effect.provideService(Scope.Scope, scope)),
   );
@@ -165,20 +155,6 @@ describe("the top bar", () => {
     // quota is coloured by the canvas from how full it is.
     expect(meters.map((meter) => meter.role)).toEqual(["status_working", "", "", "status_working"]);
     expect(String(meters[1]?.tip)).toContain("5h 42% used");
-  });
-
-  test("each step is a chip coloured by its mode", async () => {
-    const bar = await mounted(reading());
-    expect(bar.texts()).toEqual(
-      expect.arrayContaining(["author", "climb", "review", "publish", "land"]),
-    );
-    expect(bar.elements("chip").map((chip) => [chip.role, chip.tip])).toEqual([
-      ["status_done", "author: on"],
-      ["status_blocked", "climb: off"],
-      ["status_done", "review: on"],
-      ["status_working", "publish: ask"],
-      ["status_done", "land: on"],
-    ]);
   });
 
   test("nothing is sent until the operator clicks, and each click sends one verb", async () => {

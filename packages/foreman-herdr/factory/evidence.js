@@ -1,24 +1,17 @@
 // The accept card's data, as pure functions so `bun test` runs them: which
-// existing row actions a task's accept and send back are, and the lines a
-// `TaskEvidence` reading (`packages/foreman/src/task-evidence-view.ts`) is shown as.
+// existing row action accepts the task, and the lines a `TaskEvidence`
+// reading (`packages/foreman/src/task-evidence-view.ts`) is shown as.
 import { choicesOf } from "./actions.js";
 
-// The row actions that let a task through its gate: `approve` allows the step a
-// task waits on (land, publish, review), `adopt` puts an unreviewed branch in
+// The row action that accepts a task: `adopt` puts an unreviewed branch in
 // front of a reviewer. A task offers at most one.
-const ACCEPT = ["approve", "adopt"];
-// The row action that sends a task waiting at a gate back to its author with
-// the operator's notes. A task offers it only where a review put it at the gate.
-const SEND_BACK = ["reject"];
+const ACCEPT = ["adopt"];
 
-// The accept and send-back choices (`choicesOf`'s shape: label, action,
-// confirm) among the actions a task offers; each is null when it offers none.
+// The accept choice (`choicesOf`'s shape: label, action, confirm) among the
+// actions a task offers, or null when it offers none.
 export const verbsOf = (actions) => {
-  const pick = (names) => {
-    const name = names.find((one) => actions.includes(one));
-    return name === undefined ? null : choicesOf([name])[0];
-  };
-  return { accept: pick(ACCEPT), sendBack: pick(SEND_BACK) };
+  const name = actions.find((one) => ACCEPT.includes(one));
+  return { accept: name === undefined ? null : choicesOf([name])[0] };
 };
 
 const short = (sha) => sha.slice(0, 7);

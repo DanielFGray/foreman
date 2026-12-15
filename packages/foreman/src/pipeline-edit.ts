@@ -48,7 +48,7 @@ import {
   swapEnd,
   unpack,
 } from "./pipeline-belt.ts";
-import { STEPS } from "./policy.ts";
+import { STEPS } from "./pipeline.ts";
 import { type CommandKinds } from "./command-kinds.ts";
 
 /**

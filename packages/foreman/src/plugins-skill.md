@@ -182,8 +182,9 @@ const Hello = component({
 - `Tracker` (import it from the host; the plugin `foreman-tracker` provides it) is
   foreman's task board: tasks, `supports(project)` (the fields and moves the project's
   tracker can make), create, edit, status moves and dispatch. A dispatch is
-  the operator's override and ignores step modes; `hold(task)` says what it would
-  override, so ask the operator to confirm first. Read `plugins/tasks/index.ts` for a view over it.
+  the operator's override and ignores fleet and project pauses; `hold(task)` says
+  what pause it would override, so ask the operator to confirm first. Read
+  `plugins/tasks/index.ts` for a view over it.
 - Read `plugins/needs-you/index.ts` in the foreman-plugins package for a view
   fed by a service.
 
@@ -207,6 +208,6 @@ development folder loads regardless.
 - A plugin has full trust: it can call every foreman verb, including policy
   changes. Write only what the operator asked for.
 - Services and views are reverted on reload, but what a plugin changed in
-  foreman (a task filed, a policy set) is not.
+  foreman (a task filed, a policy change) is not.
 - The host listens on `127.0.0.1:7342`. `foreman plugins status --port <n>`
   asks a host on another port. Never start a second host on 7342.

@@ -4,7 +4,7 @@
 //
 // `graph` is a `GraphView` (`packages/foreman/src/pipeline-graph-view.ts`): its items have a
 // server-placed `column` and `row`, `waitsFor` (the unfinished items each
-// waits for) and `modes`; its edges join two shown items.
+// waits for); its edges join two shown items.
 
 import { colorName } from "./chart.js";
 
@@ -108,10 +108,8 @@ const routeOf = (from, to) => {
 // undefined. `locked` is a task that waits for others; `active` one an agent
 // holds (`in_progress`), with `step`, the block its token stands at (its lane
 // before it stands at one), or null when the floor has no token for it.
-// `scoped` says a scope decides at least one of the item's gated steps.
 export const nodeStateOf = (item, token) => ({
   locked: item.waitsFor.length > 0,
-  scoped: (item.modes ?? []).some((one) => one.scope !== null),
   active: item.status === "in_progress",
   step: token === undefined ? null : (token.node ?? token.lane),
 });

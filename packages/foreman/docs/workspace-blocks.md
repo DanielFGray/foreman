@@ -14,8 +14,9 @@ blocks, and the policy does not hold a workspace setting.
   lands on; absent is the branch your checkout has out. Prop `how`: `merge` (a
   merge commit; the default), `fast-forward`, or `pull-request`. A pull-request
   land makes foreman push the branch, open a pull request, and merge it on GitHub
-  once the repo's required checks pass. A pull-request land needs a `publish` gate
-  and a `land` gate before it (`docs/pipeline-engine.md`, Validation). The local
+  once the repo's required checks pass. A pull-request land keeps structural
+  `publish` and `land` gate markers before it (`docs/pipeline-engine.md`,
+  Validation); the landing runs with no asks. The local
   proving ground does not run for it. It needs a branch block before it.
   After landing, foreman removes the worktree and the branch, or gives your
   checkout back.

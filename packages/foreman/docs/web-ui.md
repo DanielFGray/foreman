@@ -25,7 +25,9 @@ pipelines through the CLI, as before.
   procedure has Schemas for its payload, its success and its failure, so the
   contract is both the list of routes and the definition of every message.
 - **verb**: one thing the operator can do, such as `PipelineEdit`,
-  `PolicySet` or `Approve`. Each verb is one plain Effect function in foreman.
+  `PolicySlots` or `TaskAction`. Each verb is one plain Effect function in foreman.
+  There are no per-step scope-mode verbs (`PolicySet`/`PolicyClear`) and no
+  `approve` action: whatever foreman starts runs its whole pipeline.
   The CLI command and the contract's handler both call it.
 - **readings**: the dispatcher's published state, the `Published` value that
   `state.json` holds (`src/published.ts`).
@@ -253,7 +255,10 @@ The status page shows the whole fleet, in the order the operator acts on it
   reading is two minutes old, `no reading yet` before the first one, `failed`
   with the failure. Free memory and what the live agents hold. Pause or
   Resume (`PolicyPause`, `PolicyResume`) and the agent limit
-  (`PolicySlots`). A reply shows at once; the next reading replaces it.
+  (`PolicySlots`). A reply shows at once; the next reading replaces it. Policy
+  steps need no per-task mode: the dashboard has no scope-mode verbs and no
+  approve action; the work queue and its fallback setting live in the CLI and
+  the policy file.
 - **Sections**, in this order: Needs you (the `attention` rows), Working,
   Review, Landed and Quota. The first three are open; Landed and Quota are
   folded. Each row shows its project, label, detail, task page and pull
@@ -267,7 +272,7 @@ The status page shows the whole fleet, in the order the operator acts on it
 - **Row actions.** Each row shows a button for each action its `actions`
   lists. An action that takes only the key runs on a tap, except `release`
   and `close`, which show one button to send first, because a stray tap on a
-  phone would return a task to the queue or close it. `complete`, `reject`, `kill` and
+  phone would return a task to the queue or close it. `complete`, `kill` and
   `intervene` open a form for what they take first. Each sends
   `TaskAction`. Each button's hover text is the action's `ACTION_HELP`
   sentence, and the confirm button or form repeats it, since a touch screen
@@ -287,7 +292,7 @@ serve` to check that it starts") stays as it is.
 - **Verbs**: the existing command tests, run on the moved functions.
 - **Contract**: the handlers run with `RpcTest` against a temporary
   `XDG_CONFIG_HOME` and a temporary store, as `src/composite-command.test.ts`
-  does. A fake `Fleet` answers dispatch, intervene and approve. A test fills the
+  does. A fake `Fleet` answers dispatch and intervene. A test fills the
   readings ref with fixed readings.
 - **Origin**: a WebSocket upgrade with a foreign `Origin`, and a request with a
   foreign `Host`, each get 403.

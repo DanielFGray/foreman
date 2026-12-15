@@ -8,15 +8,13 @@ so it holds while no dispatcher runs. It follows the space when you switch.
 
 Over every view: the view switch (Pipeline / Tasks / Models), the project,
 what the dispatcher is doing, the age of its last reading, pause or resume,
-the agent limit, and the `fleet defaults` chip. The chip opens a strip with
-each step's fleet-wide mode (author, climb, review, publish, land; each chip
-cycles on, ask, off with `foreman policy set <step> <mode>`) and each scope's
-modes with a clear button.
+and the agent limit. There are no per-step modes or scope modes: whatever
+foreman starts runs its whole pipeline with no asks.
 
-The dispatcher's state is as the file names it: `running`, `paused`, `idle`
-(no step on at any level, so it only reads), `failed` (`foreman serve` is
-starting it again), `stale` (no reading for two minutes), `no dispatcher` (the
-file was written by a one-shot `foreman status`) or `offline` (no file).
+The dispatcher's state is as the file names it: `running`, `paused`,
+`failed` (`foreman serve` is starting it again), `stale` (no reading for two
+minutes), `no dispatcher` (the file was written by a one-shot `foreman status`)
+or `offline` (no file).
 
 Under it, the alerts: a policy file that cannot be read, a failed dispatcher
 and why, a tracker that did not answer for this project, and the problems that
@@ -26,10 +24,8 @@ stop this project's pipeline.
 
 - **Pipeline** draws the `drawing` that `foreman pipeline show <project>
   --json` prints (`packages/foreman/src/pipeline-layout.ts`), with the tasks that stand at each
-  block (the dispatcher's placements in `state.json`). Each gate shows the mode
-  its step has for this project, which `state.json` publishes in
-  `projects[].steps`; a click sets the next mode with `foreman policy set
-  <step> <mode> --project <project>`. A mod cannot load foreman's modules,
+  block (the dispatcher's placements in `state.json`). A mod cannot load
+  foreman's modules,
   because the mod engine has no `TextEncoder`, so the layout is foreman's and
   the pane lays nothing out. The pane asks for `--flow down` when it is taller
   than it is wide, and `--flow across` otherwise.
@@ -44,9 +40,7 @@ stop this project's pipeline.
 
 - **Tasks** has two modes, picked by a switch inside it, and the pane keeps
   the last one picked in its own `localStorage`.
-  - **Board**: the dispatcher's six board columns. Drag a Queue card onto
-    Authoring to set the task's own mode to `on` for the steps the policy
-    holds. In each column, an
+  - **Board**: the dispatcher's six board columns. In each column, an
     epic's cards follow its head (its title and how many of its tasks are
     done); a click on the head folds the epic in every column, and the pane
     keeps the fold. Click a card to open its detail under the board:
@@ -54,11 +48,9 @@ stop this project's pipeline.
     definition of done, the last three logs), its page, its pull request,
     every action its row takes (`foreman <action> <id>`; `kill`, `close` and
     `release` arm on the first click), `launch` with a rung picker
-    (`foreman dispatch <id> --rung <rung>`) for a Queue card, and an
-    `allow <step>` chip for each gate an ask holds it at.
+    (`foreman dispatch <id> --rung <rung>`) for a Queue card.
   - **Graph**: the project's open and claimed tasks by what each waits for
-    (`foreman pipeline graph <project> --json`). Pick cards, then `send
-    through` sets each one's own mode to `on` for the steps the policy holds.
+    (`foreman pipeline graph <project> --json`).
 
 - **Models** (`foreman ladder --json`): a column per ladder level that holds
   an enabled rung, cheapest first; Available, every disabled rung and every
@@ -131,5 +123,3 @@ Both are optional:
 
 - `complete` and `intervene` need an answer the pane has no input for. Run
   them from the command line.
-- A mode on an outer epic, or a scope over several tasks at once, is set with
-  `foreman policy set <step> <mode> --scope <id>` from the command line.

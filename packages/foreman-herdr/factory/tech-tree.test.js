@@ -11,10 +11,9 @@ const item = (id, column, row, extra = {}) => ({
   column,
   row,
   waitsFor: [],
-  modes: [],
   ...extra,
 });
-const graph = (items, edges = []) => ({ project: "p", items, edges, steps: [], heldSteps: [] });
+const graph = (items, edges = []) => ({ project: "p", items, edges });
 const tok = (key, lane, node = null, state = "running") => ({ key, lane, node, state });
 
 describe("layoutOf", () => {
@@ -119,13 +118,6 @@ describe("nodeStateOf", () => {
     expect(nodeStateOf(item("a", 0, 0, { status: "in_progress" }), undefined).step).toBeNull();
   });
 
-  test("a scope deciding one of the item's steps marks the node scoped", () => {
-    expect(nodeStateOf(item("a", 0, 0, { modes: [] }), undefined).scoped).toBe(false);
-    expect(
-      nodeStateOf(item("a", 0, 0, { modes: [{ step: "author", mode: "on", scope: "ep" }] }), undefined)
-        .scoped,
-    ).toBe(true);
-  });
 });
 
 describe("tokens", () => {

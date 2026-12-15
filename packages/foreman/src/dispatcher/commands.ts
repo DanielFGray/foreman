@@ -4,17 +4,14 @@ import { dispatchable as dispatchableRungs } from "../ladder.ts";
 import { Prompts } from "../prompt.ts";
 import { agentLog, type DiagnosticIntent, type Item, isOnboarding, Records } from "../records.ts";
 import { Paths } from "../paths.ts";
-import { updatePolicy } from "../policy-file.ts";
-import { setScopeStep } from "../policy.ts";
 import { openAgentOf } from "../run-step.ts";
 import { isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
-import { reviewedBy, sendBackOf } from "../lap.ts";
-import { RecordsError } from "../errors.ts";
+import { reviewedBy } from "../lap.ts";
 import { newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
 import { Tracker } from "../tracker.ts";
 import { killLogLine, makeAgents, runFor, spawnAs } from "./agents.ts";
-import type { Ask, Authored, InterventionTarget, Unreviewed } from "./model.ts";
+import type { Authored, InterventionTarget, Unreviewed } from "./model.ts";
 import type { Climbing } from "./fleet-state.ts";
 import { makeDispatch } from "./dispatch.ts";
 import { DispatcherState } from "./state.ts";
@@ -39,7 +36,6 @@ export const makeCommands = Effect.gen(function* () {
   const paths = yield* Paths;
   const dispatcherState = yield* DispatcherState;
   const state = dispatcherState.fleet;
-  const platform = dispatcherState.platform;
   const { commanded } = yield* makePolicyModule;
   const {
     projectFor,
@@ -346,63 +342,6 @@ export const makeCommands = Effect.gen(function* () {
               : undefined;
           yield* record(task, { _tag: "ExitNamed", exit: exit.id, commit, notes, range }, pipeline);
           return { _tag: "Named", block: block.id, commit } as const;
-        }),
-      ),
-
-    /**
-     * Answers an ask with the task's own mode: the step it holds, on that one
-     * task, set to `on`. The next tick takes the step as it would for any task
-     * whose own mode is `on`, and the task stays under the mode until the
-     * dispatcher drops the scope after the task closes.
-     */
-    approve: (ask: Ask) =>
-      commanded(
-        updatePolicy(paths.policy, (policy) =>
-          setScopeStep(policy, ask.task.id, ask.step, "on"),
-        ).pipe(Effect.provideContext(platform), Effect.asVoid),
-      ),
-    /**
-     * Sends a task waiting at a gate back to its author, with the operator's
-     * notes as the findings the author reads in `foreman show`. The step is the
-     * one a reviewer's returning exit makes (`SentBack` in `run-step.ts`); the
-     * task's drawing says which exit that is (`sendBackOf`), and it is read
-     * again here because the ask may be a tick old.
-     */
-    reject: (ask: Ask, notes: string) =>
-      commanded(
-        Effect.gen(function* () {
-          const task = yield* records.show(ask.task.id);
-          yield* readWorld;
-          const pipeline = runningPipeline(
-            (yield* SubscriptionRef.get(state)).pipelines,
-            task.project,
-          );
-          const back = pipeline && sendBackOf(task, pipeline);
-          const project = yield* projectFor(task.project);
-          const commit = project ? yield* tipOf(task, project) : undefined;
-          if (back === undefined || commit === undefined) {
-            return yield* new RecordsError({
-              command: "reject",
-              detail: `${task.id} has no review to send it back through`,
-            });
-          }
-          yield* record(
-            task,
-            {
-              _tag: "SentBack",
-              verdict: {
-                project: task.project,
-                task: task.id,
-                slice: task.title,
-                node: back.node,
-                ending: back.exit.id,
-                commit,
-                notes,
-              },
-            },
-            pipeline,
-          );
-          yield* tracker.log(task.id, `foreman: the operator sent ${task.id} back: ${notes}`);
         }),
       ),
 

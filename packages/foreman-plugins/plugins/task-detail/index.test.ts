@@ -7,7 +7,6 @@ import { SqlClient } from "effect/sql";
 import type { FactoryToken } from "foreman/factory-view";
 import { idleFleet } from "foreman/idle-fleet";
 import { noQuota } from "foreman/offline-host";
-import { setProjectStep } from "foreman/policy";
 import { seedLadder, testLoginsLayer } from "foreman/scratch-store";
 import { TaskBoard } from "foreman/task-board";
 import type { CanvasCommand, Op, Selectable } from "../../src/contract.ts";
@@ -156,7 +155,10 @@ describe("the task detail panel", () => {
     const scope = Scope.makeUnsafe();
     try {
       const board = await boardOn(scope);
-      world.writePolicy((policy) => setProjectStep(policy, "demo", "author", "off"));
+      world.writePolicy((policy) => ({
+        ...policy,
+        projects: { ...policy.projects, demo: { ...policy.projects["demo"], paused: true } },
+      }));
       const id = await createTask(board, "write the docs");
       const panel = await mounted({ board, scope, tokens: [token(id)] });
 
@@ -227,11 +229,14 @@ describe("the task detail panel", () => {
     }
   });
 
-  test("the status offers move a task and dispatch it past a held step, through the real board", async () => {
+  test("the status offers move a task and dispatch it past a pause, through the real board", async () => {
     const scope = Scope.makeUnsafe();
     try {
       const board = await boardOn(scope);
-      world.writePolicy((policy) => setProjectStep(policy, "demo", "author", "off"));
+      world.writePolicy((policy) => ({
+        ...policy,
+        projects: { ...policy.projects, demo: { ...policy.projects["demo"], paused: true } },
+      }));
       const id = await createTask(board, "offered moves");
       const offersNow = async (tracker: TaskBoard["Service"] = board) => {
         const nodes = (await Effect.runPromise(board.tasks("demo")))
@@ -253,10 +258,10 @@ describe("the task detail panel", () => {
       expect(labels).toContain("dispatch");
       expect(labels).not.toContain("status: open");
 
-      // The policy holds the author step: the dispatch says so before it runs, then runs through the override.
+      // The project is paused: the dispatch says so before it runs, then runs through the override.
       const dispatch = await named("dispatch");
       expect(await Effect.runPromise(dispatch.warn!)).toBe(
-        "the author step is off for this task; dispatch anyway?",
+        "the project is paused; dispatch anyway?",
       );
       const sent = await Effect.runPromiseExit(dispatch.run(""));
       expect(Exit.isFailure(sent) && String(sent.cause)).toContain("this fleet is idle");

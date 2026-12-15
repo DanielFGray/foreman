@@ -134,8 +134,8 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"terminals":[],"value":null}}'
     };
 
     try {
-      const initial = await waitForPublished((value) => value.dispatcher?.state === "idle");
-      expect(initial.dispatcher?.state).toBe("idle");
+      const initial = await waitForPublished((value) => value.dispatcher?.state === "running");
+      expect(initial.dispatcher?.state).toBe("running");
       expect(await Bun.file(setupAttempts).exists()).toBe(false);
 
       // A commit to a herdr mod alone is not code serve runs: it keeps serving.

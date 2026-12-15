@@ -25,21 +25,22 @@ Proven live: the author → review → merge pipeline end to end. The rig is in
   through `foreman quota`, and the pass-over is proven by unit tests, but no
   dispatcher has yet declined to dispatch because of one. Watch a run at
   `foreman policy slots 1` against a spent account before trusting it to hold
-  the fleet.
+  the fleet. Fallback starts only while `quotaSpare` says at least one account
+  is neither spent nor on break.
 
 ## Where the design is
 
 Read the record before you change the part it covers.
 
 - The world, the operator's files and projects: `docs/design/state.md`.
-- The tick, asks, the wake queue and schedules: `docs/design/tick.md`.
-- Step modes at a scope: `docs/design/policy-scopes.md`.
+- The tick, the wake queue and schedules: `docs/design/tick.md`.
+- Policy scopes and what a started task runs: `docs/design/policy-scopes.md`.
 - Pipelines, exits and placement: `docs/pipeline-engine.md`, `docs/agent-exits.md`.
 - Run and task state: `docs/task-and-run-machines.md`, `docs/design/run-ledger.md`.
 - Workers: roster, vanish, stall, settle: `docs/design/workers.md`.
 - The operator's checkout, onboarding, worktree setup: `docs/design/checkout.md`.
 - Workspace blocks: `docs/workspace-blocks.md`.
-- The queue score: `docs/design/queue.md`.
+- The task list, work queue, fallback and score: `docs/design/queue.md`.
 - The ladder and the registry: `docs/design/ladder.md`.
 - Accounts and the allowance gate: `docs/design/accounts.md`.
 - The review gate: `docs/design/review-gate.md`.
@@ -87,16 +88,16 @@ When you change a behaviour, edit the record that holds it. Do not copy it here.
   (`docs/design/review-gate.md`).
 - **Landing belongs to foreman, not the reviewer.** The reviewer names its
   exit with `foreman exit`. Foreman owns the clean-checkout gate, merge,
-  verification and completing the task. With a pull-request landing and land
-  off, the operator merges on GitHub, and foreman completes the task when it
-  reads the merge. No prompt gives an agent merge rights.
+  verification and completing the task. A task foreman started runs its whole
+  pipeline with no asks. No prompt gives an agent merge rights.
 - **Settle, land and tick have no command.** The dispatcher's one fiber
   serialises landings and checks over one proving ground per project; a second
   process landing races it.
 - **A worker files but never dispatches.** `foreman show`, `log`, `list` and
   `add` work for an agent. `foreman dispatch`, `add --dispatch`, and `policy`,
-  `schedule` and `project` writes refuse a caller whose hc terminal, or a terminal
-  it was started from, carries the fleet label (`Fleet.inWorker`).
+  `queue add|rm|move`, `schedule` and `project` writes refuse a caller whose hc
+  terminal, or a terminal it was started from, carries the fleet label
+  (`Fleet.inWorker`).
 - **Every label foreman reads is `<kind>:<value>`.** Parse it with `kindOf` and
   `valueOf` in `src/records.ts`, nowhere else.
 - **A new ordering rule goes in the queue score, not beside it** (`src/queue.ts`,

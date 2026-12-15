@@ -38,7 +38,7 @@ import {
   defaultExits,
   strandedPublishGates,
 } from "./pipeline.ts";
-import { STEPS, type Step } from "./policy.ts";
+import { STEPS, type Step } from "./pipeline.ts";
 
 export { PARAM_FIELDS };
 

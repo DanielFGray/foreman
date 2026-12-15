@@ -28,7 +28,6 @@ import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { Records } from "./records.ts";
 import { Repository } from "./repository.ts";
 import { scratchStore, seed, spendsUnder } from "./scratch-store.ts";
-import { stepModesFor, DEFAULT_POLICY } from "./policy.ts";
 import { taskQueue } from "./store-commands.ts";
 import { UiContract } from "./ui-contract.ts";
 import type { HudView } from "./hud-view.ts";
@@ -376,11 +375,9 @@ const graphpReading = () => ({
   projects: ["graphp"].map((name) => ({
     name,
     directory: checkout,
-    heldSteps: [],
     tracker: "tasks" as const,
     repo: null,
     unreachable: null,
-    steps: stepModesFor(DEFAULT_POLICY, name),
   })),
 });
 
@@ -494,28 +491,6 @@ describe("UiContract handlers", () => {
     expect(
       blocked.map(({ key, waitsFor }) => ({ key, waitsFor: waitsFor.map((b) => b.key) })),
     ).toEqual([{ key: "ts-b", waitsFor: ["ts-a"] }]);
-  });
-
-  test("PolicySet and PolicyClear write the policy file the dispatcher reads", async () => {
-    const policyFile = join(folder, "policy.json");
-    const scopeIds = (text: string) =>
-      Object.keys((JSON.parse(text) as { scopes: Record<string, unknown> }).scopes ?? {});
-    await runtime.runPromise(
-      Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UiContract);
-        const set = yield* client.PolicySet({
-          step: "author",
-          mode: "on",
-          project: Option.none(),
-          scope: Option.some("ep-g"),
-        });
-        expect(Object.keys(set.scopes)).toEqual(["ep-g"]);
-        expect(scopeIds(readFileSync(policyFile, "utf8"))).toEqual(["ep-g"]);
-        const cleared = yield* client.PolicyClear({ scope: "ep-g", step: Option.none() });
-        expect(cleared.scopes).toEqual({});
-      }).pipe(Effect.scoped),
-    );
-    expect(scopeIds(readFileSync(policyFile, "utf8"))).toEqual([]);
   });
 
   test("FloorPlace saves card places beside the config and FloorLayout reads them", async () => {
@@ -1286,11 +1261,9 @@ describe("Pipeline and Queue streams", () => {
           projects: ["actp", "graphp", "third"].map((name) => ({
             name,
             directory: checkout,
-            heldSteps: [],
             tracker: "tasks" as const,
             repo: null,
             unreachable: null,
-            steps: stepModesFor(DEFAULT_POLICY, name),
           })),
         };
         yield* SubscriptionRef.set(readings, reading);
@@ -1314,7 +1287,7 @@ describe("Pipeline and Queue streams", () => {
         const several = yield* graph(["third", "graphp"]);
         expect(several.filter((t) => t.project === "actp").map((t) => t.id)).toEqual(["ts-top"]);
         expect(several.find((t) => t.id === "ts-tail")?.blockedBy).toEqual(["ts-a"]);
-        const { queue } = yield* taskQueue({ project: Option.none() });
+        const { taskList: queue } = yield* taskQueue({ project: Option.none() });
         const ranked = queue
           .map(({ id, score }, index) => ({ id, dispatch: { position: index + 1, score } }))
           .filter(({ id }) => id === "ts-top" || id === "ts-low");
@@ -1430,7 +1403,6 @@ const nextReading = (n: number, terminals: Readonly<Record<string, string>> = {}
         column: "authoring" as const,
         url: null,
         pr: null,
-        modes: [],
         terminal,
         startedAt: null,
         runs: [],

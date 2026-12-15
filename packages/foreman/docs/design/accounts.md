@@ -216,6 +216,10 @@ the ordinary rung is chosen again once the account resets.
   is the safe error, since a metered rung left unmarked meets the wall itself. A
   config field the schema does not name is dropped in silence, so the flag is
   covered by a test that decodes a config and reads the rung back.
+- **Fallback starts only while quota is spare.** `quotaSpare` in `src/quota.ts`
+  is true when at least one account the ladder draws on is neither spent nor
+  on break. When it is false, fallback starts no task from the task list; the
+  work queue still runs through each seat's own allowance gate.
 - **`foreman quota` and the published quota view are two callers of one
   reading.** The view shows the accounts, which is what an operator can act
   on; the command answers the same question without a running dispatcher.
