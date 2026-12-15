@@ -54,10 +54,9 @@ dispatcher also watches the file and publishes a change at once, outside the
 tick, because a tick can take seconds and the operator's click should show in
 the reading before it ends.
 
-At cutover from the step-mode policy, the operator moves the file over in one
-documented step: copy `next` into `queue`, and replace `author: on` (and scope
-entries) with explicit `queue` entries or with `fallback: N`; that choice is
-the operator's at cutover. See `docs/design/queue.md`.
+The operator moves a policy file in the retired shape over by hand, in the
+order `docs/design/queue.md` gives: the new code drops the retired keys on its
+first write.
 The pipelines file holds each project's pipeline (`docs/pipeline-engine.md`); it
 sits in the policy file's directory, and both are written through `rewrite` in
 `src/shared-file.ts`. The drafts file (`pipelines.draft.json`, beside it) holds

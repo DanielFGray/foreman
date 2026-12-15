@@ -1,9 +1,9 @@
 # Policy, its scopes and what a started task runs
 
-Step modes at a scope are gone. There is no per-step `on`/`ask`/`off`, no
-scope entry for a task or epic, no ask and no `foreman approve`. Whatever
-foreman starts runs its whole pipeline — author, review, land (and a
-pull-request landing's publish, review post and merge) — with no asks.
+A task foreman starts runs its whole pipeline — author, review, land (and a
+pull-request landing's publish, review post and merge) — with no asks. The
+policy has no per-step setting and no per-task scope; the work queue and
+`fallback` are the only grant of new work.
 
 ## What a task needs to start
 
@@ -40,7 +40,6 @@ fleet worker's terminal (`Fleet.inWorker`). That covers policy writes, queue
 writes and schedules alike. The dispatcher's only write is cleanup of closed
 or gone work-queue entries.
 
-The published per-task `modes`, the project's `steps`/`heldSteps`, the
-`asks` column, the `PolicySet`/`PolicyClear` verbs and the row action
-`approve` are removed. The pipeline graph and the UI contract no longer carry
-step modes.
+The published contract carries no per-task mode, ask or approve field. The
+pipeline graph is a read of what waits for what, and the UI contract names no
+step mode.

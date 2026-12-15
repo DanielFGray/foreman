@@ -7,7 +7,10 @@ the top of the list.
 
 The work queue is `policy.queue`, the operator's ordered list of task and epic
 ids. A task entry is that task. An epic entry expands to its ready tasks in
-score order, at the epic's place in the operator's order. An entry leaves the
+score order, at the epic's place in the operator's order. A task counts under
+every epic above it, so an epic that holds another epic grants the whole
+subtree; `epicChainsOf` in `src/queue.ts` reads each task's parent epics out to
+the root. An entry leaves the
 queue when its task or epic is `done` or `canceled`, or is gone from the
 tracker; the dispatcher drops it on the same single policy write path it uses
 for drained projects. An entry the tracker cannot answer for is kept: an
@@ -24,9 +27,11 @@ The tick takes queued ready work first, in the operator's order. Only while no
 queued task is ready may fallback fill up to `policy.fallback` slots (default
 0, off) from the top of the task list, and only while the allowance gate
 (`docs/design/accounts.md`) says quota is spare. A fallback slot is a task in
-flight without a work-queue entry — its author, its review or its return for
-another block — so the cap holds across ticks as well as within one. A task
-that is queued always wins over fallback.
+flight without a work-queue entry: its author, its review, or a claim waiting
+between two blocks (its return for another block). Two kinds of claim hold no
+slot: a claim made outside foreman, which runs no agent of foreman's, and a
+task parked for the operator. The cap holds across ticks as well as within
+one. A task that is queued always wins over fallback.
 
 ## The score
 
@@ -59,9 +64,21 @@ that score, not beside it.
 
 ## Cutover from the old policy
 
-The old policy's `default`/`scopes` step modes and `next` list are gone. The
-operator moves the live policy file over in one step at cutover: copy today's
-`next` list into `queue`; replace `author: on` (and any scope entries) with
-explicit `queue` entries, or set `fallback` to the number of slots the backlog
-may use. That choice is the operator's; `foreman queue add` and `foreman policy
-fallback` write it.
+The new code does not read the retired keys: `next`, the step modes `default`
+and `scopes`, and a project's `steps`. A decoded policy keeps only the keys it
+names, so any write under this code drops them. Writes happen on `foreman queue`
+and `foreman policy` commands, and when the dispatcher drops a closed queue
+entry or unregisters a drained project. So the file is edited by hand first:
+
+1. Save a copy of the live policy file.
+2. Edit the file by hand: copy `next` into `queue`, in its order.
+3. Edit the file by hand to choose the fallback: add explicit `queue` entries
+   for the epics and tasks the fleet may start, or set `fallback` to the number
+   of slots the task list may use. That choice is the operator's. After step 4,
+   `foreman queue add` and `foreman policy fallback` write either one.
+4. Edit the file by hand: remove `next`, `default`, `scopes` and each project's
+   `steps`. Keep `projects`, and the project pull-request and land settings.
+5. Start the fleet on the new code.
+
+Until step 3 is done the new code starts nothing: `queue` is empty and
+`fallback` is 0.

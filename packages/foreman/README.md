@@ -61,7 +61,7 @@ quota is spare. Priority leads the score: age, bug and epic credits stay below
 one priority band, so a fresh p1 outranks a week-old p2 bug.
 
 Whatever foreman starts runs its whole pipeline — author, review and land — with
-no asks. Per-step modes, scopes, asks and `foreman approve` are gone.
+no asks; the work queue and `fallback` are the only grant of new work.
 
 ```json
 {
@@ -87,9 +87,9 @@ every tick. With no file the fleet is running with an empty queue and fallback
 0, so nothing starts. A file that does not decode pauses the fleet, and the
 Foreman pane shows why.
 
-At cutover from the old step-mode policy, copy `next` into `queue`, and
-replace `author: on` (and scope entries) with explicit queue entries or
-`fallback: N`; that choice is the operator's at cutover.
+The cutover from the retired policy keys is ordered: save the file, copy `next`
+into `queue`, choose explicit queue entries or `fallback: N`, then remove the
+retired keys. See `docs/design/queue.md`.
 
 `foreman dispatch` and `foreman add --dispatch` ignore pauses but not `slots`:
 each starts the author you asked for when a slot is free, and refuses when the

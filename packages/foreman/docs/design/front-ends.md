@@ -133,9 +133,8 @@ meters concurrency.
 
 Each source kind allows only the actions that make sense there, and `rowFor`
 finds no row for an action the row cannot take, so `runAction` refuses it.
-There is no per-task step mode: the old scope modes and `approve` action are
-gone, and the policy's queue fallback count is written with `foreman policy
-fallback <n>`. Decisions are named from the task's
+A task has no step mode. The policy's queue fallback count is written with
+`foreman policy fallback <n>`. Decisions are named from the task's
 status, except the kinds whose cause names them (a failed dispatch, a lost exit,
 a returned landing): only the status — neither claimed nor under review — marks a
 worker as residue.
