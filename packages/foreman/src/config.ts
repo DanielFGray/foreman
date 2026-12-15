@@ -162,10 +162,9 @@ const ConfigFile = Schema.Struct({
   stallGraceMinutes: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(5))),
 
   /**
-   * How long the fleet may sit with no agent running and nothing startable
-   * before foreman says so: the attention view gains a row and the operator
-   * is notified once. Work that finishes and starts again within the window
-   * is not idleness.
+   * How long the fleet may sit with no agent holding a slot and nothing
+   * startable before the attention view gains a row. Work that finishes and
+   * starts again within the window is not idleness.
    */
   idleGraceMinutes: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(10))),
 
