@@ -84,7 +84,11 @@ green`, carrying the `target:red` label — that asks for the target to be made
 green. It is filed once per red spell, not once per held landing: any
 unfinished task with the label is the request already out. The label ranks it
 first through the queue score, and that fix task is what keeps the fleet from
-freezing behind the red. For the fix task the redness is its job, so a merge
+freezing behind the red. Its author fixes the failure on its own branch even
+when another task already tracks that failure, since no other branch lands
+while the target is red; its description says so, and says that the output it
+quotes is only the end and may not hold the failing step. For the fix task the
+redness is its job, so a merge
 that is still red is its own failure: it goes back to its author like `Broke`,
 with what the merged tree printed, so the author sees what is still failing.
 
