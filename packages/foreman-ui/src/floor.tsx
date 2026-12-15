@@ -1,0 +1,134 @@
+/**
+ * The floor, drawn in the page (docs/design/plugins.md, "The floor becomes a
+ * view"): one project's region, its blocks and each task token at its block.
+ * The positions come from `projectFloor`, which the page does not compute.
+ * The HUD beside it is the plugin host's views (`plugin/hud.ts`).
+ */
+import { useAtomValue } from "@effect/atom-react";
+import { Effect, Stream } from "effect";
+import { useEffect, useRef } from "react";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { FactoryBox } from "foreman/factory-view";
+import { projectFloor, type ProjectFloor } from "foreman/floor-view";
+import { UiRpc, pageInputsAtom } from "./rpc.ts";
+import { terminalCard } from "./terminal-card.ts";
+
+/** A terminal's live card, drawn under its token; it closes its stream when it leaves the floor. */
+const LiveCard = ({ address }: { readonly address: string }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const inputs = useAtomValue(pageInputsAtom);
+  useEffect(() => {
+    const container = ref.current;
+    if (container === null) return;
+    const card = terminalCard(address, inputs.termUrl);
+    container.replaceChildren(card.element);
+    return card.dispose;
+  }, [address, inputs.termUrl]);
+  return <div ref={ref} className="floor-card" data-testid="floor-card" />;
+};
+
+/** Every registered project's box, from the Factory stream. */
+const factoryAtom = UiRpc.runtime.atom(
+  Stream.unwrap(UiRpc.use((client) => Effect.sync(() => client("Factory", void 0 as never)))),
+);
+
+/** One project's pipeline drawing, from the Pipeline stream. */
+const pipelineAtom = Atom.family((project: string) =>
+  UiRpc.runtime.atom(
+    Stream.unwrap(
+      UiRpc.use((client) =>
+        Effect.sync(() => client("Pipeline", { project, flow: "across" as const })),
+      ),
+    ),
+  ),
+);
+
+/** The project the page draws: the one named by `?project=`, else the first box. */
+export const Floor = ({ project }: { readonly project: string | null }) => {
+  const factory = useAtomValue(factoryAtom);
+  if (AsyncResult.isFailure(factory))
+    return <p data-testid="floor-error">Could not read the floor.</p>;
+  if (!AsyncResult.isSuccess(factory)) {
+    return (
+      <p data-testid="floor-loading" className="muted">
+        Connecting…
+      </p>
+    );
+  }
+  const boxes = factory.value.boxes;
+  const box = boxes.find((one) => one.project === project) ?? boxes[0];
+  if (box === undefined) return <p data-testid="floor-empty">No project on the floor.</p>;
+  return <ProjectFloorView box={box} />;
+};
+
+const ProjectFloorView = ({ box }: { readonly box: FactoryBox }) => {
+  const pipeline = useAtomValue(pipelineAtom(box.project));
+  if (!AsyncResult.isSuccess(pipeline)) {
+    return (
+      <p data-testid="floor-loading" className="muted">
+        Drawing {box.project}…
+      </p>
+    );
+  }
+  const terminals = new Map(
+    box.tokens.flatMap((token) =>
+      token.terminal === null ? [] : [[token.key, token.terminal] as const],
+    ),
+  );
+  return <RegionView floor={projectFloor(box, pipeline.value.drawing)} terminals={terminals} />;
+};
+
+/** The region, with its blocks at their drawn rectangles and tokens at their block's centre. */
+const RegionView = ({
+  floor,
+  terminals,
+}: {
+  readonly floor: ProjectFloor;
+  /** The hc terminal of each token that has a live agent, by the token's key. */
+  readonly terminals: ReadonlyMap<string, string>;
+}) => {
+  const origin = { x: floor.region.x, y: floor.region.y };
+  return (
+    <div
+      className="floor"
+      data-testid="floor"
+      data-project={floor.project}
+      style={{ width: floor.region.w, height: floor.region.h }}
+    >
+      {floor.blocks.map((block) => (
+        <div
+          key={block.id}
+          className="floor-block"
+          data-testid="floor-block"
+          data-kind={block.kind}
+          style={{
+            left: block.rect.x - origin.x,
+            top: block.rect.y - origin.y,
+            width: block.rect.w,
+            height: block.rect.h,
+          }}
+        >
+          {block.kind}
+        </div>
+      ))}
+      {floor.tokens.flatMap((token) =>
+        token.at === null ? (
+          []
+        ) : (
+          <div
+            key={token.key}
+            className={`floor-token state-${token.state}`}
+            data-testid="floor-token"
+            style={{ left: token.at.x - origin.x, top: token.at.y - origin.y }}
+          >
+            {token.label}
+            {terminals.has(token.key) ? (
+              <LiveCard address={terminals.get(token.key) ?? ""} />
+            ) : null}
+          </div>
+        ),
+      )}
+    </div>
+  );
+};

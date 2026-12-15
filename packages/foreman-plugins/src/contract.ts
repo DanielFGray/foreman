@@ -10,7 +10,7 @@
  */
 import { Schema as S } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Status } from "foreman/plugin-status";
+import { Status } from "foreman/plugin-status-contract";
 
 /**
  * One mounted view. The host mints it, and it changes when the view mounts
