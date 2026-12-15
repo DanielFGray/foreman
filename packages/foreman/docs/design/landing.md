@@ -145,13 +145,24 @@ strand the task for as long as the operator kept editing.
 **A landing completes the task only where the route ends.** A land that
 declares its `landed` exit hands the task on instead: the landing writes a land
 run with the commit the target now stands at (the merge commit, or the
-approved commit after a fast-forward, `Present` or a pull-request merge) and
-the target's tip before it, in the transaction that would have completed the
-task. The workspace is taken down all the same. The blocks after the land read
-that commit as the task's tip, so a check there runs in the proving ground on
-the landed commit, judged against the target before the landing
+approved commit after a fast-forward or a pull-request merge) and the target's
+tip before it, in the transaction that would have completed the task. The
+workspace is taken down all the same. The blocks after the land read that
+commit as the task's tip, so a check there runs in the proving ground on the
+landed commit, judged against the target before the landing
 (`docs/pipeline-engine.md`, "After a land"). A route that goes on without a
 base to record holds the landing rather than complete the task.
+
+`Present` ran no merge, so the landing reads the move from git instead. A
+confirmed claim or a research report brought nothing into the target, so
+nothing after the land has a landing to check, and the task completes at the
+land. Otherwise `Present` is a landing interrupted after its merge: the
+target's reflog records the move that brought the approved commit in, and the
+land run names that move's tip and the tip before it, as `Merged` would have
+(`Repository.arrival`). The branch tip is no stand-in: it is not the commit the
+target stands at, and its own fork point is the tip, so a check would judge the
+commit against itself and pass every failure unverified. A reflog that no
+longer reaches the move holds the landing.
 
 Landing waits for the reviewer's terminal to stop working (`readyToLand`): it
 stays `working` from the moment the exit is named until the turn ends, and

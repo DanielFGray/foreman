@@ -145,7 +145,9 @@ once.
 A route after a land reaches only command blocks, dones and parks. It reaches
 no agent, land, branch or worktree, and it does not return to the queue: the
 work is already in the target, and nothing can take it back out. A land with no
-exits ends the route and completes the task, as before.
+exits ends the route and completes the task, as before. So does a landing that
+moved no target, a confirmed claim or a research report: nothing came in for
+the blocks after the land to check (`docs/design/landing.md`).
 
 ### A command of `check` passes one commit
 

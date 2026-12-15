@@ -647,6 +647,41 @@ describe("Repository", () => {
     });
   });
 
+  // A landing interrupted after its merge answers `Present` the next time, so
+  // the move it made is read back from the target's reflog: the same commit
+  // and base `Merged` named, which a check after the land runs on and diffs
+  // from.
+  test("reads the move that brought a landed branch in from the target's reflog", async () => {
+    const base = (await git("branch", "--show-current")).stdout.toString().trim();
+    const rev = async (ref: string) => (await git("rev-parse", ref).text()).trim();
+    await git("checkout", "-qb", "foreman/ts-arrive");
+    await writeFile(join(directory, "arrive.txt"), "work\n");
+    await git("add", "arrive.txt");
+    await git("commit", "-qm", "work that arrives");
+    const approved = await rev("HEAD");
+    await git("checkout", "-q", base);
+
+    const landed = await merge(directory, "foreman/ts-arrive");
+    expect(landed).toMatchObject({ _tag: "Merged" });
+    expect(await merge(directory, "foreman/ts-arrive")).toEqual({ _tag: "Present" });
+    // The target moving on afterwards does not hide the move.
+    await writeFile(join(directory, "later.txt"), "later\n");
+    await git("add", "later.txt");
+    await git("commit", "-qm", "later work on the target");
+
+    const arrival = (commit: string) =>
+      run((repository) => repository.arrival(directory, "foreman/ts-arrive", commit));
+    expect(await arrival(approved)).toEqual(
+      landed._tag === "Merged" ? { commit: landed.commit, base: landed.base } : undefined,
+    );
+    expect(await arrival(approved)).toBeDefined();
+    // A commit the target held before its reflog began has no move on record.
+    expect(await arrival((await git("rev-list", "--max-parents=0", base).text()).trim())).toBe(
+      undefined,
+    );
+    await git("branch", "-D", "foreman/ts-arrive");
+  });
+
   test("tells an untouched branch from one whose work already landed", async () => {
     const base = (await git("branch", "--show-current")).stdout.toString().trim();
 

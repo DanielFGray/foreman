@@ -303,6 +303,8 @@ class World {
     base: "t0",
     verified: false,
   };
+  /** The target move a reflog shows bringing a commit in, for every commit asked about. */
+  arrived: { readonly commit: string; readonly base: string } | undefined = undefined;
   /** What every check block's command answers. */
   checking: Checked = { _tag: "Passed", verified: true };
   /** The commit and command of every check run, in order. */
@@ -672,6 +674,7 @@ class World {
         this.dirty.delete(directory);
       }),
     base: () => Effect.succeed("base"),
+    arrival: () => Effect.sync(() => this.arrived),
     commitsSince: () => Effect.succeed<number | undefined>(this.trunkMoved),
     catchUp: (worktree: string) =>
       this.write("repository.catchUp", () => {
@@ -5067,6 +5070,84 @@ describe("a route that goes on past its land", () => {
     expect(world.checked).toEqual([["m1", "bun run smoke"]]);
     expect(world.merged).toEqual(["c1"]);
     expect(completions(world)).toEqual([]);
+  });
+
+  // A landing interrupted after its merge finds the commits already in the
+  // target next time. The branch tip is no landed commit, and the commits it
+  // started from hold the same work, so the land run names the move the
+  // target's reflog records: the merge and the tip before it.
+  test("an interrupted landing writes the move its target's reflog records", async () => {
+    drawOnward();
+    const world = approved("ts-resumed");
+    world.landing = () => {
+      world.branches.set("foreman/ts-resumed", {
+        ...world.branches.get("foreman/ts-resumed")!,
+        merged: true,
+      });
+      return { _tag: "Present" };
+    };
+    world.arrived = { commit: "m1", base: "t0" };
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    const task = world.tasks.get("ts-resumed");
+    expect(task?.runs.find((run) => run.role === "land")).toMatchObject({
+      commit: Option.some("m1"),
+      base: Option.some("t0"),
+    });
+    expect(world.checked).toEqual([["m1", "bun run smoke"]]);
+    expect(world.checkBases).toEqual(["t0"]);
+    expect(task?.status).toBe("done");
+    expect(completions(world)).toHaveLength(1);
+  });
+
+  test("an interrupted landing whose move the reflog lost holds, and completes nothing", async () => {
+    drawOnward();
+    const world = approved("ts-lost");
+    world.landing = { _tag: "Present" };
+    const holds = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        yield* dispatcher.tick;
+        yield* dispatcher.tick;
+        return (yield* SubscriptionRef.get(dispatcher.state)).landingHolds;
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+
+    expect(holds.get("ts-lost")).toContain("does not record the move");
+    const task = world.tasks.get("ts-lost");
+    expect(task?.status).toBe("in_progress");
+    expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
+    expect(world.checked).toEqual([]);
+    expect(completions(world)).toEqual([]);
+  });
+
+  // A confirmed claim brought nothing into the target, so there is no landing
+  // for the blocks after the land to check: the task completes there.
+  test("a confirmed claim completes at a land that goes on, and writes no land run", async () => {
+    drawOnward();
+    const world = new World(
+      item("ts-claimed", "in_progress", [], "test", [
+        authorRun("cheap", { open: false, ending: "already-done" }),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]),
+    );
+    world.landing = { _tag: "Present" };
+    world.arrived = { commit: "m1", base: "t0" };
+    world.branches.set("foreman/ts-claimed", {
+      branch: "foreman/ts-claimed",
+      merged: true,
+      empty: true,
+      stale: undefined,
+      tip: "c1",
+    });
+    await tick(world);
+
+    const task = world.tasks.get("ts-claimed");
+    expect(task?.status).toBe("done");
+    expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
+    expect(world.checked).toEqual([]);
   });
 
   test("a land with no exits completes its task at the landing and writes no land run", async () => {

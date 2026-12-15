@@ -1866,6 +1866,32 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         }),
 
       /**
+       * The move of `branch`'s target that brought `commit` in: the tip the
+       * move left the target at, and the tip it moved it from, which are what
+       * a landing's `Merged` names. The target's reflog records each move, so
+       * this reads it newest first back to the first entry that lacks
+       * `commit`. Undefined when the reflog does not reach back that far.
+       */
+      arrival: (directory: string, branch: string, commit: string) =>
+        Effect.gen(function* () {
+          const target = yield* landsOn(directory, branch);
+          const moves = yield* lines(
+            directory,
+            "reflog",
+            "show",
+            "--format=%H",
+            `refs/heads/${target}`,
+            "--",
+          );
+          for (const [index, tip] of moves.entries()) {
+            if (yield* contains(directory, commit, tip)) continue;
+            const after = moves[index - 1];
+            return after === undefined ? undefined : { commit: after, base: tip };
+          }
+          return undefined;
+        }),
+
+      /**
        * Runs a check block's `command` on `commit`, a commit of `directory`'s
        * repository, in the proving ground `proving` that landings use. Writes
        * nothing to `directory`. A failure the base shares does not count

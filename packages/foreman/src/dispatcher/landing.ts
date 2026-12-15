@@ -22,6 +22,7 @@ import { fixesRedTarget, type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { outputTail } from "../output-tail.ts";
 import { Repository } from "../repository.ts";
+import type { RepositoryError } from "../errors.ts";
 import { landedCommit, routedCommit } from "../lap.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents } from "./agents.ts";
@@ -127,7 +128,14 @@ export const makeLanding = Effect.gen(function* () {
         yield* Effect.logInfo(`landed ${task.id} (${project.name}) by PR #${reading.pr.number}`);
         // The approved commit is what the pull request merged; the remote
         // trunk's own merge commit is not in this checkout.
-        if (!(yield* landed(task, block, approved, yield* baseOf(task, project)))) return;
+        const move = baseOf(task, project).pipe(
+          Effect.map((base): Move =>
+            base === undefined
+              ? { _tag: "Untold", why: `no commit ${task.id}'s work started from` }
+              : { _tag: "Moved", commit: approved, base },
+          ),
+        );
+        if (!(yield* landed(task, block, move))) return;
         yield* fleet.notify("Task landed", `${task.id} ${task.title}`);
         yield* teardown(task);
         // The commits are on the remote trunk, which the checkout has not
@@ -240,23 +248,25 @@ export const makeLanding = Effect.gen(function* () {
     Ref.update(dispatcherState.landingHolds, (current) => new Map(current).set(task.id, why));
 
   /**
-   * Records that the task's work is in its target as `commit`, the target
-   * having stood at `base` before it. A land whose route goes on past it
-   * writes its land run, which names its `landed` exit, and the task stays
-   * claimed for the blocks after it; any other landing completes the task.
-   * The land run needs its base, so a route that goes on without one holds
-   * the landing, and answers false, rather than complete the task.
+   * Records that the task's work is in its target. A land whose route goes on
+   * past it writes its land run, which names its `landed` exit and the
+   * target's move (`move`, read only then), and the task stays claimed for
+   * the blocks after it. Any other landing completes the task, and so does
+   * one that never moved the target, which leaves nothing for those blocks
+   * to check. A move the landing cannot tell holds the landing, and answers
+   * false, rather than complete the task.
    */
-  const landed = (task: Item, block: LandNode, commit: string, base: string | undefined) =>
+  const landed = (task: Item, block: LandNode, move: Effect.Effect<Move, RepositoryError>) =>
     Effect.gen(function* () {
-      if (exitsOf(block).length === 0) {
+      const moved = exitsOf(block).length === 0 ? undefined : yield* move;
+      if (moved === undefined || moved._tag === "Unmoved") {
         yield* record(task, { _tag: "Landed" }, undefined);
         return true;
       }
-      if (base === undefined) {
-        yield* holdLanding(task, `no commit ${task.id}'s work started from, for its land run`);
+      if (moved._tag === "Untold") {
+        yield* holdLanding(task, `${moved.why}, for its land run`);
         yield* Effect.logWarning(
-          `landing ${task.id} at ${block.id}: no commit its work started from, for its land run`,
+          `landing ${task.id} at ${block.id}: ${moved.why}, for its land run`,
         );
         return false;
       }
@@ -265,8 +275,8 @@ export const makeLanding = Effect.gen(function* () {
         task: task.id,
         node: block.id,
         ending: LANDED,
-        commit,
-        base,
+        commit: moved.commit,
+        base: moved.base,
       };
       yield* record(task, { _tag: "Landed", onward }, undefined);
       return true;
@@ -529,21 +539,22 @@ export const makeLanding = Effect.gen(function* () {
         return yield* returnBroken(task, project, result.output);
       }
 
-      // Both remaining verdicts end the task, and differ only in what foreman
-      // may honestly say it did. `Present` wrote nothing and ran nothing, so
-      // it claims neither a merge nor a verification. Two things reach it:
-      // an interrupted landing whose merge had already gone in, and a branch
-      // whose author named its claim exit and whose
-      // reviewer confirmed it. The verdict cannot tell them apart — an empty
-      // branch is contained by any checkout — so the label the author left
-      // is what names the one in the log.
+      // Both remaining verdicts leave the work in the target, and differ in
+      // what foreman may honestly say it did. `Present` wrote nothing and ran
+      // nothing, so it claims neither a merge nor a verification. Two things
+      // reach it: an interrupted landing whose merge had already gone in, and
+      // a branch whose author named its claim exit and whose reviewer
+      // confirmed it. The verdict cannot tell them apart — an empty branch is
+      // contained by any checkout — so the label the author left is what
+      // names the one in the log and the move below.
+      const claimed = claimsAlreadyDone((yield* SubscriptionRef.get(state)).pipelines, task);
       if (result._tag === "Present") {
         yield* Effect.logInfo(
           `${task.id} (${project.name}) was already in the checkout; completing`,
         );
         yield* tracker.log(
           task.id,
-          claimsAlreadyDone((yield* SubscriptionRef.get(state)).pipelines, task)
+          claimed
             ? `foreman: ${project.name}'s trunk already does what this task asked, and the reviewer confirmed it. Nothing was merged and nothing was verified — the backlog had outlived the work.`
             : isResearch(task)
               ? `foreman: this task's deliverable was a report, and the reviewer confirmed it against its evidence in the log. Nothing was merged and nothing was verified — there was no code to land.`
@@ -569,13 +580,26 @@ export const makeLanding = Effect.gen(function* () {
         );
       }
 
-      // `Present` moved no target, so its work is the approved commit, judged
-      // against the commit its branch started from.
-      const into =
-        result._tag === "Present"
-          ? { commit: approved, base: yield* baseOf(task, project) }
-          : { commit: result.commit, base: result.base };
-      if (!(yield* landed(task, block, into.commit, into.base))) return;
+      // `Present` ran no merge, so this landing cannot say how the target
+      // moved. A claim or a report brought nothing in: the target never moved
+      // for this task. An interrupted landing did move it, and the target's
+      // reflog still records that move.
+      const move: Effect.Effect<Move, RepositoryError> =
+        result._tag === "Merged"
+          ? Effect.succeed({ _tag: "Moved", commit: result.commit, base: result.base })
+          : claimed || isResearch(task)
+            ? Effect.succeed({ _tag: "Unmoved" })
+            : repository.arrival(project.directory, labelFor(task.id), approved).pipe(
+                Effect.map((arrival): Move =>
+                  arrival === undefined
+                    ? {
+                        _tag: "Untold",
+                        why: `the reflog of ${task.id}'s target does not record the move that brought ${approved} in`,
+                      }
+                    : { _tag: "Moved", ...arrival },
+                ),
+              );
+      if (!(yield* landed(task, block, move))) return;
       yield* fleet.notify("Task landed", `${task.id} ${task.title}`);
       yield* teardown(task);
     }).pipe(
@@ -698,3 +722,13 @@ export const makeLanding = Effect.gen(function* () {
 
   return { landPullRequest, reviewSummary, land, runCheck };
 });
+
+/**
+ * How a landing moved its target: from `base` to `commit`; not at all, when
+ * the target already did what the task asked; or in a way it can no longer
+ * tell, and `why`.
+ */
+type Move =
+  | { readonly _tag: "Moved"; readonly commit: string; readonly base: string }
+  | { readonly _tag: "Unmoved" }
+  | { readonly _tag: "Untold"; readonly why: string };
