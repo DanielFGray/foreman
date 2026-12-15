@@ -1,5 +1,5 @@
 import { Argument, Command } from "effect/cli";
-import { Console, Effect } from "effect";
+import { Clock, Console, Effect } from "effect";
 import { FleetError } from "./errors.ts";
 import { Fleet } from "./fleet.ts";
 import { type Ladder, type Seat } from "./ladder.ts";
@@ -113,7 +113,7 @@ const refuseIfHeld = (quota: Quota["Service"], seat: Seat) =>
   Effect.gen(function* () {
     const usage = yield* quota.usage(seat.spends).pipe(Effect.option);
     if (usage._tag === "None") return;
-    const held = heldDetail(usage.value, seat, new Date());
+    const held = heldDetail(usage.value, seat, new Date(yield* Clock.currentTimeMillis));
     if (held !== undefined) {
       return yield* new FleetError({ operation: "intake", detail: held });
     }
