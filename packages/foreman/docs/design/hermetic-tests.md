@@ -17,6 +17,10 @@ A run's world is made by `openWorld` (`packages/foreman/src/test-world.ts`):
   which ends its terminals.
 - **Scratch for every writable location.** `TMPDIR`, `XDG_CONFIG_HOME`,
   `XDG_DATA_HOME` and `XDG_STATE_HOME` point into one scratch folder.
+- **A git config of its own.** `GIT_CONFIG_GLOBAL` names a scratch config that
+  holds only a test identity, and `GIT_CONFIG_NOSYSTEM` drops the system one.
+  The operator's configs can run hooks on every commit, and a hook that cannot
+  start inside the world refuses every commit a test makes.
 - **Variables that point at the operator's terminal are removed**:
   `HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET` and `HC_SCOPE`. A run's terminals are
   not children of the terminal that started the run.
