@@ -47,10 +47,10 @@ const readyIn = (text: string): { port: number; folder: string } | undefined => 
   return port === undefined || folder === undefined ? undefined : { port: Number(port), folder };
 };
 
-/** Starts the UI server in a child process and returns its port. */
 /**
- * Starts the fixture UI server. With `terminal`, the server's floor carries one
- * task placed on the `author` block, running in that hc terminal.
+ * Starts the fixture UI server in a child process and returns its port. With
+ * `terminal`, the server's floor carries one task placed on the `author`
+ * block, running in that hc terminal.
  */
 export const startUiServer: BrowserCommand<
   [origin: string, port?: number, terminal?: string],
