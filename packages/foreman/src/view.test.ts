@@ -132,6 +132,7 @@ const state: FleetState = {
   merging: new Set(),
   landingHolds: new Map(),
   targetRed: new Map(),
+  forgeStalled: new Map(),
   providers: [],
   orphans: [],
   workers: [],
@@ -299,6 +300,19 @@ describe("a project whose landing target is red on its own", () => {
       (each) => each.view === "attention" && each.key === "foreman",
     );
     expect(published?.detail).toContain("error TS2769");
+  });
+});
+
+describe("a project whose last push to its forge failed", () => {
+  test("has its own attention row, with the reason on it and no action", () => {
+    const reading: FleetState = {
+      ...state,
+      forgeStalled: new Map([["foreman", "forge is on a public host"]]),
+    };
+    const row = rowsForView("attention", reading).find((each) => each.key === "forge foreman");
+    expect(row).toMatchObject({ column: "target", label: "forge behind", project: "foreman" });
+    expect(row?.detail).toContain("forge is on a public host");
+    expect(actionsFor("target", row)).toEqual([]);
   });
 });
 

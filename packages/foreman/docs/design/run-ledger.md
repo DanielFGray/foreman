@@ -13,8 +13,10 @@ run that recorded it, and a later run on the same branch cannot take it.
 
 The run keeps where its range began in `runs.fork_point`. It is not
 `runs.base`: `base` marks a direct author on the operator's checkout, and
-placement reads it to decide where a task works. A range start written there
-would move worktree tasks to the checkout.
+placement reads an author run's base to decide where a task works. A range
+start written there would move worktree tasks to the checkout. A land run's
+`base` is the target's tip before its landing; it is read as the base of the
+blocks after the land, never as a workspace.
 
 ### What a run records
 

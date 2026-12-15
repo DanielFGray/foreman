@@ -321,6 +321,25 @@ export const MIGRATIONS = Migrator.fromRecord({
     const sql = yield* SqlClient;
     for (const statement of SCHEDULE_FIRINGS) yield* sql.unsafe(statement);
   }),
+  // A land block's landing is a run of its own when the route goes on past it:
+  // closed, with the exit it names and the commit that holds the work on the
+  // target, so placement walks on from the land as it does from a check.
+  // SQLite cannot alter a CHECK, so the table is rebuilt as in `0004_exits`.
+  "0021_land_runs": withViewsRebuilt(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* sql.unsafe(`PRAGMA defer_foreign_keys = ON`);
+      const columns = yield* sql.unsafe<{ name: string }>(
+        `SELECT name FROM pragma_table_info('runs')`,
+      );
+      const list = columns.map((column) => `"${column.name}"`).join(", ");
+      yield* sql.unsafe(RUNS_LANDS.replace("CREATE TABLE runs (", "CREATE TABLE runs_next ("));
+      yield* sql.unsafe(`INSERT INTO runs_next (${list}) SELECT ${list} FROM runs`);
+      yield* sql.unsafe(`DROP TABLE runs`);
+      yield* sql.unsafe(`ALTER TABLE runs_next RENAME TO runs`);
+      yield* sql.unsafe(`CREATE INDEX idx_runs_task ON runs(task)`);
+    }),
+  ),
 });
 
 /**
@@ -590,6 +609,58 @@ const RUNS = `CREATE TABLE runs (
   )`;
 
 /**
+ * The runs table that `0021_land_runs` makes: every column the earlier
+ * migrations added, and a `land` run beside the `check` run. Both are a
+ * pipeline block's run, written closed with no model; a check ends `passed` or
+ * `failed`, a land with the exit it names.
+ */
+const RUNS_LANDS = `CREATE TABLE runs (
+    id                 INTEGER PRIMARY KEY,
+    project            TEXT NOT NULL,
+    task               TEXT NOT NULL,
+    slice              TEXT NOT NULL,
+    kind               TEXT,             -- NULL only for a check or a land, which run no model
+    pool               TEXT,
+    model              TEXT,
+    rung               TEXT,             -- foreman rung; NULL for a run launched by hand
+    node               TEXT,             -- the pipeline block it ran at; NULL outside a pipeline
+    work               TEXT NOT NULL CHECK (work IN ('build', 'correction', 'research', 'review', 'check', 'land')),
+    started_at         TEXT,             -- NULL for runs recorded before starts were kept
+    closed_at          TEXT DEFAULT (datetime('now')),  -- NULL while the run is open
+    outcome            TEXT CHECK (outcome IN ('committed', 'dropped', 'handed-off', 'answered')),
+    "commit"           TEXT,             -- agent: the tip its exit was named on, or the branch tip when it closed; check: the tip it ran on; land: the commit that holds the work on the target
+    ending             TEXT,             -- an exit the agent named, which may stand on an open run, or a process ending, which needs a closed one
+    rounds             INTEGER,
+    report_accurate    INTEGER CHECK (report_accurate IN (0, 1)),
+    source             TEXT NOT NULL DEFAULT 'live' CHECK (source IN ('live', 'backfill')),
+    evidence           TEXT,
+    notes              TEXT,
+    session            TEXT,
+    active_minutes     REAL,
+    input_tokens       INTEGER,
+    cache_read_tokens  INTEGER,
+    cache_write_tokens INTEGER,
+    output_tokens      INTEGER,
+    reasoning_tokens   INTEGER,
+    actual_cost_usd    REAL,
+    size               INTEGER CHECK (size >= 1),  -- 1 one file or rule, 2 one package, 3 crosses packages
+    base               TEXT,             -- direct author: the commit it started from; land: the landed commit's first parent
+    wall               TEXT,
+    fork_point         TEXT,
+    raw_model          TEXT,
+    CHECK (CASE WHEN work IN ('check', 'land')
+      THEN kind IS NULL AND pool IS NULL AND model IS NULL AND outcome IS NULL
+           AND closed_at IS NOT NULL AND ending IS NOT NULL
+      ELSE kind IS NOT NULL AND pool IS NOT NULL AND model IS NOT NULL
+           AND (closed_at IS NULL) = (outcome IS NULL) END),
+    CHECK (ending IS NULL OR closed_at IS NOT NULL OR ending NOT IN (${PROCESS_ENDINGS_SQL})),
+    CHECK (ending IS NULL
+      OR (work = 'check' AND ending IN ('passed', 'failed'))
+      OR (work <> 'check' AND ending <> '' AND ending NOT GLOB '*[^a-z-]*'
+          AND (work <> 'land' OR ending NOT IN (${PROCESS_ENDINGS_SQL}))))
+  )`;
+
+/**
  * The registry tables. Migrations update their columns and recreate the views
  * after table changes.
  */
@@ -678,7 +749,7 @@ const REGISTRY = [
   FROM runs t
   LEFT JOIN pool_aliases pa ON pa.alias = t.pool
   LEFT JOIN aliases a ON a.alias = t.model
-  WHERE t.closed_at IS NOT NULL AND t.work <> 'check'`,
+  WHERE t.closed_at IS NOT NULL AND t.work NOT IN ('check', 'land')`,
   `CREATE VIEW run_cost AS
   SELECT t.id, t.project, t.task, t.cmodel AS model, t.active_minutes,
          t.input_tokens + coalesce(t.cache_read_tokens, 0) + coalesce(t.cache_write_tokens, 0) + t.output_tokens AS total_tokens,

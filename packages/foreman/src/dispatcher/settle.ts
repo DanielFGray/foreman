@@ -2,16 +2,23 @@ import { DateTime, Effect, Match, Metric, Option } from "effect";
 import { Settings } from "../config.ts";
 import { type PerRole, taskWalls } from "../agent-rung.ts";
 import { Fleet, labelFor, type AgentRole, type Worker } from "../fleet.ts";
-import { accountOf, authorFor, type Seat, rungsOn } from "../ladder.ts";
+import {
+  authorFor,
+  type Seat,
+  type UsageWallScope,
+  seatsOnWall,
+  usageWallLabel,
+  usageWallScopeOf,
+} from "../ladder.ts";
 import { type Seats, seatOf } from "../reviewers.ts";
-import { hitWall, wallAccountOf } from "../harness.ts";
+import { hitWall, wallTargetOf } from "../harness.ts";
 import { isOnboarding, diagnosticIntent, failuresOf, type Item, Records } from "../records.ts";
 import { type Pipeline, QUEUE, isUnderReview, place } from "../pipeline.ts";
 import { phaseOf } from "../task-phase.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { Repository } from "../repository.ts";
 import { pacedSeats, walledSeats } from "../quota.ts";
-import { reviewedBy, authoredBy, reportedWall } from "../lap.ts";
+import { reviewedBy, authoredBy, judgedAt, reportedWall } from "../lap.ts";
 import { stoppedAt } from "../run-step.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents, runAttributes } from "./agents.ts";
@@ -42,7 +49,7 @@ export const makeSettle = Effect.gen(function* () {
   const repository = yield* Repository;
   const { handAuthor } = yield* makeDispatch;
   const { land, runCheck } = yield* makeLanding;
-  const { record, retryAttempt, parkStopped, reviewerStopped } = yield* makeRunActions;
+  const { record, retryAttempt, sayAttempt, parkStopped, reviewerStopped } = yield* makeRunActions;
   const { teardown, projectFor, rangeOf } = yield* makeWorkspaces;
   const { stopAgents } = yield* makeAgents;
 
@@ -60,13 +67,13 @@ export const makeSettle = Effect.gen(function* () {
   ): Effect.Effect<Option.Option<UsageWall>> => {
     const reported = reportedWall(task, role);
     if (reported !== undefined)
-      return Effect.succeed(Option.some({ provider: accountOf(rung), text: reported }));
-    const provider = wallAccountOf(rung);
-    if (provider === undefined) return Effect.succeed(Option.none());
+      return Effect.succeedSome({ scope: usageWallScopeOf(rung), text: reported });
+    const scope = wallTargetOf(rung);
+    if (scope === undefined) return Effect.succeedNone;
     return fleet.screen(worker, role, WALL_READ_LINES).pipe(
       Effect.map((screen) =>
         Option.flatMap(screen, (text) => hitWall(rung.harness, text)).pipe(
-          Option.map((wallText) => ({ provider, text: wallText })),
+          Option.map((wallText) => ({ scope, text: wallText })),
         ),
       ),
       Effect.catch((error) =>
@@ -119,7 +126,7 @@ export const makeSettle = Effect.gen(function* () {
         failuresOf(task),
         new Set([
           ...taskWalls(seats, task, walled).author,
-          ...rungsOn(seats.ladder, wall.provider),
+          ...seatsOnWall(seats.ladder, wall.scope).map((seat) => seat.name),
         ]),
         new Set(),
         new Map(),
@@ -131,11 +138,11 @@ export const makeSettle = Effect.gen(function* () {
           : next._tag === "Waiting"
             ? next.onBreak.length > 0 && breakEnd !== undefined
               ? `${next.onBreak.join(", ")} is on break until ${clockLabel(breakEnd)}, so the task waits in the queue`
-              : `no rung off ${wall.provider} has room, so the task waits in the queue`
-            : `every rung off ${wall.provider} has already failed it, so it is the operator's`;
+              : `no rung off ${usageWallLabel(wall.scope)} has room, so the task waits in the queue`
+            : `every rung off ${usageWallLabel(wall.scope)} has already failed it, so it is the operator's`;
       yield* tracker.log(
         task.id,
-        `foreman: the author stopped on ${wall.provider}'s usage wall ("${wall.text}"), which is not a failure of its rung. ${committed ? `Its uncommitted work is committed on ${labelFor(task.id)}.` : "It held no uncommitted work."} ${task.id} will not dispatch onto ${wall.provider} again: ${takeover}.`,
+        `foreman: the author stopped on ${usageWallLabel(wall.scope)}'s usage wall ("${wall.text}"), which is not a failure of its rung. ${committed ? `Its uncommitted work is committed on ${labelFor(task.id)}.` : "It held no uncommitted work."} ${task.id} will not dispatch onto ${usageWallLabel(wall.scope)} again: ${takeover}.`,
       );
     });
 
@@ -179,6 +186,16 @@ export const makeSettle = Effect.gen(function* () {
     // which block they stand at, so no ending of theirs can be classified.
     const pipelineOf = (task: Item) => runningPipeline(current.pipelines, task.project);
 
+    // Tasks the stale step below returns this tick. Later steps read the
+    // reading taken before it, so they leave these alone. A review verdict
+    // already named on the branch's tip settles by its own route instead: a
+    // return goes back to its author with its charge, and an approval to the
+    // landing, which records the conflict itself.
+    const overtaken = current.stale.filter(
+      ({ task }) => pipelineOf(task) !== undefined && !judgedAt(task, task.tip),
+    );
+    const returned = new Set(overtaken.map(({ task }) => task.id));
+
     // Landing writes to the operator's checkout, so it waits for the policy
     // like every step that spends: an approved branch stays approved. The
     // plan holds only the landings the policy permits.
@@ -220,6 +237,30 @@ export const makeSettle = Effect.gen(function* () {
       { discard: true },
     );
 
+    // A branch the trunk overtook while it waited for review cannot land as it
+    // stands. It goes back to its author the way a landing conflict does, and
+    // the next author's catch-up merges the trunk in. A reviewer still reading
+    // is ended first, as the landing ends one before it records a rejection:
+    // its verdict could no longer be applied, and the author takes the same
+    // worktree. Nothing is stored for this: the row exists only while the
+    // branch still conflicts, and the reopened task leaves review. The return
+    // needs no bound of its own: an author cannot hand a conflicting branch
+    // on (`exit`), so each return follows a clean handoff and a landing.
+    yield* Effect.forEach(
+      overtaken,
+      ({ task, paths }) =>
+        Effect.gen(function* () {
+          yield* stopAgents(current.owned.find((entry) => entry.task.id === task.id)?.worker);
+          // As the landing records it: `Conflicted` reads no drawing.
+          yield* record(task, { _tag: "Conflicted" }, undefined);
+          yield* tracker.log(
+            task.id,
+            `foreman: this branch no longer merges into ${task.project}'s trunk, because the trunk moved after the branch was cut and merging conflicts in ${paths.join(", ")}. Returned to the queue at the same rung. Merge the current trunk into ${labelFor(task.id)} and resolve those paths before anything else.`,
+          );
+        }),
+      { discard: true },
+    );
+
     // An agent that named its exit has finished its block, but its run stays
     // open while its pane finishes the turn, and the task stands at the block,
     // ended. Once the pane is idle its run closes with the exit it named (an
@@ -232,6 +273,7 @@ export const makeSettle = Effect.gen(function* () {
         const pipeline = pipelineOf(task);
         return (
           pipeline !== undefined &&
+          !returned.has(task.id) &&
           (worker === undefined || !isBusy(worker)) &&
           endedAt(pipeline, task)
         );
@@ -261,7 +303,12 @@ export const makeSettle = Effect.gen(function* () {
     yield* Effect.forEach(
       current.owned.flatMap(({ task, worker }) => {
         const pipeline = pipelineOf(task);
-        if (worker.owner !== "foreman" || pipeline === undefined || !waitsOnward(pipeline, task)) {
+        if (
+          worker.owner !== "foreman" ||
+          pipeline === undefined ||
+          returned.has(task.id) ||
+          !waitsOnward(pipeline, task)
+        ) {
           return [];
         }
         const coached = task.runs.at(-1)?.role === "author" && !handoffExpired(task, coachCutoff);
@@ -284,6 +331,7 @@ export const makeSettle = Effect.gen(function* () {
         ({ task, worker }) =>
           worker.owner === "foreman" &&
           pipelineOf(task) !== undefined &&
+          !returned.has(task.id) &&
           diagnosticIntent(task) !== undefined &&
           worker.state !== "working" &&
           worker.state !== "blocked",
@@ -306,7 +354,7 @@ export const makeSettle = Effect.gen(function* () {
     yield* Effect.forEach(
       current.owned.filter(({ task, worker }) => {
         // A hand worker is never settled: its turn ending is not the end of the task.
-        if (worker.owner !== "foreman") return false;
+        if (worker.owner !== "foreman" || returned.has(task.id)) return false;
         const pipeline = pipelineOf(task);
         const placement = pipeline && place(pipeline, factsOf(task, pipeline));
         return (
@@ -478,7 +526,7 @@ export const makeSettle = Effect.gen(function* () {
                     Effect.andThen(
                       tracker.log(
                         task.id,
-                        `foreman: reviewer ${reviewer} stopped on ${hit.provider}'s usage wall ("${hit.text}"), which is not a failure of its rung. ${task.id} stays in review and will not be read on ${hit.provider} again.`,
+                        `foreman: reviewer ${reviewer} stopped on ${usageWallLabel(hit.scope)}'s usage wall ("${hit.text}"), which is not a failure of its rung. ${task.id} stays in review and will not be read on ${usageWallLabel(hit.scope)} again.`,
                       ),
                     ),
                   ),
@@ -496,40 +544,45 @@ export const makeSettle = Effect.gen(function* () {
             Match.when("AuthorStopped", () =>
               Option.match(wall, {
                 onNone: () =>
-                  stoppedAt(pipelineOf(task), task) === "park"
-                    ? record(
-                        task,
-                        { _tag: "Stalled", role: "author", who: kind ?? "agent" },
-                        pipelineOf(task),
-                      ).pipe(
-                        Effect.flatMap((stopped) => parkStopped(task, worker, stopped.row.park!)),
-                      )
-                    : // The pane sat idle past the stall grace. Its work stays for
-                      // the next author, as a vanished author's does; only an
-                      // empty worktree is removed.
-                      stopAgents(worker).pipe(
-                        Effect.andThen(
-                          current.committed.has(task.id) || holdsWork
-                            ? retryAttempt(
-                                task,
-                                `foreman: ${kind ?? "agent"} sat idle for ${settings.stallGrace} minutes without naming an exit and left unfinished work in ${worker.directory}. Read git status and git log ${labelFor(task.id)} before you plan anything, and continue from what is there.`,
-                                { _tag: "Stalled", role: "author", who: kind ?? "agent" },
-                                pipelineOf(task),
-                              )
-                            : retryAttempt(
-                                task,
-                                `foreman: ${kind ?? "agent"} stopped without finishing (status ${task.status}).`,
-                                { _tag: "Stalled", role: "author", who: kind ?? "agent" },
-                                pipelineOf(task),
-                              ).pipe(Effect.andThen(teardown(task))),
-                        ),
-                        Effect.andThen(
-                          fleet.notify(
-                            "Task returned",
-                            `${task.id} stopped with no exit — back in the queue`,
+                  record(
+                    task,
+                    {
+                      _tag: "Stalled",
+                      role: "author",
+                      who: kind ?? "agent",
+                      conflicts: current.conflicting.get(task.id)?.paths,
+                    },
+                    pipelineOf(task),
+                  ).pipe(
+                    Effect.flatMap((stopped) =>
+                      stopped.row.park !== undefined
+                        ? parkStopped(task, worker, stopped.row.park)
+                        : // The pane sat idle past the stall grace. Its work stays for
+                          // the next author, as a vanished author's does; only an
+                          // empty worktree is removed.
+                          stopAgents(worker).pipe(
+                            Effect.andThen(
+                              current.committed.has(task.id) || holdsWork
+                                ? sayAttempt(
+                                    task,
+                                    `foreman: ${kind ?? "agent"} sat idle for ${settings.stallGrace} minutes without naming an exit and left unfinished work in ${worker.directory}. Read git status and git log ${labelFor(task.id)} before you plan anything, and continue from what is there.`,
+                                    stopped,
+                                  )
+                                : sayAttempt(
+                                    task,
+                                    `foreman: ${kind ?? "agent"} stopped without finishing (status ${task.status}).`,
+                                    stopped,
+                                  ).pipe(Effect.andThen(teardown(task))),
+                            ),
+                            Effect.andThen(
+                              fleet.notify(
+                                "Task returned",
+                                `${task.id} stopped with no exit — back in the queue`,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                    ),
+                  ),
                 onSome: (hit) =>
                   handOffWall(
                     task,
@@ -572,9 +625,9 @@ const runOutcomes = Metric.counter("foreman.run.outcomes", {
 /** History read above a stopped agent's screen when looking for a usage wall. */
 const WALL_READ_LINES = 40;
 
-/** The account a stopped author ran on, and the wall text its screen ended on. */
+/** The scope a stopped agent ran into, and the wall text its screen ended on. */
 interface UsageWall {
-  readonly provider: string;
+  readonly scope: UsageWallScope;
   readonly text: string;
 }
 

@@ -57,7 +57,7 @@ import { Tracker } from "./tracker.ts";
 import { prose, type RunRecord } from "tasks";
 import { Refused } from "./errors.ts";
 import { taskShow } from "./store-commands.ts";
-import { QUEUE } from "./pipeline.ts";
+import { exitsOf, QUEUE } from "./pipeline.ts";
 import { storeSignals } from "./signals.ts";
 
 /**
@@ -640,6 +640,11 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
         detail: `${named.block} declares no exit ${args.name}; its exits are ${named.declared.join(", ")}`,
       });
     }
+    if (named._tag === "Conflicts") {
+      return yield* new Refused({
+        detail: `${args.id}'s branch no longer merges into its target: merging conflicts in ${named.paths.join(", ")}. Merge the target in, resolve those paths and commit before you name ${args.name}`,
+      });
+    }
     yield* Console.log(
       `${args.id}: ${args.name} at ${named.block}${named.commit ? ` on ${named.commit}` : ""}`,
     );
@@ -857,9 +862,7 @@ const watchLine = (
   const running = history.findLast((run) => Option.isNone(run.closedAt));
   const exitId = last === undefined ? Option.none() : last.ending;
   const exit = Option.isSome(exitId)
-    ? drawing?.nodes
-        .flatMap((candidate) => ("exits" in candidate ? candidate.exits : []))
-        .find((candidate) => candidate.id === exitId.value)
+    ? drawing?.nodes.flatMap(exitsOf).find((candidate) => candidate.id === exitId.value)
     : undefined;
   return {
     task: task.id,

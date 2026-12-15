@@ -257,6 +257,8 @@ export interface SpawnOptions {
   readonly thinking?: string | undefined;
   readonly prompt: string;
   readonly role: AgentRole;
+  /** The seat's usage account, for a launch-time quota status line. */
+  readonly account?: string | undefined;
 }
 
 /** The agent identity available after it accepts its task. */

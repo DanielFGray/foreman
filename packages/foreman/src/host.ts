@@ -1,6 +1,6 @@
 /**
- * What a process that runs the dispatcher needs from foreman, and the service
- * set the command line runs on too, so the two cannot be composed differently.
+ * The shared service composition for the dispatcher and one-shot commands.
+ * The dispatcher probes usage; one-shot commands read its published usage.
  *
  * The dispatcher has one way to run: inside `foreman serve` (`serve.ts`), which
  * builds a `Host` in a scope, runs its `run` supervised, and writes each
@@ -34,6 +34,7 @@ import { Repository } from "./repository.ts";
 import { RepositoryError } from "./errors.ts";
 import { Signals } from "./signals.ts";
 import { telemetry } from "./telemetry.ts";
+import { quotaOn } from "./quota-reading.ts";
 
 /**
  * Every service the dispatcher and the one-shot commands read.
@@ -53,22 +54,29 @@ import { telemetry } from "./telemetry.ts";
  * `store` is the one connection to the task store: Records, the registry in
  * `Settings` and run recording all read it, and a layer value is built once.
  */
-export const services = Layer.provideMerge(
-  Dispatcher.Default,
-  Layer.mergeAll(
-    HcFleet,
-    settingsLayer,
-    Registry.layerSql,
-    Records.layer,
-    Prompts.Default,
-    Quota.Default,
-    Machine.Default,
-    Repository.Default,
-    Signals.live,
-    logging(),
-    telemetry.pipe(Layer.provide(settingsLayer)),
-  ).pipe(Layer.provideMerge(Paths.layer), Layer.provideMerge(Logins.layer)),
-).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
+const servicesOn = <QE, QR>(quota: Layer.Layer<Quota, QE, QR>) =>
+  Layer.provideMerge(
+    Dispatcher.Default,
+    Layer.mergeAll(
+      HcFleet,
+      settingsLayer,
+      Registry.layerSql,
+      Records.layer,
+      Prompts.Default,
+      quota,
+      Machine.Default,
+      Repository.Default,
+      Signals.live,
+      logging(),
+      telemetry.pipe(Layer.provide(settingsLayer)),
+    ).pipe(Layer.provideMerge(Paths.layer), Layer.provideMerge(Logins.layer)),
+  ).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
+
+/** One-shot CLI commands read the running serve's published quota. */
+export const services = servicesOn(quotaOn(Quota.Default));
+
+/** The supervised dispatcher is the sole live prober. */
+const hostServices = servicesOn(Quota.Default);
 
 /** What `foreman project add` needs: git, to read a checkout and its remote, and the multiplexer, to tell a worker's terminal from the operator's. */
 export const projectServices = Layer.merge(Repository.Default, HcFleet);
@@ -85,7 +93,7 @@ export const storeServices = Layer.mergeAll(Records.layer, settingsLayer, Regist
  * What `foreman intake` needs: the store's registry, the quota reading that
  * refuses a held rung, the multiplexer and the instructions.
  */
-export const intakeServices = Layer.mergeAll(Quota.Default, HcFleet, Prompts.Default).pipe(
+export const intakeServices = Layer.mergeAll(quotaOn(Quota.Default), HcFleet, Prompts.Default).pipe(
   Layer.provideMerge(storeServices),
 );
 
@@ -121,8 +129,8 @@ export const uiServicesOn = <E, R, QE, QR, SE, SR, LE, LR>(
     Layer.provideMerge(logins),
   );
 
-/** The services of `uiServicesOn` over hc, the providers' own quota endpoints and this machine's logins. */
-export const uiServices = uiServicesOn(HcFleet, Quota.Default, store, Logins.layer);
+/** The UI services over hc, serve's published quota and this machine's logins. */
+export const uiServices = uiServicesOn(HcFleet, quotaOn(Quota.Default), store, Logins.layer);
 
 /**
  * The work queue and the task list for one project or for every registered
@@ -226,7 +234,7 @@ export const queueRowsOf = (project: Option.Option<string>) =>
  * tracer foreman sets apply to them and to nothing else in the host.
  */
 export const buildHost = Effect.gen(function* () {
-  const context = yield* Layer.build(services);
+  const context = yield* Layer.build(hostServices);
   const dispatcher = Context.get(context, Dispatcher);
   const repository = Context.get(context, Repository);
   const headOfCode = repository.head(import.meta.dir).pipe(Effect.option);

@@ -66,12 +66,37 @@ export const lastExit = (task: Runs): Run | undefined =>
   lapOf(task).findLast((run) => Option.exists(run.ending, isExit));
 
 /**
+ * Whether the lap's last exit is a review verdict named on `tip`: a verdict
+ * no later commit has voided, so its own route settles the task.
+ */
+export const judgedAt = (task: Runs, tip: string | undefined): boolean => {
+  const run = lastExit(task);
+  return run?.role === "review" && tip !== undefined && Option.contains(run.commit, tip);
+};
+
+/**
  * The commit a land or a done takes: the one the exit that routed the task
  * there was named on. Landing merges this commit by id, and refuses a tip that
  * has moved past it.
  */
 export const routedCommit = (task: Runs): string | undefined =>
   Option.fromNullishOr(lastExit(task)).pipe(
+    Option.flatMap((run) => run.commit),
+    Option.getOrUndefined,
+  );
+
+/**
+ * The lap's land run: the landing of a task whose route goes on past its land.
+ * Its work is then in its target, so the commit the land run names is the
+ * task's tip, and its base the target before the landing, for every block
+ * after it; the branch and worktree are gone.
+ */
+export const landingOf = (task: Runs): Run | undefined =>
+  lapOf(task).findLast((run) => run.role === "land");
+
+/** The commit the task's work landed as, on a route that goes on past its land. */
+export const landedCommit = (task: Runs): string | undefined =>
+  Option.fromNullishOr(landingOf(task)).pipe(
     Option.flatMap((run) => run.commit),
     Option.getOrUndefined,
   );

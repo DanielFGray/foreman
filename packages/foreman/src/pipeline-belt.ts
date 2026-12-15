@@ -38,7 +38,7 @@ import {
   defaultExits,
   strandedPublishGates,
 } from "./pipeline.ts";
-import { STEPS, type Step } from "./pipeline.ts";
+import { exitsOf, LANDED, LANDED_EXIT, STEPS, type Step } from "./pipeline.ts";
 
 export { PARAM_FIELDS };
 
@@ -475,7 +475,8 @@ const exitNameOf = (
     case "agent":
     case "command":
     case "check":
-      return source.exits.find((exit) => exit.to === to)?.name;
+    case "land":
+      return exitsOf(source).find((exit) => exit.to === to)?.name;
     case "composite": {
       const exit = source.exits.find((one) => one.to === to);
       return composites[source.of]?.exits.find((named) => named.id === exit?.id)?.name;
@@ -1019,8 +1020,18 @@ const settled = (node: DrawnNode, setting: BlockSetting): DrawnNode => {
       const heavy = setting.heavy ?? node.heavy;
       return { ...rest, set: setting.set, ...(heavy === true ? { heavy } : {}) };
     }
-    case "land":
-      return node.kind === "land" ? { ...node, how: setting.how, onto: setting.onto } : node;
+    case "land": {
+      if (node.kind !== "land") return node;
+      const { exits, ...rest } = node;
+      const goesOn = setting.goesOn ?? exitsOf(node).length > 0;
+      const to = exits?.find((exit) => exit.id === LANDED)?.to;
+      return {
+        ...rest,
+        how: setting.how,
+        onto: setting.onto,
+        ...(goesOn ? { exits: [{ ...LANDED_EXIT, ...(to === undefined ? {} : { to }) }] } : {}),
+      };
+    }
     case "agent": {
       if (node.kind !== "agent") return node;
       const { slots: _slots, vars: _vars, ...rest } = node;
@@ -1117,7 +1128,8 @@ const returnsOf = (pipeline: Drawing): ReadonlyArray<BeltStub> =>
       case "agent":
       case "command":
       case "check":
-        return node.exits.flatMap((exit): ReadonlyArray<BeltStub> =>
+      case "land":
+        return exitsOf(node).flatMap((exit): ReadonlyArray<BeltStub> =>
           exit.to === QUEUE
             ? [{ from: node.id, port: `exit:${exit.name}`, label: exit.name, to: QUEUE }]
             : [],
@@ -1148,7 +1160,8 @@ const outputsOf = (pipeline: Drawing): ReadonlyArray<Output> =>
       case "agent":
       case "command":
       case "check":
-        return node.exits.flatMap((exit) =>
+      case "land":
+        return exitsOf(node).flatMap((exit) =>
           exit.to === QUEUE
             ? []
             : [
@@ -1176,7 +1189,6 @@ const outputsOf = (pipeline: Drawing): ReadonlyArray<Output> =>
           })),
           { from: node.id, port: "else" as const, to: node.else, label: "else" },
         ];
-      case "land":
       case "done":
       case "park":
         return [];
@@ -1211,6 +1223,12 @@ const retargeted = (pipeline: Drawing, wire: Pick<Wire, "from" | "port">, to: st
     if (typeof wire.port === "string" && wire.port.startsWith("exit:")) {
       const name = wire.port.slice("exit:".length);
       if (node.kind === "agent" || node.kind === "command" || node.kind === "check") {
+        return {
+          ...node,
+          exits: node.exits.map((exit) => (exit.name === name ? { ...exit, to } : exit)),
+        };
+      }
+      if (node.kind === "land" && node.exits !== undefined) {
         return {
           ...node,
           exits: node.exits.map((exit) => (exit.name === name ? { ...exit, to } : exit)),
@@ -1332,10 +1350,10 @@ const onwardOf = (node: DrawnNode): string | undefined => {
     case "agent":
     case "command":
     case "check":
-      return node.exits.find((exit) => exit.to !== undefined && exit.to !== QUEUE)?.to;
+    case "land":
+      return exitsOf(node).find((exit) => exit.to !== undefined && exit.to !== QUEUE)?.to;
     case "composite":
       return node.exits.find((exit) => exit.to !== undefined && exit.to !== QUEUE)?.to;
-    case "land":
     case "done":
     case "park":
       return undefined;

@@ -55,7 +55,10 @@ An agent block has `role`, `model` and `slots`, and an `exits` list. It also has
 - `stopped: retry` keeps the task at the block. The block's model rule then
   picks the next seat: `ladder` counts an attempt and climbs when the level is
   spent, and `reviewers` passes over every reviewer that stopped. `stopped:
-park` parks the task instead.
+park` parks the task instead. An author that stops while its branch conflicts
+  with its target parks whatever the block says, and `foreman exit` refuses it
+  every exit whose route reaches a review or a land until the branch merges
+  (`docs/design/review-gate.md`).
 - `instructions` names a file in the prompts directory. The name uses `a-z`,
   `0-9` and `-`.
 
@@ -132,7 +135,9 @@ it fixes, so the round does not move the task. The limit is `MAX_ROUNDS` in
      workspace blocks;
    - the operator's instructions for the block;
    - the exits: one line per exit with its command and where it goes, then "Name
-     exactly one exit. If you name none, the task <retries | parks>."
+     exactly one exit. If you name none, the task <retries | parks>." An author
+     on a branch is also told that an exit handing the branch on is refused
+     while it conflicts with its target, and that a stop then parks.
 
    The instructions may use `{{ task }}`, `{{ branch }}`, `{{ base }}` and
    `{{ worktree }}`, and each name in the block's `vars`

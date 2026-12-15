@@ -37,14 +37,10 @@ describe("harnessLaunch", () => {
   const base = { model: "m", prompt: "do the task", directory: "/w/t1" };
 
   test("hands the prompt to the harness as its last argument", () => {
-    expect(harnessLaunch({ ...base, kind: "claude", thinking: "high" }).argv).toEqual([
-      "claude",
-      "--model",
-      "m",
-      "--effort",
-      "high",
-      "do the task",
-    ]);
+    const claude = harnessLaunch({ ...base, kind: "claude", thinking: "high" }).argv;
+    expect(claude.slice(0, 5)).toEqual(["claude", "--model", "m", "--effort", "high"]);
+    expect(JSON.parse(claude[6]!).statusLine.command).toContain("claude-statusline.ts");
+    expect(claude.at(-1)).toBe("do the task");
     expect(harnessLaunch({ ...base, kind: "cursor" }).argv).toEqual([
       "cursor-agent",
       "--trust",

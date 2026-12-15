@@ -27,6 +27,22 @@ const waiting = (address: string, since: number, title = address): Waiting => ({
 });
 
 describe("needs you", () => {
+  test("a blocked terminal's row carries the question its program reports", () => {
+    const asking: Waiting = {
+      ...waiting("t7", 5, "beta / 2"),
+      question: "answer: Which branch? (main · develop)",
+    };
+    expect(needsYou(reading([]), [asking])).toEqual([
+      {
+        mark: "status_blocked",
+        project: "",
+        text: "blocked · beta / 2 · answer: Which branch? (main · develop)",
+        since: 5,
+        fly: { _tag: "Terminal", address: "t7" },
+      },
+    ]);
+  });
+
   test("one list: foreman's alerts in its order, then waiting terminals oldest first; a task whose agent waits is that card's row", () => {
     const view = {
       ...reading([boxOf("demo", [token({ key: "ts-1", terminal: "t1" }), token({ key: "ts-2" })])]),
