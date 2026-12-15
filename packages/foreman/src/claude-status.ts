@@ -90,14 +90,6 @@ export const latestClaudeStatus = Effect.fn("latestClaudeStatus")(function* (
 export const statusDirectoryFor = (statePath: string): string =>
   join(dirname(statePath), "claude-status");
 
-export const statePathFromEnvironment = (env: NodeJS.ProcessEnv): string => {
-  const home = env["HOME"] ?? ".";
-  return resolve(
-    env["FOREMAN_STATE"] ??
-      join(env["XDG_STATE_HOME"] ?? join(home, ".local", "state"), "foreman", "state.json"),
-  );
-};
-
 const statusReading = (
   account: string,
   payload: unknown,

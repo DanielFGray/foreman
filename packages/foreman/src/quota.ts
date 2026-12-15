@@ -4,11 +4,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
 import type { PerRole } from "./agent-rung.ts";
 import { opencodeDatabase, readOpencodeCredentials, usageToken } from "./opencode-credentials.ts";
-import {
-  latestClaudeStatus,
-  statePathFromEnvironment,
-  statusDirectoryFor,
-} from "./claude-status.ts";
+import { latestClaudeStatus, statusDirectoryFor } from "./claude-status.ts";
+import { publishedPath } from "./paths.ts";
 import {
   Cache,
   Clock,
@@ -725,10 +722,9 @@ const claudeProbe = Effect.gen(function* () {
         Effect.map((decoded) => decoded.claudeAiOauth.subscriptionType ?? undefined),
         Effect.orElseSucceed(() => undefined),
       );
-      const status = yield* latestClaudeStatus(
-        statusDirectoryFor(statePathFromEnvironment(process.env)),
-        provider,
-      ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+      const status = yield* latestClaudeStatus(statusDirectoryFor(publishedPath()), provider).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+      );
       if (status !== undefined) {
         return {
           account: provider,

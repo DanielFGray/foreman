@@ -1,3 +1,4 @@
+import { publishedPath } from "./paths.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
 import { Config, Effect, Layer, Option, Schema as S, Stream } from "effect";
@@ -25,7 +26,6 @@ import { harnessLaunch, type Launch } from "./harness.ts";
 import type { Seat } from "./ladder.ts";
 import { Repository, type Worktree } from "./repository.ts";
 import { spendsName } from "./account.ts";
-import { statePathFromEnvironment } from "./claude-status.ts";
 
 /**
  * The fleet over hc (herdr-core) terminals, shown by herdr-app.
@@ -332,9 +332,7 @@ export function hcFleetOver() {
               env: {
                 ...launch.env,
                 ...agentEnv(worker.task, options.role, worker.repository),
-                ...(options.kind === "claude"
-                  ? { FOREMAN_STATE: statePathFromEnvironment(process.env) }
-                  : {}),
+                ...(options.kind === "claude" ? { FOREMAN_STATE: publishedPath() } : {}),
               },
               cwd: worker.directory,
               // A worker belongs to the fleet, not to whichever terminal foreman

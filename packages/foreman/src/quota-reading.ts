@@ -4,7 +4,7 @@ import { spendsName, type Spends } from "./account.ts";
 import { Paths } from "./paths.ts";
 import { Published } from "./published-schema.ts";
 import { Quota, QuotaError, USAGE_REFRESH_INTERVAL, type Usage } from "./quota.ts";
-import { holdQuotaProbeLock, LockError, ServeRunning } from "./serve-lock.ts";
+import { holdQuotaProbeLock, ServeRunning } from "./serve-lock.ts";
 
 /**
  * One-shot readers use serve's latest published account while it owns the

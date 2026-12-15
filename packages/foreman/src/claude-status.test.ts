@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect } from "effect";
-import { latestClaudeStatus, recordClaudeStatus } from "./claude-status.ts";
+import { latestClaudeStatus, recordClaudeStatus, statusDirectoryFor } from "./claude-status.ts";
 import { runStatusLine } from "./claude-statusline.ts";
 
 const roots: Array<string> = [];
@@ -63,11 +63,12 @@ describe("Claude status line usage", () => {
       rate_limits: { five_hour: { used_percentage: 9, resets_at: reset } },
     });
     expect(
-      await runStatusLine(input, "anthropic subscription", {
-        HOME: home,
-        CLAUDE_CONFIG_DIR: config,
-        FOREMAN_STATE: state,
-      }),
+      await Effect.runPromise(
+        runStatusLine(input, "anthropic subscription", {
+          statusDirectory: statusDirectoryFor(state),
+          settings: join(config, "settings.json"),
+        }).pipe(Effect.provide(BunServices.layer)),
+      ),
     ).toBe(input);
     expect(
       await run(latestClaudeStatus(join(root, "state", "claude-status"), "anthropic subscription")),

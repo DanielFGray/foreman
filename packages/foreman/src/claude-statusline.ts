@@ -1,55 +1,77 @@
 #!/usr/bin/env -S bun --no-env-file
-import { readFile } from "node:fs/promises";
+/**
+ * The status line foreman gives each Claude agent it starts. Claude Code hands
+ * a status line its plan's usage windows on stdin, so recording them here lets
+ * the dispatcher read the account without asking the usage endpoint. The same
+ * input then goes to the operator's own status line command, so the agent's
+ * screen looks as it would without foreman.
+ */
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { BunServices } from "@effect/platform-bun";
-import { Effect } from "effect";
-import {
-  recordClaudeStatus,
-  statePathFromEnvironment,
-  statusDirectoryFor,
-} from "./claude-status.ts";
+import { BunRuntime, BunServices } from "@effect/platform-bun";
+import { Console, Effect, FileSystem, Option, Schema as S, Stream } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { recordClaudeStatus, statusDirectoryFor } from "./claude-status.ts";
+import { publishedPath } from "./paths.ts";
 
-/** Records Claude's account windows, then forwards the same input to the user's display command. */
-export const runStatusLine = async (
+/** Records Claude's account windows, then returns what the operator's own status line prints for the same input. */
+export const runStatusLine = Effect.fn("runStatusLine")(function* (
   input: string,
   account: string,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<string> => {
-  try {
-    await Effect.runPromise(
-      recordClaudeStatus(
-        statusDirectoryFor(statePathFromEnvironment(env)),
-        account,
-        JSON.parse(input),
-      ).pipe(Effect.provide(BunServices.layer)),
-    );
-  } catch {
-    // A status-line write must not hide the operator's existing display.
-  }
-  const settingsPath = join(
-    env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"),
-    "settings.json",
+  places: { readonly statusDirectory: string; readonly settings: string },
+) {
+  // A failed record must not hide the operator's own display.
+  yield* S.decodeUnknownEffect(S.fromJsonString(S.Unknown))(input).pipe(
+    Effect.flatMap((payload) => recordClaudeStatus(places.statusDirectory, account, payload)),
+    Effect.ignore,
   );
-  const settings = await readFile(settingsPath, "utf8")
-    .then((text) => JSON.parse(text) as { statusLine?: { command?: unknown } })
-    .catch(() => undefined);
-  const command = settings?.statusLine?.command;
-  if (typeof command !== "string" || command === "") return "";
-  const child = Bun.spawn(["sh", "-c", command], {
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "ignore",
-    env,
-  });
-  child.stdin.write(input);
-  child.stdin.end();
-  return await new Response(child.stdout).text();
-};
+  const command = yield* operatorCommand(places.settings);
+  if (Option.isNone(command)) return "";
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  return yield* spawner
+    .string(
+      ChildProcess.make("sh", ["-c", command.value], {
+        stdin: Stream.make(input).pipe(Stream.encodeText),
+        stderr: "ignore",
+      }),
+    )
+    .pipe(Effect.orElseSucceed(() => ""));
+});
+
+const Settings = S.Struct({
+  statusLine: S.optional(S.Struct({ command: S.optional(S.String) })),
+});
+
+/** The status line command in the operator's Claude settings, when there is one. */
+const operatorCommand = (path: string) =>
+  FileSystem.FileSystem.pipe(
+    Effect.flatMap((fs) => fs.readFileString(path)),
+    Effect.flatMap(S.decodeUnknownEffect(S.fromJsonString(Settings))),
+    Effect.map((settings) =>
+      Option.fromNullishOr(settings.statusLine?.command).pipe(
+        Option.filter((command) => command !== ""),
+      ),
+    ),
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
 
 if (import.meta.main) {
   const account = Bun.argv[2];
   if (account === undefined) process.exit(2);
-  const input = await Bun.stdin.text();
-  process.stdout.write(await runStatusLine(input, account));
+  const settings = join(
+    process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"),
+    "settings.json",
+  );
+  BunRuntime.runMain(
+    Effect.promise(() => Bun.stdin.text()).pipe(
+      Effect.flatMap((input) =>
+        runStatusLine(input, account, {
+          statusDirectory: statusDirectoryFor(publishedPath()),
+          settings,
+        }),
+      ),
+      Effect.flatMap((line) => Console.log(line)),
+      Effect.provide(BunServices.layer),
+    ),
+  );
 }
