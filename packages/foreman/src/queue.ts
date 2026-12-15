@@ -35,6 +35,55 @@ export const queueEntriesOf = <E>(
     ),
   );
 
+/** Each task's parent epic ids, nearest first out to the root. */
+export type EpicChains = ReadonlyMap<string, ReadonlyArray<string>>;
+
+/**
+ * The parent epics of every item, out to the root, with each epic asked of the
+ * tracker once for the whole set.
+ *
+ * An epic may hold another epic, so a task under an inner epic is also under
+ * the outer one. A parent the tracker cannot answer for ends that item's walk:
+ * the grant is then known only as far as it was read, and an unreadable parent
+ * does not fail the reading.
+ */
+export const epicChainsOf = <E>(
+  items: ReadonlyArray<Pick<Item, "id" | "parent">>,
+  lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
+  entries: ReadonlyArray<QueueEntry> = [],
+): Effect.Effect<EpicChains> => {
+  // An entry already resolved answers for its own id, so the tracker is not asked twice.
+  const answered = new Map<string, Option.Option<Item>>(
+    entries.map(({ id, item }) => [id, item] as const),
+  );
+  const once = (id: string) =>
+    Effect.gen(function* () {
+      const known = answered.get(id);
+      if (known !== undefined) return known;
+      const found = yield* lookup(id).pipe(Effect.catch(() => Effect.succeed(Option.none<Item>())));
+      answered.set(id, found);
+      return found;
+    });
+  const chainOf = (item: Pick<Item, "id" | "parent">) =>
+    Effect.gen(function* () {
+      const chain: Array<string> = [];
+      const seen = new Set([item.id]);
+      let parent = item.parent;
+      while (Option.isSome(parent) && !seen.has(parent.value)) {
+        const id = parent.value;
+        seen.add(id);
+        const found = yield* once(id);
+        if (Option.isNone(found)) break;
+        chain.push(found.value.id);
+        parent = found.value.parent;
+      }
+      return chain;
+    });
+  return Effect.forEach(items, (item) =>
+    Effect.map(chainOf(item), (chain) => [item.id, chain] as const),
+  ).pipe(Effect.map((entries): EpicChains => new Map(entries)));
+};
+
 /**
  * One score for the task list: the configured projects' ready work, in the
  * order the task store ranks it (priority, then age, bug and epic credits,
@@ -61,8 +110,8 @@ export const interleave = (
  *   score order. It grants nothing: fallback reads its top.
  * - `queue`: the operator's work queue expanded to ready tasks, in the
  *   operator's order. A task entry is that task; an epic entry is its ready
- *   tasks in score order. Closed entries and entries whose task is not ready
- *   contribute nothing.
+ *   tasks under it, directly or under an inner epic, in score order. Closed
+ *   entries and entries whose task is not ready contribute nothing.
  * - `yours`: parked tasks at the operator.
  *
  * Parked (a park, or every rung failed it), onboarding and twice-failed tasks
@@ -78,6 +127,8 @@ export const queueFrom = (reading: {
   readonly failed: ReadonlySet<string>;
   /** The policy's work queue, resolved to tracker items. */
   readonly entries?: ReadonlyArray<QueueEntry>;
+  /** Each ready task's parent epics out to the root, from `epicChainsOf`. */
+  readonly chains: EpicChains;
   readonly now: Date;
 }): {
   readonly queue: ReadonlyArray<RankedItem>;
@@ -129,7 +180,7 @@ export const queueFrom = (reading: {
       continue;
     }
     for (const task of taskList) {
-      if (Option.contains(task.parent, item.id)) include(task);
+      if (ancestorsOf(task, reading.chains).includes(item.id)) include(task);
     }
   }
   return {
@@ -139,10 +190,14 @@ export const queueFrom = (reading: {
   };
 };
 
-/** The task ids a work queue covers: a task entry itself, or any task under an epic entry. */
+/**
+ * The task ids a work queue covers: a task entry itself, or any task under an
+ * epic entry, directly or under an inner epic.
+ */
 export const coveredByQueue = (
   entries: ReadonlyArray<QueueEntry>,
   tasks: ReadonlyArray<Item>,
+  chains: EpicChains,
 ): ReadonlySet<string> => {
   const taskIds = new Set<string>();
   const epicIds = new Set<string>();
@@ -162,8 +217,12 @@ export const coveredByQueue = (
     tasks
       .filter(
         (task) =>
-          taskIds.has(task.id) || Option.exists(task.parent, (parent) => epicIds.has(parent)),
+          taskIds.has(task.id) || ancestorsOf(task, chains).some((parent) => epicIds.has(parent)),
       )
       .map((task) => task.id),
   );
 };
+
+/** A task's parent epics, nearest first, out to the root. */
+const ancestorsOf = (task: Pick<Item, "id">, chains: EpicChains): ReadonlyArray<string> =>
+  chains.get(task.id) ?? [];

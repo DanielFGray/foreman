@@ -386,6 +386,8 @@ const planOf = (sim: Sim) => {
     epics: world.epics,
     failed: new Set(),
     entries: [],
+    // The simulated tasks have no parent epic, so no chain reaches a queued epic.
+    chains: new Map(),
     now: world.now,
   });
   const queue = taskList;

@@ -175,6 +175,9 @@ describe("queueFrom", () => {
     type: "epic",
     status,
   });
+  // Tasks here sit under their direct parent only, so each one's chain is that parent.
+  const directChains = (items: ReadonlyArray<Item>) =>
+    new Map(items.map((item) => [item.id, Option.isSome(item.parent) ? [item.parent.value] : []]));
   const reading = (
     ready: ReadonlyArray<Item>,
     failed: ReadonlyArray<string> = [],
@@ -185,6 +188,7 @@ describe("queueFrom", () => {
     projects: ["a"],
     epics: [],
     failed: new Set(failed),
+    chains: directChains(ready),
     entries: entries.map(({ id, item, unreadable }) => ({
       id,
       item: Option.fromNullishOr(item),
@@ -276,6 +280,7 @@ describe("queueFrom", () => {
     const split = queueFrom({
       ...reading([task("plain", "a", 2), task("last", "a", 2, now, [], "ep")]),
       epics: [{ epic: epicItem, children: [child("done", "done"), child("last", "open")] }],
+      chains: new Map(),
     });
     expect(ids(split.taskList)).toEqual(["last", "plain"]);
   });
@@ -304,6 +309,7 @@ describe("queueFrom", () => {
         { id: "ep", item: Option.some(epic("ep", "in_progress")) },
       ],
       [taskEntry, child, task("t3", "a", 1)],
+      new Map([["t2", ["ep"]]]),
     );
     expect([...covered].sort()).toEqual(["t1", "t2"]);
   });
@@ -312,6 +318,7 @@ describe("queueFrom", () => {
     const covered = coveredByQueue(
       [{ id: "t1", item: Option.none(), unreadable: "tracker unreachable" }],
       [task("t1", "a", 1), task("t0", "a", 1)],
+      new Map(),
     );
     expect([...covered]).toEqual(["t1"]);
   });

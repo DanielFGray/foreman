@@ -129,6 +129,7 @@ describe("a task returned by a conflicted landing", () => {
       projects: ["foreman"],
       epics: [],
       failed: new Set(),
+      chains: new Map(),
       now: new Date(),
     });
     expect(taskList.map((item) => item.id)).toContain(id);
@@ -157,6 +158,7 @@ describe("the same, after the operator raised the floor", () => {
       projects: ["foreman"],
       epics: [],
       failed: new Set(),
+      chains: new Map(),
       now: new Date(),
     });
     expect(taskList.map((item) => item.id)).toContain(id);

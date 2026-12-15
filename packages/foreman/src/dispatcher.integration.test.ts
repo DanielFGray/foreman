@@ -496,7 +496,10 @@ class World {
         : Effect.succeed(Option.fromNullishOr(this.tasks.get(id))),
     ready: () =>
       Effect.succeed(
-        [...this.tasks.values()].filter((task) => task.status === "open") as ReadonlyArray<Item>,
+        // As the store does: an epic is never ready work, only a task is.
+        [...this.tasks.values()].filter(
+          (task) => task.status === "open" && task.type === "task",
+        ) as ReadonlyArray<Item>,
       ),
     detail: () => Effect.succeedNone,
     epicsOver: () => Effect.succeed([]),
@@ -1335,6 +1338,40 @@ describe("Dispatcher tick", () => {
     await tick(world);
 
     expect(world.tasks.get(task.id)?.runs).toMatchObject([{ open: true, ending: Option.none() }]);
+  });
+
+  test("an author waiting for its review keeps its pane for the coach window, then it is ended", async () => {
+    // The one slot is busy with another author, so the review cannot start and
+    // the handed-off author waits at its review gate.
+    usePolicy({ slots: 1, fallback: 0 });
+    const id = "ts-coached";
+    const busy = "ts-busy";
+    const world = new World(
+      item(id, "in_progress", [], "test", [
+        authorRun("cheap", { open: false, ending: "done", commit: "c1" }),
+      ]),
+      item(busy, "in_progress", [], "test", [authorRun("cheap")]),
+    );
+    world.workers.set(id, worker(id, "author", "settled"));
+    world.workers.set(busy, worker(busy, "author", "working"));
+    world.branches.set(`foreman/${id}`, {
+      branch: `foreman/${id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+
+    await tick(world);
+    expect(world.stopped).toEqual([]);
+
+    // The coach window is 60 minutes in the test settings.
+    world.tasks.set(id, {
+      ...world.tasks.get(id)!,
+      lastActivityAt: new Date(Date.now() - 61 * 60_000),
+    });
+    await tick(world);
+    expect(world.stopped).toEqual([[id, "author"]]);
   });
 
   test("returns a review handoff with no commit to the queue", async () => {
@@ -6752,6 +6789,61 @@ describe("the work queue and fallback", () => {
     await tick(world);
 
     expect(policy().queue).toEqual([]);
+  });
+
+  test("a claim made outside foreman and a task parked for the operator hold no fallback slot", async () => {
+    usePolicy({ slots: 3, fallback: 1 });
+    const hand = item("ts-hand", "in_progress", [], "test");
+    const parked = {
+      ...item("ts-parked", "in_progress", [], "test"),
+      parked: "waits for a person",
+    };
+    const fresh = item("ts-fresh", "open", [], "test");
+    const world = new World(hand, parked, fresh);
+    world.workers.set("ts-hand", { ...worker("ts-hand", "author", "working"), owner: "hand" });
+    world.workers.set("ts-parked", worker("ts-parked", "author", "working"));
+
+    await tick(world);
+
+    expect(world.spawned).toEqual([["ts-fresh", "author"]]);
+  });
+
+  test("a queued outer epic grants the tasks under its inner epics", async () => {
+    usePolicy({ slots: 1, fallback: 0, queue: ["ep-outer"] });
+    const outer = { ...item("ep-outer", "open", []), type: "epic" as const };
+    const inner = {
+      ...item("ep-inner", "open", []),
+      type: "epic" as const,
+      parent: Option.some("ep-outer"),
+    };
+    const deep = { ...item("ts-deep", "open", [], "test"), parent: Option.some("ep-inner") };
+    const world = new World(outer, inner, deep);
+
+    await tick(world);
+
+    expect(world.spawned).toEqual([["ts-deep", "author"]]);
+  });
+
+  test("a task under a queued outer epic's inner epic is not fallback work", async () => {
+    usePolicy({ slots: 2, fallback: 1, queue: ["ep-outer"] });
+    const outer = { ...item("ep-outer", "open", []), type: "epic" as const };
+    const inner = {
+      ...item("ep-inner", "open", []),
+      type: "epic" as const,
+      parent: Option.some("ep-outer"),
+    };
+    const inFlight = {
+      ...item("ts-inflight", "in_progress", [], "test"),
+      parent: Option.some("ep-inner"),
+    };
+    const fresh = item("ts-fresh", "open", [], "test");
+    const world = new World(outer, inner, inFlight, fresh);
+    world.workers.set("ts-inflight", worker("ts-inflight", "author", "working"));
+
+    await tick(world);
+
+    // The in-flight task belongs to the queued epic, so the one fallback slot is still free.
+    expect(world.spawned).toEqual([["ts-fresh", "author"]]);
   });
 
   test("an epic entry expands to its ready tasks in score order and leaves when the epic closes", async () => {

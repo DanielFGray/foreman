@@ -86,7 +86,7 @@ describe("the plan", () => {
     expect(planned(dispatchesFor(dispatchState(policy, { queue: [ready("ts-a")] })))).toEqual([]);
   });
 
-  test("reviews drain the pipeline with no step mode", () => {
+  test("reviews drain the pipeline ahead of new starts", () => {
     const dispatches = dispatchesFor(
       dispatchState(policyWith(), {
         queue: [ready("ts-a")],
@@ -97,7 +97,7 @@ describe("the plan", () => {
     expect(planned(dispatches)).toEqual(["review:ts-r", "author:ts-a"]);
   });
 
-  test("a task an attempt already failed climbs with no step mode", () => {
+  test("a task an attempt already failed climbs its ladder", () => {
     const dispatches = dispatchesFor(
       dispatchState(policyWith(), {
         queue: [ready("ts-retry", { charges: [charged("cheap")] }), ready("ts-fresh")],

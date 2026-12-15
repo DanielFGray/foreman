@@ -27,7 +27,7 @@ import { Machine } from "./machine.ts";
 import { breakLabel } from "./format.ts";
 import { breakOf, pacedSeats, Quota, walledSeats } from "./quota.ts";
 import { authorFor, accountsOf, rungsOn } from "./ladder.ts";
-import { queueEntriesOf, queueFrom } from "./queue.ts";
+import { epicChainsOf, queueEntriesOf, queueFrom } from "./queue.ts";
 import { Registry, readLadder } from "./registry.ts";
 import { Logins } from "./logins.ts";
 import { Repository } from "./repository.ts";
@@ -145,6 +145,7 @@ export const queueOf = (project: Option.Option<string>) =>
     const ready = yield* records.ready(project);
     const epics = yield* records.epicsOver(ready);
     const entries = yield* queueEntriesOf(policy.queue, records.lookup);
+    const chains = yield* epicChainsOf(ready, records.lookup, entries);
     const split = queueFrom({
       ready,
       ladder: yield* readLadder,
@@ -152,6 +153,7 @@ export const queueOf = (project: Option.Option<string>) =>
       epics,
       failed: new Set(),
       entries,
+      chains,
       now: new Date(),
     });
     return { ...split, entries, epics, policy };

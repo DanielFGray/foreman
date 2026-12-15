@@ -3,7 +3,7 @@ import { Github, pullRequestsOf, requiredChecksOf } from "../github.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
 import { Prompts } from "../prompt.ts";
 import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
-import { queueEntriesOf } from "../queue.ts";
+import { epicChainsOf, queueEntriesOf } from "../queue.ts";
 import { Paths } from "../paths.ts";
 import { readPolicy } from "../policy-file.ts";
 import {
@@ -378,6 +378,14 @@ export const makeWorld = Effect.gen(function* () {
       // entry carries its status and type. A lookup that fails is kept as an
       // unreadable entry, so one unreachable tracker cannot stop the tick.
       const queueEntries = yield* queueEntriesOf(policy.queue, records.lookup);
+      // The epics each task sits under, out to the root: an epic may hold
+      // another epic, so a queued outer epic grants its whole subtree. The
+      // entries already read answer for their own ids.
+      const epicChains = yield* epicChainsOf(
+        [...queue, ...claimed, ...reviewing],
+        records.lookup,
+        queueEntries,
+      );
 
       return {
         projects,
@@ -394,6 +402,7 @@ export const makeWorld = Effect.gen(function* () {
         epics,
         queue: tippedQueue,
         queueEntries,
+        epicChains,
         policy,
         policyError,
         pipelines,

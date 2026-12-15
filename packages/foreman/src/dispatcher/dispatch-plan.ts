@@ -37,6 +37,7 @@ export const dispatchFrom = (
     epics,
     queue,
     queueEntries,
+    epicChains,
     policy,
     policyError,
     pipelines,
@@ -159,20 +160,10 @@ export const dispatchFrom = (
     epics,
     failed: failedIds,
     entries: queueEntries,
+    chains: epicChains,
     now: new Date(),
   });
-  const queuedIds = coveredByQueue(queueEntries, [...queue, ...claimed, ...reviewing]);
-  // A fallback slot is a task already in flight without a work-queue entry:
-  // its author, its review, or its return for another block. Counting only
-  // busy workers would free the slot at a handoff and let a fresh fallback
-  // start beside the review of a task the slot was granted to.
-  const runningFallback = [...claimed, ...reviewing].filter(
-    (task) => !queuedIds.has(task.id),
-  ).length;
-  const fallbackLimit = Math.max(0, policy.fallback - runningFallback);
-  const fallbackOffered =
-    ordered.length === 0 && fallbackLimit > 0 && quotaSpare(providers) ? taskList : [];
-
+  const queuedIds = coveredByQueue(queueEntries, [...queue, ...claimed, ...reviewing], epicChains);
   const active = (items: ReadonlyArray<Item>) =>
     items.map(
       (task) =>
@@ -211,6 +202,20 @@ export const dispatchFrom = (
       placement._tag === "At" && placement.state === "waiting" ? [task.id] : [],
     ),
   );
+  // A fallback slot is work foreman has in flight without a work-queue entry:
+  // its author, its review, or its return for another block. A claim made
+  // outside foreman runs no agent of foreman's, so it holds no slot; a claim
+  // waiting between two blocks has no worker by design, so it does. A task
+  // parked for the operator is not in flight for foreman either.
+  const runningFallback = [
+    ...claimed.filter(
+      (task) => waiting.has(task.id) || ownedByTask.get(task.id)?.worker.owner === "foreman",
+    ),
+    ...reviewing,
+  ].filter((task) => !queuedIds.has(task.id) && task.parked === undefined).length;
+  const fallbackLimit = Math.max(0, policy.fallback - runningFallback);
+  const fallbackOffered =
+    ordered.length === 0 && fallbackLimit > 0 && quotaSpare(providers) ? taskList : [];
   const reviewingActive = active(reviewing);
   const exitGone = active(claimed).flatMap((row): ReadonlyArray<Active> => {
     const reason = gone.get(row.task.id);
