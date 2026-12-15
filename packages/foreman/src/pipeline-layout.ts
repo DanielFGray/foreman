@@ -14,7 +14,7 @@ import {
   splitTarget,
 } from "./pipeline.ts";
 import { coversOf } from "./composite.ts";
-import type { Composites } from "./pipeline.ts";
+import { type Composites, drawnExitsOf } from "./pipeline.ts";
 import {
   type Belt,
   type BeltStub,
@@ -283,7 +283,8 @@ const waysOut = (node: DrawnNode): ReadonlyArray<WayOut> => {
     case "agent":
     case "command":
     case "check":
-      return node.exits.map((exit) => ({
+    case "land":
+      return drawnExitsOf(node).map((exit) => ({
         port: `exit:${exit.name}` as const,
         label: exit.name,
         to: exit.to,
@@ -299,7 +300,6 @@ const waysOut = (node: DrawnNode): ReadonlyArray<WayOut> => {
         ...node.routes.map((route, at) => ({ port: at, label: route.when, to: route.to })),
         { port: "else" as const, label: "else", to: node.else },
       ];
-    case "land":
     case "done":
     case "park":
       return [];

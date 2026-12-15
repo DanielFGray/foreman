@@ -57,7 +57,7 @@ import { Tracker } from "./tracker.ts";
 import { prose, type RunRecord } from "tasks";
 import { Refused } from "./errors.ts";
 import { taskShow } from "./store-commands.ts";
-import { QUEUE } from "./pipeline.ts";
+import { exitsOf, QUEUE } from "./pipeline.ts";
 import { storeSignals } from "./signals.ts";
 
 /**
@@ -858,7 +858,7 @@ const watchLine = (
   const exitId = last === undefined ? Option.none() : last.ending;
   const exit = Option.isSome(exitId)
     ? drawing?.nodes
-        .flatMap((candidate) => ("exits" in candidate ? candidate.exits : []))
+        .flatMap(exitsOf)
         .find((candidate) => candidate.id === exitId.value)
     : undefined;
   return {
