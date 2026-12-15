@@ -857,9 +857,7 @@ const watchLine = (
   const running = history.findLast((run) => Option.isNone(run.closedAt));
   const exitId = last === undefined ? Option.none() : last.ending;
   const exit = Option.isSome(exitId)
-    ? drawing?.nodes
-        .flatMap(exitsOf)
-        .find((candidate) => candidate.id === exitId.value)
+    ? drawing?.nodes.flatMap(exitsOf).find((candidate) => candidate.id === exitId.value)
     : undefined;
   return {
     task: task.id,

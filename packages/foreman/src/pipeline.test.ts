@@ -1488,9 +1488,7 @@ describe("a route that goes on past its land", () => {
     expect(placed([landRun("land", "m1"), checkRun("smoke", "m1", "passed")], "m1")).toBe(
       "finished waiting 0",
     );
-    expect(placed([landRun("land", "m1"), checkRun("smoke", "m1", "failed")], "m1")).toBe(
-      "Parked",
-    );
+    expect(placed([landRun("land", "m1"), checkRun("smoke", "m1", "failed")], "m1")).toBe("Parked");
   });
 
   test("a loose landed exit leaves the landed task idle at the land", () => {
