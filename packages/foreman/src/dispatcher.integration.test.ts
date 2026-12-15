@@ -1106,6 +1106,17 @@ describe("Dispatcher tick: idle fleet", () => {
       ).pipe(Effect.provide(instant(world))),
     ).then((state) => state.idle?.why);
 
+  test("an agent at its prompt still holds a fleet slot", async () => {
+    usePolicy({ slots: 1, fallback: 0 });
+    const task = item("ts-settled", "in_progress", []);
+    const world = new World(task);
+    world.workers.set(task.id, worker(task.id, "author", "settled"));
+    expect(await idleAfterFirstTick(world)).toBeUndefined();
+
+    world.workers.clear();
+    expect(await idleAfterFirstTick(world)).toEqual({ _tag: "QueueEmpty" });
+  });
+
   test("a queue entry whose task is parked is nothing startable, not queue empty", async () => {
     usePolicy({ slots: 1, fallback: 0, queue: ["ts-parked"] });
     const world = new World({ ...item("ts-parked", "open", []), parked: "waits for a person" });

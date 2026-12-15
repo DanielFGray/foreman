@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { idleOf, quotaFreesAt, type IdleInput } from "./idle.ts";
 
 const quiet: IdleInput = {
-  busy: 0,
+  slotInUse: false,
   startable: 0,
   offered: ["ts-a"],
   unresolved: 0,
@@ -64,8 +64,8 @@ describe("when the fleet is idle", () => {
 });
 
 describe("when the fleet is not idle", () => {
-  test("a busy slot is not idle", () => {
-    expect(idleOf({ ...quiet, busy: 1 })).toBeUndefined();
+  test("a slot in use keeps the fleet from reading as idle", () => {
+    expect(idleOf({ ...quiet, slotInUse: true })).toBeUndefined();
   });
 
   test("a planned start is not idle", () => {

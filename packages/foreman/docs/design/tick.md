@@ -164,7 +164,8 @@ filing a task labeled `setup:verify` (docs/design/checkout.md).
 
 A tick whose plan starts, lands and checks nothing, with no agent holding a
 slot and the fleet not paused, finds the fleet idle (`idleOf` in
-`src/dispatcher/idle.ts`). The reason is one of three:
+`src/dispatcher/idle.ts`). Every live agent holds a slot, including an agent
+waiting at its prompt. The reason is one of three:
 
 - queue empty: no live work-queue entry, no fallback work, and no task under
   way;

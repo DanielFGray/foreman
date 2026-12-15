@@ -6,7 +6,7 @@ import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts
 import { authoredBy, directBase, landedCommit, reviewedBy, roleAtWork } from "../lap.ts";
 import {
   dirtyHoldsOf,
-  isBusy,
+  liveAgents,
   placementIn,
   returnedFrom,
   returnedWhy,
@@ -330,7 +330,7 @@ export const dispatchFrom = (
       (block === undefined || seatAt(seats, block, task, NO_SEATS, NO_SEATS)._tag === "Dispatch"),
   );
   const idleness = idleOf({
-    busy: workers.filter(isBusy).length,
+    slotInUse: workers.some((worker) => liveAgents(worker) > 0),
     startable: plan.dispatches.length + plan.lands.length + plan.checks.length,
     offered: waitingWork.map(({ id }) => id),
     outOfQuota: new Set(quotaHolds.map(({ task }) => task.id)),

@@ -18,8 +18,8 @@ export type Idleness =
   | { readonly _tag: "AllOnBreak"; readonly freesAt: Date | undefined };
 
 export interface IdleInput {
-  /** Agents holding a slot right now. */
-  readonly busy: number;
+  /** Whether an agent holds a slot right now. */
+  readonly slotInUse: boolean;
   /** Dispatches, landings and checks the plan takes this tick. */
   readonly startable: number;
   /**
@@ -51,7 +51,7 @@ export interface IdleInput {
  * not start counts as `NothingStartable`.
  */
 export const idleOf = (input: IdleInput): Idleness | undefined => {
-  if (input.paused || input.busy > 0 || input.startable > 0) return undefined;
+  if (input.paused || input.slotInUse || input.startable > 0) return undefined;
   if (input.offered.length === 0 && input.unresolved > 0) {
     return { _tag: "NothingStartable", queued: input.unresolved };
   }
