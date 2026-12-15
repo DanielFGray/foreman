@@ -105,11 +105,14 @@ harness's own report of its state alone.
   `stallGraceMinutes` (default 5), counted from the time hc reports for its
   last turn (`status_ms`). Inside the window the operator may steer the pane by
   hand: typing starts a new turn, which resets the count.
-- **No progress.** A pane's screen (its last 40 lines) has not changed for
+- **No progress.** A pane's screen (the last 40 lines `terminal.read` returns) has not changed for
   `stallGraceMinutes`. This applies whatever state hc reports, so a harness
   that reports `working` while it sits idle is still stalled. Foreman reads each
   live agent's screen once per settle and keeps the time the text last changed,
   in memory. A restart starts every clock again, which only delays a stop.
+  The rule reads text, so a pane whose text still moves (an elapsed-time
+  counter, a spinner) counts as progress. Such a pane is not stopped by this
+  rule; the idle rule and the usage wall still apply to it.
 
 An agent whose directory holds a heavy command, running, waiting for a slot,
 or ended inside the window, is not stalled by either rule: it is waiting on

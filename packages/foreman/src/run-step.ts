@@ -68,7 +68,7 @@ export type RunEvent =
    */
   | { readonly _tag: "Requeued" }
   /**
-   * An agent sat idle past the stall grace without naming an exit. `who` names
+   * An agent made no progress past the stall grace without naming an exit. `who` names
    * it in the park reason, as the operator knows it.
    */
   | { readonly _tag: "Stalled"; readonly role: "author" | "review"; readonly who: string }
@@ -365,7 +365,7 @@ const exitCharge = (task: Stepping, rung: Option.Option<string>, rules: StepRule
   charge(task, openExitOf(rules.pipeline, task)?.fails, rung, rules);
 
 /**
- * An agent idle past the stall grace with no exit: parked when its block says
+ * An agent with no progress past the stall grace and no exit: parked when its block says
  * `park`, else a reviewer stop or an author retry.
  */
 const stalled = (
