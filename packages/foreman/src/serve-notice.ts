@@ -6,7 +6,7 @@
  * this line the operator sees a successful write and believes it took effect.
  */
 import { Effect, Option } from "effect";
-import { serveRunning } from "./serve.ts";
+import { serveRunning } from "./serve-lock.ts";
 
 export const SERVE_NOT_RUNNING = "serve is not running; nothing settles until it starts";
 

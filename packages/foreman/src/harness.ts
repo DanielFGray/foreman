@@ -6,7 +6,7 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Option } from "effect";
-import { accountOf, type Seat } from "./ladder.ts";
+import { usageWallScopeOf, type Seat, type UsageWallScope } from "./ladder.ts";
 
 /** A program to start: its argv and the environment it needs on top. */
 export interface Launch {
@@ -33,6 +33,8 @@ export const harnessLaunch = (options: {
   readonly resume?: string | undefined;
   /** A session id foreman chose for a fresh start, for a harness that takes one. */
   readonly session?: string | undefined;
+  /** The quota account to attach to this launch's status line. */
+  readonly account?: string | undefined;
 }): Launch => {
   const { kind, prompt, resume, session } = options;
   switch (kind) {
@@ -79,7 +81,7 @@ export const harnessLaunch = (options: {
         ],
         env: {},
       };
-    default:
+    case "claude":
       return {
         argv: [
           kind,
@@ -87,15 +89,34 @@ export const harnessLaunch = (options: {
           // Claude takes a session id at launch, so foreman knows it without reading it back.
           ...(resume !== undefined
             ? ["--resume", resume]
-            : kind === "claude" && session !== undefined
+            : session !== undefined
               ? ["--session-id", session]
               : []),
+          "--settings",
+          JSON.stringify({
+            statusLine: {
+              type: "command",
+              command: `${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new URL("./claude-statusline.ts", import.meta.url)))} ${shellQuote(options.account ?? "claude")}`,
+            },
+          }),
+          prompt,
+        ],
+        env: {},
+      };
+    default:
+      return {
+        argv: [
+          kind,
+          ...launchArguments(options),
+          ...(resume === undefined ? [] : ["--resume", resume]),
           prompt,
         ],
         env: {},
       };
   }
 };
+
+const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
 /** The program a harness kind is started with: cursor's is `cursor-agent`, every other is its own name. */
 export const harnessProgram = (kind: string): string => (kind === "cursor" ? "cursor-agent" : kind);
@@ -195,12 +216,12 @@ export const hitWall = (kind: string, screen: string): Option.Option<string> => 
 };
 
 /**
- * The account a run on `rung` can stop on a wall of, when foreman can see that
- * wall: the account has a name, and the harness prints a wall text listed
- * below. On any other rung a wall reads as an ordinary stop.
+ * The target a run on `rung` can stop on, when foreman can see that wall: the
+ * target has a name, and the harness prints a wall text listed below. On any
+ * other rung a wall reads as an ordinary stop.
  */
-export const wallAccountOf = (rung: Seat): string | undefined =>
-  wallTexts(rung.harness).length > 0 ? accountOf(rung) : undefined;
+export const wallTargetOf = (rung: Seat): UsageWallScope | undefined =>
+  wallTexts(rung.harness).length > 0 ? usageWallScopeOf(rung) : undefined;
 
 /**
  * How many non-blank lines at the bottom of a screen are read for a wall. A

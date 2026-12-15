@@ -698,6 +698,69 @@
               "type": "null"
              }
             ]
+           },
+           "exits": {
+            "anyOf": [
+             {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "id": {
+                 "type": "string"
+                },
+                "name": {
+                 "type": "string"
+                },
+                "to": {
+                 "anyOf": [
+                  {
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "fails": {
+                 "anyOf": [
+                  {
+                   "type": "string",
+                   "enum": [
+                    "author",
+                    "self"
+                   ]
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "empty": {
+                 "anyOf": [
+                  {
+                   "type": "string",
+                   "enum": [
+                    "claim"
+                   ]
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                }
+               },
+               "required": [
+                "id",
+                "name"
+               ],
+               "additionalProperties": true
+              }
+             },
+             {
+              "type": "null"
+             }
+            ]
            }
           },
           "required": [
@@ -1594,6 +1657,69 @@
            "anyOf": [
             {
              "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "exits": {
+           "anyOf": [
+            {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "id": {
+                "type": "string"
+               },
+               "name": {
+                "type": "string"
+               },
+               "to": {
+                "anyOf": [
+                 {
+                  "type": "string"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "fails": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "enum": [
+                   "author",
+                   "self"
+                  ]
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "empty": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "enum": [
+                   "claim"
+                  ]
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               }
+              },
+              "required": [
+               "id",
+               "name"
+              ],
+              "additionalProperties": true
+             }
             },
             {
              "type": "null"
@@ -2632,6 +2758,69 @@
                "anyOf": [
                 {
                  "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              },
+              "exits": {
+               "anyOf": [
+                {
+                 "type": "array",
+                 "items": {
+                  "type": "object",
+                  "properties": {
+                   "id": {
+                    "type": "string"
+                   },
+                   "name": {
+                    "type": "string"
+                   },
+                   "to": {
+                    "anyOf": [
+                     {
+                      "type": "string"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ]
+                   },
+                   "fails": {
+                    "anyOf": [
+                     {
+                      "type": "string",
+                      "enum": [
+                       "author",
+                       "self"
+                      ]
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ]
+                   },
+                   "empty": {
+                    "anyOf": [
+                     {
+                      "type": "string",
+                      "enum": [
+                       "claim"
+                      ]
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ]
+                   }
+                  },
+                  "required": [
+                   "id",
+                   "name"
+                  ],
+                  "additionalProperties": true
+                 }
                 },
                 {
                  "type": "null"

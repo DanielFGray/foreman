@@ -127,6 +127,26 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
     fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     fixed({ _tag: "Landed" }),
   ],
+  "landed on a route that goes on, then completed at a done": [
+    authorOn("cheap"),
+    fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
+    fixed({ _tag: "HandedOff", tip: "c1" }),
+    reviewOn("dear", "c1"),
+    fixed({ _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() }),
+    fixed({ _tag: "HandedOff", tip: "c1" }),
+    (id) => ({
+      _tag: "Landed",
+      onward: {
+        project: "foreman",
+        task: id,
+        node: "land",
+        ending: "landed",
+        commit: "m1",
+        base: "t0",
+      },
+    }),
+    fixed({ _tag: "Landed" }),
+  ],
   "returned with findings that fail the author": [
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
@@ -197,6 +217,14 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
 /** The kinds of the events each scenario writes to the fleet's feed, in order. */
 const feeds: Record<keyof typeof scenarios, ReadonlyArray<EventKind>> = {
   "approved and landed": ["dispatched", "decided", "dispatched", "decided", "landed"],
+  "landed on a route that goes on, then completed at a done": [
+    "dispatched",
+    "decided",
+    "dispatched",
+    "decided",
+    "landed",
+    "landed",
+  ],
   "returned with findings that fail the author": [
     "dispatched",
     "decided",
@@ -382,6 +410,7 @@ describe("applyRow agrees with the store", () => {
       "exit",
       "feed",
       "land",
+      "landing",
       "open",
       "park",
       "reopen",

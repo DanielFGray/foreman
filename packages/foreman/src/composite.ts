@@ -503,6 +503,9 @@ export const mapTargets = (
         else: f(node.else),
       };
     case "land":
+      return node.exits === undefined
+        ? node
+        : { ...node, exits: node.exits.map((exit) => ({ ...exit, to: f(exit.to) })) };
     case "done":
     case "park":
       return node;

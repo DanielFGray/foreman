@@ -7,12 +7,15 @@ import { Option } from "effect";
 import type { TraceRequest } from "./trace-request.ts";
 import type { Run } from "tasks";
 import { type BlockSeat, NO_SEATS, seatAt } from "./agent-rung.ts";
-import { wallAccountOf } from "./harness.ts";
+import { wallTargetOf } from "./harness.ts";
 import type { Seat } from "./ladder.ts";
 import {
   type AgentNode,
   type CommandNode,
   type Exit,
+  exitsOf,
+  LANDED,
+  type LandNode,
   type Pipeline,
   type Placement,
   place,
@@ -287,8 +290,28 @@ export const afterEvent = <T extends Pretend>(
     if (node.of !== "check") return task;
     return folded(task, [checkedAt(task, node, exit)], rules);
   }
+  if (node.kind === "land" && event === "landed" && exitsOf(node).length > 0) {
+    return folded(task, [onwardOf(task, node)], rules);
+  }
   return folded(task, [LANDINGS[event]!], rules);
 };
+
+/**
+ * The landing of a pretend task at a land whose route goes on past it. The
+ * trace pretends a fast-forward: the work lands as its tip, onto the commit
+ * before it, so every block after the land reads the same tip.
+ */
+const onwardOf = (task: Pretend, node: LandNode): RunEvent => ({
+  _tag: "Landed",
+  onward: {
+    project: task.project,
+    task: task.id,
+    node: node.id,
+    ending: LANDED,
+    commit: task.tip,
+    base: `${task.tip}^`,
+  },
+});
 
 /** What a land or a done block's outcome is, as a step names it. */
 const LANDINGS: Readonly<Record<TraceEvent, RunEvent>> = {
@@ -378,7 +401,7 @@ const checkedAt = (task: Pretend, block: CommandNode, exit: Exit): RunEvent => (
 
 /**
  * The events the block a task stands at offers, in the words a trace takes.
- * A wall is offered only where the dispatcher can see one (`wallAccountOf`).
+ * A wall is offered only where the dispatcher can see one (`wallTargetOf`).
  */
 export const offersAt = (
   placement: Placement,
@@ -389,7 +412,7 @@ export const offersAt = (
   switch (node.kind) {
     case "agent": {
       if (state !== "running") return [];
-      const named = rung?._tag === "Dispatch" && wallAccountOf(rung.seat) !== undefined;
+      const named = rung?._tag === "Dispatch" && wallTargetOf(rung.seat) !== undefined;
       return [
         ...node.exits.map((exit) => `${EXIT}${exit.name}`),
         "stop",

@@ -1,3 +1,4 @@
+import { publishedPath } from "./paths.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
 import { Config, Effect, Layer, Option, Schema as S, Stream } from "effect";
@@ -25,6 +26,7 @@ import { locateSession } from "sessions";
 import { harnessLaunch, type Launch } from "./harness.ts";
 import type { Seat } from "./ladder.ts";
 import { Repository, type Worktree } from "./repository.ts";
+import { spendsName } from "./account.ts";
 
 /**
  * The fleet over hc (herdr-core) terminals, shown by herdr-app.
@@ -328,7 +330,11 @@ export function hcFleetOver() {
               argv: launch.argv,
               // The agent names its role to `foreman exit`, so an exit lands on
               // its own run and never on another role's open run in the task.
-              env: { ...launch.env, ...agentEnv(worker.task, options.role, worker.repository) },
+              env: {
+                ...launch.env,
+                ...agentEnv(worker.task, options.role, worker.repository),
+                ...(options.kind === "claude" ? { FOREMAN_STATE: publishedPath() } : {}),
+              },
               cwd: worker.directory,
               // A worker belongs to the fleet, not to whichever terminal foreman
               // was started from: ending foreman must not end its agents.
@@ -665,6 +671,7 @@ export const intakeLaunch = (seat: Seat, checkout: string, prompt: string): Laun
     kind: seat.harness,
     model: seat.model,
     thinking: seat.thinking,
+    account: spendsName(seat.spends),
     prompt,
     directory: checkout,
     repository: checkout,

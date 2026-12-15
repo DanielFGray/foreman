@@ -37,14 +37,10 @@ describe("harnessLaunch", () => {
   const base = { model: "m", prompt: "do the task", directory: "/w/t1" };
 
   test("hands the prompt to the harness as its last argument", () => {
-    expect(harnessLaunch({ ...base, kind: "claude", thinking: "high" }).argv).toEqual([
-      "claude",
-      "--model",
-      "m",
-      "--effort",
-      "high",
-      "do the task",
-    ]);
+    const claude = harnessLaunch({ ...base, kind: "claude", thinking: "high" }).argv;
+    expect(claude.slice(0, 5)).toEqual(["claude", "--model", "m", "--effort", "high"]);
+    expect(JSON.parse(claude[6]!).statusLine.command).toContain("claude-statusline.ts");
+    expect(claude.at(-1)).toBe("do the task");
     expect(harnessLaunch({ ...base, kind: "cursor" }).argv).toEqual([
       "cursor-agent",
       "--trust",
@@ -55,14 +51,10 @@ describe("harnessLaunch", () => {
   });
 
   test("resumes a stored session with the prompt as its next message", () => {
-    expect(harnessLaunch({ ...base, kind: "claude", resume: "s1" }).argv).toEqual([
-      "claude",
-      "--model",
-      "m",
-      "--resume",
-      "s1",
-      "do the task",
-    ]);
+    const claude = harnessLaunch({ ...base, kind: "claude", resume: "s1" }).argv;
+    expect(claude.slice(0, 6)).toEqual(["claude", "--model", "m", "--resume", "s1", "--settings"]);
+    expect(JSON.parse(claude[6]!).statusLine.command).toContain("claude-statusline.ts");
+    expect(claude.at(-1)).toBe("do the task");
     expect(harnessLaunch({ ...base, kind: "cursor", resume: "s1" }).argv).toContain("--resume");
     expect(harnessLaunch({ ...base, kind: "codex", resume: "s1" }).argv.slice(0, 3)).toEqual([
       "codex",
@@ -85,14 +77,17 @@ describe("harnessLaunch", () => {
   });
 
   test("gives claude the session id foreman chose, and no other harness", () => {
-    expect(harnessLaunch({ ...base, kind: "claude", session: "s1" }).argv).toEqual([
+    const claude = harnessLaunch({ ...base, kind: "claude", session: "s1" }).argv;
+    expect(claude.slice(0, 6)).toEqual([
       "claude",
       "--model",
       "m",
       "--session-id",
       "s1",
-      "do the task",
+      "--settings",
     ]);
+    expect(JSON.parse(claude[6]!).statusLine.command).toContain("claude-statusline.ts");
+    expect(claude.at(-1)).toBe("do the task");
     expect(harnessLaunch({ ...base, kind: "codex", session: "s1" }).argv).not.toContain("s1");
   });
 

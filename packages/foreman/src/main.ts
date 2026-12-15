@@ -42,6 +42,7 @@ import {
 import { scheduleCommand } from "./schedule-command.ts";
 import { services, storeServices } from "./host.ts";
 import { serveCommand } from "./serve.ts";
+import { quotaOn } from "./quota-reading.ts";
 
 /**
  * The command line. `foreman serve` runs the dispatcher (`serve.ts`); every
@@ -52,8 +53,8 @@ import { serveCommand } from "./serve.ts";
  * What every account behind the ladder has left, without starting anything.
  *
  * This is the question asked before starting the fleet: whether there is any
- * point today, and which rungs are stopped. One `Quota` behind this and the
- * dispatcher's own reading — two callers, not two readings.
+ * point today, and which rungs are stopped. While serve runs it reads the
+ * published account; otherwise it probes directly.
  */
 const json = Flag.Boolean("json").pipe(
   Flag.withDefault(false),
@@ -113,7 +114,7 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     }
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(Quota.Default, settingsLayer, Registry.layerSql).pipe(
+      Layer.mergeAll(quotaOn(Quota.Default), settingsLayer, Registry.layerSql).pipe(
         Layer.provide(Paths.layer),
         Layer.provide(store),
         Layer.provide(Logins.layer),
@@ -162,7 +163,10 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(modelsCommand, Registry.layer),
     Command.provide(reviewersCommand, Registry.layer),
     Command.provide(statsCommand, storeServices),
-    Command.provide(queueCommand, Layer.mergeAll(storeServices, Quota.Default, HcFleet)),
+    Command.provide(
+      queueCommand,
+      Layer.mergeAll(quotaOn(Quota.Default), HcFleet).pipe(Layer.provideMerge(storeServices)),
+    ),
     Command.provide(showCommand, storeServices),
     Command.provide(logCommand, storeServices),
     Command.provide(blocksCommand, storeServices),
@@ -196,6 +200,7 @@ const reported = cli.pipe(
       : Effect.logError(cause),
   ),
   Effect.provideService(Logger.LogToStderr, true),
+  Effect.provide(Paths.layer),
 );
 
 BunRuntime.runMain(reported, { disableErrorReporting: true });

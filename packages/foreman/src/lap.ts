@@ -114,6 +114,22 @@ export const routedCommit = (task: Runs): string | undefined =>
     Option.getOrUndefined,
   );
 
+/**
+ * The lap's land run: the landing of a task whose route goes on past its land.
+ * Its work is then in its target, so the commit the land run names is the
+ * task's tip, and its base the target before the landing, for every block
+ * after it; the branch and worktree are gone.
+ */
+export const landingOf = (task: Runs): Run | undefined =>
+  lapOf(task).findLast((run) => run.role === "land");
+
+/** The commit the task's work landed as, on a route that goes on past its land. */
+export const landedCommit = (task: Runs): string | undefined =>
+  Option.fromNullishOr(landingOf(task)).pipe(
+    Option.flatMap((run) => run.commit),
+    Option.getOrUndefined,
+  );
+
 /** The rung of the run that named the exit that placed the task where it is. */
 export const routedRung = (task: Runs): string | undefined =>
   Option.fromNullishOr(lastExit(task)).pipe(

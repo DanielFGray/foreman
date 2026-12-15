@@ -573,16 +573,34 @@ describe("usage walls", () => {
 
   test("a walled run names its rung's account until the task lands", () => {
     const walled = authorRun("free", { open: false, ending: "walled" });
-    expect(walledBy({ runs: [walled] }, seats)).toEqual(["opencode zen"]);
+    expect(walledBy({ runs: [walled] }, seats)).toEqual([
+      { _tag: "Account", account: "opencode zen" },
+    ]);
     const landed = authorRun("dear", { open: false, ending: "done", landed: true });
     expect(walledBy({ runs: [walled, landed] }, seats)).toEqual([]);
     expect(walledBy({ runs: [landed, { ...walled, id: landed.id + 1 }] }, seats)).toEqual([
-      "opencode zen",
+      { _tag: "Account", account: "opencode zen" },
+    ]);
+  });
+
+  test("a walled promotional run names its workspace pool", () => {
+    const freeSeats: Seats = {
+      ...seats,
+      ladder: seats.ladder.map((seat) =>
+        seat.name === "free" ? { ...seat, unmetered: true } : seat,
+      ),
+    };
+    const walled = authorRun("free", { open: false, ending: "walled" });
+
+    expect(walledBy({ runs: [walled] }, freeSeats)).toEqual([
+      { _tag: "Workspace", account: "opencode zen" },
     ]);
   });
 
   test("a walled review run names its reviewer's account, not a rung's", () => {
     const walled = reviewRun("free", { open: false, ending: "walled" });
-    expect(walledBy({ runs: [walled] }, seats)).toEqual(["openai subscription"]);
+    expect(walledBy({ runs: [walled] }, seats)).toEqual([
+      { _tag: "Account", account: "openai subscription" },
+    ]);
   });
 });

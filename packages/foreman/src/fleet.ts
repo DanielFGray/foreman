@@ -274,6 +274,8 @@ export interface SpawnOptions {
   readonly resume?: string | undefined;
   /** The session id foreman chose for a fresh start, for a harness that takes one. */
   readonly session?: string | undefined;
+  /** The seat's usage account, for a launch-time quota status line. */
+  readonly account?: string | undefined;
 }
 
 /** The agent identity available after it accepts its task. */

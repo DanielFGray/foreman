@@ -123,7 +123,7 @@ describe("Repository", () => {
 
     // An edit elsewhere is the operator's business, and it survives the landing.
     await writeFile(join(directory, "scratch.md"), "still editing\n");
-    expect(await merge(directory, "reviewed")).toEqual({ _tag: "Merged", verified: false });
+    expect(await merge(directory, "reviewed")).toMatchObject({ _tag: "Merged", verified: false });
     expect(await Bun.file(join(directory, "reviewed.txt")).text()).toBe("approved\n");
     expect(await Bun.file(join(directory, "scratch.md")).text()).toBe("still editing\n");
   });
@@ -163,7 +163,7 @@ describe("Repository", () => {
     await git("commit", "-qm", "elsewhere");
     await git("checkout", "-q", base);
 
-    expect(await merge(directory, "elsewhere", `pwd > ${seen}`)).toEqual({
+    expect(await merge(directory, "elsewhere", `pwd > ${seen}`)).toMatchObject({
       _tag: "Merged",
       verified: true,
     });
@@ -179,7 +179,10 @@ describe("Repository", () => {
     await git("commit", "-qm", "harmless work");
     await git("checkout", "-q", base);
 
-    expect(await merge(directory, "harmless", "true")).toEqual({ _tag: "Merged", verified: true });
+    expect(await merge(directory, "harmless", "true")).toMatchObject({
+      _tag: "Merged",
+      verified: true,
+    });
     expect(await Bun.file(join(directory, "harmless.txt")).text()).toBe("fine\n");
   });
 
@@ -209,7 +212,7 @@ describe("Repository", () => {
           }),
       ),
     );
-    expect(landed).toEqual({ _tag: "Merged", verified: true });
+    expect(landed).toMatchObject({ _tag: "Merged", verified: true });
     expect(seen).toEqual([groundFor(directory)]);
     expect(await Bun.file(ran).exists()).toBe(false);
   });
@@ -274,7 +277,10 @@ describe("Repository", () => {
     await rm(join(directory, "target"));
     await git("commit", "-qam", "the target is green again");
 
-    expect(await merge(directory, "waiting", verify)).toEqual({ _tag: "Merged", verified: true });
+    expect(await merge(directory, "waiting", verify)).toMatchObject({
+      _tag: "Merged",
+      verified: true,
+    });
     expect(await Bun.file(join(directory, "waiting.txt")).text()).toBe("fine\n");
   });
 
@@ -370,7 +376,7 @@ describe("Repository", () => {
     await git("rm", "-q", "target");
     await git("commit", "-qm", "the target is green again");
     await git("checkout", "-q", base);
-    expect(await merge(directory, "makes-green", red("target"))).toEqual({
+    expect(await merge(directory, "makes-green", red("target"))).toMatchObject({
       _tag: "Merged",
       verified: true,
     });
@@ -469,7 +475,7 @@ describe("Repository", () => {
     await git("commit", "-qm", "counted work");
     await git("checkout", "-q", base);
 
-    expect(await merge(directory, "counted", count("true"))).toEqual({
+    expect(await merge(directory, "counted", count("true"))).toMatchObject({
       _tag: "Merged",
       verified: true,
     });
@@ -530,7 +536,7 @@ describe("Repository", () => {
     await git("commit", "-qm", "answers on the second run");
     await git("checkout", "-q", base);
 
-    expect(await merge(directory, "answered-second", command)).toEqual({
+    expect(await merge(directory, "answered-second", command)).toMatchObject({
       _tag: "Merged",
       verified: true,
     });
@@ -551,7 +557,10 @@ describe("Repository", () => {
     await git("commit", "-qm", "work landed once");
     await git("checkout", "-q", base);
 
-    expect(await merge(directory, "twice", "true")).toEqual({ _tag: "Merged", verified: true });
+    expect(await merge(directory, "twice", "true")).toMatchObject({
+      _tag: "Merged",
+      verified: true,
+    });
     const landed = (await git("rev-parse", "HEAD")).stdout.toString().trim();
 
     const sentinel = join(tmpdir(), `foreman-present-${process.pid}`);
@@ -599,7 +608,10 @@ describe("Repository", () => {
     await rm(verifying, { force: true });
     expect((await git("rev-parse", "HEAD")).stdout.toString().trim()).toBe(before);
 
-    expect(await merge(directory, "cut-off", "true")).toEqual({ _tag: "Merged", verified: true });
+    expect(await merge(directory, "cut-off", "true")).toMatchObject({
+      _tag: "Merged",
+      verified: true,
+    });
     expect(await Bun.file(join(directory, "cut-off.txt")).text()).toBe("fine\n");
   });
 
@@ -620,7 +632,7 @@ describe("Repository", () => {
     const admin = pointer.replace(/^gitdir: /, "").trim();
     await writeFile(join(admin, "index.lock"), "");
 
-    expect(await merge(directory, "locked-ground", "true")).toEqual({
+    expect(await merge(directory, "locked-ground", "true")).toMatchObject({
       _tag: "Merged",
       verified: true,
     });
@@ -645,10 +657,45 @@ describe("Repository", () => {
     });
 
     await rm(lock);
-    expect(await merge(directory, "locked-checkout", "true")).toEqual({
+    expect(await merge(directory, "locked-checkout", "true")).toMatchObject({
       _tag: "Merged",
       verified: true,
     });
+  });
+
+  // A landing interrupted after its merge answers `Present` the next time, so
+  // the move it made is read back from the target's reflog: the same commit
+  // and base `Merged` named, which a check after the land runs on and diffs
+  // from.
+  test("reads the move that brought a landed branch in from the target's reflog", async () => {
+    const base = (await git("branch", "--show-current")).stdout.toString().trim();
+    const rev = async (ref: string) => (await git("rev-parse", ref).text()).trim();
+    await git("checkout", "-qb", "foreman/ts-arrive");
+    await writeFile(join(directory, "arrive.txt"), "work\n");
+    await git("add", "arrive.txt");
+    await git("commit", "-qm", "work that arrives");
+    const approved = await rev("HEAD");
+    await git("checkout", "-q", base);
+
+    const landed = await merge(directory, "foreman/ts-arrive");
+    expect(landed).toMatchObject({ _tag: "Merged" });
+    expect(await merge(directory, "foreman/ts-arrive")).toEqual({ _tag: "Present" });
+    // The target moving on afterwards does not hide the move.
+    await writeFile(join(directory, "later.txt"), "later\n");
+    await git("add", "later.txt");
+    await git("commit", "-qm", "later work on the target");
+
+    const arrival = (commit: string) =>
+      run((repository) => repository.arrival(directory, "foreman/ts-arrive", commit));
+    expect(await arrival(approved)).toEqual(
+      landed._tag === "Merged" ? { commit: landed.commit, base: landed.base } : undefined,
+    );
+    expect(await arrival(approved)).toBeDefined();
+    // A commit the target held before its reflog began has no move on record.
+    expect(await arrival((await git("rev-list", "--max-parents=0", base).text()).trim())).toBe(
+      undefined,
+    );
+    await git("branch", "-D", "foreman/ts-arrive");
   });
 
   test("tells an untouched branch from one whose work already landed", async () => {
@@ -680,12 +727,17 @@ describe("Repository", () => {
     await git("add", "subject.txt");
     await git("commit", "-qm", "work for the subject");
     await git("checkout", "-q", base);
+    const before = (await git("rev-parse", "HEAD").text()).trim();
     const message = "Merge foreman/ts-subject: name the landing merge commit";
-    expect(await merge(directory, "foreman/ts-subject", undefined, message)).toEqual({
-      _tag: "Merged",
-      verified: false,
-    });
+    const landed = await merge(directory, "foreman/ts-subject", undefined, message);
+    expect(landed).toMatchObject({ _tag: "Merged", verified: false });
     expect((await git("log", "-1", "--format=%s").text()).trim()).toBe(message);
+    // The landing names the commit the target now stands at, the merge commit,
+    // and the commit it stood at before, which a check after the land diffs from.
+    expect(landed._tag === "Merged" && landed.commit).toBe(
+      (await git("rev-parse", "HEAD").text()).trim(),
+    );
+    expect(landed._tag === "Merged" && landed.base).toBe(before);
     // Left behind, the branch would join the listing the next assertions make.
     await git("branch", "-D", "foreman/ts-subject");
 
@@ -936,7 +988,7 @@ describe("Repository landing a branch that changes what setup installs", () => {
       await sh("checkout", "-q", "trunk");
 
       const verify = "test ! -f needs.txt || cmp -s needs.txt installed.txt";
-      expect(await merge(here, "adds-a-package", verify)).toEqual({
+      expect(await merge(here, "adds-a-package", verify)).toMatchObject({
         _tag: "Merged",
         verified: true,
       });
@@ -1070,7 +1122,7 @@ describe("Repository's git", () => {
       await at("commit", "-qm", "work");
       await at("checkout", "-q", "main");
 
-      expect(await merge(here, "work")).toEqual({ _tag: "Merged", verified: false });
+      expect(await merge(here, "work")).toMatchObject({ _tag: "Merged", verified: false });
       expect((await at("log", "-1", "--format=%ce")).stdout.toString().trim()).toBe(
         "operator@test",
       );
@@ -1171,7 +1223,7 @@ describe("Repository in branch mode", () => {
         },
       ]);
 
-      expect(await repo.merge()).toEqual({ _tag: "Merged", verified: false });
+      expect(await repo.merge()).toMatchObject({ _tag: "Merged", verified: false });
       expect(await head()).toBe("trunk");
       expect(await repo.isFree()).toEqual(clean);
       expect((await sh("log", "-1", "--format=%s")).stdout.toString().trim()).toBe(`Merge ${task}`);
@@ -1434,7 +1486,7 @@ describe("Repository landing by fast-forward", () => {
     const work = await out("rev-parse", task);
     expect(await branchOf(here)).toMatchObject({ merged: false, empty: false });
 
-    expect(await land(here)).toEqual({ _tag: "Merged", verified: false });
+    expect(await land(here)).toMatchObject({ _tag: "Merged", verified: false });
     expect(await out("rev-parse", "HEAD")).toBe(work);
     // The branch that landed by fast-forward holds work, though its tip sits
     // on the trunk's first-parent line.
@@ -1448,7 +1500,7 @@ describe("Repository landing by fast-forward", () => {
     await sh("add", "b.txt");
     await sh("commit", "-qm", "work");
     await sh("checkout", "-q", "trunk");
-    expect(await land(here)).toEqual({ _tag: "Merged", verified: false });
+    expect(await land(here)).toMatchObject({ _tag: "Merged", verified: false });
     await rm(join(here, ".git", "logs", "refs", "heads", "foreman"), {
       recursive: true,
       force: true,
@@ -1682,7 +1734,7 @@ describe("Repository landing onto a named branch", () => {
     const develop = await out(here, "rev-parse", "develop");
     const work = await out(here, "rev-parse", task);
 
-    expect(await land(here)).toEqual({ _tag: "Merged", verified: false });
+    expect(await land(here)).toMatchObject({ _tag: "Merged", verified: false });
     expect(await out(here, "rev-parse", "develop^1")).toBe(develop);
     expect(await out(here, "rev-parse", "develop^2")).toBe(work);
     expect(await out(here, "rev-parse", "HEAD")).toBe(head);
@@ -1716,7 +1768,7 @@ describe("Repository landing onto a named branch", () => {
   test("lands onto the branch the checkout has out by fast-forwarding the checkout, as before", async () => {
     const { root, here, out } = await checkout("trunk");
     const work = await out(here, "rev-parse", task);
-    expect(await land(here)).toEqual({ _tag: "Merged", verified: false });
+    expect(await land(here)).toMatchObject({ _tag: "Merged", verified: false });
     expect(await out(here, "rev-parse", "HEAD^2")).toBe(work);
     expect(await Bun.file(join(here, "b.txt")).text()).toBe("b\n");
     expect(await out(here, "status", "--porcelain")).toBe("");
@@ -1747,7 +1799,7 @@ describe("Repository landing onto a named branch", () => {
     const other = join(root, "develop");
     await sh(here, "worktree", "add", "-q", other, "develop");
     const work = await out(here, "rev-parse", task);
-    expect(await land(here)).toEqual({ _tag: "Merged", verified: false });
+    expect(await land(here)).toMatchObject({ _tag: "Merged", verified: false });
     expect(await out(other, "rev-parse", "HEAD^2")).toBe(work);
     // The worktree's files follow its branch, as a moved ref alone would not do.
     expect(await out(other, "status", "--porcelain")).toBe("");
@@ -1779,7 +1831,7 @@ describe("Repository landing onto a named branch", () => {
     const trunk = await out(here, "rev-parse", "trunk");
     await sh(here, "checkout", "-q", "develop");
     const develop = await out(here, "rev-parse", "develop");
-    expect(await land(here)).toEqual({ _tag: "Merged", verified: false });
+    expect(await land(here)).toMatchObject({ _tag: "Merged", verified: false });
     expect(await out(here, "rev-parse", "trunk^1")).toBe(trunk);
     expect(await out(here, "rev-parse", "develop")).toBe(develop);
     await rm(root, { recursive: true, force: true });

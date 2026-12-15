@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   Console,
+  Clock,
   DateTime,
   Duration,
   Effect,
@@ -50,7 +51,7 @@ import { store, RED_TARGET_LABEL, type Run } from "tasks";
 import { type AgentRun, Prompts } from "./prompt.ts";
 import { Machine } from "./machine.ts";
 import type { Power } from "./power-view.ts";
-import { Quota } from "./quota.ts";
+import { Quota, QuotaError } from "./quota.ts";
 import {
   Repository,
   type Branch,
@@ -73,7 +74,13 @@ import {
 import { authorFor, type Ladder } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
 import { pipelineCommand } from "./pipeline-command.ts";
-import { type AgentNode, type Pipeline, type PipelineNode, place } from "./pipeline.ts";
+import {
+  type AgentNode,
+  LANDED_EXIT,
+  type Pipeline,
+  type PipelineNode,
+  place,
+} from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { traceOf, type TraceEvent } from "./pipeline-trace.ts";
 import { registryOf, scratchStore, spendsUnder } from "./scratch-store.ts";
@@ -310,7 +317,14 @@ class World {
   /** The branch every `open` was told its task lands on, in order. */
   readonly ontos: Array<string | undefined> = [];
   /** What a landing answers: one verdict for every commit, or one per approved commit. */
-  landing: Landing | ((commit: string) => Landing) = { _tag: "Merged", verified: false };
+  landing: Landing | ((commit: string) => Landing) = {
+    _tag: "Merged",
+    commit: "m1",
+    base: "t0",
+    verified: false,
+  };
+  /** The target move a reflog shows bringing a commit in, for every commit asked about. */
+  arrived: { readonly commit: string; readonly base: string } | undefined = undefined;
   /** What every check block's command answers. */
   checking: Checked = { _tag: "Passed", verified: true };
   /** The commit and command of every check run, in order. */
@@ -706,6 +720,7 @@ class World {
         this.dirty.delete(directory);
       }),
     base: () => Effect.succeed("base"),
+    arrival: () => Effect.sync(() => this.arrived),
     commitsSince: () => Effect.succeed<number | undefined>(this.trunkMoved),
     catchUp: (worktree: string) =>
       this.write("repository.catchUp", () => {
@@ -1694,7 +1709,7 @@ describe("Dispatcher tick", () => {
         yield* dispatcher.tick;
         yield* dispatcher.tick;
         const held = yield* SubscriptionRef.get(dispatcher.state);
-        world.landing = { _tag: "Merged", verified: false };
+        world.landing = { _tag: "Merged", commit: "m1", base: "t0", verified: false };
         yield* dispatcher.tick;
         const status = world.tasks.get(task.id)?.status;
         yield* dispatcher.tick;
@@ -1755,7 +1770,12 @@ describe("Dispatcher tick", () => {
         const proofsWhileRed = world.merged.length;
         // The target moves and reads green: the held landings are proved again and land.
         world.movedTips.set(TRUNK, "t2");
-        world.landing = { _tag: "Merged", verified: true } satisfies Landing;
+        world.landing = {
+          _tag: "Merged",
+          commit: "m1",
+          base: "t0",
+          verified: true,
+        } satisfies Landing;
         yield* dispatcher.tick;
         const statuses = [first, second].map((task) => world.tasks.get(task.id)?.status);
         yield* dispatcher.tick;
@@ -1805,7 +1825,7 @@ describe("Dispatcher tick", () => {
       // `merged` holds the proofs made before this one.
       world.landing = () =>
         greenAfterFirst && world.merged.length > 0
-          ? { _tag: "Merged", verified: true }
+          ? { _tag: "Merged", commit: "m1", base: "t0", verified: true }
           : redAt("t1");
       const heldStatus = await Effect.runPromise(
         Effect.gen(function* () {
@@ -1905,9 +1925,11 @@ describe("Dispatcher tick", () => {
     world.landing = (commit) => {
       if (commit === "f1") {
         world.movedTips.set(TRUNK, "t2");
-        return { _tag: "Merged", verified: true };
+        return { _tag: "Merged", commit: "m1", base: "t0", verified: true };
       }
-      return world.movedTips.get(TRUNK) === "t2" ? { _tag: "Merged", verified: true } : redAt("t1");
+      return world.movedTips.get(TRUNK) === "t2"
+        ? { _tag: "Merged", commit: "m1", base: "t0", verified: true }
+        : redAt("t1");
     };
     const { state, statuses } = await Effect.runPromise(
       Effect.gen(function* () {
@@ -2988,21 +3010,24 @@ describe("a spent account and the reviewers", () => {
   const layerFor = (world: World, spent: ReadonlyArray<string>) =>
     layerOn(world, quotaSpending(spent));
 
-  const layerOn = (world: World, quota: Layer.Layer<Quota>) =>
+  const layerOn = (
+    world: World,
+    quota: Layer.Layer<Quota>,
+    seats = seatsLayer(
+      [
+        testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
+        testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" }),
+      ],
+      [
+        testReviewer("cheap", { harness: "opencode", model: "openai/gpt" }),
+        testReviewer("dear", { harness: "opencode", model: "anthropic/claude" }),
+      ],
+    ),
+  ) =>
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
-        // One reviewer on each account; "cheap" shares the author's model.
-        seatsLayer(
-          [
-            testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
-            testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" }),
-          ],
-          [
-            testReviewer("cheap", { harness: "opencode", model: "openai/gpt" }),
-            testReviewer("dear", { harness: "opencode", model: "anthropic/claude" }),
-          ],
-        ),
+        seats,
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
         Layer.succeed(Tracker, world.tracker),
@@ -3323,6 +3348,154 @@ describe("a spent account and the reviewers", () => {
 
       expect(world.spawned).toEqual([]);
     });
+
+    test("an author-enabled free peer takes the same-level slot from Go while Go is on break", async () => {
+      const world = new World(item("ts-go-break-free-peer", "open", []));
+      const peers: Ladder = [
+        testRung("go", { harness: "opencode", model: "opencode-go/paid-model", level: 0 }),
+        testRung("free", {
+          harness: "opencode",
+          model: "opencode/free-model",
+          level: 0,
+          unmetered: true,
+        }),
+      ];
+      const quota = weekAt(Date.now, sinceStart(58, 0.23), ["opencode go"]);
+
+      expect(peers.map(({ author }) => author)).toEqual([true, true]);
+      usePolicy({ ...ALLOWED, slots: 1, queue: ["ts-go-break-free-peer"] });
+      const state = await Effect.runPromise(
+        Effect.gen(function* () {
+          const dispatcher = yield* Dispatcher;
+          yield* dispatcher.tick;
+          return yield* SubscriptionRef.get(dispatcher.state);
+        }).pipe(Effect.provide(layerOn(world, quota, seatsLayer(peers)))),
+      );
+
+      expect(world.spawned).toEqual([["ts-go-break-free-peer", "author"]]);
+      expect(authoredBy(world.tasks.get("ts-go-break-free-peer")!)).toBe("free");
+      expect(
+        state.providers.find(({ account }) => account === "opencode go")?.onBreak,
+      ).toBeDefined();
+    });
+
+    test("repeated 429 readings preserve an active break until reset, then dispatch that rung", async () => {
+      const task = item("ts-retry-break", "open", []);
+      const world = new World(task);
+      const peers: Ladder = [
+        testRung("codex-luna", { harness: "codex", model: "openai/gpt", level: 2 }),
+        testRung("haiku", { harness: "claude", model: "anthropic/claude-haiku", level: 2 }),
+      ];
+      const startAt = Date.parse("2026-12-15T15:00:00Z");
+      const breakEnd = startAt + 60_000;
+      const windowStart = breakEnd - (WEEK * 20) / 100;
+      const resetsAt = windowStart + WEEK;
+      let anthropicReads = 0;
+      const quota = Layer.succeed(Quota, {
+        usage: (spends: Spends) =>
+          Effect.gen(function* () {
+            const account = spendsName(spends);
+            const now = yield* Clock.currentTimeMillis;
+            if (account === "anthropic subscription") {
+              anthropicReads += 1;
+              if (anthropicReads > 1 && now < breakEnd) {
+                return yield* Effect.fail(
+                  new QuotaError({
+                    account,
+                    detail: "429 rate limited",
+                    permanent: false,
+                  }),
+                );
+              }
+              return {
+                account,
+                plan: undefined,
+                allowances:
+                  now >= breakEnd
+                    ? [
+                        {
+                          window: "seven_day",
+                          usedPercent: 0,
+                          minutes: WEEK / 60_000,
+                          resetsAt: new Date(resetsAt),
+                        },
+                      ]
+                    : [
+                        {
+                          window: "seven_day",
+                          usedPercent: 20,
+                          minutes: WEEK / 60_000,
+                          resetsAt: new Date(resetsAt),
+                        },
+                      ],
+              };
+            }
+            return {
+              account,
+              plan: undefined,
+              allowances:
+                account === "openai subscription"
+                  ? [
+                      {
+                        window: "weekly",
+                        usedPercent: 100,
+                        resetsAt: new Date("2036-01-01T00:00:00Z"),
+                      },
+                    ]
+                  : [],
+            };
+          }),
+      });
+
+      usePolicy({ ...ALLOWED, slots: 1 });
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(startAt);
+          const dispatcher = yield* Dispatcher;
+          yield* dispatcher.tick;
+          let state = yield* SubscriptionRef.get(dispatcher.state);
+          expect(world.spawned).toEqual([]);
+          expect(
+            state.providers
+              .find(({ account }) => account === "anthropic subscription")
+              ?.onBreak?.until.getTime(),
+          ).toBe(breakEnd);
+          expect(
+            state.providers.find(({ account }) => account === "anthropic subscription")?.unreadable,
+          ).toBeUndefined();
+
+          for (const advance of [20_000, 20_000, 19_000]) {
+            yield* TestClock.adjust(Duration.millis(advance));
+            yield* dispatcher.tick;
+            state = yield* SubscriptionRef.get(dispatcher.state);
+            expect(world.spawned).toEqual([]);
+            expect(
+              state.providers
+                .find(({ account }) => account === "anthropic subscription")
+                ?.onBreak?.until.getTime(),
+            ).toBe(breakEnd);
+            expect(
+              state.providers.find(({ account }) => account === "anthropic subscription")
+                ?.unreadable,
+            ).toBe("429 rate limited");
+          }
+
+          yield* TestClock.adjust(Duration.seconds(1));
+          yield* dispatcher.tick;
+          state = yield* SubscriptionRef.get(dispatcher.state);
+          return state;
+        }).pipe(
+          Effect.provide(Layer.merge(layerOn(world, quota, seatsLayer(peers)), TestClock.layer())),
+        ),
+      );
+
+      expect(anthropicReads).toBe(5);
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+      expect(authoredBy(world.tasks.get(task.id)!)).toBe("haiku");
+      expect(
+        result.providers.find(({ account }) => account === "anthropic subscription")?.onBreak,
+      ).toBeUndefined();
+    });
   });
 
   test("dispatches nothing for a task every rung has failed", async () => {
@@ -3482,7 +3655,7 @@ describe("a usage wall", () => {
     const walled = world.tasks.get("ts-walled")!;
     expect(world.commits).toHaveLength(1);
     expect(world.commits[0]).toContain("stopped on a usage limit before verifying");
-    expect(walledBy(walled, seats)).toEqual(["opencode zen"]);
+    expect(walledBy(walled, seats)).toEqual([{ _tag: "Account", account: "opencode zen" }]);
     expect(attemptsOf(walled, ["free"])).toBe(0);
     expect(failuresOf(walled)).toEqual([]);
     expect(world.tasks.get("ts-walled")?.runs[0]).toMatchObject({
@@ -3494,6 +3667,69 @@ describe("a usage wall", () => {
     // dispatched onto the rung on the other account.
     expect(authoredBy(world.tasks.get("ts-walled")!)).toBe("dear");
     expect(world.spawned).toContainEqual(["ts-walled", "author"]);
+  });
+
+  test("a free workspace wall leaves the Go model available in the same tick", async () => {
+    const freeModels: Ladder = [
+      { ...ladder[0]!, unmetered: true },
+      {
+        ...ladder[0]!,
+        name: "free-next",
+        model: "opencode/another-free-model",
+        level: 1,
+        unmetered: true,
+      },
+      {
+        ...ladder[1]!,
+        name: "go",
+        harness: "opencode",
+        model: "opencode-go/paid-model",
+        spends: spendsUnder("opencode", "opencode-go/paid-model"),
+        level: 2,
+      },
+    ];
+    const task = item("ts-free-sibling", "in_progress", [], "test", [authorRun("free")]);
+    const world = new World(task);
+    expect(freeModels.every(({ author }) => author)).toBe(true);
+    world.workers.set(task.id, {
+      ...worker(task.id, "author", "settled"),
+      repository: "/build/test",
+    });
+    world.screens.set(task.id, "Free usage limit reached. Connect a provider");
+    const layerForFreeModels = (current: World) =>
+      Layer.provideMerge(
+        Dispatcher.Default,
+        Layer.mergeAll(
+          seatsLayer(freeModels, reviewers),
+          Layer.succeed(Fleet, current.fleet),
+          Layer.succeed(Records, current.records),
+          Layer.succeed(Tracker, current.tracker),
+          Layer.succeed(Repository, current.repository),
+          current.github,
+          Layer.succeed(Quota, {
+            usage: (spends: Spends) =>
+              Effect.succeed({ account: spendsName(spends), plan: undefined, allowances: [] }),
+          }),
+          fakeMachine,
+          prompts,
+          BunServices.layer,
+        ),
+      );
+
+    usePolicy({ ...ALLOWED, slots: 1 });
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) => dispatcher.tick).pipe(
+        Effect.provide(layerForFreeModels(world)),
+      ),
+    );
+
+    expect(authoredBy(world.tasks.get(task.id)!)).toBe("go");
+    expect(failuresOf(world.tasks.get(task.id)!)).toEqual([]);
+    expect(attemptsOf(world.tasks.get(task.id)!, ["free", "free-next"])).toBe(0);
+    expect(walledBy(world.tasks.get(task.id)!, { ladder: freeModels, reviewers })).toEqual([
+      { _tag: "Workspace", account: "opencode zen" },
+    ]);
+    expect(world.spawned).toContainEqual([task.id, "author"]);
   });
 
   test("hands a review to another account without recording a reviewer failure", async () => {
@@ -3519,7 +3755,7 @@ describe("a usage wall", () => {
 
     const found = world.tasks.get(task.id);
     expect(found?.status).toBe("in_progress");
-    expect(walledBy(found!, seats)).toEqual(["opencode zen"]);
+    expect(walledBy(found!, seats)).toEqual([{ _tag: "Account", account: "opencode zen" }]);
     expect(found?.runs.some((run) => Option.contains(run.ending, "stopped"))).toBe(false);
     expect(reviewerOf(world, task.id)).toBe("dear");
   });
@@ -3534,7 +3770,9 @@ describe("a usage wall", () => {
     await tick(world);
 
     expect(world.commits).toHaveLength(0);
-    expect(walledBy(world.tasks.get("ts-walled-clean")!, seats)).toEqual(["opencode zen"]);
+    expect(walledBy(world.tasks.get("ts-walled-clean")!, seats)).toEqual([
+      { _tag: "Account", account: "opencode zen" },
+    ]);
   });
 
   test("a stop with no wall text on its screen goes through the retry path as before", async () => {
@@ -3579,7 +3817,7 @@ describe("a usage wall", () => {
 
     const walled = world.tasks.get("ts-reported")!;
     expect(walled.runs[0]).toMatchObject({ open: false, ending: Option.some("walled") });
-    expect(walledBy(walled, seats)).toEqual(["opencode zen"]);
+    expect(walledBy(walled, seats)).toEqual([{ _tag: "Account", account: "opencode zen" }]);
     expect(attemptsOf(walled, ["free"])).toBe(0);
     expect(world.logs.map(([, message]) => message).join("\n")).toContain(
       "provider.free-limit: Free usage limit reached",
@@ -5377,6 +5615,42 @@ describe("a drawn pipeline", () => {
     expect(world.spawned).toEqual([]);
   });
 
+  test("a claimed task whose exit leads to a park block is parked once", async () => {
+    draw(
+      withAuthor((author) => [
+        // A claim must pass a review before a park, so only `done` is checked.
+        {
+          ...author,
+          exits: author.exits.map((exit) =>
+            exit.name === "done" ? { ...exit, to: "lint-gate" } : exit,
+          ),
+        },
+        { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
+        {
+          kind: "command",
+          id: "lint",
+          of: "check",
+          set: { command: "bun run lint" },
+          exits: [
+            { id: "passed", name: "passed", to: "review-gate" },
+            { id: "failed", name: "failed", to: "operator" },
+          ],
+        },
+        { kind: "park", id: "operator" },
+      ]),
+    );
+    const world = handedOver("ts-to-park");
+    world.checking = { _tag: "Failed", output: "lint: 3 problems" };
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    const task = world.tasks.get("ts-to-park");
+    expect(task?.parked).toBeDefined();
+    expect(world.writes.filter((write) => write === "records.park")).toHaveLength(1);
+    expect(world.spawned).toEqual([]);
+  });
+
   describe("with a check after the author", () => {
     beforeEach(() =>
       draw(
@@ -5458,6 +5732,221 @@ describe("a drawn pipeline", () => {
       await tick(world);
       expect(world.checked).toHaveLength(2);
     });
+  });
+});
+
+describe("a route that goes on past its land", () => {
+  const drawn = join(policies, "pipelines.json");
+  afterEach(() => rmSync(drawn, { force: true }));
+
+  /** The worktree example, its land going on to a smoke check, then a done or a park. */
+  const drawOnward = () =>
+    writeFileSync(
+      drawn,
+      JSON.stringify({
+        pipelines: {
+          test: {
+            nodes: [
+              ...EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
+                node.kind === "land" ? { ...node, exits: [{ ...LANDED_EXIT, to: "smoke" }] } : node,
+              ),
+              {
+                kind: "command",
+                id: "smoke",
+                of: "check",
+                set: { command: "bun run smoke" },
+                exits: [
+                  { id: "passed", name: "passed", to: "finished" },
+                  { id: "failed", name: "failed", to: "held" },
+                ],
+              },
+              { kind: "done", id: "finished" },
+              { kind: "park", id: "held" },
+            ],
+          },
+        },
+      }),
+    );
+
+  /**
+   * A task its reviewer approved on c1, its branch's tip, which lands as the
+   * merge m1 onto t0. The fake merge leaves the branch as it found it, so the
+   * landing answer marks it merged, as git would read it after: an unmerged
+   * branch of a done task is work `recover` claims back.
+   */
+  const approved = (id: string) => {
+    const world = new World(
+      item(id, "in_progress", [], "test", [
+        authorDone("cheap"),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]),
+    );
+    world.branches.set(`foreman/${id}`, {
+      branch: `foreman/${id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    world.landing = () => {
+      const branch = world.branches.get(`foreman/${id}`);
+      if (branch !== undefined) world.branches.set(branch.branch, { ...branch, merged: true });
+      return { _tag: "Merged", commit: "m1", base: "t0", verified: true };
+    };
+    return world;
+  };
+  const completions = (world: World) => world.rows.filter((row) => row.move === "complete");
+
+  test("the landed commit is checked once, and the task completes once at the done after it", async () => {
+    drawOnward();
+    const world = approved("ts-onward");
+    await tick(world);
+
+    const landed = world.tasks.get("ts-onward");
+    expect(world.merged).toEqual(["c1"]);
+    expect(landed?.status).toBe("in_progress");
+    expect(landed?.runs.find((run) => run.role === "land")).toMatchObject({
+      node: Option.some("land"),
+      commit: Option.some("m1"),
+      base: Option.some("t0"),
+      ending: Option.some("landed"),
+    });
+    expect(world.closed).toEqual(["ts-onward"]);
+
+    // The branch is not what the rest of the route reads: a pull-request
+    // landing drops it at once, and the sweep may prune it.
+    world.branches.delete("foreman/ts-onward");
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    // The check judged the landed commit against the target before the landing.
+    expect(world.checked).toEqual([["m1", "bun run smoke"]]);
+    expect(world.checkBases).toEqual(["t0"]);
+    expect(world.tasks.get("ts-onward")?.status).toBe("done");
+    expect(completions(world)).toHaveLength(1);
+    expect(world.merged).toEqual(["c1"]);
+    expect(world.spawned).toEqual([]);
+  });
+
+  test("a failed check after the land parks the task, and lands nothing again", async () => {
+    drawOnward();
+    const world = approved("ts-smoky");
+    world.checking = { _tag: "Failed", output: "smoke: 502 from /health" };
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    const task = world.tasks.get("ts-smoky");
+    expect(task?.parked).toBeDefined();
+    expect(world.writes.filter((write) => write === "records.park")).toHaveLength(1);
+    expect(world.checked).toEqual([["m1", "bun run smoke"]]);
+    expect(world.merged).toEqual(["c1"]);
+    expect(completions(world)).toEqual([]);
+  });
+
+  // A landing interrupted after its merge finds the commits already in the
+  // target next time. The branch tip is no landed commit, and the commits it
+  // started from hold the same work, so the land run names the move the
+  // target's reflog records: the merge and the tip before it.
+  test("an interrupted landing writes the move its target's reflog records", async () => {
+    drawOnward();
+    const world = approved("ts-resumed");
+    world.landing = () => {
+      world.branches.set("foreman/ts-resumed", {
+        ...world.branches.get("foreman/ts-resumed")!,
+        merged: true,
+      });
+      return { _tag: "Present" };
+    };
+    world.arrived = { commit: "m1", base: "t0" };
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    const task = world.tasks.get("ts-resumed");
+    expect(task?.runs.find((run) => run.role === "land")).toMatchObject({
+      commit: Option.some("m1"),
+      base: Option.some("t0"),
+    });
+    expect(world.checked).toEqual([["m1", "bun run smoke"]]);
+    expect(world.checkBases).toEqual(["t0"]);
+    expect(task?.status).toBe("done");
+    expect(completions(world)).toHaveLength(1);
+  });
+
+  test("an interrupted landing whose move the reflog lost holds, and completes nothing", async () => {
+    drawOnward();
+    const world = approved("ts-lost");
+    world.landing = { _tag: "Present" };
+    const holds = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        yield* dispatcher.tick;
+        yield* dispatcher.tick;
+        return (yield* SubscriptionRef.get(dispatcher.state)).landingHolds;
+      }).pipe(Effect.provide(layerFor(world))),
+    );
+
+    expect(holds.get("ts-lost")).toContain("does not record the move");
+    const task = world.tasks.get("ts-lost");
+    expect(task?.status).toBe("in_progress");
+    expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
+    expect(world.checked).toEqual([]);
+    expect(completions(world)).toEqual([]);
+  });
+
+  // A confirmed claim brought nothing into the target, so there is no landing
+  // for the blocks after the land to check: the task completes there.
+  test("a confirmed claim completes at a land that goes on, and writes no land run", async () => {
+    drawOnward();
+    const world = new World(
+      item("ts-claimed", "in_progress", [], "test", [
+        authorRun("cheap", { open: false, ending: "already-done" }),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]),
+    );
+    world.landing = { _tag: "Present" };
+    world.arrived = { commit: "m1", base: "t0" };
+    world.branches.set("foreman/ts-claimed", {
+      branch: "foreman/ts-claimed",
+      merged: true,
+      empty: true,
+      stale: undefined,
+      tip: "c1",
+    });
+    await tick(world);
+
+    const task = world.tasks.get("ts-claimed");
+    expect(task?.status).toBe("done");
+    expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
+    expect(world.checked).toEqual([]);
+  });
+
+  test("a land with no exits completes its task at the landing and writes no land run", async () => {
+    writeFileSync(drawn, JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.worktree } }));
+    const world = approved("ts-ends");
+    await tick(world);
+
+    const task = world.tasks.get("ts-ends");
+    expect(task?.status).toBe("done");
+    expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
+    expect(completions(world)).toHaveLength(1);
+  });
+
+  test("a land that declares an empty exit list ends its route like one with none", async () => {
+    const pipeline = EXAMPLE_PIPELINES.worktree;
+    const nodes = pipeline.nodes.map((node) =>
+      node.kind === "land" ? { ...node, exits: [] } : node,
+    );
+    writeFileSync(drawn, JSON.stringify({ pipelines: { test: { ...pipeline, nodes } } }));
+    const world = approved("ts-empty");
+    await tick(world);
+
+    const task = world.tasks.get("ts-empty");
+    expect(task?.status).toBe("done");
+    expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
+    expect(completions(world)).toHaveLength(1);
   });
 });
 
@@ -5659,7 +6148,8 @@ describe("foreman pipeline trace", () => {
   const OUTCOMES: Record<string, (world: World) => void> = {
     passed: (world) => (world.checking = { _tag: "Passed", verified: true }),
     failed: (world) => (world.checking = { _tag: "Failed", output: "lint: 3 problems" }),
-    landed: (world) => (world.landing = { _tag: "Merged", verified: true }),
+    landed: (world) =>
+      (world.landing = { _tag: "Merged", commit: "m1", base: "t0", verified: true }),
   };
 
   /**

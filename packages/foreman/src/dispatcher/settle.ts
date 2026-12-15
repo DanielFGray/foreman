@@ -2,9 +2,16 @@ import { DateTime, Effect, Match, Metric, Option } from "effect";
 import { Settings } from "../config.ts";
 import { type PerRole, taskWalls } from "../agent-rung.ts";
 import { Fleet, labelFor, type AgentRole, type Worker } from "../fleet.ts";
-import { accountOf, authorFor, type Seat, rungsOn } from "../ladder.ts";
+import {
+  authorFor,
+  type Seat,
+  type UsageWallScope,
+  seatsOnWall,
+  usageWallLabel,
+  usageWallScopeOf,
+} from "../ladder.ts";
 import { type Seats, seatOf } from "../reviewers.ts";
-import { hitWall, wallAccountOf } from "../harness.ts";
+import { hitWall, wallTargetOf } from "../harness.ts";
 import { isOnboarding, diagnosticIntent, failuresOf, type Item, Records } from "../records.ts";
 import { type Pipeline, QUEUE, isUnderReview, place } from "../pipeline.ts";
 import { phaseOf } from "../task-phase.ts";
@@ -60,13 +67,13 @@ export const makeSettle = Effect.gen(function* () {
   ): Effect.Effect<Option.Option<UsageWall>> => {
     const reported = reportedWall(task, role);
     if (reported !== undefined)
-      return Effect.succeed(Option.some({ provider: accountOf(rung), text: reported }));
-    const provider = wallAccountOf(rung);
-    if (provider === undefined) return Effect.succeed(Option.none());
+      return Effect.succeedSome({ scope: usageWallScopeOf(rung), text: reported });
+    const scope = wallTargetOf(rung);
+    if (scope === undefined) return Effect.succeedNone;
     return fleet.screen(worker, role, WALL_READ_LINES).pipe(
       Effect.map((screen) =>
         Option.flatMap(screen, (text) => hitWall(rung.harness, text)).pipe(
-          Option.map((wallText) => ({ provider, text: wallText })),
+          Option.map((wallText) => ({ scope, text: wallText })),
         ),
       ),
       Effect.catch((error) =>
@@ -119,7 +126,7 @@ export const makeSettle = Effect.gen(function* () {
         failuresOf(task),
         new Set([
           ...taskWalls(seats, task, walled).author,
-          ...rungsOn(seats.ladder, wall.provider),
+          ...seatsOnWall(seats.ladder, wall.scope).map((seat) => seat.name),
         ]),
         new Set(),
         new Map(),
@@ -131,11 +138,11 @@ export const makeSettle = Effect.gen(function* () {
           : next._tag === "Waiting"
             ? next.onBreak.length > 0 && breakEnd !== undefined
               ? `${next.onBreak.join(", ")} is on break until ${clockLabel(breakEnd)}, so the task waits in the queue`
-              : `no rung off ${wall.provider} has room, so the task waits in the queue`
-            : `every rung off ${wall.provider} has already failed it, so it is the operator's`;
+              : `no rung off ${usageWallLabel(wall.scope)} has room, so the task waits in the queue`
+            : `every rung off ${usageWallLabel(wall.scope)} has already failed it, so it is the operator's`;
       yield* tracker.log(
         task.id,
-        `foreman: the author stopped on ${wall.provider}'s usage wall ("${wall.text}"), which is not a failure of its rung. ${committed ? `Its uncommitted work is committed on ${labelFor(task.id)}.` : "It held no uncommitted work."} ${task.id} will not dispatch onto ${wall.provider} again: ${takeover}.`,
+        `foreman: the author stopped on ${usageWallLabel(wall.scope)}'s usage wall ("${wall.text}"), which is not a failure of its rung. ${committed ? `Its uncommitted work is committed on ${labelFor(task.id)}.` : "It held no uncommitted work."} ${task.id} will not dispatch onto ${usageWallLabel(wall.scope)} again: ${takeover}.`,
       );
     });
 
@@ -571,7 +578,7 @@ export const makeSettle = Effect.gen(function* () {
                     Effect.andThen(
                       tracker.log(
                         task.id,
-                        `foreman: reviewer ${reviewer} stopped on ${hit.provider}'s usage wall ("${hit.text}"), which is not a failure of its rung. ${task.id} stays in review and will not be read on ${hit.provider} again.`,
+                        `foreman: reviewer ${reviewer} stopped on ${usageWallLabel(hit.scope)}'s usage wall ("${hit.text}"), which is not a failure of its rung. ${task.id} stays in review and will not be read on ${usageWallLabel(hit.scope)} again.`,
                       ),
                     ),
                   ),
@@ -670,9 +677,9 @@ const runOutcomes = Metric.counter("foreman.run.outcomes", {
 /** History read above a stopped agent's screen when looking for a usage wall. */
 const WALL_READ_LINES = 40;
 
-/** The account a stopped author ran on, and the wall text its screen ended on. */
+/** The scope a stopped agent ran into, and the wall text its screen ended on. */
 interface UsageWall {
-  readonly provider: string;
+  readonly scope: UsageWallScope;
   readonly text: string;
 }
 
