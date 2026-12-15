@@ -318,9 +318,10 @@ const message = Argument.String("message").pipe(
  * tool, so one prompt serves every tracker.
  *
  * An agent's note about its own task lands while the run it was launched for
- * is open, or closed on an exit and not yet replaced (`refusalOf`); otherwise
- * the note is dropped, an audit line takes its place, and the command fails.
- * A note about another task is not the run's write and is never fenced.
+ * still makes a `log` write (`refusalOf`); otherwise the note is dropped, an
+ * audit line takes its place, and the command fails. The check and the write
+ * are one transaction (`Records.logFromRun`). A note about another task is
+ * not the run's write and is never fenced.
  */
 export const logCommand = Command.make("log", { id, message }, (args) =>
   Effect.gen(function* () {
