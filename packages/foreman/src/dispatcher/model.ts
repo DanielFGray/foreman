@@ -489,6 +489,8 @@ export interface DispatchState {
   readonly fallback?: ReadonlyArray<Item>;
   /** How many of this pass's slots fallback may fill. */
   readonly fallbackLimit?: number;
+  /** Fallback starts only when at least one account has spare allowance. */
+  readonly fallbackOnHold?: boolean;
   readonly held: ReadonlyArray<Held>;
   readonly review: ReadonlyArray<Pick<Active, "task" | "worker">>;
   readonly policy: Policy;
@@ -507,6 +509,12 @@ export interface DispatchState {
 
 /** What one tick would start, land and check. */
 export interface Plan {
+  /** Steps that reached the quota gate with all other start conditions met. */
+  readonly quotaHolds: ReadonlyArray<{
+    readonly task: Item;
+    readonly block: AgentNode | undefined;
+    readonly fallback: boolean;
+  }>;
   readonly reviewHolds: ReadonlyMap<string, string>;
   readonly dispatches: ReadonlyArray<PlannedDispatch>;
   readonly checks: ReadonlyArray<PlannedCheck>;

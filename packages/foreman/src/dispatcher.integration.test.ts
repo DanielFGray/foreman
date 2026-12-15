@@ -19,7 +19,7 @@ import {
 } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
-import { publishedOf } from "./published.ts";
+import { lastPublished, publishedOf, writePublished } from "./published.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Command } from "effect/cli";
 import { SqlClient } from "effect/sql";
@@ -1006,6 +1006,7 @@ const layerFor = (
   paths: Layer.Layer<Paths, PathsError> = Paths.layer,
   // The change signals `run` listens to. Silent, only its poll and wakes tick.
   signals: Layer.Layer<Signals> = Signals.silent,
+  quota = quotaSpending([]),
 ) =>
   Layer.provideMerge(
     Dispatcher.Default,
@@ -1016,7 +1017,7 @@ const layerFor = (
       Layer.succeed(Tracker, world.tracker),
       Layer.succeed(Repository, world.repository),
       world.github,
-      quotaSpending([]),
+      quota,
       fakeMachine,
       Layer.merge(promptText, paths),
       signals,
@@ -1038,28 +1039,6 @@ const exit = (world: World, id: string, name: string, role?: AgentRole) =>
   );
 
 describe("Dispatcher tick: idle fleet", () => {
-  test("an empty queue is published as idle and the operator is told once", async () => {
-    const world = new World();
-    // A grace of zero counts the idleness at once, so two empty ticks are enough.
-    const layer = layerFor(
-      world,
-      Layer.merge(
-        Layer.succeed(Settings, { ...testSettings(), idleGrace: 0 }),
-        registryOf([testRung("cheap")], [testReviewer("cheap")]),
-      ),
-    );
-    const state = await Effect.runPromise(
-      Dispatcher.use((dispatcher) =>
-        dispatcher.tick.pipe(
-          Effect.andThen(dispatcher.tick),
-          Effect.andThen(SubscriptionRef.get(dispatcher.state)),
-        ),
-      ).pipe(Effect.provide(layer)),
-    );
-    expect(state.idle?.why).toEqual({ _tag: "QueueEmpty" });
-    expect(world.notifications.filter((title) => title === "Fleet idle")).toHaveLength(1);
-  });
-
   /** Settings that count idleness at once, so each tick publishes it. */
   const instant = (world: World) =>
     layerFor(
@@ -1134,46 +1113,86 @@ describe("Dispatcher tick: idle fleet", () => {
     expect(world.spawned).toContainEqual(["ts-stale", "author"]);
   });
 
-  test("the notice repeats when the reason changes, and not when it stays", async () => {
-    const policyFile = () => process.env["FOREMAN_POLICY"] ?? "";
-    const write = (queue: ReadonlyArray<string>) =>
-      writeFileSync(
-        policyFile(),
-        JSON.stringify({
-          slots: 1,
-          fallback: 0,
-          queue,
-          projects: { test: { checkout: "/build/test" } },
-        }),
-      );
+  test("publishes one empty-queue row when the ten-minute grace expires", async () => {
     usePolicy({ slots: 1, fallback: 0 });
-    const world = new World({ ...item("ts-parked", "open", []), parked: "waits for a person" });
-    const told = () => world.notifications.filter((title) => title === "Fleet idle").length;
+    const path = join(policies, `idle-${written}.json`);
+    const world = new World();
     await Effect.runPromise(
       Dispatcher.use((dispatcher) =>
         Effect.gen(function* () {
-          yield* dispatcher.tick;
-          yield* dispatcher.tick;
-          expect(told()).toBe(1);
-          write(["ts-parked"]);
-          yield* dispatcher.tick;
-          expect(told()).toBe(2);
-          yield* dispatcher.tick;
-          expect(told()).toBe(2);
+          const tickAndPublish = Effect.gen(function* () {
+            yield* dispatcher.tick;
+            const state = yield* SubscriptionRef.get(dispatcher.state);
+            yield* writePublished(path, publishedOf(state, Option.some({ state: "running" })));
+            const reading = yield* lastPublished(path);
+            return reading.rows.filter((row) => row.view === "attention" && row.key === "idle");
+          });
+          yield* TestClock.setTime(now.getTime());
+          expect(yield* tickAndPublish).toEqual([]);
+          yield* TestClock.adjust(Duration.minutes(9));
+          expect(yield* tickAndPublish).toEqual([]);
+          yield* TestClock.adjust(Duration.minutes(1));
+          expect(yield* tickAndPublish).toMatchObject([{ label: "fleet idle  queue empty" }]);
+          expect(yield* tickAndPublish).toHaveLength(1);
         }),
-      ).pipe(Effect.provide(instant(world))),
+      ).pipe(Effect.provide(Layer.merge(layerFor(world), TestClock.layer()))),
     );
   });
 
-  test("the idleness is not published before the grace has passed", async () => {
-    const world = new World();
-    const state = await Effect.runPromise(
-      Dispatcher.use((dispatcher) =>
-        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
-      ).pipe(Effect.provide(layerFor(world))),
+  test("a red-target fix does not answer a separate parked entry", async () => {
+    usePolicy({
+      slots: 1,
+      fallback: 0,
+      queue: ["ts-parked"],
+      projects: { test: { paused: true } },
+    });
+    const world = new World(
+      { ...item("ts-parked", "open", []), parked: "waits for a person" },
+      item("ts-red", "open", [RED_TARGET_LABEL]),
     );
-    expect(state.idle).toBeUndefined();
-    expect(world.notifications).not.toContain("Fleet idle");
+    expect(await idleAfterFirstTick(world)).toEqual({ _tag: "NothingStartable", queued: 2 });
+  });
+
+  test("names only resets of seats that can start the queued task", async () => {
+    const cheap = testRung("cheap", { harness: "opencode", model: "openai/gpt" });
+    const dear = testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" });
+    const dearReset = new Date(now.getTime() + 2 * 3_600_000);
+    const world = new World({ ...item("ts-quota", "open", []), charges: [charged(cheap.name)] });
+    const seats = Layer.merge(
+      Layer.succeed(Settings, { ...testSettings(), idleGrace: 0 }),
+      registryOf([cheap, dear], []),
+    );
+    const read = (paused: boolean, unknownReset: boolean) => {
+      usePolicy({ slots: 1, fallback: 0, queue: ["ts-quota"], projects: { test: { paused } } });
+      const quota = Layer.succeed(Quota, {
+        usage: (spends: Spends) => {
+          const account = spendsName(spends);
+          const isDear = account === spendsName(dear.spends);
+          return Effect.succeed({
+            account,
+            plan: undefined,
+            allowances: [
+              {
+                window: "weekly",
+                usedPercent: 100,
+                resetsAt: isDear ? dearReset : new Date(now.getTime() + 3_600_000),
+              },
+              ...(isDear && unknownReset
+                ? [{ window: "monthly", usedPercent: 100, resetsAt: undefined }]
+                : []),
+            ],
+          });
+        },
+      });
+      return Effect.runPromise(
+        Dispatcher.use((dispatcher) =>
+          dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+        ).pipe(Effect.provide(layerFor(world, seats, Paths.layer, Signals.silent, quota))),
+      ).then((state) => state.idle?.why);
+    };
+    expect(await read(false, false)).toEqual({ _tag: "AllOnBreak", freesAt: dearReset });
+    expect(await read(false, true)).toEqual({ _tag: "AllOnBreak", freesAt: undefined });
+    expect(await read(true, false)).toEqual({ _tag: "NothingStartable", queued: 1 });
   });
 });
 

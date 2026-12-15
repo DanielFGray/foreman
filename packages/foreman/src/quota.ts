@@ -94,6 +94,8 @@ export interface Usage {
   readonly allowances: ReadonlyArray<Allowance>;
 }
 
+const spentWindow = (allowance: Allowance): boolean => allowance.usedPercent >= 100;
+
 /**
  * Whether this provider has room for another agent.
  *
@@ -101,8 +103,8 @@ export interface Usage {
  * next request meets, and a monthly allowance spent does not become spendable
  * because the rolling hour is empty.
  */
-export const exhausted = (usage: Usage): boolean =>
-  usage.allowances.some((allowance) => allowance.usedPercent >= 100);
+export const exhausted = (usage: Pick<Usage, "allowances">): boolean =>
+  usage.allowances.some(spentWindow);
 
 /** The share of a window every account may spend at once, before its clock is asked: the first burst is free. */
 export const PACE_FLOOR_PERCENT = 10;
@@ -173,7 +175,7 @@ export const breakOf = (usage: Usage, now: Date): Break | undefined => {
  * true; queued work still passes its own seat's gate.
  */
 export const quotaSpare = (
-  providers: ReadonlyArray<Usage & { readonly onBreak: Break | undefined }>,
+  providers: ReadonlyArray<Pick<Usage, "allowances"> & { readonly onBreak: Break | undefined }>,
 ): boolean => providers.some((provider) => !exhausted(provider) && provider.onBreak === undefined);
 
 /**
@@ -205,7 +207,10 @@ export const pacedSeats = (
  */
 export const walledSeats = (
   providers: ReadonlyArray<
-    Usage & { readonly rungs: ReadonlyArray<string>; readonly reviewers: ReadonlyArray<string> }
+    Pick<Usage, "allowances"> & {
+      readonly rungs: ReadonlyArray<string>;
+      readonly reviewers: ReadonlyArray<string>;
+    }
   >,
 ): PerRole<ReadonlySet<string>> => {
   const spent = providers.filter(exhausted);
@@ -338,14 +343,14 @@ export const cachedFor =
         );
   };
 
-/** When this provider next has room, or `undefined` if it already does. */
-export const freeAt = (usage: Usage): Date | undefined => {
-  const resets = usage.allowances
-    .filter((allowance) => allowance.usedPercent >= 100)
-    .map((allowance) => allowance.resetsAt)
-    .filter((at): at is Date => at !== undefined)
-    .map((at) => at.getTime());
-  return resets.length === 0 ? undefined : new Date(Math.max(...resets));
+/** The last spent window to reset, when every spent window has a known reset. */
+export const freeAt = (usage: Pick<Usage, "allowances">): Date | undefined => {
+  let latest: Date | undefined;
+  for (const { resetsAt } of usage.allowances.filter(spentWindow)) {
+    if (resetsAt === undefined) return undefined;
+    if (latest === undefined || resetsAt > latest) latest = resetsAt;
+  }
+  return latest;
 };
 
 export class QuotaError extends S.TaggedError<QuotaError>()("QuotaError", {

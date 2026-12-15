@@ -1,4 +1,7 @@
-import type { Allowance, Break } from "../quota.ts";
+import { activeBreak, freeAt, pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
+import { seatAt } from "../agent-rung.ts";
+import type { Seats } from "../reviewers.ts";
+import type { Plan, Provider } from "./model.ts";
 import { resetsLabel } from "../format.ts";
 
 /**
@@ -34,7 +37,7 @@ export interface IdleInput {
   /** Whether every account is spent or on break, so no work could start. */
   readonly noSpare: boolean;
   /** The earliest time an account that holds work back comes free, when one does. */
-  readonly freesAt: Date | undefined;
+  readonly freesAt: () => Date | undefined;
   /** A paused fleet starts nothing on purpose, so it is not idle. */
   readonly paused: boolean;
 }
@@ -55,39 +58,53 @@ export const idleOf = (input: IdleInput): Idleness | undefined => {
     return { _tag: "NothingStartable", queued: input.unresolved };
   }
   if (input.offered.length === 0) {
-    return input.noSpare ? { _tag: "AllOnBreak", freesAt: input.freesAt } : { _tag: "QueueEmpty" };
+    return input.noSpare
+      ? { _tag: "AllOnBreak", freesAt: input.freesAt() }
+      : { _tag: "QueueEmpty" };
   }
   const allOutOfQuota =
     input.unresolved === 0 && input.offered.every((id) => input.outOfQuota.has(id));
   return allOutOfQuota
-    ? { _tag: "AllOnBreak", freesAt: input.freesAt }
+    ? { _tag: "AllOnBreak", freesAt: input.freesAt() }
     : { _tag: "NothingStartable", queued: input.offered.length + input.unresolved };
 };
 
 /**
- * The earliest time an account that is spent or on break comes free: the end
- * of its break, or the latest reset among its spent windows. Nothing when no
- * account is held.
+ * Test each known quota change with the same seat selector as dispatch. A reset may
+ * make a reviewer available before a break ends, and a failed rung still cannot run.
  */
-export const freesAtOf = (
-  providers: ReadonlyArray<{
-    readonly allowances: ReadonlyArray<Allowance>;
-    readonly onBreak: Break | undefined;
-  }>,
+export const quotaFreesAt = (
+  providers: ReadonlyArray<Pick<Provider, "allowances" | "onBreak" | "rungs" | "reviewers">>,
+  seats: Seats,
+  holds: Plan["quotaHolds"],
 ): Date | undefined => {
-  const times = providers.flatMap((provider): ReadonlyArray<number> => {
-    const spent = provider.allowances.filter((allowance) => allowance.usedPercent >= 100);
-    const resets = spent.flatMap(({ resetsAt }) =>
-      resetsAt === undefined ? [] : [resetsAt.getTime()],
-    );
-    // A spent account frees when its last spent window resets; one on break, when the break ends.
-    const free = Math.max(
-      ...(provider.onBreak === undefined ? [] : [provider.onBreak.until.getTime()]),
-      ...resets,
-    );
-    return Number.isFinite(free) ? [free] : [];
-  });
-  return times.length === 0 ? undefined : new Date(Math.min(...times));
+  const accounts = providers.map((provider) => ({ provider, reset: freeAt(provider) }));
+  const changes = new Set(
+    accounts.flatMap(({ provider, reset }) =>
+      [reset, provider.onBreak?.until].flatMap((at) => (at === undefined ? [] : [at.getTime()])),
+    ),
+  );
+  for (const time of [...changes].sort((a, b) => a - b)) {
+    const at = new Date(time);
+    const projected = accounts.map(({ provider, reset }) => ({
+      ...provider,
+      allowances: reset !== undefined && reset <= at ? [] : provider.allowances,
+      onBreak: activeBreak(provider.onBreak, at),
+    }));
+    const spare = quotaSpare(projected);
+    if (holds.length === 0 && spare) return at;
+    const walled = walledSeats(projected);
+    const paced = pacedSeats(projected);
+    if (
+      holds.some(
+        ({ task, block, fallback }) =>
+          (!fallback || spare) &&
+          (block === undefined || seatAt(seats, block, task, walled, paced)._tag === "Dispatch"),
+      )
+    )
+      return at;
+  }
+  return undefined;
 };
 
 /** What the operator reads: the reason, and what to do about it. */
@@ -102,10 +119,10 @@ export const idleText = (why: Idleness): { readonly reason: string; readonly rem
       };
     case "AllOnBreak":
       return {
-        reason: "every account on break",
+        reason: "eligible accounts on break or spent",
         remedy:
           why.freesAt === undefined
-            ? "no account frees on its own"
+            ? "reset time unknown"
             : `first account frees ${resetsLabel(why.freesAt)}`,
       };
   }

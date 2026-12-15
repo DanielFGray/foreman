@@ -1062,7 +1062,7 @@ describe("the idle fleet row", () => {
       ...state,
       idle: { why: { _tag: "AllOnBreak", freesAt }, since },
     });
-    expect(row?.label).toBe("fleet idle  every account on break");
+    expect(row?.label).toBe("fleet idle  eligible accounts on break or spent");
     expect(row?.detail).toContain("first account frees in");
   });
 

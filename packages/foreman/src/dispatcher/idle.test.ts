@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { freesAtOf, idleOf, type IdleInput } from "./idle.ts";
+import { idleOf, quotaFreesAt, type IdleInput } from "./idle.ts";
 
 const quiet: IdleInput = {
   busy: 0,
@@ -8,7 +8,7 @@ const quiet: IdleInput = {
   unresolved: 0,
   outOfQuota: new Set(),
   noSpare: false,
-  freesAt: undefined,
+  freesAt: () => undefined,
   paused: false,
 };
 
@@ -28,7 +28,7 @@ describe("when the fleet is idle", () => {
         ...quiet,
         offered: ["ts-a", "ts-b"],
         outOfQuota: new Set(["ts-a", "ts-b"]),
-        freesAt,
+        freesAt: () => freesAt,
       }),
     ).toEqual({ _tag: "AllOnBreak", freesAt });
   });
@@ -49,7 +49,7 @@ describe("when the fleet is idle", () => {
 
   test("an empty offer while no account has room is all on break, not queue empty", () => {
     const freesAt = new Date("2026-12-15T06:00:00Z");
-    expect(idleOf({ ...quiet, offered: [], noSpare: true, freesAt })).toEqual({
+    expect(idleOf({ ...quiet, offered: [], noSpare: true, freesAt: () => freesAt })).toEqual({
       _tag: "AllOnBreak",
       freesAt,
     });
@@ -78,30 +78,32 @@ describe("when the fleet is not idle", () => {
 });
 
 describe("when an account frees", () => {
-  const at = (iso: string) => new Date(iso);
-  const spent = (resetsAt: Date) => ({
-    allowances: [{ window: "5h", usedPercent: 100, resetsAt }],
-    onBreak: undefined,
-  });
-  const resting = (until: Date) => ({
-    allowances: [{ window: "5h", usedPercent: 40, resetsAt: undefined }],
-    onBreak: { until, windows: [] },
-  });
-
+  const seats = { ladder: [], reviewers: [] };
+  const account = {
+    rungs: [],
+    reviewers: [],
+  };
+  const wall = new Date("2026-12-15T09:00:00Z");
+  const rest = new Date("2026-12-15T07:00:00Z");
   test("is the earliest of the break ends and the spent resets", () => {
     expect(
-      freesAtOf([spent(at("2026-12-15T09:00:00Z")), resting(at("2026-12-15T07:00:00Z"))]),
-    ).toEqual(at("2026-12-15T07:00:00Z"));
+      quotaFreesAt(
+        [
+          {
+            ...account,
+            allowances: [{ window: "5h", usedPercent: 100, resetsAt: wall }],
+            onBreak: undefined,
+          },
+          { ...account, allowances: [], onBreak: { until: rest, windows: [] } },
+        ],
+        seats,
+        [],
+      ),
+    ).toEqual(rest);
   });
-
   test("is nothing when no account is held", () => {
     expect(
-      freesAtOf([
-        {
-          allowances: [{ window: "5h", usedPercent: 10, resetsAt: undefined }],
-          onBreak: undefined,
-        },
-      ]),
+      quotaFreesAt([{ ...account, allowances: [], onBreak: undefined }], seats, []),
     ).toBeUndefined();
   });
 });

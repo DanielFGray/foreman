@@ -1,4 +1,5 @@
 import { Option } from "effect";
+import { NO_SEATS, seatAt } from "../agent-rung.ts";
 import { type Item } from "../records.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
@@ -9,7 +10,7 @@ import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
 import { starvedBlocks } from "../starved.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
-import { freesAtOf, idleOf } from "./idle.ts";
+import { quotaFreesAt, idleOf } from "./idle.ts";
 import { isBusy } from "./placement.ts";
 
 /** What fill decides from: the plan, narrowed to what a dispatch turns on. */
@@ -227,8 +228,8 @@ export const dispatchFrom = (
     ...reviewing,
   ].filter((task) => !queuedIds.has(task.id) && task.parked === undefined).length;
   const fallbackLimit = Math.max(0, policy.fallback - runningFallback);
-  const fallbackOffered =
-    ordered.length === 0 && fallbackLimit > 0 && quotaSpare(providers) ? taskList : [];
+  const spare = quotaSpare(providers);
+  const fallbackOffered = ordered.length === 0 && fallbackLimit > 0 ? taskList : [];
   const reviewingActive = active(reviewing);
   const exitGone = active(claimed).flatMap((row): ReadonlyArray<Active> => {
     const reason = gone.get(row.task.id);
@@ -271,6 +272,7 @@ export const dispatchFrom = (
     reviewing: reviewingActive,
     queue: ordered,
     fallback: fallbackOffered,
+    fallbackOnHold: !spare,
     committed,
     pipelines,
     seats,
@@ -298,6 +300,7 @@ export const dispatchFrom = (
       queue: unparked,
       fallback: fallbackUnparked,
       fallbackLimit,
+      fallbackOnHold: !spare,
       held,
       review,
       policy,
@@ -310,29 +313,24 @@ export const dispatchFrom = (
     branchHolds,
   );
 
-  // What the fleet would start if it could: the work queue, or the task list
-  // when the queue is empty and fallback has a slot. Taken before the quota
-  // gate empties the fallback list, so a fleet out of quota still names the
-  // work that waits.
-  const noSpare = providers.length > 0 && !quotaSpare(providers);
-  const offered = ordered.length > 0 ? ordered : fallbackLimit > 0 ? taskList : [];
-  // Work already under way waits too: a review held by a branch or a seat, a
-  // task between two blocks. One claimed outside foreman waits for no block.
+  const offered = ordered.length > 0 ? ordered : fallbackOffered;
+  // An outside claim has no Foreman block to advance.
   const inFlight = [...reviewing, ...claimed.filter(({ id }) => waiting.has(id))];
+  const waitingWork = [...offered, ...inFlight];
+  const noSpare = providers.length > 0 && !spare;
+  const quotaHolds = plan.quotaHolds.filter(
+    ({ task, block, fallback }) =>
+      (!fallback || providers.length > 0) &&
+      (block === undefined || seatAt(seats, block, task, NO_SEATS, NO_SEATS)._tag === "Dispatch"),
+  );
   const idleness = idleOf({
     busy: workers.filter(isBusy).length,
     startable: plan.dispatches.length + plan.lands.length + plan.checks.length,
-    offered: [...offered, ...inFlight].map(({ id }) => id),
-    // The gate skips fallback work while no account has room, so the quota
-    // set does not name it; it is held by quota all the same.
-    outOfQuota:
-      ordered.length === 0 && noSpare
-        ? new Set([...outOfQuota, ...offered.map(({ id }) => id)])
-        : outOfQuota,
-    // A live entry no offered or waiting task answers for: blocked, parked, failed, onboarding.
-    unresolved: unansweredEntries(queueEntries, [...offered, ...inFlight], epicChains).length,
+    offered: waitingWork.map(({ id }) => id),
+    outOfQuota: new Set(quotaHolds.map(({ task }) => task.id)),
+    unresolved: unansweredEntries(queueEntries, waitingWork, epicChains).length,
     noSpare,
-    freesAt: freesAtOf(providers),
+    freesAt: () => quotaFreesAt(providers, seats, quotaHolds),
     paused: policy.paused,
   });
 
