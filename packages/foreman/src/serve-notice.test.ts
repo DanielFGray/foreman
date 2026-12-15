@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Option } from "effect";
 import { SERVE_NOT_RUNNING, serveNotice } from "./serve-notice.ts";
-import { holdLock, lockPath } from "./serve.ts";
+import { holdLock, lockPath } from "./serve-lock.ts";
 
 const withState = async (body: (state: string) => Promise<void>) => {
   const dir = mkdtempSync(join(tmpdir(), "serve-notice-"));

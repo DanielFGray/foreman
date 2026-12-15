@@ -86,6 +86,47 @@ usage wall ends `walled` and charges no rung. A reviewer whose approval a later
 commit voided has not failed: the same reviewer may read the new tip. A
 reviewer is no rung, so a review block may not draw `fails: self`.
 
+**A review whose branch goes stale goes back to its author.** The trunk can move
+after a branch passed the review gate, so the branch no longer merges. Foreman
+does not hold it for a person: the settle step records `Conflicted` on the
+task, as a landing conflict does (`docs/design/landing.md`), which closes the
+review run `released` and reopens the task at the same rung. A reviewer still
+reading is ended first, as the landing ends one before it records a rejection:
+its verdict could no longer be applied, and the author takes the same worktree.
+A verdict already named on the branch's tip (`judgedAt` in `src/lap.ts`) is
+left to its own route: a return goes back to its author with the charge its
+exit draws, and an approval goes to the landing, which records the conflict
+itself, so the task is returned once.
+
+The next author's catch-up merges the trunk in and resolves the conflicting
+paths, then names `done`, and the task returns to review on the new tip.
+
+**An author cannot hand on a branch that does not merge.** While the task's
+branch conflicts with its target, `foreman exit` refuses an author every exit
+whose route reaches a review or a land before any author or park (`handsOn`
+in `src/pipeline.ts`), names the paths, and writes nothing. A return to the
+queue and a route to a park stay open.
+The author is still live and can merge; a review of that branch could never
+land. So the return needs no bound of its own: each one follows a clean
+handoff and then a landing that conflicts, which no author can cause alone.
+
+**An author that stops on a conflicting branch parks the task.** An author
+idle past the stall grace with no exit, whose branch still conflicts, parks
+with the paths whatever its block's `stopped` says, and no rung is charged.
+The conflict is the work outstanding, and a conflict says nothing about the
+model, so a retry or a climb would buy the same stop again. This is the
+operator's handoff for a conflict that needs a design decision: the author
+logs the hunks with `foreman log` and stops. A vanished author still retries,
+because a vanish says nothing about the branch. Work on the operator's branch
+has no branch of its own and neither rule applies.
+
+The cost: foreman cannot tell an author that stopped on a conflict it could
+not resolve from one that stalled for another reason on a branch the trunk
+overtook, so both park. Before this rule the second retried, and the next
+author's catch-up merged the trunk in. A park reaches the operator at once,
+where a retry would climb the ladder and buy the same stop at dearer models
+until the ladder ran out at the operator anyway.
+
 **Review state is the current lap's runs.** A lap is the task's latest author
 run and every run after it. A new author run leaves the last lap's reviews
 behind, so no transition clears review state, and no path can forget to.

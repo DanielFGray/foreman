@@ -207,6 +207,29 @@ describe("drawingOf", () => {
   });
 });
 
+describe("a land whose route goes on", () => {
+  const onward = {
+    nodes: [
+      ...EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
+        node.kind === "land"
+          ? { ...node, exits: [{ id: "landed", name: "landed", to: "deployed" }] }
+          : node,
+      ),
+      { kind: "done" as const, id: "deployed" },
+    ],
+  };
+
+  it("draws its landed exit as a wire, in a belt layout and a positioned one", () => {
+    for (const pipeline of [onward, { ...onward, positions: { deployed: { x: 2100, y: 40 } } }]) {
+      const drawing = drawingOf(pipeline, "across");
+      const land = drawing.blocks.find((block) => block.id === "land")!;
+      const wire = drawing.wires.find((one) => one.from === "land" && one.port === "exit:landed")!;
+      expect(wire.to).toBe("deployed");
+      expect(wire.points[0]![0]).toBe(land.x + land.w);
+    }
+  });
+});
+
 describe("a drawing the operator positioned", () => {
   const positioned = {
     ...EXAMPLE_PIPELINES.checkout,

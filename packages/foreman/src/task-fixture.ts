@@ -78,6 +78,10 @@ export const authoredOn = (task: Item, rung: string, ended = false): Item =>
 export const checkRun = (node: string, commit: string, ending: "passed" | "failed"): Run =>
   authorRun(undefined, { role: "check", node, commit, ending, open: false });
 
+/** A land run at block `node`: its landing put the work on the target at `commit`. */
+export const landRun = (node: string, commit: string, base = `${commit}^`): Run =>
+  authorRun(undefined, { role: "land", node, commit, base, ending: "landed", open: false });
+
 /** A closed author run on `rung` that ended without an exit: one attempt on that rung. */
 export const stoppedRun = (rung: string, ending: "stopped" | "vanished" = "stopped"): Run =>
   authorRun(rung, { open: false, ending });

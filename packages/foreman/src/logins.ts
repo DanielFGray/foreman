@@ -5,6 +5,7 @@ import {
   claudeLoginFrom,
   codexLoginFrom,
   cursorLoginFrom,
+  keepAnswered,
   NO_LOGINS,
   opencodeConnectionsFrom,
   programOf,
@@ -28,12 +29,17 @@ const LOGIN_TIMEOUT = Duration.seconds(30);
  * Never from a credential file: the status command is the program's own answer
  * about which login it will use, and it prints no secret foreman decodes. The
  * reading is held until `expire`, so one tick reads each program once however
- * many seats and observations ask, and a one-shot command reads once.
+ * many seats and observations ask, and a one-shot command reads once. A
+ * program that fails for now answers with the login it last gave
+ * (`keepAnswered`).
  */
 export class Logins extends Context.Service<Logins>()("Logins", {
   make: Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const held = yield* Ref.make<LoginReading>(NO_LOGINS);
+    // Every program's last answered login, kept through `expire`: a tick whose
+    // status command fails for now reads the account it read before.
+    const answered = yield* Ref.make<LoginReading>(NO_LOGINS);
 
     /** Every line the program wrote, both streams: codex answers on stderr. */
     const output = (program: string, args: ReadonlyArray<string>) =>
@@ -53,8 +59,8 @@ export class Logins extends Context.Service<Logins>()("Logins", {
 
     /**
      * Runs a status command and reads its answer with `read`. A program that
-     * will not start is a login the operator must fix; one that does not answer
-     * in time may answer next tick. Neither failure echoes the program's output.
+     * will not start, or does not answer in time, may answer next tick. Neither
+     * failure echoes the program's output.
      */
     const ask = <A>(
       holder: string,
@@ -78,9 +84,13 @@ export class Logins extends Context.Service<Logins>()("Logins", {
               ),
             ),
         }),
-        // A program that cannot be spawned (not installed, not on PATH) cannot
-        // answer until the operator acts; its error carries nothing to show.
-        Effect.orElseSucceed(() => failed(unread(holder, `${program} could not be started`, true))),
+        // A program that cannot be spawned may be mid-update: a CLI's own
+        // updater swaps its binary under a running fleet. The next tick may
+        // start it again, so the failure is transient. Its error carries
+        // nothing to show.
+        Effect.orElseSucceed(() =>
+          failed(unread(holder, `${program} could not be started`, false)),
+        ),
       );
 
     const readSole = (program: SoleLogin): Effect.Effect<Spends> =>
@@ -141,10 +151,18 @@ export class Logins extends Context.Service<Logins>()("Logins", {
           ],
           { concurrency: 2 },
         );
-        return yield* Ref.updateAndGet(held, (current) => ({
-          sole: new Map([...current.sole, ...answers]),
-          opencode: Option.orElse(current.opencode, () => connections),
-        }));
+        const known = yield* Ref.get(answered);
+        const next = yield* Ref.updateAndGet(held, (current) =>
+          keepAnswered(known, {
+            sole: new Map([...current.sole, ...answers]),
+            opencode: Option.orElse(current.opencode, () => connections),
+          }),
+        );
+        yield* Ref.set(answered, {
+          sole: new Map([...known.sole, ...next.sole]),
+          opencode: Option.orElse(next.opencode, () => known.opencode),
+        });
+        return next;
       });
 
     /** Forgets the held reading, so the next `of` asks each program again. */

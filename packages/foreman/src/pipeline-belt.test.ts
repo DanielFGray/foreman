@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import { isExit } from "tasks";
 import { expand } from "./composite.ts";
-import { type Drawing, problemsOf, type SeatOffers } from "./pipeline.ts";
+import { type Drawing, LANDED_EXIT, problemsOf, type SeatOffers } from "./pipeline.ts";
+import { applyChange } from "./pipeline-edit.ts";
 import { insertedOn, pipelineOf, COMMAND_KINDS, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import {
   addExit,
@@ -225,6 +226,57 @@ describe("belt edits", () => {
     });
     expect(node(pipeline, "land")).toEqual({ kind: "land", id: "land", how: "fast-forward" });
     expect(problemsOf(pipelineOf(pipeline), OFFERS, COMMAND_KINDS)).toEqual([]);
+  });
+
+  test("a land set to go on takes its landed exit, loose until it is wired", () => {
+    const onward = configure(EXAMPLE_PIPELINES.worktree, "land", {
+      kind: "land",
+      how: "merge",
+      goesOn: true,
+    });
+    expect(node(onward, "land")).toEqual({
+      kind: "land",
+      id: "land",
+      how: "merge",
+      exits: [LANDED_EXIT],
+    });
+    expect(problemsOf(pipelineOf(onward), OFFERS, COMMAND_KINDS)).toEqual([]);
+
+    const wired = Option.getOrThrow(
+      rejoin(
+        { nodes: [...onward.nodes, { kind: "done", id: "deployed" }] },
+        { from: "land", port: "exit:landed" },
+        "deployed",
+      ),
+    );
+    expect(node(wired, "land")).toMatchObject({ exits: [{ ...LANDED_EXIT, to: "deployed" }] });
+    expect(problemsOf(pipelineOf(wired), OFFERS, COMMAND_KINDS)).toEqual([]);
+
+    // A setting that leaves goesOn out keeps the exit and its wire; false takes both away.
+    const forwarded = configure(wired, "land", { kind: "land", how: "fast-forward" });
+    expect(node(forwarded, "land")).toMatchObject({
+      how: "fast-forward",
+      exits: [{ ...LANDED_EXIT, to: "deployed" }],
+    });
+    const ended = configure(forwarded, "land", { kind: "land", how: "merge", goesOn: false });
+    expect(node(ended, "land")).toEqual({ kind: "land", id: "land", how: "merge" });
+  });
+
+  test("a land's one exit is landed: it is not added to, renamed, removed or charged", () => {
+    const onward = configure(EXAMPLE_PIPELINES.worktree, "land", {
+      kind: "land",
+      how: "merge",
+      goesOn: true,
+    });
+    const tags = [
+      { _tag: "AddExit", id: "land", name: "deployed" },
+      { _tag: "RenameExit", id: "land", name: "landed", to: "merged" },
+      { _tag: "RemoveExit", id: "land", name: "landed" },
+      { _tag: "ChargeExit", id: "land", name: "landed", fails: "author" },
+    ] as const;
+    for (const change of tags) {
+      expect(applyChange(onward, change, {}, new Set(), COMMAND_KINDS)._tag).toBe("Refused");
+    }
   });
 
   test("a land is set to land onto a branch, and a setting without onto clears it", () => {

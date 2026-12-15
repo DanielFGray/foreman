@@ -5,6 +5,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { catalogLayer } from "./model-advice-catalog.ts";
+import { Paths } from "./paths.ts";
+import { quotaOn } from "./quota-reading.ts";
 import { NonNegativeTokenCount, runSuggest } from "./model-advice-run.ts";
 import { Quota } from "./quota.ts";
 import {
@@ -479,7 +481,9 @@ const suggest = Command.make(
     }).pipe(
       Effect.tap((text) => Console.log(text)),
       Effect.asVoid,
-      Effect.provide(Layer.mergeAll(Quota.Default, catalogLayer)),
+      Effect.provide(
+        Layer.mergeAll(quotaOn(Quota.Default), catalogLayer).pipe(Layer.provideMerge(Paths.layer)),
+      ),
     ),
 ).pipe(
   Command.withDescription(

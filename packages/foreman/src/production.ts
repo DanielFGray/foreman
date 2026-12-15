@@ -3,7 +3,7 @@
  * `ProductionView`. No I/O; `production-command.ts` reads what this takes.
  */
 import { Option } from "effect";
-import { AUTHOR_WORK, durationOf, isExit, type RunRecord } from "tasks";
+import { AGENT_WORK, AUTHOR_WORK, durationOf, isExit, type RunRecord } from "tasks";
 import {
   BUCKETS,
   type BlockStat,
@@ -17,6 +17,7 @@ import {
   type StepRow,
   type WasteRow,
 } from "./production-view.ts";
+import { LANDED } from "./pipeline.ts";
 
 export const HOUR_MS = 60 * 60 * 1000;
 
@@ -35,6 +36,8 @@ const FAILED_ENDINGS: ReadonlyArray<string> = ["stopped", "vanished", "walled"];
 type Part = typeof PartSchema.Type;
 
 const isAuthorWork = (work: string) => (AUTHOR_WORK as ReadonlyArray<string>).includes(work);
+/** An agent's run, as against the pipeline's own check and land runs, which foreman writes. */
+const isAgentWork = (work: string) => (AGENT_WORK as ReadonlyArray<string>).includes(work);
 
 /** A done task as the fold reads it. */
 export interface DoneTask {
@@ -89,16 +92,17 @@ export const production = (
   };
   const perHour = (total: number) => total / hours;
 
+  // The pipeline's own runs have no rung, and foreman launched every one.
   const launched = (run: RunRecord) =>
     query.launcher === "all" ||
-    (run.work === "check"
-      ? query.launcher === "foreman"
-      : Option.isSome(run.rung) === (query.launcher === "foreman"));
+    (isAgentWork(run.work)
+      ? Option.isSome(run.rung) === (query.launcher === "foreman")
+      : query.launcher === "foreman");
   const inProject = (project: string) => query.project === null || project === query.project;
 
   const ranged = closed.filter((run) => inRange(run.at) && launched(run));
   const scoped = ranged.filter((run) => inProject(run.project));
-  const agents = scoped.filter((run) => run.work !== "check");
+  const agents = scoped.filter((run) => isAgentWork(run.work));
 
   const stepRow = (
     item: "authored" | "reviewed" | "checked",
@@ -121,7 +125,8 @@ export const production = (
   );
   const checked = scoped.filter((run) => run.work === "check");
 
-  // A landing records no run: a task landed when it is done and an author run
+  // A landing that ends its route records no run, and a land run marks only
+  // where a route went on: a task landed when it is done and an author run
   // of it has the outcome committed or answered. That run closed before the
   // review and merge, so it may predate the range; the caller passes the
   // author runs of the done tasks whatever their close, and they are read
@@ -285,7 +290,7 @@ const rungWaste = (agents: ReadonlyArray<Closed>): WasteRow["byRung"] => {
 
 /**
  * Per block, the runs that closed at it and did not fail: a check that passed,
- * or an agent run that named an exit. A run with no ending has no verdict, so
+ * a land run, which names `landed`, or an agent run that named an exit. A run with no ending has no verdict, so
  * it counts as passed. The block's `time` covers every run that closed at it,
  * failed ones too: a failed check took as long to wait for as a passed one.
  */
@@ -310,7 +315,9 @@ const blockStats = (
     const passed =
       run.work === "check"
         ? Option.contains(run.ending, "passed")
-        : Option.match(run.ending, { onNone: () => true, onSome: isExit });
+        : run.work === "land"
+          ? Option.contains(run.ending, LANDED)
+          : Option.match(run.ending, { onNone: () => true, onSome: isExit });
     if (passed) block.passed += 1;
     blocks.set(key, block);
   }

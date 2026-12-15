@@ -92,6 +92,14 @@ redness is its job, so a merge
 that is still red is its own failure: it goes back to its author like `Broke`,
 with what the merged tree printed, so the author sees what is still failing.
 
+**A branch the trunk overtook under review is returned, not held.** A review
+whose branch no longer merges into its target records `Conflicted`, as the
+landing's own `Rejected` result does, so the approval is dropped and the
+author's catch-up merges the trunk in (`docs/design/review-gate.md`). Neither
+return has a bound of its own: an author cannot name `done` on a branch that
+still conflicts, and an author that stops on one parks the task with the
+paths.
+
 **A held landing waits on the target's tip, not on the tick.** A target is
 named red only when its own run fails twice, as the merged tree's must: a red
 record holds every landing of the project without a run, so one failure under
@@ -146,7 +154,46 @@ task that is done. It is asked ahead of the clean gate, because a checkout that
 already has the commits is not going to be written to, and holding there would
 strand the task for as long as the operator kept editing.
 
+**A landing completes the task only where the route ends.** A land that
+declares its `landed` exit hands the task on instead: the landing writes a land
+run with the commit the target now stands at (the merge commit, or the
+approved commit after a fast-forward or a pull-request merge) and the target's
+tip before it, in the transaction that would have completed the task. The
+workspace is taken down all the same. The blocks after the land read that
+commit as the task's tip, so a check there runs in the proving ground on the
+landed commit, judged against the target before the landing
+(`docs/pipeline-engine.md`, "After a land"). A route that goes on without a
+base to record holds the landing rather than complete the task.
+
+`Present` ran no merge, so the landing reads the move from git instead. A
+confirmed claim or a research report brought nothing into the target, so
+nothing after the land has a landing to check, and the task completes at the
+land. Otherwise `Present` is a landing interrupted after its merge: the
+target's reflog records the move that brought the approved commit in, and the
+land run names that move's tip and the tip before it, as `Merged` would have
+(`Repository.arrival`). The branch tip is no stand-in: it is not the commit the
+target stands at, and its own fork point is the tip, so a check would judge the
+commit against itself and pass every failure unverified. A reflog that no
+longer reaches the move holds the landing.
+
 Landing waits for the reviewer's terminal to stop working (`readyToLand`): it
 stays `working` from the moment the exit is named until the turn ends, and
 teardown runs `worktree remove --force` on the directory the reviewer is
 standing in.
+
+**A merged target is pushed to the project's forge, and a failed push does not
+undo the merge.** A project names its private forge in its policy entry
+(`forge`, a git remote name). After a local merge lands, the landing pushes the
+target's tip to that remote (`pushForge` in `src/dispatcher/landing.ts`). The
+forge's mirror publishes from there. The push runs after the merge is final, so
+a failure holds nothing: it leaves the task landed and records one row per
+project in `forgeStalled`, which the attention view shows as "forge behind" until
+a later landing's push succeeds.
+
+The check reads every URL a push to the remote goes to, `pushurl` and
+`pushInsteadOf` rewrites included, not the fetch URL. A remote with any of those
+URLs on a public host (`src/forge.ts`: github.com, gitlab.com, codeberg.org,
+bitbucket.org) is refused before anything is sent, and so is a name the checkout
+does not have. A failure in any step of the push ends as the stall row, never as
+a held landing. Foreman pushes to no other remote. A pull-request landing is not
+pushed here: GitHub merges that branch, and the target moves on the remote.

@@ -1,6 +1,6 @@
 import { DateTime, Effect, Fiber, Option, Ref, SubscriptionRef } from "effect";
 import { Registry } from "../registry.ts";
-import { breakOf, Quota } from "../quota.ts";
+import { activeBreak, breakOf, Quota } from "../quota.ts";
 import { accountsOf, ladderProblem, rungsOn, seatsOn } from "../ladder.ts";
 import { type Seats } from "../reviewers.ts";
 import { spendsName } from "../account.ts";
@@ -56,6 +56,7 @@ export const makeReading = Effect.gen(function* () {
   const dispatchFailures = dispatcherState.dispatchFailures;
   const landingHolds = dispatcherState.landingHolds;
   const targetRed = dispatcherState.targetRed;
+  const forgeStalled = dispatcherState.forgeStalled;
   const { publishPolicy } = yield* makePolicyModule;
   const { observe } = yield* makeWorld;
   const { eachProject, holdingUncommittedWork } = yield* makeWorkspaces;
@@ -196,12 +197,18 @@ export const makeReading = Effect.gen(function* () {
    * agent meets the wall itself.
    */
   const readProviders = (seats: Seats) =>
-    Effect.flatMap(DateTime.now, (stamp) => {
-      const now = DateTime.toDate(stamp);
-      return Effect.forEach(
+    Effect.gen(function* () {
+      const now = DateTime.toDate(yield* DateTime.now);
+      const previous = yield* SubscriptionRef.get(state);
+      const previousByAccount = new Map(
+        previous.providers.map((provider) => [provider.account, provider]),
+      );
+      return yield* Effect.forEach(
         accountsOf(seats.ladder, seats.reviewers),
         (spends) => {
           const provider = spendsName(spends);
+          const rungs = rungsOn(seats.ladder, provider);
+          const reviewers = seatsOn(seats.reviewers, provider);
           return quota.usage(spends).pipe(
             Effect.map((usage): Provider => ({
               onBreak: breakOf(usage, now),
@@ -209,8 +216,8 @@ export const makeReading = Effect.gen(function* () {
               spends,
               plan: usage.plan,
               allowances: usage.allowances,
-              rungs: rungsOn(seats.ladder, provider),
-              reviewers: seatsOn(seats.reviewers, provider),
+              rungs,
+              reviewers,
               unreadable: undefined,
             })),
             Effect.catch((error) =>
@@ -227,10 +234,10 @@ export const makeReading = Effect.gen(function* () {
                   spends,
                   plan: undefined,
                   allowances: [],
-                  rungs: rungsOn(seats.ladder, provider),
-                  reviewers: seatsOn(seats.reviewers, provider),
+                  rungs,
+                  reviewers,
                   unreadable: error.detail,
-                  onBreak: undefined,
+                  onBreak: activeBreak(previousByAccount.get(provider)?.onBreak, now),
                 }),
               ),
             ),
@@ -404,6 +411,7 @@ export const makeReading = Effect.gen(function* () {
         targetRed: new Map(
           [...(yield* Ref.get(targetRed))].map(([project, red]) => [project, red.output]),
         ),
+        forgeStalled: yield* Ref.get(forgeStalled),
         unreviewed,
         // Newest landing first: the column is history, and the task store returns it
         // grouped by project in config order rather than by when work landed.

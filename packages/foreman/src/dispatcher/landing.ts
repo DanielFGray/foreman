@@ -3,7 +3,14 @@ import { Fleet, labelFor, type Worker } from "../fleet.ts";
 import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
 import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
 import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
-import { type CommandNode, type DoneNode, type LandNode, QUEUE } from "../pipeline.ts";
+import {
+  type CommandNode,
+  type DoneNode,
+  exitsOf,
+  LANDED,
+  type LandNode,
+  QUEUE,
+} from "../pipeline.ts";
 import { Paths, verifyIn } from "../paths.ts";
 import { readCommandKinds } from "../command-kinds-file.ts";
 import { readPolicy } from "../policy-file.ts";
@@ -15,7 +22,9 @@ import { fixesRedTarget, type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { outputTail } from "../output-tail.ts";
 import { Repository } from "../repository.ts";
-import { routedCommit } from "../lap.ts";
+import type { RepositoryError } from "../errors.ts";
+import { landedCommit, routedCommit } from "../lap.ts";
+import { isPublicRemote } from "../forge.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents } from "./agents.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -118,7 +127,16 @@ export const makeLanding = Effect.gen(function* () {
           `foreman: pull request #${reading.pr.number} is merged, so the work is on the remote trunk.`,
         );
         yield* Effect.logInfo(`landed ${task.id} (${project.name}) by PR #${reading.pr.number}`);
-        yield* record(task, { _tag: "Landed" }, undefined);
+        // The approved commit is what the pull request merged; the remote
+        // trunk's own merge commit is not in this checkout.
+        const move = baseOf(task, project).pipe(
+          Effect.map((base): Move =>
+            base === undefined
+              ? { _tag: "Untold", why: `no commit ${task.id}'s work started from` }
+              : { _tag: "Moved", commit: approved, base },
+          ),
+        );
+        if (!(yield* landed(task, block, move))) return;
         yield* fleet.notify("Task landed", `${task.id} ${task.title}`);
         yield* teardown(task);
         // The commits are on the remote trunk, which the checkout has not
@@ -231,6 +249,41 @@ export const makeLanding = Effect.gen(function* () {
     Ref.update(dispatcherState.landingHolds, (current) => new Map(current).set(task.id, why));
 
   /**
+   * Records that the task's work is in its target. A land whose route goes on
+   * past it writes its land run, which names its `landed` exit and the
+   * target's move (`move`, read only then), and the task stays claimed for
+   * the blocks after it. Any other landing completes the task, and so does
+   * one that never moved the target, which leaves nothing for those blocks
+   * to check. A move the landing cannot tell holds the landing, and answers
+   * false, rather than complete the task.
+   */
+  const landed = (task: Item, block: LandNode, move: Effect.Effect<Move, RepositoryError>) =>
+    Effect.gen(function* () {
+      const moved = exitsOf(block).length === 0 ? undefined : yield* move;
+      if (moved === undefined || moved._tag === "Unmoved") {
+        yield* record(task, { _tag: "Landed" }, undefined);
+        return true;
+      }
+      if (moved._tag === "Untold") {
+        yield* holdLanding(task, `${moved.why}, for its land run`);
+        yield* Effect.logWarning(
+          `landing ${task.id} at ${block.id}: ${moved.why}, for its land run`,
+        );
+        return false;
+      }
+      const onward = {
+        project: task.project,
+        task: task.id,
+        node: block.id,
+        ending: LANDED,
+        commit: moved.commit,
+        base: moved.base,
+      };
+      yield* record(task, { _tag: "Landed", onward }, undefined);
+      return true;
+    });
+
+  /**
    * Records what a landing learned about the landing target's own state: for
    * attention to show, and for later landings to wait on without a run.
    *
@@ -247,6 +300,53 @@ export const makeLanding = Effect.gen(function* () {
       next.delete(project);
       return next;
     });
+
+  /**
+   * Pushes the target a merge just landed on to the project's `forge` remote,
+   * so the forge's mirror publishes it. The merge is final by the time this
+   * runs, so no failure here may hold the landing: every failure, including a
+   * read that errors, ends as one `forgeStalled` row for the project, and the
+   * next push that succeeds clears it. A remote whose push URLs name a public
+   * host is refused before anything is sent.
+   */
+  const pushForge = (project: Project, task: Item) =>
+    Effect.gen(function* () {
+      const remote = project.forge;
+      if (remote === undefined) return;
+      const failure = yield* sendToForge(project, remote, task);
+      if (failure === undefined) {
+        yield* Ref.update(dispatcherState.forgeStalled, (current) => {
+          if (!current.has(project.name)) return current;
+          const next = new Map(current);
+          next.delete(project.name);
+          return next;
+        });
+        return;
+      }
+      yield* Ref.update(dispatcherState.forgeStalled, (current) =>
+        new Map(current).set(project.name, failure),
+      );
+      yield* Effect.logWarning(
+        `${task.id} merged onto ${project.name}, but the push to ${remote} failed: ${failure}`,
+      );
+    });
+
+  /** The failure's reason, or undefined when the forge has the target's tip. Never fails. */
+  const sendToForge = (project: Project, remote: string, task: Item) =>
+    Effect.gen(function* () {
+      const target = yield* repository.upstream(project.directory, labelFor(task.id));
+      if (target === undefined) return `${labelFor(task.id)} records no branch it lands on`;
+      const urls = yield* repository.pushUrls(project.directory, remote);
+      if (urls === undefined || urls.length === 0) {
+        return `the checkout has no remote named ${remote}`;
+      }
+      if (urls.some(isPublicRemote)) {
+        return `${remote} pushes to a public host, and foreman pushes only to a private forge`;
+      }
+      const commit = yield* repository.tip(project.directory, target);
+      if (commit === undefined) return `${target} has no commit to push`;
+      return yield* repository.push(project.directory, commit, target, remote);
+    }).pipe(Effect.catch((error) => Effect.succeed(String(error))));
 
   /**
    * Files the one task that asks for a red landing target to be made green,
@@ -333,15 +433,17 @@ export const makeLanding = Effect.gen(function* () {
         return next;
       });
 
-      // A done block ends a route with no branch: the author committed onto
-      // the operator's branch, and the reviewer approved what it read there.
-      // Nothing is left to merge or prove, but the approval holds only while
-      // the checkout is still at the commit the reviewer read: a later commit
-      // voids it, and the next review reads the new one.
+      // A done block ends a route with no branch to merge: either the author
+      // committed onto the operator's branch, and the reviewer approved what
+      // it read there, or the work landed earlier on the route. Nothing is
+      // left to merge or prove, but the approval holds only while the task's
+      // tip (`tipOf`) is still the commit the exit named: a later commit in
+      // the checkout voids a direct task's, and the next review reads it. A
+      // landed task's tip is the commit it landed as, which never moves.
       if (block.kind === "done") {
         const approved = routedCommit(task);
-        const head = yield* repository.head(project.directory);
-        if (approved === undefined || head !== approved) {
+        const tip = yield* tipOf(task, project);
+        if (approved === undefined || tip !== approved) {
           yield* holdLanding(task, "the checkout moved after its approval");
           return yield* Effect.logWarning(
             `completing ${task.id} (${project.name}) refused: the checkout moved after its approval`,
@@ -349,7 +451,9 @@ export const makeLanding = Effect.gen(function* () {
         }
         yield* tracker.log(
           task.id,
-          `foreman: completed at ${block.id}. The work was committed onto ${project.name}'s branch, so nothing was merged.`,
+          landedCommit(task) === undefined
+            ? `foreman: completed at ${block.id}. The work was committed onto ${project.name}'s branch, so nothing was merged.`
+            : `foreman: completed at ${block.id}. The work landed earlier on its route, as ${approved}.`,
         );
         yield* Effect.logInfo(`completed ${task.id} (${project.name}) at ${block.id}`);
         yield* record(task, { _tag: "Landed" }, undefined);
@@ -461,8 +565,9 @@ export const makeLanding = Effect.gen(function* () {
       // therefore means the trunk moved after this branch was cut, which no
       // model is stronger or weaker at avoiding. Spending a better one on
       // the retry buys nothing, and it is the resolution — not the work —
-      // that is outstanding. A task that genuinely cannot get past it still
-      // ends stopped, and `retryAttempt` is what bounds that.
+      // that is outstanding. An author cannot name done while the branch
+      // still conflicts, and one that stops on it parks the task with the
+      // paths (`docs/design/review-gate.md`), so the return needs no bound.
       if (result._tag === "Rejected") {
         yield* Effect.logWarning(`landing ${task.id} (${project.name}) rejected: ${result.detail}`);
         yield* tracker.log(
@@ -483,21 +588,22 @@ export const makeLanding = Effect.gen(function* () {
         return yield* returnBroken(task, project, result.output);
       }
 
-      // Both remaining verdicts end the task, and differ only in what foreman
-      // may honestly say it did. `Present` wrote nothing and ran nothing, so
-      // it claims neither a merge nor a verification. Two things reach it:
-      // an interrupted landing whose merge had already gone in, and a branch
-      // whose author named its claim exit and whose
-      // reviewer confirmed it. The verdict cannot tell them apart — an empty
-      // branch is contained by any checkout — so the label the author left
-      // is what names the one in the log.
+      // Both remaining verdicts leave the work in the target, and differ in
+      // what foreman may honestly say it did. `Present` wrote nothing and ran
+      // nothing, so it claims neither a merge nor a verification. Two things
+      // reach it: an interrupted landing whose merge had already gone in, and
+      // a branch whose author named its claim exit and whose reviewer
+      // confirmed it. The verdict cannot tell them apart — an empty branch is
+      // contained by any checkout — so the label the author left is what
+      // names the one in the log and the move below.
+      const claimed = claimsAlreadyDone((yield* SubscriptionRef.get(state)).pipelines, task);
       if (result._tag === "Present") {
         yield* Effect.logInfo(
           `${task.id} (${project.name}) was already in the checkout; completing`,
         );
         yield* tracker.log(
           task.id,
-          claimsAlreadyDone((yield* SubscriptionRef.get(state)).pipelines, task)
+          claimed
             ? `foreman: ${project.name}'s trunk already does what this task asked, and the reviewer confirmed it. Nothing was merged and nothing was verified — the backlog had outlived the work.`
             : isResearch(task)
               ? `foreman: this task's deliverable was a report, and the reviewer confirmed it against its evidence in the log. Nothing was merged and nothing was verified — there was no code to land.`
@@ -514,6 +620,7 @@ export const makeLanding = Effect.gen(function* () {
         } else {
           yield* surfaceTarget(project.name, undefined);
         }
+        yield* pushForge(project, task);
 
         // The one line in this file that records a write to a directory a
         // person also works in. Everything else foreman does happens in a
@@ -523,7 +630,26 @@ export const makeLanding = Effect.gen(function* () {
         );
       }
 
-      yield* record(task, { _tag: "Landed" }, undefined);
+      // `Present` ran no merge, so this landing cannot say how the target
+      // moved. A claim or a report brought nothing in: the target never moved
+      // for this task. An interrupted landing did move it, and the target's
+      // reflog still records that move.
+      const move: Effect.Effect<Move, RepositoryError> =
+        result._tag === "Merged"
+          ? Effect.succeed({ _tag: "Moved", commit: result.commit, base: result.base })
+          : claimed || isResearch(task)
+            ? Effect.succeed({ _tag: "Unmoved" })
+            : repository.arrival(project.directory, labelFor(task.id), approved).pipe(
+                Effect.map((arrival): Move =>
+                  arrival === undefined
+                    ? {
+                        _tag: "Untold",
+                        why: `the reflog of ${task.id}'s target does not record the move that brought ${approved} in`,
+                      }
+                    : { _tag: "Moved", ...arrival },
+                ),
+              );
+      if (!(yield* landed(task, block, move))) return;
       yield* fleet.notify("Task landed", `${task.id} ${task.title}`);
       yield* teardown(task);
     }).pipe(
@@ -646,3 +772,13 @@ export const makeLanding = Effect.gen(function* () {
 
   return { landPullRequest, reviewSummary, land, runCheck };
 });
+
+/**
+ * How a landing moved its target: from `base` to `commit`; not at all, when
+ * the target already did what the task asked; or in a way it can no longer
+ * tell, and `why`.
+ */
+type Move =
+  | { readonly _tag: "Moved"; readonly commit: string; readonly base: string }
+  | { readonly _tag: "Unmoved" }
+  | { readonly _tag: "Untold"; readonly why: string };

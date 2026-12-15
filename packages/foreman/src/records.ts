@@ -17,7 +17,7 @@ import {
   type Usage,
 } from "tasks";
 import type { AgentIdentity, AgentRole } from "./fleet.ts";
-import { accountOf, type Seat } from "./ladder.ts";
+import { usageWallScopeOf, type Seat, type UsageWallScope } from "./ladder.ts";
 import { seatOf, type Seats } from "./reviewers.ts";
 import type { Row } from "./run-step.ts";
 import { EventKind, oneLine } from "./fleet-events.ts";
@@ -231,6 +231,7 @@ export class Records extends Context.Service<Records>()("Records", {
                 range: row.exit.range,
               });
             if (row.check !== undefined) yield* runs.recordCheck(row.check);
+            if (row.landing !== undefined) yield* runs.recordLanding(row.landing);
             if (row.verdict !== undefined) yield* runs.recordVerdict(row.verdict);
             for (const rung of row.charges) yield* runs.charge(task, rung);
             if (row.park !== undefined) yield* runs.park(task, row.park);
@@ -695,22 +696,28 @@ export const RESEARCH = "research";
  * the seats whose runs ended `walled` since the task last landed, an author's
  * or a reviewer's.
  *
- * A stop on a usage wall names the account, not the model, so the task stays
- * open; the wall only keeps seats on that account off the task's next
- * dispatch. Landing ends it, because the wall describes the account at that
- * time. Only a seat on the list names an account.
+ * A usage wall stops the metered account or the unmetered workspace pool.
+ * Landing ends it because the wall describes current allowance, not evidence
+ * about the task.
  */
 export const walledBy = (
   item: { readonly runs: ReadonlyArray<Run> },
   seats: Seats,
-): ReadonlyArray<string> => {
-  const providers = sinceLanded(item)
+): ReadonlyArray<UsageWallScope> => {
+  const scopes = sinceLanded(item)
     .filter((run) => Option.contains(run.ending, "walled"))
     .flatMap((run) => {
       const seat = seatOf(seats, run);
-      return seat === undefined ? [] : [accountOf(seat)];
+      return seat === undefined ? [] : [usageWallScopeOf(seat)];
     });
-  return [...new Set(providers)];
+  return [
+    ...new Map(
+      scopes.map((scope) => [
+        scope._tag === "Account" ? `account:${scope.account}` : `workspace:${scope.account}`,
+        scope,
+      ]),
+    ).values(),
+  ];
 };
 
 /**

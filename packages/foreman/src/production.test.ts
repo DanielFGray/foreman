@@ -299,6 +299,34 @@ describe("production models and waste", () => {
   });
 });
 
+// A land block that a route goes on past writes a land run, closed, with no
+// rung and no model. Foreman wrote it, as it writes a check run: it is no
+// agent's work to bill to a model, to count against a rung, or to read as a
+// hand launch.
+describe("production land runs", () => {
+  const landRun = {
+    work: "land" as const,
+    rung: Option.none(),
+    model: Option.none(),
+    node: Option.some("land"),
+    ending: Option.some("landed"),
+  };
+
+  test("a land run is the pipeline's: launched by foreman, no model's and no rung's", () => {
+    const all = runs({ model: Option.some("a") }, landRun);
+    const view = (launcher: "all" | "foreman" | "hand") =>
+      production(all, [], query({ launcher }), NOW);
+
+    expect(view("all").models.map((row) => [row.model, row.runs])).toEqual([["a", 1]]);
+    expect(view("all").waste.byRung).toEqual([{ rung: "cheap", ended: 1, failed: 0 }]);
+    expect(view("foreman").blocks).toEqual([
+      { project: "p", node: "land", passed: 1, perHour: 1, time: null },
+    ]);
+    expect(view("hand").blocks).toEqual([]);
+    expect(view("hand").projects).toEqual([]);
+  });
+});
+
 describe("production blocks", () => {
   test("blocks count per project and node, ignore the project filter, and honour range and launcher", () => {
     const view = production(

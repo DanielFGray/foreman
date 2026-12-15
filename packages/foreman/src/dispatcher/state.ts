@@ -40,6 +40,12 @@ export interface DispatcherStateShape {
    * that broke a target that passed.
    */
   readonly targetRed: Ref.Ref<ReadonlyMap<string, RedTarget>>;
+  /**
+   * Each project whose last push to its `forge` failed, by project, with the
+   * reason. A landing that pushes clears it. A failed push never undoes the
+   * merge, so this is the only record that the forge is behind the target.
+   */
+  readonly forgeStalled: Ref.Ref<ReadonlyMap<string, string>>;
   /** Whether the accounts have been read at all yet. */
   readonly everProbed: Ref.Ref<boolean>;
   /** The queue that wakes the loop after a command. */
@@ -73,6 +79,7 @@ export const makeDispatcherState = Effect.gen(function* () {
   const dispatchFailures = yield* Ref.make<ReadonlyMap<string, DispatchFailure>>(new Map());
   const landingHolds = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
   const targetRed = yield* Ref.make<ReadonlyMap<string, RedTarget>>(new Map());
+  const forgeStalled = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
   const everProbed = yield* Ref.make(false);
   const wake = yield* Queue.sliding<void>(1);
   const signedOut = yield* Ref.make(Option.none<string>());
@@ -81,6 +88,7 @@ export const makeDispatcherState = Effect.gen(function* () {
     dispatchFailures,
     landingHolds,
     targetRed,
+    forgeStalled,
     everProbed,
     wake,
     signedOut,

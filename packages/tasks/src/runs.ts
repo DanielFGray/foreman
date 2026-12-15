@@ -40,17 +40,18 @@ export type Outcome = typeof Outcome.Type;
 
 /**
  * What part a run plays on its task. An author writes the branch, a reviewer
- * reads it, and a check runs a pipeline block's command on it. A check runs no
- * agent.
+ * reads it, a check runs a pipeline block's command on it, and a land records
+ * the landing of a route that goes on past its land block. A check and a land
+ * run no agent.
  */
-export const Role = S.Literals(["author", "review", "check"]);
+export const Role = S.Literals(["author", "review", "check", "land"]);
 export type Role = typeof Role.Type;
 
 /** The `work` column: an author's run says what kind of work it was. */
 export const Work = S.Literals(WORK);
 export type Work = typeof Work.Type;
 
-/** An agent's work: a check is written by `recordCheck`, never opened. */
+/** An agent's work: a check and a land are written closed (`recordCheck`, `recordLanding`), never opened. */
 const AgentWork = S.Literals(AGENT_WORK);
 
 /** A defect a review recorded against a run. */
@@ -58,7 +59,7 @@ export const DefectKind = S.Literals(DEFECT_KINDS);
 export type DefectKind = typeof DefectKind.Type;
 
 export const roleOf = (work: Work): Role =>
-  work === "review" || work === "check" ? work : "author";
+  work === "review" || work === "check" || work === "land" ? work : "author";
 
 /** One row of `runs`, as foreman reads it. */
 export const Run = S.Struct({
@@ -160,6 +161,21 @@ export const CheckRun = S.Struct({
   ending: CheckEnding,
 });
 export type CheckRun = typeof CheckRun.Type;
+
+/**
+ * A land block's landing, on a route that goes on past the land: the exit it
+ * names, the commit that holds the task's work on the target, and that
+ * commit's first parent, the target before the work.
+ */
+export const LandRun = S.Struct({
+  project: S.String,
+  task: S.String,
+  node: S.String,
+  ending: S.String,
+  commit: S.String,
+  base: S.String,
+});
+export type LandRun = typeof LandRun.Type;
 
 /**
  * A verdict the operator wrote at a review block, in place of the reviewer's:
@@ -479,6 +495,18 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         Effect.asVoid,
       );
 
+    /**
+     * Records a landing, closed, with the exit its land block names. Written in
+     * the landing's own transaction, after the work is on the target.
+     */
+    const recordLanding = (land: LandRun) =>
+      sql`INSERT INTO runs
+        (project, task, slice, node, work, "commit", base, ending, started_at, closed_at)
+        VALUES (${land.project}, ${land.task}, ${land.node}, ${land.node}, 'land',
+                ${land.commit}, ${land.base}, ${land.ending}, datetime('now'), datetime('now'))`.pipe(
+        Effect.asVoid,
+      );
+
     /** Records an operator's verdict, closed: a review run with no rung, whose exit and notes are the operator's. */
     const recordVerdict = (verdict: VerdictRun) =>
       sql`INSERT INTO runs
@@ -604,7 +632,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
           SET ending = ${exit.ending}, "commit" = coalesce(${Option.getOrNull(exit.commit)}, "commit"),
             notes = ${Option.getOrNull(exit.notes)}
           WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
-                        AND work <> 'check')
+                        AND work NOT IN ('check', 'land'))
           RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
         const run = changed[0];
         if (run === undefined)
@@ -862,6 +890,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         inStore(runsOfCommit(prefix, patchIds)),
       unrecordedCommits: inStore(unrecordedCommits(AUTHOR_WORK)),
       recordCheck,
+      recordLanding,
       recordVerdict,
       closeRun,
       deleteOpenRun,

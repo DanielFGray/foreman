@@ -119,18 +119,25 @@ INSERT INTO models(model, provider, pool, harness, limit_scope) VALUES
 `;
 
 /** The argv each enabled rung's harness starts with, by rung name. */
+const withoutSettings = (argv: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const settings = argv.indexOf("--settings");
+  return settings === -1 ? argv : [...argv.slice(0, settings), ...argv.slice(settings + 2)];
+};
+
 const launches = readLadder.pipe(
   Effect.map((rungs) =>
     Object.fromEntries(
       rungs.map((rung) => [
         rung.name,
-        harnessLaunch({
-          kind: rung.harness,
-          model: rung.model,
-          thinking: rung.thinking,
-          prompt: "go",
-          directory: "/w",
-        }).argv,
+        withoutSettings(
+          harnessLaunch({
+            kind: rung.harness,
+            model: rung.model,
+            thinking: rung.thinking,
+            prompt: "go",
+            directory: "/w",
+          }).argv,
+        ),
       ]),
     ),
   ),
