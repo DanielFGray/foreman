@@ -38,7 +38,7 @@ import {
   defaultExits,
   strandedPublishGates,
 } from "./pipeline.ts";
-import { drawnExitsOf, LANDED, LANDED_EXIT, STEPS, type Step } from "./pipeline.ts";
+import { exitsOf, LANDED, LANDED_EXIT, STEPS, type Step } from "./pipeline.ts";
 
 export { PARAM_FIELDS };
 
@@ -476,7 +476,7 @@ const exitNameOf = (
     case "command":
     case "check":
     case "land":
-      return drawnExitsOf(source).find((exit) => exit.to === to)?.name;
+      return exitsOf(source).find((exit) => exit.to === to)?.name;
     case "composite": {
       const exit = source.exits.find((one) => one.to === to);
       return composites[source.of]?.exits.find((named) => named.id === exit?.id)?.name;
@@ -1129,7 +1129,7 @@ const returnsOf = (pipeline: Drawing): ReadonlyArray<BeltStub> =>
       case "command":
       case "check":
       case "land":
-        return drawnExitsOf(node).flatMap((exit): ReadonlyArray<BeltStub> =>
+        return exitsOf(node).flatMap((exit): ReadonlyArray<BeltStub> =>
           exit.to === QUEUE
             ? [{ from: node.id, port: `exit:${exit.name}`, label: exit.name, to: QUEUE }]
             : [],
@@ -1161,7 +1161,7 @@ const outputsOf = (pipeline: Drawing): ReadonlyArray<Output> =>
       case "command":
       case "check":
       case "land":
-        return drawnExitsOf(node).flatMap((exit) =>
+        return exitsOf(node).flatMap((exit) =>
           exit.to === QUEUE
             ? []
             : [
@@ -1351,7 +1351,7 @@ const onwardOf = (node: DrawnNode): string | undefined => {
     case "command":
     case "check":
     case "land":
-      return drawnExitsOf(node).find((exit) => exit.to !== undefined && exit.to !== QUEUE)?.to;
+      return exitsOf(node).find((exit) => exit.to !== undefined && exit.to !== QUEUE)?.to;
     case "composite":
       return node.exits.find((exit) => exit.to !== undefined && exit.to !== QUEUE)?.to;
     case "done":

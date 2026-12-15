@@ -1731,23 +1731,12 @@ export const exitAt = (
 };
 
 /**
- * The exits a drawn block declares by name: an agent's, a command's, a deleted
- * check's, and a land's when its route goes on past it. A composite instance's
- * exits are wires by id, and other blocks have none.
+ * The exits a block declares by name: an agent's, a command's, a deleted
+ * check's in a drawing, and a land's when its route goes on past it. A
+ * composite instance's exits are wires by id, and other blocks have none.
  */
-export const drawnExitsOf = (node: DrawnNode): ReadonlyArray<Exit> =>
+export const exitsOf = (node: DrawnNode): ReadonlyArray<Exit> =>
   node.kind === "agent" || node.kind === "command" || node.kind === "check"
-    ? node.exits
-    : node.kind === "land"
-      ? (node.exits ?? [])
-      : [];
-
-/**
- * The exits a block declares: an agent's and a command's, and a land's when
- * its route goes on past it. Other blocks have none.
- */
-export const exitsOf = (node: PipelineNode): ReadonlyArray<Exit> =>
-  node.kind === "agent" || node.kind === "command"
     ? node.exits
     : node.kind === "land"
       ? (node.exits ?? [])

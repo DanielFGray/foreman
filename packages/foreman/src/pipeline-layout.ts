@@ -14,7 +14,7 @@ import {
   splitTarget,
 } from "./pipeline.ts";
 import { coversOf } from "./composite.ts";
-import { type Composites, drawnExitsOf } from "./pipeline.ts";
+import { type Composites, exitsOf } from "./pipeline.ts";
 import {
   type Belt,
   type BeltStub,
@@ -284,7 +284,7 @@ const waysOut = (node: DrawnNode): ReadonlyArray<WayOut> => {
     case "command":
     case "check":
     case "land":
-      return drawnExitsOf(node).map((exit) => ({
+      return exitsOf(node).map((exit) => ({
         port: `exit:${exit.name}` as const,
         label: exit.name,
         to: exit.to,
@@ -529,13 +529,13 @@ const lengthsOf = (
   down: boolean,
 ): { readonly la: number; readonly lb: number } => {
   const { w, h } = sizeOf(cell.node);
-  const leaving = exitsOf(belt, cell.node.id);
+  const leaving = wiresLeaving(belt, cell.node.id);
   const exits = leaving.length > 1 ? leaving.reduce((sum, wire) => sum + slotOf(wire, down), 0) : 0;
   return down ? { la: h, lb: Math.max(w, exits) } : { la: w, lb: Math.max(h, exits) };
 };
 
 /** A block's exits, wires and returns alike, so each keeps its own slot along the block. */
-const exitsOf = (belt: Belt, id: string): ReadonlyArray<BeltStub | Wire> => [
+const wiresLeaving = (belt: Belt, id: string): ReadonlyArray<BeltStub | Wire> => [
   ...belt.wires.filter((wire) => wire.from === id),
   ...belt.stubs.filter((stub) => stub.from === id),
 ];
@@ -671,7 +671,7 @@ const placedWireOf = (grid: Grid, wire: BeltWire, index: number): ReadonlyArray<
 
 /** Where a wire leaves its block across the flow: the middle of its slot, with the slots centred on the block. */
 const exitOf = (grid: Grid, exit: Pick<Wire, "from" | "port">, span: Span): number => {
-  const siblings = exitsOf(grid.belt, exit.from);
+  const siblings = wiresLeaving(grid.belt, exit.from);
   const slots = siblings.map((other) => slotOf(other, grid.down));
   const at = siblings.findIndex((other) => other.port === exit.port);
   const sum = (sizes: ReadonlyArray<number>) => sizes.reduce((total, size) => total + size, 0);
