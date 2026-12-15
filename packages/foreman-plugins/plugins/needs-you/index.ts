@@ -88,7 +88,13 @@ export const needsYou = (
     .map((terminal): Row => ({
       mark: terminal.urgency === "blocked" ? "status_blocked" : "status_done",
       project: "",
-      text: `${terminal.urgency === "done" ? "finished" : "blocked"} · ${terminal.title}`,
+      text: [
+        terminal.urgency === "done" ? "finished" : "blocked",
+        terminal.title,
+        terminal.question,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       since: terminal.since > 0 ? terminal.since : null,
       fly: { _tag: "Terminal", address: terminal.address },
     }));
