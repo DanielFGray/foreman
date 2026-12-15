@@ -18,7 +18,7 @@ export interface Choice {
   readonly label: string;
   /** Ends or discards work: the first click arms the button, the second sends. */
   readonly confirm: boolean;
-  /** The operator's note is part of the action (`reject`: the findings the author reads). */
+  /** The operator's note is part of the action, when it takes one. */
   readonly needsNotes: boolean;
   /** The action to send, with the operator's `notes`; none when the notes make it invalid. */
   readonly action: (notes: string) => Option.Option<RowAction>;
@@ -44,16 +44,6 @@ export const choicesOf = (names: ReadonlyArray<string>): ReadonlyArray<Choice> =
         needsNotes: false,
         action: () => decode({ _tag: "intervene", how }),
       }));
-    }
-    if (name === "reject") {
-      return [
-        {
-          label: name,
-          confirm: false,
-          needsNotes: true,
-          action: (notes) => decode({ _tag: "reject", notes }),
-        },
-      ];
     }
     const tag = name.replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
     return [

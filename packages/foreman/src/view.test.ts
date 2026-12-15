@@ -185,8 +185,6 @@ const state: FleetState = {
   policyError: undefined,
   pipelines: new Map(),
   placed: [],
-  scopeChains: new Map(),
-  asks: [],
   observedAt: undefined,
   availableMemory: undefined,
   power: undefined,
@@ -673,44 +671,8 @@ describe("orphaned workspaces", () => {
   });
 });
 
-describe("an ask's reject", () => {
-  const ask = {
-    task: { id: "ts-ask", title: "task ts-ask", project: "fibrae" },
-    step: "land" as const,
-    rung: "pro",
-  };
-  const returnExit = { id: "returned", name: "returned", to: "climb", fails: "author" as const };
-
-  test("is offered where a review put the task at the gate", () => {
-    const row = taskRowOf(
-      { ...state, asks: [{ ...ask, sendBack: { node: "review", exit: returnExit } }] },
-      ask.task.id,
-    );
-    expect(row?.actions).toEqual(["approve", "reject"]);
-  });
-
-  test("is not offered where no review did", () => {
-    const row = taskRowOf({ ...state, asks: [{ ...ask, sendBack: undefined }] }, ask.task.id);
-    expect(row?.actions).toEqual(["approve"]);
-  });
-});
-
 describe("taskRowOf", () => {
-  test("uses the dashboard actions for approval and returned landing rows", () => {
-    const ask = {
-      task: { id: "ts-ask", title: "task ts-ask", project: "fibrae" },
-      step: "land" as const,
-      rung: "pro",
-      sendBack: undefined,
-    };
-    const approval = taskRowOf({ ...state, asks: [ask] }, ask.task.id);
-    expect(approval).toMatchObject({
-      column: "asks",
-      label: "land  task ts-ask",
-      detail: "reviewed by pro and approved; approve to land it",
-      actions: ["approve"],
-    });
-
+  test("uses the dashboard actions for a returned landing row", () => {
     const returned = {
       ...active(task("ts-returned", "in_progress", []), undefined),
       cause: { _tag: "LandingReturned" as const, detail: "pull request closed" },
@@ -744,8 +706,8 @@ describe("publishedOf", () => {
     expect(S.decodeUnknownSync(Published)(JSON.parse(JSON.stringify(published)))).toEqual(
       published,
     );
-    // No step is on at any level under the default policy.
-    expect(published.dispatcher).toEqual({ state: "idle" });
+    // The default policy is running, with no queue and no fallback.
+    expect(published.dispatcher).toEqual({ state: "running" });
     expect(published.policy).toEqual(DEFAULT_POLICY);
     // The queue is read with `foreman queue`, not published.
     expect(published.rows.some((row) => row.view === "queue")).toBe(false);
@@ -829,7 +791,6 @@ describe("publishedOf", () => {
         state: "waiting",
         gates: [{ id: "start", step: "author" }],
         column: "queue",
-        modes: [],
         terminal: null,
         startedAt: "2026-12-08T00:00:00.000Z",
         url: null,
@@ -850,7 +811,6 @@ describe("publishedOf", () => {
         state: "parked",
         gates: [],
         column: "needs-you",
-        modes: [],
         terminal: null,
         startedAt: null,
         url: null,
@@ -972,42 +932,6 @@ describe("publishedOf", () => {
   });
 });
 
-describe("asks", () => {
-  const askState: FleetState = {
-    ...state,
-    asks: [
-      {
-        task: withRuns(
-          authoredOn(task("ts-k1", "in_progress", []), "cheap", true),
-          [reviewRun("cheap", { ending: "approved", commit: "c1" })],
-          "c1",
-        ),
-        step: "land",
-        rung: "cheap",
-        sendBack: undefined,
-      },
-    ],
-  };
-
-  test("an ask is an attention row after the decisions and before the needs-you row", () => {
-    const columns = rowsForView("attention", askState).map((each) => each.column);
-
-    expect(columns.indexOf("asks")).toBeGreaterThan(columns.indexOf("decisions"));
-    expect(columns.indexOf("asks")).toBeLessThan(columns.indexOf("yours"));
-  });
-
-  test("the row says what approving starts, and takes approve and nothing else", () => {
-    const ask = rowsForView("attention", askState).find((each) => each.key === "ts-k1");
-
-    expect(ask?.detail).toBe("reviewed by cheap and approved; approve to land it");
-    expect(ask && actionsFor(ask.column, ask)).toEqual(["approve"]);
-  });
-
-  test("a row without an ask takes no approve", () => {
-    expect(actionsFor("asks", row("attention", "ts-d1"))).toEqual([]);
-  });
-});
-
 describe("pull requests and projects in the published reading", () => {
   const pr = {
     number: 7,
@@ -1019,32 +943,26 @@ describe("pull requests and projects in the published reading", () => {
   } as const;
   const atLand = task("ts-pr", "in_progress", []);
   // The land gate as the plan decided it: merging, asked, or denied.
-  const reading = (
-    checks: "pending" | "pass" | "fail" | "none",
-    gate: "merge" | "ask" | "deny",
-  ): FleetState => ({
+  const reading = (checks: "pending" | "pass" | "fail" | "none", merging: boolean): FleetState => ({
     ...state,
-    merging: new Set(gate === "merge" ? [atLand.id] : []),
+    merging: new Set(merging ? [atLand.id] : []),
     placed: [{ task: atLand, placement: { _tag: "Outside" } }],
-    asks:
-      gate === "ask" ? [{ task: atLand, step: "land", rung: undefined, sendBack: undefined }] : [],
     pullRequests: new Map([
       [atLand.id, { _tag: "Open", pr, checks: { verdict: checks, output: "" } }],
     ]),
   });
 
-  test("an open PR waits on its checks, then on the plan's land gate", () => {
-    expect(pullRequestView(reading("pending", "merge"), atLand.id)).toEqual({
+  test("an open PR waits on its checks, then on the plan's merge", () => {
+    expect(pullRequestView(reading("pending", true), atLand.id)).toEqual({
       number: 7,
       url: pr.url,
       state: "open",
       checks: "pending",
       waiting: "checks",
     });
-    expect(pullRequestView(reading("pass", "ask"), atLand.id)?.waiting).toBe("you");
-    expect(pullRequestView(reading("none", "deny"), atLand.id)?.waiting).toBe("github");
-    expect(pullRequestView(reading("pass", "merge"), atLand.id)?.waiting).toBeUndefined();
-    expect(pullRequestView(reading("fail", "deny"), atLand.id)).toMatchObject({
+    expect(pullRequestView(reading("none", false), atLand.id)?.waiting).toBe("github");
+    expect(pullRequestView(reading("pass", true), atLand.id)?.waiting).toBeUndefined();
+    expect(pullRequestView(reading("fail", false), atLand.id)).toMatchObject({
       checks: "failing",
       waiting: undefined,
     });

@@ -164,6 +164,15 @@ export const breakOf = (usage: Usage, now: Date): Break | undefined => {
 };
 
 /**
+ * Whether the fleet has allowance to spare: at least one account it draws on
+ * is neither spent nor ahead of its clock. Fallback starts only while this is
+ * true; queued work still passes its own seat's gate.
+ */
+export const quotaSpare = (
+  providers: ReadonlyArray<Usage & { readonly onBreak: Break | undefined }>,
+): boolean => providers.some((provider) => !exhausted(provider) && provider.onBreak === undefined);
+
+/**
  * Every rung and every reviewer an account on break supplies, per role. An
  * author on this set starts no new work (`authorFor`); a reviewer on it is
  * only passed over while another reviewer can read (`reviewerFor`), because a

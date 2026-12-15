@@ -144,7 +144,7 @@ const stepLine = (t, steps, z, colour, on) =>
 const LIGHTS = {
   alert: ["blocked", "Something here needs you."],
   working: ["working", "An agent is working."],
-  waiting: ["idle", "Tasks are waiting: for a slot, an approval, or the next step."],
+  waiting: ["idle", "Tasks are waiting: for a slot, or the next step."],
   idle: ["dim", "Nothing to do."],
   unbuilt: ["muted", "No pipeline yet: this project takes no task. The pencil opens it to start one."],
 };

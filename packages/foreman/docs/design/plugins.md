@@ -141,10 +141,10 @@ command does, and the board reads and writes through them, so every write goes t
 `ProjectTracker`, which routes by project to the project's tracker. `supports(project)`
 says which fields and status moves that project's tracker can make; it is read off the
 adapter's own methods, so no second list can drift. A dispatch through the board is the
-verb `foreman dispatch` runs: the operator's override, which does not obey the step
-modes. `hold(task)` names the mode it would override (read with the dispatcher's own
-`holdOf`), and the tasks panel shows it, then asks to confirm before an `ask` or
-`off` step dispatches. The
+verb `foreman dispatch` runs: the operator's override, which does not obey a pause.
+`hold(task)` names the pause it would override (read with the dispatcher's own
+`holdOf`), and the tasks panel shows it, then asks to confirm before dispatching a
+paused task or project. The
 board builds a one-shot Dispatcher per call, as the UI server's row actions do.
 
 The `foreman-ladder` plugin provides `LadderEditor`, the ladder board (`src/ladder-board.ts`),
@@ -160,7 +160,7 @@ panel and any palette command share, and lists it on the top bar's `Panels` boar
 the buttons wrap with the bar and take no width from it. The closed panel draws an empty stack,
 which leaves no frame.
 
-An action that changes foreman (pause, set a policy mode, file a task, send keys to a
+An action that changes foreman (pause, set the slots or fallback, file a task, send keys to a
 terminal) leaves the boundary of what the host can undo (§6.1). Unloading the
 plugin that sent it does not revert it.
 

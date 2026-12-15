@@ -89,11 +89,9 @@ describe("doctor", () => {
     expect(bad?.fix).toContain("examples/blueprints");
   });
 
-  test("paused and idle policies fail with their own fix", () => {
-    const fixOf = (mode: "paused" | "idle") =>
-      doctorChecks({ ...healthy, policy: { mode } }).find((c) => !c.ok)?.fix;
-    expect(fixOf("paused")).toBe("foreman policy resume");
-    expect(fixOf("idle")).toBe("foreman policy set author on");
+  test("a paused policy fails with its fix", () => {
+    const fix = doctorChecks({ ...healthy, policy: { mode: "paused" } }).find((c) => !c.ok)?.fix;
+    expect(fix).toBe("foreman policy resume");
   });
 
   test("a paused fleet offers resume, and a check about one project names it", () => {
@@ -104,11 +102,6 @@ describe("doctor", () => {
       projects: [{ name: "app", directory: "/b/app", present: true, drawn: false }],
     }).find((c) => !c.ok);
     expect(undrawn).toMatchObject({ project: "app" });
-  });
-
-  test("an idle fleet offers nothing: resuming does not turn a step on", () => {
-    const idle = doctorChecks({ ...healthy, policy: { mode: "idle" } }).find((c) => !c.ok);
-    expect(idle?.act).toBeUndefined();
   });
 
   test("a failing check prints its fix on the next line", () => {

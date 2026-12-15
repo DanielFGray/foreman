@@ -4,7 +4,6 @@ import { Effect, Layer, Option } from "effect";
 import { connectionAt } from "tasks";
 import { idleFleet } from "./idle-fleet.ts";
 import { noQuota } from "./offline-host.ts";
-import { setProjectStep } from "./policy.ts";
 import { seedLadder, testLoginsLayer } from "./scratch-store.ts";
 import { movesFrom, TaskBoard } from "./task-board.ts";
 
@@ -100,13 +99,15 @@ describe("the task board over a tasks project", () => {
     expect(failure.detail.length).toBeGreaterThan(0);
   });
 
-  test("hold names the step mode a dispatch would override, and a dispatch overrides it", async () => {
-    for (const [mode, held] of [
-      ["off", Option.some("the author step is off for this task")],
-      ["ask", Option.some("the author step is ask for this task")],
-      ["on", Option.none()],
+  test("hold names a paused project a dispatch would override, and a dispatch overrides it", async () => {
+    for (const [paused, held] of [
+      [true, Option.some("the project is paused")],
+      [false, Option.none()],
     ] as const) {
-      world.writePolicy((policy) => setProjectStep(policy, "demo", "author", mode));
+      world.writePolicy((policy) => ({
+        ...policy,
+        projects: { ...policy.projects, demo: { ...policy.projects["demo"], paused } },
+      }));
       const seen = await onBoard((board) =>
         Effect.gen(function* () {
           const id = yield* board.create({
@@ -117,7 +118,7 @@ describe("the task board over a tasks project", () => {
           });
           return {
             hold: yield* board.hold(id),
-            // The override ignores the mode: it gets as far as the fleet, which here is idle.
+            // The override ignores the pause: it gets as far as the fleet, which here is idle.
             dispatch: yield* board.dispatch(id).pipe(Effect.flip),
           };
         }),

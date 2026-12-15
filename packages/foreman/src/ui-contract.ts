@@ -24,7 +24,7 @@ import {
 } from "./errors.ts";
 import { PipelineChange, CompositeChange } from "./pipeline-edit.ts";
 import { GraphView } from "./pipeline-graph-view.ts";
-import { Policy, STEP_MODES, STEPS, TRACKERS } from "./policy.ts";
+import { Policy, TRACKERS } from "./policy.ts";
 import { ProjectRegistration, ProjectRemoval, REMOVE_MODES } from "./project-view.ts";
 import { TaskState } from "tasks/item";
 import { TraceReportView } from "./pipeline-trace-view.ts";
@@ -243,27 +243,7 @@ export const ModelsWrite = Rpc.make("ModelsWrite", {
   error: S.Union([Refused]),
 });
 
-/** Policy verbs: one Rpc per exported Effect in `policy-command.ts`. */
-export const PolicySet = Rpc.make("PolicySet", {
-  payload: {
-    step: S.Literals(STEPS),
-    mode: S.Literals(STEP_MODES),
-    project: S.OptionFromOptional(S.String),
-    scope: S.OptionFromOptional(S.String),
-  },
-  success: Policy,
-  error: S.Union([PolicyError, TrackerError, RecordsError, Refused]),
-});
-
-export const PolicyClear = Rpc.make("PolicyClear", {
-  payload: {
-    scope: S.String,
-    step: S.OptionFromOptional(S.Literals(STEPS)),
-  },
-  success: Policy,
-  error: S.Union([PolicyError, Refused]),
-});
-
+/*** Policy verbs: one Rpc per exported Effect in `policy-command.ts`. */
 export const PolicyPause = Rpc.make("PolicyPause", {
   payload: { project: S.OptionFromOptional(S.String) },
   success: Policy,
@@ -315,13 +295,11 @@ export const ProjectRemove = Rpc.make("ProjectRemove", {
 
 /**
  * A row action and what it takes beyond the row's key: `complete` a reason for
- * the task log, `reject` the findings the author reads, `kill` an optional
- * reason, and `intervene` how to resume and,
+ * the task log, `kill` an optional reason, and `intervene` how to resume and,
  * except for a review, the rung.
  */
 export const RowAction = S.Union([
   S.TaggedStruct("complete", { reason: S.String }),
-  S.TaggedStruct("reject", { notes: S.NonEmptyString }),
   S.TaggedStruct("kill", { reason: S.OptionFromOptional(S.String) }),
   S.TaggedStruct("intervene", {
     how: S.Literals(INTERVENTIONS),
@@ -428,8 +406,6 @@ export const UiContract = RpcGroup.make(
   Models,
   ModelsCandidates,
   ModelsWrite,
-  PolicySet,
-  PolicyClear,
   PolicyPause,
   PolicyResume,
   PolicySlots,

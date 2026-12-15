@@ -4,8 +4,8 @@ import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
 import { authoredBy, directBase, reviewedBy } from "../lap.ts";
 import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
-import { queueFrom } from "../queue.ts";
-import { pacedSeats, walledSeats } from "../quota.ts";
+import { coveredByQueue, queueFrom } from "../queue.ts";
+import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
 import { starvedBlocks } from "../starved.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
@@ -36,10 +36,11 @@ export const dispatchFrom = (
     reviewing,
     epics,
     queue,
+    queueEntries,
+    epicChains,
     policy,
     policyError,
     pipelines,
-    scopeChains,
     branches,
     changes,
     pullRequests,
@@ -148,16 +149,21 @@ export const dispatchFrom = (
   // A task waiting on an allowance stays in the queue, and `outOfQuota`
   // holds it back from a dispatch.
   const failedIds = new Set(failed.map(([task]) => task));
-  const { queue: ordered, yours } = queueFrom({
+  const {
+    queue: ordered,
+    taskList,
+    yours,
+  } = queueFrom({
     ready: queue,
     ladder: seats.ladder,
     projects: [...taking],
     epics,
     failed: failedIds,
-    next: policy.next,
+    entries: queueEntries,
+    chains: epicChains,
     now: new Date(),
   });
-
+  const queuedIds = coveredByQueue(queueEntries, [...queue, ...claimed, ...reviewing], epicChains);
   const active = (items: ReadonlyArray<Item>) =>
     items.map(
       (task) =>
@@ -171,8 +177,11 @@ export const dispatchFrom = (
   // One mapping, three columns. working and review each take a slice of
   // these, and decisionsOf reads the vanished-worker rows off the same
   // arrays rather than mapping the lists a second time.
-  // Where each task stands in its project's pipeline.
-  const placed = [...ordered, ...yours, ...claimed, ...reviewing].map((task) => ({
+  // Where each task stands in its project's pipeline: the work queue first in
+  // the operator's order, then the rest of the task list in score order.
+  const queuedSet = new Set(ordered.map(({ id }) => id));
+  const readyOrder = [...ordered, ...taskList.filter(({ id }) => !queuedSet.has(id))];
+  const placed = [...readyOrder, ...yours, ...claimed, ...reviewing].map((task) => ({
     task,
     placement: placementIn(pipelines, task),
   }));
@@ -186,14 +195,27 @@ export const dispatchFrom = (
     ),
   );
   const claimedActive = active(claimed).filter(({ task }) => !gone.has(task.id));
-  // A claim the drawing places at a waiting block (a gate that is off or
-  // asks, between two agents) has no worker by design: nothing vanished, the
-  // task waits for the step its gate holds.
+  // A claim the drawing places at a waiting block (between two agents) has
+  // no worker by design: nothing vanished, the task waits for its next block.
   const waiting = new Set(
     placed.flatMap(({ task, placement }) =>
       placement._tag === "At" && placement.state === "waiting" ? [task.id] : [],
     ),
   );
+  // A fallback slot is work foreman has in flight without a work-queue entry:
+  // its author, its review, or its return for another block. A claim made
+  // outside foreman runs no agent of foreman's, so it holds no slot; a claim
+  // waiting between two blocks has no worker by design, so it does. A task
+  // parked for the operator is not in flight for foreman either.
+  const runningFallback = [
+    ...claimed.filter(
+      (task) => waiting.has(task.id) || ownedByTask.get(task.id)?.worker.owner === "foreman",
+    ),
+    ...reviewing,
+  ].filter((task) => !queuedIds.has(task.id) && task.parked === undefined).length;
+  const fallbackLimit = Math.max(0, policy.fallback - runningFallback);
+  const fallbackOffered =
+    ordered.length === 0 && fallbackLimit > 0 && quotaSpare(providers) ? taskList : [];
   const reviewingActive = active(reviewing);
   const exitGone = active(claimed).flatMap((row): ReadonlyArray<Active> => {
     const reason = gone.get(row.task.id);
@@ -229,11 +251,13 @@ export const dispatchFrom = (
     outOfQuota,
     parks,
     queue: unparked,
+    fallback: fallbackUnparked,
     review,
   } = candidatesFrom({
     claimed: claimedActive,
     reviewing: reviewingActive,
     queue: ordered,
+    fallback: fallbackOffered,
     committed,
     pipelines,
     seats,
@@ -242,8 +266,8 @@ export const dispatchFrom = (
     held,
   });
 
-  // Planned here, from the reading the gates read, so the asks a reading
-  // shows and the dispatches fill makes are the same plan by construction.
+  // Planned here, from the reading fill decides from, so the dispatches fill
+  // makes and the reading shows are the same plan by construction.
   const branchHolds = new Map<string, string>();
   for (const { task, targetError } of branches) {
     const item = underReview.get(task);
@@ -258,10 +282,11 @@ export const dispatchFrom = (
       workers,
       outOfQuota,
       queue: unparked,
+      fallback: fallbackUnparked,
+      fallbackLimit,
       held,
       review,
       policy,
-      scopeChains,
       pipelines,
       placed,
       changes,
@@ -282,7 +307,7 @@ export const dispatchFrom = (
     providers,
     starved: starvedBlocks(pipelines, seats, providers),
     outOfQuota,
-    queue: ordered,
+    queue: readyOrder,
     yours,
     working: claimedActive,
     unbacked: reviews.unbacked,
@@ -293,11 +318,12 @@ export const dispatchFrom = (
     dispatches: plan.dispatches,
     lands: plan.lands,
     merging: new Set(
-      plan.lands.flatMap((land) => (land.pullRequest?.merge === true ? [land.task.id] : [])),
+      plan.lands.flatMap((land) =>
+        land.pullRequest?.reading._tag === "Open" ? [land.task.id] : [],
+      ),
     ),
     checks: plan.checks,
     parks,
-    asks: plan.asks,
     pipelines,
     placed,
     epics,
@@ -320,6 +346,5 @@ export const dispatchFrom = (
     ].filter((decision) => !failedIds.has(decision.task.id)),
     policy,
     policyError,
-    scopeChains,
   };
 };

@@ -1,7 +1,7 @@
 /**
  * The dashboard at `/` against the real UI server Layer and the fixture
  * reading: a working row `ts-demo` (focus, kill, release), a needs-you row `ts-ask`
- * (approve), and a landed row `ts-old`, all in amux (docs/web-ui.md, "The
+ * (adopt), and a landed row `ts-old`, all in amux (docs/web-ui.md, "The
  * dashboard"). The fixture fleet has no open space, so a row action reaches a
  * one-shot dispatcher that finds no row and refuses: the refusal is the
  * round trip a test can see without a live fleet.
@@ -91,10 +91,10 @@ describe("dashboard", () => {
 
   it("runs a key-only action on a tap and shows the dispatcher's refusal", async () => {
     mountDashboard();
-    await userEvent.click(page.getByTestId("action-ts-ask-approve"));
+    await userEvent.click(page.getByTestId("action-ts-ask-adopt"));
     await expect
       .element(page.getByTestId("action-note-ts-ask"))
-      .toMatchTextContent(/approve does not apply to ts-ask: no row has that key/);
+      .toMatchTextContent(/adopt does not apply to ts-ask: no row has that key/);
   });
 
   it("asks before it releases", async () => {

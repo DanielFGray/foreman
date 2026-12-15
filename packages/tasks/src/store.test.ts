@@ -86,9 +86,9 @@ describe("reads", () => {
       expect(ready.every((item) => item.status === "open")).toBe(true);
     }
     const demo = await withTasks((tasks) => tasks.ready("demo"));
-    // A bug outranks priority-1 work of the same age: the defect credit is
-    // worth more than one priority band.
-    expect(demo.map((item) => item.id)).toEqual([ids.second!, ids.first!]);
+    // Priority leads: a priority-1 task outranks a priority-2 bug of the same
+    // age, because the credits together stay below one priority band.
+    expect(demo.map((item) => item.id)).toEqual([ids.first!, ids.second!]);
   });
 
   test("get returns status, labels, parent; dependencies and logs sit beside it", async () => {

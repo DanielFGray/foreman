@@ -116,11 +116,13 @@ describe("supervise", () => {
           yield* TestClock.adjust(Duration.seconds(1));
           // Wait for the restarted reading on the same subscription, then on disk.
           yield* untilEffect(
-            Ref.get(seen).pipe(Effect.map((xs) => xs.some((p) => p.dispatcher?.state === "idle"))),
+            Ref.get(seen).pipe(
+              Effect.map((xs) => xs.some((p) => p.dispatcher?.state === "running")),
+            ),
           );
           yield* until(() => {
             try {
-              return JSON.parse(readFileSync(path, "utf8")).dispatcher.state === "idle";
+              return JSON.parse(readFileSync(path, "utf8")).dispatcher.state === "running";
             } catch {
               return false;
             }
@@ -128,7 +130,7 @@ describe("supervise", () => {
           expect(Exit.isSuccess(yield* Fiber.await(fiber))).toBe(true);
 
           const finalPublished = JSON.parse(readFileSync(path, "utf8"));
-          expect(finalPublished.dispatcher).toEqual({ state: "idle" });
+          expect(finalPublished.dispatcher).toEqual({ state: "running" });
           expect(finalPublished.observedAt).toBe(DateTime.formatIso(DateTime.makeUnsafe(0)));
 
           return yield* Ref.get(seen);
@@ -138,7 +140,7 @@ describe("supervise", () => {
       const states = seen.map((published) => published.dispatcher?.state);
       const failedAt = states.indexOf("failed");
       expect(failedAt).toBeGreaterThanOrEqual(0);
-      expect(states.slice(failedAt + 1)).toContain("idle");
+      expect(states.slice(failedAt + 1)).toContain("running");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -208,13 +210,13 @@ describe("lastPublished", () => {
       const path = join(dir, "state.json");
       const written = publishedOf(
         { ...reading, observedAt: DateTime.makeUnsafe(1_000) },
-        Option.some({ state: "idle" }),
+        Option.some({ state: "running" }),
       );
       await Effect.runPromise(
         writePublished(path, written).pipe(Effect.provide(BunServices.layer)),
       );
       const seeded = await read(path);
-      expect(seeded.dispatcher).toEqual({ state: "idle" });
+      expect(seeded.dispatcher).toEqual({ state: "running" });
       expect(seeded.observedAt).toBe(DateTime.formatIso(DateTime.makeUnsafe(1_000)));
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -362,7 +364,7 @@ describe("UI server beside supervise", () => {
       expect(stopped).toHaveLength(1);
       expect(stopped[0]).toBeInstanceOf(PageBuildError);
       const published = JSON.parse(readFileSync(path, "utf8"));
-      expect(published.dispatcher).toEqual({ state: "idle" });
+      expect(published.dispatcher).toEqual({ state: "running" });
     } finally {
       build.mockRestore();
       if (priorConfig === undefined) delete process.env["XDG_CONFIG_HOME"];

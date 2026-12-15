@@ -2,7 +2,9 @@
 
 foreman dispatches coding agents across a task backlog. You draw a pipeline of
 blocks: where tasks come from, where an agent works, who writes the code, who
-reviews it, and how it lands. foreman then moves each ready task through that
+reviews it, and how it lands. You grant work in the work queue
+(`foreman queue add <task or epic>`), or let fallback take the top of the task
+list within spare quota. foreman then moves each started task through its whole
 pipeline. When an agent stops, foreman reads the result, records it and starts
 the next step.
 
@@ -14,8 +16,9 @@ Each block in the drawing is one step:
 - **branch** and **worktree**: where the agent works.
 - **retry**: a router. A task with an earlier attempt goes to the `climb`
   gate, and a new task goes to the `start` gate.
-- **start**, **climb**, **review-gate** and **land-gate**: gates. Each gate is
-  `on` (it runs by itself), `ask` (it waits for your approval) or `off`.
+- **start**, **climb**, **review-gate** and **land-gate**: structural gates
+  naming the steps; whatever foreman starts runs its whole pipeline with no
+  asks.
 - **author** and **review**: agents. A model ladder picks the model for each
   run.
 - **land**: merges the branch.
@@ -38,12 +41,12 @@ backlog.
 
 The board puts each task in a column: Queue, Needs you, Authoring, Review,
 Fixing and Landed. Click a card to see its runs and the commands it takes.
-Drag a Queue card onto Authoring to let the fleet start it.
 
 ![The task board](docs/screenshots/tasks-board.png)
 
-The graph puts each task after the tasks that block it. Pick cards and
-**send them through** to let the fleet start them by itself.
+The graph puts each task after the tasks that block it. Grant work with
+`foreman queue add`, and list the work queue apart from the task list with
+`foreman queue`.
 
 ![The task graph](docs/screenshots/tasks-graph.png)
 
@@ -133,9 +136,10 @@ herdr-app do pane.split '{"direction":"right","mod":"foreman"}'
 
 Run `bun src/main.ts doctor` before the first `serve`. It lists what still stops
 the first dispatch (config, hc, a rung and a reviewer, a project with a drawn
-pipeline, a policy that is not idle) and prints the command that fixes each one.
+pipeline, a paused policy) and prints the command that fixes each one.
 
-The fleet starts nothing by itself until a policy allows it: see
+The fleet starts nothing by itself until the operator puts work in the queue or
+sets fallback: see
 [What the fleet may do by itself](packages/foreman/README.md#what-the-fleet-may-do-by-itself).
 
 ## More

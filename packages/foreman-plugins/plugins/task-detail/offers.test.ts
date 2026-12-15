@@ -32,18 +32,11 @@ describe("the task offers' row actions", () => {
       herdr.forEach((choice, index) => {
         const mine = ours[index];
         expect(mine?.needsNotes).toBe(choice.needsNotes === true);
-        // The floor adds the operator's notes before it sends a `reject`.
-        const expected = choice.needsNotes
-          ? { _tag: "reject" as const, notes: NOTES }
-          : choice.action;
+        const expected = choice.action;
         const action = Option.fromNullishOr(mine).pipe(Option.flatMap((one) => one.action(NOTES)));
         expect(Option.map(action, encode)).toEqual(Option.some(expected));
       });
     }
-  });
-
-  test("a reject with no notes is not an action", () => {
-    expect(choicesOf(["reject"]).map((choice) => Option.isNone(choice.action("")))).toEqual([true]);
   });
 
   test("a name foreman does not know gives no action", () => {
@@ -100,12 +93,11 @@ const reading = (tokens: ReadonlyArray<FactoryToken>): FactoryView => ({
 describe("the task offers", () => {
   test("each row action is a command-card offer on its task, sent as TaskAction", async () => {
     const sent: Array<[string, RowAction]> = [];
-    const offers = offersOf(reading([token(["kill", "reject", "intervene"])]), {
+    const offers = offersOf(reading([token(["kill", "intervene"])]), {
       run: (id, action) => Effect.sync(() => void sent.push([id, action])),
     });
     expect(offers.map((offer) => [offer.label, offer.confirm, offer.needsNotes])).toEqual([
       ["kill", true, false],
-      ["reject", false, true],
       ...INTERVENTIONS.map((how) => [`intervene: ${how}`, false, false]),
     ]);
     expect(
@@ -113,7 +105,6 @@ describe("the task offers", () => {
     ).toBe(true);
     expect(await Effect.runPromise(offers[0]!.run(""))).toEqual(said("kill ts-1"));
     expect(sent[0]).toEqual(["ts-1", { _tag: "kill", reason: Option.none() }]);
-    expect(await Effect.runPromise(offers[1]!.run("two defects"))).toEqual(said("reject ts-1"));
-    expect(sent[1]).toEqual(["ts-1", { _tag: "reject", notes: "two defects" }]);
+    expect(await Effect.runPromise(offers[1]!.run(""))).toEqual(said("intervene: continue ts-1"));
   });
 });

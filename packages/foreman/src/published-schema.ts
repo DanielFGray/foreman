@@ -4,8 +4,7 @@
  */
 import { Schema as S } from "effect";
 import { BOARD_COLUMNS } from "./board-columns.ts";
-import { MODES, Policy, STEP_MODES, STEPS, TRACKERS } from "./policy.ts";
-import { GraphItemModes } from "./pipeline-graph-view.ts";
+import { MODES, Policy, TRACKERS } from "./policy.ts";
 import { WireRef } from "./pipeline.ts";
 import { Power } from "./power-view.ts";
 import { VIEWS } from "./view-names.ts";
@@ -14,7 +13,7 @@ import { VIEWS } from "./view-names.ts";
  * Bumped whenever a field a reader relies on changes meaning or goes away.
  * The herdr-app Foreman pane (`packages/foreman-herdr/foreman/main.js`) checks it.
  */
-export const PUBLISHED_VERSION = 10;
+export const PUBLISHED_VERSION = 11;
 
 /**
  * The views the file carries: foreman's own. The queue is read on demand, not
@@ -33,7 +32,7 @@ export const PublishedPullRequest = S.Struct({
   url: S.String,
   state: S.Literals(["open", "merged", "closed"]),
   checks: S.NullOr(S.Literals(["pending", "passing", "failing"])),
-  waiting: S.NullOr(S.Literals(["checks", "you", "github"])),
+  waiting: S.NullOr(S.Literals(["checks", "github"])),
 });
 export type PublishedPullRequest = typeof PublishedPullRequest.Type;
 
@@ -81,12 +80,6 @@ export const PublishedPlacement = S.Struct({
   /** The board column the task shows in (`columnOf`). */
   column: S.Literals(BOARD_COLUMNS),
   ...Links,
-  /**
-   * Each gated step's effective mode for the task, and the scope that decided
-   * it: the task's own or an epic's id, or null when the project or the
-   * default did.
-   */
-  modes: S.Array(GraphItemModes),
   /**
    * The hc terminal of the task's live agent: the role its block runs, else
    * the author's, else any. Null while no agent of the task has a terminal.
@@ -151,23 +144,17 @@ export const Published = S.Struct({
   power: S.NullOr(Power),
   /**
    * The registered projects and their checkouts, for a reader that offers a
-   * choice of project. `heldSteps` are the gated steps the policy holds for
-   * the project's tasks; a reader widens one by setting a task's own mode to
-   * `on`, and takes no drop where they are empty. `tracker` keeps the
-   * project's tasks, `repo` is the GitHub repo they live in, and
-   * `unreachable` says why the tracker did not answer this reading, which
-   * holds the project. `steps` is the mode each step has for this project, as
-   * the dispatcher reads it (`modeFor`).
+   * choice of project. `tracker` keeps the project's tasks, `repo` is the
+   * GitHub repo they live in, and `unreachable` says why the tracker did not
+   * answer this reading, which holds the project.
    */
   projects: S.Array(
     S.Struct({
       name: S.String,
       directory: S.String,
-      heldSteps: S.Array(S.String),
       tracker: S.Literals(TRACKERS),
       repo: S.NullOr(S.String),
       unreachable: S.NullOr(S.String),
-      steps: S.Record(S.Literals(STEPS), S.Literals(STEP_MODES)),
     }),
   ),
   /**

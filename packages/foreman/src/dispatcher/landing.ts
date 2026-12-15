@@ -51,8 +51,8 @@ export const makeLanding = Effect.gen(function* () {
 
   /**
    * Takes the one step a pull-request landing's reading calls for
-   * (docs/issue-trackers.md, section 3). `merge` says the land step permits
-   * the merge; every other step was gated by the plan, or takes no gate.
+   * (docs/issue-trackers.md, section 3). A task foreman started runs its
+   * whole pipeline: publish, review post and merge happen with no ask.
    *
    * The local proving ground does not run: the repo's required checks are
    * the verification, and the operator's checkout is never written.
@@ -62,7 +62,7 @@ export const makeLanding = Effect.gen(function* () {
     worker: Worker | undefined,
     project: Project,
     block: LandNode,
-    { reading, merge }: PullRequestLanding,
+    { reading }: PullRequestLanding,
     policy: Policy,
   ) {
     const branch = labelFor(task.id);
@@ -185,7 +185,7 @@ export const makeLanding = Effect.gen(function* () {
             yield* reviewSummary(task),
           );
         }
-        if (!merge || checks.verdict === "pending") return;
+        if (checks.verdict === "pending") return;
         if (!MERGEABLE.has(pr.mergeState)) {
           // A review GitHub still wants clears when the operator gives it;
           // a branch that must be brought up to date does not clear by itself.

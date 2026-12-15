@@ -13,8 +13,6 @@ import {
 } from "effect";
 import {
   performAdopt,
-  performApprove,
-  performReject,
   performClose,
   performComplete,
   performDescend,
@@ -229,24 +227,11 @@ export const taskOnboard = (input: { readonly id: string }) =>
 export const taskAdopt = (input: { readonly id: string }) =>
   runAction("adopt", input.id, performAdopt);
 
-/** Set the task's own mode for the step it waits on to `on`. */
-export const taskApprove = (input: { readonly id: string }) =>
-  runAction("approve", input.id, performApprove);
-
-/** Send a task waiting at a gate back to its author, with the findings it reads next. */
-export const taskReject = (input: { readonly id: string; readonly notes: string }) =>
-  runAction("reject", input.id, (dispatcher, row) => performReject(dispatcher, row, input.notes));
-
 /** Run the project's preview script in a task's worktree; returns the terminal it runs in. */
 export const taskPreview = (input: { readonly id: string }) =>
   runAction("preview", input.id, performPreview);
 
 const reason = Flag.String("reason").pipe(Flag.withDescription("What the task log says"));
-
-const notes = Flag.String("notes").pipe(
-  Flag.withSchema(Schema.NonEmptyString),
-  Flag.withDescription("The findings the author reads next"),
-);
 
 const how = Flag.Literals("how", INTERVENTIONS).pipe(
   Flag.withDescription("Resume at a rung, or diagnose or review the last attempt"),
@@ -274,12 +259,6 @@ const actionCommand = <E>(action: Action, services: Services<E>) => {
       return finish(
         Command.make(commandName(action), { id, reason }, (args) =>
           taskComplete(args).pipe(Effect.andThen(printDone(action, args.id))),
-        ),
-      );
-    case "reject":
-      return finish(
-        Command.make(commandName(action), { id, notes }, (args) =>
-          taskReject(args).pipe(Effect.andThen(printDone(action, args.id))),
         ),
       );
     case "kill":
@@ -326,8 +305,6 @@ const actionCommand = <E>(action: Action, services: Services<E>) => {
       return keyOnly(taskOnboard);
     case "adopt":
       return keyOnly(taskAdopt);
-    case "approve":
-      return keyOnly(taskApprove);
   }
 };
 
@@ -767,38 +744,6 @@ const waitRole = Flag.Literals("role", ["author", "review"] as const).pipe(
   Flag.optional,
 );
 
-/**
- * Blocks until the reading holds an ask that was not there when the wait
- * began, then prints it. A coordinator agent runs this in the background to
- * learn that the policy is holding a step for its approval.
- *
- * Each poll re-reads the world, so a step the operator has already approved
- * is gone from the next reading and cannot satisfy the wait.
- */
-const waitForAsks = (interval: number) =>
-  Effect.gen(function* () {
-    const dispatcher = yield* Dispatcher;
-    const nextWrite = yield* storeWrites(interval);
-    const reading = Effect.gen(function* () {
-      yield* dispatcher.read;
-      return (yield* SubscriptionRef.get(dispatcher.state)).asks;
-    });
-    const key = (ask: { readonly task: { readonly id: string }; readonly step: string }) =>
-      `${ask.task.id} ${ask.step}`;
-    const before = new Set((yield* reading).map(key));
-    while (true) {
-      yield* nextWrite;
-      const fresh = (yield* reading).filter((ask) => !before.has(key(ask)));
-      if (fresh.length === 0) continue;
-      for (const ask of fresh) {
-        yield* Console.log(
-          `${ask.task.id}: ${ask.step} waits for approval; foreman approve ${ask.task.id}`,
-        );
-      }
-      return;
-    }
-  });
-
 const settledFlag = Flag.Boolean("settled").pipe(
   Flag.withDefault(false),
   Flag.withDescription(
@@ -806,33 +751,18 @@ const settledFlag = Flag.Boolean("settled").pipe(
   ),
 );
 
-const asksFlag = Flag.Boolean("asks").pipe(
-  Flag.withDefault(false),
-  Flag.withDescription(
-    "Wait for a step the policy is holding for approval to appear, instead of a task's agents",
-  ),
-);
-
 const optionalId = Argument.String("id").pipe(
-  Argument.withDescription("A task id; required unless --asks"),
+  Argument.withDescription("A task id"),
   Argument.optional,
 );
 
 const wait = Command.make(
   "wait",
-  { id: optionalId, interval, role: waitRole, asks: asksFlag, settled: settledFlag },
+  { id: optionalId, interval, role: waitRole, settled: settledFlag },
   (args) =>
     Effect.gen(function* () {
-      if (args.asks) {
-        if (Option.isSome(args.id) || args.settled) {
-          return yield* new Refused({
-            detail: "--asks waits for any task, so it takes no id and no --settled",
-          });
-        }
-        return yield* Effect.scoped(waitForAsks(args.interval));
-      }
       if (Option.isNone(args.id)) {
-        return yield* new Refused({ detail: "wait needs a task id, or --asks" });
+        return yield* new Refused({ detail: "wait needs a task id" });
       }
       const taskId = args.id.value;
       if (args.settled) {
@@ -865,7 +795,7 @@ const wait = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    "Wait until a task's agents name an exit, block, are stopped or vanish, then print its status; --settled waits for it to leave the pipeline; --asks waits for a step to need approval",
+    "Wait until a task's agents name an exit, block, are stopped or vanish, then print its status; --settled waits for it to leave the pipeline",
   ),
 );
 
@@ -943,13 +873,6 @@ const watchLine = (
     rung: running === undefined ? null : Option.getOrNull(running.rung),
     hcTerminal: terminal ?? null,
     attachCommand: terminal === undefined ? null : `hc attach ${terminal}`,
-    waitingForApproval:
-      dashboardRow?.ask === undefined
-        ? null
-        : {
-            step: dashboardRow.ask.step,
-            choices: dashboardRow.actions,
-          },
     lastExit: exit?.name ?? Option.getOrNull(exitId),
     returnedToQueue: exit?.to === QUEUE,
     callerReference: callerReference(task.labels) ?? null,

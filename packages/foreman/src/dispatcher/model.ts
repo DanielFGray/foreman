@@ -5,7 +5,7 @@ import type { Spends } from "../account.ts";
 import type { AgentRole, Worker } from "../fleet.ts";
 import type { SendBack } from "../lap.ts";
 import type { Project } from "../projects.ts";
-import { DEFAULT_POLICY, type Policy, type ScopeChains, type Step } from "../policy.ts";
+import { DEFAULT_POLICY, type Policy } from "../policy.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
 import type { StarvedBlock } from "../starved.ts";
 import type { PullRequestReading } from "../pull-request-landing.ts";
@@ -126,17 +126,13 @@ export interface FleetState {
   readonly placed: ReadonlyArray<{ readonly task: Item; readonly placement: Placement }>;
   /** The epics being driven over the queued and claimed tasks, each with its direct children. */
   readonly epics: ReadonlyArray<EpicProgress>;
-  /** Each task's scopes, most specific first: its own id, then each epic out to the root. */
-  readonly scopeChains: ScopeChains;
-  /** Steps the policy holds for one approval; see `Ask`. */
-  readonly asks: ReadonlyArray<Ask>;
   /** The GitHub repo of each project whose checkout is on GitHub, whatever its tracker. */
   readonly repos: ReadonlyMap<string, string>;
   /** The web page of each queued and claimed task whose tracker has one. */
   readonly urls: ReadonlyMap<string, string>;
   /** What the pull request of each task at a pull-request land block reads. */
   readonly pullRequests: ReadonlyMap<string, PullRequestReading>;
-  /** The tasks whose pull request the plan merges this reading: every land gate permits it. */
+  /** The tasks whose pull request the plan merges this reading. */
   readonly merging: ReadonlySet<string>;
 
   /**
@@ -403,22 +399,15 @@ export interface Interpretation extends FleetState {
 /**
  * Selects work for the free slots without performing any dispatch side effects.
  *
- * Each task is placed in its project's pipeline. A task waiting at a work block
- * is a candidate when every gate on its route permits it, and candidates are
- * taken nearest the end of the pipeline first (fewest work blocks left), then
- * in the order given: the review column, then the queue. In an author,
- * review, land pipeline that is landings, then reviews, then new work.
+ * Each task is placed in its project's pipeline. A task waiting at a work
+ * block is a candidate. Continuing work is taken nearest the end of its
+ * pipeline first (fewest work blocks left); new starts then follow the order
+ * given: the review column (a landing, a review, a returned task), then the
+ * work queue in the operator's order, then fallback in the task list's score
+ * order. Sorting a new start by pipeline length would make the operator's
+ * order and the score only tie breakers.
  *
- * A task the policy does not allow is passed over and keeps no slot.
- *
- * A task whose gate is set to `ask` is listed in `asks` and takes no slot: a
- * slot is spent when a step runs, not when the operator is asked about it. So
- * review and climb asks are listed whatever the free count, and an ask ahead
- * in the queue never holds back a task the policy allows behind it. Author
- * asks are capped at the policy's `slots`, so an `ask` author step does not
- * list the whole queue. Approving an ask sets the task's own mode for the
- * step to `on`, and the allowed dispatch then waits for a free slot like any
- * other. A landing and a command run no agent, so neither takes a slot.
+ * A landing and a command run no agent, so neither takes a slot.
  *
  * An agent block with `slots` runs at most that many of its tasks at once,
  * inside the fleet's own limit. The tasks running there are counted from
@@ -451,8 +440,6 @@ export const EMPTY_FLEET: FleetState = {
   pipelines: new Map(),
   placed: [],
   epics: [],
-  scopeChains: new Map(),
-  asks: [],
   repos: new Map(),
   urls: new Map(),
   pullRequests: new Map(),
@@ -465,11 +452,15 @@ export const EMPTY_FLEET: FleetState = {
 export interface DispatchState {
   readonly workers: ReadonlyArray<Worker>;
   readonly outOfQuota: ReadonlySet<string>;
+  /** Queued ready tasks, expanded in the operator's order. */
   readonly queue: ReadonlyArray<Item>;
+  /** Fallback ready tasks offered when no queued task is ready, in score order. */
+  readonly fallback?: ReadonlyArray<Item>;
+  /** How many of this pass's slots fallback may fill. */
+  readonly fallbackLimit?: number;
   readonly held: ReadonlyArray<Held>;
   readonly review: ReadonlyArray<Pick<Active, "task" | "worker">>;
   readonly policy: Policy;
-  readonly scopeChains: ScopeChains;
   /** Each project's pipeline. A task whose project's pipeline is stopped or absent takes no step. */
   readonly pipelines: ReadonlyMap<string, ProjectPipeline>;
   /** Where every queued and owned task stands, from which each block's running tasks are counted. */
@@ -483,31 +474,12 @@ export interface DispatchState {
   readonly pullRequests: ReadonlyMap<string, PullRequestReading>;
 }
 
-/** What one tick would start, land, check, and hold for the operator's approval. */
+/** What one tick would start, land and check. */
 export interface Plan {
   readonly reviewHolds: ReadonlyMap<string, string>;
   readonly dispatches: ReadonlyArray<PlannedDispatch>;
   readonly checks: ReadonlyArray<PlannedCheck>;
   readonly lands: ReadonlyArray<PlannedLanding>;
-  readonly asks: ReadonlyArray<Ask>;
-}
-
-/**
- * A step the policy holds for one approval. Derived from each reading and
- * stored nowhere: each reading derives the steps that need approval.
- *
- * `rung` is the rung the decision turns on: the author's for a review, the
- * reviewer's for a landing. An author's rung is chosen at dispatch, so it is
- * absent here.
- *
- * `sendBack` is where an operator can return the task to its author from this
- * gate, absent when the work waiting here came from no review.
- */
-export interface Ask {
-  readonly task: Pick<Item, "id" | "title" | "project">;
-  readonly step: Step;
-  readonly rung: string | undefined;
-  readonly sendBack: SendBack | undefined;
 }
 
 /**
@@ -524,14 +496,13 @@ export interface PlannedLanding {
   readonly task: Item;
   readonly worker: Worker | undefined;
   readonly block: LandNode | DoneNode;
-  /** For a pull-request land block: what its PR reads, and whether the land step permits the merge. */
+  /** For a pull-request land block: what its PR reads. */
   readonly pullRequest: PullRequestLanding | undefined;
 }
 
-/** A pull-request landing's reading, and whether its land step permits the merge. */
+/** A pull-request landing's reading. */
 export interface PullRequestLanding {
   readonly reading: PullRequestReading;
-  readonly merge: boolean;
 }
 
 /** A command block the plan runs on the task's branch tip. */
