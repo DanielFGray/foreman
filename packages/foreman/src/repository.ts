@@ -940,7 +940,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
                 `git ${where === undefined ? "update-ref" : "merge"} exited ${applied.exitCode}`,
             } as const;
           }
-          return { _tag: "Merged", verified: proof.verified } as const;
+          return {
+            _tag: "Merged",
+            commit: proof.commit,
+            base,
+            verified: proof.verified,
+          } as const;
         }),
     };
 
@@ -1935,11 +1940,18 @@ export type Landing =
   | { readonly _tag: "Present" }
   | { readonly _tag: "Rejected"; readonly detail: string }
   /**
-   * The branch is in the target. `verified` is false only when the project
-   * names no verification command; a merge that fails the project's verify is
-   * never landed — it is `Red` or refused (`Broke`).
+   * The branch is in the target, whose tip moved from `base` to `commit`: the
+   * merge commit, or the approved commit itself after a fast-forward.
+   * `verified` is false only when the project names no verification command;
+   * a merge that fails the project's verify is never landed — it is `Red` or
+   * refused (`Broke`).
    */
-  | { readonly _tag: "Merged"; readonly verified: boolean }
+  | {
+      readonly _tag: "Merged";
+      readonly commit: string;
+      readonly base: string;
+      readonly verified: boolean;
+    }
   | { readonly _tag: "Broke"; readonly output: string };
 
 /** What a check block's command said about one commit. */

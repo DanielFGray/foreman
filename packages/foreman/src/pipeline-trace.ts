@@ -13,6 +13,8 @@ import {
   type AgentNode,
   type CommandNode,
   type Exit,
+  LANDED,
+  type LandNode,
   type Pipeline,
   type Placement,
   place,
@@ -287,8 +289,28 @@ export const afterEvent = <T extends Pretend>(
     if (node.of !== "check") return task;
     return folded(task, [checkedAt(task, node, exit)], rules);
   }
+  if (node.kind === "land" && event === "landed" && node.exits !== undefined) {
+    return folded(task, [onwardOf(task, node)], rules);
+  }
   return folded(task, [LANDINGS[event]!], rules);
 };
+
+/**
+ * The landing of a pretend task at a land whose route goes on past it. The
+ * trace pretends a fast-forward: the work lands as its tip, onto the commit
+ * before it, so every block after the land reads the same tip.
+ */
+const onwardOf = (task: Pretend, node: LandNode): RunEvent => ({
+  _tag: "Landed",
+  onward: {
+    project: task.project,
+    task: task.id,
+    node: node.id,
+    ending: LANDED,
+    commit: task.tip,
+    base: `${task.tip}^`,
+  },
+});
 
 /** What a land or a done block's outcome is, as a step names it. */
 const LANDINGS: Readonly<Record<TraceEvent, RunEvent>> = {

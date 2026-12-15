@@ -3,7 +3,7 @@ import { Fleet, labelFor, type Worker } from "../fleet.ts";
 import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
 import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
 import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
-import { type CommandNode, type DoneNode, type LandNode, QUEUE } from "../pipeline.ts";
+import { type CommandNode, type DoneNode, LANDED, type LandNode, QUEUE } from "../pipeline.ts";
 import { Paths, verifyIn } from "../paths.ts";
 import { readCommandKinds } from "../command-kinds-file.ts";
 import { readPolicy } from "../policy-file.ts";
@@ -15,7 +15,7 @@ import { fixesRedTarget, type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { outputTail } from "../output-tail.ts";
 import { Repository } from "../repository.ts";
-import { routedCommit } from "../lap.ts";
+import { landedCommit, routedCommit } from "../lap.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents } from "./agents.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -118,7 +118,9 @@ export const makeLanding = Effect.gen(function* () {
           `foreman: pull request #${reading.pr.number} is merged, so the work is on the remote trunk.`,
         );
         yield* Effect.logInfo(`landed ${task.id} (${project.name}) by PR #${reading.pr.number}`);
-        yield* record(task, { _tag: "Landed" }, undefined);
+        // The approved commit is what the pull request merged; the remote
+        // trunk's own merge commit is not in this checkout.
+        if (!(yield* landed(task, block, approved, yield* baseOf(task, project)))) return;
         yield* fleet.notify("Task landed", `${task.id} ${task.title}`);
         yield* teardown(task);
         // The commits are on the remote trunk, which the checkout has not
@@ -231,6 +233,39 @@ export const makeLanding = Effect.gen(function* () {
     Ref.update(dispatcherState.landingHolds, (current) => new Map(current).set(task.id, why));
 
   /**
+   * Records that the task's work is in its target as `commit`, the target
+   * having stood at `base` before it. A land whose route goes on past it
+   * writes its land run, which names its `landed` exit, and the task stays
+   * claimed for the blocks after it; any other landing completes the task.
+   * The land run needs its base, so a route that goes on without one holds
+   * the landing, and answers false, rather than complete the task.
+   */
+  const landed = (task: Item, block: LandNode, commit: string, base: string | undefined) =>
+    Effect.gen(function* () {
+      if (block.exits === undefined) {
+        yield* record(task, { _tag: "Landed" }, undefined);
+        return true;
+      }
+      if (base === undefined) {
+        yield* holdLanding(task, `no commit ${task.id}'s work started from, for its land run`);
+        yield* Effect.logWarning(
+          `landing ${task.id} at ${block.id}: no commit its work started from, for its land run`,
+        );
+        return false;
+      }
+      const onward = {
+        project: task.project,
+        task: task.id,
+        node: block.id,
+        ending: LANDED,
+        commit,
+        base,
+      };
+      yield* record(task, { _tag: "Landed", onward }, undefined);
+      return true;
+    });
+
+  /**
    * Records what a landing learned about the landing target's own state: for
    * attention to show, and for later landings to wait on without a run.
    *
@@ -333,15 +368,17 @@ export const makeLanding = Effect.gen(function* () {
         return next;
       });
 
-      // A done block ends a route with no branch: the author committed onto
-      // the operator's branch, and the reviewer approved what it read there.
-      // Nothing is left to merge or prove, but the approval holds only while
-      // the checkout is still at the commit the reviewer read: a later commit
-      // voids it, and the next review reads the new one.
+      // A done block ends a route with no branch to merge: either the author
+      // committed onto the operator's branch, and the reviewer approved what
+      // it read there, or the work landed earlier on the route. Nothing is
+      // left to merge or prove, but the approval holds only while the task's
+      // tip (`tipOf`) is still the commit the exit named: a later commit in
+      // the checkout voids a direct task's, and the next review reads it. A
+      // landed task's tip is the commit it landed as, which never moves.
       if (block.kind === "done") {
         const approved = routedCommit(task);
-        const head = yield* repository.head(project.directory);
-        if (approved === undefined || head !== approved) {
+        const tip = yield* tipOf(task, project);
+        if (approved === undefined || tip !== approved) {
           yield* holdLanding(task, "the checkout moved after its approval");
           return yield* Effect.logWarning(
             `completing ${task.id} (${project.name}) refused: the checkout moved after its approval`,
@@ -349,7 +386,9 @@ export const makeLanding = Effect.gen(function* () {
         }
         yield* tracker.log(
           task.id,
-          `foreman: completed at ${block.id}. The work was committed onto ${project.name}'s branch, so nothing was merged.`,
+          landedCommit(task) === undefined
+            ? `foreman: completed at ${block.id}. The work was committed onto ${project.name}'s branch, so nothing was merged.`
+            : `foreman: completed at ${block.id}. The work landed earlier on its route, as ${approved}.`,
         );
         yield* Effect.logInfo(`completed ${task.id} (${project.name}) at ${block.id}`);
         yield* record(task, { _tag: "Landed" }, undefined);
@@ -523,7 +562,13 @@ export const makeLanding = Effect.gen(function* () {
         );
       }
 
-      yield* record(task, { _tag: "Landed" }, undefined);
+      // `Present` moved no target, so its work is the approved commit, judged
+      // against the commit its branch started from.
+      const into =
+        result._tag === "Present"
+          ? { commit: approved, base: yield* baseOf(task, project) }
+          : { commit: result.commit, base: result.base };
+      if (!(yield* landed(task, block, into.commit, into.base))) return;
       yield* fleet.notify("Task landed", `${task.id} ${task.title}`);
       yield* teardown(task);
     }).pipe(
