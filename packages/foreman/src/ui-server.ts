@@ -55,6 +55,7 @@ import {
   pipelineTrace,
 } from "./pipeline-command.ts";
 import { policyPause, policyResume, policySlots } from "./policy-command.ts";
+import { addToWorkQueue, moveInWorkQueue, removeFromWorkQueue } from "./store-commands.ts";
 import { projectAdd, projectList, projectRemove } from "./project-command.ts";
 import {
   taskAdopt,
@@ -77,6 +78,7 @@ import type { RowAction } from "./ui-contract.ts";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
+import { termRoute } from "./terminal-stream.ts";
 import { blockedTasks, factoryOf, hudOf, sameFactory } from "./factory.ts";
 import type { FactoryView } from "./factory-view.ts";
 import { canvasPlace, floorPlace, readFloorLayout } from "./floor-layout-file.ts";
@@ -289,6 +291,9 @@ export const uiHandlersLayer = UiContract.toLayer(
       PolicyPause: (payload) => infraAsDefects(policyPause(payload)),
       PolicyResume: (payload) => infraAsDefects(policyResume(payload)),
       PolicySlots: (payload) => infraAsDefects(policySlots(payload)),
+      QueueAdd: (payload) => infraAsDefects(addToWorkQueue(payload.id)),
+      QueueRemove: (payload) => infraAsDefects(removeFromWorkQueue(payload.id)),
+      QueueMove: (payload) => infraAsDefects(moveInWorkQueue(payload.id, payload.position)),
       ProjectList: () => infraAsDefects(projectList),
       ProjectAdd: (payload) => infraAsDefects(projectAdd(payload)),
       ProjectRemove: (payload) =>
@@ -582,6 +587,7 @@ export const pageRoutesLayer = (assets: PageAssets) =>
 export const uiRoutesLayer = (gate: Gate) =>
   Layer.mergeAll(
     RpcServer.layerHttp({ group: UiContract, path: UI_RPC_PATH, protocol: "websocket" }),
+    termRoute,
     // Global middleware is itself a Layer (route middleware would use `.layer`).
     gateMiddleware(gate),
   ).pipe(Layer.provide(layerUiSerialization));

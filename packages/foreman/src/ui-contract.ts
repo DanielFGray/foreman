@@ -262,6 +262,28 @@ export const PolicySlots = Rpc.make("PolicySlots", {
   error: S.Union([PolicyError]),
 });
 
+/**
+ * Work-queue verbs: one Rpc per exported Effect in `store-commands.ts`, each
+ * replying with the queue in the operator's order.
+ */
+export const QueueAdd = Rpc.make("QueueAdd", {
+  payload: { id: S.String },
+  success: S.Array(S.String),
+  error: S.Union([PolicyError, RecordsError, Refused, TrackerError]),
+});
+
+export const QueueRemove = Rpc.make("QueueRemove", {
+  payload: { id: S.String },
+  success: S.Array(S.String),
+  error: S.Union([PolicyError]),
+});
+
+export const QueueMove = Rpc.make("QueueMove", {
+  payload: { id: S.String, position: S.Int.check(S.isGreaterThan(0)) },
+  success: S.Array(S.String),
+  error: S.Union([PolicyError, Refused]),
+});
+
 /** Project registry verbs: one Rpc per exported Effect in `project-command.ts`. */
 export const ProjectList = Rpc.make("ProjectList", {
   success: S.Array(ProjectRegistration),
@@ -409,6 +431,9 @@ export const UiContract = RpcGroup.make(
   PolicyPause,
   PolicyResume,
   PolicySlots,
+  QueueAdd,
+  QueueMove,
+  QueueRemove,
   ProjectList,
   ProjectAdd,
   ProjectRemove,

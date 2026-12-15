@@ -97,6 +97,15 @@ export const lastExit = (task: Runs): Run | undefined =>
   lapOf(task).findLast((run) => !isRound(run) && Option.exists(run.ending, isExit));
 
 /**
+ * Whether the lap's last exit is a review verdict named on `tip`: a verdict
+ * no later commit has voided, so its own route settles the task.
+ */
+export const judgedAt = (task: Runs, tip: string | undefined): boolean => {
+  const run = lastExit(task);
+  return run?.role === "review" && tip !== undefined && Option.contains(run.commit, tip);
+};
+
+/**
  * The commit a land or a done takes: the one the exit that routed the task
  * there was named on. Landing merges this commit by id, and refuses a tip that
  * has moved past it.

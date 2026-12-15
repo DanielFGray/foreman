@@ -187,20 +187,22 @@ describe("the plugin host against a serve that goes away and comes back", () => 
     await Effect.runPromise(program);
   });
 
-  test("the server refuses a request that carries an Origin, as a web page's does", async () => {
+  test("the server admits the Factory page's origin and refuses any other Origin", async () => {
     const port = 17449;
+    const page = "http://127.0.0.1:17441";
     const program = Effect.gen(function* () {
       const host = yield* makePluginHost;
-      yield* Effect.forkScoped(Layer.launch(pluginServer(host, port)));
+      yield* Effect.forkScoped(Layer.launch(pluginServer(host, port, [page])));
       yield* Effect.promise(() => listening(port));
       const url = `http://127.0.0.1:${port}/rpc`;
-      const fromPage = yield* Effect.promise(() =>
+      const fromOther = yield* Effect.promise(() =>
         fetch(url, { headers: { origin: "https://example.com" } }),
       );
+      const fromPage = yield* Effect.promise(() => fetch(url, { headers: { origin: page } }));
       const fromCanvas = yield* Effect.promise(() => fetch(url));
-      // The canvas sends no Origin, so it reaches the route (which wants an upgrade).
-      return [fromPage.status, fromCanvas.status];
+      // Past the gate, the route wants a WebSocket upgrade, so an admitted request gets 400.
+      return [fromOther.status, fromPage.status, fromCanvas.status];
     }).pipe(Effect.scoped);
-    expect(await Effect.runPromise(program)).toEqual([403, 400]);
+    expect(await Effect.runPromise(program)).toEqual([403, 400, 400]);
   });
 });

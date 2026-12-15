@@ -132,7 +132,6 @@ const testSettings = Layer.succeed(
     stallGrace: 5,
     landedWindow: 7,
     attemptsPerLevel: 2,
-    intakeModel: "opus",
   }),
 );
 
@@ -287,6 +286,7 @@ const fixtureRow = (
   parent: null,
   epic: false,
   actions,
+  queued: null,
   url: null,
   pr: null,
 });

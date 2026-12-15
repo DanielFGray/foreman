@@ -405,6 +405,7 @@ describe("foreman status output", () => {
     parent: null,
     epic: false,
     actions: ["dispatch"],
+    queued: 1,
     url: null,
     pr: null,
   };

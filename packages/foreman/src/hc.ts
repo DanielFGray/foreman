@@ -22,7 +22,8 @@ import {
 } from "./fleet.ts";
 import { FleetError } from "./errors.ts";
 import { locateSession } from "sessions";
-import { harnessLaunch } from "./harness.ts";
+import { harnessLaunch, type Launch } from "./harness.ts";
+import type { Seat } from "./ladder.ts";
 import { Repository, type Worktree } from "./repository.ts";
 
 /**
@@ -460,12 +461,12 @@ export function hcFleetOver() {
               });
               return { address: plan.address, started: false } satisfies IntakeResult;
             }
-            const launch = harnessLaunch({
-              kind: "claude",
-              model: options.model,
-              prompt: intakePrompt(options.instructions, options.words),
-              directory: options.checkout,
-            });
+            const seat = yield* options.seat;
+            const launch = intakeLaunch(
+              seat,
+              options.checkout,
+              intakePrompt(options.instructions, options.words),
+            );
             const started = yield* call(Started, "intake", "terminal.run", {
               argv: launch.argv,
               env: launch.env,
@@ -654,6 +655,20 @@ export const intakePlan = (
     labels: { [INTAKE]: project, "herdr.space": place.space, "herdr.tab": place.tab },
   };
 };
+
+/**
+ * The program that starts an intake agent on `seat`, in `checkout`. The seat's
+ * harness decides the program, so an intake seat is any registry seat.
+ */
+export const intakeLaunch = (seat: Seat, checkout: string, prompt: string): Launch =>
+  harnessLaunch({
+    kind: seat.harness,
+    model: seat.model,
+    thinking: seat.thinking,
+    prompt,
+    directory: checkout,
+    repository: checkout,
+  });
 
 /** The first message of a new intake agent: its instructions, then what the operator said. */
 export const intakePrompt = (instructions: string, words: string): string =>

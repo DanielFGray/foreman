@@ -22,8 +22,9 @@ take the top of the task list while quota is spare. See `docs/design/queue.md`.
 - `projects.<name>`: `checkout` (the registration), `removing` (drain),
   `paused` (the project-level stop), `tracker`, `linear`,
   `pullRequest` (the project's landing settings: how a pull-request landing
-  posts its review, and what a PR closed without a merge does), and
-  `schedules` (recurring patterns).
+  posts its review, and what a PR closed without a merge does), `schedules`
+  (recurring patterns), and `intake` (the ladder rung its intake agent runs on).
+  The top-level `intake` is the fleet default for a project with none of its own.
 
 A project or the fleet stays paused where it is set: a paused project takes
 no step until resumed. The registration, tracker, `pullRequest` settings,

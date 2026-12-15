@@ -132,6 +132,7 @@ const state: FleetState = {
   merging: new Set(),
   landingHolds: new Map(),
   targetRed: new Map(),
+  forgeStalled: new Map(),
   providers: [],
   orphans: [],
   workers: [],
@@ -298,6 +299,19 @@ describe("a project whose landing target is red on its own", () => {
       (each) => each.view === "attention" && each.key === "foreman",
     );
     expect(published?.detail).toContain("error TS2769");
+  });
+});
+
+describe("a project whose last push to its forge failed", () => {
+  test("has its own attention row, with the reason on it and no action", () => {
+    const reading: FleetState = {
+      ...state,
+      forgeStalled: new Map([["foreman", "forge is on a public host"]]),
+    };
+    const row = rowsForView("attention", reading).find((each) => each.key === "forge foreman");
+    expect(row).toMatchObject({ column: "target", label: "forge behind", project: "foreman" });
+    expect(row?.detail).toContain("forge is on a public host");
+    expect(actionsFor("target", row)).toEqual([]);
   });
 });
 
@@ -879,6 +893,7 @@ describe("publishedOf", () => {
       project: failed.project,
       parent: null,
       epic: false,
+      queued: null,
       actions: ["complete", "intervene", "descend"],
       url: "https://github.com/o/r/issues/2",
       pr: null,
@@ -897,13 +912,24 @@ describe("publishedOf", () => {
       { ...second!, parent: Option.some("ep-drive") },
       { ...first!, id: "ts-q9", parent: Option.some("ep-drive") },
     ];
-    const rows = publishedQueue(queue, [
-      { epic, children: [task("ts-done", "done", []), task("ts-open", "open", [])] },
-    ]);
+    const rows = publishedQueue(
+      queue,
+      [{ epic, children: [task("ts-done", "done", []), task("ts-open", "open", [])] }],
+      [],
+    );
     expect(rows.map((row) => row.key)).toEqual([first!.id, "ep-drive", second!.id, "ts-q9"]);
     expect(rows[1]).toMatchObject({ epic: true, parent: null, actions: [] });
     expect(rows[1]?.label).toContain("1/2");
     expect(rows[2]).toMatchObject({ epic: false, parent: "ep-drive" });
+  });
+
+  test("numbers each work-queue entry by its place in the work queue, and no other row", () => {
+    const [first, second] = state.queue;
+    const rows = publishedQueue([first!, second!], [], [second!.id, "ts-not-queued"]);
+    expect(rows.map((row) => [row.key, row.queued])).toEqual([
+      [first!.id, null],
+      [second!.id, 1],
+    ]);
   });
 
   test("names no dispatcher for a one-shot read", () => {

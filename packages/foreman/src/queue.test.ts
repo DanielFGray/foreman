@@ -198,6 +198,15 @@ describe("queueFrom", () => {
   });
   const ids = (tasks: ReadonlyArray<Item>) => tasks.map(({ id }) => id);
 
+  // A red target holds every landing in its project, so its fix must start
+  // even when the operator queued nothing for it and fallback is 0.
+  test("grants a fix for a red landing target ahead of the queue's entries", () => {
+    const red = { ...task("red", "a", 3), labels: ["target:red"] };
+    const queued = task("queued", "a", 1);
+    const split = queueFrom(reading([queued, red], [], [{ id: "queued", item: queued }]));
+    expect(ids(split.queue)).toEqual(["red", "queued"]);
+  });
+
   test("parks a task every rung has failed, and one parked for the operator", () => {
     const split = queueFrom(
       reading([

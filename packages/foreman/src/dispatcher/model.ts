@@ -10,7 +10,7 @@ import type { ProjectPipeline } from "../pipeline-file.ts";
 import type { StarvedBlock } from "../starved.ts";
 import type { PullRequestReading } from "../pull-request-landing.ts";
 import type { EpicProgress, Item } from "../records.ts";
-import type { ProjectHoldReason } from "../repository.ts";
+import type { ProjectHoldReason, Stale } from "../repository.ts";
 import type { AgentNode, CommandNode, DoneNode, LandNode, Placement } from "../pipeline.ts";
 import type { Break, Usage } from "../quota.ts";
 import type { Power } from "../power-view.ts";
@@ -56,6 +56,9 @@ export interface FleetState {
    */
   readonly targetRed: ReadonlyMap<string, string>;
 
+  /** Each project whose last push to its forge failed, by project, with the reason. */
+  readonly forgeStalled: ReadonlyMap<string, string>;
+
   /**
    * Branches holding commits the project never took, that no reviewer is
    * going to read on its own.
@@ -66,9 +69,8 @@ export interface FleetState {
    * Branches whose task is under review but that the trunk has moved past, so
    * a review of them could never be applied.
    *
-   * The review pass holds these tasks out — the branch is why — and the
-   * operator decides what to do with the work. So this column is where the
-   * fleet says "about to spend a review that cannot land", before it happens.
+   * The review pass holds these tasks out — the branch is why — and settle
+   * returns each to its author in the same tick, so a row lasts one tick.
    */
   readonly stale: ReadonlyArray<StaleRow>;
 
@@ -184,10 +186,11 @@ export interface Unreviewed {
 /**
  * A branch the trunk has overtaken, under a task that is still in review.
  *
- * The task rides whole because the operator acts on it — releasing it is what
- * sends the work back to the queue instead of paying for a review that could
- * never land. `paths` and `modifyDelete` are the fact `Branch.stale` carries,
- * so the row can say what a rebase would have to face.
+ * The task rides whole because settle acts on it: the task goes back to its
+ * author instead of paying for a review that could never land. The row
+ * exists only while the branch conflicts, so it ends with the review.
+ * `paths` and `modifyDelete` are the fact `Branch.stale` carries, so the row
+ * can say what the author has to merge.
  */
 export interface StaleRow {
   readonly project: string;
@@ -381,6 +384,15 @@ export interface Interpretation extends FleetState {
    */
   readonly unbacked: ReadonlyArray<Active>;
 
+  /**
+   * What each task branch that no longer merges into its target conflicts
+   * in, by task, whatever step the task stands at.
+   *
+   * Not part of `FleetState`: `stale` is the view of it a person reads. This
+   * is what the exit refusal and an author's stop decide from.
+   */
+  readonly conflicting: ReadonlyMap<string, Stale>;
+
   /** The approved branches the plan lands; settle runs them. */
   readonly lands: ReadonlyArray<PlannedLanding>;
 
@@ -428,6 +440,7 @@ export const EMPTY_FLEET: FleetState = {
   resumable: new Set(),
   landingHolds: new Map(),
   targetRed: new Map(),
+  forgeStalled: new Map(),
   unreviewed: [],
   stale: [],
   orphans: [],

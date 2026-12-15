@@ -20,7 +20,6 @@ const settingsWith = (otlpEndpoint: string) =>
     minGap: 1000,
     staleAfter: 24,
     stallGrace: 5,
-    intakeModel: "opus",
     landedWindow: 7,
     attemptsPerLevel: 2,
   });

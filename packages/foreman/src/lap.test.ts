@@ -8,6 +8,7 @@ import { Runs } from "tasks";
 import {
   authoredBy,
   authorClaim,
+  judgedAt,
   lapOf,
   lastExit,
   reviewedBy,
@@ -239,5 +240,41 @@ describe("the readers against a scratch store", () => {
     expect(reviewerNamed(task)).toBe(true);
     expect(routedCommit(task)).toBe("c1");
     expect(blockOf(task.runs, "c1")).toBe("review");
+  });
+});
+
+describe("judgedAt", () => {
+  const runs = (...list: ReadonlyArray<Run>) => ({ runs: list });
+
+  test("a verdict named on the tip, open or closed, judges it", () => {
+    expect(
+      judgedAt(
+        runs(authorDone("cheap", "c1"), reviewRun("cheap", { ending: "returned", commit: "c1" })),
+        "c1",
+      ),
+    ).toBe(true);
+    expect(
+      judgedAt(
+        runs(
+          authorDone("cheap", "c1"),
+          reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+        ),
+        "c1",
+      ),
+    ).toBe(true);
+  });
+
+  test("a verdict a later commit voided, an author's exit, or a reviewer still reading does not", () => {
+    expect(
+      judgedAt(
+        runs(
+          authorDone("cheap", "c1"),
+          reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+        ),
+        "c2",
+      ),
+    ).toBe(false);
+    expect(judgedAt(runs(authorDone("cheap", "c1")), "c1")).toBe(false);
+    expect(judgedAt(runs(authorDone("cheap", "c1"), reviewRun("cheap")), "c1")).toBe(false);
   });
 });

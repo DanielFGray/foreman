@@ -129,7 +129,6 @@ const testSettings = () =>
     minGap: 1000,
     staleAfter: 24,
     stallGrace: 5,
-    intakeModel: "opus",
     landedWindow: 7,
     attemptsPerLevel: 2,
   }) as const;
@@ -274,6 +273,14 @@ class World {
   headCommit = "h0";
   /** Each push a landing made: the branch and the commit. */
   readonly pushed: Array<[string, string]> = [];
+  /** The push URLs of each remote the checkout has, by remote name. */
+  readonly remotes = new Map<string, Array<string>>();
+  /** Each push to a remote other than `origin`: the remote, the branch and the commit. */
+  readonly forgePushes: Array<[string, string, string]> = [];
+  /** How many of the next pushes to a remote other than `origin` are refused. */
+  forgeRefusals = 0;
+  /** Whether reading the branch a landing lands on fails. */
+  upstreamFails = false;
   /** The head of each branch on the remote, which a fetch takes. */
   readonly remoteHeads = new Map<string, string>();
   /** The `ancestor..descendant` pairs git would say descend. */
@@ -675,6 +682,11 @@ class World {
     checkoutOf: (folder: string) => Effect.succeed<string | undefined>(folder),
     present: (directory: string) => Effect.succeed(!this.absent.has(directory)),
     remoteUrl: () => Effect.succeed<string | undefined>(undefined),
+    upstream: () =>
+      this.upstreamFails
+        ? Effect.fail(new RepositoryError({ directory: "/build/test", detail: "unreadable" }))
+        : Effect.succeed<string | undefined>("main"),
+    pushUrls: (_directory: string, remote: string) => Effect.succeed(this.remotes.get(remote)),
     scriptsOf: () => Effect.succeed({ verify: this.verify, preview: undefined }),
     isFree: () =>
       Effect.succeed<Hold>(
@@ -735,6 +747,12 @@ class World {
         }
         this.merged.push(commit);
         this.mergeMessages.push(message);
+        // As git: a merged branch holds nothing the target lacks, so the
+        // recovery of unlanded work does not claim it again.
+        const record = this.branches.get(branch);
+        if (answer._tag === "Merged" && record !== undefined) {
+          this.branches.set(branch, { ...record, merged: true });
+        }
         return answer;
       }),
     check: (_directory: string, commit: string, base: string, command: string) =>
@@ -762,8 +780,23 @@ class World {
     restoreBranch: () => Effect.die("unused"),
     checkoutBranch: () => Effect.die("unused"),
     leaveBranch: () => Effect.die("unused"),
-    push: (_directory: string, commit: string, branch: string) =>
-      this.write("repository.push", () => void this.pushed.push([branch, commit])),
+    push: (_directory: string, commit: string, branch: string, remote = "origin") => {
+      if (remote === "origin") {
+        return this.write("repository.push", () => void this.pushed.push([branch, commit]));
+      }
+      const refused = this.forgeRefusals > 0;
+      if (refused) this.forgeRefusals -= 1;
+      return this.write(
+        "repository.push",
+        () => void this.forgePushes.push([remote, branch, commit]),
+      ).pipe(
+        Effect.andThen(
+          refused
+            ? Effect.fail(new RepositoryError({ directory: "/build/test", detail: "rejected" }))
+            : Effect.void,
+        ),
+      );
+    },
     // The remote head named by `remoteHeads` comes into the branch when it
     // descends from it, which `ancestors` says.
     fetchBranch: (_directory: string, branch: string) =>
@@ -2027,6 +2060,299 @@ describe("Dispatcher tick", () => {
 
     expect(world.tasks.get(task.id)?.runs.at(-1)?.rung).toEqual(Option.some("cheap"));
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
+  });
+
+  describe("a review whose branch the trunk overtook", () => {
+    const stale = (world: World, task: Item) =>
+      world.branches.set(`foreman/${task.id}`, {
+        branch: `foreman/${task.id}`,
+        merged: false,
+        empty: false,
+        stale: { paths: ["src/a.ts"], modifyDelete: false },
+        tip: "c1",
+      });
+    const overtaken = (id: string, runs: ReadonlyArray<Run>) => {
+      writeFileSync(
+        join(policies, "pipelines.json"),
+        JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.checkout } }),
+      );
+      const task = item(id, "in_progress", [], "test", runs);
+      const world = new World(task);
+      stale(world, task);
+      return { task, world };
+    };
+    for (const state of ["settled", "working"] as const) {
+      test(`goes back to its author, with its ${state} reviewer ended and nobody parked`, async () => {
+        const { task, world } = overtaken("ts-stale", [
+          authorDone("cheap", "c1"),
+          reviewRun("cheap"),
+        ]);
+        world.workers.set(task.id, worker(task.id, "review", state));
+
+        await tick(world);
+
+        const after = world.tasks.get(task.id);
+        expect(after?.parked).toBeUndefined();
+        expect(after?.runs.map((run) => [run.role, run.open])).toEqual([
+          ["author", false],
+          ["review", false],
+          ["author", true],
+        ]);
+        expect(world.stopped).toContainEqual([task.id, "review"]);
+        expect(world.spawned).toEqual([[task.id, "author"]]);
+        expect(world.logs).toContainEqual([task.id, expect.stringContaining("src/a.ts")]);
+      });
+    }
+
+    test("an author cannot name done while its branch conflicts with its target", async () => {
+      const { task, world } = overtaken("ts-stale-done", [authorRun("cheap")]);
+      world.workers.set(task.id, worker(task.id, "author", "working"));
+      const before = world.tasks.get(task.id);
+
+      expect(await exit(world, task.id, "done")).toEqual({
+        _tag: "Conflicts",
+        block: "author",
+        paths: ["src/a.ts"],
+      });
+      expect(world.tasks.get(task.id)).toEqual(before);
+    });
+
+    test("an author that stops while its branch conflicts parks the task with the paths", async () => {
+      const { task, world } = overtaken("ts-stale-stop", [authorRun("cheap")]);
+      const since = Date.now() - 10 * 60_000;
+      world.workers.set(task.id, {
+        ...worker(task.id, "author", "settled"),
+        since,
+        roles: new Map([["author", { state: "settled", since }]]),
+      });
+      world.dirty.add(`/worktree/${task.id}`);
+      world.screens.set(task.id, "all done\n  ctrl+p commands");
+
+      await tick(world);
+      await tick(world);
+
+      const after = world.tasks.get(task.id)!;
+      expect(after.parked).toContain("src/a.ts");
+      expect(after.charges).toEqual([]);
+      expect(world.stopped).toContainEqual([task.id, "author"]);
+      expect(world.spawned).toEqual([]);
+      expect(world.logs).toContainEqual([task.id, expect.stringContaining("It is yours now")]);
+    });
+
+    test("its next author can neither hand the branch back nor cycle: a stop parks it", async () => {
+      // Review's probe end to end: a working reviewer is ended, the author
+      // that follows names done without merging, and then stops.
+      const { task, world } = overtaken("ts-stale-replay", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap"),
+      ]);
+      world.workers.set(task.id, worker(task.id, "review", "working"));
+
+      await tick(world);
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+      expect((await exit(world, task.id, "done"))._tag).toBe("Conflicts");
+
+      const since = Date.now() - 10 * 60_000;
+      world.workers.set(task.id, {
+        ...worker(task.id, "author", "settled"),
+        since,
+        roles: new Map([["author", { state: "settled", since }]]),
+      });
+      world.dirty.add(`/worktree/${task.id}`);
+      world.screens.set(task.id, "all done\n  ctrl+p commands");
+      await tick(world);
+      await tick(world);
+
+      expect(world.tasks.get(task.id)?.parked).toContain("src/a.ts");
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+    });
+
+    test("a reviewer may still name its verdict on a branch that conflicts", async () => {
+      const { task, world } = overtaken("ts-stale-verdict", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap"),
+      ]);
+      world.workers.set(task.id, worker(task.id, "review", "working"));
+
+      expect((await exit(world, task.id, "returned"))._tag).toBe("Named");
+    });
+
+    test("a verdict its reviewer already named settles as the drawing says", async () => {
+      const { task, world } = overtaken("ts-stale-named", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap"),
+      ]);
+      world.workers.set(task.id, worker(task.id, "review", "working"));
+      expect((await exit(world, task.id, "returned"))._tag).toBe("Named");
+      world.workers.set(task.id, worker(task.id, "review", "settled"));
+
+      await tick(world);
+
+      const after = world.tasks.get(task.id)!;
+      expect(failuresOf(after)).toEqual(["cheap"]);
+      expect(world.logs).not.toContainEqual([
+        task.id,
+        expect.stringContaining("no longer merges into test's trunk"),
+      ]);
+    });
+
+    test("a landing that rejects the branch returns it once", async () => {
+      const { task, world } = overtaken("ts-stale-landing", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]);
+      world.landing = { _tag: "Rejected", detail: "CONFLICT (content): src/a.ts" };
+
+      await tick(world);
+
+      const lines = world.logs.filter(
+        ([id, line]) => id === task.id && line.includes("no longer merges"),
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]?.[1]).toContain("test's checkout");
+      expect(world.tasks.get(task.id)?.runs.filter((run) => run.role === "author")).toHaveLength(2);
+    });
+
+    test("its author's done is refused until the merge resolves, and the clean tip goes to review", async () => {
+      // The probe of the loop: an author that names done without merging
+      // must not hand the stale branch back to the queue again.
+      const { task, world } = overtaken("ts-stale-loop", [authorDone("cheap", "c1")]);
+
+      await tick(world);
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+      world.workers.set(task.id, worker(task.id, "author", "working"));
+
+      expect((await exit(world, task.id, "done"))._tag).toBe("Conflicts");
+
+      world.branches.set(`foreman/${task.id}`, {
+        ...world.branches.get(`foreman/${task.id}`)!,
+        stale: undefined,
+        tip: "c2",
+      });
+      expect((await exit(world, task.id, "done"))._tag).toBe("Named");
+      world.workers.set(task.id, worker(task.id, "author", "settled"));
+      await tick(world);
+      // The settled author pane holds its slot for one tick after the handoff.
+      await tick(world);
+
+      expect(world.spawned).toEqual([
+        [task.id, "author"],
+        [task.id, "review"],
+      ]);
+      expect(world.tasks.get(task.id)?.parked).toBeUndefined();
+    });
+  });
+});
+
+describe("a merged target pushed to the project's forge", () => {
+  beforeEach(() => usePolicy({ ...ALLOWED, projects: { test: { forge: "forge" } } }));
+  const TRUNK = "main";
+  const approvedAt = (id: string, commit: string) =>
+    item(id, "in_progress", [], "test", [
+      authorDone("cheap"),
+      reviewRun("cheap", { ending: "approved", commit, open: false }),
+    ]);
+  /** A world whose landing branches each hold the commit their review approved. */
+  const worldWith = (...approved: Array<[string, string]>) => {
+    const world = new World(...approved.map(([id, commit]) => approvedAt(id, commit)));
+    for (const [id, commit] of approved) {
+      world.branches.set(`foreman/${id}`, {
+        branch: `foreman/${id}`,
+        merged: false,
+        empty: false,
+        stale: undefined,
+        tip: commit,
+      });
+    }
+    world.movedTips.set(TRUNK, "t1");
+    world.remotes.set("forge", ["ssh://forge.example.net/r.git"]);
+    return world;
+  };
+  /**
+   * Runs `ticks` dispatcher ticks, then reads the published state. A tick reads
+   * the state before it landes, so a landing's stall shows on the next tick's reading.
+   */
+  const after = (world: World, ticks: number) =>
+    Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          for (let tick = 0; tick < ticks; tick++) yield* dispatcher.tick;
+          return yield* SubscriptionRef.get(dispatcher.state);
+        }),
+      ).pipe(Effect.provide(layerFor(world))),
+    );
+
+  test("a merged landing pushes the target's tip to the forge and to no other remote", async () => {
+    const world = worldWith(["ts-fg", "c1"]);
+
+    const state = await after(world, 3);
+
+    expect(world.forgePushes).toEqual([["forge", TRUNK, "t1"]]);
+    expect(world.pushed).toEqual([]);
+    expect(world.tasks.get("ts-fg")?.status).toBe("done");
+    expect(state.forgeStalled.size).toBe(0);
+  });
+
+  test("a refused push leaves the task landed and records one stall for the project", async () => {
+    const world = worldWith(["ts-fg", "c1"]);
+    world.forgeRefusals = 1;
+
+    const state = await after(world, 3);
+
+    expect(world.tasks.get("ts-fg")?.status).toBe("done");
+    expect(world.forgePushes).toHaveLength(1);
+    expect([...state.forgeStalled.keys()]).toEqual(["test"]);
+    expect(state.forgeStalled.get("test")).toContain("rejected");
+  });
+
+  test("a later successful push clears the stall", async () => {
+    const world = worldWith(["ts-one", "c1"], ["ts-two", "c2"]);
+    world.forgeRefusals = 1;
+
+    const state = await after(world, 3);
+
+    expect(world.tasks.get("ts-one")?.status).toBe("done");
+    expect(world.tasks.get("ts-two")?.status).toBe("done");
+    expect(world.forgePushes).toHaveLength(2);
+    expect(state.forgeStalled.size).toBe(0);
+  });
+
+  test("a remote with any push URL on a public host is refused before anything is sent", async () => {
+    const world = worldWith(["ts-fg", "c1"]);
+    world.remotes.set("forge", ["ssh://forge.example.net/r.git", "https://github.com/o/r.git"]);
+
+    const state = await after(world, 3);
+
+    expect(world.forgePushes).toEqual([]);
+    expect(world.tasks.get("ts-fg")?.status).toBe("done");
+    expect(state.forgeStalled.get("test")).toContain("public host");
+  });
+
+  test("a failed read of the target stalls the forge instead of holding the landing", async () => {
+    const world = worldWith(["ts-fg", "c1"]);
+    world.upstreamFails = true;
+
+    const state = await after(world, 3);
+
+    expect(world.tasks.get("ts-fg")?.status).toBe("done");
+    expect(world.forgePushes).toEqual([]);
+    expect(state.landingHolds.has("ts-fg")).toBe(false);
+    expect(state.forgeStalled.get("test")).toContain("unreadable");
+  });
+
+  test.each([
+    ["Present", { _tag: "Present" }],
+    ["Red", { _tag: "Red", base: "t1", target: "broken", merged: "broken" }],
+    ["Broke", { _tag: "Broke", output: "broken" }],
+  ] as const)("a %s landing pushes nothing to the forge", async (_name, verdict) => {
+    const world = worldWith(["ts-fg", "c1"]);
+    world.landing = verdict as Landing;
+
+    await after(world, 3);
+
+    // The landing reached its merge, so the empty push list is the verdict's doing.
+    expect(world.writes).toContain("repository.merge");
+    expect(world.forgePushes).toEqual([]);
   });
 });
 
@@ -5303,7 +5629,8 @@ describe("foreman pipeline trace", () => {
       hold(world);
       world.screens.delete(id);
       const task = world.tasks.get(id)!;
-      return place(pipeline, factsOf({ ...task, tip: world.branches.get(branch)!.tip }, pipeline));
+      // A landed branch is pruned, so its tip is gone: the placement is read without it.
+      return place(pipeline, factsOf({ ...task, tip: world.branches.get(branch)?.tip }, pipeline));
     });
 
     return Effect.gen(function* () {
@@ -5782,6 +6109,18 @@ describe("a pull-request landing", () => {
 
     expect(world.pushed).toEqual([["foreman/ts-pr", "c1"]]);
     expect(github.pulls).toHaveLength(2);
+  });
+
+  test("a pull-request landing pushes nothing to the forge", async () => {
+    usePolicy({ ...ALLOWED, slots: 1, projects: { test: { forge: "forge" } } });
+    const { world } = approvedOn([pull()]);
+    world.remotes.set("forge", ["ssh://forge.example.net/r.git"]);
+
+    await tick(world);
+
+    // GitHub merged the pull request, so the landing reached its merge call.
+    expect(world.ghCalls.some(([, verb]) => verb === "merge")).toBe(true);
+    expect(world.forgePushes).toEqual([]);
   });
 
   test("a merged pull request completes the task, removes its branch and closes its worker", async () => {
