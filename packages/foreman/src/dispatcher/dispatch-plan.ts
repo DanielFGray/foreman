@@ -4,14 +4,20 @@ import { type Item } from "../records.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
 import { authoredBy, directBase, landedCommit, reviewedBy } from "../lap.ts";
-import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
+import {
+  dirtyHoldsOf,
+  isBusy,
+  placementIn,
+  returnedFrom,
+  returnedWhy,
+  workspaceOf,
+} from "./placement.ts";
 import { coveredByQueue, queueFrom, unansweredEntries } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
 import { starvedBlocks } from "../starved.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
-import { quotaFreesAt, idleOf } from "./idle.ts";
-import { isBusy } from "./placement.ts";
+import { idleOf, quotaFreesAt } from "./idle.ts";
 
 /** What fill decides from: the plan, narrowed to what a dispatch turns on. */
 export type Dispatchable = ReturnType<typeof dispatchFrom>;

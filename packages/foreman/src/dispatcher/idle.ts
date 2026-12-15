@@ -52,11 +52,11 @@ export interface IdleInput {
  */
 export const idleOf = (input: IdleInput): Idleness | undefined => {
   if (input.paused || input.busy > 0 || input.startable > 0) return undefined;
-  // Nothing to offer while no account has room: the work that would be
-  // offered could not start either, and the wait is the news.
   if (input.offered.length === 0 && input.unresolved > 0) {
     return { _tag: "NothingStartable", queued: input.unresolved };
   }
+  // Nothing to offer while no account has room: the work that would be
+  // offered could not start either, and the wait is the news.
   if (input.offered.length === 0) {
     return input.noSpare
       ? { _tag: "AllOnBreak", freesAt: input.freesAt() }
