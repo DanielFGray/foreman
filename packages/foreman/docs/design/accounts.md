@@ -106,12 +106,9 @@ foreman cannot read never stops the fleet.
 
 ## Account to probe
 
-The account chooses how its allowance is read (`usageSourceOf`):
-
-| Account                                                                 | Usage source                  |
-| ----------------------------------------------------------------------- | ----------------------------- |
-| any key, `opencode zen`, `github-copilot`, `openrouter`, `zai`, `other` | none: unreadable, permanent   |
-| an unread login                                                         | none, with the login's reason |
+The account, not the harness, chooses how its allowance is read
+(`usageSourceOf` in `src/quota.ts`). An account with no probe reads as
+unreadable for good, and an unread login as unreadable with the login's reason.
 
 So an opencode `claude-agent/opus` seat reads the claude probe, and the
 Anthropic subscription's break holds it like any claude seat.

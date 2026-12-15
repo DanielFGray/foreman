@@ -284,8 +284,6 @@ facts read only the current lap:
 
 - `reviewedBy`: the lap's open review run.
 - `reviewFailedBy`: the lap's review runs that ended with no verdict.
-- `lastExit`: the lap's last review run has an approved verdict, and its
-  `commit` is the branch tip now.
 - `authoredBy`: the rung of the task's latest author run.
 
 A new author run starts a new lap, so the last lap's reviews fall out of scope.
