@@ -56,19 +56,24 @@ export const taskQueue = (input: { readonly project: Option.Option<string> }) =>
 
 const id = Argument.String("id").pipe(Argument.withDescription("A task or epic id"));
 
-/** Adds one task or epic to the work queue, in the operator's order. */
-const queueAdd = Command.make("add", { id }, (args) =>
+/** Adds one task or epic to the work queue, in the operator's order; returns the queue. */
+export const addToWorkQueue = (id: string) =>
   Effect.gen(function* () {
     const records = yield* Records;
-    const found = yield* records.lookup(args.id);
+    const found = yield* records.lookup(id);
     if (Option.isNone(found)) {
       return yield* new TrackerError({
         command: "queue add",
-        detail: `no task or epic ${args.id} in any tracker`,
+        detail: `no task or epic ${id} in any tracker`,
       });
     }
-    const policy = yield* updatePolicy(policyPath(), (current) => addToQueue(current, args.id));
-    return yield* Console.log(policy.queue.join("\n"));
+    const policy = yield* updatePolicy(policyPath(), (current) => addToQueue(current, id));
+    return policy.queue;
+  });
+
+const queueAdd = Command.make("add", { id }, (args) =>
+  Effect.gen(function* () {
+    return yield* Console.log((yield* addToWorkQueue(args.id)).join("\n"));
   }),
 ).pipe(
   Command.withDescription(
@@ -76,13 +81,16 @@ const queueAdd = Command.make("add", { id }, (args) =>
   ),
 );
 
-/** Removes one task or epic from the work queue. */
+/** Removes one task or epic from the work queue; returns the queue. */
+export const removeFromWorkQueue = (id: string) =>
+  updatePolicy(policyPath(), (current) => removeFromQueue(current, id)).pipe(
+    Effect.map((policy) => policy.queue),
+  );
+
 const queueRm = Command.make("rm", { id }, (args) =>
   Effect.gen(function* () {
-    const policy = yield* updatePolicy(policyPath(), (current) =>
-      removeFromQueue(current, args.id),
-    );
-    return yield* Console.log(policy.queue.join("\n") || "work queue empty");
+    const queue = yield* removeFromWorkQueue(args.id);
+    return yield* Console.log(queue.join("\n") || "work queue empty");
   }),
 ).pipe(Command.withDescription("Remove a task or epic from the work queue"));
 
@@ -91,17 +99,22 @@ const position = Argument.Int("position").pipe(
   Argument.withSchema(Schema.Int.check(Schema.isGreaterThan(0))),
 );
 
-/** Moves one work-queue entry to a position, keeping the rest in order. */
-const queueMove = Command.make("move", { id, position }, (args) =>
+/** Moves one work-queue entry to a one-based position, keeping the rest in order; returns the queue. */
+export const moveInWorkQueue = (id: string, position: number) =>
   Effect.gen(function* () {
     const { policy: before } = yield* readPolicy(policyPath());
-    if (!before.queue.includes(args.id)) {
-      return yield* new Refused({ detail: `${args.id} is not in the work queue` });
+    if (!before.queue.includes(id)) {
+      return yield* new Refused({ detail: `${id} is not in the work queue` });
     }
     const policy = yield* updatePolicy(policyPath(), (current) =>
-      moveInQueue(current, args.id, args.position),
+      moveInQueue(current, id, position),
     );
-    return yield* Console.log(policy.queue.join("\n"));
+    return policy.queue;
+  });
+
+const queueMove = Command.make("move", { id, position }, (args) =>
+  Effect.gen(function* () {
+    return yield* Console.log((yield* moveInWorkQueue(args.id, args.position)).join("\n"));
   }),
 ).pipe(Command.withDescription("Move a work-queue entry to a one-based position"));
 

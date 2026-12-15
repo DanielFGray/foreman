@@ -54,6 +54,8 @@ export const PublishedRow = S.Struct({
   epic: S.Boolean,
   /** The one-shot subcommands this row takes: `foreman <action> <key>`. */
   actions: S.Array(S.String),
+  /** One-based place in the work queue for a task or epic entry; null for any other row. */
+  queued: S.NullOr(S.Number),
   ...Links,
 });
 export type PublishedRow = typeof PublishedRow.Type;
