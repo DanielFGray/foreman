@@ -111,7 +111,8 @@ the tick's spread still group them.
 
 `permanent` is true when only the operator can fix the read: signed out, no
 status command, no connection for the provider. It is false when the next tick
-may read it: a timeout, or an answer in a new shape. As with a quota probe,
+may read it: a timeout, an answer in a new shape, or a program that cannot be
+started, which a CLI's own updater causes while it swaps its binary. As with a quota probe,
 only a transient failure is worth a log line.
 
 An unread login is not a spent account. The gate reads it as room, so a login

@@ -59,8 +59,8 @@ export class Logins extends Context.Service<Logins>()("Logins", {
 
     /**
      * Runs a status command and reads its answer with `read`. A program that
-     * will not start is a login the operator must fix; one that does not answer
-     * in time may answer next tick. Neither failure echoes the program's output.
+     * will not start, or does not answer in time, may answer next tick. Neither
+     * failure echoes the program's output.
      */
     const ask = <A>(
       holder: string,
@@ -84,9 +84,13 @@ export class Logins extends Context.Service<Logins>()("Logins", {
               ),
             ),
         }),
-        // A program that cannot be spawned (not installed, not on PATH) cannot
-        // answer until the operator acts; its error carries nothing to show.
-        Effect.orElseSucceed(() => failed(unread(holder, `${program} could not be started`, true))),
+        // A program that cannot be spawned may be mid-update: a CLI's own
+        // updater swaps its binary under a running fleet. The next tick may
+        // start it again, so the failure is transient. Its error carries
+        // nothing to show.
+        Effect.orElseSucceed(() =>
+          failed(unread(holder, `${program} could not be started`, false)),
+        ),
       );
 
     const readSole = (program: SoleLogin): Effect.Effect<Spends> =>
