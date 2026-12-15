@@ -59,10 +59,7 @@ export const standingOf = (runs: ReadonlyArray<Run>, id: number): Standing => {
   // agent's.
   const after = runs.find(
     (other) =>
-      other.id > id &&
-      other.role !== "check" &&
-      !other.open &&
-      Option.exists(other.ending, isExit),
+      other.id > id && other.role !== "check" && !other.open && Option.exists(other.ending, isExit),
   );
   if (after !== undefined) {
     const ending = Option.getOrThrow(after.ending);
