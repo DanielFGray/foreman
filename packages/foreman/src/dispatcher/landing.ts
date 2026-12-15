@@ -362,7 +362,7 @@ export const makeLanding = Effect.gen(function* () {
       const id = yield* tracker.add({
         project: project.name,
         title: `make ${project.name} green`,
-        description: `${project.name}'s landing target fails its own verification, so every landing in ${project.name} holds until it passes again. Done when the project's verification passes on the target with this task's branch merged; a merge that is still red returns this task to its author. The failure below is the end of the target's own output.\n\n${red}`,
+        description: `${project.name}'s landing target fails its own verification, so every landing in ${project.name} holds until it passes again. Done when the project's verification passes on the target with this task's branch merged; a merge that is still red returns this task to its author. Fix the failure on this task's branch even when another task already tracks it: this task is the one path that lands while the target is red. The output below is only the end of the target's own output, so it may not hold the failing step; run the verification to find it.\n\n${red}`,
         labels: [RED_TARGET_LABEL],
       });
       yield* Effect.logInfo(`filed ${id} to make ${project.name}'s red landing target green`);
