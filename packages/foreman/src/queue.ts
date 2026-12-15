@@ -191,6 +191,19 @@ export const queueFrom = (reading: {
 };
 
 /**
+ * The entries that still grant work: unreadable ones, whose id is the part
+ * known, and open items. A done or canceled entry grants nothing.
+ */
+export const liveEntries = (entries: ReadonlyArray<QueueEntry>): ReadonlyArray<QueueEntry> =>
+  entries.filter(
+    (entry) =>
+      entry.unreadable !== undefined ||
+      (Option.isSome(entry.item) &&
+        entry.item.value.status !== "done" &&
+        entry.item.value.status !== "canceled"),
+  );
+
+/**
  * The task ids a work queue covers: a task entry itself, or any task under an
  * epic entry, directly or under an inner epic.
  */

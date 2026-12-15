@@ -5,6 +5,7 @@ const quiet: IdleInput = {
   busy: 0,
   startable: 0,
   offered: ["ts-a"],
+  unresolved: 0,
   outOfQuota: new Set(),
   noSpare: false,
   freesAt: undefined,
@@ -30,6 +31,20 @@ describe("when the fleet is idle", () => {
         freesAt,
       }),
     ).toEqual({ _tag: "AllOnBreak", freesAt });
+  });
+
+  test("queue entries that resolve to no task are nothing startable, not queue empty", () => {
+    expect(idleOf({ ...quiet, offered: [], unresolved: 2 })).toEqual({
+      _tag: "NothingStartable",
+      queued: 2,
+    });
+  });
+
+  test("an unresolved entry keeps the idleness from reading as quota alone", () => {
+    expect(idleOf({ ...quiet, outOfQuota: new Set(["ts-a"]), unresolved: 1 })).toEqual({
+      _tag: "NothingStartable",
+      queued: 2,
+    });
   });
 
   test("an empty offer while no account has room is all on break, not queue empty", () => {

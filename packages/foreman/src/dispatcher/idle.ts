@@ -19,8 +19,16 @@ export interface IdleInput {
   readonly busy: number;
   /** Dispatches, landings and checks the plan takes this tick. */
   readonly startable: number;
-  /** Ids of the queued and fallback tasks the tick offers, in offer order. */
+  /**
+   * Ids of the work waiting to start or to move on: the queued or fallback
+   * tasks the tick offers, and the claimed and reviewed tasks between blocks.
+   */
   readonly offered: ReadonlyArray<string>;
+  /**
+   * Live work-queue entries that resolve to no offered task: blocked, parked,
+   * failed or onboarding work. The queue is not empty, and nothing in it can start.
+   */
+  readonly unresolved: number;
   /** Ids of offered tasks held back because every seat they could take is spent or on break. */
   readonly outOfQuota: ReadonlySet<string>;
   /** Whether every account is spent or on break, so no work could start. */
@@ -43,13 +51,17 @@ export const idleOf = (input: IdleInput): Idleness | undefined => {
   if (input.paused || input.busy > 0 || input.startable > 0) return undefined;
   // Nothing to offer while no account has room: the work that would be
   // offered could not start either, and the wait is the news.
+  if (input.offered.length === 0 && input.unresolved > 0) {
+    return { _tag: "NothingStartable", queued: input.unresolved };
+  }
   if (input.offered.length === 0) {
     return input.noSpare ? { _tag: "AllOnBreak", freesAt: input.freesAt } : { _tag: "QueueEmpty" };
   }
-  const allOutOfQuota = input.offered.every((id) => input.outOfQuota.has(id));
+  const allOutOfQuota =
+    input.unresolved === 0 && input.offered.every((id) => input.outOfQuota.has(id));
   return allOutOfQuota
     ? { _tag: "AllOnBreak", freesAt: input.freesAt }
-    : { _tag: "NothingStartable", queued: input.offered.length };
+    : { _tag: "NothingStartable", queued: input.offered.length + input.unresolved };
 };
 
 /**

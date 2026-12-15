@@ -4,7 +4,7 @@ import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
 import { authoredBy, directBase, reviewedBy } from "../lap.ts";
 import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
-import { coveredByQueue, queueFrom } from "../queue.ts";
+import { coveredByQueue, liveEntries, queueFrom } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
 import { starvedBlocks } from "../starved.ts";
 import type { Observation } from "./world.ts";
@@ -302,13 +302,24 @@ export const dispatchFrom = (
   // when the queue is empty and fallback has a slot. Taken before the quota
   // gate empties the fallback list, so a fleet out of quota still names the
   // work that waits.
+  const noSpare = providers.length > 0 && !quotaSpare(providers);
   const offered = ordered.length > 0 ? ordered : fallbackLimit > 0 ? taskList : [];
+  // Work already under way waits too: a review held by a branch or a seat, a
+  // task between two blocks. One claimed outside foreman waits for no block.
+  const inFlight = [...reviewing, ...claimed.filter(({ id }) => waiting.has(id))];
   const idleness = idleOf({
     busy: workers.filter(isBusy).length,
     startable: plan.dispatches.length + plan.lands.length + plan.checks.length,
-    offered: offered.map(({ id }) => id),
-    outOfQuota,
-    noSpare: providers.length > 0 && !quotaSpare(providers),
+    offered: [...offered, ...inFlight].map(({ id }) => id),
+    // The gate skips fallback work while no account has room, so the quota
+    // set does not name it; it is held by quota all the same.
+    outOfQuota:
+      ordered.length === 0 && noSpare
+        ? new Set([...outOfQuota, ...offered.map(({ id }) => id)])
+        : outOfQuota,
+    // A live entry no ready task answers for: blocked, parked, failed, onboarding.
+    unresolved: ordered.length === 0 ? liveEntries(queueEntries).length : 0,
+    noSpare,
     freesAt: freesAtOf(providers),
     paused: policy.paused,
   });

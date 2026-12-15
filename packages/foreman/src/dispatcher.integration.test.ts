@@ -1011,6 +1011,77 @@ describe("Dispatcher tick: idle fleet", () => {
     expect(world.notifications.filter((title) => title === "Fleet idle")).toHaveLength(1);
   });
 
+  /** Settings that count idleness at once, so each tick publishes it. */
+  const instant = (world: World) =>
+    layerFor(
+      world,
+      Layer.merge(
+        Layer.succeed(Settings, { ...testSettings(), idleGrace: 0 }),
+        registryOf([testRung("cheap")], [testReviewer("cheap")]),
+      ),
+    );
+
+  const idleAfterTick = (world: World) =>
+    Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(
+          Effect.andThen(dispatcher.tick),
+          Effect.andThen(SubscriptionRef.get(dispatcher.state)),
+        ),
+      ).pipe(Effect.provide(instant(world))),
+    ).then((state) => state.idle?.why);
+
+  test("a queue entry whose task is parked is nothing startable, not queue empty", async () => {
+    usePolicy({ slots: 1, fallback: 0, queue: ["ts-parked"] });
+    const world = new World({ ...item("ts-parked", "open", []), parked: "waits for a person" });
+    expect(await idleAfterTick(world)).toEqual({ _tag: "NothingStartable", queued: 1 });
+  });
+
+  test("a review held by a stale branch is nothing startable, not queue empty", async () => {
+    usePolicy({ slots: 1, fallback: 0 });
+    const task = item("ts-stale", "in_progress", [], "test", [authorDone("cheap")]);
+    const world = new World(task);
+    world.branches.set(`foreman/${task.id}`, {
+      branch: `foreman/${task.id}`,
+      tip: "c1",
+      merged: false,
+      empty: false,
+      stale: { paths: ["bun.lock"], modifyDelete: false },
+    });
+    expect(await idleAfterTick(world)).toEqual({ _tag: "NothingStartable", queued: 1 });
+  });
+
+  test("the notice repeats when the reason changes, and not when it stays", async () => {
+    const policyFile = () => process.env["FOREMAN_POLICY"] ?? "";
+    const write = (queue: ReadonlyArray<string>) =>
+      writeFileSync(
+        policyFile(),
+        JSON.stringify({
+          slots: 1,
+          fallback: 0,
+          queue,
+          projects: { test: { checkout: "/build/test" } },
+        }),
+      );
+    usePolicy({ slots: 1, fallback: 0 });
+    const world = new World({ ...item("ts-parked", "open", []), parked: "waits for a person" });
+    const told = () => world.notifications.filter((title) => title === "Fleet idle").length;
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          expect(told()).toBe(1);
+          write(["ts-parked"]);
+          yield* dispatcher.tick;
+          expect(told()).toBe(2);
+          yield* dispatcher.tick;
+          expect(told()).toBe(2);
+        }),
+      ).pipe(Effect.provide(instant(world))),
+    );
+  });
+
   test("the idleness is not published before the grace has passed", async () => {
     const world = new World();
     const state = await Effect.runPromise(

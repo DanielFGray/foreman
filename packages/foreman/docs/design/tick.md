@@ -166,13 +166,20 @@ A tick whose plan starts, lands and checks nothing, with no agent holding a
 slot and the fleet not paused, finds the fleet idle (`idleOf` in
 `src/dispatcher/idle.ts`). The reason is one of three:
 
-- queue empty: nothing is queued and fallback offers nothing;
-- nothing startable: tasks are offered, and the plan starts none (blocked,
-  parked, held, stale);
-- every account on break: each offered task waits on a spent or resting
-  account, or nothing is offered because no account has room. The reason names
-  when the first account frees: the earliest end of a break or reset of a spent
+- queue empty: no live work-queue entry, no fallback work, and no task under
+  way;
+- nothing startable: something waits and the plan starts none of it. That is a
+  live queue entry no ready task answers for (blocked, parked, failed or
+  onboarding), a queued or fallback task the plan holds back, or a task under
+  way that waits: a review held by a stale branch or a target error, or a task
+  between two blocks;
+- every account on break: every waiting task is held by a spent or resting
+  account, or nothing waits because no account has room. The reason names when
+  the first account frees: the earliest end of a break or reset of a spent
   window.
+
+A claim made outside foreman waits for no block of foreman's, so it does not
+count as work under way.
 
 The dispatcher remembers when the idleness began (`idleSince` in
 `DispatcherState`) and clears it on the first reading that is not idle.
