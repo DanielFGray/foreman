@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { Run } from "tasks";
-import { callerRunOf, ignoredLine, isOpenRun, isStaleWrite, openRunOf, RUN_ENV } from "./run-fence.ts";
+import {
+  callerRunOf,
+  ignoredLine,
+  isOpenRun,
+  isStaleWrite,
+  openRunOf,
+  RUN_ENV,
+} from "./run-fence.ts";
 
 const run = (id: number, role: Run["role"], open: boolean) => ({ id, role, open }) as Run;
 
@@ -59,7 +66,9 @@ describe("run lookups by role", () => {
 
 describe("ignoredLine", () => {
   test("names the write and the runs, and carries no text of the write", () => {
-    expect(ignoredLine("exit", 6, 7)).toBe("foreman: ignored the exit from run 6: the open run is 7");
+    expect(ignoredLine("exit", 6, 7)).toBe(
+      "foreman: ignored the exit from run 6: the open run is 7",
+    );
     expect(ignoredLine("log note", 6, undefined)).toBe(
       "foreman: ignored the log note from run 6: the task has no open run",
     );

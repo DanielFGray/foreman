@@ -23,7 +23,12 @@ export const callerRun = Effect.suspend(() => {
  * the task's log, and one on stdout. `open` is the task's open run of the
  * caller's role, if any.
  */
-export const ignoreStale = (task: string, write: string, caller: number, open: number | undefined) =>
+export const ignoreStale = (
+  task: string,
+  write: string,
+  caller: number,
+  open: number | undefined,
+) =>
   Effect.gen(function* () {
     const line = ignoredLine(write, caller, open);
     yield* (yield* Tracker).log(task, line);

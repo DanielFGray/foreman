@@ -317,7 +317,12 @@ export const logCommand = Command.make("log", { id, message }, (args) =>
     if (caller !== undefined && args.id === process.env[TASK_ENV]) {
       const { runs } = yield* (yield* Records).show(args.id);
       if (!isOpenRun(runs, caller)) {
-        return yield* ignoreStale(args.id, "log note", caller, runs.findLast((run) => run.open)?.id);
+        return yield* ignoreStale(
+          args.id,
+          "log note",
+          caller,
+          runs.findLast((run) => run.open)?.id,
+        );
       }
     }
     yield* (yield* Tracker).log(args.id, text.trim());
