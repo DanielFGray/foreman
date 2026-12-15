@@ -124,16 +124,16 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
     fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     reviewOn("dear", "c1"),
     fixed({ _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "review", tip: "c1" }),
     fixed({ _tag: "Landed" }),
   ],
   "landed on a route that goes on, then completed at a done": [
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     reviewOn("dear", "c1"),
     fixed({ _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "review", tip: "c1" }),
     (id) => ({
       _tag: "Landed",
       onward: {
@@ -162,7 +162,7 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
     fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     reviewOn("dear", "c1"),
     fixed({ _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() }),
-    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
+    fixed({ _tag: "HandedOff", role: "review", tip: "c1" }),
     (id) => sentBack(id, "c1", "the migration drops a column"),
     authorOn("dear"),
   ],

@@ -837,7 +837,7 @@ describe("UiContract over a WebSocket", () => {
           yield* stepped("ts-ws", [
             startOf("ts-ws", "review", "c1"),
             { _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() },
-            { _tag: "HandedOff", role: "author", tip: "c1" },
+            { _tag: "HandedOff", role: "review", tip: "c1" },
           ]);
           // More events than the replay holds land between the approval and the landing.
           yield* dispatchAndStop("ts-busy", 51);

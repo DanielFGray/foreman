@@ -84,7 +84,7 @@ const conflicted: ReadonlyArray<(id: string) => RunEvent> = [
   fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
   reviewOn("dear", "c1"),
   fixed({ _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() }),
-  fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
+  fixed({ _tag: "HandedOff", role: "review", tip: "c1" }),
   fixed({ _tag: "Conflicted" }),
 ];
 
