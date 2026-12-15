@@ -16,6 +16,7 @@ import type { Project } from "../projects.ts";
 import { outputTail } from "../output-tail.ts";
 import { Repository } from "../repository.ts";
 import { routedCommit } from "../lap.ts";
+import { isPublicRemote } from "../forge.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents } from "./agents.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -247,6 +248,53 @@ export const makeLanding = Effect.gen(function* () {
       next.delete(project);
       return next;
     });
+
+  /**
+   * Pushes the target a merge just landed on to the project's `forge` remote,
+   * so the forge's mirror publishes it. The merge is final by the time this
+   * runs, so no failure here may hold the landing: every failure, including a
+   * read that errors, ends as one `forgeStalled` row for the project, and the
+   * next push that succeeds clears it. A remote whose push URLs name a public
+   * host is refused before anything is sent.
+   */
+  const pushForge = (project: Project, task: Item) =>
+    Effect.gen(function* () {
+      const remote = project.forge;
+      if (remote === undefined) return;
+      const failure = yield* sendToForge(project, remote, task);
+      if (failure === undefined) {
+        yield* Ref.update(dispatcherState.forgeStalled, (current) => {
+          if (!current.has(project.name)) return current;
+          const next = new Map(current);
+          next.delete(project.name);
+          return next;
+        });
+        return;
+      }
+      yield* Ref.update(dispatcherState.forgeStalled, (current) =>
+        new Map(current).set(project.name, failure),
+      );
+      yield* Effect.logWarning(
+        `${task.id} merged onto ${project.name}, but the push to ${remote} failed: ${failure}`,
+      );
+    });
+
+  /** The failure's reason, or undefined when the forge has the target's tip. Never fails. */
+  const sendToForge = (project: Project, remote: string, task: Item) =>
+    Effect.gen(function* () {
+      const target = yield* repository.upstream(project.directory, labelFor(task.id));
+      if (target === undefined) return `${labelFor(task.id)} records no branch it lands on`;
+      const urls = yield* repository.pushUrls(project.directory, remote);
+      if (urls === undefined || urls.length === 0) {
+        return `the checkout has no remote named ${remote}`;
+      }
+      if (urls.some(isPublicRemote)) {
+        return `${remote} pushes to a public host, and foreman pushes only to a private forge`;
+      }
+      const commit = yield* repository.tip(project.directory, target);
+      if (commit === undefined) return `${target} has no commit to push`;
+      return yield* repository.push(project.directory, commit, target, remote);
+    }).pipe(Effect.catch((error) => Effect.succeed(String(error))));
 
   /**
    * Files the one task that asks for a red landing target to be made green,
@@ -514,6 +562,7 @@ export const makeLanding = Effect.gen(function* () {
         } else {
           yield* surfaceTarget(project.name, undefined);
         }
+        yield* pushForge(project, task);
 
         // The one line in this file that records a write to a directory a
         // person also works in. Everything else foreman does happens in a

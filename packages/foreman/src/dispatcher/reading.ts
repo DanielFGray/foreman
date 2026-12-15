@@ -56,6 +56,7 @@ export const makeReading = Effect.gen(function* () {
   const dispatchFailures = dispatcherState.dispatchFailures;
   const landingHolds = dispatcherState.landingHolds;
   const targetRed = dispatcherState.targetRed;
+  const forgeStalled = dispatcherState.forgeStalled;
   const { publishPolicy } = yield* makePolicyModule;
   const { observe } = yield* makeWorld;
   const { eachProject, holdingUncommittedWork } = yield* makeWorkspaces;
@@ -404,6 +405,7 @@ export const makeReading = Effect.gen(function* () {
         targetRed: new Map(
           [...(yield* Ref.get(targetRed))].map(([project, red]) => [project, red.output]),
         ),
+        forgeStalled: yield* Ref.get(forgeStalled),
         unreviewed,
         // Newest landing first: the column is history, and the task store returns it
         // grouped by project in config order rather than by when work landed.
