@@ -204,6 +204,18 @@ export const liveEntries = (entries: ReadonlyArray<QueueEntry>): ReadonlyArray<Q
   );
 
 /**
+ * The live entries that none of `tasks` answers for: a task entry names no
+ * task of the list, an epic entry has none of its tasks in it. Work that no
+ * entry-covered task stands for is blocked, parked, failed or onboarding.
+ */
+export const unansweredEntries = (
+  entries: ReadonlyArray<QueueEntry>,
+  tasks: ReadonlyArray<Item>,
+  chains: EpicChains,
+): ReadonlyArray<QueueEntry> =>
+  liveEntries(entries).filter((entry) => coveredByQueue([entry], tasks, chains).size === 0);
+
+/**
  * The task ids a work queue covers: a task entry itself, or any task under an
  * epic entry, directly or under an inner epic.
  */

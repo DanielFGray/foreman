@@ -4,7 +4,7 @@ import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
 import { authoredBy, directBase, reviewedBy } from "../lap.ts";
 import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
-import { coveredByQueue, liveEntries, queueFrom } from "../queue.ts";
+import { coveredByQueue, queueFrom, unansweredEntries } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
 import { starvedBlocks } from "../starved.ts";
 import type { Observation } from "./world.ts";
@@ -317,8 +317,8 @@ export const dispatchFrom = (
       ordered.length === 0 && noSpare
         ? new Set([...outOfQuota, ...offered.map(({ id }) => id)])
         : outOfQuota,
-    // A live entry no ready task answers for: blocked, parked, failed, onboarding.
-    unresolved: ordered.length === 0 ? liveEntries(queueEntries).length : 0,
+    // A live entry no offered or waiting task answers for: blocked, parked, failed, onboarding.
+    unresolved: unansweredEntries(queueEntries, [...offered, ...inFlight], epicChains).length,
     noSpare,
     freesAt: freesAtOf(providers),
     paused: policy.paused,

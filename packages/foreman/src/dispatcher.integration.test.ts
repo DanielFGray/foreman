@@ -1051,6 +1051,20 @@ describe("Dispatcher tick: idle fleet", () => {
     expect(await idleAfterTick(world)).toEqual({ _tag: "NothingStartable", queued: 1 });
   });
 
+  test("a queued task under way counts once, not also as an entry nothing answers", async () => {
+    usePolicy({ slots: 1, fallback: 0, queue: ["ts-stale"] });
+    const task = item("ts-stale", "in_progress", [], "test", [authorDone("cheap")]);
+    const world = new World(task);
+    world.branches.set(`foreman/${task.id}`, {
+      branch: `foreman/${task.id}`,
+      tip: "c1",
+      merged: false,
+      empty: false,
+      stale: { paths: ["bun.lock"], modifyDelete: false },
+    });
+    expect(await idleAfterTick(world)).toEqual({ _tag: "NothingStartable", queued: 1 });
+  });
+
   test("the notice repeats when the reason changes, and not when it stays", async () => {
     const policyFile = () => process.env["FOREMAN_POLICY"] ?? "";
     const write = (queue: ReadonlyArray<string>) =>
