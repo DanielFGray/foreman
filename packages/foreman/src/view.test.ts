@@ -875,6 +875,7 @@ describe("publishedOf", () => {
       project: failed.project,
       parent: null,
       epic: false,
+      queued: null,
       actions: ["complete", "intervene", "descend"],
       url: "https://github.com/o/r/issues/2",
       pr: null,
@@ -893,13 +894,24 @@ describe("publishedOf", () => {
       { ...second!, parent: Option.some("ep-drive") },
       { ...first!, id: "ts-q9", parent: Option.some("ep-drive") },
     ];
-    const rows = publishedQueue(queue, [
-      { epic, children: [task("ts-done", "done", []), task("ts-open", "open", [])] },
-    ]);
+    const rows = publishedQueue(
+      queue,
+      [{ epic, children: [task("ts-done", "done", []), task("ts-open", "open", [])] }],
+      [],
+    );
     expect(rows.map((row) => row.key)).toEqual([first!.id, "ep-drive", second!.id, "ts-q9"]);
     expect(rows[1]).toMatchObject({ epic: true, parent: null, actions: [] });
     expect(rows[1]?.label).toContain("1/2");
     expect(rows[2]).toMatchObject({ epic: false, parent: "ep-drive" });
+  });
+
+  test("numbers each work-queue entry by its place in the work queue, and no other row", () => {
+    const [first, second] = state.queue;
+    const rows = publishedQueue([first!, second!], [], [second!.id, "ts-not-queued"]);
+    expect(rows.map((row) => [row.key, row.queued])).toEqual([
+      [first!.id, null],
+      [second!.id, 1],
+    ]);
   });
 
   test("names no dispatcher for a one-shot read", () => {
