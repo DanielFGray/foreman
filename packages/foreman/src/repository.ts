@@ -1763,9 +1763,27 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       /** The branch `branch` lands on (its upstream), or undefined when it records none. */
       upstream: upstreamOf,
 
-      /** The URL of `remote` (`origin` unless named), or undefined when the checkout has none. */
-      remoteUrl: (directory: string, remote = "origin") =>
-        git(directory, "remote", "get-url", remote).pipe(
+      /**
+       * Every URL a push to `remote` is sent to, including `pushurl` and
+       * `pushInsteadOf` rewrites, or undefined when the checkout has no such
+       * remote. A remote's fetch URL says nothing about where its pushes go.
+       */
+      pushUrls: (directory: string, remote: string) =>
+        git(directory, "remote", "get-url", "--push", "--all", remote).pipe(
+          Effect.map((result) =>
+            result.exitCode === 0
+              ? result.stdout
+                  .split("\n")
+                  .map((line) => line.trim())
+                  .filter((line) => line !== "")
+              : undefined,
+          ),
+          Effect.orElseSucceed(() => undefined),
+        ),
+
+      /** The URL of the `origin` remote, or undefined when the checkout has none. */
+      remoteUrl: (directory: string) =>
+        git(directory, "remote", "get-url", "origin").pipe(
           Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : undefined)),
           Effect.orElseSucceed(() => undefined),
         ),

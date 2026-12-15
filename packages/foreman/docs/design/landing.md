@@ -156,7 +156,10 @@ a failure holds nothing: it leaves the task landed and records one row per
 project in `forgeStalled`, which the attention view shows as "forge behind" until
 a later landing's push succeeds.
 
-A remote on a public host (`src/forge.ts`: github.com, gitlab.com, codeberg.org,
+The check reads every URL a push to the remote goes to, `pushurl` and
+`pushInsteadOf` rewrites included, not the fetch URL. A remote with any of those
+URLs on a public host (`src/forge.ts`: github.com, gitlab.com, codeberg.org,
 bitbucket.org) is refused before anything is sent, and so is a name the checkout
-does not have. Foreman pushes to no other remote. A pull-request landing is not
+does not have. A failure in any step of the push ends as the stall row, never as
+a held landing. Foreman pushes to no other remote. A pull-request landing is not
 pushed here: GitHub merges that branch, and the target moves on the remote.

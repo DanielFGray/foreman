@@ -250,36 +250,18 @@ export const makeLanding = Effect.gen(function* () {
     });
 
   /**
-   * Sends `target`'s tip to `remote`. Returns why it was not sent, or undefined
-   * when the forge has the tip. A remote the checkout lacks, or one on a public
-   * host, is refused before anything leaves the machine.
-   */
-  const sendToForge = (directory: string, remote: string, target: string) =>
-    Effect.gen(function* () {
-      const url = yield* repository.remoteUrl(directory, remote);
-      if (url === undefined) return `the checkout has no remote named ${remote}`;
-      if (isPublicRemote(url)) {
-        return `${remote} is on a public host, and foreman pushes only to a private forge`;
-      }
-      const commit = yield* repository.tip(directory, target);
-      if (commit === undefined) return `${target} has no commit to push`;
-      return yield* repository.push(directory, commit, target, remote);
-    }).pipe(Effect.catch((error) => Effect.succeed(String(error))));
-
-  /**
    * Pushes the target a merge just landed on to the project's `forge` remote,
-   * so the forge's mirror publishes it. The merge has happened by the time this
-   * runs, so a failure here never undoes it: it is recorded in `forgeStalled`,
-   * one row per project, and the next push that succeeds clears the row. A
-   * remote on a public host is refused before anything is sent.
+   * so the forge's mirror publishes it. The merge is final by the time this
+   * runs, so no failure here may hold the landing: every failure, including a
+   * read that errors, ends as one `forgeStalled` row for the project, and the
+   * next push that succeeds clears it. A remote whose push URLs name a public
+   * host is refused before anything is sent.
    */
   const pushForge = (project: Project, task: Item) =>
     Effect.gen(function* () {
       const remote = project.forge;
       if (remote === undefined) return;
-      const target = yield* repository.upstream(project.directory, labelFor(task.id));
-      if (target === undefined) return;
-      const failure = yield* sendToForge(project.directory, remote, target);
+      const failure = yield* sendToForge(project, remote, task);
       if (failure === undefined) {
         yield* Ref.update(dispatcherState.forgeStalled, (current) => {
           if (!current.has(project.name)) return current;
@@ -293,9 +275,26 @@ export const makeLanding = Effect.gen(function* () {
         new Map(current).set(project.name, failure),
       );
       yield* Effect.logWarning(
-        `${task.id} merged onto ${project.name}'s ${target}, but the push to ${remote} failed: ${failure}`,
+        `${task.id} merged onto ${project.name}, but the push to ${remote} failed: ${failure}`,
       );
     });
+
+  /** The failure's reason, or undefined when the forge has the target's tip. Never fails. */
+  const sendToForge = (project: Project, remote: string, task: Item) =>
+    Effect.gen(function* () {
+      const target = yield* repository.upstream(project.directory, labelFor(task.id));
+      if (target === undefined) return `${labelFor(task.id)} records no branch it lands on`;
+      const urls = yield* repository.pushUrls(project.directory, remote);
+      if (urls === undefined || urls.length === 0) {
+        return `the checkout has no remote named ${remote}`;
+      }
+      if (urls.some(isPublicRemote)) {
+        return `${remote} pushes to a public host, and foreman pushes only to a private forge`;
+      }
+      const commit = yield* repository.tip(project.directory, target);
+      if (commit === undefined) return `${target} has no commit to push`;
+      return yield* repository.push(project.directory, commit, target, remote);
+    }).pipe(Effect.catch((error) => Effect.succeed(String(error))));
 
   /**
    * Files the one task that asks for a red landing target to be made green,
