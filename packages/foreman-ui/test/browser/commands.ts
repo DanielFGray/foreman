@@ -47,15 +47,19 @@ const readyIn = (text: string): { port: number; folder: string } | undefined => 
   return port === undefined || folder === undefined ? undefined : { port: Number(port), folder };
 };
 
-/** Starts the UI server in a child process and returns its port. */
-export const startUiServer: BrowserCommand<[origin: string, port?: number], number> = async (
-  _context,
-  origin,
-  port,
-) => {
+/**
+ * Starts the fixture UI server in a child process and returns its port. With
+ * `terminal`, the server's floor carries one task placed on the `author`
+ * block, running in that hc terminal.
+ */
+export const startUiServer: BrowserCommand<
+  [origin: string, port?: number, terminal?: string],
+  number
+> = async (_context, origin, port, terminal) => {
   if (child !== undefined) throw new Error("UI server is already running");
   const listenPort = port ?? (await freePort());
-  const proc = Bun.spawn([process.execPath, serverScript, String(listenPort), origin], {
+  const args = [String(listenPort), origin, ...(terminal === undefined ? [] : [terminal])];
+  const proc = Bun.spawn([process.execPath, serverScript, ...args], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "inherit",
@@ -88,3 +92,72 @@ const onFixtures = <A, E>(use: (folder: string) => Effect.Effect<A, E, BunServic
   fixtureFolder === undefined
     ? Promise.reject(new Error("UI server is not running"))
     : Effect.runPromise(use(fixtureFolder).pipe(Effect.provide(BunServices.layer)));
+
+/** The plugin host test process, if one is running. */
+let pluginHost: ReturnType<typeof Bun.spawn> | undefined;
+
+/**
+ * Starts a plugin host with the test HUD view, admitting `origin` (the page
+ * vitest opened). Resolves with its port once the host prints `ready`.
+ */
+export const startPluginHost: BrowserCommand<[origin: string], number> = async (
+  _context,
+  origin,
+) => {
+  if (pluginHost !== undefined) throw new Error("plugin host is already running");
+  const port = await freePort();
+  const proc = Bun.spawn(
+    [
+      process.execPath,
+      fileURLToPath(new URL("./hud-plugin-process.ts", import.meta.url)),
+      String(port),
+      origin,
+    ],
+    { stdin: "ignore", stdout: "pipe", stderr: "inherit" },
+  );
+  const reader = proc.stdout.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  while (!text.includes("ready")) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error("plugin host exited before it was ready");
+    text += decoder.decode(value);
+  }
+  reader.releaseLock();
+  pluginHost = proc;
+  return port;
+};
+
+export const stopPluginHost: BrowserCommand<[], void> = async () => {
+  if (pluginHost === undefined) return;
+  pluginHost.kill();
+  await pluginHost.exited;
+  pluginHost = undefined;
+};
+
+/** Starts a background hc terminal running `command`, and resolves with its address. */
+export const startTerminal: BrowserCommand<[command: string], string> = async (
+  _context,
+  command,
+) => {
+  const proc = Bun.spawn(["hc", "run", "--bg", `sh -c '${command.replaceAll("'", "'\\''")}'`], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  const out = (await new Response(proc.stdout).text()).trim();
+  if ((await proc.exited) !== 0) throw new Error(`hc run failed: ${out}`);
+  const listed = JSON.parse(
+    await new Response(Bun.spawn(["hc", "ls", "--json"], { stdout: "pipe" }).stdout).text(),
+  ) as { terminals: Array<{ address: string; state: string }> };
+  const live = listed.terminals.filter((terminal) => terminal.state === "live");
+  const address = live.at(-1)?.address;
+  if (address === undefined) throw new Error(`no live terminal after hc run: ${out}`);
+  return address;
+};
+
+/** Ends a terminal that `startTerminal` started. */
+export const stopTerminal: BrowserCommand<[address: string], void> = async (_context, address) => {
+  const proc = Bun.spawn(["hc", "kill", address], { stdout: "ignore", stderr: "inherit" });
+  await proc.exited;
+};

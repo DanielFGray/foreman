@@ -16,6 +16,7 @@ import {
 import { HttpRouter, HttpServer } from "effect/http";
 import { RpcClient, RpcSerialization, RpcTest } from "effect/rpc";
 import { Command } from "effect/cli";
+import { ChildProcessSpawner } from "effect/process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -149,7 +150,6 @@ const testSettings = Layer.succeed(
     staleAfter: 24,
     coachWindow: 60,
     stallGrace: 5,
-    intakeModel: "opus",
     landedWindow: 7,
     attemptsPerLevel: 2,
   }),
@@ -954,6 +954,10 @@ describe("page assets", () => {
   });
 });
 
+const spawnerContext = Effect.runPromise(
+  Effect.context<ChildProcessSpawner.ChildProcessSpawner>().pipe(Effect.provide(BunServices.layer)),
+);
+
 describe("Origin and Host checks", () => {
   // Each test awaits `runtime.context()` before `toWebHandler`, so the shared
   // memoMap already holds the handlers under the runtime's scope; the web
@@ -970,8 +974,11 @@ describe("Origin and Host checks", () => {
       ),
       { disableLogger: true, memoMap: runtime.memoMap },
     );
+    // The route needs the process spawner (`hc attach` for /term). Production's
+    // HttpRouter.serve supplies it per request; the test supplies the same service.
+    const serve = async (request: Request) => handler(request, await spawnerContext);
     try {
-      const foreignHost = await handler(
+      const foreignHost = await serve(
         new Request(`http://127.0.0.1:${port}/rpc`, {
           headers: { host: `example.com:${port}` },
         }),
@@ -979,7 +986,7 @@ describe("Origin and Host checks", () => {
       expect(foreignHost.status).toBe(403);
       expect(await foreignHost.text()).toBe("");
 
-      const foreignOrigin = await handler(
+      const foreignOrigin = await serve(
         new Request(`http://127.0.0.1:${port}/rpc`, {
           headers: {
             host: `127.0.0.1:${port}`,
@@ -1009,6 +1016,9 @@ describe("Origin and Host checks", () => {
       ),
       { disableLogger: true, memoMap: runtime.memoMap },
     );
+    // The route needs the process spawner (`hc attach` for /term). Production's
+    // HttpRouter.serve supplies it per request; the test supplies the same service.
+    const serve = async (request: Request) => handler(request, await spawnerContext);
     const host = `127.0.0.1:${port}`;
     const plain = (origin: string) =>
       new Request(`http://${host}/rpc`, { headers: { host, origin } });
@@ -1025,10 +1035,10 @@ describe("Origin and Host checks", () => {
       });
     const foreign = "http://127.0.0.1:23315";
     try {
-      expect((await handler(upgrade(trusted))).status).not.toBe(403);
-      expect((await handler(upgrade(foreign))).status).toBe(403);
-      expect((await handler(plain(trusted))).status).not.toBe(403);
-      expect((await handler(plain(foreign))).status).toBe(403);
+      expect((await serve(upgrade(trusted))).status).not.toBe(403);
+      expect((await serve(upgrade(foreign))).status).toBe(403);
+      expect((await serve(plain(trusted))).status).not.toBe(403);
+      expect((await serve(plain(foreign))).status).toBe(403);
     } finally {
       await dispose();
     }
@@ -1055,6 +1065,41 @@ const secondValueAfter = <A, E, R, WriteError>(
     yield* Fiber.interrupt(fiber);
     return second;
   });
+
+describe("the /term route's checks", () => {
+  const runtime = suiteRuntime();
+
+  test("refuses a foreign Origin with 403, and an address hc does not name with 400", async () => {
+    const port = 7345;
+    const trusted = "http://127.0.0.1:17343";
+    await runtime.context();
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      uiRoutesLayer({ ...serveGate(port), origins: [trusted] }).pipe(
+        Layer.provide(handlers),
+        Layer.provide(HttpServer.layerServices),
+      ),
+      { disableLogger: true, memoMap: runtime.memoMap },
+    );
+    const serve = async (request: Request) => handler(request, await spawnerContext);
+    const term = (origin: string, address: string) =>
+      new Request(`http://127.0.0.1:${port}/term?t=${address}`, {
+        headers: {
+          host: `127.0.0.1:${port}`,
+          origin,
+          connection: "Upgrade",
+          upgrade: "websocket",
+          "sec-websocket-version": "13",
+          "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+        },
+      });
+    try {
+      expect((await serve(term("http://example.com", "t1"))).status).toBe(403);
+      expect((await serve(term(trusted, "bad name"))).status).toBe(400);
+    } finally {
+      await dispose();
+    }
+  });
+});
 
 describe("Pipeline and Queue streams", () => {
   const runtime = suiteRuntime();

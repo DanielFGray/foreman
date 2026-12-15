@@ -8,14 +8,33 @@ epic.
 
 ## Goal
 
-foreman has two front ends of equal standing: the Godot canvas
-(`packages/foreman-canvas`) and a herdr-app layout (`packages/foreman-herdr`,
-which grows from the herdr mods). Each has a small core. Every other feature
-is a plugin, written once and drawn by both. A user, or an agent in one of the
+foreman has three front ends: the Godot canvas
+(`packages/foreman-canvas`), a herdr-app layout (`packages/foreman-herdr`,
+which grows from the herdr mods), and the web Factory page
+(`packages/foreman-ui`, served by the UI server). Each has a small core. Every
+other feature is a plugin, written once and drawn by all three. A user, or an agent in one of the
 front end's own terminals, writes a plugin, and it appears while they work.
 
-- **One vocabulary, two renderers.** A tag lands in both renderers or in
-  neither, and a test compares each renderer's tags with the vocabulary.
+- **One vocabulary, three renderers.** A tag lands in every renderer or in
+  none, and a test compares each renderer's tags with the vocabulary. The web
+  renderer (`packages/foreman-ui/src/plugin/web-renderer.ts`) turns each tag
+  into DOM. Its `terminal` is an xterm.js card fed by the UI server's `/term`
+  stream, and its `badge` is an element the card does not yet place.
+- **Known limits of the web renderer.** Each one is a limit of the current
+  code, not a rule:
+  - A `badge` is a hidden element; a terminal card does not place it yet.
+  - The web floor scrolls its region; it has no zoom or pan. The canvas
+    floor's zoom has no web counterpart yet.
+  - The HUD needs the plugin host on the page's own hostname, at the plugin
+    port. A page opened under a name that does not reach a loopback-only host
+    draws no HUD.
+  - A terminal card needs the UI server on the page's origin for `/term`.
+- **The web page admits only its own origin to the plugin host.** The host
+  admits the exact origin of the Factory page and refuses any other `Origin`,
+  so a plugin host reached from another page answers 403. The page reaches the
+  host at the page's own hostname on the plugin port, so a page opened by a
+  remote name can reach a host bound to loopback only when that name resolves
+  to the host.
 - **The renderer interprets, the view does not ask.** A view never learns
   which app draws it. A tag whose meaning differs between the apps is drawn
   each app's way: a `terminal` is a card on the canvas and opens or focuses
@@ -26,8 +45,10 @@ front end's own terminals, writes a plugin, and it appears while they work.
 - **The floor becomes a view.** Its tags name things (region, block, token,
   belt, card), and the shared TypeScript view computes their positions. The
   canvas draws them in perspective; herdr draws them flat, beside the
-  terminals, in place of its sidebar. Until that work lands, the canvas floor
-  is core GDScript and herdr keeps its factory mod.
+  terminals, in place of its sidebar. The web page draws them flat too, from
+  `projectFloor` in `packages/foreman/src/floor-view.ts`. Until herdr takes the
+  shared view, herdr keeps its factory mod, and the canvas floor stays core
+  GDScript.
 
 The design takes its plugin ideas from amux (a terminal multiplexer that
 foreman's author built before hc), and its rendering from `effect/ui`.

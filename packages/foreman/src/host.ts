@@ -70,12 +70,6 @@ export const services = Layer.provideMerge(
   ).pipe(Layer.provideMerge(Paths.layer), Layer.provideMerge(Logins.layer)),
 ).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
 
-/** What `foreman intake` needs: the policy's registry, the multiplexer, the instructions and the model. */
-export const intakeServices = Layer.mergeAll(HcFleet, Prompts.Default, settingsLayer).pipe(
-  Layer.provideMerge(Paths.layer),
-  Layer.provideMerge(BunServices.layer),
-);
-
 /** What `foreman project add` needs: git, to read a checkout and its remote, and the multiplexer, to tell a worker's terminal from the operator's. */
 export const projectServices = Layer.merge(Repository.Default, HcFleet);
 
@@ -85,6 +79,14 @@ export const storeServices = Layer.mergeAll(Records.layer, settingsLayer, Regist
   Layer.provideMerge(BunServices.layer),
   Layer.provide(store),
   Layer.provide(Logins.layer),
+);
+
+/**
+ * What `foreman intake` needs: the store's registry, the quota reading that
+ * refuses a held rung, the multiplexer and the instructions.
+ */
+export const intakeServices = Layer.mergeAll(Quota.Default, HcFleet, Prompts.Default).pipe(
+  Layer.provideMerge(storeServices),
 );
 
 /**

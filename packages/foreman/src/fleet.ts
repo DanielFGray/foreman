@@ -1,5 +1,6 @@
 import { Context, Effect, Option, Schema } from "effect";
 import { FleetError } from "./errors.ts";
+import type { Seat } from "./ladder.ts";
 import { RUN_ENV } from "./run-fence.ts";
 
 /**
@@ -194,8 +195,12 @@ export interface IntakeOptions {
   readonly project: string;
   /** The project's checkout, where a new agent starts. */
   readonly checkout: string;
-  /** The model a new agent runs. */
-  readonly model: string;
+  /**
+   * The registry seat a new agent runs on. Read only when a new agent starts:
+   * words sent to a live agent do not need one, so a seat that cannot be
+   * resolved or is held never refuses them.
+   */
+  readonly seat: Effect.Effect<Seat, FleetError>;
   /** What a new agent is told first: the rendered instructions. */
   readonly instructions: string;
   /** What the operator said; may be empty. */

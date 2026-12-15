@@ -29,6 +29,8 @@ import {
   pullRequestOf,
   type RunSchedule,
   type Schedule,
+  intakeRungOf,
+  setIntake,
 } from "./policy.ts";
 import type { Item } from "./records.ts";
 import { TrackerError } from "./errors.ts";
@@ -455,5 +457,22 @@ describe("the project registry", () => {
       S.decodeUnknownSync(Policy)({ ...DEFAULT_POLICY, projects: { app: { tracker: "github" } } })
         .projects["app"],
     ).toEqual({ tracker: "github" });
+  });
+});
+
+describe("the intake rung", () => {
+  test("a project's own rung wins over the fleet default", () => {
+    const policy = setIntake(setIntake(DEFAULT_POLICY, undefined, "sol"), "proj", "mimo");
+    expect(intakeRungOf(policy, "proj")).toBe("mimo");
+    expect(intakeRungOf(policy, "other")).toBe("sol");
+  });
+
+  test("no rung is named when neither the project nor the fleet sets one", () => {
+    expect(intakeRungOf(DEFAULT_POLICY, "proj")).toBeUndefined();
+  });
+
+  test("clearing a project keeps its intake rung, like its tracker", () => {
+    const policy = setIntake(DEFAULT_POLICY, "proj", "mimo");
+    expect(intakeRungOf(clearProject(policy, "proj"), "proj")).toBe("mimo");
   });
 });
