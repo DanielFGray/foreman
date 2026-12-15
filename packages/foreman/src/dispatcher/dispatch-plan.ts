@@ -3,14 +3,7 @@ import { type Item } from "../records.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
 import { authoredBy, directBase, reviewedBy } from "../lap.ts";
-import {
-  dirtyHoldsOf,
-  isBusy,
-  placementIn,
-  returnedFrom,
-  returnedWhy,
-  workspaceOf,
-} from "./placement.ts";
+import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
 import { coveredByQueue, queueFrom } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
 import { starvedBlocks } from "../starved.ts";
@@ -169,8 +162,12 @@ export const dispatchFrom = (
     now: new Date(),
   });
   const queuedIds = coveredByQueue(queueEntries, [...queue, ...claimed, ...reviewing]);
-  const runningFallback = workers.filter(
-    (worker) => isBusy(worker) && worker.owner === "foreman" && !queuedIds.has(worker.task),
+  // A fallback slot is a task already in flight without a work-queue entry:
+  // its author, its review, or its return for another block. Counting only
+  // busy workers would free the slot at a handoff and let a fresh fallback
+  // start beside the review of a task the slot was granted to.
+  const runningFallback = [...claimed, ...reviewing].filter(
+    (task) => !queuedIds.has(task.id),
   ).length;
   const fallbackLimit = Math.max(0, policy.fallback - runningFallback);
   const fallbackOffered =

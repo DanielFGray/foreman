@@ -53,13 +53,14 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
      * nothing: the operator stops the fleet to look at the world without it
      * moving.
      *
-     * Order matters. The plan takes the tasks nearest the end of their
-     * pipeline first (fewest work blocks left), then the work queue in the
-     * operator's order, then fallback from the top of the task list. In an
-     * author, review, land pipeline that dispatches reviews before new work: a
-     * task waiting to be reviewed is nearly finished and is blocking whatever
-     * depends on it, whereas an unclaimed task has not started costing anything
-     * yet.
+     * Order matters. Continuing work is taken nearest the end of its
+     * pipeline first (fewest work blocks left): a landing, then a review, then
+     * a task returned for another block. New starts then follow the operator's
+     * work queue in its order, then fallback from the top of the task list.
+     * Sorting new starts by pipeline length would make the operator's order
+     * and the score only tie breakers. A task awaiting review is nearly
+     * finished and is blocking whatever depends on it, whereas an unclaimed
+     * task has not started costing anything yet.
      *
      * The tick answers `moved`, and acts no further, when `codeMoved` says the
      * checkout this process loaded its code from has a new commit ready to

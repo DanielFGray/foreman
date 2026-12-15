@@ -148,6 +148,53 @@ describe("the plan", () => {
     expect(planned(dispatches)[0]).toBe("author:ts-q");
   });
 
+  describe("across pipelines of different lengths", () => {
+    // An author followed by a lint gate, so a task starts three work blocks
+    // from the end of this pipeline; the worktree example starts two.
+    const linted = EXAMPLE_PIPELINES.worktree.nodes.flatMap((node): ReadonlyArray<PipelineNode> =>
+      node.kind === "agent" && node.id === "author"
+        ? [
+            { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+            { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
+            {
+              kind: "command",
+              id: "lint",
+              of: "check",
+              set: { command: "bun run lint" },
+              exits: [
+                { id: "passed", name: "passed", to: "review-gate" },
+                { id: "failed", name: "failed", to: "queue", fails: "author" },
+              ],
+            },
+          ]
+        : [node],
+    );
+    const pipelines = new Map([
+      ["foreman", { _tag: "Runs" as const, pipeline: { nodes: linted }, drawn: false }],
+      ["other", { _tag: "Runs" as const, pipeline: EXAMPLE_PIPELINES.worktree, drawn: false }],
+    ]);
+    const long = { ...ready("ts-long"), project: "foreman" };
+    const short = { ...ready("ts-short"), project: "other" };
+
+    test("queued work keeps the operator's order", () => {
+      const dispatches = dispatchesFor(
+        dispatchState(policyWith({ slots: 1 }), { queue: [long, short], pipelines }),
+      );
+      expect(planned(dispatches)).toEqual(["author:ts-long"]);
+    });
+
+    test("fallback keeps the task list's score order", () => {
+      const dispatches = dispatchesFor(
+        dispatchState(policyWith({ slots: 1 }), {
+          fallback: [long, short],
+          fallbackLimit: 2,
+          pipelines,
+        }),
+      );
+      expect(planned(dispatches)).toEqual(["author:ts-long"]);
+    });
+  });
+
   describe("an agent block with slots of its own", () => {
     const single = EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
       node.id === "author" ? { ...node, slots: 1 } : node,
@@ -176,6 +223,15 @@ describe("the plan", () => {
         dispatchState(policyWith(), { pipelines, queue, placed: placedIn(runningNow, ...queue) }),
       );
       expect(dispatches).toEqual([]);
+    });
+
+    test("does not count a claim made outside foreman, which runs no agent of the block's", () => {
+      const queue = [task("ts-b", [], "open")];
+      const handClaim = task("ts-a", [], "in_progress");
+      const dispatches = dispatchesFor(
+        dispatchState(policyWith(), { pipelines, queue, placed: placedIn(handClaim, ...queue) }),
+      );
+      expect(planned(dispatches)).toEqual(["author:ts-b"]);
     });
   });
 

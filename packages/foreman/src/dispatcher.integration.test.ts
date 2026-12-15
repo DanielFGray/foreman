@@ -202,6 +202,8 @@ class World {
   readonly spawned: Array<[string, string]> = [];
   /** Tasks whose next spawn fails, as when a harness will not start. */
   readonly spawnFails = new Set<string>();
+  /** Work-queue ids whose lookup fails, as one tracker that cannot answer for an entry. */
+  readonly lookupFails = new Set<string>();
   /**
    * How many times the next `tracker.add` refuses, as a tracker that will
    * not take the write; a schedule's failure report is filed through it.
@@ -488,7 +490,10 @@ class World {
           )
         : Effect.succeed(task);
     },
-    lookup: (id: string) => Effect.succeed(Option.fromNullishOr(this.tasks.get(id))),
+    lookup: (id: string) =>
+      this.lookupFails.has(id)
+        ? Effect.fail(new TrackerError({ command: `show ${id}`, detail: "tracker unreachable" }))
+        : Effect.succeed(Option.fromNullishOr(this.tasks.get(id))),
     ready: () =>
       Effect.succeed(
         [...this.tasks.values()].filter((task) => task.status === "open") as ReadonlyArray<Item>,
@@ -1953,8 +1958,6 @@ describe("Dispatcher tick", () => {
 });
 
 describe("a landing that returned its task", () => {
-  const quiet = { author: "off", climb: "off", review: "off", land: "on" } as const;
-
   /** The reading a tick publishes. */
   const readingOf = (world: World) =>
     Effect.runPromise(
@@ -1996,7 +1999,7 @@ describe("a landing that returned its task", () => {
    * still standing in the project's checkout.
    */
   const returnedInProject = async (pipeline: "worktree" | "checkout") => {
-    usePolicy({ slots: 1, default: quiet });
+    usePolicy({ slots: 1 });
     writeFileSync(
       join(policies, "pipelines.json"),
       JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES[pipeline] } }),
@@ -5521,6 +5524,18 @@ describe("a pull-request landing", () => {
     expect(github.pulls).toHaveLength(2);
   });
 
+  test("a merged pull request completes the task, removes its branch and closes its worker", async () => {
+    steps();
+    const { world } = approvedOn([pull({ state: "MERGED" })]);
+    world.workers.set("ts-pr", worker("ts-pr", "review", "settled"));
+
+    await tick(world);
+
+    expect(world.tasks.get("ts-pr")?.status).toBe("done");
+    expect(world.removed).toContain("foreman/ts-pr");
+    expect(world.closed).toContain("ts-pr");
+  });
+
   test("a paused project reads its pull request and writes nothing", async () => {
     steps({ projects: { test: { paused: true } } });
     const { world } = approvedOn([pull({ state: "MERGED" })]);
@@ -6549,7 +6564,7 @@ describe("the work queue and fallback", () => {
   const policy = () => JSON.parse(readFileSync(process.env["FOREMAN_POLICY"] ?? "", "utf8"));
 
   test("queued work goes before fallback", async () => {
-    usePolicy({ slots: 1, fallback: 1, queue: ["ts-queued"] });
+    usePolicy({ slots: 2, fallback: 1, queue: ["ts-queued"] });
     const world = new World(
       { ...item("ts-fallback", "open", []), priority: 1 },
       { ...item("ts-queued", "open", []), priority: 3 },
@@ -6557,8 +6572,82 @@ describe("the work queue and fallback", () => {
 
     await tick(world);
 
+    // Two slots are free, but fallback never starts while a queued task is ready.
     expect(world.spawned).toEqual([["ts-queued", "author"]]);
+    expect(world.tasks.get("ts-fallback")?.status).toBe("open");
     expect(policy().queue).toEqual(["ts-queued"]);
+  });
+
+  test("a review of fallback work holds the fallback slot across ticks", async () => {
+    usePolicy({ slots: 2, fallback: 1 });
+    const reviewed = item("ts-review", "in_progress", [], "test", [authorDone("cheap")]);
+    const fresh = item("ts-fresh", "open", []);
+    const world = new World(reviewed, fresh);
+    world.branches.set("foreman/ts-review", {
+      branch: "foreman/ts-review",
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+
+    await tick(world);
+    // The review is the one fallback task in flight, so it takes the slot and
+    // no fresh task starts beside it.
+    expect(world.spawned).toEqual([["ts-review", "review"]]);
+
+    await tick(world);
+    expect(world.spawned).toHaveLength(1);
+    expect(world.tasks.get("ts-fresh")?.status).toBe("open");
+  });
+
+  test("queued work starts in the operator's order across pipelines of different lengths", async () => {
+    // An author followed by a lint gate, so this task starts three work blocks
+    // from the end of its pipeline; the worktree example starts two.
+    const linted = EXAMPLE_PIPELINES.worktree.nodes.flatMap((node): ReadonlyArray<PipelineNode> =>
+      node.kind === "agent" && node.id === "author"
+        ? [
+            { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+            { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
+            {
+              kind: "command",
+              id: "lint",
+              of: "check",
+              set: { command: "bun run lint" },
+              exits: [
+                { id: "passed", name: "passed", to: "review-gate" },
+                { id: "failed", name: "failed", to: "queue", fails: "author" },
+              ],
+            },
+          ]
+        : [node],
+    );
+    writeFileSync(
+      join(policies, "pipelines.json"),
+      JSON.stringify({
+        pipelines: {
+          alpha: { nodes: linted },
+          beta: EXAMPLE_PIPELINES.worktree,
+        },
+      }),
+    );
+    usePolicy({
+      slots: 1,
+      fallback: 0,
+      queue: ["ts-long", "ts-short"],
+      projects: {
+        alpha: { checkout: "/build/alpha" },
+        beta: { checkout: "/build/beta" },
+      },
+    });
+    const world = new World(
+      item("ts-long", "open", [], "alpha"),
+      item("ts-short", "open", [], "beta"),
+    );
+
+    await tick(world);
+
+    expect(world.spawned).toEqual([["ts-long", "author"]]);
   });
 
   test("fallback 0 starts nothing unqueued", async () => {
@@ -6600,7 +6689,9 @@ describe("the work queue and fallback", () => {
         seatsLayer(
           [
             testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
-            testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" }),
+            // Unmetered, so its seat is dispatchable whatever the metered
+            // account says: only the fallback gate can stop this author.
+            testRung("free", { harness: "opencode", model: "opencode/free", unmetered: true }),
           ],
           [testReviewer("cheap", { harness: "opencode", model: "openai/gpt" })],
         ),
@@ -6609,7 +6700,7 @@ describe("the work queue and fallback", () => {
         Layer.succeed(Tracker, world.tracker),
         Layer.succeed(Repository, world.repository),
         world.github,
-        quotaSpending(["openai subscription", "anthropic subscription"]),
+        quotaSpending(["openai subscription"]),
         fakeMachine,
         prompts,
         BunServices.layer,
@@ -6621,6 +6712,29 @@ describe("the work queue and fallback", () => {
 
     expect(world.spawned).toEqual([]);
     expect(world.tasks.get("ts-a")?.status).toBe("open");
+  });
+
+  test("an unreadable work-queue entry keeps its grant and does not stop other work", async () => {
+    usePolicy({ slots: 1, fallback: 0, queue: ["ts-remote", "ts-local"] });
+    const world = new World(item("ts-local", "open", []));
+    world.lookupFails.add("ts-remote");
+
+    await tick(world);
+
+    expect(world.spawned).toEqual([["ts-local", "author"]]);
+    expect(policy().queue).toEqual(["ts-remote", "ts-local"]);
+  });
+
+  test("cleanup drops a gone entry while an unreadable one stays", async () => {
+    usePolicy({ slots: 1, fallback: 0, queue: ["ts-remote", "ts-nowhere"] });
+    const world = new World();
+    world.lookupFails.add("ts-remote");
+
+    await tick(world);
+
+    // The confirmed-gone entry is dropped; the grant whose tracker did not
+    // answer is not mistaken for a finished one.
+    expect(policy().queue).toEqual(["ts-remote"]);
   });
 
   test("done tasks and closed epics leave the work queue", async () => {

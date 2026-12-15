@@ -400,10 +400,12 @@ export interface Interpretation extends FleetState {
  * Selects work for the free slots without performing any dispatch side effects.
  *
  * Each task is placed in its project's pipeline. A task waiting at a work
- * block is a candidate, and candidates are taken nearest the end of the
- * pipeline first (fewest work blocks left), then in the order given: the
- * review column, then the work queue, then fallback. In an author, review,
- * land pipeline that is landings, then reviews, then new work.
+ * block is a candidate. Continuing work is taken nearest the end of its
+ * pipeline first (fewest work blocks left); new starts then follow the order
+ * given: the review column (a landing, a review, a returned task), then the
+ * work queue in the operator's order, then fallback in the task list's score
+ * order. Sorting a new start by pipeline length would make the operator's
+ * order and the score only tie breakers.
  *
  * A landing and a command run no agent, so neither takes a slot.
  *

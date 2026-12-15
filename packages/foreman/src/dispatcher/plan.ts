@@ -62,20 +62,26 @@ export const planFrom = (
     current.held.some(holder(task)) ||
     !current.changes.has(task.project);
 
-  const candidates = [
-    ...current.review.map((active) => ({ ...active, fallback: false })),
-    ...current.queue.map((task) => ({ task, worker: undefined, fallback: false })),
-    ...(current.fallback ?? []).map((task) => ({ task, worker: undefined, fallback: true })),
-  ].flatMap(({ task, worker, fallback }) => {
+  const at = (task: Item, worker: Active["worker"], fallback: boolean) => {
     const pipeline = runningPipeline(current.pipelines, task.project);
     if (pipeline === undefined) return [];
     const placement = place(pipeline, factsOf(task, pipeline));
     return placement._tag === "At" && placement.state === "waiting"
       ? [{ task, worker, pipeline, placement, fallback }]
       : [];
-  });
-  // A stable sort, so tasks the same distance from the end keep their order.
-  candidates.sort((first, second) => first.placement.ahead - second.placement.ahead);
+  };
+  // Continuing work is taken nearest the end of its pipeline first: a landing,
+  // then a review, then a task returned for another block. New starts then
+  // follow the operator's queue order, and fallback follows the task list's
+  // score order. The two new-start lists keep their own order: sorting them by
+  // pipeline length would make the operator's order and the score only tie
+  // breakers.
+  const continuing = current.review
+    .flatMap(({ task, worker }) => at(task, worker, false))
+    .sort((first, second) => first.placement.ahead - second.placement.ahead);
+  const queued = current.queue.flatMap((task) => at(task, undefined, false));
+  const fallbackTasks = (current.fallback ?? []).flatMap((task) => at(task, undefined, true));
+  const candidates = [...continuing, ...queued, ...fallbackTasks];
 
   for (const { task, worker, pipeline, placement, fallback } of candidates) {
     if (current.policy.paused || current.policy.projects[task.project]?.paused) continue;
