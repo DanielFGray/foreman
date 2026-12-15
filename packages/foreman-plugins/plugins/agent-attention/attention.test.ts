@@ -63,6 +63,20 @@ describe("what needs the operator", () => {
     expect(queue[0]).toMatchObject({ urgency: "done", since: 100 });
   });
 
+  test("a blocked terminal's item carries its status message; a done's does not", () => {
+    const asking = {
+      ...term("t1", "blocked", { at: 1 }),
+      status: { state: "blocked", msg: "answer: Q? (A · B)" },
+    };
+    const finished = {
+      ...term("t2", "done", { turn: 2, at: 2 }),
+      status: { state: "done", msg: "x" },
+    };
+    const [a, b] = queueOf(known(asking, finished));
+    expect(a).toMatchObject({ address: "t1", question: "answer: Q? (A · B)" });
+    expect(b).not.toHaveProperty("question");
+  });
+
   test("a title is the herdr-app name, else hc's, else the address", () => {
     const [a, b, c] = queueOf(
       known(
