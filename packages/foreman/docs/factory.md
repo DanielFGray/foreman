@@ -408,10 +408,10 @@ git reads (`scripts/first-reading.ts` measures the wait).
   ("Add work: tell this project's intake agent what needs doing.") opens a small
   popup titled "Add work to <project>" with a text input and no picker; the
   top bar's "say" button opens the popup with a project picker that starts on
-  the selected token's project, else the first project. project. Submitting runs `foreman intake <project> <words>`
+  the selected token's project, else the first project. Submitting runs `foreman intake <project> <words>`
   (`src/intake-command.ts`), which sends the words into the project's live
-  intake agent, or starts one in its checkout (`Fleet.intake`; the model is the
-  config's `intake.model`, the instructions are `prompts/intake.md`), and prints
+  intake agent, or starts one in its checkout (`Fleet.intake`; the rung is the
+  policy's intake rung, the instructions are `prompts/intake.md`), and prints
   its hc terminal. The floor then shows that terminal where `factory_terminals`
   says (`showTerminal`). The agent interviews the operator in its own terminal
   and files tasks at `open`; it never dispatches. Its terminal carries

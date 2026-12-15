@@ -5,6 +5,7 @@ import {
   pauseProject,
   PULL_REQUEST_REVIEWS,
   setFallback,
+  setIntake,
   setPullRequest,
   setProjectTracker,
   Policy,
@@ -188,6 +189,20 @@ const heavySlots = Command.make("heavy-slots", { count }, ({ count }) =>
   ),
 );
 
+/**
+ * `foreman policy intake <rung> [--project p]`: the ladder rung the intake agent
+ * runs on, for one project or, without `--project`, the fleet default.
+ */
+const intake = Command.make(
+  "intake",
+  { rung: Argument.String("rung"), project: projectFlag },
+  ({ rung, project }) => write((policy) => setIntake(policy, Option.getOrUndefined(project), rung)),
+).pipe(
+  Command.withDescription(
+    "Choose the ladder rung a project's intake agent runs on; without --project, the fleet default",
+  ),
+);
+
 export const policyCommand = Command.make("policy", {}).pipe(
   Command.withDescription(`Read and change what the fleet may do by itself (${policyPath()})`),
   Command.withSubcommands([
@@ -199,6 +214,7 @@ export const policyCommand = Command.make("policy", {}).pipe(
     slots,
     fallback,
     heavySlots,
+    intake,
   ]),
 );
 

@@ -149,7 +149,6 @@ const testSettings = Layer.succeed(
     staleAfter: 24,
     coachWindow: 60,
     stallGrace: 5,
-    intakeModel: "opus",
     landedWindow: 7,
     attemptsPerLevel: 2,
   }),

@@ -187,6 +187,8 @@ export const ProjectPolicy = S.Struct({
   pullRequest: S.optional(PullRequestPolicy),
   /** The recurring patterns this project keeps, filed from a template on a cadence. */
   schedules: S.optional(S.Array(Schedule)),
+  /** The ladder rung its intake agent runs on; absent means the fleet's `intake`. */
+  intake: S.optional(S.String),
 });
 export type ProjectPolicy = typeof ProjectPolicy.Type;
 
@@ -210,6 +212,12 @@ export const Policy = S.Struct({
    * entry is dropped by the dispatcher.
    */
   queue: S.Array(S.String).pipe(S.withDecodingDefault(Effect.succeed([]))),
+  /**
+   * The ladder rung the intake agent runs on, for a project with no `intake`
+   * of its own. Absent means no default: `foreman intake` then refuses until
+   * one is set.
+   */
+  intake: S.optional(S.String),
   /** Per-project settings, keyed by project name. */
   projects: S.Record(S.String, ProjectPolicy).pipe(S.withDecodingDefault(Effect.succeed({}))),
 });
@@ -299,6 +307,7 @@ const editProject = (
     next.tracker === undefined &&
     next.linear === undefined &&
     next.pullRequest === undefined &&
+    next.intake === undefined &&
     (next.schedules ?? []).length === 0;
   return { ...policy, projects: empty ? others : { ...others, [project]: next } };
 };
@@ -318,12 +327,13 @@ export const clearProject = (policy: Policy, project: string): Policy =>
   editProject(
     policy,
     project,
-    ({ checkout, removing, tracker, linear, pullRequest, schedules }) => ({
+    ({ checkout, removing, tracker, linear, pullRequest, intake, schedules }) => ({
       ...(checkout === undefined ? {} : { checkout }),
       ...(removing === undefined ? {} : { removing }),
       ...(tracker === undefined ? {} : { tracker }),
       ...(linear === undefined ? {} : { linear }),
       ...(pullRequest === undefined ? {} : { pullRequest }),
+      ...(intake === undefined ? {} : { intake }),
       // A schedule is the operator's intention for the project, like its tracker.
       ...((schedules ?? []).length === 0 ? {} : { schedules }),
     }),
@@ -349,6 +359,23 @@ export const setProjectTracker = (
     ...(tracker === "tasks" ? {} : { tracker }),
     ...(tracker === "linear" && linear !== undefined ? { linear } : {}),
   }));
+
+/**
+ * The ladder rung `project`'s intake agent runs on: the project's own, else the
+ * fleet's. Undefined when neither names one.
+ */
+export const intakeRungOf = (policy: Policy, project: string): string | undefined =>
+  policy.projects[project]?.intake ?? policy.intake;
+
+/**
+ * Sets the intake rung of one project, or of the fleet when `project` is
+ * undefined. Only the name is stored: the rung is read from the registry when
+ * intake runs, so a rung edited or removed there is the one that counts.
+ */
+export const setIntake = (policy: Policy, project: string | undefined, rung: string): Policy =>
+  project === undefined
+    ? { ...policy, intake: rung }
+    : editProject(policy, project, (entry) => ({ ...entry, intake: rung }));
 
 /** A project's pull-request settings, with the defaults for what it leaves out. */
 export const pullRequestOf = (
