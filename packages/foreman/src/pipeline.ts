@@ -1666,6 +1666,26 @@ export const exitAt = (
     : undefined;
 };
 
+/**
+ * Whether `exit` hands the branch on to be read or landed: some route from
+ * it reaches a review or a land before any author or park. A return to the
+ * queue, or an exit wired to nothing, hands nothing on. An author may not name such an exit while its
+ * branch conflicts with its target (`docs/design/review-gate.md`).
+ */
+export const handsOn = (pipeline: Pipeline, exit: Exit): boolean => {
+  const nodes = new Map(pipeline.nodes.map((node) => [node.id, node] as const));
+  const seen = new Set<string>();
+  const visit = (id: string): boolean => {
+    const node = nodes.get(id);
+    if (node === undefined || seen.has(id)) return false;
+    seen.add(id);
+    if (isRole("review")(node) || node.kind === "land") return true;
+    if (isRole("author")(node) || node.kind === "park") return false;
+    return wiresOf(node).some((wire) => visit(wire.to));
+  };
+  return exit.to !== undefined && exit.to !== QUEUE && visit(exit.to);
+};
+
 /** An author block's claim exit (`empty: claim`), if it declares one. */
 export const claimOf = (node: AgentNode): Exit | undefined =>
   node.role === "author" ? node.exits.find((exit) => exit.empty === "claim") : undefined;

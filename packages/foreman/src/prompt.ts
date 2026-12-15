@@ -371,7 +371,7 @@ const catchUpLines = (catchUp: CatchUp | undefined, branch: string): ReadonlyArr
       ];
     case "Conflicts":
       return [
-        `${branch} is ${catchUp.behind} commits behind ${catchUp.target}, and merging it conflicts in ${catchUp.paths.join(", ")}. ${first(catchUp.target)}`,
+        `${branch} is ${catchUp.behind} commits behind ${catchUp.target}, and merging it conflicts in ${catchUp.paths.join(", ")}. ${first(catchUp.target)} Keep both sides' behaviour, run the tests the conflicted code touches, then name done. If the conflict needs a design decision you cannot make, \`foreman log\` the conflicting hunks on the task and stop without naming an exit: the task then parks for the operator.`,
       ];
     case "Uncommitted":
       return [
@@ -402,10 +402,14 @@ const verification = ({ task, repository, workspace, verify }: AgentRun): string
  * names none. This is the only text an agent block's prompt uses to name an
  * exit: the instructions foreman ships for agent blocks name none, so a drawing that renames or removes one cannot
  * leave them contradicting it. An author block that declares a claim exit
- * (`empty: claim`) is also told when to name it, under its name as drawn.
+ * (`empty: claim`) is also told when to name it, under its name as drawn. An
+ * author on a branch is told what a conflict with its target does to both.
  */
-const exitsSection = (block: AgentNode, { task }: AgentRun): string => {
+const exitsSection = (block: AgentNode, { task, workspace }: AgentRun): string => {
   const claim = claimOf(block);
+  // An author's branch that no longer merges is not handed on
+  // (`docs/design/review-gate.md`); work on the operator's branch has none.
+  const onBranch = block.role === "author" && workspace !== "none";
   return [
     "## Exits",
     "",
@@ -413,7 +417,7 @@ const exitsSection = (block: AgentNode, { task }: AgentRun): string => {
     "",
     ...block.exits.map((exit) => `- \`foreman exit ${task.id} ${exit.name}\`: ${whereTo(exit)}`),
     "",
-    `Name exactly one exit; a second replaces the first. If you name none, the task ${block.stopped === "park" ? "parks" : "retries"}.`,
+    `Name exactly one exit; a second replaces the first. If you name none, the task ${block.stopped === "park" ? "parks" : "retries"}.${onBranch ? ` While ${labelFor(task.id)} conflicts with its target, foreman refuses an exit that hands it on, and a task whose author names none parks.` : ""}`,
     `Give the exit your notes for the next agent as a third argument: \`foreman exit ${task.id} <exit> -\` reads them from stdin. \`foreman show\` prints them, so a reviewer's findings go here.`,
     ...(claim === undefined
       ? []

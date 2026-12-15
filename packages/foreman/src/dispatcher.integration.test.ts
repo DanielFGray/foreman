@@ -2025,6 +2025,185 @@ describe("Dispatcher tick", () => {
     expect(world.tasks.get(task.id)?.runs.at(-1)?.rung).toEqual(Option.some("cheap"));
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
   });
+
+  describe("a review whose branch the trunk overtook", () => {
+    const stale = (world: World, task: Item) =>
+      world.branches.set(`foreman/${task.id}`, {
+        branch: `foreman/${task.id}`,
+        merged: false,
+        empty: false,
+        stale: { paths: ["src/a.ts"], modifyDelete: false },
+        tip: "c1",
+      });
+    const overtaken = (id: string, runs: ReadonlyArray<Run>) => {
+      writeFileSync(
+        join(policies, "pipelines.json"),
+        JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.checkout } }),
+      );
+      const task = item(id, "in_progress", [], "test", runs);
+      const world = new World(task);
+      stale(world, task);
+      return { task, world };
+    };
+    for (const state of ["settled", "working"] as const) {
+      test(`goes back to its author, with its ${state} reviewer ended and nobody parked`, async () => {
+        const { task, world } = overtaken("ts-stale", [
+          authorDone("cheap", "c1"),
+          reviewRun("cheap"),
+        ]);
+        world.workers.set(task.id, worker(task.id, "review", state));
+
+        await tick(world);
+
+        const after = world.tasks.get(task.id);
+        expect(after?.parked).toBeUndefined();
+        expect(after?.runs.map((run) => [run.role, run.open])).toEqual([
+          ["author", false],
+          ["review", false],
+          ["author", true],
+        ]);
+        expect(world.stopped).toContainEqual([task.id, "review"]);
+        expect(world.spawned).toEqual([[task.id, "author"]]);
+        expect(world.logs).toContainEqual([task.id, expect.stringContaining("src/a.ts")]);
+      });
+    }
+
+    test("an author cannot name done while its branch conflicts with its target", async () => {
+      const { task, world } = overtaken("ts-stale-done", [authorRun("cheap")]);
+      world.workers.set(task.id, worker(task.id, "author", "working"));
+      const before = world.tasks.get(task.id);
+
+      expect(await exit(world, task.id, "done")).toEqual({
+        _tag: "Conflicts",
+        block: "author",
+        paths: ["src/a.ts"],
+      });
+      expect(world.tasks.get(task.id)).toEqual(before);
+    });
+
+    test("an author that stops while its branch conflicts parks the task with the paths", async () => {
+      const { task, world } = overtaken("ts-stale-stop", [authorRun("cheap")]);
+      const since = Date.now() - 10 * 60_000;
+      world.workers.set(task.id, {
+        ...worker(task.id, "author", "settled"),
+        since,
+        roles: new Map([["author", { state: "settled", since }]]),
+      });
+      world.dirty.add(`/worktree/${task.id}`);
+      world.screens.set(task.id, "all done\n  ctrl+p commands");
+
+      await tick(world);
+      await tick(world);
+
+      const after = world.tasks.get(task.id)!;
+      expect(after.parked).toContain("src/a.ts");
+      expect(after.charges).toEqual([]);
+      expect(world.stopped).toContainEqual([task.id, "author"]);
+      expect(world.spawned).toEqual([]);
+      expect(world.logs).toContainEqual([task.id, expect.stringContaining("It is yours now")]);
+    });
+
+    test("its next author can neither hand the branch back nor cycle: a stop parks it", async () => {
+      // Review's probe end to end: a working reviewer is ended, the author
+      // that follows names done without merging, and then stops.
+      const { task, world } = overtaken("ts-stale-replay", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap"),
+      ]);
+      world.workers.set(task.id, worker(task.id, "review", "working"));
+
+      await tick(world);
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+      expect((await exit(world, task.id, "done"))._tag).toBe("Conflicts");
+
+      const since = Date.now() - 10 * 60_000;
+      world.workers.set(task.id, {
+        ...worker(task.id, "author", "settled"),
+        since,
+        roles: new Map([["author", { state: "settled", since }]]),
+      });
+      world.dirty.add(`/worktree/${task.id}`);
+      world.screens.set(task.id, "all done\n  ctrl+p commands");
+      await tick(world);
+      await tick(world);
+
+      expect(world.tasks.get(task.id)?.parked).toContain("src/a.ts");
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+    });
+
+    test("a reviewer may still name its verdict on a branch that conflicts", async () => {
+      const { task, world } = overtaken("ts-stale-verdict", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap"),
+      ]);
+      world.workers.set(task.id, worker(task.id, "review", "working"));
+
+      expect((await exit(world, task.id, "returned"))._tag).toBe("Named");
+    });
+
+    test("a verdict its reviewer already named settles as the drawing says", async () => {
+      const { task, world } = overtaken("ts-stale-named", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap"),
+      ]);
+      world.workers.set(task.id, worker(task.id, "review", "working"));
+      expect((await exit(world, task.id, "returned"))._tag).toBe("Named");
+      world.workers.set(task.id, worker(task.id, "review", "settled"));
+
+      await tick(world);
+
+      const after = world.tasks.get(task.id)!;
+      expect(failuresOf(after)).toEqual(["cheap"]);
+      expect(world.logs).not.toContainEqual([
+        task.id,
+        expect.stringContaining("no longer merges into test's trunk"),
+      ]);
+    });
+
+    test("a landing that rejects the branch returns it once", async () => {
+      const { task, world } = overtaken("ts-stale-landing", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]);
+      world.landing = { _tag: "Rejected", detail: "CONFLICT (content): src/a.ts" };
+
+      await tick(world);
+
+      const lines = world.logs.filter(
+        ([id, line]) => id === task.id && line.includes("no longer merges"),
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]?.[1]).toContain("test's checkout");
+      expect(world.tasks.get(task.id)?.runs.filter((run) => run.role === "author")).toHaveLength(2);
+    });
+
+    test("its author's done is refused until the merge resolves, and the clean tip goes to review", async () => {
+      // The probe of the loop: an author that names done without merging
+      // must not hand the stale branch back to the queue again.
+      const { task, world } = overtaken("ts-stale-loop", [authorDone("cheap", "c1")]);
+
+      await tick(world);
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+      world.workers.set(task.id, worker(task.id, "author", "working"));
+
+      expect((await exit(world, task.id, "done"))._tag).toBe("Conflicts");
+
+      world.branches.set(`foreman/${task.id}`, {
+        ...world.branches.get(`foreman/${task.id}`)!,
+        stale: undefined,
+        tip: "c2",
+      });
+      expect((await exit(world, task.id, "done"))._tag).toBe("Named");
+      world.workers.set(task.id, worker(task.id, "author", "settled"));
+      await tick(world);
+
+      expect(world.spawned).toEqual([
+        [task.id, "author"],
+        [task.id, "review"],
+      ]);
+      expect(world.tasks.get(task.id)?.parked).toBeUndefined();
+    });
+  });
 });
 
 describe("a merged target pushed to the project's forge", () => {

@@ -107,30 +107,31 @@ export const makeRunActions = Effect.gen(function* () {
     event: Extract<RunEvent, { _tag: "Stalled" | "Stopped" }>,
     pipeline: Pipeline | undefined,
   ) =>
-    Effect.gen(function* () {
-      const { attempt, climb } = yield* record(task, event, pipeline);
-      if (attempt === undefined) return;
-      yield* tracker.log(
-        task.id,
-        climb !== undefined
-          ? `${detail} Returned to the queue one level up — ${attempt.count} attempts at ${attempt.rung}'s level exhausted it.`
-          : `${detail} Returned to the queue to try ${attempt.rung}'s level again (attempt ${attempt.count} of ${settings.attemptsPerLevel}).`,
-      );
-    });
+    record(task, event, pipeline).pipe(
+      Effect.flatMap((stepped) => sayAttempt(task, detail, stepped)),
+    );
+
+  /** Logs which way a retry went: the same level again, or one level up. */
+  const sayAttempt = (task: Climbing, detail: string, { attempt, climb }: RunStep) =>
+    attempt === undefined
+      ? Effect.void
+      : tracker.log(
+          task.id,
+          climb !== undefined
+            ? `${detail} Returned to the queue one level up — ${attempt.count} attempts at ${attempt.rung}'s level exhausted it.`
+            : `${detail} Returned to the queue to try ${attempt.rung}'s level again (attempt ${attempt.count} of ${settings.attemptsPerLevel}).`,
+        );
 
   /**
-   * Parks a task whose agent stopped without naming an exit at a block that
-   * says `stopped: park`: its runs close `stopped`, it leaves the queue for
-   * the operator, and no rung is charged. The step decides the park; this
-   * tells the operator.
+   * Parks a task whose agent stopped without naming an exit, where the step
+   * parked it (`stalled` in `run-step.ts`): its runs close `stopped`, it
+   * leaves the queue for the operator, and no rung is charged. The step
+   * decides the park and its reason; this tells the operator.
    */
-  const parkStopped = (task: Item, worker: Worker, what: string) =>
+  const parkStopped = (task: Item, worker: Worker, park: string) =>
     Effect.gen(function* () {
-      yield* tracker.log(
-        task.id,
-        `foreman: ${what}, and its block parks such a task. It is yours now.`,
-      );
-      yield* fleet.notify("Needs a decision", `${task.id} ${task.title}: ${what}`);
+      yield* tracker.log(task.id, `foreman: ${park}. It is yours now.`);
+      yield* fleet.notify("Needs a decision", `${task.id} ${task.title}: ${park}`);
       yield* stopAgents(worker);
     });
 
@@ -200,6 +201,7 @@ export const makeRunActions = Effect.gen(function* () {
     record,
     announceClimb,
     retryAttempt,
+    sayAttempt,
     parkStopped,
     reviewerStopped,
     descend,
