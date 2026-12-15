@@ -68,8 +68,9 @@ const gridFromHc = Effect.fnUntraced(function* (address: string) {
 
 /**
  * Sends the terminal's grid, then its output, to the page until either side
- * closes. Closing the page's socket ends the `hc attach`, and its exit closes
- * the socket.
+ * closes. Closing the page's socket ends the `hc attach`. Whatever ends the
+ * stream (a refused address, the terminal's end, the page leaving) closes the
+ * socket, so the page sees the end rather than a silent card.
  */
 const observe = Effect.fnUntraced(function* (socket: Socket.Socket, address: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -86,7 +87,10 @@ const observe = Effect.fnUntraced(function* (socket: Socket.Socket, address: str
         Stream.runDrain(Socket.toStream(socket)),
       );
     }),
-  ).pipe(Effect.catchCause((cause) => Effect.logWarning(`terminal ${address} stopped: ${cause}`)));
+  ).pipe(
+    Effect.catchCause((cause) => Effect.logWarning(`terminal ${address} stopped: ${cause}`)),
+    Effect.ensuring(write.write(new Socket.CloseEvent(1000)).pipe(Effect.ignore)),
+  );
 });
 
 /** The `/term` route: upgrades the request, then streams the terminal in the background. */
