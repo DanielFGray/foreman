@@ -100,7 +100,7 @@ export const PublishedPlacement = S.Struct({
   runs: S.Array(
     S.Struct({
       node: S.NullOr(S.String),
-      role: S.Literals(["author", "review", "check"]),
+      role: S.Literals(["author", "review", "check", "land"]),
       rung: S.NullOr(S.String),
       open: S.Boolean,
       ending: S.NullOr(S.String),

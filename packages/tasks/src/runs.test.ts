@@ -374,6 +374,71 @@ describe("check runs", () => {
   });
 });
 
+describe("land runs", () => {
+  const land = {
+    project: "p",
+    task: "ts-1",
+    node: "land",
+    ending: "landed",
+    commit: "m1",
+    base: "t0",
+  } as const;
+
+  test("are written closed with their exit, the landed commit and its parent", async () => {
+    const runs = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        yield* runs.recordLanding(land);
+        return (yield* runs.runsOf(["ts-1"])).get("ts-1");
+      }),
+    );
+    expect(
+      runs?.map((r) => [
+        r.role,
+        Option.getOrUndefined(r.node),
+        Option.getOrUndefined(r.commit),
+        Option.getOrUndefined(r.base),
+        Option.getOrUndefined(r.ending),
+        r.open,
+      ]),
+    ).toEqual([["land", "land", "m1", "t0", "landed", false]]);
+  });
+
+  test("never take an agent's exit, and count in no view about models", async () => {
+    const [named, identities] = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const sql = yield* SqlClient;
+        const author = yield* runs.openRun(run());
+        yield* runs.closeRun(author, { ending: "done", commit: "c1" });
+        yield* runs.recordLanding(land);
+        const named = yield* runs
+          .recordExit("ts-1", { ending: "done" })
+          .pipe(Effect.flip);
+        const identities = yield* sql<{ work: string }>`SELECT work FROM run_identity`;
+        return [named._tag, identities] as const;
+      }),
+    );
+    expect(named).toBe("TaskError");
+    expect(identities).toEqual([{ work: "build" }]);
+  });
+
+  test("the store refuses a land with a model or a process ending", async () => {
+    const refused = await inRuns(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient;
+        const withModel =
+          yield* sql`INSERT INTO runs (project, task, slice, model, node, work, ending)
+          VALUES ('p', 'ts-1', 'x', 'm1', 'land', 'land', 'landed')`.pipe(Effect.flip);
+        const stopped = yield* sql`INSERT INTO runs (project, task, slice, node, work, ending)
+          VALUES ('p', 'ts-1', 'x', 'land', 'land', 'stopped')`.pipe(Effect.flip);
+        return [withModel._tag, stopped._tag];
+      }),
+    );
+    expect(refused).toEqual(["SqlError", "SqlError"]);
+  });
+});
+
 describe("naming an exit", () => {
   const filed = Effect.gen(function* () {
     const tasks = yield* Tasks;
