@@ -320,7 +320,7 @@ export const makeSettle = Effect.gen(function* () {
         fleet.screen(worker, progressRole(task), PROGRESS_READ_LINES).pipe(
           Effect.map((screen) => Option.map(screen, (text) => [paneKey(task), text] as const)),
           Effect.catch((error) =>
-            Effect.logWarning(`reading ${task.id}'s pane for progress failed: ${String(error)}`).pipe(
+            Effect.logWarning(`reading ${task.id}'s pane for progress failed: ${error}`).pipe(
               Effect.as(Option.none<readonly [string, string]>()),
             ),
           ),
@@ -620,8 +620,7 @@ const WALL_READ_LINES = 40;
 const PROGRESS_READ_LINES = 40;
 
 /** The role whose pane is the task's live agent: the reviewer while one owns the task, else the author. */
-const progressRole = (task: Item): AgentRole =>
-  reviewedBy(task) === undefined ? "author" : "review";
+const progressRole = (task: Item): AgentRole => (reviewedBy(task) === undefined ? "author" : "review");
 
 /** The key of a task's live pane in the progress map. */
 const paneKey = (task: Item): string => `${task.id}/${progressRole(task)}`;
