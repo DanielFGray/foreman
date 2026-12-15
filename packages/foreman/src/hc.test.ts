@@ -185,6 +185,25 @@ describe("workersOf", () => {
     expect(worker!.roles.get("author")?.address).toBe("t3");
   });
 
+  // A coordinator's hand agent carries only fm.task while foreman's review of
+  // the same task works: the review stays foreman's, before and after the
+  // hand agent ends, so ending the hand agent never reads as a vanished review.
+  test("a hand agent beside a live dispatched review is never the review, and its end leaves the review working", () => {
+    const author = terminal({ address: "t1", state: "finished" });
+    const review = terminal({
+      address: "t2",
+      created_ms: 2,
+      labels: { "fm.fleet": "foreman", "fm.task": "ts-1", "fm.role": "review", "fm.run": "42" },
+    });
+    for (const hand of [byHand(), byHand({ state: "finished" })]) {
+      const [worker, ...rest] = workersOf([author, review, hand]);
+      expect(rest).toEqual([]);
+      expect(worker!.owner).toBe("foreman");
+      expect(worker!.roles.get("review")).toMatchObject({ address: "t2", state: "working" });
+      expect(worker!.state).toBe("working");
+    }
+  });
+
   test("a finished hand terminal is not a worker", () => {
     expect(workersOf([byHand({ state: "finished" })])).toEqual([]);
   });

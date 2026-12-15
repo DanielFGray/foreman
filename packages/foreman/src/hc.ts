@@ -574,7 +574,12 @@ export function hcFleetOver() {
 const FLEET = "fm.fleet";
 const TASK = "fm.task";
 const ROLE = "fm.role";
-/** The store id of the run a worker's terminal was launched for. */
+/**
+ * The store id of the run a worker's terminal was launched for, the same id
+ * as the agent's `FOREMAN_RUN`. Foreman writes it and reads it nowhere yet:
+ * the agent's writes are fenced by `FOREMAN_RUN` (`run-fence.ts`), and the
+ * label waits for a reader that stops the terminals of taken runs.
+ */
 const RUN = "fm.run";
 const REPOSITORY = "fm.repo";
 const PID = "fm.pid";
