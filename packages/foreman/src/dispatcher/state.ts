@@ -42,8 +42,8 @@ export interface DispatcherStateShape {
   readonly targetRed: Ref.Ref<ReadonlyMap<string, RedTarget>>;
   /**
    * When the fleet's current idleness began, as this process first saw it.
-   * Cleared by the first reading that is not idle, so the grace counts from
-   * the moment work stopped rather than from a restart.
+   * Cleared by the first reading that is not idle. A restart begins a new
+   * grace period with the first idle reading.
    */
   readonly idleSince: Ref.Ref<Date | undefined>;
   /**
