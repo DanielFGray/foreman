@@ -523,6 +523,9 @@ export const makeSettle = Effect.gen(function* () {
                     `foreman: ${kind ?? "the author"} vanished mid-task and left unfinished work in ${worker.directory}. Read git status and git log ${labelFor(task.id)} before you plan anything, and continue from what is there.`,
                     { _tag: "Stopped", ending: "vanished" },
                     pipelineOf(task),
+                  ).pipe(
+                    // A round's author vanishes while the reviewer's pane lives.
+                    Effect.andThen(stopAgents(worker)),
                   ),
                 onSome: (hit) =>
                   handOffWall(
@@ -543,7 +546,7 @@ export const makeSettle = Effect.gen(function* () {
                 `foreman: ${kind ?? "the author"} vanished without writing anything — no commits on ${labelFor(task.id)} and an untouched worktree.`,
                 { _tag: "Stopped", ending: "vanished" },
                 pipelineOf(task),
-              ).pipe(Effect.andThen(teardown(task))),
+              ).pipe(Effect.andThen(stopAgents(worker)), Effect.andThen(teardown(task))),
             ),
             Match.when("Blocked", () => Effect.void),
             Match.when("Idle", () => Effect.void),

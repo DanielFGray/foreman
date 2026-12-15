@@ -3645,6 +3645,7 @@ describe("a usage wall", () => {
 
     const runs = world.tasks.get("ts-round-stalled")!.runs;
     expect(world.stopped).toContainEqual(["ts-round-stalled", "author"]);
+    expect(world.stopped).toContainEqual(["ts-round-stalled", "review"]);
     expect(runs.find((run) => run.work === "correction")?.open).toBe(false);
     expect(runs.find((run) => run.role === "review")?.open).toBe(false);
   });
@@ -3677,6 +3678,8 @@ describe("a usage wall", () => {
       open: false,
       ending: Option.some("walled"),
     });
+    expect(runs.find((run) => run.role === "review")?.open).toBe(false);
+    expect(world.stopped).toContainEqual(["ts-round-walled", "review"]);
   });
 
   test("past the stall grace an author whose exits are wired to nothing is still stopped", async () => {
@@ -4274,6 +4277,9 @@ describe("a route's workspace blocks", () => {
 
     const runs = world.tasks.get(id)!.runs;
     expect(runs.some((run) => run.work === "correction" && run.open)).toBe(false);
+    expect(runs.some((run) => run.role === "review" && run.open)).toBe(false);
+    expect(world.stopped).toContainEqual([id, "review"]);
+    expect(world.tasks.get(id)!.parked).toBeUndefined();
   });
 
   test("a landing whose completion failed after its records is completed by the next landing", async () => {
