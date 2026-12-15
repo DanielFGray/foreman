@@ -20,6 +20,15 @@ front end's own terminals, writes a plugin, and it appears while they work.
   renderer (`packages/foreman-ui/src/plugin/web-renderer.ts`) turns each tag
   into DOM. Its `terminal` is an xterm.js card fed by the UI server's `/term`
   stream, and its `badge` is an element the card does not yet place.
+- **Known limits of the web renderer.** Each one is a limit of the current
+  code, not a rule:
+  - A `badge` is a hidden element; a terminal card does not place it yet.
+  - The web floor scrolls its region; it has no zoom or pan. The canvas
+    floor's zoom has no web counterpart yet.
+  - The HUD needs the plugin host on the page's own hostname, at the plugin
+    port. A page opened under a name that does not reach a loopback-only host
+    draws no HUD.
+  - A terminal card needs the UI server on the page's origin for `/term`.
 - **The web page admits only its own origin to the plugin host.** The host
   admits the exact origin of the Factory page and refuses any other `Origin`,
   so a plugin host reached from another page answers 403. The page reaches the

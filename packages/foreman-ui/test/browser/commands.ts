@@ -130,3 +130,30 @@ export const stopPluginHost: BrowserCommand<[], void> = async () => {
   await pluginHost.exited;
   pluginHost = undefined;
 };
+
+/** Starts a background hc terminal running `command`, and resolves with its address. */
+export const startTerminal: BrowserCommand<[command: string], string> = async (
+  _context,
+  command,
+) => {
+  const proc = Bun.spawn(["hc", "run", "--bg", `sh -c '${command.replaceAll("'", "'\\''")}'`], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  const out = (await new Response(proc.stdout).text()).trim();
+  if ((await proc.exited) !== 0) throw new Error(`hc run failed: ${out}`);
+  const listed = JSON.parse(
+    await new Response(Bun.spawn(["hc", "ls", "--json"], { stdout: "pipe" }).stdout).text(),
+  ) as { terminals: Array<{ address: string; state: string }> };
+  const live = listed.terminals.filter((terminal) => terminal.state === "live");
+  const address = live.at(-1)?.address;
+  if (address === undefined) throw new Error(`no live terminal after hc run: ${out}`);
+  return address;
+};
+
+/** Ends a terminal that `startTerminal` started. */
+export const stopTerminal: BrowserCommand<[address: string], void> = async (_context, address) => {
+  const proc = Bun.spawn(["hc", "kill", address], { stdout: "ignore", stderr: "inherit" });
+  await proc.exited;
+};

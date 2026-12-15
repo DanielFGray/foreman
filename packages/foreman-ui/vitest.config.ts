@@ -3,6 +3,8 @@ import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import {
   startPluginHost,
+  startTerminal,
+  stopTerminal,
   startUiServer,
   stopPluginHost,
   stopUiServer,
@@ -64,6 +66,8 @@ export default defineConfig({
               stopUiServer,
               storedPolicy,
               startPluginHost,
+              startTerminal,
+              stopTerminal,
               stopPluginHost,
             },
             // Give Chromium time to start before the first test.

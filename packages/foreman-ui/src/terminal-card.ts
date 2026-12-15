@@ -9,6 +9,8 @@ import "@xterm/xterm/css/xterm.css";
 
 export interface TerminalCardView {
   readonly element: HTMLElement;
+  /** The screen's rows as text, for tests that check what the stream drew. */
+  readonly text: () => string;
   /** Closes the stream and frees the screen. Call it when the card leaves the page. */
   readonly dispose: () => void;
 }
@@ -44,6 +46,13 @@ export const terminalCard = (address: string, url: string): TerminalCardView => 
   };
   return {
     element,
+    text: () => {
+      const buffer = screen.buffer.active;
+      const rows: string[] = [];
+      for (let row = 0; row < buffer.length; row++)
+        rows.push(buffer.getLine(row)?.translateToString(true) ?? "");
+      return rows.join("\n");
+    },
     dispose: () => {
       socket.close();
       screen.dispose();
