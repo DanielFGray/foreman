@@ -247,7 +247,7 @@ contract, and the canvas decodes against them.
 
 An element may carry a Mount, for example `foreman.Belt`, together with plain
 children as its fallback. The WireHost's `runsMounts` function sends the
-Mount's `name` and its `args` (encoded with the Mount's `argsSchema`) to the
+Mount's `name` and its `args` (encoded with the tag's `props` Schemas) to the
 client. A canvas with a mod for that name draws it natively and hides the
 fallback. A canvas without one, or the herdr renderer, draws the fallback.
 A native drawing reports back through the Mount's `send`, so a 3D object can

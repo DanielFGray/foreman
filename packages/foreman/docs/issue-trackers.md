@@ -176,7 +176,7 @@ id. Each queued, claimed and reviewing row and placement also carries:
 
 Each project in the reading carries `tracker` (`tasks`, `github` or `linear`),
 `repo` when its checkout is on GitHub, whatever its tracker (the same
-`checkoutRepo` read the PR landing makes), and `unreachable` for a GitHub or
+`checkoutRepos` read the PR landing makes), and `unreachable` for a GitHub or
 Linear project (sections 5 and 7).
 
 Agents read and write a task through foreman, never a tracker's own CLI:
