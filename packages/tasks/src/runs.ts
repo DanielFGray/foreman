@@ -584,8 +584,8 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      *
      * A caller that names the run it was launched for (`run`) lands only while
      * that run is the role's latest and is open or closed on an exit
-     * (`isExit`). A run closed with a process ending was taken from its agent,
-     * and a newer run replaced an older one. The check is part of the same
+     * (`isExit`): a run that closed with a process ending, or that a newer run
+     * of its role replaced, was taken from its agent. The check is part of the same
      * statement, so a replacement between a read and this write never receives
      * it. Foreman's `standingOf` (`run-fence.ts`) states the same rule. A
      * write the fence refuses answers `"stale"` and changes nothing.

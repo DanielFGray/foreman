@@ -314,8 +314,10 @@ export const makeCommands = Effect.gen(function* () {
      *
      * An agent names its role, and its exit lands only on the open run of that
      * role: while a reviewer's run is open, the author's pane answering a
-     * correction round has no run of its own, and an exit it names must not
-     * end the reviewer's.
+     * correction round has no open run of its own, and an exit it names must
+     * not end the reviewer's. An agent that also names the run it was launched
+     * for (`run`) exits only that run, and only while it is open; otherwise
+     * the answer is `Fenced`, with the audit line written to the task's log.
      */
     exit: (
       id: string,
