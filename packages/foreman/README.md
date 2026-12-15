@@ -713,10 +713,11 @@ rung's harness, model and thinking level (instructions in
 (fleet default) or `foreman policy intake <rung> --project <project>`. Intake
 refuses to start when the rung is disabled, or when its account is spent or on
 break, and names the reason. It interviews you in its own terminal, then files
-tasks at `open` with `foreman add` and never dispatches. A live intake terminal of the project (label `fm.intake`) is sent
-the words instead of a new agent starting. Its terminal has no fleet or task
-label, so the dispatcher never reads it as a worker. The factory floor offers
-it as a "say" button on each project card and in the top bar.
+tasks at `open` with `foreman add` and never dispatches. A live intake terminal
+of the project (label `fm.intake`) is sent the words instead of a new agent
+starting. Its terminal has no fleet or task label, so the dispatcher never
+reads it as a worker. The factory floor offers it as a "say" button on each
+project card and in the top bar.
 
 ### Heavy commands
 
