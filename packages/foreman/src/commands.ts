@@ -588,6 +588,11 @@ const correct = Command.make("correct", { id, text }, (args) =>
         detail: `${args.id} already had ${sent.max} correction rounds; return the task with foreman exit ${args.id} returned instead`,
       });
     }
+    if (sent._tag === "Full") {
+      return yield* new Refused({
+        detail: `no free slot for a correction round; return the task with foreman exit ${args.id} returned and include the findings in the exit notes`,
+      });
+    }
     if (sent._tag === "RoundOpen") {
       return yield* new Refused({
         detail: `${args.id} has a correction round still open; foreman wait ${args.id} --role author first`,
@@ -602,7 +607,7 @@ const correct = Command.make("correct", { id, text }, (args) =>
   }),
 ).pipe(
   Command.withDescription(
-    "Send the author one round of mechanical findings as a run of its own; two rounds at most",
+    "Start an author run for mechanical findings in a free slot; two rounds at most",
   ),
 );
 

@@ -50,12 +50,19 @@ Fix trivia in place (typo, format, lint, stale comment) and commit it as a revie
 
 ## Correct
 
-The author may still be running. Send it **mechanical** findings only (an unhandled
+Send the author **mechanical** findings only (an unhandled
 case, a half-finished rename, a test that misses the new path), all in one round,
 saying what and where, not how:
 
 ```
 foreman correct {{ task }} "<findings>"
+```
+
+If there is no free slot, return the task with the findings in your exit notes.
+Your review holds a slot, so waiting for capacity can leave you stuck.
+Only after the round starts, run:
+
+```
 foreman wait {{ task }} --role author
 git -C {{ worktree }} diff {{ base }} HEAD
 ```

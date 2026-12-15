@@ -151,7 +151,11 @@ settled whatever its pane reports (`scopeRoster`): foreman's run record decides,
 because a harness can keep reporting `working` after its run ended.
 
 **A correction round resumes the author's session in a new terminal.** The
-author's terminal is gone, so the harness session is what carries its context.
+reviewer keeps its slot, so the author needs another one. If the fleet is full,
+`foreman correct` refuses the round and the reviewer returns the task with its
+findings. With one slot, the reviewer itself holds the only slot.
+
+The author's terminal is gone, so the harness session carries its context.
 Each author run stores its session id (`runs.session`). Foreman assigns it at
 spawn for claude (`--session-id`). For opencode, codex and cursor-agent the
 harness picks the id, and settle reads it from the harness's session store

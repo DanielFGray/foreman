@@ -4370,7 +4370,8 @@ describe("a route's workspace blocks", () => {
     );
 
   /** A task under review: the author handed off c1, the reviewer's terminal works. */
-  const underReview = async (id: string) => {
+  const underReview = async (id: string, slots = 2) => {
+    usePolicy({ ...ALLOWED, slots });
     const world = new World(item(id, "open", []));
     await tick(world);
     onBranch(world, id)();
@@ -4395,6 +4396,11 @@ describe("a route's workspace blocks", () => {
     const id = "ts-round-open";
     const world = await underReview(id);
 
+    const review = world.tasks.get(id)!.runs.find((run) => run.role === "review")!;
+    expect(review.open).toBe(true);
+    expect(await exit(world, id, "returned", "author")).toEqual({ _tag: "NoRun" });
+    expect(world.tasks.get(id)!.runs.find((run) => run.role === "review")).toEqual(review);
+
     expect(await correct(world, id, "rename the helper")).toEqual({
       _tag: "Started",
       fresh: false,
@@ -4410,7 +4416,7 @@ describe("a route's workspace blocks", () => {
 
     // The round's author fixes, commits and names its exit; the reviewer's run is not its to end.
     world.branches.set(`foreman/${id}`, { ...world.branches.get(`foreman/${id}`)!, tip: "c2" });
-    expect(await exit(world, id, "done", "author")).not.toEqual({ _tag: "NoRun" });
+    expect((await exit(world, id, "done", "author"))._tag).toBe("Named");
     panes(world, id, { author: "settled" });
     await tick(world);
     await tick(world);
@@ -4436,6 +4442,7 @@ describe("a route's workspace blocks", () => {
 
   test("a harness with no session to resume starts the round fresh, told to read the worktree", async () => {
     const id = "ts-round-fresh";
+    usePolicy({ ...ALLOWED, slots: 2 });
     const world = new World(item(id, "open", []));
     await tick(world);
     onBranch(world, id)();
@@ -4501,6 +4508,27 @@ describe("a route's workspace blocks", () => {
     expect(runs.some((run) => run.open && run.role === "review")).toBe(false);
     expect(runs.some((run) => run.work === "correction" && run.open)).toBe(false);
     expect(world.merged).toEqual([]);
+  });
+
+  test("foreman correct refuses a full fleet and the reviewer can return the task", async () => {
+    const id = "ts-round-full";
+    const world = await underReview(id, 1);
+    const cli = Command.make("foreman").pipe(Command.withSubcommands(subcommands(layerFor(world))));
+    await expect(
+      Effect.runPromise(
+        Command.runWith(cli, { version: "test" })(["correct", id, "rename the helper"]).pipe(
+          Effect.provide(BunServices.layer),
+        ),
+      ),
+    ).rejects.toThrow(
+      `no free slot for a correction round; return the task with foreman exit ${id} returned`,
+    );
+    expect(world.spawned).toEqual([
+      [id, "author"],
+      [id, "review"],
+    ]);
+    expect(world.tasks.get(id)!.runs.some((run) => run.work === "correction")).toBe(false);
+    expect((await exit(world, id, "returned", "review"))._tag).toBe("Named");
   });
 
   test("a round's author whose pane vanished ends the round", async () => {

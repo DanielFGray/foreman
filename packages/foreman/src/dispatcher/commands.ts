@@ -8,7 +8,7 @@ import { openAgentOf } from "../run-step.ts";
 import { handsOn, isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { lapAuthor, MAX_ROUNDS, reviewedBy, roundsOf } from "../lap.ts";
-import { newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
+import { freeSlots, newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
 import { Tracker } from "../tracker.ts";
 import { freshSession, killLogLine, makeAgents, runFor, spawnAs } from "./agents.ts";
 import type { Authored, InterventionTarget, Unreviewed } from "./model.ts";
@@ -152,16 +152,14 @@ export const makeCommands = Effect.gen(function* () {
           const task = yield* records.show(id);
           if (reviewedBy(task) === undefined) return { _tag: "NoReview" } as const;
           if (roundsOf(task) >= MAX_ROUNDS) return { _tag: "Limit", max: MAX_ROUNDS } as const;
-          yield* readWorld;
+          const { current } = yield* readWorld;
           const first = Option.getOrUndefined(lapAuthor(task));
-          const pipeline = runningPipeline(
-            (yield* SubscriptionRef.get(state)).pipelines,
-            task.project,
-          );
+          const pipeline = runningPipeline(current.pipelines, task.project);
           // One round at a time: a second author terminal would edit over the first.
           if (openAgentOf(pipeline, task, "author") !== undefined) {
             return { _tag: "RoundOpen" } as const;
           }
+          if (freeSlots(current) <= 0) return { _tag: "Full" } as const;
           const block = pipeline?.nodes.find(
             (node) => first !== undefined && Option.contains(first.node, node.id),
           );
@@ -169,7 +167,7 @@ export const makeCommands = Effect.gen(function* () {
           const rung = seats.ladder.find(
             (candidate) => first !== undefined && Option.contains(first.rung, candidate.name),
           );
-          const worker = (yield* fleet.roster).find((candidate) => candidate.task === id);
+          const worker = current.workers.find((candidate) => candidate.task === id);
           if (
             first === undefined ||
             block?.kind !== "agent" ||
