@@ -88,6 +88,12 @@ freezing behind the red. For the fix task the redness is its job, so a merge
 that is still red is its own failure: it goes back to its author like `Broke`,
 with what the merged tree printed, so the author sees what is still failing.
 
+**A branch the trunk overtook under review is returned, not held.** A review
+whose branch no longer merges into its target is returned to its author by the
+same `Conflicted` record a landing conflict takes (`docs/design/review-gate.md`),
+so the approval is dropped and the author's catch-up merges the trunk in. The
+landing's own `Rejected` result takes the same record.
+
 **A held landing waits on the target's tip, not on the tick.** A target is
 named red only when its own run fails twice, as the merged tree's must: a red
 record holds every landing of the project without a run, so one failure under

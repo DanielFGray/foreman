@@ -220,6 +220,25 @@ export const makeSettle = Effect.gen(function* () {
       { discard: true },
     );
 
+    // A branch the trunk overtook while it waited for review cannot land as it
+    // stands. It goes back to its author the way a landing conflict does
+    // (`Conflicted`, as the landing's Rejected path records it), and the next
+    // author's catch-up merges the trunk in. Nothing is stored for this: the
+    // row exists only while the branch still conflicts, and the reopened task
+    // leaves review, so the row is gone on the next tick.
+    yield* Effect.forEach(
+      current.stale.filter(({ task }) => pipelineOf(task) !== undefined),
+      ({ task, paths }) =>
+        Effect.gen(function* () {
+          yield* tracker.log(
+            task.id,
+            `foreman: this branch no longer merges into ${task.project}'s trunk, because the trunk moved after the branch was cut and merging conflicts in ${paths.join(", ")}. Returned to the queue at the same rung. Merge the current trunk into ${labelFor(task.id)} and resolve those paths before anything else.`,
+          );
+          yield* record(task, { _tag: "Conflicted" }, pipelineOf(task));
+        }),
+      { discard: true },
+    );
+
     // An agent that named its exit has finished its block, but its run stays
     // open while its pane finishes the turn, and the task stands at the block,
     // ended. Once the pane is idle its run closes with the exit it named (an

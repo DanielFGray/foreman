@@ -371,7 +371,7 @@ const catchUpLines = (catchUp: CatchUp | undefined, branch: string): ReadonlyArr
       ];
     case "Conflicts":
       return [
-        `${branch} is ${catchUp.behind} commits behind ${catchUp.target}, and merging it conflicts in ${catchUp.paths.join(", ")}. ${first(catchUp.target)}`,
+        `${branch} is ${catchUp.behind} commits behind ${catchUp.target}, and merging it conflicts in ${catchUp.paths.join(", ")}. ${first(catchUp.target)} Keep both sides' behaviour, run the tests the conflicted code touches, then name done. If the conflict needs a design decision you cannot make, \`foreman log\` the conflicting hunks on the task and name the exit that leads to a park.`,
       ];
     case "Uncommitted":
       return [

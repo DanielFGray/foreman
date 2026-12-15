@@ -86,6 +86,18 @@ usage wall ends `walled` and charges no rung. A reviewer whose approval a later
 commit voided has not failed: the same reviewer may read the new tip. A
 reviewer is no rung, so a review block may not draw `fails: self`.
 
+**A review whose branch goes stale goes back to its author.** The trunk can move
+after a branch passed the review gate, so the branch no longer merges. Foreman
+does not hold it for a person: the settle step records `Conflicted` on the task,
+which closes the review run `released` and reopens the task at the same rung, as
+a landing conflict does (`docs/design/landing.md`). The next author's catch-up
+merges the trunk in and resolves the conflicting paths, then names `done`, and
+the task returns to review on the new tip. A conflict the author cannot resolve
+without a design decision goes to the drawing's park exit, with the conflicting
+hunks logged on the task. Nothing stores this state: the stale row exists only
+while the branch conflicts, so a reopened task leaves the review and the row
+goes with it.
+
 **Review state is the current lap's runs.** A lap is the task's latest author
 run and every run after it. A new author run leaves the last lap's reviews
 behind, so no transition clears review state, and no path can forget to.

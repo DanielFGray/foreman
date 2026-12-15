@@ -184,10 +184,11 @@ export interface Unreviewed {
 /**
  * A branch the trunk has overtaken, under a task that is still in review.
  *
- * The task rides whole because the operator acts on it — releasing it is what
- * sends the work back to the queue instead of paying for a review that could
- * never land. `paths` and `modifyDelete` are the fact `Branch.stale` carries,
- * so the row can say what a rebase would have to face.
+ * The task rides whole because settle acts on it: the task goes back to its
+ * author instead of paying for a review that could never land. The row
+ * exists only while the branch conflicts, so it ends with the review.
+ * `paths` and `modifyDelete` are the fact `Branch.stale` carries, so the row
+ * can say what the author has to merge.
  */
 export interface StaleRow {
   readonly project: string;

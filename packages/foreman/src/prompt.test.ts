@@ -693,6 +693,8 @@ describe("an author on old work", () => {
     expect(prompt).toContain("conflicts in a.ts, b.ts");
     expect(prompt).toContain("run `git merge develop`");
     expect(prompt).toContain("Never rebase");
+    expect(prompt).toContain("Keep both sides' behaviour");
+    expect(prompt).toContain("foreman log` the conflicting hunks");
   });
 
   test("hears nothing about a branch that was already current", async () => {

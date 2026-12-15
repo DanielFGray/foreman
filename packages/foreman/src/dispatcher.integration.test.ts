@@ -1991,6 +1991,32 @@ describe("Dispatcher tick", () => {
     expect(world.tasks.get(task.id)?.runs.at(-1)?.rung).toEqual(Option.some("cheap"));
     expect(world.tasks.get(task.id)?.status).toBe("in_progress");
   });
+
+  test("a review whose branch the trunk overtook goes back to its author, and nobody reviews it", async () => {
+    writeFileSync(
+      join(policies, "pipelines.json"),
+      JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.checkout } }),
+    );
+    const task = item("ts-stale", "in_progress", [], "test", [
+      authorDone("cheap", "c1"),
+      reviewRun("cheap"),
+    ]);
+    const world = new World(task);
+    world.branches.set(`foreman/${task.id}`, {
+      branch: `foreman/${task.id}`,
+      merged: false,
+      empty: false,
+      stale: { paths: ["src/a.ts"], modifyDelete: false },
+      tip: "c1",
+    });
+    world.workers.set(task.id, worker(task.id, "review", "settled"));
+
+    await tick(world);
+
+    expect(world.tasks.get(task.id)?.status).toBe("open");
+    expect(world.logs).toContainEqual([task.id, expect.stringContaining("src/a.ts")]);
+    expect(world.spawned).not.toContainEqual([task.id, "review"]);
+  });
 });
 
 describe("a landing that returned its task", () => {
