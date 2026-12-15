@@ -8,7 +8,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRpc from "effect/reactivity/AtomRpc";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { RpcClient, RpcSerialization } from "effect/rpc";
-import { landingAlerts } from "./landing-alerts.ts";
+import { dashboardAlerts } from "./dashboard-alerts.ts";
 import { pluginHostUrl } from "./plugin/hud.ts";
 import { termUrl as termUrlOf } from "./terminal-card.ts";
 import { UiContract, type DashboardReading } from "foreman/ui-contract";
@@ -93,7 +93,7 @@ export const readingsAtom: Atom.Atom<AsyncResult.AsyncResult<DashboardReading, u
   UiRpc.runtime.atom(
     Stream.unwrap(
       UiRpc.use((client) =>
-        Effect.sync(() => client("Readings", void 0 as never).pipe(Stream.map(landingAlerts()))),
+        Effect.sync(() => client("Readings", void 0 as never).pipe(Stream.map(dashboardAlerts()))),
       ),
     ),
   );

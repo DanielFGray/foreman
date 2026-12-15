@@ -174,18 +174,23 @@ slot and the fleet not paused, finds the fleet idle (`idleOf` in
   way that waits: a review held by a target error, or by a stale branch for the
   reading alone (settle returns it to its author the same tick,
   `docs/design/review-gate.md`), or a task between two blocks;
-- every account on break: every waiting task is held by a spent or resting
-  account, or nothing waits because no account has room. The reason names when
-  the first account frees: the earliest end of a break or reset of a spent
-  window.
+- eligible accounts on break or spent: quota is the only remaining gate for
+  every waiting task, or the fleet has no work and all accounts are resting or
+  spent. The plan records each step that reaches the quota gate. The dispatcher
+  checks known reset and break times with the same seat selection it uses to
+  dispatch. The row gives the first known time when a waiting step can run, or
+  the first account recovery when no work waits. A spent window with an unknown
+  reset keeps its account walled in this estimate.
 
 A claim made outside foreman waits for no block of foreman's, so it does not
 count as work under way.
 
 The dispatcher remembers when the idleness began (`idleSince` in
 `DispatcherState`) and clears it on the first reading that is not idle.
-Once it has lasted `idleGraceMinutes` (default 10) the reading carries
-`FleetState.idle`, the attention view leads with one `idle` row, and the tick
-notifies "Fleet idle" once when the idleness begins or its reason changes. The
-start is process memory: it restarts with the dispatcher, and a one-shot command
-reads no idleness.
+Once it has lasted `idleGraceMinutes` (default 10), the reading carries
+`FleetState.idle` and the attention view leads with one fleet-wide `idle` row.
+The web dashboard and Herdr Foreman pane take their first complete reading as
+a baseline. They announce a new idle row or a change in its reason. The row
+label identifies the reason. The detail can change as the clock or queue moves.
+The grace starts over when the dispatcher restarts. One-shot commands have no
+idle start time.

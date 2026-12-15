@@ -270,9 +270,10 @@ The status page shows the whole fleet, in the order the operator acts on it
   has `queue it` (`QueueAdd`). A queued entry has `unqueue` (`QueueRemove`) and
   `up` and `down` (`QueueMove` to one place either way). An epic takes no
   `queue it`, as an epic row takes no action.
-- **Notifications.** Select **Enable landing notifications** to let the browser
-  ask once for permission. Each connection starts with the first completed
-  reading. Later readings alert once for each new Landed key. The dashboard
+- **Notifications.** Select **Enable notifications** to let the browser ask
+  once for permission. Each connection starts with the first completed
+  reading. Later readings alert for each new landing and when the idle fleet
+  row first appears or its reason changes. The dashboard
   uses `alerts.notifications` and `alerts.sounds` from `options.json` beside
   `plugins.json`. Both default to true. Browser audio depends on permission
   to play sound on the page.

@@ -1,15 +1,4 @@
-import {
-  Clock,
-  Context,
-  Duration,
-  Effect,
-  Layer,
-  Option,
-  Queue,
-  Ref,
-  Stream,
-  SubscriptionRef,
-} from "effect";
+import { Clock, Context, Duration, Effect, Layer, Option, Queue, Ref, Stream } from "effect";
 import { Settings } from "../config.ts";
 import { Fleet, type Worker } from "../fleet.ts";
 import { Github } from "../github.ts";
@@ -19,7 +8,6 @@ import { Signals } from "../signals.ts";
 import { burstWait, gapWait } from "./pacing.ts";
 import { closedQueueIds, dropClosedQueue, modeOf, unregisterProjects } from "../policy.ts";
 import { drainedOf } from "./drain.ts";
-import { idleText } from "./idle.ts";
 import { makeCommands } from "./commands.ts";
 import { makeDispatch } from "./dispatch.ts";
 import { makeMaintenance } from "./maintenance.ts";
@@ -87,15 +75,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
       Effect.gen(function* () {
         if (yield* codeMoved) return "moved" as const;
         const reading = yield* readSeats;
-        const before = (yield* SubscriptionRef.get(state)).idle;
         const { current, providers } = yield* read(reading);
-        // Said once when the idleness begins or its reason changes, not on every tick it lasts.
-        if (current.idle !== undefined && before?.why._tag !== current.idle.why._tag) {
-          yield* fleet.notify(
-            "Fleet idle",
-            `${idleText(current.idle.why).reason}: ${idleText(current.idle.why).remedy}`,
-          );
-        }
         if (modeOf(current.policy) !== "running") return "ran" as const;
         // An unusable ladder runs the passes that choose no seat: tidy, reclaim and
         // recover. It skips settle, which hands walled work to a seat and reviews

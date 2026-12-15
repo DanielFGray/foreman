@@ -455,7 +455,7 @@ function NotificationPermission() {
         void Notification.requestPermission().catch(() => {});
       }}
     >
-      Enable landing notifications
+      Enable notifications
     </button>
   );
 }
