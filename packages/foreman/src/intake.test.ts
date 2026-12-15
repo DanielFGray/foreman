@@ -182,8 +182,20 @@ describe("the intake seat is checked before a new agent starts", () => {
   });
 
   test("starting refuses a seat on break with the reason", async () => {
+    const current = new Date();
+    const activeBreakUsage: Usage = {
+      ...onBreakUsage,
+      allowances: [
+        {
+          window: "weekly",
+          usedPercent: 43,
+          resetsAt: new Date(current.getTime() + 0.6 * 7 * 24 * 3600 * 1000),
+          minutes: 10080,
+        },
+      ],
+    };
     const exit = await Effect.runPromiseExit(
-      startSeat([sol], quotaReading(onBreakUsage), "sol", "proj"),
+      startSeat([sol], quotaReading(activeBreakUsage), "sol", "proj"),
     );
     expect(Exit.isFailure(exit)).toBe(true);
     expect(JSON.stringify(exit)).toContain("is on break until");

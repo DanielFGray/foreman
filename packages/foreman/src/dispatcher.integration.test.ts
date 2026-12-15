@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   Console,
+  Clock,
   DateTime,
   Duration,
   Effect,
@@ -50,7 +51,7 @@ import { store, RED_TARGET_LABEL, type Run } from "tasks";
 import { type AgentRun, Prompts } from "./prompt.ts";
 import { Machine } from "./machine.ts";
 import type { Power } from "./power-view.ts";
-import { Quota } from "./quota.ts";
+import { Quota, QuotaError } from "./quota.ts";
 import {
   Repository,
   type Branch,
@@ -2625,21 +2626,24 @@ describe("a spent account and the reviewers", () => {
   const layerFor = (world: World, spent: ReadonlyArray<string>) =>
     layerOn(world, quotaSpending(spent));
 
-  const layerOn = (world: World, quota: Layer.Layer<Quota>) =>
+  const layerOn = (
+    world: World,
+    quota: Layer.Layer<Quota>,
+    seats = seatsLayer(
+      [
+        testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
+        testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" }),
+      ],
+      [
+        testReviewer("cheap", { harness: "opencode", model: "openai/gpt" }),
+        testReviewer("dear", { harness: "opencode", model: "anthropic/claude" }),
+      ],
+    ),
+  ) =>
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
-        // One reviewer on each account; "cheap" shares the author's model.
-        seatsLayer(
-          [
-            testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
-            testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" }),
-          ],
-          [
-            testReviewer("cheap", { harness: "opencode", model: "openai/gpt" }),
-            testReviewer("dear", { harness: "opencode", model: "anthropic/claude" }),
-          ],
-        ),
+        seats,
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
         Layer.succeed(Tracker, world.tracker),
@@ -2959,6 +2963,154 @@ describe("a spent account and the reviewers", () => {
       await tickOn(world, quota);
 
       expect(world.spawned).toEqual([]);
+    });
+
+    test("an author-enabled free peer takes the same-level slot from Go while Go is on break", async () => {
+      const world = new World(item("ts-go-break-free-peer", "open", []));
+      const peers: Ladder = [
+        testRung("go", { harness: "opencode", model: "opencode-go/paid-model", level: 0 }),
+        testRung("free", {
+          harness: "opencode",
+          model: "opencode/free-model",
+          level: 0,
+          unmetered: true,
+        }),
+      ];
+      const quota = weekAt(Date.now, sinceStart(58, 0.23), ["opencode go"]);
+
+      expect(peers.map(({ author }) => author)).toEqual([true, true]);
+      usePolicy({ ...ALLOWED, slots: 1, queue: ["ts-go-break-free-peer"] });
+      const state = await Effect.runPromise(
+        Effect.gen(function* () {
+          const dispatcher = yield* Dispatcher;
+          yield* dispatcher.tick;
+          return yield* SubscriptionRef.get(dispatcher.state);
+        }).pipe(Effect.provide(layerOn(world, quota, seatsLayer(peers)))),
+      );
+
+      expect(world.spawned).toEqual([["ts-go-break-free-peer", "author"]]);
+      expect(authoredBy(world.tasks.get("ts-go-break-free-peer")!)).toBe("free");
+      expect(
+        state.providers.find(({ account }) => account === "opencode go")?.onBreak,
+      ).toBeDefined();
+    });
+
+    test("repeated 429 readings preserve an active break until reset, then dispatch that rung", async () => {
+      const task = item("ts-retry-break", "open", []);
+      const world = new World(task);
+      const peers: Ladder = [
+        testRung("codex-luna", { harness: "codex", model: "openai/gpt", level: 2 }),
+        testRung("haiku", { harness: "claude", model: "anthropic/claude-haiku", level: 2 }),
+      ];
+      const startAt = Date.parse("2026-12-15T15:00:00Z");
+      const breakEnd = startAt + 60_000;
+      const windowStart = breakEnd - (WEEK * 20) / 100;
+      const resetsAt = windowStart + WEEK;
+      let anthropicReads = 0;
+      const quota = Layer.succeed(Quota, {
+        usage: (spends: Spends) =>
+          Effect.gen(function* () {
+            const account = spendsName(spends);
+            const now = yield* Clock.currentTimeMillis;
+            if (account === "anthropic subscription") {
+              anthropicReads += 1;
+              if (anthropicReads > 1 && now < breakEnd) {
+                return yield* Effect.fail(
+                  new QuotaError({
+                    account,
+                    detail: "429 rate limited",
+                    permanent: false,
+                  }),
+                );
+              }
+              return {
+                account,
+                plan: undefined,
+                allowances:
+                  now >= breakEnd
+                    ? [
+                        {
+                          window: "seven_day",
+                          usedPercent: 0,
+                          minutes: WEEK / 60_000,
+                          resetsAt: new Date(resetsAt),
+                        },
+                      ]
+                    : [
+                        {
+                          window: "seven_day",
+                          usedPercent: 20,
+                          minutes: WEEK / 60_000,
+                          resetsAt: new Date(resetsAt),
+                        },
+                      ],
+              };
+            }
+            return {
+              account,
+              plan: undefined,
+              allowances:
+                account === "openai subscription"
+                  ? [
+                      {
+                        window: "weekly",
+                        usedPercent: 100,
+                        resetsAt: new Date("2036-01-01T00:00:00Z"),
+                      },
+                    ]
+                  : [],
+            };
+          }),
+      });
+
+      usePolicy({ ...ALLOWED, slots: 1 });
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(startAt);
+          const dispatcher = yield* Dispatcher;
+          yield* dispatcher.tick;
+          let state = yield* SubscriptionRef.get(dispatcher.state);
+          expect(world.spawned).toEqual([]);
+          expect(
+            state.providers
+              .find(({ account }) => account === "anthropic subscription")
+              ?.onBreak?.until.getTime(),
+          ).toBe(breakEnd);
+          expect(
+            state.providers.find(({ account }) => account === "anthropic subscription")?.unreadable,
+          ).toBeUndefined();
+
+          for (const advance of [20_000, 20_000, 19_000]) {
+            yield* TestClock.adjust(Duration.millis(advance));
+            yield* dispatcher.tick;
+            state = yield* SubscriptionRef.get(dispatcher.state);
+            expect(world.spawned).toEqual([]);
+            expect(
+              state.providers
+                .find(({ account }) => account === "anthropic subscription")
+                ?.onBreak?.until.getTime(),
+            ).toBe(breakEnd);
+            expect(
+              state.providers.find(({ account }) => account === "anthropic subscription")
+                ?.unreadable,
+            ).toBe("429 rate limited");
+          }
+
+          yield* TestClock.adjust(Duration.seconds(1));
+          yield* dispatcher.tick;
+          state = yield* SubscriptionRef.get(dispatcher.state);
+          return state;
+        }).pipe(
+          Effect.provide(Layer.merge(layerOn(world, quota, seatsLayer(peers)), TestClock.layer())),
+        ),
+      );
+
+      expect(anthropicReads).toBe(5);
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+      expect(authoredBy(world.tasks.get(task.id)!)).toBe("haiku");
+      expect(
+        result.providers.find(({ account }) => account === "anthropic subscription")?.onBreak,
+      ).toBeUndefined();
     });
   });
 

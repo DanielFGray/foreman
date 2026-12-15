@@ -8,6 +8,7 @@ import {
   exhausted,
   freeAt,
   breakOf,
+  activeBreak,
   goUsageFrom,
   pacedSeats,
   PACE_FLOOR_PERCENT,
@@ -350,6 +351,13 @@ describe("pace", () => {
 
   test("an unreadable account (no windows) is not on break", () => {
     expect(breakOf(usage([]), now)).toBeUndefined();
+  });
+
+  test("an unreadable reading carries a previously known break only until its end", () => {
+    const known = breakOf(usage([window(5, 0.5, 80)]), now);
+    expect(activeBreak(known, now)).toEqual(known);
+    expect(activeBreak(known, new Date(now.getTime() + 8 * 24 * 60 * 60_000))).toBeUndefined();
+    expect(activeBreak(undefined, now)).toBeUndefined();
   });
 
   test("pacedSeats collects the seats of accounts on break only", () => {

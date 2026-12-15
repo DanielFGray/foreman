@@ -150,6 +150,10 @@ export interface Break {
   readonly windows: ReadonlyArray<BreakWindow>;
 }
 
+/** A previously read break remains active through an unreadable reading, until its own end. */
+export const activeBreak = (onBreak: Break | undefined, now: Date): Break | undefined =>
+  onBreak !== undefined && onBreak.until > now ? onBreak : undefined;
+
 /**
  * The account's break at `now`, or nothing when every window is on pace. An
  * unreadable account has no windows, so it is never on break.

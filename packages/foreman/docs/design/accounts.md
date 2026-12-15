@@ -141,13 +141,13 @@ the ordinary rung is chosen again once the account resets.
 
 - **Unreadable is not spent.** An account foreman could not read, or a login it
   could not read, is carried to the quota view with `unreadable` set and empty
-  `allowances`, so the operator
-  sees why the account is absent while the gate reads it as neither spent nor a
-  wall — treating silence as a wall would stop the fleet on foreman's own
-  network trouble, which is the opposite of what the gate is for. A read that
-  only the operator can fix — no usage source, a missing key, an expired token —
-  is `permanent`, and is never logged; only a transient failure is worth a line
-  (the same rule as for an unread login).
+  `allowances`, so the operator sees why the account is absent. The gate does
+  not treat silence as a spent allowance. It does keep a previously read break
+  active until that break's end, so a failed read cannot turn a known break into
+  room. When there is no active remembered break, unreadable means unknown room.
+  A read that only the operator can fix — no usage source, a missing key, an
+  expired token — is `permanent`, and is never logged; only a transient failure
+  is worth a line (the same rule as for an unread login).
 - **An account ahead of its clock is on break.** A window is over pace when
   `usedPercent > max(elapsedPercent, 10)`, with the elapsed share counted from
   the window's start: the first 10% of an allowance is free, and after that
@@ -164,10 +164,10 @@ the ordinary rung is chosen again once the account resets.
   passes over a reviewer on break while another can read, because a review
   finishes work already paid for. A break is the account's own pace, not
   evidence about a model, so the task records nothing. A window whose length
-  neither its endpoint nor its provider's stated plan page gives has no pace,
-  and neither has an unreadable account: unknown room stays room. A usage wall
-  is still a wall. The break is
-  read once per tick with the allowances (`breakOf`, `pacedSeats` in
+  neither its endpoint nor its provider's stated plan page gives has no pace.
+  An unreadable account has no break unless its last readable break is still
+  active; that break remains in force until its own end. The break is read once
+  per tick with the allowances (`breakOf`, `pacedSeats` in
   `src/quota.ts`; `Provider.onBreak`) and passed like `walled`. It is
   published on each account (`onBreak`), the quota column shows "on break
   until <time>" with the windows behind it, and `foreman queue` prints the
