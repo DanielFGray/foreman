@@ -485,7 +485,11 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
   ];
 };
 
-/** Writes the exit and its commit on the newest open agent run. */
+/**
+ * Writes the exit and its commit on the newest open agent run. `exit.run` is
+ * the store's id for that run and is not read here: a folded task numbers its
+ * own runs, so only the store can check the id.
+ */
 const namedExit = (runs: ReadonlyArray<Run>, exit: NonNullable<Row["exit"]>) => {
   const open = runs.findLast((run) => run.open && run.role !== "check");
   return runs.map((run) =>

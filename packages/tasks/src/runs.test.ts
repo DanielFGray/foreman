@@ -359,13 +359,16 @@ describe("a write that names its run", () => {
   // A handed-off author keeps its pane for correction rounds, and a harness
   // reports its totals after the last turn: a run closed on an exit still
   // takes its usage until a newer run of its role opens.
-  test("lands on a run closed on an exit until the agent run after it closes", async () => {
+  test("lands on a run closed on an exit until an agent run after it names an exit", async () => {
     const later = { ...usage, input: 90 };
     const [handedOff, reviewed, replaced, rows] = await inRuns(
       Effect.gen(function* () {
         const runs = yield* Runs;
         const author = yield* runs.openRun(run({ work: "build" }));
         yield* runs.closeRun(author, { ending: "done" });
+        // A reviewer foreman replaced decided nothing, so it takes nothing.
+        const lost = yield* runs.openRun(run({ work: "review" }));
+        yield* runs.closeRun(lost, { ending: "vanished" });
         const review = yield* runs.openRun(run({ work: "review" }));
         const handedOff = yield* runs.recordUsage("ts-1", "author", usage, author);
         // The review returned: the author's correction rounds are over, before
@@ -378,7 +381,12 @@ describe("a write that names its run", () => {
       }),
     );
     expect([handedOff, reviewed, replaced]).toEqual(["written", "stale", "stale"]);
-    expect(rows.map((r) => r.tokens)).toEqual([Option.some(15), Option.none(), Option.none()]);
+    expect(rows.map((r) => r.tokens)).toEqual([
+      Option.some(15),
+      Option.none(),
+      Option.none(),
+      Option.none(),
+    ]);
   });
 
   test("a returned review's report lands while the next author run is open", async () => {

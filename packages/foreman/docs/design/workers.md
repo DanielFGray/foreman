@@ -186,7 +186,7 @@ agent. `standingOf` in `src/run-fence.ts` reads it from the task's runs:
 | closed on an exit (`isExit`), and the step it led to is under way   | finished | refused    | land       |
 | closed with a process ending (`released`, `vanished`, `stopped`, …) | taken    | refused    | refused    |
 | closed, with a newer row of its role, however it ended              | taken    | refused    | refused    |
-| closed, and an agent run after it has closed                        | taken    | refused    | refused    |
+| closed, and an agent run after it has closed on an exit             | taken    | refused    | refused    |
 
 So a requeued, vanished or replaced agent changes nothing, with or without a
 successor run, and a repeated exit after its run closed is a no-op. An open
@@ -195,12 +195,19 @@ replaces it, so a newer row beside an open run is one foreman did not open (a
 hand-recorded run), and it does not take the open run.
 
 A finished run keeps its log and usage only for the step its exit led to. A
-handed-off author's run stands finished while its review is open, which is
-when correction rounds happen. When that review closes, on an exit or not, the
+handed-off author's run stands finished until a review names its exit, which
+is when correction rounds happen. Once a review returns or approves, the
 author's run is taken: a pane that a stop could not reach writes nothing in
-the gap before the next author run opens. A check run between the two is no
-agent's and takes nothing. A returned review's run stands finished while the
-next author run is open, so its harness's last totals land.
+the gap before the next author run opens. A reviewer that foreman replaced
+(`vanished`, `walled`, `stopped`, `released`) decided nothing, so the author
+still stands finished for the reviewer that follows. A check run between the
+two is no agent's and takes nothing. A returned review's run stands finished
+while the next author run is open, so its harness's last totals land.
+
+A task released while it waited for a review leaves its author's run
+`done` with no exit after it, so an author pane a stop could not reach can
+log and report usage on its own run until the next author run opens. It can
+never exit or wall, and nothing it writes reaches another run.
 
 Each write is checked where it is written, so a run that was replaced after
 the command read the task never receives it:
