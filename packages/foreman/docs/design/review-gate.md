@@ -93,6 +93,10 @@ task, as a landing conflict does (`docs/design/landing.md`), which closes the
 review run `released` and reopens the task at the same rung. A reviewer still
 reading is ended first, as the landing ends one before it records a rejection:
 its verdict could no longer be applied, and the author takes the same worktree.
+A verdict already named on the branch's tip (`judgedAt` in `src/lap.ts`) is
+left to its own route: a return goes back to its author with the charge its
+exit draws, and an approval goes to the landing, which records the conflict
+itself, so the task is returned once.
 
 The next author's catch-up merges the trunk in and resolves the conflicting
 paths, then names `done`, and the task returns to review on the new tip.

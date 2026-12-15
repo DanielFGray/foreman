@@ -2107,6 +2107,42 @@ describe("Dispatcher tick", () => {
       expect((await exit(world, task.id, "returned"))._tag).toBe("Named");
     });
 
+    test("a verdict its reviewer already named settles as the drawing says", async () => {
+      const { task, world } = overtaken("ts-stale-named", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap"),
+      ]);
+      world.workers.set(task.id, worker(task.id, "review", "working"));
+      expect((await exit(world, task.id, "returned"))._tag).toBe("Named");
+      world.workers.set(task.id, worker(task.id, "review", "settled"));
+
+      await tick(world);
+
+      const after = world.tasks.get(task.id)!;
+      expect(failuresOf(after)).toEqual(["cheap"]);
+      expect(world.logs).not.toContainEqual([
+        task.id,
+        expect.stringContaining("no longer merges into test's trunk"),
+      ]);
+    });
+
+    test("a landing that rejects the branch returns it once", async () => {
+      const { task, world } = overtaken("ts-stale-landing", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]);
+      world.landing = { _tag: "Rejected", detail: "CONFLICT (content): src/a.ts" };
+
+      await tick(world);
+
+      const lines = world.logs.filter(
+        ([id, line]) => id === task.id && line.includes("no longer merges"),
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]?.[1]).toContain("test's checkout");
+      expect(world.tasks.get(task.id)?.runs.filter((run) => run.role === "author")).toHaveLength(2);
+    });
+
     test("its author's done is refused until the merge resolves, and the clean tip goes to review", async () => {
       // The probe of the loop: an author that names done without merging
       // must not hand the stale branch back to the queue again.

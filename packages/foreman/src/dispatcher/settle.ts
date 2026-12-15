@@ -11,7 +11,7 @@ import { phaseOf } from "../task-phase.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { Repository } from "../repository.ts";
 import { pacedSeats, walledSeats } from "../quota.ts";
-import { reviewedBy, authoredBy, reportedWall } from "../lap.ts";
+import { reviewedBy, authoredBy, judgedAt, reportedWall } from "../lap.ts";
 import { stoppedAt } from "../run-step.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents, runAttributes } from "./agents.ts";
@@ -180,8 +180,13 @@ export const makeSettle = Effect.gen(function* () {
     const pipelineOf = (task: Item) => runningPipeline(current.pipelines, task.project);
 
     // Tasks the stale step below returns this tick. Later steps read the
-    // reading taken before it, so they leave these alone.
-    const overtaken = current.stale.filter(({ task }) => pipelineOf(task) !== undefined);
+    // reading taken before it, so they leave these alone. A review verdict
+    // already named on the branch's tip settles by its own route instead: a
+    // return goes back to its author with its charge, and an approval to the
+    // landing, which records the conflict itself.
+    const overtaken = current.stale.filter(
+      ({ task }) => pipelineOf(task) !== undefined && !judgedAt(task, task.tip),
+    );
     const returned = new Set(overtaken.map(({ task }) => task.id));
 
     // Landing writes to the operator's checkout, so it waits for the policy
