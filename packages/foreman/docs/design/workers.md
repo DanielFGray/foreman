@@ -127,15 +127,10 @@ every tick (`workersOf` in `src/hc.ts`), not from foreman's memory. Every agent
 of a task shares one herdr-app tab, so a reviewer opens beside the author it
 reads (`placementOf`).
 
-**Only work in progress refuses a dispatch.** A role that is `working` or
+**Only work in progress refuses a spawn.** A role that is `working` or
 `blocked` rejects a second agent, because two agents in one worktree edit over
-each other. Work in progress is a role whose run is open and has named no
-exit; a correction turn after the author's run closed holds no slot. A
-_settled_ one does not: it has stopped, it is editing nothing, and
-nothing will ever end it. Reading settled as live turns every worker foreman
-deliberately keeps into a permanent stall — the dispatch is refused, the caller
-hands the claim back, the queue offers the task again, and the refusal repeats
-every poll forever.
+each other. A _settled_ pane does not: it has stopped and edits nothing. It still
+holds a slot (below), so the next seat waits one tick while settle ends it.
 
 So a terminal already carrying a role is never reused, not even by the same
 role. The replacement starts first and the spent terminal is ended after; that
@@ -143,22 +138,35 @@ order is what ends the settled agent inside it.
 
 **A settled agent is ended at the settle, not at the next dispatch.** It is
 editing nothing and will never work another turn, but it still holds its model's
-resident memory — enough of it that a full fleet exhausts this machine. `slots`
-does not bound that: `busy` counts `working` and `blocked` (as corrected by the
-run record), so a settled agent
-frees its slot and keeps its process. Each settle path that has already written
-its record to the store therefore ends with `stopAgents`: the reviewer that
-returned work, the reviewer that stopped without an exit, the reviewer
-waiting out a held project, and every live agent of a task that waits at a
-gate between blocks, except the author inside its coach window. An agent that named an exit is ended once its pane
-is idle, and the next tick places its task where the exit leads. For slots,
-dispatch and landing, a role whose newest run named an exit or closed is
-settled whatever its pane reports (`scopeRoster`): foreman's run record
-decides, because a harness can keep reporting `working` after its run ended. The author
-that named `done` is the exception until
-`coachWindowMinutes` pass (`handoffExpired`), so a reviewer can send it a
-correction with `foreman correct`. What the agent did is in the task's log,
-which is where the next one is told to read it.
+resident memory — enough of it that a full fleet exhausts this machine. So
+`slots` counts live agents: every role pane that is not `gone`, busy or idle at
+its prompt. Each settle path that has already written its record to the store
+ends with `stopAgents`: the reviewer that returned work, the reviewer that
+stopped without an exit, the reviewer waiting out a held project, and every live
+agent of a task that waits at a gate between blocks. An agent that named an exit
+is ended once its pane is idle, and the next tick places its task where the exit
+leads. That includes the author: its terminal ends at its handoff, with no wait.
+For dispatch and landing, a role whose newest run named an exit or closed is
+settled whatever its pane reports (`scopeRoster`): foreman's run record decides,
+because a harness can keep reporting `working` after its run ended.
+
+**A correction round resumes the author's session in a new terminal.** The
+reviewer keeps its slot, so the author needs another one. If the fleet is full,
+`foreman correct` refuses the round and the reviewer returns the task with its
+findings. With one slot, the reviewer itself holds the only slot.
+
+The author's terminal is gone, so the harness session carries its context.
+Each author run stores its session id (`runs.session`). Foreman assigns it at
+spawn for claude (`--session-id`). For opencode, codex and cursor-agent the
+harness picks the id, and settle reads it from the harness's session store
+(`Fleet.sessionOf`, `locateSession`) before it ends the terminal; that read picks
+the newest session in the worktree, a heuristic. `foreman correct` then starts the
+round with the harness's resume flag (`--resume`, `codex resume`, `--session`).
+A harness whose id could not be read starts the round fresh: the prompt carries
+the findings and tells the author to read `git log`, `git diff` and the task log.
+Only claude's resume is proven by hand; the others' flags come from their `--help`.
+While a round runs, settle judges the round author's pane, not the reviewer's, for
+stall, wall and vanish (`roleAtWork`).
 
 Ending a task's last terminal is the intended end of that. The worktree and its
 uncommitted edits outlive it, and `Fleet.open` re-adopts them.

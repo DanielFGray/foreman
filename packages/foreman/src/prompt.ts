@@ -441,3 +441,29 @@ const whereTo = (exit: Exit): string => {
       ? `the task returns to the queue${charge}.`
       : `the task goes to ${exit.to}${charge}.`;
 };
+
+/**
+ * The message that starts a correction round: the reviewer's findings for the
+ * lap's author, which resumes its own session or, when the harness gave no
+ * session to resume, starts fresh and must read what the first author left.
+ */
+export const roundPrompt = (input: {
+  readonly task: string;
+  readonly findings: string;
+  /** The exit the author named at its handoff; it names it again when the fix is done. */
+  readonly exit: string;
+  readonly resumed: boolean;
+}): string =>
+  [
+    "A reviewer read your work and sent you mechanical findings to fix:",
+    "",
+    input.findings.trim(),
+    "",
+    ...(input.resumed
+      ? []
+      : [
+          `You start without the earlier session. Before you change anything, read \`git log\` and \`git diff\` in this worktree and \`foreman show ${input.task}\` for the task and its log.`,
+          "",
+        ]),
+    `Fix exactly these findings and nothing else, commit, then name your exit again with \`foreman exit ${input.task} ${input.exit}\`. The reviewer waits for it.`,
+  ].join("\n");

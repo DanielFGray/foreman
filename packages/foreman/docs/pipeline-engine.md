@@ -308,18 +308,27 @@ Facts about what a run did come from its row. No label records them.
   `handed-off` or `answered`. Settle maps the ending to an outcome when the run
   closes. Landing sets the lap's author run to `committed`, or to `answered` for
   research.
-- `rounds`: the correction rounds the run received.
+- `rounds`: the correction rounds the run received. A statistic for the model
+  views; the round limit counts the lap's correction runs.
+- `work`: `build`, `research`, `review`, `check`, `land`, or `correction`. A
+  correction run records the author's response to a reviewer. Its exit leaves
+  the task at the review block. Model statistics count this work on the
+  build or research run that started the lap.
+- `session`: the harness session id, for the lap's author. Foreman assigns it at
+  spawn for claude; for the other harnesses it is read from the harness's
+  session store at the handoff.
 
 ### The lap
 
-A **lap** is the task's latest author run and every run after it. The review
-facts read only the current lap:
+A **lap** starts at the latest build or research run and includes every run
+after it. The review facts read only the current lap:
 
 - `reviewedBy`: the lap's open review run.
 - `reviewFailedBy`: the lap's review runs that ended with no verdict.
-- `authoredBy`: the rung of the task's latest author run.
+- `authoredBy`: the rung of the run that started the lap.
 
-A new author run starts a new lap, so the last lap's reviews fall out of scope.
+A new build or research run starts a new lap, so the last lap's reviews fall
+out of scope.
 No code clears them.
 
 ### The verdict
@@ -345,9 +354,10 @@ remains to take it.
 - Dispatch a reviewer: open a review run with `commit` set to the branch tip.
 - A spawn that fails deletes the open run in the same transaction that releases
   the task. The agent never ran, so the run never happened.
-- A correction round (`foreman correct`) adds one to the `rounds` of the lap's
-  author run. That run has usually closed `handed-off`, because the author's work
-  is in review.
+- A correction round (`foreman correct`) opens an author run with work
+  `correction` in a new terminal that resumes the lap's author session, and adds
+  one to the `rounds` statistic of the lap's author run. The reviewer's run stays
+  open.
 - Settle closes the run and keeps the agent's ending if the agent wrote one.
   Otherwise settle writes its own. An author run that hands off records the tip
   as `commit`.

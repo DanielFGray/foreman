@@ -14,28 +14,53 @@ interface Runs {
   readonly runs: ReadonlyArray<Run>;
 }
 
-/** The runs of the current lap, oldest first. */
+/** Whether a run is a correction round: the lap's author answering a reviewer's findings. */
+export const isRound = (run: Run): boolean => run.work === "correction";
+
+/**
+ * The runs of the current lap, oldest first. A correction round belongs to the
+ * lap it answers and starts none, so the reviewer it was sent by stays in it.
+ */
 export const lapOf = ({ runs }: Runs): ReadonlyArray<Run> => {
-  const start = runs.findLastIndex((run) => run.role === "author");
+  const start = runs.findLastIndex((run) => run.role === "author" && !isRound(run));
   return start < 0 ? runs : runs.slice(start);
 };
 
-/** The rung of the task's latest author run: who authored its branch. Empty before any author ran. */
-const lastAuthor = (task: Runs): Option.Option<Run> =>
-  Option.fromNullishOr(task.runs.findLast((run) => run.role === "author"));
+/** The run that started the current lap: who authored its branch. Empty before any author ran. */
+export const lapAuthor = (task: Runs): Option.Option<Run> =>
+  Option.fromNullishOr(task.runs.findLast((run) => run.role === "author" && !isRound(run)));
 
 export const authoredBy = (task: Runs): string | undefined =>
-  lastAuthor(task).pipe(
+  lapAuthor(task).pipe(
     Option.flatMap((run) => run.rung),
     Option.getOrUndefined,
   );
 
-/** The correction rounds the current author has been sent. */
-export const roundsOf = (task: Runs): number =>
-  lastAuthor(task).pipe(
-    Option.flatMap((run) => run.rounds),
-    Option.getOrElse(() => 0),
-  );
+/**
+ * Rounds a review allows: an author that cannot act on clear mechanical
+ * findings by then is telling the reviewer its rung is too low, and only a
+ * returned task records that.
+ */
+export const MAX_ROUNDS = 2;
+
+/** The correction rounds the current author has been sent: the lap's correction runs. */
+export const roundsOf = (task: Runs): number => lapOf(task).filter(isRound).length;
+
+/**
+ * The role of the agent run at work: the newest open agent run's, which is the
+ * author's while it answers a correction round the open reviewer sent. With no
+ * run open, the reviewer when the lap has one, else the author.
+ */
+export const roleAtWork = (task: Runs): "author" | "review" => {
+  const open = task.runs.findLast((run) => run.open && run.role !== "check");
+  return open === undefined
+    ? reviewedBy(task) === undefined
+      ? "author"
+      : "review"
+    : open.role === "review"
+      ? "review"
+      : "author";
+};
 
 /** The name of the lap's open review run: the reviewer that owns the task now. */
 export const reviewedBy = (task: Runs): string | undefined =>
@@ -61,9 +86,13 @@ export const reviewFailedBy = (task: Runs): ReadonlyArray<string> =>
     run.role === "review" && Option.contains(run.ending, "stopped") ? Option.toArray(run.rung) : [],
   );
 
-/** The lap's last run that named an exit: the one that placed the task where it is. */
+/**
+ * The lap's last run that named an exit: the one that placed the task where it
+ * is. A correction round's exit places nothing: the task stays where the open
+ * review has it.
+ */
 export const lastExit = (task: Runs): Run | undefined =>
-  lapOf(task).findLast((run) => Option.exists(run.ending, isExit));
+  lapOf(task).findLast((run) => !isRound(run) && Option.exists(run.ending, isExit));
 
 /**
  * Whether the lap's last exit is a review verdict named on `tip`: a verdict

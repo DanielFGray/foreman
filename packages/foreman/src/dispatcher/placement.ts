@@ -1,5 +1,5 @@
-import { DateTime, Option } from "effect";
-import { authoredBy, authorClaim, directBase } from "../lap.ts";
+import { Option } from "effect";
+import { authorClaim, directBase } from "../lap.ts";
 import { labelFor, type Worker } from "../fleet.ts";
 import {
   type AgentNode,
@@ -129,14 +129,20 @@ export const noSeatLeft = (role: AgentNode["role"]): string =>
 export const isBusy = (worker: Worker): boolean =>
   worker.state === "working" || worker.state === "blocked";
 
+/** The agents a worker still has: every role's pane that has not ended. */
+export const liveAgents = (worker: Worker): number =>
+  [...worker.roles.values()].filter((pane) => pane.state !== "gone").length;
+
 /**
  * Slots the policy leaves for one more agent: the tick fills them, and
- * `foreman dispatch` refuses when none is left.
+ * `foreman dispatch` refuses when none is left. A slot is a live agent, busy
+ * or idle at its prompt: it holds its model's memory either way.
  */
 export const freeSlots = (reading: {
   readonly workers: ReadonlyArray<Worker>;
   readonly policy: Policy;
-}): number => reading.policy.slots - reading.workers.filter(isBusy).length;
+}): number =>
+  reading.policy.slots - reading.workers.reduce((live, worker) => live + liveAgents(worker), 0);
 
 export const runningPipeline = (
   pipelines: ReadonlyMap<string, ProjectPipeline>,
@@ -285,21 +291,6 @@ export const endedAt = (pipeline: Pipeline, task: Item): boolean => {
   const placement = place(pipeline, factsOf(task, pipeline));
   return placement._tag === "At" && placement.node.kind === "agent" && placement.state === "ended";
 };
-
-/**
- * Whether an author that handed off has waited too long to be worth keeping.
- *
- * Its pane outlives the handoff so a reviewer can send one mechanical finding
- * back to the session that holds the context, but that is a second resident
- * model per task in review, and a review backlog would otherwise keep one for
- * every task in it. Past the window foreman closes the pane and the reviewer
- * loses the option.
- *
- * The handoff is the last thing written to the task, so the wait is derivable
- * from the store and foreman still counts nothing of its own.
- */
-export const handoffExpired = (task: Item, cutoff: DateTime.Utc): boolean =>
-  DateTime.isLessThan(DateTime.fromDateUnsafe(task.lastActivityAt), cutoff);
 
 /**
  * A finished branch foreman may merge on this tick.

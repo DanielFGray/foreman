@@ -22,6 +22,7 @@ import { TestClock } from "effect/testing";
 import { publishedOf } from "./published.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Command } from "effect/cli";
+import { subcommands } from "./commands.ts";
 import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
 import { projectRemove } from "./project-command.ts";
@@ -62,7 +63,15 @@ import {
 } from "./repository.ts";
 import type { Ending, NewRunInput, Role, RunRecord } from "tasks";
 import { authoredBy, reviewFailedBy } from "./lap.ts";
-import { authorRun, authorDone, charged, reviewRun, stoppedRun, withRuns } from "./task-fixture.ts";
+import {
+  authorRun,
+  authorDone,
+  charged,
+  reviewRun,
+  roundRun,
+  stoppedRun,
+  withRuns,
+} from "./task-fixture.ts";
 import { authorFor, type Ladder } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
 import { pipelineCommand } from "./pipeline-command.ts";
@@ -127,7 +136,6 @@ const testSettings = () =>
     debounce: 200,
     minGap: 1000,
     staleAfter: 24,
-    coachWindow: 60,
     stallGrace: 5,
     landedWindow: 7,
     attemptsPerLevel: 2,
@@ -206,6 +214,10 @@ class World {
   readonly closed: string[] = [];
   readonly stopped: Array<[string, string]> = [];
   readonly spawned: Array<[string, string]> = [];
+  /** The session each spawn resumed or was given, in spawn order. */
+  readonly spawnSessions: Array<{ resume: string | undefined; session: string | undefined }> = [];
+  /** The harness session id a worker's live author reports (`Fleet.sessionOf`). */
+  readonly sessions = new Map<string, string>();
   /** Tasks whose next spawn fails, as when a harness will not start. */
   readonly spawnFails = new Set<string>();
   /** Work-queue ids whose lookup fails, as one tracker that cannot answer for an entry. */
@@ -377,13 +389,21 @@ class World {
       ),
     spawn: (
       target: Worker,
-      options: { role: AgentRole; kind: string; model: string | undefined; prompt: string },
+      options: {
+        role: AgentRole;
+        kind: string;
+        model: string | undefined;
+        prompt: string;
+        resume?: string | undefined;
+        session?: string | undefined;
+      },
     ) =>
       this.spawnFails.has(target.task)
         ? Effect.fail(new FleetError({ operation: "spawn", detail: "harness would not start" }))
         : this.write("fleet.spawn", () => {
             this.spawned.push([target.task, options.role]);
             this.prompts.push(options.prompt);
+            this.spawnSessions.push({ resume: options.resume, session: options.session });
             const roles = new Map(target.roles).set(options.role, {
               state: "working",
               since: undefined,
@@ -399,6 +419,8 @@ class World {
     awaitTurn: () => Effect.void,
     focus: () => this.write("fleet.focus", () => undefined),
     preview: (target: Worker) => this.write("fleet.preview", () => `preview-${target.task}`),
+    sessionOf: (target: Worker) =>
+      Effect.succeed(Option.fromNullishOr(this.sessions.get(target.task))),
     say: () => this.write("fleet.say", () => undefined),
     intake: () => this.write("fleet.intake", () => ({ address: "intake", started: true })),
     screen: (target: Worker) =>
@@ -628,6 +650,17 @@ class World {
       return { author: startsOf("author"), review: startsOf("review") };
     }),
     children: () => Effect.succeed([]),
+    recordSession: (id: string, _role: AgentRole, session: string) =>
+      this.write("records.recordSession", () =>
+        this.update(id, (task) => ({
+          ...task,
+          runs: task.runs.map((run, index, all) =>
+            index === all.findLastIndex((r) => r.role === "author" && r.work !== "correction")
+              ? { ...run, session: Option.some(session) }
+              : run,
+          ),
+        })),
+      ),
     countRound: () => this.write("records.countRound", () => 1),
     // A wall comes from the harness's `foreman wall`, never from the dispatcher.
     recordWall: () => Effect.die("the dispatcher does not record walls"),
@@ -850,6 +883,8 @@ class World {
           id: opened,
           task: id,
           role: run.work === "review" ? "review" : "author",
+          work: run.work,
+          session: Option.fromNullishOr(run.session),
           rung: Option.fromNullishOr(run.rung),
           node: Option.some(run.node),
           commit: Option.fromNullishOr(run.commit),
@@ -1363,6 +1398,10 @@ describe("Dispatcher tick", () => {
       tip: "c1",
     });
 
+    // Tick 1 closes the run, tick 2 ends the spent author terminal (a live agent
+    // holds its slot), tick 3 seats the reviewer in the freed slot.
+    await tick(world);
+    await tick(world);
     await tick(world);
 
     expect(world.tasks.get(task.id)?.runs).toMatchObject([
@@ -1388,11 +1427,11 @@ describe("Dispatcher tick", () => {
     expect(world.tasks.get(task.id)?.runs).toMatchObject([{ open: true, ending: Option.none() }]);
   });
 
-  test("an author waiting for its review keeps its pane for the coach window, then it is ended", async () => {
+  test("an author waiting for its review is ended at its handoff, though its review waits for a slot", async () => {
     // The one slot is busy with another author, so the review cannot start and
     // the handed-off author waits at its review gate.
     usePolicy({ slots: 1, fallback: 0 });
-    const id = "ts-coached";
+    const id = "ts-handed-off";
     const busy = "ts-busy";
     const world = new World(
       item(id, "in_progress", [], "test", [
@@ -1410,16 +1449,12 @@ describe("Dispatcher tick", () => {
       tip: "c1",
     });
 
+    // Tick 1 closes the run at the handoff; tick 2 ends the spent terminal.
     await tick(world);
-    expect(world.stopped).toEqual([]);
+    await tick(world);
 
-    // The coach window is 60 minutes in the test settings.
-    world.tasks.set(id, {
-      ...world.tasks.get(id)!,
-      lastActivityAt: new Date(Date.now() - 61 * 60_000),
-    });
-    await tick(world);
     expect(world.stopped).toEqual([[id, "author"]]);
+    expect(world.spawned).toEqual([]);
   });
 
   test("returns a review handoff with no commit to the queue", async () => {
@@ -1615,6 +1650,8 @@ describe("Dispatcher tick", () => {
       tip: "c2",
     });
 
+    // The first tick ends the settled review terminal that held the slot.
+    await tick(world);
     await tick(world);
 
     expect(world.merged).toEqual([]);
@@ -2217,6 +2254,8 @@ describe("Dispatcher tick", () => {
       });
       expect((await exit(world, task.id, "done"))._tag).toBe("Named");
       world.workers.set(task.id, worker(task.id, "author", "settled"));
+      await tick(world);
+      // The settled author pane holds its slot for one tick after the handoff.
       await tick(world);
 
       expect(world.spawned).toEqual([
@@ -3811,6 +3850,77 @@ describe("a usage wall", () => {
     );
   });
 
+  /** A correction round in flight: the reviewer's run is open and its pane works; the round's author is `state`. */
+  const roundInFlight = (id: string, authorSince: number) => {
+    const task = item(id, "in_progress", [], "test", [
+      authorRun("free", { open: false, ending: "done", commit: "c1" }),
+      reviewRun("free", { commit: "c1" }),
+      roundRun("free"),
+    ]);
+    const world = new World(task);
+    world.workers.set(id, {
+      ...worker(id, "author", "settled"),
+      repository: "/build/test",
+      roles: new Map([
+        ["author", { state: "settled", since: authorSince }],
+        ["review", { state: "working", since: undefined }],
+      ]),
+    });
+    world.branches.set(`foreman/${id}`, {
+      branch: `foreman/${id}`,
+      merged: false,
+      empty: false,
+      stale: undefined,
+      tip: "c1",
+    });
+    world.screens.set(id, "all done\n  ctrl+p commands");
+    return world;
+  };
+
+  test("a round's author idle past the stall grace ends the round, though the reviewer's pane works", async () => {
+    const world = roundInFlight("ts-round-stalled", Date.now() - 10 * 60_000);
+
+    await tick(world);
+
+    const runs = world.tasks.get("ts-round-stalled")!.runs;
+    expect(world.stopped).toContainEqual(["ts-round-stalled", "author"]);
+    expect(world.stopped).toContainEqual(["ts-round-stalled", "review"]);
+    expect(runs.find((run) => run.work === "correction")?.open).toBe(false);
+    expect(runs.find((run) => run.role === "review")?.open).toBe(false);
+  });
+
+  test("a round's author idle within the stall grace is left alone", async () => {
+    const world = roundInFlight("ts-round-quiet", Date.now() - 60_000);
+
+    await tick(world);
+
+    expect(world.stopped).toEqual([]);
+    expect(world.tasks.get("ts-round-quiet")!.runs.filter((run) => run.open)).toHaveLength(2);
+  });
+
+  test("a wall the round's author reported ends the round walled, with the reviewer's pane working", async () => {
+    const world = roundInFlight("ts-round-walled", Date.now() - 60_000);
+    const task = world.tasks.get("ts-round-walled")!;
+    world.tasks.set("ts-round-walled", {
+      ...task,
+      runs: task.runs.map((run) =>
+        run.work === "correction"
+          ? { ...run, wall: Option.some("provider.free-limit: Free usage limit reached") }
+          : run,
+      ),
+    });
+
+    await tick(world);
+
+    const runs = world.tasks.get("ts-round-walled")!.runs;
+    expect(runs.find((run) => run.work === "correction")).toMatchObject({
+      open: false,
+      ending: Option.some("walled"),
+    });
+    expect(runs.find((run) => run.role === "review")?.open).toBe(false);
+    expect(world.stopped).toContainEqual(["ts-round-walled", "review"]);
+  });
+
   test("past the stall grace an author whose exits are wired to nothing is still stopped", async () => {
     writeFileSync(
       join(policies, "pipelines.json"),
@@ -4243,55 +4353,211 @@ describe("a route's workspace blocks", () => {
     );
   });
 
-  test("an author naming an exit after a correction round leaves the review run open, and the approval after it lands with no new author", async () => {
-    const task = item("ts-round-open", "open", []);
-    const world = new World(task);
-    const pane = (role: "author" | "review", state: WorkerState) => {
-      const current = world.workers.get(task.id)!;
-      const roles = new Map(current.roles).set(role, { state, since: undefined });
-      world.workers.set(task.id, { ...current, roles });
-    };
+  /** The author's and the reviewer's panes of a task, each set to a state. */
+  const panes = (world: World, id: string, states: Partial<Record<AgentRole, WorkerState>>) => {
+    const current = world.workers.get(id)!;
+    const roles = new Map(current.roles);
+    for (const [role, state] of Object.entries(states)) {
+      roles.set(role as AgentRole, { state: state as WorkerState, since: undefined });
+    }
+    world.workers.set(id, { ...current, roles });
+  };
+  const correct = (world: World, id: string, text: string) =>
+    Effect.runPromise(
+      Dispatcher.use((dispatcher) => dispatcher.correct(id, text)).pipe(
+        Effect.provide(layerFor(world)),
+      ),
+    );
 
+  /** A task under review: the author handed off c1, the reviewer's terminal works. */
+  const underReview = async (id: string, slots = 2) => {
+    usePolicy({ ...ALLOWED, slots });
+    const world = new World(item(id, "open", []));
     await tick(world);
-    onBranch(world, task.id)();
-    await exit(world, task.id, "done");
-    settled(world, task.id, "author");
+    onBranch(world, id)();
+    world.sessions.set(id, "session-1");
+    await exit(world, id, "done");
+    settled(world, id, "author");
     await tick(world);
     await tick(world);
-    expect(world.spawned.at(-1)).toEqual([task.id, "review"]);
+    await tick(world);
+    expect(world.spawned.at(-1)).toEqual([id, "review"]);
+    return world;
+  };
 
-    // The reviewer sends one round: the author's pane works, commits, and goes idle.
-    pane("author", "working");
-    await tick(world);
-    world.branches.set(`foreman/${task.id}`, {
-      ...world.branches.get(`foreman/${task.id}`)!,
-      tip: "c2",
+  test("the author's terminal ends at its handoff, and its session id is kept for a round", async () => {
+    const world = await underReview("ts-handoff-ends");
+
+    expect(world.stopped).toContainEqual(["ts-handoff-ends", "author"]);
+    expect(authorRuns(world, "ts-handoff-ends")[0]?.session).toEqual(Option.some("session-1"));
+  });
+
+  test("a correction round is an author run of its own that resumes the author's session, and the review run stays open", async () => {
+    const id = "ts-round-open";
+    const world = await underReview(id);
+
+    const review = world.tasks.get(id)!.runs.find((run) => run.role === "review")!;
+    expect(review.open).toBe(true);
+    expect(await exit(world, id, "returned", "author")).toEqual({ _tag: "NoRun" });
+    expect(world.tasks.get(id)!.runs.find((run) => run.role === "review")).toEqual(review);
+
+    expect(await correct(world, id, "rename the helper")).toEqual({
+      _tag: "Started",
+      fresh: false,
     });
-    pane("author", "settled");
-    // The author answers the round by naming an exit; its run closed at its
-    // first one, so the reviewer's open run is not its to end.
-    expect(await exit(world, task.id, "returned", "author")).toEqual({ _tag: "NoRun" });
-    await tick(world);
-    await tick(world);
-    await tick(world);
-
-    const reviews = () => world.tasks.get(task.id)?.runs.filter((run) => run.role === "review");
-    expect(reviews()?.map((run) => run.open)).toEqual([true]);
-    expect(world.tasks.get(task.id)?.charges).toEqual([]);
-    expect(authorRuns(world, task.id)).toHaveLength(1);
-    expect(world.spawned).toEqual([
-      [task.id, "author"],
-      [task.id, "review"],
+    expect(world.spawned.at(-1)).toEqual([id, "author"]);
+    expect(world.spawnSessions.at(-1)?.resume).toBe("session-1");
+    expect(world.prompts.at(-1)).toContain("rename the helper");
+    const runs = world.tasks.get(id)!.runs;
+    expect(runs.filter((run) => run.work === "correction")).toMatchObject([
+      { role: "author", open: true },
     ]);
+    expect(runs.filter((run) => run.role === "review").map((run) => run.open)).toEqual([true]);
 
-    await exit(world, task.id, "approved", "review");
-    pane("review", "settled");
+    // The round's author fixes, commits and names its exit; the reviewer's run is not its to end.
+    world.branches.set(`foreman/${id}`, { ...world.branches.get(`foreman/${id}`)!, tip: "c2" });
+    expect((await exit(world, id, "done", "author"))._tag).toBe("Named");
+    panes(world, id, { author: "settled" });
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    const after = world.tasks.get(id)!;
+    expect(after.runs.filter((run) => run.work === "correction")).toMatchObject([{ open: false }]);
+    expect(after.runs.filter((run) => run.role === "review").map((run) => run.open)).toEqual([
+      true,
+    ]);
+    expect(after.charges).toEqual([]);
+    expect(world.spawned.filter(([, role]) => role === "author")).toHaveLength(2);
+
+    // The reviewer approves the tip the round left, and the task lands without a new author.
+    await exit(world, id, "approved", "review");
+    panes(world, id, { review: "settled" });
     await tick(world);
     await tick(world);
 
     expect(world.merged).toEqual(["c2"]);
-    expect(world.tasks.get(task.id)?.status).toBe("done");
-    expect(authorRuns(world, task.id)).toHaveLength(1);
+    expect(world.tasks.get(id)?.status).toBe("done");
+  });
+
+  test("a harness with no session to resume starts the round fresh, told to read the worktree", async () => {
+    const id = "ts-round-fresh";
+    usePolicy({ ...ALLOWED, slots: 2 });
+    const world = new World(item(id, "open", []));
+    await tick(world);
+    onBranch(world, id)();
+    await exit(world, id, "done");
+    settled(world, id, "author");
+    await tick(world);
+    await tick(world);
+    await tick(world);
+
+    expect(await correct(world, id, "fix it")).toEqual({ _tag: "Started", fresh: true });
+    expect(world.spawnSessions.at(-1)?.resume).toBeUndefined();
+    expect(world.prompts.at(-1)).toContain("git log");
+  });
+
+  /** The round's author fixes, commits and names its exit; its pane settles and settle ends it. */
+  const finishRound = async (world: World, id: string, tip: string) => {
+    world.branches.set(`foreman/${id}`, { ...world.branches.get(`foreman/${id}`)!, tip });
+    await exit(world, id, "done", "author");
+    panes(world, id, { author: "settled" });
+    await tick(world);
+    await tick(world);
+  };
+
+  test("a second round waits for the first to end, and a third is refused", async () => {
+    const id = "ts-round-limit";
+    const world = await underReview(id);
+
+    expect((await correct(world, id, "one"))._tag).toBe("Started");
+    expect(await correct(world, id, "again")).toEqual({ _tag: "RoundOpen" });
+    await finishRound(world, id, "c2");
+    expect((await correct(world, id, "two"))._tag).toBe("Started");
+    await finishRound(world, id, "c3");
+    expect(await correct(world, id, "three")).toEqual({ _tag: "Limit", max: 2 });
+  });
+
+  test("the round's author terminal is ended after its exit, as the first one was", async () => {
+    const id = "ts-round-ends";
+    const world = await underReview(id);
+    await correct(world, id, "one");
+    await finishRound(world, id, "c2");
+
+    expect(world.stopped.filter(([, role]) => role === "author")).toHaveLength(2);
+  });
+
+  test("a reviewer's exit while the round runs waits for the round: nothing lands, and the task goes back once the round ends", async () => {
+    const id = "ts-round-reviewer-first";
+    const world = await underReview(id);
+    await correct(world, id, "one");
+
+    await exit(world, id, "returned", "review");
+    panes(world, id, { review: "settled" });
+    await tick(world);
+    await tick(world);
+
+    expect(world.merged).toEqual([]);
+    expect(world.spawned.filter(([, role]) => role === "author")).toHaveLength(2);
+
+    await finishRound(world, id, "c2");
+    await tick(world);
+    await tick(world);
+
+    const runs = world.tasks.get(id)!.runs;
+    expect(runs.some((run) => run.open && run.role === "review")).toBe(false);
+    expect(runs.some((run) => run.work === "correction" && run.open)).toBe(false);
+    expect(world.merged).toEqual([]);
+  });
+
+  test("foreman correct refuses a full fleet and the reviewer can return the task", async () => {
+    const id = "ts-round-full";
+    const world = await underReview(id, 1);
+    const cli = Command.make("foreman").pipe(Command.withSubcommands(subcommands(layerFor(world))));
+    await expect(
+      Effect.runPromise(
+        Command.runWith(cli, { version: "test" })(["correct", id, "rename the helper"]).pipe(
+          Effect.provide(BunServices.layer),
+        ),
+      ),
+    ).rejects.toThrow(
+      `no free slot for a correction round; return the task with foreman exit ${id} returned`,
+    );
+    expect(world.spawned).toEqual([
+      [id, "author"],
+      [id, "review"],
+    ]);
+    expect(world.tasks.get(id)!.runs.some((run) => run.work === "correction")).toBe(false);
+    expect((await exit(world, id, "returned", "review"))._tag).toBe("Named");
+  });
+
+  test("a round's author whose pane vanished ends the round", async () => {
+    const id = "ts-round-vanished";
+    const world = await underReview(id);
+    const printed: Array<string> = [];
+    const cli = Command.make("foreman").pipe(Command.withSubcommands(subcommands(layerFor(world))));
+    await Effect.runPromise(
+      Command.runWith(cli, { version: "test" })(["correct", id, "rename the helper"]).pipe(
+        Effect.provideService(Console.Console, {
+          ...console,
+          log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),
+        }),
+        Effect.provide(BunServices.layer),
+      ),
+    );
+    expect(printed).toContain(`${id}: round sent; run foreman wait ${id} --role author`);
+    const current = world.workers.get(id)!;
+    const roles = new Map(current.roles);
+    roles.delete("author");
+    world.workers.set(id, { ...current, roles });
+    await tick(world);
+    await tick(world);
+
+    const runs = world.tasks.get(id)!.runs;
+    expect(runs.some((run) => run.work === "correction" && run.open)).toBe(false);
+    expect(runs.some((run) => run.role === "review" && run.open)).toBe(false);
+    expect(world.stopped).toContainEqual([id, "review"]);
+    expect(world.tasks.get(id)!.parked).toBeUndefined();
   });
 
   test("a landing whose completion failed after its records is completed by the next landing", async () => {
@@ -5024,6 +5290,8 @@ describe("a reviewer that stops without naming an exit, and one that names retur
     await exitNamed("returned");
     expect(world.tasks.get(id)?.status).toBe("in_progress");
     settle("review");
+    // The settled review terminal holds the slot until a tick ends it.
+    await tick(world);
     await tick(world);
     expect(failuresOf(world.tasks.get(id)!)).toContain("low");
     expect(world.spawned.at(-1)).toEqual([id, "author"]);
@@ -5084,9 +5352,10 @@ describe("a reviewer that stops without naming an exit, and one that names retur
       expect(world.tasks.get(id)?.status).toBe("in_progress");
       settle("review");
       await tick(world);
+      await tick(world);
 
       expect(failuresOf(world.tasks.get(id)!)).toContain("low");
-      // The wire leads back to the author, so the same tick dispatches the next
+      // The wire leads back to the author, so the next tick dispatches the next
       // author a rung up, with no trip through the queue.
       expect(world.spawned.at(-1)).toEqual([id, "author"]);
       expect(authoredBy(world.tasks.get(id)!)).toBe("mid");
@@ -5238,6 +5507,8 @@ describe("a drawn pipeline", () => {
   test("a returned review dispatches its next author past the last lap's idle panes", async () => {
     const world = returnedWithIdlePanes("ts-granted");
 
+    // The first tick ends the idle panes, which hold the slot until they are gone.
+    await tick(world);
     await tick(world);
 
     expect(world.spawned).toEqual([["ts-granted", "author"]]);

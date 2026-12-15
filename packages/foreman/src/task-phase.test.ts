@@ -8,7 +8,6 @@ const input = (overrides: Partial<TaskPhaseInput> = {}): TaskPhaseInput => ({
   attached: false,
   committed: false,
   holdsWork: false,
-  handoffExpired: false,
   underReview: false,
   stalled: true,
   ...overrides,
@@ -41,7 +40,6 @@ describe("task phases", () => {
   test("keeps blocked and waiting work untouched", () => {
     expect(phaseOf(input({ worker: "blocked" }))).toBe("Blocked");
     expect(phaseOf(input({ underReview: true }))).toBe("ReviewWaiting");
-    expect(phaseOf(input({ underReview: true, handoffExpired: true }))).toBe("ReviewExpired");
   });
 
   test("distinguishes stopped review, residue, and a stopped author", () => {
@@ -53,7 +51,7 @@ describe("task phases", () => {
   test("leaves an agent idle within the stall grace for the operator to steer", () => {
     expect(phaseOf(input({ stalled: false }))).toBe("Idle");
     expect(phaseOf(input({ stalled: false, underReview: true, reviewer: "claude" }))).toBe("Idle");
-    // A handed-off author waits out the coach window, not the stall grace.
+    // A handed-off author waits for its reviewer, not the stall grace.
     expect(phaseOf(input({ stalled: false, underReview: true }))).toBe("ReviewWaiting");
   });
 });

@@ -14,7 +14,6 @@ export interface TaskPhaseInput {
   readonly attached: boolean;
   readonly committed: boolean;
   readonly holdsWork: boolean;
-  readonly handoffExpired: boolean;
   /**
    * Placement puts the task past the author's running turn: at review, land,
    * done, or an author that named its exit.
@@ -43,7 +42,6 @@ export const TaskPhase = Schema.Literals([
   "VanishedEmpty",
   "Blocked",
   "ReviewWaiting",
-  "ReviewExpired",
   "ReviewStopped",
   "Residue",
   "AuthorStopped",
@@ -74,7 +72,7 @@ export const phaseOf = (input: TaskPhaseInput): TaskPhase => {
 
   if (input.underReview) {
     if (input.reviewer === undefined) {
-      return input.handoffExpired ? "ReviewExpired" : "ReviewWaiting";
+      return "ReviewWaiting";
     }
     return input.stalled ? "ReviewStopped" : "Idle";
   }

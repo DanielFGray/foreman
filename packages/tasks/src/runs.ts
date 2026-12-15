@@ -15,7 +15,7 @@ import {
   unrecordedCommits,
   writeRange,
 } from "./run-commits.ts";
-import { AGENT_WORK, AUTHOR_WORK, DEFECT_KINDS, OUTCOMES, WORK } from "./run-values.ts";
+import { AGENT_WORK, AUTHOR_WORK, DEFECT_KINDS, LAP_WORK, OUTCOMES, WORK } from "./run-values.ts";
 import { Tasks, TaskError } from "./store.ts";
 import { formatGo, parseStored } from "./time.ts";
 
@@ -66,6 +66,8 @@ export const Run = S.Struct({
   id: S.Int,
   task: S.String,
   role: Role,
+  /** What the run did; a `correction` is a round of its lap's author. */
+  work: Work,
   rung: S.Option(S.String),
   node: S.Option(S.String),
   commit: S.Option(S.String),
@@ -77,6 +79,11 @@ export const Run = S.Struct({
   /** Absent while the run is open, and for a run foreman did not settle. */
   ending: S.Option(Ending),
   rounds: S.Option(S.Int),
+  /**
+   * The harness's session id, when known: the session a correction round
+   * resumes. Absent until foreman assigned it at launch or found it at handoff.
+   */
+  session: S.Option(S.String),
   /** A run is open until it closes. */
   open: S.Boolean,
   /** The author run foreman landed when the task completed. */
@@ -118,6 +125,8 @@ export const NewRun = S.Struct({
   base: S.OptionFromOptional(S.String),
   /** Correction rounds already counted; absent for a run that starts new. */
   rounds: S.OptionFromOptional(S.Int),
+  /** The harness session the run starts in or resumes, when foreman chose its id. */
+  session: S.OptionFromOptional(S.String),
   size: S.OptionFromOptional(S.Int),
   evidence: S.OptionFromOptional(S.String),
 });
@@ -230,6 +239,12 @@ export const ExitRecord = S.Struct({
   notes: S.OptionFromOptional(S.String),
   /** The commits an author's exit names, from its fork point to the tip. Absent for a reviewer's exit, which wrote none. */
   range: S.OptionFromOptional(CommitRange),
+  /**
+   * The role of the run the exit is named on, when the caller says. Two agent
+   * runs of different roles can be open at once (a reviewer's, and the
+   * author's answer to its correction round); absent, the newest open run.
+   */
+  role: S.OptionFromOptional(Role),
 });
 export type ExitRecord = typeof ExitRecord.Type;
 export type ExitRecordInput = typeof ExitRecord.Encoded;
@@ -274,18 +289,21 @@ const RunRow = S.Struct({
   started_at: S.OptionFromNullOr(S.String),
   closed_at: S.OptionFromNullOr(S.String),
   wall: S.OptionFromNullOr(S.String),
+  session: S.OptionFromNullOr(S.String),
 });
 
 const runOf = (row: typeof RunRow.Type): Run => ({
   id: row.id,
   task: row.task,
   role: roleOf(row.work),
+  work: row.work,
   rung: row.rung,
   node: row.node,
   commit: row.commit,
   base: row.base,
   ending: row.ending,
   rounds: row.rounds,
+  session: row.session,
   open: Option.isNone(row.closed_at),
   landed: Option.exists(
     row.outcome,
@@ -443,6 +461,24 @@ export class Runs extends Context.Service<Runs>()("Runs", {
     const ofRole = (role: Role) =>
       role === "author" ? sql.in("work", AUTHOR_WORK) : sql`work = ${role}`;
 
+    /**
+     * The run that carries a lap's totals: for an author the run that started
+     * the lap, not a correction round, because a harness reports one session's
+     * totals and the round resumes that session.
+     */
+    const carrying = (role: Role) =>
+      role === "author" ? sql.in("work", LAP_WORK) : sql`work = ${role}`;
+
+    /**
+     * Writes the harness session id of the task's latest run of this role that
+     * carries it, found after the run started (a harness that chooses its own id).
+     */
+    const recordSession = (task: string, role: Role, session: string) =>
+      sql`UPDATE runs SET session = ${session}
+        WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${carrying(role)})`.pipe(
+        Effect.asVoid,
+      );
+
     /** Runs a `run-commits` query on this service's connection. */
     const inStore = <A, E>(query: Effect.Effect<A, E, SqlClient.SqlClient>) =>
       query.pipe(Effect.provideService(SqlClient.SqlClient, sql));
@@ -471,12 +507,12 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         const name = yield* nameOf(run.model);
         const rows = yield* sql`INSERT INTO runs
           (project, task, slice, kind, pool, model, raw_model, rung, node, work, "commit", base, rounds, size,
-           evidence, started_at, closed_at, outcome)
+           evidence, session, started_at, closed_at, outcome)
           VALUES (${run.project}, ${run.task}, ${run.slice}, ${run.kind}, ${run.pool}, ${name.model}, ${name.raw},
                   ${Option.getOrNull(run.rung)}, ${run.node}, ${run.work},
                   ${Option.getOrNull(run.commit)}, ${Option.getOrNull(run.base)},
                   ${Option.getOrNull(run.rounds)}, ${Option.getOrNull(run.size)},
-                  ${Option.getOrNull(run.evidence)}, datetime('now'), NULL, NULL)
+                  ${Option.getOrNull(run.evidence)}, ${Option.getOrNull(run.session)}, datetime('now'), NULL, NULL)
           RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
         const created = yield* Effect.fromOption(Option.fromIterable(rows)).pipe(Effect.orDie);
         return created.id;
@@ -572,7 +608,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
     const addRound = (task: string) =>
       Effect.gen(function* () {
         const rows = yield* sql`UPDATE runs SET rounds = coalesce(rounds, 0) + 1
-          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole("author")})
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${carrying("author")})
           RETURNING rounds`.pipe(Effect.flatMap(rowsOf(RoundsRow)));
         const counted = yield* Option.match(Option.fromIterable(rows), {
           onNone: () =>
@@ -610,7 +646,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
           SET input_tokens = ${usage.input}, output_tokens = ${usage.output},
             reasoning_tokens = ${usage.reasoning}, cache_read_tokens = ${usage.cacheRead},
             cache_write_tokens = ${usage.cacheWrite}, actual_cost_usd = ${usage.costUsd}
-          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)})
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${carrying(role)})
           RETURNING id`;
         if (changed.length === 0)
           return yield* new TaskError({ id: task, detail: `${task} has no ${role} run` });
@@ -632,7 +668,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
           SET ending = ${exit.ending}, "commit" = coalesce(${Option.getOrNull(exit.commit)}, "commit"),
             notes = ${Option.getOrNull(exit.notes)}
           WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
-                        AND work NOT IN ('check', 'land'))
+                        AND ${Option.match(exit.role, { onNone: () => sql`work NOT IN ('check', 'land')`, onSome: ofRole })})
           RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
         const run = changed[0];
         if (run === undefined)
@@ -677,7 +713,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      */
     const landAuthorRun = (task: string, research: boolean) =>
       sql`UPDATE runs SET outcome = ${research ? "answered" : "committed"}
-        WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole("author")})
+        WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${carrying("author")})
           AND closed_at IS NOT NULL`.pipe(Effect.asVoid);
 
     /** The runs of these tasks, oldest first, keyed by task id. A task with none has no entry. */
@@ -686,7 +722,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         const grouped = new Map<string, Array<Run>>();
         if (ids.length === 0) return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
         const rows =
-          yield* sql`SELECT id, task, work, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at, wall
+          yield* sql`SELECT id, task, work, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at, wall, session
           FROM runs WHERE ${sql.in("task", ids)} ORDER BY id`.pipe(Effect.flatMap(rowsOf(RunRow)));
         for (const row of rows) pushTo(grouped, row.task, runOf(row));
         return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
@@ -895,6 +931,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       closeRun,
       deleteOpenRun,
       addRound,
+      recordSession,
       recordWall,
       recordUsage,
       recordExit,

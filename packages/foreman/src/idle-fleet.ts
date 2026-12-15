@@ -17,6 +17,7 @@ export const idleFleet = Layer.succeed(Fleet, {
   spawn: () => idle("spawn"),
   roster: Effect.succeed([]),
   awaitTurn: () => Effect.void,
+  sessionOf: () => Effect.succeedNone,
   say: () => idle("say"),
   screen: () => Effect.succeedNone,
   preview: () => idle("preview"),

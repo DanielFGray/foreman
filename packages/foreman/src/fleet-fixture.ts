@@ -16,6 +16,7 @@ export const callerFleet = (worker: boolean) =>
       spawn: () => Effect.fail(new FleetError({ operation: "spawn", detail: "unused" })),
       roster: Effect.succeed([] as ReadonlyArray<Worker>),
       awaitTurn: () => Effect.void,
+      sessionOf: () => Effect.succeedNone,
       say: () => Effect.void,
       screen: () => Effect.succeedNone,
       preview: () => Effect.succeed("preview"),

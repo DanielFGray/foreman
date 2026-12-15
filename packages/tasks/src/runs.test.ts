@@ -153,6 +153,43 @@ describe("runs", () => {
     expect(counts).toEqual([1, 2, "TaskError"]);
   });
 
+  test("a session id is stored on the run and read back; a correction run carries none of the lap's counters", async () => {
+    const [session, rounds, found] = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        yield* runs.openRun(run({ session: "s-1" }));
+        yield* runs.openRun(run({ work: "correction" }));
+        const count = yield* runs.addRound("ts-1");
+        yield* runs.recordSession("ts-1", "author", "s-2");
+        const all = (yield* runs.runsOf(["ts-1"])).get("ts-1") ?? [];
+        return [all[0]?.session, count, all.map((r) => [r.work, Option.getOrUndefined(r.session)])];
+      }),
+    );
+    // recordSession replaces the session the run opened with.
+    expect(session).toEqual(Option.some("s-2"));
+    expect(rounds).toBe(1);
+    // The session is written on the lap's build run, not on the round.
+    expect(found).toEqual([
+      ["build", "s-2"],
+      ["correction", undefined],
+    ]);
+  });
+
+  test("a correction run counts in no view about models", async () => {
+    const slices = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const sql = yield* SqlClient;
+        const build = yield* runs.openRun(run());
+        yield* runs.closeRun(build, { ending: "done" });
+        const round = yield* runs.openRun(run({ work: "correction" }));
+        yield* runs.closeRun(round, { ending: "done" });
+        return yield* sql.unsafe<{ slices: number }>(`SELECT slices FROM model_summary`);
+      }),
+    );
+    expect(slices.map((row) => row.slices)).toEqual([1]);
+  });
+
   test("an agent ending that is no exit name is refused before it is written, and by the table", async () => {
     const [closed, refused] = await inRuns(
       Effect.gen(function* () {

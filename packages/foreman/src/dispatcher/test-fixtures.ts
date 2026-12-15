@@ -1,5 +1,5 @@
 import { Option } from "effect";
-import { authoredBy, reviewedBy } from "../lap.ts";
+import { authoredBy, reviewedBy, roleAtWork } from "../lap.ts";
 import { authoredOn, reviewRun, withRuns } from "../task-fixture.ts";
 import type { AgentRole, Worker, WorkerState } from "../fleet.ts";
 import type { Item, TaskStatus } from "../records.ts";
@@ -69,7 +69,7 @@ export const worker = (state: WorkerState, id = "ts-123456"): Worker => ({
 export const active = (task: Item, worker: Worker | undefined) => ({
   task,
   worker,
-  kind: reviewedBy(task) ?? authoredBy(task),
+  kind: roleAtWork(task) === "review" ? reviewedBy(task) : authoredBy(task),
 });
 
 export const owned = (
@@ -89,7 +89,7 @@ export const owned = (
       ...worker("gone", id),
       roles: new Map(roles.map((role) => [role, { state: "settled" as const, since: undefined }])),
     },
-    kind: reviewedBy(item) ?? authoredBy(item),
+    kind: roleAtWork(item) === "review" ? reviewedBy(item) : authoredBy(item),
   };
 };
 

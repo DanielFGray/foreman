@@ -340,6 +340,11 @@ export const MIGRATIONS = Migrator.fromRecord({
       yield* sql.unsafe(`CREATE INDEX idx_runs_task ON runs(task)`);
     }),
   ),
+  // A correction round is a run of its own, but the lap's build run carries its
+  // rounds, tokens and outcome: counted as a slice it would double the model's
+  // slices and success rate. `run_identity` leaves it out, as it leaves checks,
+  // and the views are rebuilt around it.
+  "0022_rounds_are_no_slices": withViewsRebuilt(Effect.void),
 });
 
 /**
@@ -749,7 +754,7 @@ const REGISTRY = [
   FROM runs t
   LEFT JOIN pool_aliases pa ON pa.alias = t.pool
   LEFT JOIN aliases a ON a.alias = t.model
-  WHERE t.closed_at IS NOT NULL AND t.work NOT IN ('check', 'land')`,
+  WHERE t.closed_at IS NOT NULL AND t.work NOT IN ('check', 'land', 'correction')`,
   `CREATE VIEW run_cost AS
   SELECT t.id, t.project, t.task, t.cmodel AS model, t.active_minutes,
          t.input_tokens + coalesce(t.cache_read_tokens, 0) + coalesce(t.cache_write_tokens, 0) + t.output_tokens AS total_tokens,

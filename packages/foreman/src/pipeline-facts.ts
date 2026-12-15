@@ -1,5 +1,6 @@
 import { Option } from "effect";
 import { isExit, type Run } from "tasks";
+import { isRound } from "./lap.ts";
 import { attemptsOf, failuresOf, type Item, valueOf } from "./records.ts";
 import { exitAt, type Facts, type NamedExit, type Pipeline, QUEUE } from "./pipeline.ts";
 
@@ -18,7 +19,7 @@ export const factsOf = (
   pipeline: Pipeline,
 ): Facts => {
   const open = item.runs.findLast((run) => run.open && run.role !== "check");
-  const exits = item.runs.flatMap((run) => namedBy(run, pipeline));
+  const exits = item.runs.flatMap((run) => (isRound(run) ? [] : namedBy(run, pipeline)));
   return {
     status: item.status,
     priority: item.priority,
