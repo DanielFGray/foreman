@@ -18,16 +18,18 @@ is ready may fallback fill up to `policy.fallback` slots from the top of the
 task list, and only while the allowance gate says quota is spare. The task
 list itself grants nothing.
 
-The plan takes tasks with the fewest work blocks left first, then the work
-queue order, then fallback, and passes over each task a hold on its route does
-not permit (its checkout is dirty, a project is paused, a review branch
-conflicts). Which tasks may run at once is what `tasks ready` returns, so the
-plan's blockers decide it, and restating that here would be a second, weaker
-copy of the dependency graph.
+The plan takes continuing work near the end of its pipeline first (fewest work
+blocks left), then new work: the work queue in the operator's order, then
+fallback in the task list's score order. It passes over each task a hold on its
+route does not permit (its checkout is dirty, a project is paused, a review
+branch conflicts). Which tasks may run at once is what `tasks ready` returns,
+so the plan's blockers decide it, and restating that here would be a second,
+weaker copy of the dependency graph.
 
 When a task closes or is canceled, or an entry is gone from the tracker, the
-dispatcher drops its work-queue entry. That is its only policy write, beside
-dropping a drained project's registration, and keeps no count.
+dispatcher drops its work-queue entry. An entry the tracker cannot answer for
+is kept: an unreadable grant is not a finished one. That is its only policy
+write, beside dropping a drained project's registration, and keeps no count.
 
 Foreman keeps two things in process, each in a `Ref`: how a dispatch attempt
 failed, and why a task's last landing attempt was held. A hold's reason lasts
@@ -57,12 +59,13 @@ delay, never correctness.
 ## Order inside a tick
 
 Settle (it lands, then runs checks), tidy, reclaim, recover, fire schedules,
-then fill — and **the work nearest the end is filled first**: the fewest
-work blocks left, then queued work in the operator's order, then fallback. In an
-author, review, land pipeline that is landings, then reviews, then new work. A
-task awaiting review is nearly finished and is blocking whatever depends on it,
-whereas an unclaimed task has not started costing anything. Filling slots with
-new work while reviews pile up grows a permanent tail of almost-done tasks.
+then fill — and **continuing work nearest the end is filled first**: the fewest
+work blocks left among tasks already under way (landings, reviews, a returned
+task's next block), then queued work in the operator's order, then fallback in
+the task list's score order. A task awaiting review is nearly finished and is
+blocking whatever depends on it, whereas an unclaimed task has not started
+costing anything. Filling slots with new work while reviews pile up grows a
+permanent tail of almost-done tasks.
 
 ## Schedules
 

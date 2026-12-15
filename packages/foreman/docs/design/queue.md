@@ -10,8 +10,10 @@ ids. A task entry is that task. An epic entry expands to its ready tasks in
 score order, at the epic's place in the operator's order. An entry leaves the
 queue when its task or epic is `done` or `canceled`, or is gone from the
 tracker; the dispatcher drops it on the same single policy write path it uses
-for drained projects. A task stays in the queue while it is in progress, so
-the queue keeps showing what the operator granted until the work finishes.
+for drained projects. An entry the tracker cannot answer for is kept: an
+unreadable grant is not a finished one. A task stays in the queue while it is
+in progress, so the queue keeps showing what the operator granted until the
+work finishes.
 
 `foreman queue add|rm|move <id>` writes the work queue, and `foreman queue`
 prints it apart from the task list. Queue writes go through `updatePolicy`, so
@@ -21,10 +23,10 @@ fallback <n>` sets the fallback count.
 The tick takes queued ready work first, in the operator's order. Only while no
 queued task is ready may fallback fill up to `policy.fallback` slots (default
 0, off) from the top of the task list, and only while the allowance gate
-(`docs/design/accounts.md`) says quota is spare. A fallback slot is counted
-from the foreman agents running whose task no work-queue entry covers, so the
-cap holds across ticks as well as within one. A task that is queued always
-wins over fallback.
+(`docs/design/accounts.md`) says quota is spare. A fallback slot is a task in
+flight without a work-queue entry — its author, its review or its return for
+another block — so the cap holds across ticks as well as within one. A task
+that is queued always wins over fallback.
 
 ## The score
 
