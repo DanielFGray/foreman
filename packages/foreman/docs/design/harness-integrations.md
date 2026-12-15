@@ -120,7 +120,8 @@ tokens and the cost of each run. Each report replaces the last, so a lost one
 is made good by the next. It lands on the latest run of the role, open or
 closed on an exit, because the harness reports after the agent's last turn and
 settle may close the run first. A report from a run foreman took from its
-agent (a process ending, or a newer row of its role) fails and changes nothing
+agent (a process ending, a newer row of its role, or a closed agent run after
+it) fails and changes nothing
 (`docs/design/workers.md`, "An agent's writes name its run"). The cost is what
 the harness reports: 0 on a subscription, with the tokens still counted.
 

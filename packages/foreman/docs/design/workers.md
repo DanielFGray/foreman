@@ -183,9 +183,10 @@ agent. `standingOf` in `src/run-fence.ts` reads it from the task's runs:
 | The named run                                                       | Standing | exit, wall | log, usage |
 | ------------------------------------------------------------------- | -------- | ---------- | ---------- |
 | open                                                                | open     | land       | land       |
-| closed on an exit (`isExit`), no newer row of its role              | finished | refused    | land       |
+| closed on an exit (`isExit`), and the step it led to is under way   | finished | refused    | land       |
 | closed with a process ending (`released`, `vanished`, `stopped`, …) | taken    | refused    | refused    |
 | closed, with a newer row of its role, however it ended              | taken    | refused    | refused    |
+| closed, and an agent run after it has closed                        | taken    | refused    | refused    |
 
 So a requeued, vanished or replaced agent changes nothing, with or without a
 successor run, and a repeated exit after its run closed is a no-op. An open
@@ -193,18 +194,31 @@ run always stands open: foreman closes a run before it opens the one that
 replaces it, so a newer row beside an open run is one foreman did not open (a
 hand-recorded run), and it does not take the open run.
 
-Once a review returns, the old author's run stays `finished` until the next
-author run opens. Settle ends that author's pane when the task waits onward,
-but a stop that cannot reach the pane leaves it running; in that gap it can
-still log and report usage on its own run, never exit or wall, and nothing it
-writes reaches another run.
+A finished run keeps its log and usage only for the step its exit led to. A
+handed-off author's run stands finished while its review is open, which is
+when correction rounds happen. When that review closes, on an exit or not, the
+author's run is taken: a pane that a stop could not reach writes nothing in
+the gap before the next author run opens. A check run between the two is no
+agent's and takes nothing. A returned review's run stands finished while the
+next author run is open, so its harness's last totals land.
 
-- `exit` lands on the open run of its role, and only if that run is the named one.
-- `wall` and `usage` check the named run in the same store statement that
-  writes it (`recordWall`, `recordUsage` in `packages/tasks/src/runs.ts`), so a
-  run that replaced it between a read and the write is never touched.
-- `log` is fenced only for the agent's own task (`FOREMAN_TASK`). A note about
-  another task is not the run's write.
+Each write is checked where it is written, so a run that was replaced after
+the command read the task never receives it:
+
+- `exit`: the step carries the run it was decided against, and the store's
+  statement writes only while that run is open (`recordExit` in
+  `packages/tasks/src/runs.ts`). The row's status move and feed lines are in
+  the same transaction, so a refused exit writes none of them. The command
+  reads a failed write again and answers as for a closed run.
+- `wall` and `usage`: the named run is part of the statement that writes it
+  (`recordWall`, `recordUsage`).
+- `log`: the runs are read and the note written in one transaction
+  (`Records.logFromRun`). A tracker on another service shares no transaction
+  with the runs; there a run taken during the one request can leave its note.
+
+`log` is fenced only for the agent's own task (`FOREMAN_TASK`). A note on
+another task carries no run's authority: any caller may leave one, as a
+person's shell may, and it changes no run.
 
 Each refused write leaves one line in the task's log that names the write, the
 run and why, never the write's text: `foreman: ignored the log note from run 1:
@@ -212,10 +226,13 @@ author run 3 replaced it`. The command then fails with the same words on
 stderr, so a harness plugin or an agent reading the exit code never takes the
 write as made.
 
-A caller with no `FOREMAN_RUN` (a person's shell, a hand-started agent) writes
-as before. A `FOREMAN_RUN` that is not a whole positive number is refused, not
-read as no run. A diagnostic intervention's agent is launched with no run,
-because none is recorded for it.
+A caller with no `FOREMAN_RUN` (a person's shell, a hand-started agent) is not
+fenced: its exit and wall land on the open run of its role, and its usage on
+the role's latest run. A `FOREMAN_RUN` that is not a whole positive number is
+refused, not read as no run. A diagnostic intervention's agent is launched
+with no run, because foreman records none for it and releases the task's runs
+first: its exit and wall find no open run, and its usage lands as an unnamed
+caller's does.
 
 Not built: the agents' own pushes with a lease, and stopping a terminal whose
 `fm.run` names a taken run after a reconnect. Agents never push, and foreman

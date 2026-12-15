@@ -22,11 +22,14 @@ export type Write = "exit" | "wall" | "usage" | "log";
  *
  * - `open`: the run is open, and the agent holds it.
  * - `finished`: the run closed on an exit (`isExit`), the agent's own end of
- *   its work, and no newer row of its role has been written since.
+ *   its work, and the step that exit led to is still under way: no newer row
+ *   of its role has been written, and no newer agent run of the task has
+ *   closed. A handed-off author is here while its review is open.
  * - `taken`: foreman took the run from its agent: it closed with a process
  *   ending (requeued `released`, `vanished`, `stopped`, `walled`, `canceled`),
- *   a newer run of its role replaced it, or the task has no such run. A
- *   resumed holder or an agent behind a link that came back is here.
+ *   a newer run of its role replaced it, the agent run that followed it has
+ *   closed, or the task has no such run. A resumed holder or an agent behind
+ *   a link that came back is here.
  */
 export type Standing =
   | { readonly _tag: "open" }
@@ -48,6 +51,13 @@ export const standingOf = (runs: ReadonlyArray<Run>, id: number): Standing => {
   if (run.open) return { _tag: "open" };
   const newer = runs.findLast((other) => other.role === run.role && other.id > id);
   if (newer !== undefined) return { _tag: "taken", why: `${run.role} run ${newer.id} replaced it` };
+  // The step a finished run handed to is over once the agent run after it has
+  // closed: a review that returned or approved ends its author's correction
+  // rounds. A check run is no agent's and decides nothing here.
+  const after = runs.find((other) => other.id > id && other.role !== "check" && !other.open);
+  if (after !== undefined) {
+    return { _tag: "taken", why: `${after.role} run ${after.id} closed after it` };
+  }
   return Option.match(run.ending, {
     onNone: () => ({ _tag: "taken", why: "it closed with no ending" }) as const,
     onSome: (ending) =>

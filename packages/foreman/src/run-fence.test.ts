@@ -60,11 +60,24 @@ describe("the writes a run makes", () => {
     expect(made([run(1, "author", "done"), hand], 1)).toEqual([]);
   });
 
-  test("a run of another role does not replace it", () => {
-    expect(made([run(1, "author", "done"), run(2, "review", "approved")], 1)).toEqual([
-      "usage",
-      "log",
-    ]);
+  // A review that closed ended its author's correction rounds: a pane that a
+  // stop could not reach writes nothing in the gap before the next author run.
+  test("a run whose following agent run has closed writes nothing", () => {
+    for (const ending of ["returned", "approved", "released", "vanished"]) {
+      expect(made([run(1, "author", "done"), run(2, "review", ending)], 1)).toEqual([]);
+    }
+    expect(refusalOf([run(1, "author", "done"), run(2, "review", "returned")], 1, "log")).toBe(
+      "foreman: ignored the log note from run 1: review run 2 closed after it",
+    );
+  });
+
+  test("a check run after it, open or closed, does not take a finished run", () => {
+    const runs = [run(1, "author", "done"), run(2, "check", "passed"), run(3, "review")];
+    expect(made(runs, 1)).toEqual(["usage", "log"]);
+  });
+
+  test("a returned review keeps its usage while the next author run is open", () => {
+    expect(made([run(1, "review", "returned"), run(2, "author")], 1)).toEqual(["usage", "log"]);
   });
 
   test("a run closed with no ending, or no run at all, writes nothing", () => {

@@ -359,21 +359,39 @@ describe("a write that names its run", () => {
   // A handed-off author keeps its pane for correction rounds, and a harness
   // reports its totals after the last turn: a run closed on an exit still
   // takes its usage until a newer run of its role opens.
-  test("lands on a run closed on an exit until a newer run of its role opens", async () => {
-    const [handedOff, replaced, rows] = await inRuns(
+  test("lands on a run closed on an exit until the agent run after it closes", async () => {
+    const later = { ...usage, input: 90 };
+    const [handedOff, reviewed, replaced, rows] = await inRuns(
       Effect.gen(function* () {
         const runs = yield* Runs;
         const author = yield* runs.openRun(run({ work: "build" }));
         yield* runs.closeRun(author, { ending: "done" });
-        yield* runs.openRun(run({ work: "review" }));
+        const review = yield* runs.openRun(run({ work: "review" }));
         const handedOff = yield* runs.recordUsage("ts-1", "author", usage, author);
+        // The review returned: the author's correction rounds are over, before
+        // any new author run opens.
+        yield* runs.closeRun(review, { ending: "returned" });
+        const reviewed = yield* runs.recordUsage("ts-1", "author", later, author);
         yield* runs.openRun(run({ work: "build" }));
-        const replaced = yield* runs.recordUsage("ts-1", "author", usage, author);
-        return [handedOff, replaced, yield* runs.recordsOf(["ts-1"])] as const;
+        const replaced = yield* runs.recordUsage("ts-1", "author", later, author);
+        return [handedOff, reviewed, replaced, yield* runs.recordsOf(["ts-1"])] as const;
       }),
     );
-    expect([handedOff, replaced]).toEqual(["written", "stale"]);
+    expect([handedOff, reviewed, replaced]).toEqual(["written", "stale", "stale"]);
     expect(rows.map((r) => r.tokens)).toEqual([Option.some(15), Option.none(), Option.none()]);
+  });
+
+  test("a returned review's report lands while the next author run is open", async () => {
+    const written = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const review = yield* runs.openRun(run({ work: "review" }));
+        yield* runs.closeRun(review, { ending: "returned" });
+        yield* runs.openRun(run({ work: "build" }));
+        return yield* runs.recordUsage("ts-1", "review", usage, review);
+      }),
+    );
+    expect(written).toBe("written");
   });
 
   // A hand-recorded row of the role, written beside foreman's open run, does

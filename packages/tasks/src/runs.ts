@@ -588,9 +588,10 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      * turn, and settle may close the run first.
      *
      * A caller that names the run it was launched for (`run`) lands only while
-     * that run is open, or closed on an exit (`isExit`) and still the role's
-     * latest row: a run that closed with a process ending, or that a newer row
-     * of its role replaced, was taken from its agent. The check is part of the same
+     * that run is open, or closed on an exit (`isExit`), still the role's
+     * latest row, and with no closed agent run after it: a run that closed
+     * with a process ending, that a newer row of its role replaced, or whose
+     * following agent run has closed, was taken from its agent. The check is part of the same
      * statement, so a replacement between a read and this write never receives
      * it. Foreman's `standingOf` (`run-fence.ts`) states the same rule. A
      * write the fence refuses answers `"stale"` and changes nothing.
@@ -605,7 +606,10 @@ export class Runs extends Context.Service<Runs>()("Runs", {
           WHERE task = ${task} AND ${ofRole(role)} AND (
             (${run ?? null} IS NULL AND id = (${latest}))
             OR (id = ${run ?? null} AND (closed_at IS NULL
-              OR (NOT ${sql.in("ending", PROCESS_ENDINGS)} AND id = (${latest})))))
+              OR (NOT ${sql.in("ending", PROCESS_ENDINGS)} AND id = (${latest})
+                AND NOT EXISTS (SELECT 1 FROM runs AS later WHERE later.task = ${task}
+                  AND later.id > runs.id AND later.work <> 'check'
+                  AND later.closed_at IS NOT NULL)))))
           RETURNING id`;
         if (changed.length > 0) return "written" as const;
         if (run !== undefined) return "stale" as const;

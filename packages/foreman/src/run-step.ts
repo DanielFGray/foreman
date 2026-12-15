@@ -485,11 +485,9 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
   ];
 };
 
-/** Writes the exit and its commit on the open agent run it names, else on the newest. */
+/** Writes the exit and its commit on the newest open agent run. */
 const namedExit = (runs: ReadonlyArray<Run>, exit: NonNullable<Row["exit"]>) => {
-  const open = runs.findLast(
-    (run) => run.open && run.role !== "check" && (exit.run === undefined || run.id === exit.run),
-  );
+  const open = runs.findLast((run) => run.open && run.role !== "check");
   return runs.map((run) =>
     run === open
       ? {
