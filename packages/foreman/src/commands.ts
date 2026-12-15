@@ -32,7 +32,6 @@ import {
   Dispatcher,
   type FleetState,
   freeSlots,
-  noFreeSlot,
   notAuthored,
   waitStepOf,
 } from "./dispatcher/index.ts";
@@ -359,6 +358,16 @@ export const notQueued = (id: string, state: Pick<FleetState, "projects" | "your
   return `${id} is not in the queue, which holds ready tasks of the registered projects (${
     taking.length > 0 ? taking.join(", ") : "none"
   }). If it is ready and its project is not listed, register its checkout with foreman project add.`;
+};
+
+/**
+ * Why a dispatch found no slot. A hand dispatch counts against the same
+ * limit as the tick, so the operator's `slots` bounds every agent foreman
+ * starts, not only the ones it starts by itself.
+ */
+export const noFreeSlot = (state: Pick<FleetState, "workers" | "policy">): string => {
+  const busy = state.policy.slots - freeSlots(state);
+  return `no free slot: ${busy} live agent${busy === 1 ? " is" : "s are"} running and the policy allows ${state.policy.slots}. Wait for one to finish, or raise the limit with foreman policy slots <n>.`;
 };
 
 /** Refuses a caller that runs inside a fleet worker's terminal. */

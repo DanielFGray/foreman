@@ -133,19 +133,6 @@ export const isBusy = (worker: Worker): boolean =>
 export const liveAgents = (worker: Worker): number =>
   [...worker.roles.values()].filter((pane) => pane.state !== "gone").length;
 
-/** The live panes holding agent slots across the fleet. */
-export const liveAgentCount = (workers: ReadonlyArray<Worker>): number =>
-  workers.reduce((count, worker) => count + liveAgents(worker), 0);
-
-/** Why a dispatch or intervention cannot start another agent. */
-export const noFreeSlot = (reading: {
-  readonly workers: ReadonlyArray<Worker>;
-  readonly policy: Policy;
-}): string => {
-  const busy = liveAgentCount(reading.workers);
-  return `no free slot: ${busy} live agent${busy === 1 ? " is" : "s are"} running and the policy allows ${reading.policy.slots}. Wait for one to finish, or raise the limit with foreman policy slots <n>.`;
-};
-
 /**
  * Slots the policy leaves for one more agent: the tick fills them, and
  * `foreman dispatch` refuses when none is left. A slot is a live agent, busy
@@ -154,7 +141,8 @@ export const noFreeSlot = (reading: {
 export const freeSlots = (reading: {
   readonly workers: ReadonlyArray<Worker>;
   readonly policy: Policy;
-}): number => reading.policy.slots - liveAgentCount(reading.workers);
+}): number =>
+  reading.policy.slots - reading.workers.reduce((live, worker) => live + liveAgents(worker), 0);
 
 export const runningPipeline = (
   pipelines: ReadonlyMap<string, ProjectPipeline>,
