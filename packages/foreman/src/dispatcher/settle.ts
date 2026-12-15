@@ -239,7 +239,8 @@ export const makeSettle = Effect.gen(function* () {
       ({ task, paths }) =>
         Effect.gen(function* () {
           yield* stopAgents(current.owned.find((entry) => entry.task.id === task.id)?.worker);
-          yield* record(task, { _tag: "Conflicted" }, pipelineOf(task));
+          // As the landing records it: `Conflicted` reads no drawing.
+          yield* record(task, { _tag: "Conflicted" }, undefined);
           yield* tracker.log(
             task.id,
             `foreman: this branch no longer merges into ${task.project}'s trunk, because the trunk moved after the branch was cut and merging conflicts in ${paths.join(", ")}. Returned to the queue at the same rung. Merge the current trunk into ${labelFor(task.id)} and resolve those paths before anything else.`,

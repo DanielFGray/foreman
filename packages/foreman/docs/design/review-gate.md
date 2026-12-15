@@ -99,7 +99,9 @@ paths, then names `done`, and the task returns to review on the new tip.
 
 **An author cannot hand on a branch that does not merge.** While the task's
 branch conflicts with its target, `foreman exit` refuses an author every exit
-wired anywhere but the queue or a park, names the paths, and writes nothing.
+whose route reaches a review or a land before any author or park (`handsOn`
+in `src/pipeline.ts`), names the paths, and writes nothing. A return to the
+queue and a route to a park stay open.
 The author is still live and can merge; a review of that branch could never
 land. So the return needs no bound of its own: each one follows a clean
 handoff and then a landing that conflicts, which no author can cause alone.
@@ -113,6 +115,13 @@ operator's handoff for a conflict that needs a design decision: the author
 logs the hunks with `foreman log` and stops. A vanished author still retries,
 because a vanish says nothing about the branch. Work on the operator's branch
 has no branch of its own and neither rule applies.
+
+The cost: foreman cannot tell an author that stopped on a conflict it could
+not resolve from one that stalled for another reason on a branch the trunk
+overtook, so both park. Before this rule the second retried, and the next
+author's catch-up merged the trunk in. A park reaches the operator at once,
+where a retry would climb the ladder and buy the same stop at dearer models
+until the ladder ran out at the operator anyway.
 
 **Review state is the current lap's runs.** A lap is the task's latest author
 run and every run after it. A new author run leaves the last lap's reviews

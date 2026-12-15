@@ -2069,6 +2069,44 @@ describe("Dispatcher tick", () => {
       expect(world.logs).toContainEqual([task.id, expect.stringContaining("It is yours now")]);
     });
 
+    test("its next author can neither hand the branch back nor cycle: a stop parks it", async () => {
+      // Review's probe end to end: a working reviewer is ended, the author
+      // that follows names done without merging, and then stops.
+      const { task, world } = overtaken("ts-stale-replay", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap"),
+      ]);
+      world.workers.set(task.id, worker(task.id, "review", "working"));
+
+      await tick(world);
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+      expect((await exit(world, task.id, "done"))._tag).toBe("Conflicts");
+
+      const since = Date.now() - 10 * 60_000;
+      world.workers.set(task.id, {
+        ...worker(task.id, "author", "settled"),
+        since,
+        roles: new Map([["author", { state: "settled", since }]]),
+      });
+      world.dirty.add(`/worktree/${task.id}`);
+      world.screens.set(task.id, "all done\n  ctrl+p commands");
+      await tick(world);
+      await tick(world);
+
+      expect(world.tasks.get(task.id)?.parked).toContain("src/a.ts");
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+    });
+
+    test("a reviewer may still name its verdict on a branch that conflicts", async () => {
+      const { task, world } = overtaken("ts-stale-verdict", [
+        authorDone("cheap", "c1"),
+        reviewRun("cheap"),
+      ]);
+      world.workers.set(task.id, worker(task.id, "review", "working"));
+
+      expect((await exit(world, task.id, "returned"))._tag).toBe("Named");
+    });
+
     test("its author's done is refused until the merge resolves, and the clean tip goes to review", async () => {
       // The probe of the loop: an author that names done without merging
       // must not hand the stale branch back to the queue again.
