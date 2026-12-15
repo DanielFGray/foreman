@@ -34,7 +34,10 @@ fact you only asserted, or only pointed at, is unproven.
 3. Does it follow the conventions around it, or add a second way to do something the
    codebase already does? Look for a second source of one fact: a new fetch, cache,
    probe or stored state for something another module or process already owns. The
-   change must read from that owner instead; name the owner in the finding. Prose
+   change must read from that owner instead; name the owner in the finding. The same
+   holds for machinery a library the project depends on already provides, such as a
+   hand-rolled cache, retry, queue or fiber manager in an Effect project: name the
+   library's module in the finding. Prose
    counts: a comment or doc that restates what the code already states (names, lists,
    counts, signatures) is a copy that goes stale. Ask for its removal; a comment keeps
    only what the code cannot show, and a design record keeps behaviour and its reasons,
