@@ -27,16 +27,7 @@ asks it.
 An account is a vendor and a kind of login (`Account` in `src/account.ts`).
 Each vendor lists only the kinds it has, so an impossible pair does not decode:
 
-| Vendor           | Login kinds                 |
-| ---------------- | --------------------------- |
-| `anthropic`      | `subscription`, `key`       |
-| `openai`         | `subscription`, `key`       |
-| `opencode`       | `go`, `zen`                 |
-| `github-copilot` | `subscription`              |
-| `openrouter`     | `key`                       |
-| `zai`            | `coding-plan`, `key`        |
-| `cursor`         | `subscription`              |
-| `other`          | `key`, `oauth`, by provider |
+Vendor and login kinds: `Account` in `src/account.ts`.
 
 `other` holds a provider id that opencode connects and foreman has no name for.
 It refuses an id that is a named vendor, so one account has one spelling.
@@ -119,10 +110,6 @@ The account chooses how its allowance is read (`usageSourceOf`):
 
 | Account                                                                 | Usage source                  |
 | ----------------------------------------------------------------------- | ----------------------------- |
-| `anthropic subscription`                                                | the claude probe              |
-| `openai subscription`                                                   | the codex probe               |
-| `opencode go`                                                           | the go probe                  |
-| `cursor subscription`                                                   | the cursor probe              |
 | any key, `opencode zen`, `github-copilot`, `openrouter`, `zai`, `other` | none: unreadable, permanent   |
 | an unread login                                                         | none, with the login's reason |
 
