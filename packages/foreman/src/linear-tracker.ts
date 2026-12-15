@@ -1,8 +1,8 @@
 import { Clock, Effect, Exit, Option, Ref, Schema as S } from "effect";
-import { type Dependency, Item, type ListFilterInput, type Status } from "tasks";
+import { Item, type ListFilterInput, type Status } from "tasks";
 import { confirm, splitBody } from "./github-tracker.ts";
 import { Linear, LinearError, type LinearRate } from "./linear.ts";
-import { type Adapter, defineAdapter } from "./tracker.ts";
+import { type Adapter, defineAdapter, type TrackedDependency } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { allTrackerPages } from "./tracker-pages.ts";
 
@@ -336,13 +336,20 @@ export const linearTracker = (
         snapshot(project).pipe(
           Effect.map((read) =>
             [...read.issues.values()].flatMap((issue) =>
-              blockersOf(issue).map((blocker): Dependency => ({
-                item: `${project}#${issue.identifier}`,
-                dependsOn:
-                  blocker.project?.id === read.projectId
-                    ? `${project}#${blocker.identifier}`
-                    : blocker.identifier,
-              })),
+              blockersOf(issue).map((blocker): TrackedDependency => {
+                const item = `${project}#${issue.identifier}`;
+                if (blocker.project?.id === read.projectId)
+                  return { item, dependsOn: `${project}#${blocker.identifier}` };
+                return {
+                  item,
+                  dependsOn: blocker.identifier,
+                  outside: {
+                    status: outsideStatusOf(blocker.state.type),
+                    // A Linear identifier is `<team key>-<number>`, so the team is the project it names.
+                    project: blocker.identifier.slice(0, blocker.identifier.lastIndexOf("-")),
+                  },
+                };
+              }),
             ),
           ),
         ),
@@ -496,6 +503,10 @@ const matches =
     (filter.labels ?? []).every((label) => item.labels.includes(label));
 
 const closedTypes = new Set(["completed", "canceled"]);
+
+/** The status of a blocker outside the project, by its state type; only closed states are finished. */
+const outsideStatusOf = (type: string): Status =>
+  type === "completed" ? "done" : type === "canceled" ? "canceled" : "open";
 
 const blockersOf = (issue: IssueNode) =>
   issue.inverseRelations.nodes

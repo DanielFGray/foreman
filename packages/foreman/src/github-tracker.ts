@@ -1,9 +1,9 @@
 import { Clock, Effect, Exit, Option, Ref, Schedule, Schema as S } from "effect";
-import { type Dependency, Item, type ListFilterInput, type Status } from "tasks";
+import { Item, type ListFilterInput, type Status } from "tasks";
 import { Github, GithubError } from "./github.ts";
 import type { Policy } from "./policy.ts";
 import { projectSet } from "./projects.ts";
-import { type Adapter, defineAdapter, type TaskEdit } from "./tracker.ts";
+import { type Adapter, defineAdapter, type TaskEdit, type TrackedDependency } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { allTrackerPages } from "./tracker-pages.ts";
 
@@ -472,13 +472,21 @@ export const githubTracker = (
         snapshot(project).pipe(
           Effect.map(({ repo, issues }) =>
             [...issues.values()].flatMap((issue) =>
-              issue.blockedBy.nodes.map((blocker): Dependency => ({
-                item: `${project}#${issue.number}`,
-                dependsOn:
-                  blocker.repository.nameWithOwner === repo
-                    ? `${project}#${blocker.number}`
-                    : `${blocker.repository.nameWithOwner}#${blocker.number}`,
-              })),
+              issue.blockedBy.nodes.map((blocker): TrackedDependency => {
+                const item = `${project}#${issue.number}`;
+                if (blocker.repository.nameWithOwner === repo)
+                  return { item, dependsOn: `${project}#${blocker.number}` };
+                // A closed blocker reads as `done`: GitHub's `blockedBy` here carries no
+                // state reason, and consumers only ask whether the blocker is finished.
+                return {
+                  item,
+                  dependsOn: `${blocker.repository.nameWithOwner}#${blocker.number}`,
+                  outside: {
+                    status: blocker.state === "OPEN" ? "open" : "done",
+                    project: blocker.repository.nameWithOwner,
+                  },
+                };
+              }),
             ),
           ),
         ),

@@ -46,6 +46,22 @@ export class Tracker extends Context.Service<
     }
 >()("Tracker") {}
 
+/**
+ * An edge `item` waits for `dependsOn`. A blocker in another tracker has no id
+ * this tracker can look up, so the adapter that read the edge also reports the
+ * blocker's `outside` state; `lookup` is never asked for such an id.
+ */
+export interface TrackedDependency extends Dependency {
+  /** Present exactly when `dependsOn` is outside this tracker. */
+  readonly outside?: OutsideBlocker;
+}
+
+/** An outside blocker as its tracker reported it: its status, and the project it is in. */
+export interface OutsideBlocker {
+  readonly status: Status;
+  readonly project: string;
+}
+
 /** The part of the tracker surface every adapter implements. */
 export interface TrackerBase {
   /**
@@ -67,7 +83,7 @@ export interface TrackerBase {
   /** Every dependency edge from an item of `project`, whatever the status of either end. */
   readonly dependencies: (
     project: string,
-  ) => Effect.Effect<ReadonlyArray<Dependency>, TrackerError>;
+  ) => Effect.Effect<ReadonlyArray<TrackedDependency>, TrackerError>;
   /** Unblocked, unclaimed tasks, in every project or in one. */
   readonly ready: (project: string | undefined) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
   readonly logs: (task: string) => Effect.Effect<ReadonlyArray<LogEntry>, TrackerError>;

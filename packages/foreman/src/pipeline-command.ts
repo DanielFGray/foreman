@@ -552,7 +552,13 @@ export const pipelineGraph = (input: {
     )).flat();
     const dependencies = yield* tracker.dependencies(input.project);
     const known = new Map(items.map((item) => [item.id, item.status]));
-    for (const id of new Set(dependencies.map((edge) => edge.dependsOn))) {
+    for (const edge of dependencies) {
+      if (edge.outside !== undefined) known.set(edge.dependsOn, edge.outside.status);
+    }
+    const inside = new Set(
+      dependencies.filter((edge) => edge.outside === undefined).map((edge) => edge.dependsOn),
+    );
+    for (const id of inside) {
       if (known.has(id)) continue;
       const found = yield* tracker.lookup(id);
       if (Option.isSome(found)) known.set(id, found.value.status);
