@@ -78,6 +78,9 @@ A run's state comes from its columns. There is no state column.
 - An abandoned run is deleted. An agent that named an exit started, so the
   delete never removes a named run.
 - A check run is written closed. It has no agent.
+- A land run is written closed, when a landing's route goes on past its land.
+  It has no agent: it names the land, the exit `landed`, the commit the target
+  stands at and the target's tip before it (`base`).
 - An operator's verdict is written closed, as a review run with no rung: it names
   an exit of the review block that placed the task, with the operator's notes. A
   closed run keeps its exit, so the verdict is a run of its own.
@@ -93,9 +96,10 @@ ladder, `attemptsPerLevel`, and the task's drawing. It returns one row.
 writes on. Then the dispatcher does its own I/O: logs, notices, git and stopping
 panes.
 
-A row writes in this order: complete, close, name the exit, record the check,
-record the verdict, charge, park, open, land, append the feed's events
-(`docs/design/events.md`), then claim or reopen. A charge records the task's
+A row writes in this order: close, name the exit, record the check, record the
+land run, record the verdict, charge, park, open, land, append the feed's events
+(`docs/design/events.md`), then complete, claim or reopen. The status move goes
+last because a tracker may share no transaction with the records. A charge records the task's
 newest run. So a charge follows the check run it is about, and comes before the
 run the row opens.
 

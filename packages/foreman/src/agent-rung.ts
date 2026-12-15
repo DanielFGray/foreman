@@ -4,7 +4,7 @@ import {
   isEnabled,
   mayAuthor,
   accountOf,
-  seatsOnAccounts,
+  seatsOnWall,
   type Ladder,
   type LastStarts,
   type Rung,
@@ -176,9 +176,15 @@ export const taskWalls = (
   task: Pick<Item, "runs">,
   walled: PerRole<ReadonlySet<string>>,
 ): PerRole<ReadonlySet<string>> => {
-  const accounts = walledBy(task, seats);
+  const walls = walledBy(task, seats);
   return {
-    author: new Set([...walled.author, ...seatsOnAccounts(seats.ladder, accounts)]),
-    review: new Set([...walled.review, ...seatsOnAccounts(seats.reviewers, accounts)]),
+    author: new Set([
+      ...walled.author,
+      ...walls.flatMap((scope) => seatsOnWall(seats.ladder, scope).map((seat) => seat.name)),
+    ]),
+    review: new Set([
+      ...walled.review,
+      ...walls.flatMap((scope) => seatsOnWall(seats.reviewers, scope).map((seat) => seat.name)),
+    ]),
   };
 };

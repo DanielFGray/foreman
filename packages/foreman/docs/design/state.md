@@ -106,8 +106,9 @@ registered is not read: its tasks are not queued, and its workers stand
 outside the roster, so foreman neither settles nor stops them. `project
 remove` refuses while work is under way unless `--stop` ends its foreman
 agents or `--drain` marks it. Removal clears only `checkout` and `removing`;
-the tracker, pipeline, schedules and tasks stay. `add` never guesses a
-tracker: `--tracker`, else a GitHub remote, else it refuses. A project's verify command is its own
+the tracker, forge, pipeline, schedules and tasks stay. `add` never guesses a
+tracker: `--tracker`, else a GitHub remote, else it refuses. A project's `forge` names
+a git remote, by name, that a landing pushes its target to (`landing.md`). A project's verify command is its own
 `scripts/verify`, and its preview command is its own `scripts/preview`:
 `foreman preview <task>` runs it in a task's worktree, in the hc terminal
 `preview-<task>`, which carries no fleet label, so the roster never reads it as

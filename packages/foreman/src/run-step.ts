@@ -10,6 +10,7 @@ import type {
   CheckRun,
   CommitRangeInput,
   Ending,
+  LandRun,
   NewRunInput,
   Run,
   VerdictRun,
@@ -69,9 +70,15 @@ export type RunEvent =
   | { readonly _tag: "Requeued" }
   /**
    * An agent sat idle past the stall grace without naming an exit. `who` names
-   * it in the park reason, as the operator knows it.
+   * it in the park reason, as the operator knows it. `conflicts` are the paths
+   * an author's branch conflicts in with its target, absent when it merges.
    */
-  | { readonly _tag: "Stalled"; readonly role: "author" | "review"; readonly who: string }
+  | {
+      readonly _tag: "Stalled";
+      readonly role: "author" | "review";
+      readonly who: string;
+      readonly conflicts?: ReadonlyArray<string> | undefined;
+    }
   /**
    * The author stopped with no exit and its block is not asked: its pane is
    * gone (`vanished`), or it handed back an empty branch (`stopped`).
@@ -86,8 +93,13 @@ export type RunEvent =
    * that exit at the review block with the findings the next author reads.
    */
   | { readonly _tag: "SentBack"; readonly verdict: VerdictRun }
-  /** The task's work is in the operator's checkout: merged, already present, or done. */
-  | { readonly _tag: "Landed" }
+  /**
+   * The task's work is in its target: merged, already present, or done. A land
+   * whose route goes on past it (`landedExitOf`) passes `onward`, the land run
+   * that names its exit: the task stays claimed and placement walks on from it.
+   * Without it, the landing ends the route and completes the task.
+   */
+  | { readonly _tag: "Landed"; readonly onward?: LandRun | undefined }
   /** The branch would not merge because the trunk moved after the branch was cut from it. */
   | { readonly _tag: "Conflicted" }
   /**
@@ -140,6 +152,8 @@ export interface Row {
     | undefined;
   /** A check run, written closed. */
   readonly check: CheckRun | undefined;
+  /** A land run on a route that goes on past its land, written closed. */
+  readonly landing: LandRun | undefined;
   /** An operator's verdict at a review block, written closed. */
   readonly verdict: VerdictRun | undefined;
   /** The rungs charged with failing the task. */
@@ -226,8 +240,9 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
       return sentBack(task, event, rules);
     case "Landed":
       return step({
-        move: "complete",
+        move: event.onward === undefined ? "complete" : undefined,
         close: { author: "released", review: "released" },
+        landing: event.onward,
         land: isResearch(task) ? "answered" : "committed",
       });
     case "Conflicted":
@@ -324,6 +339,7 @@ export const NO_WRITES: Row = {
   close: undefined,
   exit: undefined,
   check: undefined,
+  landing: undefined,
   verdict: undefined,
   charges: [],
   park: undefined,
@@ -366,17 +382,28 @@ const exitCharge = (task: Stepping, rung: Option.Option<string>, rules: StepRule
 
 /**
  * An agent idle past the stall grace with no exit: parked when its block says
- * `park`, else a reviewer stop or an author retry.
+ * `park`, else a reviewer stop or an author retry. An author whose branch
+ * still conflicts with its target is parked too, whatever its block says: the
+ * merge is the work outstanding, a conflict says nothing about the model, so
+ * a retry or a climb would buy the same stop again
+ * (`docs/design/review-gate.md`).
  */
 const stalled = (
   task: Stepping,
   event: Extract<RunEvent, { _tag: "Stalled" }>,
   rules: StepRules,
 ): RunStep => {
+  const stop = `${event.who} stopped without naming an exit`;
+  if (event.conflicts !== undefined) {
+    return step({
+      ...releasing({ author: "stopped", review: "stopped" }),
+      park: `${stop} while its branch conflicts with its target in ${event.conflicts.join(", ")}`,
+    });
+  }
   if (stoppedAt(rules.pipeline, task) === "park") {
     return step({
       ...releasing({ author: "stopped", review: "stopped" }),
-      park: `${event.who} stopped without naming an exit`,
+      park: `${stop}, and its block parks such a task`,
     });
   }
   return event.role === "review" ? reviewerStop(task, rules) : retry(task, "stopped", rules);
@@ -453,18 +480,39 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
             wall: Option.none(),
           },
         ];
-  if (row.check === undefined) return judged;
+  const checked =
+    row.check === undefined
+      ? judged
+      : [
+          ...judged,
+          {
+            id: nextId(judged),
+            task: task.id,
+            role: "check" as const,
+            rung: Option.none(),
+            node: Option.some(row.check.node),
+            commit: Option.some(row.check.commit),
+            base: Option.none(),
+            ending: Option.some(row.check.ending),
+            rounds: Option.none(),
+            open: false,
+            landed: false,
+            startedAt: Option.none(),
+            wall: Option.none(),
+          },
+        ];
+  if (row.landing === undefined) return checked;
   return [
-    ...judged,
+    ...checked,
     {
-      id: nextId(judged),
+      id: nextId(checked),
       task: task.id,
-      role: "check",
+      role: "land",
       rung: Option.none(),
-      node: Option.some(row.check.node),
-      commit: Option.some(row.check.commit),
-      base: Option.none(),
-      ending: Option.some(row.check.ending),
+      node: Option.some(row.landing.node),
+      commit: Option.some(row.landing.commit),
+      base: Option.some(row.landing.base),
+      ending: Option.some(row.landing.ending),
       rounds: Option.none(),
       open: false,
       landed: false,
@@ -661,7 +709,14 @@ const feedOf = (
     case "Walled":
       return [line("wall", `${who}${at} stopped on a usage wall`)];
     case "Landed":
-      return [line("landed", "its work is in its target")];
+      return [
+        line(
+          "landed",
+          event.onward === undefined
+            ? "its work is in its target"
+            : `its work is in its target at ${event.onward.commit.slice(0, 8)}, and its route goes on past ${event.onward.node}`,
+        ),
+      ];
     case "ReviewReturned":
       return back(`${who} sent it back`);
     case "Requeued":

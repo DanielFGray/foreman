@@ -26,6 +26,9 @@ export interface Project {
   /** The project's own dev server, `scripts/preview`, when it keeps one. It runs in a task's worktree. */
   readonly preview: string | undefined;
 
+  /** The git remote each merged target is pushed to, by name, when the project names one. */
+  readonly forge?: string | undefined;
+
   /** The project drains: it takes no new work, and its registration drops when nothing is left. */
   readonly removing: boolean;
 }
@@ -38,7 +41,14 @@ export const projectSet = (
     .flatMap(([name, entry]) =>
       entry.checkout === undefined
         ? []
-        : [{ name, directory: entry.checkout, removing: entry.removing === true }],
+        : [
+            {
+              name,
+              directory: entry.checkout,
+              removing: entry.removing === true,
+              forge: entry.forge,
+            },
+          ],
     )
     .sort((first, second) => first.name.localeCompare(second.name));
 

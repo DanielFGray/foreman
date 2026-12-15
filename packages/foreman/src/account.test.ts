@@ -4,6 +4,7 @@ import {
   claudeLoginFrom,
   codexLoginFrom,
   cursorLoginFrom,
+  keepAnswered,
   NO_LOGINS,
   opencodeConnectionsFrom,
   routeOf,
@@ -193,6 +194,37 @@ describe("routeOf and spendsOf", () => {
     expect(spendsOf(routeOf({ harness: "claude", model: "opus" }), NO_LOGINS)).toEqual(
       unread("claude login", "the login was not read this tick", false),
     );
+  });
+});
+
+describe("keepAnswered", () => {
+  const timedOut = (holder: string) => unread(holder, "gave no answer in 30s", false);
+  const slow: LoginReading = {
+    sole: new Map([
+      ["claude", timedOut("claude login")],
+      ["codex", timedOut("codex login")],
+    ]),
+    opencode: Option.some(Result.fail(timedOut("opencode login"))),
+  };
+
+  // The account's name keys its break and its walls: a slow status command
+  // that renamed the account to its holder for one tick would drop its break.
+  test("a status command that times out keeps the account the program last answered", () => {
+    const reading = keepAnswered(MACHINE, slow);
+    expect(nameOf("codex", "gpt-placeholder", reading)).toBe("openai subscription");
+    expect(nameOf("claude", "opus", reading)).toBe("anthropic subscription");
+    expect(nameOf("opencode", "opencode-go/model-placeholder", reading)).toBe("opencode go");
+  });
+
+  test("a login the operator must fix is never answered by an older one", () => {
+    const signedOut = readingOf({ claude: CLAUDE_SIGNED_OUT });
+    expect(
+      spendsOf(routeOf({ harness: "claude", model: undefined }), keepAnswered(MACHINE, signedOut)),
+    ).toEqual(claudeLoginFrom(CLAUDE_SIGNED_OUT));
+  });
+
+  test("a program never answered stays unread and transient", () => {
+    expect(nameOf("codex", "gpt-placeholder", keepAnswered(NO_LOGINS, slow))).toBe("codex login");
   });
 });
 
