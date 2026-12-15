@@ -14,8 +14,11 @@ import { layoutTags, leafTags, textParents, type TagName } from "foreman-plugins
 /** Reports an event on a node to the plugin host: the node id, the event name and its payload. */
 export type Emit = (node: number, event: string, payload: Record<string, unknown>) => void;
 
-/** The card the page draws for an hc terminal: a `terminal` element shows it. */
-export type TerminalCard = (address: string) => HTMLElement;
+/** The card the page draws for an hc terminal: a `terminal` element shows it until it is removed. */
+export type TerminalCard = (address: string) => {
+  readonly element: HTMLElement;
+  readonly dispose: () => void;
+};
 
 type Drawn = HTMLElement | SVGElement | Text;
 
@@ -25,6 +28,8 @@ interface Node {
   readonly element: Drawn;
   /** Undoes the document listeners the node installed for its events. */
   undo: Array<() => void>;
+  /** Frees what the node holds for its lifetime (a terminal's card), when the node is removed. */
+  release: Array<() => void>;
 }
 
 /** A tag's element, and how its props and events reach the DOM. */
@@ -302,7 +307,10 @@ const terminal: Painter = {
     if (name !== "address" || typeof value !== "string") return;
     const element = html(node.element);
     element.dataset.terminal = value;
-    element.replaceChildren(host.card(value));
+    for (const release of node.release.splice(0)) release();
+    const card = host.card(value);
+    node.release.push(card.dispose);
+    element.replaceChildren(card.element);
   },
 };
 
@@ -448,7 +456,9 @@ export const makeWebRenderer = (
   root: HTMLElement,
   options: { readonly emit: Emit; readonly card: TerminalCard },
 ): WebRenderer => {
-  const nodes = new Map<number, Node>([[0, { id: 0, tag: null, element: root, undo: [] }]]);
+  const nodes = new Map<number, Node>([
+    [0, { id: 0, tag: null, element: root, undo: [], release: [] }],
+  ]);
 
   const renderer: WebRenderer = {
     apply: (ops) => {
@@ -457,7 +467,10 @@ export const makeWebRenderer = (
     emit: options.emit,
     card: options.card,
     dispose: () => {
-      for (const node of nodes.values()) for (const undo of node.undo) undo();
+      for (const node of nodes.values()) {
+        for (const undo of node.undo) undo();
+        for (const release of node.release) release();
+      }
       nodes.clear();
     },
   };
@@ -467,7 +480,7 @@ export const makeWebRenderer = (
       case "Create": {
         const painter = painterOf(op.tag);
         const tag = op.tag as TagName;
-        nodes.set(op.id, { id: op.id, tag, element: painter.make(), undo: [] });
+        nodes.set(op.id, { id: op.id, tag, element: painter.make(), undo: [], release: [] });
         return;
       }
       case "Text":
@@ -476,6 +489,7 @@ export const makeWebRenderer = (
           tag: null,
           element: document.createTextNode(op.text),
           undo: [],
+          release: [],
         });
         return;
       case "SetText": {
@@ -503,6 +517,7 @@ export const makeWebRenderer = (
         if (node === undefined) return;
         node.element.parentNode?.removeChild(node.element);
         for (const undo of node.undo) undo();
+        for (const release of node.release) release();
         nodes.delete(op.id);
         return;
       }

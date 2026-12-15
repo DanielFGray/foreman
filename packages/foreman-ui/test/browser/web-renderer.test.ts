@@ -16,7 +16,7 @@ import {
 
 const vocabulary = [...layoutTags, ...textParents, ...leafTags].sort();
 
-const noCard = () => document.createElement("div");
+const noCard = () => ({ element: document.createElement("div"), dispose: () => {} });
 
 /** A root in the document and a renderer for it, with the events it reports. */
 const mount = () => {

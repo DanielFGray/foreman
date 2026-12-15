@@ -421,3 +421,18 @@ section.dash-section h2 {
 .plugin-dot.role-danger {
   background: var(--danger);
 }
+
+.floor-token .floor-card {
+  margin-top: 0.25rem;
+}
+
+.terminal-card {
+  line-height: 0;
+}
+
+.floor-token:has(.floor-card) {
+  background: transparent;
+  color: var(--fg);
+  padding: 0;
+  border-radius: 0;
+}

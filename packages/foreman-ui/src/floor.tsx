@@ -6,11 +6,26 @@
  */
 import { useAtomValue } from "@effect/atom-react";
 import { Effect, Stream } from "effect";
+import { useEffect, useRef } from "react";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { FactoryBox } from "foreman/factory-view";
 import { projectFloor, type ProjectFloor } from "foreman/floor-view";
 import { UiRpc } from "./rpc.ts";
+import { termUrl, terminalCard } from "./terminal-card.ts";
+
+/** A terminal's live card, drawn under its token; it closes its stream when it leaves the floor. */
+const LiveCard = ({ address }: { readonly address: string }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const container = ref.current;
+    if (container === null) return;
+    const card = terminalCard(address, termUrl(globalThis.location));
+    container.replaceChildren(card.element);
+    return card.dispose;
+  }, [address]);
+  return <div ref={ref} className="floor-card" data-testid="floor-card" />;
+};
 
 /** Every registered project's box, from the Factory stream. */
 const factoryAtom = UiRpc.runtime.atom(
@@ -55,11 +70,23 @@ const ProjectFloorView = ({ box }: { readonly box: FactoryBox }) => {
       </p>
     );
   }
-  return <RegionView floor={projectFloor(box, pipeline.value.drawing)} />;
+  const terminals = new Map(
+    box.tokens.flatMap((token) =>
+      token.terminal === null ? [] : [[token.key, token.terminal] as const],
+    ),
+  );
+  return <RegionView floor={projectFloor(box, pipeline.value.drawing)} terminals={terminals} />;
 };
 
 /** The region, with its blocks at their drawn rectangles and tokens at their block's centre. */
-const RegionView = ({ floor }: { readonly floor: ProjectFloor }) => {
+const RegionView = ({
+  floor,
+  terminals,
+}: {
+  readonly floor: ProjectFloor;
+  /** The hc terminal of each token that has a live agent, by the token's key. */
+  readonly terminals: ReadonlyMap<string, string>;
+}) => {
   const origin = { x: floor.region.x, y: floor.region.y };
   return (
     <div
@@ -95,6 +122,9 @@ const RegionView = ({ floor }: { readonly floor: ProjectFloor }) => {
             style={{ left: token.at.x - origin.x, top: token.at.y - origin.y }}
           >
             {token.label}
+            {terminals.has(token.key) ? (
+              <LiveCard address={terminals.get(token.key) ?? ""} />
+            ) : null}
           </div>
         ),
       )}

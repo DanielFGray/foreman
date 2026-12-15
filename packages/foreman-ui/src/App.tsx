@@ -9,6 +9,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Dashboard } from "./dashboard.tsx";
 import { Floor } from "./floor.tsx";
 import { startHud, pluginHostUrl } from "./plugin/hud.ts";
+import { termUrl, terminalCard } from "./terminal-card.ts";
 import { connectionAtom, readingsAtom } from "./rpc.ts";
 
 const hash = () => globalThis.location.hash;
@@ -60,8 +61,8 @@ const Hud = () => {
   useEffect(() => {
     const container = ref.current;
     if (container === null) return;
-    return startHud(container, pluginHostUrl(globalThis.location), () =>
-      document.createElement("div"),
+    return startHud(container, pluginHostUrl(globalThis.location), (address) =>
+      terminalCard(address, termUrl(globalThis.location)),
     );
   }, []);
   return <div ref={ref} className="hud" data-testid="hud" />;
