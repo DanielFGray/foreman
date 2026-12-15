@@ -36,7 +36,6 @@ import {
   waitStepOf,
 } from "./dispatcher/index.ts";
 import { AgentRole, Fleet, ROLE_ENV, terminalOf, untilDone } from "./fleet.ts";
-import { roundsOf } from "./lap.ts";
 import { callerReference, REF, Records } from "./records.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
 import {
@@ -368,7 +367,7 @@ export const notQueued = (id: string, state: Pick<FleetState, "projects" | "your
  */
 export const noFreeSlot = (state: Pick<FleetState, "workers" | "policy">): string => {
   const busy = state.policy.slots - freeSlots(state);
-  return `no free slot: ${busy} agent${busy === 1 ? " is" : "s are"} busy and the policy allows ${state.policy.slots}. Wait for one to finish, or raise the limit with foreman policy slots <n>.`;
+  return `no free slot: ${busy} live agent${busy === 1 ? " is" : "s are"} running and the policy allows ${state.policy.slots}. Wait for one to finish, or raise the limit with foreman policy slots <n>.`;
 };
 
 /** Refuses a caller that runs inside a fleet worker's terminal. */
@@ -578,31 +577,27 @@ const say = Command.make("say", { id, role: sayRole, text }, (args) =>
   ),
 );
 
-/**
- * One correction round to the author, counted on the author's run.
- *
- * A review allows `MAX_ROUNDS`: an author that cannot act on clear mechanical
- * findings by then is telling the reviewer its rung is too low, and only a
- * returned task records that. So a further round is refused here rather than
- * asked of the reviewer in prose.
- */
-const MAX_ROUNDS = 2;
-
 const correct = Command.make("correct", { id, text }, (args) =>
   Effect.gen(function* () {
-    const records = yield* Records;
-    if (roundsOf(yield* records.show(args.id)) >= MAX_ROUNDS) {
+    const sent = yield* (yield* Dispatcher).correct(args.id, yield* prose(args.text));
+    if (sent._tag === "NoReview") {
+      return yield* new Refused({ detail: `${args.id} has no open review to send a round from` });
+    }
+    if (sent._tag === "Limit") {
       return yield* new Refused({
-        detail: `${args.id} already had ${MAX_ROUNDS} correction rounds; return the task with foreman exit ${args.id} returned instead`,
+        detail: `${args.id} already had ${sent.max} correction rounds; return the task with foreman exit ${args.id} returned instead`,
       });
     }
-    yield* (yield* Fleet).say(yield* workerOf(args.id), "author", yield* prose(args.text));
-    yield* records.countRound(args.id);
-    yield* Console.log(`${args.id}: round sent; run foreman wait ${args.id} --role author`);
+    if (sent._tag === "NoAuthor") {
+      return yield* new Refused({ detail: `${args.id} has no author to send a round to` });
+    }
+    yield* Console.log(
+      `${args.id}: round sent${sent.fresh ? " to a fresh session" : ""}; run foreman wait ${args.id} --role author`,
+    );
   }),
 ).pipe(
   Command.withDescription(
-    "Send the author one round of mechanical findings, and count it; two rounds at most",
+    "Send the author one round of mechanical findings as a run of its own; two rounds at most",
   ),
 );
 

@@ -81,7 +81,7 @@ A run's state comes from its columns. There is no state column.
 - An operator's verdict is written closed, as a review run with no rung: it names
   an exit of the review block that placed the task, with the operator's notes. A
   closed run keeps its exit, so the verdict is a run of its own.
-- A correction round changes `rounds`. That is data, not state.
+- A correction round opens a run of its own (work `correction`) beside the open review run, and adds one to the lap's `rounds` statistic. That is data, not state: the round's exit never places the task.
 - A charge is a row in `charges`, not data on the run. An operator's floor
   charges rungs that never ran.
 
@@ -138,7 +138,7 @@ run the row opens.
 make. They call `Records` methods directly: the operator's own moves (release,
 kill, unassign, descend, the floor, adopt, diagnose), the tidy passes, a park
 block, a block with no rung left, settle's close of a task completed or canceled
-by hand, abandoning a run that never started, and correction rounds.
+by hand, and abandoning a run that never started.
 
 ## Tracing
 

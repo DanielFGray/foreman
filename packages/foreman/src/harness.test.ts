@@ -54,6 +54,48 @@ describe("harnessLaunch", () => {
     ]);
   });
 
+  test("resumes a stored session with the prompt as its next message", () => {
+    expect(harnessLaunch({ ...base, kind: "claude", resume: "s1" }).argv).toEqual([
+      "claude",
+      "--model",
+      "m",
+      "--resume",
+      "s1",
+      "do the task",
+    ]);
+    expect(harnessLaunch({ ...base, kind: "cursor", resume: "s1" }).argv).toContain("--resume");
+    expect(harnessLaunch({ ...base, kind: "codex", resume: "s1" }).argv.slice(0, 3)).toEqual([
+      "codex",
+      "resume",
+      "--no-daemon",
+    ]);
+    expect(harnessLaunch({ ...base, kind: "codex", resume: "s1" }).argv.slice(-2)).toEqual([
+      "s1",
+      "do the task",
+    ]);
+    expect(harnessLaunch({ ...base, kind: "opencode", resume: "s1" }).argv).toEqual([
+      "opencode",
+      "--standalone",
+      "--auto",
+      "--session",
+      "s1",
+      "--prompt",
+      "do the task",
+    ]);
+  });
+
+  test("gives claude the session id foreman chose, and no other harness", () => {
+    expect(harnessLaunch({ ...base, kind: "claude", session: "s1" }).argv).toEqual([
+      "claude",
+      "--model",
+      "m",
+      "--session-id",
+      "s1",
+      "do the task",
+    ]);
+    expect(harnessLaunch({ ...base, kind: "codex", session: "s1" }).argv).not.toContain("s1");
+  });
+
   test("runs codex in a process of its own, so the rung's model holds", () => {
     expect(harnessLaunch({ ...base, kind: "codex" }).argv.slice(0, 2)).toEqual([
       "codex",

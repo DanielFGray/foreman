@@ -21,6 +21,7 @@ import {
   labelFor,
 } from "./fleet.ts";
 import { FleetError } from "./errors.ts";
+import { locateSession } from "sessions";
 import { harnessLaunch } from "./harness.ts";
 import { Repository, type Worktree } from "./repository.ts";
 
@@ -359,6 +360,26 @@ export function hcFleetOver() {
               discard: true,
             });
             return { kind: options.kind, model: options.model };
+          }),
+
+        sessionOf: (worker: Worker, role: AgentRole) =>
+          Effect.gen(function* () {
+            const target = (yield* ofTask(worker.task)).find(
+              (terminal) => terminal.labels[ROLE] === role && terminal.state === "live",
+            );
+            if (target === undefined) return Option.none<string>();
+            // The finder reads the harness's own session store, so it can fail on a
+            // store it cannot read; that is no session, not a fleet error.
+            return yield* Effect.try(() =>
+              Option.fromNullishOr(
+                locateSession({
+                  app: target.status?.app ?? null,
+                  argv: target.foreground?.argv ?? [],
+                  cwd: target.foreground?.cwd ?? target.cwd,
+                  createdMs: target.created_ms,
+                })?.id,
+              ),
+            ).pipe(Effect.orElseSucceed(() => Option.none<string>()));
           }),
 
         say: (worker: Worker, role: AgentRole, text: string) =>
@@ -833,7 +854,15 @@ export const Terminal = S.Struct({
   state: S.String,
   created_ms: S.Finite,
   pid: S.optional(S.NullOr(S.Finite)),
-  foreground: S.optional(S.NullOr(S.Struct({ pid: S.optional(S.NullOr(S.Finite)) }))),
+  foreground: S.optional(
+    S.NullOr(
+      S.Struct({
+        pid: S.optional(S.NullOr(S.Finite)),
+        argv: S.optional(S.NullOr(S.Array(S.String))),
+        cwd: S.optional(S.NullOr(S.String)),
+      }),
+    ),
+  ),
   labels: S.Record(S.String, S.String),
   /** The terminal it was started from, when it was started inside one. */
   parent: S.optional(S.NullOr(S.String)),

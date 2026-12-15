@@ -2,7 +2,7 @@ import { Option } from "effect";
 import { type Item } from "../records.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
-import { authoredBy, directBase, reviewedBy } from "../lap.ts";
+import { authoredBy, directBase, reviewedBy, roleAtWork } from "../lap.ts";
 import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
 import { coveredByQueue, queueFrom } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
@@ -170,7 +170,7 @@ export const dispatchFrom = (
         ownedByTask.get(task.id) ?? {
           task,
           worker: undefined,
-          kind: reviewedBy(task) ?? authoredBy(task),
+          kind: roleAtWork(task) === "review" ? reviewedBy(task) : authoredBy(task),
         },
     );
 

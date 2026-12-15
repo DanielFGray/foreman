@@ -29,6 +29,8 @@ export const authorRun = (rung: string | undefined, over: RunOver = {}): Run => 
     id: ++ids,
     task: "ts-1",
     role: "author",
+    work: over.role === "review" ? "review" : "build",
+    session: Option.none(),
     rung: Option.fromNullishOr("rung" in over ? ownRung : rung),
     node: Option.fromNullishOr("node" in over ? node : "author"),
     commit: Option.fromNullishOr(commit),
@@ -46,6 +48,10 @@ export const authorRun = (rung: string | undefined, over: RunOver = {}): Run => 
 /** An open review run on `rung`. */
 export const reviewRun = (rung: string, over: RunOver = {}): Run =>
   authorRun(rung, { role: "review", node: "review", ...over });
+
+/** A correction round of the lap's author: an author run of its own, open. */
+export const roundRun = (rung: string, over: RunOver = {}): Run =>
+  authorRun(rung, { work: "correction", ...over });
 
 /** A closed review run that approved the commit it read. */
 export const approvalOf = (rung: string, commit: string): Run =>

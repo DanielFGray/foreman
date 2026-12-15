@@ -355,8 +355,16 @@ export class Records extends Context.Service<Records>()("Records", {
       children,
 
       /**
-       * Counts one more correction round sent to the current author, and
-       * answers the new count.
+       * Stores the harness session id the lap's author ran in, found after it
+       * started; a correction round resumes it.
+       */
+      recordSession: (task: string, role: AgentRole, session: string) =>
+        runs.recordSession(task, role, session).pipe(as(`record session ${task}`)),
+
+      /**
+       * Counts one more correction round sent to the current author, for the
+       * `rounds` statistic the model views average; the limit reads the
+       * correction runs themselves (`roundsOf`).
        */
       countRound: (task: string) => runs.addRound(task).pipe(as(`count round ${task}`)),
 

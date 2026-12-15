@@ -344,7 +344,7 @@ describe("foreman dispatch", () => {
     });
     expect(refused).toEqual(
       Option.some(
-        "no free slot: 2 agents are busy and the policy allows 2. Wait for one to finish, or raise the limit with foreman policy slots <n>.",
+        "no free slot: 2 live agents are running and the policy allows 2. Wait for one to finish, or raise the limit with foreman policy slots <n>.",
       ),
     );
     expect(authored).toEqual([]);

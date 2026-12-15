@@ -432,8 +432,9 @@ describe("Records against a scratch store", () => {
     expect(epics[0]?.children.map((child) => child.status).sort()).toEqual(["done", "in_progress"]);
   });
 
-  // A correction round counts against the author who received it, so the next
-  // author's trial row must not inherit it.
+  // The `rounds` column is the statistic the model views average. It counts
+  // against the author who received the round, so the next author's trial row
+  // must not inherit it. The round limit reads correction runs, not this column.
   test("counts correction rounds on the author run, even after its handoff, and a new author starts at none", async () => {
     const id = await addTask("round");
     await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
@@ -442,12 +443,16 @@ describe("Records against a scratch store", () => {
     await run((_, tracker) => tracker.claim(id));
     await record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "dear", "c1") });
     expect(await run((records) => records.countRound(id))).toBe(2);
-    expect(roundsOf(await run((records) => records.show(id)))).toBe(2);
+    const counted = await run((records) => records.show(id));
+    expect(counted.runs.find((candidate) => candidate.role === "author")?.rounds).toEqual(
+      Option.some(2),
+    );
     await run((records) => records.release(id));
     await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
 
     const after = await run((records) => records.show(id));
     expect(roundsOf(after)).toBe(0);
+    expect(after.runs.at(-1)?.rounds).toEqual(Option.none());
     expect(after.labels).toEqual([]);
     expect(after.charges).toEqual([]);
     expect(after.parked).toBeUndefined();

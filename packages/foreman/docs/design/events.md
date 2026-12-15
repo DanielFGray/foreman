@@ -61,7 +61,7 @@ Not in the feed:
 
 - The other writes outside the joint table: the operator's moves (release,
   kill, unassign, descend, unpark, adopt, diagnose), the tidy passes, settle's
-  close of a task completed or canceled by hand, and correction rounds. The
+  close of a task completed or canceled by hand. The
   kinds above name what the fleet does to a task; these are the operator's
   own acts, or turns inside one run.
 - A climb by hand and an exit's handoff (`Climbed`, `HandedOff`) write runs

@@ -578,7 +578,8 @@ const workerOf = (sim: Sim, task: Item): Worker | undefined =>
         state: "working",
         since: undefined,
         owner: "foreman",
-        roles: new Map(),
+        // One live agent: slots count panes, so a pane-less worker holds none.
+        roles: new Map([["author", { state: "working", since: undefined }]]),
       }
     : undefined;
 

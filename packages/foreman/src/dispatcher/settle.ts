@@ -11,11 +11,11 @@ import { phaseOf } from "../task-phase.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { Repository } from "../repository.ts";
 import { pacedSeats, walledSeats } from "../quota.ts";
-import { reviewedBy, authoredBy, reportedWall } from "../lap.ts";
+import { reviewedBy, authoredBy, lapAuthor, reportedWall, roleAtWork } from "../lap.ts";
 import { stoppedAt } from "../run-step.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents, runAttributes } from "./agents.ts";
-import { awaitingLanding, endedAt, handoffExpired, isBusy, runningPipeline } from "./placement.ts";
+import { awaitingLanding, endedAt, isBusy, runningPipeline } from "./placement.ts";
 import { makeDispatch } from "./dispatch.ts";
 import { makeLanding } from "./landing.ts";
 import { breakEndFor, type Interpretation } from "./model.ts";
@@ -140,6 +140,29 @@ export const makeSettle = Effect.gen(function* () {
     });
 
   /**
+   * Stores the harness session id of the lap's author on its run when launch
+   * did not (a harness that picks its own id), found from the live terminal.
+   * A session that cannot be told is left unrecorded: the round then starts
+   * fresh with the findings and the task log.
+   */
+  const keepSession = (task: Item, worker: Worker) =>
+    Option.isSome(Option.flatMap(lapAuthor(task), (run) => run.session))
+      ? Effect.void
+      : fleet.sessionOf(worker, "author").pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.void,
+              onSome: (id) => records.recordSession(task.id, "author", id),
+            }),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning(
+              `reading the session of ${task.id}'s author failed: ${String(error)}`,
+            ),
+          ),
+        );
+
+  /**
    * Resolves every worker that stopped, by re-reading its task rather than
    * by interpreting anything the agent printed.
    *
@@ -147,9 +170,6 @@ export const makeSettle = Effect.gen(function* () {
    * stays alive and the review queue picks it up next tick.
    */
   const settle = Effect.fn("foreman.settle")(function* (current: Interpretation, seats: Seats) {
-    const coachCutoff = DateTime.subtract(yield* DateTime.now, {
-      minutes: settings.coachWindow,
-    });
     const stallCutoff = DateTime.toEpochMillis(
       DateTime.subtract(yield* DateTime.now, { minutes: settings.stallGrace }),
     );
@@ -236,14 +256,16 @@ export const makeSettle = Effect.gen(function* () {
           endedAt(pipeline, task)
         );
       }),
-      ({ task }) =>
+      ({ task, worker }) =>
         Effect.gen(function* () {
+          const role = roleAtWork(task);
           // The commits an author that named no exit wrote close with its run.
-          const project = task.runs.some((run) => run.open && run.role === "author")
-            ? yield* projectFor(task.project)
-            : undefined;
+          const project = role === "author" ? yield* projectFor(task.project) : undefined;
           const range = project ? yield* rangeOf(task, project) : undefined;
-          yield* record(task, { _tag: "HandedOff", tip: task.tip, range }, pipelineOf(task));
+          // The author's terminal ends with its run, so a round resumes its
+          // harness session: the id is read while the terminal is alive.
+          if (role === "author" && worker !== undefined) yield* keepSession(task, worker);
+          yield* record(task, { _tag: "HandedOff", role, tip: task.tip, range }, pipelineOf(task));
         }).pipe(
           Effect.catch((error) =>
             Effect.logWarning(`closing the handoff of ${task.id} failed: ${String(error)}`),
@@ -255,18 +277,17 @@ export const makeSettle = Effect.gen(function* () {
     // A closed run wired onward leaves its task waiting for the next block,
     // with no agent at work: the next block starts a new terminal for its
     // role. So its live panes are settled agents nothing will end, each
-    // holding its model's memory, and they are ended here. An author that
-    // handed off keeps its pane for the coach window, so a reviewer can still
-    // send it a correction.
+    // holding its model's memory, and they are ended here. An author's
+    // terminal ends with its handoff: a correction round resumes its session
+    // in a terminal of its own.
     yield* Effect.forEach(
       current.owned.flatMap(({ task, worker }) => {
         const pipeline = pipelineOf(task);
         if (worker.owner !== "foreman" || pipeline === undefined || !waitsOnward(pipeline, task)) {
           return [];
         }
-        const coached = task.runs.at(-1)?.role === "author" && !handoffExpired(task, coachCutoff);
         const spent = [...worker.roles].flatMap(([role, pane]) =>
-          pane.state === "gone" || (coached && role === "author") ? [] : [role],
+          pane.state === "gone" ? [] : [role],
         );
         return spent.length === 0 ? [] : [{ worker, spent }];
       }),
@@ -329,13 +350,16 @@ export const makeSettle = Effect.gen(function* () {
       }),
       ({ task, worker, kind }) =>
         Effect.gen(function* () {
-          const reviewer = reviewedBy(task);
+          const atWork = roleAtWork(task);
+          // The reviewer matters to the phase only while it is the agent at
+          // work: during a correction round the author is judged as an author.
+          const reviewer = atWork === "review" ? reviewedBy(task) : undefined;
           // A harness that reports no time for its idle turn gets no grace,
           // and neither does a run whose harness reported a usage wall: the
           // grace waits for an operator to steer, and the run cannot go on.
           const stalled =
             worker.state === "settled" &&
-            (reportedWall(task, reviewer === undefined ? "author" : "review") !== undefined ||
+            (reportedWall(task, atWork) !== undefined ||
               ((worker.since === undefined || worker.since <= stallCutoff) &&
                 !heavyUnder(heavyFolders, worker.directory)));
           const holdsWork =
@@ -351,15 +375,14 @@ export const makeSettle = Effect.gen(function* () {
             attached: isOnboarding(task),
             committed: current.committed.has(task.id),
             holdsWork,
-            handoffExpired: handoffExpired(task, coachCutoff),
             underReview: at !== undefined && isUnderReview(at),
             stalled,
           });
 
           // The rung that actually ran, which is what an outcome is about —
           // the reviewer where one owns the pane, else the author.
-          const ran = reviewedBy(task) ?? authoredBy(task);
-          const role = reviewedBy(task) ? "review" : "author";
+          const ran = atWork === "review" ? reviewedBy(task) : authoredBy(task);
+          const role = atWork;
           const rung =
             ran === undefined ? undefined : seatOf(seats, { role, rung: Option.some(ran) });
           // Only a stop without a verdict can be a wall: an onboarding worker
@@ -457,7 +480,6 @@ export const makeSettle = Effect.gen(function* () {
             Match.when("Blocked", () => Effect.void),
             Match.when("Idle", () => Effect.void),
             Match.when("ReviewWaiting", () => Effect.void),
-            Match.when("ReviewExpired", () => stopAgents(worker)),
             Match.when("ReviewStopped", () =>
               Option.match(wall, {
                 onNone: () =>

@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime } from "effect";
-import { awaitingLanding, handoffExpired, readyToLand } from "./placement.ts";
+import { awaitingLanding, readyToLand } from "./placement.ts";
 import { place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { authoredOn } from "../task-fixture.ts";
-import type { Item } from "../records.ts";
 import { approvedTask, namedApproval, task, underReview, worker } from "./test-fixtures.ts";
 import { EXAMPLE_PIPELINES } from "../pipeline-fixture.ts";
 
@@ -58,33 +56,5 @@ describe("landing a reviewed branch", () => {
         authoredOn(task("ts-123456", [], "in_progress", 3), "opencode"),
       ),
     ).toBe(false);
-  });
-});
-
-describe("the author's pane after a handoff", () => {
-  const at = (item: Item, when: Date): Item => ({ ...item, lastActivityAt: when });
-  const cutoff = DateTime.fromDateUnsafe(new Date("2026-08-15T12:00:00Z"));
-
-  test("keeps a fresh handoff alive for a reviewer to coach", () => {
-    // The author's session is the only place its context exists, and a
-    // mechanical finding sent back to it costs a fraction of the rung climb
-    // that would otherwise re-derive all of it.
-    const handed = at(
-      authoredOn(task("ts-123456", []), "opencode"),
-      new Date("2026-08-15T12:15:00Z"),
-    );
-
-    expect(handoffExpired(handed, cutoff)).toBe(false);
-  });
-
-  test("closes one nobody reached inside the window", () => {
-    // A second resident model per task in review is the cost, so a review
-    // backlog must not accumulate one for every task waiting in it.
-    const stranded = at(
-      authoredOn(task("ts-123456", []), "opencode"),
-      new Date("2026-08-15T11:15:00Z"),
-    );
-
-    expect(handoffExpired(stranded, cutoff)).toBe(true);
   });
 });

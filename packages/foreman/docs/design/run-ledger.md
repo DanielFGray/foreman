@@ -16,6 +16,16 @@ The run keeps where its range began in `runs.fork_point`. It is not
 placement reads it to decide where a task works. A range start written there
 would move worktree tasks to the checkout.
 
+### Correction rounds
+
+A correction round is an author run of its own (work `correction`), so the
+commits it writes are recorded on it: the ledger still answers which model wrote
+a commit. The round runs on the rung of the lap's author, and its run carries no
+tokens, rounds or outcome. The lap's build run carries them, and the model views
+leave correction runs out (`run_identity`), so a round adds no slice. The
+`session` column holds the harness session of the lap's author, which a round
+resumes (`docs/design/workers.md`).
+
 ### What a run records
 
 A run records the commits between its fork point and its tip that were

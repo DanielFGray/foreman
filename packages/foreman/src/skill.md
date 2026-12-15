@@ -52,7 +52,7 @@ Run `foreman <command> --help` for the options.
 | `foreman wait <id> --settled`                                                                                   | Blocks until the task is dispatched (if queued) and leaves the pipeline (landed, back in the queue, canceled), then prints how and why; wakes on task store writes |
 | `foreman watch <id> --json [--interval N]`                                                                      | Prints one JSON line at start and after each state change; exits when the task leaves the pipeline (done, canceled, or back in the queue)                          |
 | `foreman say <id> [--role R] <text>`                                                                            | Sends a message to a task's live agent                                                                                                                             |
-| `foreman correct <id> <findings>`                                                                               | Sends the author a correction round (two at most), and counts it                                                                                                   |
+| `foreman correct <id> <findings>`                                                                               | Starts the author's correction round (two at most) as a run of its own, resuming its session                                                                       |
 | `foreman prompt author\|review <id>`                                                                            | Prints the prompt foreman sends that role                                                                                                                          |
 | `foreman quota`                                                                                                 | Prints what each account has left                                                                                                                                  |
 | `foreman policy <subcommand>`                                                                                   | Prints or changes what the dispatcher may do without you                                                                                                           |
@@ -123,7 +123,7 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
   the file on its next tick. A paused fleet writes nothing at all.
   `foreman dispatch` and `foreman add --dispatch` ignore the pause, but not
   `slots`: each starts the author you asked for when a slot is free, and
-  refuses when the busy agents already fill the limit. `foreman dispatch` and
+  refuses when the live agents already fill the limit. `foreman dispatch` and
   `foreman add --dispatch` refuse a caller in a fleet worker's terminal:
   workers file, you dispatch. Queue writes (`foreman queue add|rm|move`) refuse
   a fleet worker the same way as policy writes.
