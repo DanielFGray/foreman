@@ -1,8 +1,9 @@
 # Accounts: what a seat spends, and the allowance gate
 
 A seat (a ladder rung or a reviewer) spends an account. Foreman derives that
-account from the login its harness holds. Nobody types it. The quota gate, the
-usage walls and the quota view all key on the derived account.
+account from the login its harness holds. Nobody types it. The quota gate and
+quota view key on the derived account. A usage wall stops that account for a
+metered seat, or the unmetered workspace pool for a promotional seat.
 
 Code: `src/account.ts` (the model and the pure derivation), `src/logins.ts`
 (the `Logins` service that runs the status commands), and `usageSourceOf` in
@@ -42,8 +43,8 @@ Each vendor lists only the kinds it has, so an impossible pair does not decode:
 It refuses an id that is a named vendor, so one account has one spelling.
 
 The account's name is `<vendor> <login>`, such as `anthropic subscription` or
-`opencode go`. That name is the key of the quota reading, of `walledBy` and of
-the published quota view.
+`opencode go`. That name is the key of the quota reading and published quota
+view. Metered usage walls use the same account name.
 
 ## The route: who holds the login
 
@@ -206,16 +207,17 @@ the ordinary rung is chosen again once the account resets.
   holds for every key account, `github-copilot`, `openrouter` and `zai`:
   foreman reads no allowance for them.
 - **A rung the allowance does not describe is marked `unmetered`.** A model on
-  promotional access draws on a pool the account's percentage does not measure,
-  so walling it on that percentage is the one false wall there is: work the
-  account can still pay for gets passed over, and the task waits for a reset
-  that was never going to matter. `rungsOn` leaves those rungs off the wall and
-  `accountsOf` stops asking about an account whose every seat is such a one,
-  which is a request saved per tick. Stated rather than derived, because only
-  the operator knows what a provider is currently sponsoring — and a wrong flag
-  is the safe error, since a metered rung left unmarked meets the wall itself. A
-  config field the schema does not name is dropped in silence, so the flag is
-  covered by a test that decodes a config and reads the rung back.
+  promotional access draws on a pool the account's percentage does not measure.
+  A usage wall on an unmetered seat stops every unmetered seat in that account's
+  workspace pool, while a metered rung such as OpenCode Go stays available. The
+  dispatcher can take that next rung in the same tick. A metered seat's wall
+  still stops its account. `rungsOn` leaves unmetered rungs out of account
+  allowance walls, and `accountsOf` stops asking about an account whose every
+  seat is such a one, which saves a request each tick. The flag is stated
+  rather than derived, because only the operator knows what a provider is
+  sponsoring. A wrong flag is the safe error: a metered rung left unmarked meets
+  its wall itself. A config field the schema does not name is dropped in
+  silence, so a test decodes the config and reads the rung back.
 - **Fallback starts only while quota is spare.** `quotaSpare` in `src/quota.ts`
   is true when at least one account the ladder draws on is neither spent nor
   on break. When it is false, fallback starts no task from the task list; the

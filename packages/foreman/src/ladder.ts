@@ -1,4 +1,4 @@
-import { Array as Arr, Order } from "effect";
+import { Array as Arr, Order, Schema as S } from "effect";
 import { spendsName, type Spends } from "./account.ts";
 
 /**
@@ -119,6 +119,30 @@ export const mayAuthor = (rung: Rung): boolean => rung.author;
 
 /** Whether this entry's room is described by the allowance of its account. */
 export const isMetered = (seat: Seat): boolean => !seat.unmetered;
+
+/** The quota scope a usage wall stops: a metered account or an unmetered workspace pool. */
+export const UsageWallScope = S.Union([
+  S.TaggedStruct("Account", { account: S.String }),
+  S.TaggedStruct("Workspace", { account: S.String }),
+]);
+export type UsageWallScope = typeof UsageWallScope.Type;
+
+export const usageWallScopeOf = (seat: Seat): UsageWallScope =>
+  seat.unmetered
+    ? { _tag: "Workspace", account: accountOf(seat) }
+    : { _tag: "Account", account: accountOf(seat) };
+
+/** The seats a recorded wall stops, matching the wall's actual scope. */
+export const seatsOnWall = (
+  seats: ReadonlyArray<Seat>,
+  scope: UsageWallScope,
+): ReadonlyArray<Seat> =>
+  scope._tag === "Account"
+    ? seats.filter((seat) => isMetered(seat) && accountOf(seat) === scope.account)
+    : seats.filter((seat) => !isMetered(seat) && accountOf(seat) === scope.account);
+
+export const usageWallLabel = (scope: UsageWallScope): string =>
+  scope._tag === "Account" ? scope.account : `${scope.account} free workspace`;
 
 /**
  * Which rung authors next, and why there is none when there is none.
@@ -354,19 +378,6 @@ export const accountsOf = (
       .map((seat) => [accountOf(seat), seat.spends] as const),
   ).values(),
 ];
-
-/**
- * Every seat on any of the named accounts, metered or not.
- *
- * A stop on an account's usage wall is the account's own text, not its pool's,
- * so a promotional seat on that account is kept off too. Walls are per task, so
- * these seats are removed from that task's choice only.
- */
-export const seatsOnAccounts = (
-  seats: ReadonlyArray<Seat>,
-  accounts: ReadonlyArray<string>,
-): ReadonlySet<string> =>
-  new Set(seats.filter((seat) => accounts.includes(accountOf(seat))).map((seat) => seat.name));
 
 /**
  * The rungs a spent account stops: the dispatchable ones on it whose room that

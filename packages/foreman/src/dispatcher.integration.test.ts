@@ -3271,7 +3271,7 @@ describe("a usage wall", () => {
     const walled = world.tasks.get("ts-walled")!;
     expect(world.commits).toHaveLength(1);
     expect(world.commits[0]).toContain("stopped on a usage limit before verifying");
-    expect(walledBy(walled, seats)).toEqual(["opencode zen"]);
+    expect(walledBy(walled, seats)).toEqual([{ _tag: "Account", account: "opencode zen" }]);
     expect(attemptsOf(walled, ["free"])).toBe(0);
     expect(failuresOf(walled)).toEqual([]);
     expect(world.tasks.get("ts-walled")?.runs[0]).toMatchObject({
@@ -3283,6 +3283,69 @@ describe("a usage wall", () => {
     // dispatched onto the rung on the other account.
     expect(authoredBy(world.tasks.get("ts-walled")!)).toBe("dear");
     expect(world.spawned).toContainEqual(["ts-walled", "author"]);
+  });
+
+  test("a free workspace wall leaves the Go model available in the same tick", async () => {
+    const freeModels: Ladder = [
+      { ...ladder[0]!, unmetered: true },
+      {
+        ...ladder[0]!,
+        name: "free-next",
+        model: "opencode/another-free-model",
+        level: 1,
+        unmetered: true,
+      },
+      {
+        ...ladder[1]!,
+        name: "go",
+        harness: "opencode",
+        model: "opencode-go/paid-model",
+        spends: spendsUnder("opencode", "opencode-go/paid-model"),
+        level: 2,
+      },
+    ];
+    const task = item("ts-free-sibling", "in_progress", [], "test", [authorRun("free")]);
+    const world = new World(task);
+    expect(freeModels.every(({ author }) => author)).toBe(true);
+    world.workers.set(task.id, {
+      ...worker(task.id, "author", "settled"),
+      repository: "/build/test",
+    });
+    world.screens.set(task.id, "Free usage limit reached. Connect a provider");
+    const layerForFreeModels = (current: World) =>
+      Layer.provideMerge(
+        Dispatcher.Default,
+        Layer.mergeAll(
+          seatsLayer(freeModels, reviewers),
+          Layer.succeed(Fleet, current.fleet),
+          Layer.succeed(Records, current.records),
+          Layer.succeed(Tracker, current.tracker),
+          Layer.succeed(Repository, current.repository),
+          current.github,
+          Layer.succeed(Quota, {
+            usage: (spends: Spends) =>
+              Effect.succeed({ account: spendsName(spends), plan: undefined, allowances: [] }),
+          }),
+          fakeMachine,
+          prompts,
+          BunServices.layer,
+        ),
+      );
+
+    usePolicy({ ...ALLOWED, slots: 1 });
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) => dispatcher.tick).pipe(
+        Effect.provide(layerForFreeModels(world)),
+      ),
+    );
+
+    expect(authoredBy(world.tasks.get(task.id)!)).toBe("go");
+    expect(failuresOf(world.tasks.get(task.id)!)).toEqual([]);
+    expect(attemptsOf(world.tasks.get(task.id)!, ["free", "free-next"])).toBe(0);
+    expect(walledBy(world.tasks.get(task.id)!, { ladder: freeModels, reviewers })).toEqual([
+      { _tag: "Workspace", account: "opencode zen" },
+    ]);
+    expect(world.spawned).toContainEqual([task.id, "author"]);
   });
 
   test("hands a review to another account without recording a reviewer failure", async () => {
@@ -3308,7 +3371,7 @@ describe("a usage wall", () => {
 
     const found = world.tasks.get(task.id);
     expect(found?.status).toBe("in_progress");
-    expect(walledBy(found!, seats)).toEqual(["opencode zen"]);
+    expect(walledBy(found!, seats)).toEqual([{ _tag: "Account", account: "opencode zen" }]);
     expect(found?.runs.some((run) => Option.contains(run.ending, "stopped"))).toBe(false);
     expect(reviewerOf(world, task.id)).toBe("dear");
   });
@@ -3323,7 +3386,9 @@ describe("a usage wall", () => {
     await tick(world);
 
     expect(world.commits).toHaveLength(0);
-    expect(walledBy(world.tasks.get("ts-walled-clean")!, seats)).toEqual(["opencode zen"]);
+    expect(walledBy(world.tasks.get("ts-walled-clean")!, seats)).toEqual([
+      { _tag: "Account", account: "opencode zen" },
+    ]);
   });
 
   test("a stop with no wall text on its screen goes through the retry path as before", async () => {
@@ -3368,7 +3433,7 @@ describe("a usage wall", () => {
 
     const walled = world.tasks.get("ts-reported")!;
     expect(walled.runs[0]).toMatchObject({ open: false, ending: Option.some("walled") });
-    expect(walledBy(walled, seats)).toEqual(["opencode zen"]);
+    expect(walledBy(walled, seats)).toEqual([{ _tag: "Account", account: "opencode zen" }]);
     expect(attemptsOf(walled, ["free"])).toBe(0);
     expect(world.logs.map(([, message]) => message).join("\n")).toContain(
       "provider.free-limit: Free usage limit reached",

@@ -6,7 +6,7 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Option } from "effect";
-import { accountOf, type Seat } from "./ladder.ts";
+import { usageWallScopeOf, type Seat, type UsageWallScope } from "./ladder.ts";
 
 /** A program to start: its argv and the environment it needs on top. */
 export interface Launch {
@@ -159,12 +159,12 @@ export const hitWall = (kind: string, screen: string): Option.Option<string> => 
 };
 
 /**
- * The account a run on `rung` can stop on a wall of, when foreman can see that
- * wall: the account has a name, and the harness prints a wall text listed
- * below. On any other rung a wall reads as an ordinary stop.
+ * The target a run on `rung` can stop on, when foreman can see that wall: the
+ * target has a name, and the harness prints a wall text listed below. On any
+ * other rung a wall reads as an ordinary stop.
  */
-export const wallAccountOf = (rung: Seat): string | undefined =>
-  wallTexts(rung.harness).length > 0 ? accountOf(rung) : undefined;
+export const wallTargetOf = (rung: Seat): UsageWallScope | undefined =>
+  wallTexts(rung.harness).length > 0 ? usageWallScopeOf(rung) : undefined;
 
 /**
  * How many non-blank lines at the bottom of a screen are read for a wall. A
