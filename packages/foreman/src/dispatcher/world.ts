@@ -3,6 +3,7 @@ import { Github, pullRequestsOf, requiredChecksOf } from "../github.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
 import { Prompts } from "../prompt.ts";
 import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
+import { queueEntriesOf } from "../queue.ts";
 import { Paths } from "../paths.ts";
 import { readPolicy } from "../policy-file.ts";
 import {
@@ -374,10 +375,9 @@ export const makeWorld = Effect.gen(function* () {
 
       // The policy's work-queue entries resolved to tracker items. A task's own
       // id is read too, so the queue knows an entry is closed or gone; an epic
-      // entry carries its status and type.
-      const queueEntries = yield* Effect.forEach(policy.queue, (id) =>
-        records.lookup(id).pipe(Effect.map((item) => ({ id, item }))),
-      );
+      // entry carries its status and type. A lookup that fails is kept as an
+      // unreadable entry, so one unreachable tracker cannot stop the tick.
+      const queueEntries = yield* queueEntriesOf(policy.queue, records.lookup);
 
       return {
         projects,

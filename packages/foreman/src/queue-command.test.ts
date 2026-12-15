@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { queueCommand } from "./store-commands.ts";
 import { callerFleet } from "./fleet-fixture.ts";
 import { noQuota } from "./offline-host.ts";
+import { TrackerError } from "./errors.ts";
 import { Paths } from "./paths.ts";
 import { Records } from "./records.ts";
 import { Registry } from "./registry.ts";
@@ -36,15 +37,43 @@ await Effect.runPromise(
   `).pipe(Effect.provide(store.layer)),
 );
 
+const services = (worker: boolean) =>
+  Records.layer.pipe(
+    Layer.provideMerge(store.layer),
+    Layer.provideMerge(store.registry),
+    Layer.provideMerge(Paths.layer),
+    Layer.provideMerge(callerFleet(worker)),
+    Layer.provideMerge(noQuota),
+    Layer.provideMerge(BunServices.layer),
+  );
+
 const run = (worker: boolean, ...args: ReadonlyArray<string>) =>
+  Effect.runPromise(
+    Command.runWith(queueCommand, { version: "test" })(args).pipe(Effect.provide(services(worker))),
+  );
+
+/** The command over the same store, with one entry's tracker lookup failing. */
+const runWithUnreadable = (unreadable: string, ...args: ReadonlyArray<string>) =>
   Effect.runPromise(
     Command.runWith(queueCommand, { version: "test" })(args).pipe(
       Effect.provide(
-        Records.layer.pipe(
+        Layer.effect(
+          Records,
+          Effect.map(Records, (real) => ({
+            ...real,
+            lookup: (id: string) =>
+              id === unreadable
+                ? Effect.fail(
+                    new TrackerError({ command: `show ${id}`, detail: "tracker unreachable" }),
+                  )
+                : real.lookup(id),
+          })),
+        ).pipe(
+          Layer.provide(Records.layer),
           Layer.provideMerge(store.layer),
           Layer.provideMerge(store.registry),
           Layer.provideMerge(Paths.layer),
-          Layer.provideMerge(callerFleet(worker)),
+          Layer.provideMerge(callerFleet(false)),
           Layer.provideMerge(noQuota),
           Layer.provideMerge(BunServices.layer),
         ),
@@ -100,6 +129,30 @@ describe("foreman queue", () => {
     expect(listAt).toBeGreaterThan(workAt);
     expect(text.slice(workAt, listAt)).toContain("ep-cccccc");
     expect(text.slice(listAt)).toContain("ts-aaaaaa");
+    expect(text.slice(listAt)).toContain("ts-bbbbbb");
+  });
+
+  test("an unreadable entry is named and the readable entries still list", async () => {
+    writeFileSync(
+      path,
+      JSON.stringify({
+        queue: ["ts-remote", "ts-bbbbbb"],
+        projects: { p: { checkout: "/build/p" } },
+      }),
+    );
+    const lines: string[] = [];
+    const original = console.log;
+    console.log = (...args: ReadonlyArray<unknown>) => lines.push(args.join(" "));
+    try {
+      await runWithUnreadable("ts-remote");
+    } finally {
+      console.log = original;
+    }
+    const text = lines.join("\n");
+    const workAt = text.indexOf("work queue:");
+    const listAt = text.indexOf("task list:");
+    expect(text.slice(workAt, listAt)).toContain("ts-remote (unreadable:");
+    expect(text.slice(workAt, listAt)).toContain("ts-bbbbbb");
     expect(text.slice(listAt)).toContain("ts-bbbbbb");
   });
 

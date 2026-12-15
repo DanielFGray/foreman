@@ -1,15 +1,39 @@
-import { Option } from "effect";
+import { Effect, Option } from "effect";
 import { rankWithScores } from "tasks";
 import { authorFor, type Ladder } from "./ladder.ts";
 import { failuresOf, isOnboarding, needsYou, type EpicProgress, type Item } from "./records.ts";
 
 type RankedItem = Item & { readonly score: number };
 
-/** A work-queue entry resolved against the tracker: its id and item, absent when gone. */
+/**
+ * A work-queue entry resolved against the tracker: its id and item, absent
+ * when the tracker confirms the item is gone, and `unreadable` when the
+ * tracker could not be asked at all. An unreadable entry is still a grant:
+ * it is kept in the policy and out of the drop-on-close write.
+ */
 export interface QueueEntry {
   readonly id: string;
   readonly item: Option.Option<Item>;
+  readonly unreadable?: string;
 }
+
+/**
+ * The policy's work-queue ids resolved to entries. A failed lookup is kept
+ * as an unreadable entry rather than failing the reading: one tracker that
+ * cannot answer for one id must not stop unrelated work or listing.
+ */
+export const queueEntriesOf = <E>(
+  ids: ReadonlyArray<string>,
+  lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
+): Effect.Effect<ReadonlyArray<QueueEntry>> =>
+  Effect.forEach(ids, (id) =>
+    lookup(id).pipe(
+      Effect.map((item) => ({ id, item })),
+      Effect.catch((error) =>
+        Effect.succeed({ id, item: Option.none<Item>(), unreadable: String(error) }),
+      ),
+    ),
+  );
 
 /**
  * One score for the task list: the configured projects' ready work, in the
@@ -90,6 +114,13 @@ export const queueFrom = (reading: {
     queue.push(task);
   };
   for (const entry of reading.entries ?? []) {
+    // A readable entry expands by its item. An unreadable one can still name
+    // a ready task by its own id, which is the only part of the grant this
+    // reading can honour; an unreadable epic leaves its children to fallback.
+    if (entry.unreadable !== undefined) {
+      include(byId.get(entry.id));
+      continue;
+    }
     if (Option.isNone(entry.item)) continue;
     const item = entry.item.value;
     if (item.status === "done" || item.status === "canceled") continue;
@@ -116,6 +147,12 @@ export const coveredByQueue = (
   const taskIds = new Set<string>();
   const epicIds = new Set<string>();
   for (const entry of entries) {
+    // An unreadable entry's own id is the one part of the grant still known;
+    // whether it is a task or an epic cannot be read from the tracker.
+    if (entry.unreadable !== undefined) {
+      taskIds.add(entry.id);
+      continue;
+    }
     if (Option.isNone(entry.item)) continue;
     const item = entry.item.value;
     if (item.type === "task") taskIds.add(item.id);

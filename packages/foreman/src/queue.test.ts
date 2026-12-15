@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { spendsUnder } from "./scratch-store.ts";
-import { Option } from "effect";
+import { Effect, Option } from "effect";
 import type { Ladder } from "./ladder.ts";
-import { coveredByQueue, interleave, queueFrom } from "./queue.ts";
+import { TrackerError } from "./errors.ts";
+import { coveredByQueue, interleave, queueEntriesOf, queueFrom } from "./queue.ts";
 import type { Item } from "./records.ts";
 import { charged } from "./task-fixture.ts";
 import { RED_TARGET_LABEL } from "tasks";
@@ -177,14 +178,18 @@ describe("queueFrom", () => {
   const reading = (
     ready: ReadonlyArray<Item>,
     failed: ReadonlyArray<string> = [],
-    entries: ReadonlyArray<{ id: string; item: Item | undefined }> = [],
+    entries: ReadonlyArray<{ id: string; item: Item | undefined; unreadable?: string }> = [],
   ) => ({
     ready,
     ladder,
     projects: ["a"],
     epics: [],
     failed: new Set(failed),
-    entries: entries.map(({ id, item }) => ({ id, item: Option.fromNullishOr(item) })),
+    entries: entries.map(({ id, item, unreadable }) => ({
+      id,
+      item: Option.fromNullishOr(item),
+      ...(unreadable === undefined ? {} : { unreadable }),
+    })),
     now,
   });
   const ids = (tasks: ReadonlyArray<Item>) => tasks.map(({ id }) => id);
@@ -275,6 +280,21 @@ describe("queueFrom", () => {
     expect(ids(split.taskList)).toEqual(["last", "plain"]);
   });
 
+  test("an unreadable entry keeps the grant and the readable entries around it", () => {
+    const ok = task("ok", "a", 1);
+    const split = queueFrom(
+      reading(
+        [ok],
+        [],
+        [
+          { id: "ep", item: undefined, unreadable: "tracker unreachable" },
+          { id: "ok", item: ok },
+        ],
+      ),
+    );
+    expect(ids(split.queue)).toEqual(["ok"]);
+  });
+
   test("coveredByQueue includes task entries and tasks under an epic entry", () => {
     const taskEntry = task("t1", "a", 1);
     const child = task("t2", "a", 1, now, [], "ep");
@@ -286,5 +306,32 @@ describe("queueFrom", () => {
       [taskEntry, child, task("t3", "a", 1)],
     );
     expect([...covered].sort()).toEqual(["t1", "t2"]);
+  });
+
+  test("coveredByQueue honours an unreadable entry by its own id", () => {
+    const covered = coveredByQueue(
+      [{ id: "t1", item: Option.none(), unreadable: "tracker unreachable" }],
+      [task("t1", "a", 1), task("t0", "a", 1)],
+    );
+    expect([...covered]).toEqual(["t1"]);
+  });
+});
+
+describe("queueEntriesOf", () => {
+  test("keeps a failed lookup as unreadable and the other entries readable", async () => {
+    const entries = await Effect.runPromise(
+      queueEntriesOf(["a", "b", "c"], (id) =>
+        id === "b"
+          ? Effect.fail(new TrackerError({ command: "show b", detail: "tracker unreachable" }))
+          : Effect.succeed(id === "a" ? Option.some(task("a", "x", 1)) : Option.none<Item>()),
+      ),
+    );
+    expect(entries.map((entry) => [entry.id, Option.isSome(entry.item), entry.unreadable])).toEqual(
+      [
+        ["a", true, undefined],
+        ["b", false, "TrackerError: show b: tracker unreachable"],
+        ["c", false, undefined],
+      ],
+    );
   });
 });

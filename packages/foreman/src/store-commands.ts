@@ -128,6 +128,10 @@ export const queueCommand = Command.make("queue", { json, project }, (args) =>
     yield* Console.log("work queue:");
     if (shownEntries.length === 0) yield* Console.log("  (empty)");
     for (const entry of shownEntries) {
+      if (entry.unreadable !== undefined) {
+        yield* Console.log(`  ${entry.id} (unreadable: ${entry.unreadable})`);
+        continue;
+      }
       if (Option.isNone(entry.item)) {
         yield* Console.log(`  ${entry.id} (gone)`);
         continue;

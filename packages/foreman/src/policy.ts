@@ -260,17 +260,21 @@ export const setFallback = (policy: Policy, count: number): Policy => ({
 /**
  * The task ids in `policy.queue` whose entry is finished: its task or epic is
  * done or canceled, or it is gone from the tracker. Entries whose task is in
- * progress stay in the queue until the task is done.
+ * progress stay in the queue until the task is done. An entry the tracker
+ * could not answer for is kept: an unreadable grant is not a finished one.
  */
 export const closedQueueIds = <E>(
   policy: Policy,
   lookup: (id: string) => Effect.Effect<Option.Option<Item>, E>,
-): Effect.Effect<ReadonlyArray<string>, E> =>
+): Effect.Effect<ReadonlyArray<string>> =>
   Effect.forEach(policy.queue, (id) =>
-    Effect.map(lookup(id), (item) =>
-      Option.isSome(item) && item.value.status !== "done" && item.value.status !== "canceled"
-        ? []
-        : [id],
+    lookup(id).pipe(
+      Effect.map((item) =>
+        Option.isSome(item) && item.value.status !== "done" && item.value.status !== "canceled"
+          ? []
+          : [id],
+      ),
+      Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
     ),
   ).pipe(Effect.map((rows) => rows.flat()));
 

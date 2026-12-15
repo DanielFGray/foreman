@@ -31,6 +31,7 @@ import {
   type Schedule,
 } from "./policy.ts";
 import type { Item } from "./records.ts";
+import { TrackerError } from "./errors.ts";
 import { readPolicy, updatePolicy } from "./policy-file.ts";
 
 /** A clock schedule's start, as the policy file writes it. */
@@ -64,26 +65,34 @@ describe("the work queue writes", () => {
     expect(DEFAULT_POLICY.fallback).toBe(0);
   });
 
-  test("closedQueueIds names done, canceled and gone entries, and keeps open or started ones", async () => {
+  test("closedQueueIds names done, canceled and gone entries, and keeps open, started or unreadable ones", async () => {
     const lookup = (id: string) =>
-      Effect.succeed(
-        id === "open"
-          ? Option.some(item("open"))
-          : id === "started"
-            ? Option.some(item("in_progress"))
-            : id === "done"
-              ? Option.some(item("done"))
-              : id === "canceled"
-                ? Option.some(item("canceled"))
-                : Option.none<Item>(),
-      );
-    const policy = ["open", "started", "done", "canceled", "missing"].reduce(
+      id === "unreadable"
+        ? Effect.fail(
+            new TrackerError({ command: "show unreadable", detail: "tracker unreachable" }),
+          )
+        : Effect.succeed(
+            id === "open"
+              ? Option.some(item("open"))
+              : id === "started"
+                ? Option.some(item("in_progress"))
+                : id === "done"
+                  ? Option.some(item("done"))
+                  : id === "canceled"
+                    ? Option.some(item("canceled"))
+                    : Option.none<Item>(),
+          );
+    const policy = ["open", "started", "done", "canceled", "missing", "unreadable"].reduce(
       addToQueue,
       DEFAULT_POLICY,
     );
     const closed = await Effect.runPromise(closedQueueIds(policy, lookup));
     expect(closed).toEqual(["done", "canceled", "missing"]);
-    expect(dropClosedQueue(policy, new Set(closed)).queue).toEqual(["open", "started"]);
+    expect(dropClosedQueue(policy, new Set(closed)).queue).toEqual([
+      "open",
+      "started",
+      "unreadable",
+    ]);
   });
 });
 
