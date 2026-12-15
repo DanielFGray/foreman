@@ -129,9 +129,15 @@ export interface Row {
         readonly range?: CommitRangeInput | undefined;
       }
     | undefined;
-  /** Names the exit of the open agent run by its id, with the commit it is named on. */
+  /**
+   * Names the exit of the open agent run by its id, with the commit it is
+   * named on. `run` is the run the step was decided against: the store writes
+   * the exit only while that run is still open, so a run that replaced it
+   * between the read and the write never takes the exit.
+   */
   readonly exit:
     | {
+        readonly run: number | undefined;
         readonly ending: string;
         readonly commit: string | undefined;
         readonly notes: Option.Option<string>;
@@ -351,11 +357,16 @@ const named = (
   event: Extract<RunEvent, { _tag: "ExitNamed" }>,
   rules: StepRules,
 ): RunStep => {
-  const exit = openAgentOf(rules.pipeline, task)?.block.exits.find(
-    (candidate) => candidate.id === event.exit,
-  );
+  const open = openAgentOf(rules.pipeline, task);
+  const exit = open?.block.exits.find((candidate) => candidate.id === event.exit);
   return step({
-    exit: { ending: event.exit, commit: event.commit, notes: event.notes, range: event.range },
+    exit: {
+      run: open?.run.id,
+      ending: event.exit,
+      commit: event.commit,
+      notes: event.notes,
+      range: event.range,
+    },
     move: exit?.to === QUEUE ? "reopen" : undefined,
   });
 };
@@ -474,9 +485,11 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
   ];
 };
 
-/** Writes the exit and its commit on the newest open agent run. */
+/** Writes the exit and its commit on the open agent run it names, else on the newest. */
 const namedExit = (runs: ReadonlyArray<Run>, exit: NonNullable<Row["exit"]>) => {
-  const open = runs.findLast((run) => run.open && run.role !== "check");
+  const open = runs.findLast(
+    (run) => run.open && run.role !== "check" && (exit.run === undefined || run.id === exit.run),
+  );
   return runs.map((run) =>
     run === open
       ? {

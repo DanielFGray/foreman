@@ -207,6 +207,11 @@ export type RoleEndingsInput = typeof RoleEndings.Encoded;
  * It is checked when written, so a process ending fails as a `TaskError`.
  */
 export const ExitRecord = S.Struct({
+  /**
+   * The run the exit was decided against. With it the exit lands only while
+   * that run is still open; absent, on the task's newest open agent run.
+   */
+  run: S.OptionFromOptional(S.Int),
   ending: S.String,
   /** The task's tip when the exit is named; absent when the task has no tip to read. */
   commit: S.OptionFromOptional(S.String),
@@ -613,17 +618,22 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      * transaction when it wants the two together. The notes are replaced, not
      * kept, so an exit without notes clears those of the exit it replaces.
      * Fails when the task has no open agent run, since a closed run cannot
-     * change its exit, or when `ending` is no exit.
+     * change its exit, or when `ending` is no exit. An exit that names its run
+     * fails the same way once that run has closed, whatever run is open in its
+     * place: the check is part of the statement, so the caller's transaction
+     * writes nothing for a run that was replaced after it was read.
      */
     const writeExit = (task: string, exit: ExitRecord) =>
       Effect.gen(function* () {
         if (!isExit(exit.ending))
           return yield* new TaskError({ id: task, detail: `${exit.ending} is no exit` });
+        const named = Option.getOrNull(exit.run);
         const changed = yield* sql`UPDATE runs
           SET ending = ${exit.ending}, "commit" = coalesce(${Option.getOrNull(exit.commit)}, "commit"),
             notes = ${Option.getOrNull(exit.notes)}
           WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
                         AND work <> 'check')
+            AND (${named} IS NULL OR id = ${named})
           RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
         const run = changed[0];
         if (run === undefined)

@@ -404,6 +404,7 @@ describe("stepOf writes an exit's notes with the exit", () => {
       rules,
     );
     expect(noted.row.exit).toEqual({
+      run: undefined,
       ending: "returned",
       commit: "c1",
       notes: Option.some("no test"),

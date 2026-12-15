@@ -225,6 +225,7 @@ export class Records extends Context.Service<Records>()("Records", {
             if (row.close !== undefined) yield* runs.closeOpenRuns(task, row.close);
             if (row.exit !== undefined)
               yield* runs.recordExit(task, {
+                run: row.exit.run,
                 ending: row.exit.ending,
                 commit: row.exit.commit,
                 notes: Option.getOrUndefined(row.exit.notes),

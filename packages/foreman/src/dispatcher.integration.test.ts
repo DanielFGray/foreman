@@ -251,6 +251,11 @@ class World {
   readonly heavyEnded: Array<{ readonly cwd: string; readonly endedAt: Date }> = [];
   /** How many times a tick read the roster. */
   rosterReads = 0;
+  /**
+   * Runs once, during the next roster read: what another process does to the
+   * world between a command's read of a task and its write.
+   */
+  duringRosterRead: (() => void) | undefined = undefined;
   /** How many tasks `tracker.add` has filed in this world. */
   private filed = 0;
   clean: "clean" | "held" = "clean";
@@ -373,6 +378,9 @@ class World {
           }),
     roster: Effect.sync(() => {
       this.rosterReads += 1;
+      const meanwhile = this.duringRosterRead;
+      this.duringRosterRead = undefined;
+      meanwhile?.();
       return [...this.workers.values()];
     }),
     // The dispatcher never waits on a turn; only `foreman wait` does.
@@ -534,10 +542,20 @@ class World {
               ),
             ),
           )
-        : this.write("records.write", () => {
-            this.rows.push(row);
-            this.update(id, (task) => applyRow(task, row));
-          }),
+        : // As the store does: an exit decided against a run lands only while
+          // that run is open, and the whole row fails otherwise.
+          row.exit?.run !== undefined &&
+            !this.tasks.get(id)?.runs.some((run) => run.open && run.id === row.exit?.run)
+          ? Effect.fail(
+              new TrackerError({
+                command: `write ${id}`,
+                detail: `${id} has no open run to name ${row.exit.ending} on`,
+              }),
+            )
+          : this.write("records.write", () => {
+              this.rows.push(row);
+              this.update(id, (task) => applyRow(task, row));
+            }),
     endReview: (id: string, ending: Ending) =>
       this.write("records.endReview", () => this.closeRuns(id, { review: ending })),
     endRuns: (id: string, endings: { author?: Ending; review?: Ending }) =>
@@ -989,6 +1007,16 @@ const exit = (world: World, id: string, name: string, role?: AgentRole) =>
     ),
   );
 
+/** What a requeue and the next dispatch leave: the open author run `released`, a new one open. */
+const requeueAndReplace = (world: World, id: string) => {
+  Effect.runSync(world.records.endRuns(id, { author: "released" }));
+  const found = world.tasks.get(id)!;
+  world.tasks.set(id, {
+    ...found,
+    runs: [...found.runs, { ...authorRun("cheap"), id: found.runs.at(-1)!.id + 1 }],
+  });
+};
+
 /** Runs `foreman exit` as an agent launched for `run`, which names its run in its environment. */
 const exitForRun = (world: World, id: string, name: string, run: number) =>
   Effect.runPromise(
@@ -1067,6 +1095,40 @@ describe("an agent's writes for its run", () => {
       line: refused,
     });
     expect(world.tasks.get(task.id)!.runs.filter((run) => run.open)).toHaveLength(1);
+  });
+
+  // The command reads the task, then the world and git, then writes. Another
+  // process requeues the task in between: the write is for the run that was
+  // read, so the run that replaced it takes nothing.
+  test("an exit whose run was replaced after the command read it leaves only an audit line", async () => {
+    const task = item("ts-raced-exit", "open", []);
+    const world = new World(task);
+    await tick(world);
+    const stale = world.tasks.get(task.id)!.runs.find((run) => run.open)!;
+    const replace = () => requeueAndReplace(world, task.id);
+    const untouched = () => {
+      const [old, replacement] = world.tasks.get(task.id)!.runs;
+      expect(Option.getOrUndefined(old!.ending)).toBe("released");
+      expect(replacement).toMatchObject({ id: stale.id + 1, open: true, ending: Option.none() });
+      expect(world.rows.some((row) => row.exit !== undefined)).toBe(false);
+    };
+
+    world.duringRosterRead = replace;
+    const line = `foreman: ignored the exit from run ${stale.id}: author run ${stale.id + 1} replaced it`;
+    expect(await exitForRun(world, task.id, "done", stale.id)).toEqual({ _tag: "Fenced", line });
+    untouched();
+    expect(world.logs.filter(([, text]) => text.includes("ignored"))).toEqual([[task.id, line]]);
+  });
+
+  test("an exit that names no run, whose open run was replaced after the read, finds no run", async () => {
+    const task = item("ts-raced-unnamed", "open", []);
+    const world = new World(task);
+    await tick(world);
+    const stale = world.tasks.get(task.id)!.runs.find((run) => run.open)!;
+    world.duringRosterRead = () => requeueAndReplace(world, task.id);
+
+    expect(await exit(world, task.id, "done", "author")).toEqual({ _tag: "NoRun" });
+    expect(Option.isNone(world.tasks.get(task.id)!.runs.at(-1)!.ending)).toBe(true);
   });
 
   test("a requeued author's log note fails and leaves only an audit line", async () => {

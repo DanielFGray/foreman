@@ -496,7 +496,7 @@ describe("Records against a scratch store", () => {
           { id, project: "foreman" },
           {
             ...NO_WRITES,
-            exit: { ending: "returned", commit: "c1", notes: Option.none() },
+            exit: { run: undefined, ending: "returned", commit: "c1", notes: Option.none() },
             move: "reopen",
           },
         ),

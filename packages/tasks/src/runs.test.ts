@@ -333,6 +333,29 @@ describe("a write that names its run", () => {
     expect(replaced).toEqual(["stale", "stale", "written"]);
   });
 
+  // The caller read run `first` open and decided an exit for it; the run was
+  // closed and replaced before the write.
+  test("an exit decided against a run that has since been replaced fails and writes nothing", async () => {
+    const [refused, rows] = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const first = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.closeRun(first, { ending: "released" });
+        const second = yield* runs.openRun(run({ work: "build" }));
+        const refused = yield* runs
+          .recordExit("ts-1", { run: first, ending: "done", commit: "stale" })
+          .pipe(Effect.flip);
+        yield* runs.recordExit("ts-1", { run: second, ending: "done", commit: "fresh" });
+        return [refused._tag, yield* runs.recordsOf(["ts-1"])] as const;
+      }),
+    );
+    expect(refused).toBe("TaskError");
+    expect(rows.map((r) => [r.ending, Option.getOrUndefined(r.commit)])).toEqual([
+      [Option.some("released"), undefined],
+      [Option.some("done"), "fresh"],
+    ]);
+  });
+
   // A handed-off author keeps its pane for correction rounds, and a harness
   // reports its totals after the last turn: a run closed on an exit still
   // takes its usage until a newer run of its role opens.

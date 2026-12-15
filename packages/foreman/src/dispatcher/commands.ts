@@ -338,11 +338,10 @@ export const makeCommands = Effect.gen(function* () {
           // An exit from a run that is no longer open, such as a requeued
           // author's or a settled one's, must not end the run that replaced
           // it: it changes nothing and leaves a line in the task's log.
+          const fenced = (line: string) =>
+            tracker.log(task.id, line).pipe(Effect.as({ _tag: "Fenced", line } as const));
           const refusal = run === undefined ? undefined : refusalOf(task.runs, run, "exit");
-          if (refusal !== undefined) {
-            yield* tracker.log(task.id, refusal);
-            return { _tag: "Fenced", line: refusal } as const;
-          }
+          if (refusal !== undefined) return yield* fenced(refusal);
           if (
             open === undefined ||
             (role !== undefined && role !== open.run.role) ||
@@ -366,7 +365,29 @@ export const makeCommands = Effect.gen(function* () {
             project && open.run.role === "author"
               ? yield* rangeOf(task, project, commit)
               : undefined;
-          yield* record(task, { _tag: "ExitNamed", exit: exit.id, commit, notes, range }, pipeline);
+          // Reading the world and git took time, and another process may have
+          // closed the run meanwhile. The store writes the step only while
+          // the run it was decided against is open; a failed write is read
+          // again here, so a run that closed in between answers as a closed
+          // run does, and the run that replaced it is left alone.
+          const closedSince = yield* record(
+            task,
+            { _tag: "ExitNamed", exit: exit.id, commit, notes, range },
+            pipeline,
+          ).pipe(
+            Effect.as(undefined),
+            Effect.catch((error) =>
+              records.show(id).pipe(
+                Effect.flatMap((now) => {
+                  const line = refusalOf(now.runs, open.run.id, "exit");
+                  return line === undefined ? Effect.fail(error) : Effect.succeed(line);
+                }),
+              ),
+            ),
+          );
+          if (closedSince !== undefined) {
+            return run === undefined ? ({ _tag: "NoRun" } as const) : yield* fenced(closedSince);
+          }
           return { _tag: "Named", block: block.id, commit } as const;
         }),
       ),
