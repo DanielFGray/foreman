@@ -30,10 +30,8 @@ export const lapOf = ({ runs }: Runs): ReadonlyArray<Run> => {
 export const lapAuthor = (task: Runs): Option.Option<Run> =>
   Option.fromNullishOr(task.runs.findLast((run) => run.role === "author" && !isRound(run)));
 
-const lastAuthor = lapAuthor;
-
 export const authoredBy = (task: Runs): string | undefined =>
-  lastAuthor(task).pipe(
+  lapAuthor(task).pipe(
     Option.flatMap((run) => run.rung),
     Option.getOrUndefined,
   );
