@@ -325,8 +325,6 @@ after it. The review facts read only the current lap:
 
 - `reviewedBy`: the lap's open review run.
 - `reviewFailedBy`: the lap's review runs that ended with no verdict.
-- `isApproved`: the lap's last review run has an approved verdict, and its
-  `commit` is the branch tip now.
 - `authoredBy`: the rung of the run that started the lap.
 
 A new build or research run starts a new lap, so the last lap's reviews fall
@@ -491,6 +489,6 @@ gate(author), gate(climb) → agent(author, ladder)
   → gate(land) → [gate(publish), pull-request only] → land
 ```
 
-The router is `authorStep` in `src/policy.ts`, drawn as a block. A conflict
+The router is a `RouterNode` in `src/pipeline.ts`, drawn as a block. A conflict
 returns with no evidence. So the router reads the same labels as before, and the
 policy step that holds the retry is unchanged.

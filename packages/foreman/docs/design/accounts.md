@@ -28,16 +28,7 @@ asks it.
 An account is a vendor and a kind of login (`Account` in `src/account.ts`).
 Each vendor lists only the kinds it has, so an impossible pair does not decode:
 
-| Vendor           | Login kinds                 |
-| ---------------- | --------------------------- |
-| `anthropic`      | `subscription`, `key`       |
-| `openai`         | `subscription`, `key`       |
-| `opencode`       | `go`, `zen`                 |
-| `github-copilot` | `subscription`              |
-| `openrouter`     | `key`                       |
-| `zai`            | `coding-plan`, `key`        |
-| `cursor`         | `subscription`              |
-| `other`          | `key`, `oauth`, by provider |
+Vendor and login kinds: `Account` in `src/account.ts`.
 
 `other` holds a provider id that opencode connects and foreman has no name for.
 It refuses an id that is a named vendor, so one account has one spelling.
@@ -83,7 +74,10 @@ command is the program's own answer about which login it will use.
   string. A token is never printed, logged or stored.
 - **Each command has 30 seconds**, as a quota probe has. The tick waits for the
   logins before it reads the seats, so one command that never answers would
-  stop the fleet. A timeout reads as unread and transient.
+  stop the fleet. A timeout reads as unread and transient, unless the program
+  answered before: then the tick reads the login it last gave (`keepAnswered`).
+  The account's name keys its break and its walls, so a slow command must not
+  rename an account on break to its holder and read it as room.
 - **One reading per tick.** The reading is held until the tick that reads the
   quota expires it, so every seat and both observations of a tick share one
   answer, and a one-shot command reads once.
@@ -108,24 +102,19 @@ the tick's spread still group them.
 
 `permanent` is true when only the operator can fix the read: signed out, no
 status command, no connection for the provider. It is false when the next tick
-may read it: a timeout, or an answer in a new shape. As with a quota probe,
+may read it: a timeout, an answer in a new shape, or a program that cannot be
+started, which a CLI's own updater causes while it swaps its binary. As with a quota probe,
 only a transient failure is worth a log line.
 
 An unread login is not a spent account. The gate reads it as room, so a login
-foreman cannot read never stops the fleet.
+foreman cannot read never stops the fleet. A transient failure of a program
+that answered before is not unread: it keeps the last login (Reading a login).
 
 ## Account to probe
 
-The account chooses how its allowance is read (`usageSourceOf`):
-
-| Account                                                                 | Usage source                  |
-| ----------------------------------------------------------------------- | ----------------------------- |
-| `anthropic subscription`                                                | Claude's status line; endpoint fallback in serve |
-| `openai subscription`                                                   | the codex probe               |
-| `opencode go`                                                           | the go probe                  |
-| `cursor subscription`                                                   | the cursor probe              |
-| any key, `opencode zen`, `github-copilot`, `openrouter`, `zai`, `other` | none: unreadable, permanent   |
-| an unread login                                                         | none, with the login's reason |
+The account, not the harness, chooses how its allowance is read
+(`usageSourceOf` in `src/quota.ts`). An account with no probe reads as
+unreadable for good, and an unread login as unreadable with the login's reason.
 
 So an opencode `claude-agent/opus` seat reads the claude probe, and the
 Anthropic subscription's break holds it like any claude seat.
