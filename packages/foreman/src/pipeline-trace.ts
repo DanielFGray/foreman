@@ -13,6 +13,7 @@ import {
   type AgentNode,
   type CommandNode,
   type Exit,
+  exitsOf,
   LANDED,
   type LandNode,
   type Pipeline,
@@ -289,7 +290,7 @@ export const afterEvent = <T extends Pretend>(
     if (node.of !== "check") return task;
     return folded(task, [checkedAt(task, node, exit)], rules);
   }
-  if (node.kind === "land" && event === "landed" && node.exits !== undefined) {
+  if (node.kind === "land" && event === "landed" && exitsOf(node).length > 0) {
     return folded(task, [onwardOf(task, node)], rules);
   }
   return folded(task, [LANDINGS[event]!], rules);

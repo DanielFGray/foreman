@@ -1023,7 +1023,7 @@ const settled = (node: DrawnNode, setting: BlockSetting): DrawnNode => {
     case "land": {
       if (node.kind !== "land") return node;
       const { exits, ...rest } = node;
-      const goesOn = setting.goesOn ?? exits !== undefined;
+      const goesOn = setting.goesOn ?? exitsOf(node).length > 0;
       const to = exits?.find((exit) => exit.id === LANDED)?.to;
       return {
         ...rest,

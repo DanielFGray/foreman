@@ -3,7 +3,14 @@ import { Fleet, labelFor, type Worker } from "../fleet.ts";
 import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
 import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
 import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
-import { type CommandNode, type DoneNode, LANDED, type LandNode, QUEUE } from "../pipeline.ts";
+import {
+  type CommandNode,
+  type DoneNode,
+  exitsOf,
+  LANDED,
+  type LandNode,
+  QUEUE,
+} from "../pipeline.ts";
 import { Paths, verifyIn } from "../paths.ts";
 import { readCommandKinds } from "../command-kinds-file.ts";
 import { readPolicy } from "../policy-file.ts";
@@ -242,7 +249,7 @@ export const makeLanding = Effect.gen(function* () {
    */
   const landed = (task: Item, block: LandNode, commit: string, base: string | undefined) =>
     Effect.gen(function* () {
-      if (block.exits === undefined) {
+      if (exitsOf(block).length === 0) {
         yield* record(task, { _tag: "Landed" }, undefined);
         return true;
       }

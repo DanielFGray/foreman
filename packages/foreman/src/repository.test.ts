@@ -676,14 +676,17 @@ describe("Repository", () => {
     await git("add", "subject.txt");
     await git("commit", "-qm", "work for the subject");
     await git("checkout", "-q", base);
+    const before = (await git("rev-parse", "HEAD").text()).trim();
     const message = "Merge foreman/ts-subject: name the landing merge commit";
     const landed = await merge(directory, "foreman/ts-subject", undefined, message);
     expect(landed).toMatchObject({ _tag: "Merged", verified: false });
     expect((await git("log", "-1", "--format=%s").text()).trim()).toBe(message);
-    // The landing names the commit the target now stands at: the merge commit.
+    // The landing names the commit the target now stands at, the merge commit,
+    // and the commit it stood at before, which a check after the land diffs from.
     expect(landed._tag === "Merged" && landed.commit).toBe(
       (await git("rev-parse", "HEAD").text()).trim(),
     );
+    expect(landed._tag === "Merged" && landed.base).toBe(before);
     // Left behind, the branch would join the listing the next assertions make.
     await git("branch", "-D", "foreman/ts-subject");
 

@@ -5079,6 +5079,21 @@ describe("a route that goes on past its land", () => {
     expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
     expect(completions(world)).toHaveLength(1);
   });
+
+  test("a land that declares an empty exit list ends its route like one with none", async () => {
+    const pipeline = EXAMPLE_PIPELINES.worktree;
+    const nodes = pipeline.nodes.map((node) =>
+      node.kind === "land" ? { ...node, exits: [] } : node,
+    );
+    writeFileSync(drawn, JSON.stringify({ pipelines: { test: { ...pipeline, nodes } } }));
+    const world = approved("ts-empty");
+    await tick(world);
+
+    const task = world.tasks.get("ts-empty");
+    expect(task?.status).toBe("done");
+    expect(task?.runs.filter((run) => run.role === "land")).toEqual([]);
+    expect(completions(world)).toHaveLength(1);
+  });
 });
 
 describe("foreman pipeline place", () => {
