@@ -583,8 +583,8 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      * turn, and settle may close the run first.
      *
      * A caller that names the run it was launched for (`run`) lands only while
-     * that run is the role's latest and is open or closed on an exit
-     * (`isExit`): a run that closed with a process ending, or that a newer run
+     * that run is open, or closed on an exit (`isExit`) and still the role's
+     * latest row: a run that closed with a process ending, or that a newer row
      * of its role replaced, was taken from its agent. The check is part of the same
      * statement, so a replacement between a read and this write never receives
      * it. Foreman's `standingOf` (`run-fence.ts`) states the same rule. A
@@ -592,13 +592,15 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      */
     const recordUsage = (task: string, role: Role, usage: Usage, run?: number) =>
       Effect.gen(function* () {
+        const latest = sql`SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)}`;
         const changed = yield* sql`UPDATE runs
           SET input_tokens = ${usage.input}, output_tokens = ${usage.output},
             reasoning_tokens = ${usage.reasoning}, cache_read_tokens = ${usage.cacheRead},
             cache_write_tokens = ${usage.cacheWrite}, actual_cost_usd = ${usage.costUsd}
-          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)})
-            AND (${run ?? null} IS NULL OR (id = ${run ?? null}
-              AND (closed_at IS NULL OR NOT ${sql.in("ending", PROCESS_ENDINGS)})))
+          WHERE task = ${task} AND ${ofRole(role)} AND (
+            (${run ?? null} IS NULL AND id = (${latest}))
+            OR (id = ${run ?? null} AND (closed_at IS NULL
+              OR (NOT ${sql.in("ending", PROCESS_ENDINGS)} AND id = (${latest})))))
           RETURNING id`;
         if (changed.length > 0) return "written" as const;
         if (run !== undefined) return "stale" as const;

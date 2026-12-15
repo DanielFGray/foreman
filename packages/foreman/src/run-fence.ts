@@ -21,7 +21,7 @@ export type Write = "exit" | "wall" | "usage" | "log";
  *
  * - `open`: the run is open, and the agent holds it.
  * - `finished`: the run closed on an exit (`isExit`), the agent's own end of
- *   its work, and no newer run of its role has opened since.
+ *   its work, and no newer row of its role has been written since.
  * - `taken`: foreman took the run from its agent: it closed with a process
  *   ending (requeued `released`, `vanished`, `stopped`, `walled`, `canceled`),
  *   a newer run of its role replaced it, or the task has no such run. A
@@ -41,9 +41,12 @@ export type Standing =
 export const standingOf = (runs: ReadonlyArray<Run>, id: number): Standing => {
   const run = runs.find((candidate) => candidate.id === id);
   if (run === undefined) return { _tag: "taken", why: "the task has no such run" };
+  // Foreman closes a run before it opens the run that replaces it, so an open
+  // run is never replaced; a row written beside it (a hand-recorded run, an
+  // operator's verdict) does not take it.
+  if (run.open) return { _tag: "open" };
   const newer = runs.findLast((other) => other.role === run.role && other.id > id);
   if (newer !== undefined) return { _tag: "taken", why: `${run.role} run ${newer.id} replaced it` };
-  if (run.open) return { _tag: "open" };
   return Option.match(run.ending, {
     onNone: () => ({ _tag: "taken", why: "it closed with no ending" }) as const,
     onSome: (ending) =>

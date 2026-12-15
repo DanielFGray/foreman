@@ -51,6 +51,15 @@ describe("the writes a run makes", () => {
     expect(made([run(1, "author", "done"), run(2, "author", "done")], 1)).toEqual([]);
   });
 
+  // Foreman closes a run before it opens its replacement, so a newer row of
+  // the role beside an open run is one foreman did not open: a hand-recorded
+  // run. It does not take the open run; it does replace a finished one.
+  test("a newer row of its role never takes an open run", () => {
+    const hand = { ...run(2, "author"), open: false };
+    expect(made([run(1, "author"), hand], 1)).toEqual([...WRITES]);
+    expect(made([run(1, "author", "done"), hand], 1)).toEqual([]);
+  });
+
   test("a run of another role does not replace it", () => {
     expect(made([run(1, "author", "done"), run(2, "review", "approved")], 1)).toEqual([
       "usage",

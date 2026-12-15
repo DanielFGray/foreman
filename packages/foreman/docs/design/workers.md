@@ -183,14 +183,21 @@ agent. `standingOf` in `src/run-fence.ts` reads it from the task's runs:
 | The named run                                                       | Standing | exit, wall | log, usage |
 | ------------------------------------------------------------------- | -------- | ---------- | ---------- |
 | open                                                                | open     | land       | land       |
-| closed on an exit (`isExit`), no newer run of its role              | finished | refused    | land       |
+| closed on an exit (`isExit`), no newer row of its role              | finished | refused    | land       |
 | closed with a process ending (`released`, `vanished`, `stopped`, …) | taken    | refused    | refused    |
-| replaced by a newer run of its role, however it ended               | taken    | refused    | refused    |
+| closed, with a newer row of its role, however it ended              | taken    | refused    | refused    |
 
 So a requeued, vanished or replaced agent changes nothing, with or without a
-successor run, and a repeated exit after its run closed is a no-op. Once a
-review returns, the old author's run stays `finished` until the next author run
-opens; settle has ended its pane by then, so nothing writes in that gap.
+successor run, and a repeated exit after its run closed is a no-op. An open
+run always stands open: foreman closes a run before it opens the one that
+replaces it, so a newer row beside an open run is one foreman did not open (a
+hand-recorded run), and it does not take the open run.
+
+Once a review returns, the old author's run stays `finished` until the next
+author run opens. Settle ends that author's pane when the task waits onward,
+but a stop that cannot reach the pane leaves it running; in that gap it can
+still log and report usage on its own run, never exit or wall, and nothing it
+writes reaches another run.
 
 - `exit` lands on the open run of its role, and only if that run is the named one.
 - `wall` and `usage` check the named run in the same store statement that

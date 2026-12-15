@@ -353,6 +353,42 @@ describe("a write that names its run", () => {
     expect(rows.map((r) => r.tokens)).toEqual([Option.some(15), Option.none(), Option.none()]);
   });
 
+  // A hand-recorded row of the role, written beside foreman's open run, does
+  // not take the open run from its agent; it does replace a finished one.
+  test("a hand-recorded row of the role takes a finished run, never an open one", async () => {
+    const hand = {
+      project: "p",
+      task: "ts-1",
+      slice: "by hand",
+      kind: "pi",
+      pool: "Pool",
+      model: "m1",
+      work: "build",
+      outcome: "committed",
+      startedAt: new Date("2026-11-16T10:00:00.000Z"),
+      closedAt: new Date("2026-11-16T10:30:00.000Z"),
+      rounds: 0,
+      size: 1,
+      reportAccurate: true,
+      defects: [],
+    } as const;
+    const answers = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const open = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.recordHandRun(hand);
+        const whileOpen = [
+          yield* runs.recordWall("ts-1", "author", "quota", open),
+          yield* runs.recordUsage("ts-1", "author", usage, open),
+        ];
+        yield* runs.closeRun(open, { ending: "done" });
+        yield* runs.recordHandRun(hand);
+        return [...whileOpen, yield* runs.recordUsage("ts-1", "author", usage, open)];
+      }),
+    );
+    expect(answers).toEqual(["written", "written", "stale"]);
+  });
+
   test("never reaches a replacement run, wherever the check and the write fall", async () => {
     const rows = await inRuns(
       Effect.gen(function* () {
