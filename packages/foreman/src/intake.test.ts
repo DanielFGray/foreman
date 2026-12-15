@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { INTAKE, intakeLaunch, intakePlan, intakePrompt, workersOf } from "./hc.ts";
-import { intakeSeatOf } from "./intake-command.ts";
+import { heldDetail, intakeSeatOf, startSeat } from "./intake-command.ts";
+import { Effect, Exit } from "effect";
+import type { Quota, Usage } from "./quota.ts";
 import type { Ladder } from "./ladder.ts";
 import { unread } from "./account.ts";
 
@@ -123,5 +125,81 @@ describe("intakeSeatOf", () => {
 
   test("refuses a disabled rung", () => {
     expect(intakeSeatOf(ladder, "retired", "proj")).toContain("is disabled");
+  });
+});
+
+describe("the intake seat is checked before a new agent starts", () => {
+  const sol = seat("sol", "codex", "gpt-6.1-sol");
+  const now = new Date("2026-12-15T00:00:00Z");
+  const soon = new Date("2026-12-16T00:00:00Z");
+  const spentUsage: Usage = {
+    account: "openai subscription",
+    plan: undefined,
+    allowances: [{ window: "monthly", usedPercent: 100, resetsAt: soon, minutes: 43200 }],
+  };
+  // 43% of a week used with 40% of it elapsed: ahead of its clock, so on break.
+  const onBreakUsage: Usage = {
+    account: "openai subscription",
+    plan: undefined,
+    allowances: [
+      {
+        window: "weekly",
+        usedPercent: 43,
+        resetsAt: new Date(now.getTime() + 0.6 * 7 * 24 * 3600 * 1000),
+        minutes: 10080,
+      },
+    ],
+  };
+  const roomUsage: Usage = {
+    account: "openai subscription",
+    plan: undefined,
+    allowances: [{ window: "weekly", usedPercent: 5, resetsAt: soon, minutes: 10080 }],
+  };
+
+  test("a spent account holds the seat", () => {
+    expect(heldDetail(spentUsage, sol, now)).toBe(
+      "openai subscription has no allowance left, so sol cannot start intake",
+    );
+  });
+
+  test("an account on break holds the seat and names the break", () => {
+    expect(heldDetail(onBreakUsage, sol, now)).toContain("openai subscription is on break until");
+  });
+
+  test("an account with room does not hold the seat", () => {
+    expect(heldDetail(roomUsage, sol, now)).toBeUndefined();
+  });
+
+  const quotaReading = (usage: Usage) =>
+    ({ usage: () => Effect.succeed(usage) }) as unknown as Quota["Service"];
+
+  test("starting refuses a spent seat with the reason", async () => {
+    const exit = await Effect.runPromiseExit(
+      startSeat([sol], quotaReading(spentUsage), "sol", "proj"),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(JSON.stringify(exit)).toContain("has no allowance left");
+  });
+
+  test("starting refuses a seat on break with the reason", async () => {
+    const exit = await Effect.runPromiseExit(
+      startSeat([sol], quotaReading(onBreakUsage), "sol", "proj"),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(JSON.stringify(exit)).toContain("is on break until");
+  });
+
+  test("starting refuses an unresolved rung", async () => {
+    const exit = await Effect.runPromiseExit(
+      startSeat([sol], quotaReading(roomUsage), "gone", "proj"),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(JSON.stringify(exit)).toContain("is not in the ladder");
+  });
+
+  test("starting returns the seat when its account has room", async () => {
+    expect(
+      await Effect.runPromise(startSeat([sol], quotaReading(roomUsage), "sol", "proj")),
+    ).toMatchObject({ name: "sol", harness: "codex" });
   });
 });

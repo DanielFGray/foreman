@@ -3,7 +3,10 @@ import { Effect, Exit, Layer, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { Fleet, type Worker } from "./fleet.ts";
 import { finishedForeman, liveHand } from "./hand-fixture.ts";
-import { hcFleetOver, type Terminal } from "./hc.ts";
+import { hcFleetOver, INTAKE, type Terminal } from "./hc.ts";
+import { FleetError } from "./errors.ts";
+import { unread } from "./account.ts";
+import type { Seat } from "./ladder.ts";
 import { Repository } from "./repository.ts";
 
 type Request = { readonly method: string; readonly params: Record<string, unknown> };
@@ -40,7 +43,9 @@ const withFakeHc = <A>(
                   Object.entries(labels).every(([key, value]) => terminal.labels[key] === value),
               ),
             }
-          : {};
+          : request.method === "terminal.run"
+            ? { address: "t9", pid: 1 }
+            : {};
       const stdout = JSON.stringify({ result });
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
@@ -172,5 +177,70 @@ describe("Fleet.say", () => {
       }),
     );
     expect(sent).toEqual([["t3", "look again at the tests"]]);
+  });
+});
+
+describe("intake over a fake hc", () => {
+  const liveIntake: Terminal = {
+    address: "t2",
+    cwd: "/build/proj",
+    state: "live",
+    labels: { [INTAKE]: "proj", "herdr.space": "s1" },
+    created_ms: 1,
+  };
+  const codex: Seat = {
+    name: "sol",
+    harness: "codex",
+    model: "gpt-6.1-sol",
+    thinking: "high",
+    unmetered: false,
+    spends: unread("openai", "test", false),
+  };
+  const held = Effect.fail(new FleetError({ operation: "intake", detail: "rung sol is on break" }));
+
+  const intakeWith = (terminals: ReadonlyArray<Terminal>, seat: Effect.Effect<Seat, FleetError>) =>
+    withFakeHc(terminals, (fleet, calls) =>
+      Effect.exit(
+        fleet.intake({
+          project: "proj",
+          checkout: "/build/proj",
+          seat,
+          instructions: "Be an intake agent.",
+          words: "more",
+        }),
+      ).pipe(Effect.map((exit) => ({ exit, calls }))),
+    );
+
+  test("words reach a live intake agent when its rung is held, and the rung is not read", async () => {
+    let read = false;
+    const { exit, calls } = await intakeWith(
+      [liveIntake],
+      Effect.suspend(() => {
+        read = true;
+        return held;
+      }),
+    );
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(read).toBe(false);
+    expect(
+      calls.requests.find((request) => request.method === "terminal.send")?.params,
+    ).toMatchObject({ terminal: "t2", text: "more" });
+    expect(calls.requests.some((request) => request.method === "terminal.run")).toBe(false);
+  });
+
+  test("a new agent is not started when its rung is held, and the reason is the error", async () => {
+    const { exit, calls } = await intakeWith([], held);
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(JSON.stringify(exit)).toContain("rung sol is on break");
+    expect(calls.requests.some((request) => request.method === "terminal.run")).toBe(false);
+  });
+
+  test("a new agent starts on the seat's harness and model, not claude", async () => {
+    const { exit, calls } = await intakeWith([], Effect.succeed(codex));
+    expect(Exit.isSuccess(exit)).toBe(true);
+    const run = calls.requests.find((request) => request.method === "terminal.run");
+    expect(run?.params.argv).toEqual(
+      expect.arrayContaining(["codex", "--model", "gpt-6.1-sol", "model_reasoning_effort=high"]),
+    );
   });
 });

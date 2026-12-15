@@ -79,7 +79,9 @@ the policy's `intake` for the project, else the fleet's top-level `intake`;
 `foreman policy intake <rung> [--project <project>]` sets either. The rung's
 harness, model and thinking level launch the agent (`intakeLaunch` in
 `src/hc.ts`), so any harness a rung can name works, and the rung is read from
-the registry on each run. A rung that is disabled, or whose account is spent or
-on break, refuses the run with the reason rather than waiting: the operator
-asked now. No rung named refuses with the command that names one. Code:
-`intakeSeatOf` and `refuseIfHeld` in `src/intake-command.ts`.
+the registry when an agent starts. A rung that is disabled, or whose account is
+spent or on break, refuses to start a new agent, with the reason, rather than
+waiting: the operator asked now. Words for a live intake agent are sent whatever
+the rung's state, since the rung is read only on a start. No rung named refuses
+with the command that names one. Code: `startSeat` and `heldDetail` in
+`src/intake-command.ts`.

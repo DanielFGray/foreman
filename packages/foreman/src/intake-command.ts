@@ -2,7 +2,7 @@ import { Argument, Command } from "effect/cli";
 import { Console, Effect } from "effect";
 import { FleetError } from "./errors.ts";
 import { Fleet } from "./fleet.ts";
-import { type Ladder, type Seat, accountOf } from "./ladder.ts";
+import { type Ladder, type Seat } from "./ladder.ts";
 import { intakeServices } from "./host.ts";
 import { breakLabel } from "./format.ts";
 import { projectSet } from "./projects.ts";
@@ -10,7 +10,7 @@ import { Prompts } from "./prompt.ts";
 import { Paths } from "./paths.ts";
 import { intakeRungOf } from "./policy.ts";
 import { readPolicy } from "./policy-file.ts";
-import { Quota, breakOf, exhausted } from "./quota.ts";
+import { Quota, type Usage, breakOf, exhausted } from "./quota.ts";
 import { readLadder } from "./registry.ts";
 
 /**
@@ -19,9 +19,10 @@ import { readLadder } from "./registry.ts";
  * The agent is started in the project's checkout, or, when one is already
  * live, sent the words. Prints the terminal it runs in.
  *
- * The agent runs on a rung of the registry, chosen by `intakeRungOf`. A rung
- * that is disabled, or whose account is spent or on break, refuses the run
- * with the reason: the operator asked for it now, so it does not wait.
+ * A new agent runs on a rung of the registry, chosen by `intakeRungOf`. A rung
+ * that is disabled, or whose account is spent or on break, refuses to start an
+ * agent with the reason: the operator asked for it now, so it does not wait.
+ * Words for a live agent are sent whatever the rung's state.
  */
 const project = Argument.String("project").pipe(
   Argument.withDescription("The project, named by its checkout's folder"),
@@ -58,17 +59,16 @@ export const intakeCommand = Command.make("intake", { project, words }, (input) 
         detail: `${input.project} is not a registered project: foreman project add <checkout>`,
       });
     }
-    const ladder = yield* readLadder;
-    const resolved = intakeSeatOf(ladder, intakeRungOf(policy, input.project), input.project);
-    if (typeof resolved === "string") {
-      return yield* new FleetError({ operation: "intake", detail: resolved });
-    }
-    yield* refuseIfHeld(resolved);
     const instructions = yield* (yield* Prompts).template("intake", { project: input.project });
     const result = yield* fleet.intake({
       project: input.project,
       checkout: found.directory,
-      seat: resolved,
+      seat: startSeat(
+        yield* readLadder,
+        yield* Quota,
+        intakeRungOf(policy, input.project),
+        input.project,
+      ),
       instructions,
       words: input.words.join(" "),
     });
@@ -86,27 +86,46 @@ export const intakeCommand = Command.make("intake", { project, words }, (input) 
 );
 
 /**
+ * The seat a new intake agent runs on: the policy's rung, resolved in the
+ * ladder and checked against the quota reading. Fleet calls it only when it
+ * starts an agent, so a live agent takes words whatever its rung is now.
+ */
+export const startSeat = (
+  ladder: Ladder,
+  quota: Quota["Service"],
+  rungName: string | undefined,
+  project: string,
+): Effect.Effect<Seat, FleetError> =>
+  Effect.gen(function* () {
+    const resolved = intakeSeatOf(ladder, rungName, project);
+    if (typeof resolved === "string") {
+      return yield* new FleetError({ operation: "intake", detail: resolved });
+    }
+    yield* refuseIfHeld(quota, resolved);
+    return resolved;
+  });
+
+/**
  * Fails when the seat's account has no allowance now. An account whose reading
  * fails is not held, the same rule the tick's break notes use.
  */
-const refuseIfHeld = (seat: Seat) =>
+const refuseIfHeld = (quota: Quota["Service"], seat: Seat) =>
   Effect.gen(function* () {
-    const quota = yield* Quota;
     const usage = yield* quota.usage(seat.spends).pipe(Effect.option);
     if (usage._tag === "None") return;
-    const now = new Date();
-    const account = accountOf(seat);
-    if (exhausted(usage.value)) {
-      return yield* new FleetError({
-        operation: "intake",
-        detail: `${account} has no allowance left, so ${seat.name} cannot start intake`,
-      });
-    }
-    const onBreak = breakOf(usage.value, now);
-    if (onBreak !== undefined) {
-      return yield* new FleetError({
-        operation: "intake",
-        detail: `${account} is ${breakLabel(onBreak, now)}, so ${seat.name} cannot start intake`,
-      });
+    const held = heldDetail(usage.value, seat, new Date());
+    if (held !== undefined) {
+      return yield* new FleetError({ operation: "intake", detail: held });
     }
   });
+
+/** Why `seat`'s account cannot take a new agent at `now`, or undefined when it can. */
+export const heldDetail = (usage: Usage, seat: Seat, now: Date): string | undefined => {
+  if (exhausted(usage)) {
+    return `${usage.account} has no allowance left, so ${seat.name} cannot start intake`;
+  }
+  const onBreak = breakOf(usage, now);
+  return onBreak === undefined
+    ? undefined
+    : `${usage.account} is ${breakLabel(onBreak, now)}, so ${seat.name} cannot start intake`;
+};

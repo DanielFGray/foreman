@@ -440,8 +440,9 @@ export function hcFleetOver() {
               });
               return { address: plan.address, started: false } satisfies IntakeResult;
             }
+            const seat = yield* options.seat;
             const launch = intakeLaunch(
-              options.seat,
+              seat,
               options.checkout,
               intakePrompt(options.instructions, options.words),
             );
