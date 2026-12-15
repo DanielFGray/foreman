@@ -146,3 +146,17 @@ Landing waits for the reviewer's terminal to stop working (`readyToLand`): it
 stays `working` from the moment the exit is named until the turn ends, and
 teardown runs `worktree remove --force` on the directory the reviewer is
 standing in.
+
+**A merged target is pushed to the project's forge, and a failed push does not
+undo the merge.** A project names its private forge in its policy entry
+(`forge`, a git remote name). After a local merge lands, the landing pushes the
+target's tip to that remote (`pushForge` in `src/dispatcher/landing.ts`). The
+forge's mirror publishes from there. The push runs after the merge is final, so
+a failure holds nothing: it leaves the task landed and records one row per
+project in `forgeStalled`, which the attention view shows as "forge behind" until
+a later landing's push succeeds.
+
+A remote on a public host (`src/forge.ts`: github.com, gitlab.com, codeberg.org,
+bitbucket.org) is refused before anything is sent, and so is a name the checkout
+does not have. Foreman pushes to no other remote. A pull-request landing is not
+pushed here: GitHub merges that branch, and the target moves on the remote.

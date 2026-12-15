@@ -642,6 +642,7 @@ class World {
     checkoutOf: (folder: string) => Effect.succeed<string | undefined>(folder),
     present: (directory: string) => Effect.succeed(!this.absent.has(directory)),
     remoteUrl: () => Effect.succeed<string | undefined>(undefined),
+    upstream: () => Effect.succeed<string | undefined>(undefined),
     scriptsOf: () => Effect.succeed({ verify: this.verify, preview: undefined }),
     isFree: () =>
       Effect.succeed<Hold>(

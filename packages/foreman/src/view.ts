@@ -596,8 +596,21 @@ const targetRedRow = (project: string, output: string): ColumnRow => {
   };
 };
 
-const rowsForTarget = (state: FleetState): ReadonlyArray<ColumnRow> =>
-  [...state.targetRed].map(([project, output]) => targetRedRow(project, output));
+/**
+ * One project whose last push to its forge failed. The merge stands; the forge
+ * is behind the landing target until a later landing's push succeeds.
+ */
+const forgeStalledRow = (project: string, reason: string): ColumnRow => ({
+  ...targetRedRow(project, reason),
+  key: `forge ${project}`,
+  label: "forge behind",
+  detail: `${project}: ${reason}`,
+});
+
+const rowsForTarget = (state: FleetState): ReadonlyArray<ColumnRow> => [
+  ...[...state.targetRed].map(([project, output]) => targetRedRow(project, output)),
+  ...[...state.forgeStalled].map(([project, reason]) => forgeStalledRow(project, reason)),
+];
 
 const heldRow = (held: Held): ColumnRow => ({
   column: "held",

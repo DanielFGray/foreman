@@ -1113,14 +1113,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         ),
 
       /**
-       * Pushes `commit` to `branch` on the `origin` remote. git refuses a push
+       * Pushes `commit` to `branch` on `remote`, `origin` unless named. git refuses a push
        * that would drop commits the remote branch has, so a branch somebody
        * else pushed to fails here rather than losing their work.
        */
-      push: (directory: string, commit: string, branch: string) =>
-        gitOutput(directory, "push", "origin", `${commit}:refs/heads/${branch}`).pipe(
-          Effect.asVoid,
-        ),
+      push: (directory: string, commit: string, branch: string, remote = "origin") =>
+        gitOutput(directory, "push", remote, `${commit}:refs/heads/${branch}`).pipe(Effect.asVoid),
 
       /**
        * Takes `branch` from the `origin` remote into the local branch of the
@@ -1762,9 +1760,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           Effect.orElseSucceed(() => undefined),
         ),
 
-      /** The URL of the `origin` remote, or undefined when the checkout has none. */
-      remoteUrl: (directory: string) =>
-        git(directory, "remote", "get-url", "origin").pipe(
+      /** The branch `branch` lands on (its upstream), or undefined when it records none. */
+      upstream: upstreamOf,
+
+      /** The URL of `remote` (`origin` unless named), or undefined when the checkout has none. */
+      remoteUrl: (directory: string, remote = "origin") =>
+        git(directory, "remote", "get-url", remote).pipe(
           Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : undefined)),
           Effect.orElseSucceed(() => undefined),
         ),

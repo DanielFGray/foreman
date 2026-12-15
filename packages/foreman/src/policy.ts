@@ -178,6 +178,12 @@ export const ProjectPolicy = S.Struct({
   checkout: S.optional(S.String.check(S.isStartingWith("/"))),
   /** The project drains: it takes no new work, and its registration drops once nothing is left. */
   removing: S.optional(S.Boolean),
+  /**
+   * The git remote a merged target is pushed to, by name, so the project's private
+   * forge can mirror it. Absent means foreman pushes nothing. A remote on a public
+   * host is refused at landing (`src/forge.ts`).
+   */
+  forge: S.optional(S.String),
   paused: S.optional(S.Boolean),
   /** Absent means `tasks`. */
   tracker: S.optional(S.Literals(TRACKERS)),

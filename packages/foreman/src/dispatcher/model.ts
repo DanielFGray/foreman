@@ -56,6 +56,9 @@ export interface FleetState {
    */
   readonly targetRed: ReadonlyMap<string, string>;
 
+  /** Each project whose last push to its forge failed, by project, with the reason. */
+  readonly forgeStalled: ReadonlyMap<string, string>;
+
   /**
    * Branches holding commits the project never took, that no reviewer is
    * going to read on its own.
@@ -428,6 +431,7 @@ export const EMPTY_FLEET: FleetState = {
   resumable: new Set(),
   landingHolds: new Map(),
   targetRed: new Map(),
+  forgeStalled: new Map(),
   unreviewed: [],
   stale: [],
   orphans: [],

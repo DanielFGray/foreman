@@ -1511,6 +1511,20 @@ describe("Repository against a remote", () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  test("push to a named remote puts the branch there and leaves origin alone", async () => {
+    const { root, origin, here, out, sh } = await remote();
+    const forge = join(root, "forge.git");
+    await Bun.$`git init -q --bare ${forge}`.quiet();
+    await sh(here, "remote", "add", "forge", forge);
+    const work = await out(here, "rev-parse", task);
+
+    await run((repository) => repository.push(here, work, task, "forge"));
+
+    expect(await out(forge, "rev-parse", task)).toBe(work);
+    expect(await out(origin, "branch", "--list", task)).toBe("");
+    await rm(root, { recursive: true, force: true });
+  });
+
   test("fetchBranch fast-forwards the worktree that has the branch out", async () => {
     const { root, origin, here, tree, sh, out } = await remote();
     await sh(tree, "push", "-q", "origin", task);
