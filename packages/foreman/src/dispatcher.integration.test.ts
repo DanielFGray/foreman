@@ -4856,6 +4856,37 @@ describe("a route's workspace blocks", () => {
       ).pipe(Effect.provide(layerFor(world))),
     );
 
+  test("intervene needs a free slot unless it replaces this task's live agent", async () => {
+    draw(BRANCH_ONLY);
+    usePolicy({ slots: 1, fallback: 0 });
+    const waiting = item("ts-intervene-waiting", "in_progress", [], "test", [authorRun("cheap")]);
+    const other = item("ts-intervene-other", "in_progress", [], "test", [authorRun("cheap")]);
+    const full = new World(waiting, other);
+    full.workers.set(other.id, worker(other.id, "author", "working"));
+
+    const refusal = await Dispatcher.use((dispatcher) =>
+      Effect.gen(function* () {
+        yield* dispatcher.read;
+        const row = rowFor(yield* SubscriptionRef.get(dispatcher.state), waiting.id, "intervene");
+        if (!row) return yield* Effect.die("missing intervene row");
+        const action = performIntervene(dispatcher, row, "diagnose", "cheap");
+        if (!action) return yield* Effect.die("missing intervention");
+        return yield* action.pipe(
+          Effect.as("started"),
+          Effect.catchTag("Refused", (error) => Effect.succeed(error.detail)),
+        );
+      }),
+    ).pipe(Effect.provide(layerFor(full)), Effect.runPromise);
+
+    expect(refusal).toContain("no free slot");
+    expect(full.spawned).toEqual([]);
+
+    const replacing = new World(waiting);
+    replacing.workers.set(waiting.id, worker(waiting.id, "author", "working"));
+    await diagnose(replacing, waiting.id);
+    expect(replacing.spawned).toEqual([[waiting.id, "author"]]);
+  });
+
   test("branch only: a claimed task with no worker is resumable only while the checkout holds its edits", async () => {
     draw(BRANCH_ONLY);
     const task = item("ts-branch-holds", "in_progress", [], "test", [authorRun("cheap")]);
