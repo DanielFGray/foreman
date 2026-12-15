@@ -30,7 +30,8 @@ import { type Published } from "./published-schema.ts";
 import { Records } from "./records.ts";
 import { Repository } from "./repository.ts";
 import { scratchStore, seed } from "./scratch-store.ts";
-import { holdLock, isolateUiServer, ServeRunning, supervise } from "./serve.ts";
+import { isolateUiServer, supervise } from "./serve.ts";
+import { holdLock, holdQuotaProbeLock, quotaProbeLockPath, ServeRunning } from "./serve-lock.ts";
 import { ReadingsRef, uiServerOn } from "./ui-server.ts";
 import { offlineHost } from "./offline-host.ts";
 import { until as waitUntil } from "./test-wait.ts";
@@ -197,6 +198,28 @@ describe("holdLock", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("serve waits for an in-flight one-shot quota probe to release its lock", async () => {
+    const dir = scratch();
+    const path = join(dir, "state.json");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const ready = yield* Deferred.make<void>();
+        const fiber = yield* Effect.forkChild(
+          Effect.scoped(
+            holdLock(quotaProbeLockPath(path)).pipe(
+              Effect.tap(() => Deferred.succeed(ready, void 0)),
+              // fixed wait: hold the one-shot permit so serve must wait before it starts probing.
+              Effect.andThen(Effect.sleep(Duration.millis(80))),
+            ),
+          ),
+        );
+        yield* Deferred.await(ready);
+        yield* Effect.scoped(holdQuotaProbeLock(path));
+        yield* Fiber.join(fiber);
+      }),
+    );
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Spends, spendsAccount } from "./account.ts";
-import { Duration, Effect, Exit, Fiber, Ref } from "effect";
+import { Clock, Duration, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import {
   boundedBy,
@@ -13,10 +13,9 @@ import {
   pacedSeats,
   PACE_FLOOR_PERCENT,
   windowBreak,
-  heldWhileSpent,
   QuotaError,
-  backedOffAfterFailure,
-  type Spent,
+  cachedFor,
+  makeUsageCache,
   type Allowance,
   type Usage,
   windowName,
@@ -136,71 +135,7 @@ describe("boundedBy", () => {
   });
 });
 
-describe("heldWhileSpent", () => {
-  const probeCounting = (readings: ReadonlyArray<Usage>) => {
-    let calls = 0;
-    const probe = () =>
-      Effect.sync(() => {
-        const reading = readings[Math.min(calls, readings.length - 1)];
-        calls += 1;
-        return reading as Usage;
-      });
-    return { probe, calls: () => calls };
-  };
-
-  const spent = (resetsAt: Date) =>
-    usage([
-      { window: "rolling", usedPercent: 0, resetsAt: at("2026-08-20T17:30:00Z") },
-      { window: "monthly", usedPercent: 100, resetsAt },
-    ]);
-
-  const healthy = usage([
-    { window: "monthly", usedPercent: 29, resetsAt: at("2036-01-01T00:00:00Z") },
-  ]);
-
-  const readAll = (probe: () => Effect.Effect<Usage>, times: number) =>
-    Effect.gen(function* () {
-      const held = yield* Ref.make(new Map<string, Spent>());
-      const read = heldWhileSpent(probe, held);
-      const seen: Array<Usage> = [];
-      for (let i = 0; i < times; i += 1) seen.push(yield* read(GO));
-      return seen;
-    }).pipe(Effect.runPromise);
-
-  test("a spent account is probed once and held until the reset it named", async () => {
-    // The provider said the monthly window does not reset until 2036. Nothing
-    // can make it have room before then, so asking again buys the same answer.
-    const { probe, calls } = probeCounting([spent(at("2036-01-01T00:00:00Z"))]);
-    const seen = await readAll(probe, 5);
-    expect(calls()).toBe(1);
-    expect(seen.every(exhausted)).toBe(true);
-  });
-
-  test("a reset already past is probed again, because the hold has expired", async () => {
-    const { probe, calls } = probeCounting([spent(at("2020-01-01T00:00:00Z"))]);
-    await readAll(probe, 4);
-    expect(calls()).toBe(4);
-  });
-
-  test("an account with room is never held, because spending moves it", async () => {
-    // The gate has to watch a healthy account reach the wall, and only the
-    // provider can say it has.
-    const { probe, calls } = probeCounting([healthy]);
-    await readAll(probe, 3);
-    expect(calls()).toBe(3);
-  });
-
-  test("a held account probes again once its reset passes, and then has room", async () => {
-    const { probe, calls } = probeCounting([spent(at("2020-01-01T00:00:00Z")), healthy]);
-    const seen = await readAll(probe, 2);
-    expect(calls()).toBe(2);
-    expect(exhausted(seen[0] as Usage)).toBe(true);
-    expect(exhausted(seen[1] as Usage)).toBe(false);
-  });
-});
-
-describe("backedOffAfterFailure", () => {
-  const INTERVAL = Duration.minutes(2);
+describe("quota probe cache", () => {
   const healthy = usage([
     { window: "monthly", usedPercent: 29, resetsAt: at("2036-01-01T00:00:00Z") },
   ]);
@@ -228,11 +163,18 @@ describe("backedOffAfterFailure", () => {
   };
 
   const reads = (
-    probe: () => Effect.Effect<Usage, QuotaError>,
+    probe: (spends: Spends) => Effect.Effect<Usage, QuotaError>,
     steps: ReadonlyArray<{ readonly account?: Spends; readonly after: Duration.Duration }>,
   ) =>
     Effect.gen(function* () {
-      const read = backedOffAfterFailure(INTERVAL, probe, yield* Ref.make(new Map()));
+      const cache = yield* makeUsageCache((_name, account) =>
+        probe(
+          account === "openai subscription"
+            ? spendsAccount({ vendor: "openai", login: "subscription" })
+            : GO,
+        ),
+      );
+      const read = cachedFor(cache);
       const seen: Array<Exit.Exit<Usage, QuotaError>> = [];
       for (const step of steps) {
         seen.push(yield* Effect.exit(read(step.account ?? GO)));
@@ -244,7 +186,8 @@ describe("backedOffAfterFailure", () => {
   const tick = { after: Duration.seconds(10) };
 
   test("a refused provider is not asked again until the interval has passed", async () => {
-    const { probe, calls } = counting([Effect.fail(refusal)]);
+    const { probe: next, calls } = counting([Effect.fail(refusal), Effect.succeed(healthy)]);
+    const probe = () => next();
     const seen = await reads(probe, [tick, tick, tick]);
     expect(calls()).toBe(1);
     expect(seen).toEqual([Exit.fail(refusal), Exit.fail(refusal), Exit.fail(refusal)]);
@@ -257,10 +200,53 @@ describe("backedOffAfterFailure", () => {
     expect(seen[1]).toEqual(Exit.succeed(healthy));
   });
 
-  test("a provider that answers is asked every time, because spending moves it", async () => {
+  test("a healthy reading stays cached until its interval expires", async () => {
     const { probe, calls } = counting([Effect.succeed(healthy)]);
     await reads(probe, [tick, tick, tick]);
-    expect(calls()).toBe(3);
+    expect(calls()).toBe(1);
+  });
+
+  test("a successful reading is kept for its interval", async () => {
+    const { probe, calls } = counting([Effect.succeed(healthy)]);
+    const seen = await Effect.runPromise(
+      Effect.gen(function* () {
+        const cache = yield* makeUsageCache((_name, _account) => probe());
+        const cached = cachedFor(cache);
+        const first = yield* cached(GO);
+        yield* TestClock.adjust(Duration.minutes(4));
+        const second = yield* cached(GO);
+        yield* TestClock.adjust(Duration.minutes(1));
+        const third = yield* cached(GO);
+        return [first, second, third];
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(calls()).toBe(2);
+    expect(seen[0]).toEqual(seen[1]);
+    expect(seen[1]).toEqual(seen[2]);
+  });
+
+  test("a spent reading stays cached only until its provider reset", async () => {
+    let calls = 0;
+    const { result, calls: total } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const spent = usage([
+          { window: "monthly", usedPercent: 100, resetsAt: new Date(now + 60_000) },
+        ]);
+        const cache = yield* makeUsageCache(() =>
+          Effect.sync(() => (++calls === 1 ? spent : healthy)),
+        );
+        const read = cachedFor(cache);
+        const first = yield* read(GO);
+        yield* TestClock.adjust(Duration.seconds(59));
+        const second = yield* read(GO);
+        yield* TestClock.adjust(Duration.seconds(1));
+        const third = yield* read(GO);
+        return { result: [first, second, third], calls };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(total).toBe(2);
+    expect(result.map(exhausted)).toEqual([true, true, false]);
   });
 
   test("a refusal holds only the account that was refused", async () => {

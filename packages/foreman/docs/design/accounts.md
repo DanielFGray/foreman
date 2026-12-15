@@ -120,7 +120,7 @@ The account chooses how its allowance is read (`usageSourceOf`):
 
 | Account                                                                 | Usage source                  |
 | ----------------------------------------------------------------------- | ----------------------------- |
-| `anthropic subscription`                                                | the claude probe              |
+| `anthropic subscription`                                                | Claude's status line; endpoint fallback in serve |
 | `openai subscription`                                                   | the codex probe               |
 | `opencode go`                                                           | the go probe                  |
 | `cursor subscription`                                                   | the cursor probe              |
@@ -180,10 +180,24 @@ the ordinary rung is chosen again once the account resets.
   is not asked again for two minutes, so a rate-limited endpoint is not hit on
   every tick; a login command past its limit reads as an unread login, the same
   way.
-- **Read once per tick and handed to both observations.** A tick observes twice
-  — before it acts and again before it fills — while an allowance moves on the
-  order of hours, so a probe per observation is a request every few seconds for
-  a number that cannot have changed between them.
+- **Claude reports its usage through agent status lines.** Each Claude launch
+  adds a status-line wrapper through that launch's settings. The wrapper records
+  `rate_limits.five_hour` and `rate_limits.seven_day` for the account, then
+  passes the same input to the operator's configured status-line command. A
+  session's record changes only when its figures change, so an idle session
+  cannot replace a newer reading. Serve uses the newest changed record and
+  drops windows after `resets_at`. If no agent reported figures within five
+  minutes, serve uses the Anthropic usage endpoint as a fallback. It keeps a
+  successful, non-spent fallback reading for five minutes and applies the
+  two-minute refusal hold.
+- **Serve owns Claude's endpoint fallback.** One-shot commands read serve's
+  published account while its lock is held and never probe Anthropic. Claude is
+  unreadable to a one-shot command when serve is absent or its published reading
+  is missing or stale. Other providers keep their direct one-shot probes when
+  serve is not running.
+- **One reading per tick.** A tick observes twice — before it acts and again
+  before it fills — and both observations use the same account reading. Serve
+  republishes the latest status-line data or cached endpoint fallback.
 - **openai is asked through `codex app-server`.** There is no endpoint to call:
   chatgpt.com refuses a plain request for a plan's remaining allowance, and the
   app server is the signed-in client that will answer. It reads EOF on stdin as
@@ -222,10 +236,11 @@ the ordinary rung is chosen again once the account resets.
   is true when at least one account the ladder draws on is neither spent nor
   on break. When it is false, fallback starts no task from the task list; the
   work queue still runs through each seat's own allowance gate.
-- **`foreman quota` and the published quota view are two callers of one
-  reading.** The view shows the accounts, which is what an operator can act
-  on; the command answers the same question without a running dispatcher.
-  The gate reads the same reading folded onto the tasks fill would have started.
+- **The quota command and view use the same account reading.** A one-shot
+  command reads serve's published account, as the view does. Without serve, it
+  probes providers other than Anthropic directly; Claude quota is unreadable
+  until serve publishes a status-line or fallback reading. The dispatcher folds
+  its own live reading onto the work its fill would have started.
 
 ## What each output shows
 

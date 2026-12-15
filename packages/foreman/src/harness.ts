@@ -29,6 +29,8 @@ export const harnessLaunch = (options: {
   readonly directory: string;
   /** The project's main checkout; opencode may not edit siblings under its parent. */
   readonly repository?: string | undefined;
+  /** The quota account to attach to this launch's status line. */
+  readonly account?: string | undefined;
 }): Launch => {
   const { kind, prompt } = options;
   switch (kind) {
@@ -56,10 +58,28 @@ export const harnessLaunch = (options: {
         argv: [harnessProgram(kind), "--trust", ...launchArguments(options), prompt],
         env: {},
       };
+    case "claude":
+      return {
+        argv: [
+          kind,
+          ...launchArguments(options),
+          "--settings",
+          JSON.stringify({
+            statusLine: {
+              type: "command",
+              command: `${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new URL("./claude-statusline.ts", import.meta.url)))} ${shellQuote(options.account ?? "claude")}`,
+            },
+          }),
+          prompt,
+        ],
+        env: {},
+      };
     default:
       return { argv: [kind, ...launchArguments(options), prompt], env: {} };
   }
 };
+
+const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
 /** The program a harness kind is started with: cursor's is `cursor-agent`, every other is its own name. */
 export const harnessProgram = (kind: string): string => (kind === "cursor" ? "cursor-agent" : kind);

@@ -4,6 +4,7 @@ import { Fleet, labelFor, type AgentRole, type SpawnOptions, type Worker } from 
 import type { AgentNode } from "../pipeline.ts";
 import { attemptsOf, type Item } from "../records.ts";
 import { newRunFor } from "../run-record.ts";
+import { spendsName } from "../account.ts";
 
 /**
  * The task-log line a kill writes: the attempt note, plus the operator's
@@ -25,6 +26,7 @@ export const spawnAs = (rung: Seat, prompt: string, role: AgentRole): SpawnOptio
   thinking: rung.thinking,
   prompt,
   role,
+  account: spendsName(rung.spends),
 });
 
 /** The run row for an agent about to start on this task at `block`. */
