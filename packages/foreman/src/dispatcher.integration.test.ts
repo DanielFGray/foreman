@@ -22,6 +22,7 @@ import { TestClock } from "effect/testing";
 import { publishedOf } from "./published.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Command } from "effect/cli";
+import { subcommands } from "./commands.ts";
 import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
 import { projectRemove } from "./project-command.ts";
@@ -4505,7 +4506,18 @@ describe("a route's workspace blocks", () => {
   test("a round's author whose pane vanished ends the round", async () => {
     const id = "ts-round-vanished";
     const world = await underReview(id);
-    await correct(world, id, "one");
+    const printed: Array<string> = [];
+    const cli = Command.make("foreman").pipe(Command.withSubcommands(subcommands(layerFor(world))));
+    await Effect.runPromise(
+      Command.runWith(cli, { version: "test" })(["correct", id, "rename the helper"]).pipe(
+        Effect.provideService(Console.Console, {
+          ...console,
+          log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),
+        }),
+        Effect.provide(BunServices.layer),
+      ),
+    );
+    expect(printed).toContain(`${id}: round sent; run foreman wait ${id} --role author`);
     const current = world.workers.get(id)!;
     const roles = new Map(current.roles);
     roles.delete("author");
