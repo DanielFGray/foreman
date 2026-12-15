@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { Schema as S } from "effect";
-import { factoryOf, hudOf, sameFactory, type BlockedTask } from "./factory.ts";
-import { Policy } from "./policy.ts";
+import { Effect, Option, Schema as S } from "effect";
+import type { Item } from "tasks";
+import { blockedTasks, factoryOf, hudOf, sameFactory, type BlockedTask } from "./factory.ts";
+import { DEFAULT_POLICY, Policy, setProjectTracker } from "./policy.ts";
+import { type Adapter, routeByProject, Tracker, type TrackedDependency } from "./tracker.ts";
 import {
   PUBLISHED_VERSION,
   type Published,
@@ -303,5 +305,86 @@ describe("factoryOf heavy", () => {
   test("carries the heavy queue, with the policy's slot count", () => {
     const factory = factoryOf(reading({}), [], { running: [], waiting: [], commands: [] });
     expect(factory.heavy).toEqual({ slots: 1, running: [], waiting: [], commands: [] });
+  });
+});
+
+describe("blockedTasks with a blocker outside its tracker", () => {
+  const taskItem = (id: string, project: string) =>
+    ({
+      id,
+      project,
+      status: "open",
+      type: "task",
+      title: id,
+      parent: Option.none(),
+    }) as unknown as Item;
+
+  /** A tracker that answers only the calls `blockedTasks` makes; any other call dies. */
+  const adapter = (methods: Partial<Adapter>): Adapter =>
+    ({
+      refresh: () => Effect.void,
+      lookup: () => Effect.die("unused"),
+      list: () => Effect.die("unused"),
+      dependencies: () => Effect.die("unused"),
+      ...methods,
+    }) as unknown as Adapter;
+
+  const run = (
+    policy: Policy,
+    project: string,
+    edges: ReadonlyArray<TrackedDependency>,
+    open: ReadonlyArray<Item>,
+  ) => {
+    const lookups: Array<string> = [];
+    const tasks = adapter({
+      lookup: (id) => Effect.sync(() => void lookups.push(id)).pipe(Effect.as(Option.none())),
+      list: () => Effect.succeed([]),
+    });
+    const tracker = adapter({
+      list: () => Effect.succeed(open),
+      dependencies: () => Effect.succeed(edges),
+    });
+    const routed = routeByProject(
+      { tasks, github: tracker, linear: tracker },
+      Effect.succeed(policy),
+    );
+    return Effect.runPromise(
+      blockedTasks([project]).pipe(Effect.provideService(Tracker, routed)),
+    ).then((blocked) => ({ blocked, lookups }));
+  };
+
+  test("a GitHub blocker in another repo is read from the edge, never looked up in tasks", async () => {
+    const policy = setProjectTracker(DEFAULT_POLICY, "beta", "github");
+    const open = [taskItem("beta#3", "beta")];
+    const edge = (status: "open" | "done"): TrackedDependency => ({
+      item: "beta#3",
+      dependsOn: "x/y#9",
+      outside: { status, project: "x/y" },
+    });
+    const waiting = await run(policy, "beta", [edge("open")], open);
+    expect(waiting.lookups).toEqual([]);
+    expect(waiting.blocked.map((b) => b.waitsFor)).toEqual([
+      [{ key: "x/y#9", label: "x/y#9", project: "x/y", status: "open" }],
+    ]);
+    const finished = await run(policy, "beta", [edge("done")], open);
+    expect(finished.lookups).toEqual([]);
+    expect(finished.blocked).toEqual([]);
+  });
+
+  test("a Linear blocker in another project is read from the edge, never looked up in tasks", async () => {
+    const policy = setProjectTracker(DEFAULT_POLICY, "foreman", "linear", {
+      team: "ENG",
+      project: "Foreman",
+    });
+    const { blocked, lookups } = await run(
+      policy,
+      "foreman",
+      [{ item: "foreman#ENG-3", dependsOn: "ENG-7", outside: { status: "open", project: "ENG" } }],
+      [taskItem("foreman#ENG-3", "foreman")],
+    );
+    expect(lookups).toEqual([]);
+    expect(blocked.map((b) => b.waitsFor)).toEqual([
+      [{ key: "ENG-7", label: "ENG-7", project: "ENG", status: "open" }],
+    ]);
   });
 });

@@ -155,6 +155,27 @@ describe("githubTracker blocks", () => {
     expect(gh.calls.some((args) => args.some((arg) => arg.includes("addBlockedBy")))).toBe(false);
   });
 
+  test("a blocker in another repo is an outside edge that carries its state", async () => {
+    const gh = fakeGh(() =>
+      snapshot([
+        node(3, {
+          blockedBy: {
+            nodes: [
+              { number: 9, state: "OPEN", repository: { nameWithOwner: "x/y" } },
+              { number: 10, state: "CLOSED", repository: { nameWithOwner: "x/y" } },
+            ],
+          },
+        }),
+      ]),
+    );
+    const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
+    const edges = await Effect.runPromise(Effect.flatMap(tracker, (t) => t.dependencies("beta")));
+    expect(edges).toEqual([
+      { item: "beta#3", dependsOn: "x/y#9", outside: { status: "open", project: "x/y" } },
+      { item: "beta#3", dependsOn: "x/y#10", outside: { status: "done", project: "x/y" } },
+    ]);
+  });
+
   test("a task that is not a GitHub issue is refused before any write", async () => {
     const gh = fakeGh(() => snapshot([node(1)]));
     const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));

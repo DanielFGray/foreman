@@ -99,7 +99,7 @@ GraphQL query for that one issue.
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `lookup(id)`            | the tick's snapshot, else one GraphQL query for the issue. A missing issue answers `None`; any other failure is a `TrackerError`.                                                                                                                                   |
 | `list(filter)`          | the project's snapshot, filtered in process by `status`, `parent`, `type`, `label`.                                                                                                                                                                                 |
-| `dependencies(project)` | each issue's `blockedBy` nodes in the snapshot. An edge to an issue in another repo is kept, with that issue's state, and names it `OWNER/NAME#n`.                                                                                                                  |
+| `dependencies(project)` | each issue's `blockedBy` nodes in the snapshot. An edge to an issue in another repo is kept as an outside edge, with that issue's status and repo, and names it `OWNER/NAME#n`; no reader looks that id up.                                                         |
 | `ready(project)`        | open issues with no `status` label, no assignee, type `task`, and no open `blockedBy`. `ready(undefined)` joins the ready issues of every GitHub project with the tasks store.                                                                                      |
 | `logs(id)`              | `gh issue view <n> -R <repo> --comments`: the issue's comments, oldest first.                                                                                                                                                                                       |
 | `add(task)`             | `gh issue create -R <repo> --title … --body-file - --label …`; answers `<project>#<number>` from the URL it prints. Each label the repo lacks is made first.                                                                                                        |
@@ -524,7 +524,7 @@ the wrong state type is a status the operator did not mean.
 
 The tick reads each Linear project with one GraphQL query. Each issue carries its
 `inverseRelations` of type `blocks`, with the blocker's identifier and state. A
-blocker in another project is kept, with its state, as in section 1.
+blocker in another project is kept as an outside edge, with its state and team key, as in section 1; it is named by its bare identifier (`ENG-7`), which no reader looks up.
 
 - **The read pages.** foreman reads `pageInfo { hasNextPage endCursor }` and
   pages with `after:` until `hasNextPage` is false.

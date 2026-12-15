@@ -231,6 +231,32 @@ describe("linearTracker", () => {
     expect(result).toEqual(Option.some("https://linear.app/acme/issue/ENG-1"));
   });
 
+  test("a blocker in another Linear project is an outside edge that carries its state", async () => {
+    const linear = fakeLinear({
+      issues: [
+        node(3, {
+          inverseRelations: {
+            nodes: [
+              {
+                type: "blocks",
+                issue: { identifier: "ENG-7", state: { type: "started" }, project: { id: "p-2" } },
+              },
+            ],
+          },
+        }),
+      ],
+    });
+    const edges = await run(
+      Effect.gen(function* () {
+        const tracker = yield* linear.tracker;
+        return yield* tracker.dependencies("foreman");
+      }),
+    );
+    expect(edges).toEqual([
+      { item: "foreman#ENG-3", dependsOn: "ENG-7", outside: { status: "open", project: "ENG" } },
+    ]);
+  });
+
   test("reads an issue as an Item, with status by state type and Linear priority mapped", async () => {
     const linear = fakeLinear({
       issues: [
