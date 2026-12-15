@@ -89,11 +89,12 @@ that is still red is its own failure: it goes back to its author like `Broke`,
 with what the merged tree printed, so the author sees what is still failing.
 
 **A branch the trunk overtook under review is returned, not held.** A review
-whose branch no longer merges into its target is returned to its author by the
-`Overtaken` record, which releases like a landing's `Conflicted` and parks on a second return (`docs/design/review-gate.md`),
-so the approval is dropped and the author's catch-up merges the trunk in. The
-landing's own `Rejected` result records `Conflicted`, which has no park: its
-bound is `retryAttempt`.
+whose branch no longer merges into its target records `Conflicted`, as the
+landing's own `Rejected` result does, so the approval is dropped and the
+author's catch-up merges the trunk in (`docs/design/review-gate.md`). Neither
+return has a bound of its own: an author cannot name `done` on a branch that
+still conflicts, and an author that stops on one parks the task with the
+paths.
 
 **A held landing waits on the target's tip, not on the tick.** A target is
 named red only when its own run fails twice, as the merged tree's must: a red

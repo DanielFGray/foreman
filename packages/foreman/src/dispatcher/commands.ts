@@ -5,7 +5,7 @@ import { Prompts } from "../prompt.ts";
 import { agentLog, type DiagnosticIntent, type Item, isOnboarding, Records } from "../records.ts";
 import { Paths } from "../paths.ts";
 import { openAgentOf } from "../run-step.ts";
-import { isUnderReview, place } from "../pipeline.ts";
+import { isUnderReview, place, QUEUE } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { reviewedBy } from "../lap.ts";
 import { newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
@@ -310,12 +310,18 @@ export const makeCommands = Effect.gen(function* () {
      * role: while a reviewer's run is open, the author's pane answering a
      * correction round has no run of its own, and an exit it names must not
      * end the reviewer's.
+     *
+     * An author may not hand on a branch that no longer merges into its
+     * target: an exit wired anywhere but the queue or a park is refused with
+     * the conflicting paths, and nothing is written. The author is still live
+     * and can merge; a review of that branch could never land
+     * (`docs/design/review-gate.md`).
      */
     exit: (id: string, name: string, notes: Option.Option<string>, role?: AgentRole) =>
       commanded(
         Effect.gen(function* () {
           const task = yield* records.show(id);
-          yield* readWorld;
+          const { current } = yield* readWorld;
           const pipeline = runningPipeline(
             (yield* SubscriptionRef.get(state)).pipelines,
             task.project,
@@ -332,6 +338,13 @@ export const makeCommands = Effect.gen(function* () {
               block: block.id,
               declared: block.exits.map((candidate) => candidate.name),
             } as const;
+          }
+          const onward =
+            exit.to !== QUEUE &&
+            pipeline?.nodes.find((node) => node.id === exit.to)?.kind !== "park";
+          const conflict = current.conflicting.get(task.id);
+          if (open.run.role === "author" && onward && conflict !== undefined) {
+            return { _tag: "Conflicts", block: block.id, paths: conflict.paths } as const;
           }
           const project = yield* projectFor(task.project);
           const commit = project ? yield* tipOf(task, project) : undefined;

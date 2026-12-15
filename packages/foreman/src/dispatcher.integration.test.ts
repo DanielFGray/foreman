@@ -2011,13 +2011,6 @@ describe("Dispatcher tick", () => {
       stale(world, task);
       return { task, world };
     };
-    const lapAfterReturn = [
-      authorDone("cheap", "c1"),
-      reviewRun("cheap", { ending: "released", open: false }),
-      authorDone("cheap", "c2"),
-      reviewRun("cheap"),
-    ];
-
     for (const state of ["settled", "working"] as const) {
       test(`goes back to its author, with its ${state} reviewer ended and nobody parked`, async () => {
         const { task, world } = overtaken("ts-stale", [
@@ -2041,16 +2034,66 @@ describe("Dispatcher tick", () => {
       });
     }
 
-    test("parks the task, with its paths, when the lap before was returned the same way", async () => {
-      const { task, world } = overtaken("ts-stale-again", lapAfterReturn);
-      world.workers.set(task.id, worker(task.id, "review", "settled"));
+    test("an author cannot name done while its branch conflicts with its target", async () => {
+      const { task, world } = overtaken("ts-stale-done", [authorRun("cheap")]);
+      world.workers.set(task.id, worker(task.id, "author", "working"));
+      const before = world.tasks.get(task.id);
+
+      expect(await exit(world, task.id, "done")).toEqual({
+        _tag: "Conflicts",
+        block: "author",
+        paths: ["src/a.ts"],
+      });
+      expect(world.tasks.get(task.id)).toEqual(before);
+    });
+
+    test("an author that stops while its branch conflicts parks the task with the paths", async () => {
+      const { task, world } = overtaken("ts-stale-stop", [authorRun("cheap")]);
+      const since = Date.now() - 10 * 60_000;
+      world.workers.set(task.id, {
+        ...worker(task.id, "author", "settled"),
+        since,
+        roles: new Map([["author", { state: "settled", since }]]),
+      });
+      world.dirty.add(`/worktree/${task.id}`);
+      world.screens.set(task.id, "all done\n  ctrl+p commands");
 
       await tick(world);
       await tick(world);
 
-      const after = world.tasks.get(task.id);
-      expect(after?.parked).toContain("src/a.ts");
+      const after = world.tasks.get(task.id)!;
+      expect(after.parked).toContain("src/a.ts");
+      expect(after.charges).toEqual([]);
+      expect(world.stopped).toContainEqual([task.id, "author"]);
       expect(world.spawned).toEqual([]);
+      expect(world.logs).toContainEqual([task.id, expect.stringContaining("It is yours now")]);
+    });
+
+    test("its author's done is refused until the merge resolves, and the clean tip goes to review", async () => {
+      // The probe of the loop: an author that names done without merging
+      // must not hand the stale branch back to the queue again.
+      const { task, world } = overtaken("ts-stale-loop", [authorDone("cheap", "c1")]);
+
+      await tick(world);
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+      world.workers.set(task.id, worker(task.id, "author", "working"));
+
+      expect((await exit(world, task.id, "done"))._tag).toBe("Conflicts");
+
+      world.branches.set(`foreman/${task.id}`, {
+        ...world.branches.get(`foreman/${task.id}`)!,
+        stale: undefined,
+        tip: "c2",
+      });
+      expect((await exit(world, task.id, "done"))._tag).toBe("Named");
+      world.workers.set(task.id, worker(task.id, "author", "settled"));
+      await tick(world);
+
+      expect(world.spawned).toEqual([
+        [task.id, "author"],
+        [task.id, "review"],
+      ]);
+      expect(world.tasks.get(task.id)?.parked).toBeUndefined();
     });
   });
 });

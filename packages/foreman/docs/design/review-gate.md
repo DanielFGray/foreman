@@ -88,24 +88,31 @@ reviewer is no rung, so a review block may not draw `fails: self`.
 
 **A review whose branch goes stale goes back to its author.** The trunk can move
 after a branch passed the review gate, so the branch no longer merges. Foreman
-does not hold it for a person: the settle step records `Overtaken` on the task,
-which closes the review run `released` and reopens the task at the same rung, as
-a landing conflict (`Conflicted`, `docs/design/landing.md`) does. A reviewer still
+does not hold it for a person: the settle step records `Conflicted` on the
+task, as a landing conflict does (`docs/design/landing.md`), which closes the
+review run `released` and reopens the task at the same rung. A reviewer still
 reading is ended first, as the landing ends one before it records a rejection:
 its verdict could no longer be applied, and the author takes the same worktree.
-The return passes the drawing's pipeline to the record, as settle's other
-records do; no event of the two reads it today.
 
 The next author's catch-up merges the trunk in and resolves the conflicting
-paths, then names `done`, and the task returns to review on the new tip. An
-author that cannot resolve a conflict without a design decision logs the
-hunks and names no exit; its block's `stopped` rule then parks or retries it.
+paths, then names `done`, and the task returns to review on the new tip.
 
-The return is bounded. A branch overtaken again while the lap before ended in a
-review run released without a verdict is parked for the operator with its
-paths, so an author that names `done` without merging cannot cycle. Nothing
-stores this state: the stale row exists only while the branch conflicts, and
-the lap before is read off the runs.
+**An author cannot hand on a branch that does not merge.** While the task's
+branch conflicts with its target, `foreman exit` refuses an author every exit
+wired anywhere but the queue or a park, names the paths, and writes nothing.
+The author is still live and can merge; a review of that branch could never
+land. So the return needs no bound of its own: each one follows a clean
+handoff and then a landing that conflicts, which no author can cause alone.
+
+**An author that stops on a conflicting branch parks the task.** An author
+idle past the stall grace with no exit, whose branch still conflicts, parks
+with the paths whatever its block's `stopped` says, and no rung is charged.
+The conflict is the work outstanding, and a conflict says nothing about the
+model, so a retry or a climb would buy the same stop again. This is the
+operator's handoff for a conflict that needs a design decision: the author
+logs the hunks with `foreman log` and stops. A vanished author still retries,
+because a vanish says nothing about the branch. Work on the operator's branch
+has no branch of its own and neither rule applies.
 
 **Review state is the current lap's runs.** A lap is the task's latest author
 run and every run after it. A new author run leaves the last lap's reviews

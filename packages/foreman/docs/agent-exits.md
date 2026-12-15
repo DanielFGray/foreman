@@ -55,7 +55,10 @@ An agent block has `role`, `model` and `slots`, and an `exits` list. It also has
 - `stopped: retry` keeps the task at the block. The block's model rule then
   picks the next seat: `ladder` counts an attempt and climbs when the level is
   spent, and `reviewers` passes over every reviewer that stopped. `stopped:
-park` parks the task instead.
+park` parks the task instead. An author that stops while its branch conflicts
+  with its target parks whatever the block says, and `foreman exit` refuses it
+  every exit not wired to the queue or a park until the branch merges
+  (`docs/design/review-gate.md`).
 - `instructions` names a file in the prompts directory. The name uses `a-z`,
   `0-9` and `-`.
 

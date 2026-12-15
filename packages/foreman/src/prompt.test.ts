@@ -158,6 +158,8 @@ describe("Prompts", () => {
       authorPrompt(prompts, ready, "/tmp/repository", "/tmp/repository", "none", "abc123"),
     );
     expect(author).toContain("git log abc123..HEAD");
+    // Work on the operator's branch has no branch of its own to conflict.
+    expect(author).not.toContain("conflicts with its target");
     expect(author).toContain("git diff abc123 HEAD");
     expect(author).toContain("not by undoing old ones");
     expect(author).not.toContain("Foreman merges");
@@ -694,7 +696,15 @@ describe("an author on old work", () => {
     expect(prompt).toContain("run `git merge develop`");
     expect(prompt).toContain("Never rebase");
     expect(prompt).toContain("Keep both sides' behaviour");
-    expect(prompt).toContain("foreman log` the conflicting hunks");
+    // The catch-up line and the Exits section must agree on what a stop
+    // does: the drawing's block retries, a conflicting branch parks.
+    expect(prompt).toContain(
+      "`foreman log` the conflicting hunks on the task and stop without naming an exit: the task then parks for the operator.",
+    );
+    expect(prompt).toContain(
+      "If you name none, the task retries. While foreman/ts-123456 conflicts with its target, foreman refuses an exit that hands it on, and a task whose author names none parks.",
+    );
+    expect(prompt).not.toContain("exit that leads to a park");
   });
 
   test("hears nothing about a branch that was already current", async () => {

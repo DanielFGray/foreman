@@ -69,9 +69,15 @@ export type RunEvent =
   | { readonly _tag: "Requeued" }
   /**
    * An agent sat idle past the stall grace without naming an exit. `who` names
-   * it in the park reason, as the operator knows it.
+   * it in the park reason, as the operator knows it. `conflicts` are the paths
+   * an author's branch conflicts in with its target, absent when it merges.
    */
-  | { readonly _tag: "Stalled"; readonly role: "author" | "review"; readonly who: string }
+  | {
+      readonly _tag: "Stalled";
+      readonly role: "author" | "review";
+      readonly who: string;
+      readonly conflicts?: ReadonlyArray<string> | undefined;
+    }
   /**
    * The author stopped with no exit and its block is not asked: its pane is
    * gone (`vanished`), or it handed back an empty branch (`stopped`).
@@ -90,12 +96,6 @@ export type RunEvent =
   | { readonly _tag: "Landed" }
   /** The branch would not merge because the trunk moved after the branch was cut from it. */
   | { readonly _tag: "Conflicted" }
-  /**
-   * The branch the task waits at review with no longer merges into its
-   * target: the trunk moved after the review gate passed it. `paths` are the
-   * conflicting paths, which a park names.
-   */
-  | { readonly _tag: "Overtaken"; readonly paths: ReadonlyArray<string> }
   /**
    * The operator closed the task's pull request without a merge, and the
    * project returns such a task to the queue at the same rung.
@@ -239,8 +239,6 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
     case "Conflicted":
     case "Withdrawn":
       return step(releasing({}));
-    case "Overtaken":
-      return overtaken(task, event);
     case "Climbed":
       return climb(task, rules);
     case "Broke":
@@ -374,17 +372,28 @@ const exitCharge = (task: Stepping, rung: Option.Option<string>, rules: StepRule
 
 /**
  * An agent idle past the stall grace with no exit: parked when its block says
- * `park`, else a reviewer stop or an author retry.
+ * `park`, else a reviewer stop or an author retry. An author whose branch
+ * still conflicts with its target is parked too, whatever its block says: the
+ * merge is the work outstanding, a conflict says nothing about the model, so
+ * a retry or a climb would buy the same stop again
+ * (`docs/design/review-gate.md`).
  */
 const stalled = (
   task: Stepping,
   event: Extract<RunEvent, { _tag: "Stalled" }>,
   rules: StepRules,
 ): RunStep => {
+  const stop = `${event.who} stopped without naming an exit`;
+  if (event.conflicts !== undefined) {
+    return step({
+      ...releasing({ author: "stopped", review: "stopped" }),
+      park: `${stop} while its branch conflicts with its target in ${event.conflicts.join(", ")}`,
+    });
+  }
   if (stoppedAt(rules.pipeline, task) === "park") {
     return step({
       ...releasing({ author: "stopped", review: "stopped" }),
-      park: `${event.who} stopped without naming an exit`,
+      park: `${stop}, and its block parks such a task`,
     });
   }
   return event.role === "review" ? reviewerStop(task, rules) : retry(task, "stopped", rules);
@@ -582,33 +591,6 @@ const retry = (task: Stepping, ending: Ending, rules: StepRules): RunStep => {
 };
 
 /**
- * A branch the trunk overtook at review goes back to its author, like a
- * landing conflict. A second return with no verdict between means the
- * author's merge did not hold, so the task is parked instead of cycling: the
- * lap before this one ended in a review run released without a verdict.
- */
-const overtaken = (task: Stepping, event: Extract<RunEvent, { _tag: "Overtaken" }>): RunStep => {
-  const before = task.runs.slice(
-    0,
-    Math.max(
-      0,
-      task.runs.findLastIndex((run) => run.role === "author"),
-    ),
-  );
-  const last = before.at(-1);
-  const again =
-    last?.role === "review" && Option.exists(last.ending, (ending) => ending === "released");
-  return step(
-    again
-      ? {
-          ...releasing({}),
-          park: `the branch conflicts with its target in ${event.paths.join(", ")} again after its author merged the trunk in`,
-        }
-      : releasing({}),
-  );
-};
-
-/**
  * A reviewer that stopped without a verdict, which is the reviewer's failure,
  * not the author's: the task stays in review for the next reviewer of its
  * block (`reviewerFor`), passing over every reviewer that stopped this lap.
@@ -709,8 +691,6 @@ const feedOf = (
         : [];
     case "Conflicted":
       return back("the branch would not merge");
-    case "Overtaken":
-      return back("the trunk overtook the branch under review");
     case "Withdrawn":
       return back("its pull request closed without a merge");
     case "Broke":

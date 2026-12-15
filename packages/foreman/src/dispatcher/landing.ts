@@ -461,8 +461,9 @@ export const makeLanding = Effect.gen(function* () {
       // therefore means the trunk moved after this branch was cut, which no
       // model is stronger or weaker at avoiding. Spending a better one on
       // the retry buys nothing, and it is the resolution — not the work —
-      // that is outstanding. A task that genuinely cannot get past it still
-      // ends stopped, and `retryAttempt` is what bounds that.
+      // that is outstanding. An author cannot name done while the branch
+      // still conflicts, and one that stops on it parks the task with the
+      // paths (`docs/design/review-gate.md`), so the return needs no bound.
       if (result._tag === "Rejected") {
         yield* Effect.logWarning(`landing ${task.id} (${project.name}) rejected: ${result.detail}`);
         yield* tracker.log(

@@ -42,7 +42,7 @@ export const makeSettle = Effect.gen(function* () {
   const repository = yield* Repository;
   const { handAuthor } = yield* makeDispatch;
   const { land, runCheck } = yield* makeLanding;
-  const { record, retryAttempt, parkStopped, reviewerStopped } = yield* makeRunActions;
+  const { record, retryAttempt, sayAttempt, parkStopped, reviewerStopped } = yield* makeRunActions;
   const { teardown, projectFor, rangeOf } = yield* makeWorkspaces;
   const { stopAgents } = yield* makeAgents;
 
@@ -231,21 +231,18 @@ export const makeSettle = Effect.gen(function* () {
     // is ended first, as the landing ends one before it records a rejection:
     // its verdict could no longer be applied, and the author takes the same
     // worktree. Nothing is stored for this: the row exists only while the
-    // branch still conflicts, and the reopened task leaves review.
+    // branch still conflicts, and the reopened task leaves review. The return
+    // needs no bound of its own: an author cannot hand a conflicting branch
+    // on (`exit`), so each return follows a clean handoff and a landing.
     yield* Effect.forEach(
       overtaken,
       ({ task, paths }) =>
         Effect.gen(function* () {
           yield* stopAgents(current.owned.find((entry) => entry.task.id === task.id)?.worker);
-          const { park } = (yield* record(task, { _tag: "Overtaken", paths }, pipelineOf(task)))
-            .row;
-          if (park !== undefined)
-            yield* fleet.notify("Needs a decision", `${task.id} ${task.title}: ${park}`);
+          yield* record(task, { _tag: "Conflicted" }, pipelineOf(task));
           yield* tracker.log(
             task.id,
-            park === undefined
-              ? `foreman: this branch no longer merges into ${task.project}'s trunk, because the trunk moved after the branch was cut and merging conflicts in ${paths.join(", ")}. Returned to the queue at the same rung. Merge the current trunk into ${labelFor(task.id)} and resolve those paths before anything else.`
-              : `foreman: ${park}. It is yours now.`,
+            `foreman: this branch no longer merges into ${task.project}'s trunk, because the trunk moved after the branch was cut and merging conflicts in ${paths.join(", ")}. Returned to the queue at the same rung. Merge the current trunk into ${labelFor(task.id)} and resolve those paths before anything else.`,
           );
         }),
       { discard: true },
@@ -534,40 +531,45 @@ export const makeSettle = Effect.gen(function* () {
             Match.when("AuthorStopped", () =>
               Option.match(wall, {
                 onNone: () =>
-                  stoppedAt(pipelineOf(task), task) === "park"
-                    ? record(
-                        task,
-                        { _tag: "Stalled", role: "author", who: kind ?? "agent" },
-                        pipelineOf(task),
-                      ).pipe(
-                        Effect.flatMap((stopped) => parkStopped(task, worker, stopped.row.park!)),
-                      )
-                    : // The pane sat idle past the stall grace. Its work stays for
-                      // the next author, as a vanished author's does; only an
-                      // empty worktree is removed.
-                      stopAgents(worker).pipe(
-                        Effect.andThen(
-                          current.committed.has(task.id) || holdsWork
-                            ? retryAttempt(
-                                task,
-                                `foreman: ${kind ?? "agent"} sat idle for ${settings.stallGrace} minutes without naming an exit and left unfinished work in ${worker.directory}. Read git status and git log ${labelFor(task.id)} before you plan anything, and continue from what is there.`,
-                                { _tag: "Stalled", role: "author", who: kind ?? "agent" },
-                                pipelineOf(task),
-                              )
-                            : retryAttempt(
-                                task,
-                                `foreman: ${kind ?? "agent"} stopped without finishing (status ${task.status}).`,
-                                { _tag: "Stalled", role: "author", who: kind ?? "agent" },
-                                pipelineOf(task),
-                              ).pipe(Effect.andThen(teardown(task))),
-                        ),
-                        Effect.andThen(
-                          fleet.notify(
-                            "Task returned",
-                            `${task.id} stopped with no exit — back in the queue`,
+                  record(
+                    task,
+                    {
+                      _tag: "Stalled",
+                      role: "author",
+                      who: kind ?? "agent",
+                      conflicts: current.conflicting.get(task.id)?.paths,
+                    },
+                    pipelineOf(task),
+                  ).pipe(
+                    Effect.flatMap((stopped) =>
+                      stopped.row.park !== undefined
+                        ? parkStopped(task, worker, stopped.row.park)
+                        : // The pane sat idle past the stall grace. Its work stays for
+                          // the next author, as a vanished author's does; only an
+                          // empty worktree is removed.
+                          stopAgents(worker).pipe(
+                            Effect.andThen(
+                              current.committed.has(task.id) || holdsWork
+                                ? sayAttempt(
+                                    task,
+                                    `foreman: ${kind ?? "agent"} sat idle for ${settings.stallGrace} minutes without naming an exit and left unfinished work in ${worker.directory}. Read git status and git log ${labelFor(task.id)} before you plan anything, and continue from what is there.`,
+                                    stopped,
+                                  )
+                                : sayAttempt(
+                                    task,
+                                    `foreman: ${kind ?? "agent"} stopped without finishing (status ${task.status}).`,
+                                    stopped,
+                                  ).pipe(Effect.andThen(teardown(task))),
+                            ),
+                            Effect.andThen(
+                              fleet.notify(
+                                "Task returned",
+                                `${task.id} stopped with no exit — back in the queue`,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                    ),
+                  ),
                 onSome: (hit) =>
                   handOffWall(
                     task,
