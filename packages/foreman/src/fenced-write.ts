@@ -1,6 +1,8 @@
-import { Console, Effect } from "effect";
+import { Effect } from "effect";
+import type { AgentRole } from "./fleet.ts";
 import { Refused } from "./errors.ts";
-import { callerRunOf, ignoredLine, RUN_ENV } from "./run-fence.ts";
+import { callerRunOf, ignoredLine, refusalOf, RUN_ENV, type Write } from "./run-fence.ts";
+import { Records } from "./records.ts";
 import { Tracker } from "./tracker.ts";
 
 /**
@@ -19,18 +21,24 @@ export const callerRun = Effect.suspend(() => {
 });
 
 /**
- * Records that a write from a run that is not open changed nothing: a line in
- * the task's log, and one on stdout. `open` is the task's open run of the
- * caller's role, if any.
+ * Fails with a write the fence refused, whose audit line is already in the
+ * task's log. A refusal fails, so a harness plugin or an agent that reads the
+ * exit code never takes it as written.
  */
-export const ignoreStale = (
-  task: string,
-  write: string,
-  caller: number,
-  open: number | undefined,
-) =>
+export const fencedOut = (task: string, line: string) =>
+  Effect.fail(new Refused({ detail: `${task}: ${line.replace(/^foreman: /, "")}` }));
+
+/**
+ * Refuses a write from run `caller` that the fence dropped: one line in the
+ * task's log naming the write, the run and why, then a failure. The reason
+ * comes from the task's runs as they stand now; a run that still reads as
+ * able to write was refused by the store because it is no run of `role`.
+ */
+export const refuseFenced = (task: string, write: Write, caller: number, role: AgentRole) =>
   Effect.gen(function* () {
-    const line = ignoredLine(write, caller, open);
+    const { runs } = yield* (yield* Records).show(task);
+    const line =
+      refusalOf(runs, caller, write) ?? ignoredLine(write, caller, `it is no ${role} run`);
     yield* (yield* Tracker).log(task, line);
-    yield* Console.log(`${task}: ${line.replace(/^foreman: /, "")}`);
+    return yield* fencedOut(task, line);
   });

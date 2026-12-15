@@ -1,15 +1,90 @@
 import { describe, expect, test } from "bun:test";
+import { Option } from "effect";
 import type { Run } from "tasks";
 import {
+  accepts,
   callerRunOf,
-  ignoredLine,
-  isOpenRun,
-  isStaleWrite,
   openRunOf,
+  refusalOf,
   RUN_ENV,
+  standingOf,
+  type Write,
 } from "./run-fence.ts";
 
-const run = (id: number, role: Run["role"], open: boolean) => ({ id, role, open }) as Run;
+const run = (id: number, role: Run["role"], ending?: string) =>
+  ({
+    id,
+    role,
+    open: ending === undefined,
+    ending: ending === undefined ? Option.none() : Option.some(ending),
+  }) as Run;
+
+const WRITES: ReadonlyArray<Write> = ["exit", "wall", "usage", "log"];
+
+/** The writes run `id` of `runs` makes. */
+const made = (runs: ReadonlyArray<Run>, id: number) =>
+  WRITES.filter((write) => accepts(standingOf(runs, id), write));
+
+describe("the writes a run makes", () => {
+  test("an open run makes every write", () => {
+    expect(made([run(1, "author")], 1)).toEqual([...WRITES]);
+  });
+
+  // The correction round: the author's run closed `done` at handoff while its
+  // pane stays live, and the review run is open.
+  test("a run closed on an exit and not replaced writes its log and usage, never an exit or a wall", () => {
+    expect(made([run(1, "author", "done"), run(2, "review")], 1)).toEqual(["usage", "log"]);
+    expect(made([run(1, "review", "returned")], 1)).toEqual(["usage", "log"]);
+  });
+
+  test("a run foreman took from its agent writes nothing, with or without a successor", () => {
+    for (const ending of ["released", "vanished", "stopped", "walled", "canceled"]) {
+      expect(made([run(1, "author", ending)], 1)).toEqual([]);
+      expect(made([run(1, "author", ending), run(2, "author")], 1)).toEqual([]);
+    }
+  });
+
+  test("a run a newer run of its role replaced writes nothing, however it ended", () => {
+    expect(
+      made([run(1, "author", "done"), run(2, "review", "returned"), run(3, "author")], 1),
+    ).toEqual([]);
+    expect(made([run(1, "author", "done"), run(2, "author", "done")], 1)).toEqual([]);
+  });
+
+  test("a run of another role does not replace it", () => {
+    expect(made([run(1, "author", "done"), run(2, "review", "approved")], 1)).toEqual([
+      "usage",
+      "log",
+    ]);
+  });
+
+  test("a run closed with no ending, or no run at all, writes nothing", () => {
+    const unsettled = { ...run(1, "author"), open: false };
+    expect(made([unsettled], 1)).toEqual([]);
+    expect(made([run(1, "author")], 9)).toEqual([]);
+  });
+});
+
+describe("refusalOf", () => {
+  test("is undefined for a write the run makes", () => {
+    expect(refusalOf([run(1, "author", "done")], 1, "log")).toBeUndefined();
+  });
+
+  test("names the write, the run and why, and no text of the write", () => {
+    expect(refusalOf([run(1, "author", "vanished"), run(2, "author")], 1, "log")).toBe(
+      "foreman: ignored the log note from run 1: author run 2 replaced it",
+    );
+    expect(refusalOf([run(1, "author", "released")], 1, "usage")).toBe(
+      "foreman: ignored the token usage report from run 1: it ended released",
+    );
+    expect(refusalOf([run(1, "author", "done"), run(2, "review")], 1, "exit")).toBe(
+      "foreman: ignored the exit from run 1: it is closed",
+    );
+    expect(refusalOf([run(1, "author")], 9, "wall")).toBe(
+      "foreman: ignored the usage wall from run 9: the task has no such run",
+    );
+  });
+});
 
 describe("callerRunOf", () => {
   test("reads the run id an agent was launched with", () => {
@@ -28,49 +103,10 @@ describe("callerRunOf", () => {
   });
 });
 
-describe("isStaleWrite", () => {
-  test("a write from the task's current run applies", () => {
-    expect(isStaleWrite(7, 7)).toBe(false);
-  });
-
-  test("a write from a run that is no longer current changes nothing", () => {
-    expect(isStaleWrite(6, 7)).toBe(true);
-  });
-
-  test("a write from a run whose successor is absent changes nothing", () => {
-    expect(isStaleWrite(6, undefined)).toBe(true);
-  });
-
-  test("a caller that names no run is never stale", () => {
-    expect(isStaleWrite(undefined, 7)).toBe(false);
-    expect(isStaleWrite(undefined, undefined)).toBe(false);
-  });
-});
-
-describe("run lookups by role", () => {
-  // Runs in id order, as the store lists them: a requeued author's run is
-  // closed and a newer author run is open.
-  const runs = [run(1, "author", false), run(2, "review", false), run(3, "author", true)];
-
+describe("openRunOf", () => {
   test("the open run of a role is its newest open run", () => {
+    const runs = [run(1, "author", "released"), run(2, "review", "returned"), run(3, "author")];
     expect(openRunOf(runs, "author")).toBe(3);
     expect(openRunOf(runs, "review")).toBeUndefined();
-  });
-
-  test("a run is open only while it is open", () => {
-    expect(isOpenRun(runs, 3)).toBe(true);
-    expect(isOpenRun(runs, 1)).toBe(false);
-    expect(isOpenRun(runs, 9)).toBe(false);
-  });
-});
-
-describe("ignoredLine", () => {
-  test("names the write and the runs, and carries no text of the write", () => {
-    expect(ignoredLine("exit", 6, 7)).toBe(
-      "foreman: ignored the exit from run 6: the open run is 7",
-    );
-    expect(ignoredLine("log note", 6, undefined)).toBe(
-      "foreman: ignored the log note from run 6: the task has no open run",
-    );
   });
 });

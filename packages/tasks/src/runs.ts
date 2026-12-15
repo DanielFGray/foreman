@@ -5,7 +5,7 @@
 import { Context, Effect, Layer, Option, Schema as S } from "effect";
 import { SqlClient } from "effect/sql";
 import { connectionAt, store } from "./connection.ts";
-import { Ending, isExit } from "./endings.ts";
+import { Ending, isExit, PROCESS_ENDINGS } from "./endings.ts";
 import { TaskEvent } from "./item.ts";
 import {
   CommitRange,
@@ -578,11 +578,17 @@ export class Runs extends Context.Service<Runs>()("Runs", {
 
     /**
      * Writes a run's token counts and cost, as the harness's totals for the
-     * whole run, over any it reported before. A caller that names no run lands
-     * on the latest run of the role, open or closed, as a person's shell does.
-     * A caller that names its run (`run`) lands only while that run is open,
-     * in the same statement, and a refused write answers `"stale"`: a harness
-     * total that arrives after its run closed is dropped.
+     * whole run, over any it reported before. It lands on the latest run of
+     * the role, open or closed: a harness reports after the agent's last
+     * turn, and settle may close the run first.
+     *
+     * A caller that names the run it was launched for (`run`) lands only while
+     * that run is the role's latest and is open or closed on an exit
+     * (`isExit`). A run closed with a process ending was taken from its agent,
+     * and a newer run replaced an older one. The check is part of the same
+     * statement, so a replacement between a read and this write never receives
+     * it. Foreman's `standingOf` (`run-fence.ts`) states the same rule. A
+     * write the fence refuses answers `"stale"` and changes nothing.
      */
     const recordUsage = (task: string, role: Role, usage: Usage, run?: number) =>
       Effect.gen(function* () {
@@ -590,8 +596,9 @@ export class Runs extends Context.Service<Runs>()("Runs", {
           SET input_tokens = ${usage.input}, output_tokens = ${usage.output},
             reasoning_tokens = ${usage.reasoning}, cache_read_tokens = ${usage.cacheRead},
             cache_write_tokens = ${usage.cacheWrite}, actual_cost_usd = ${usage.costUsd}
-          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)}
-                        AND (${run ?? null} IS NULL OR (id = ${run ?? null} AND closed_at IS NULL)))
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)})
+            AND (${run ?? null} IS NULL OR (id = ${run ?? null}
+              AND (closed_at IS NULL OR NOT ${sql.in("ending", PROCESS_ENDINGS)})))
           RETURNING id`;
         if (changed.length > 0) return "written" as const;
         if (run !== undefined) return "stale" as const;

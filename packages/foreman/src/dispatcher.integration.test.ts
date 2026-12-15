@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  Cause,
   Console,
   DateTime,
   Duration,
@@ -76,6 +77,7 @@ import type { GhOptions, GhResult } from "./github.ts";
 import { scheduleLabel, VERIFY_REQUEST_LABEL } from "./records.ts";
 import { slotAtOrBefore } from "./cron-time.ts";
 import { scheduleCommand } from "./schedule-command.ts";
+import { logCommand } from "./store-commands.ts";
 import { callerFleet } from "./fleet-fixture.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { HANG_GUARD } from "./test-wait.ts";
@@ -995,25 +997,91 @@ const exitForRun = (world: World, id: string, name: string, run: number) =>
     ),
   );
 
-describe("an exit from an agent's run", () => {
-  test("names the open run it was launched for, and a run no longer open changes nothing", async () => {
+/**
+ * Runs `foreman log` as the agent launched for `run` on `id`, over the world's
+ * records and tracker: the command path an agent's note takes. Answers the
+ * command's failure, if any.
+ */
+const logForRun = async (world: World, id: string, run: number, note: string) => {
+  const saved = { task: process.env["FOREMAN_TASK"], run: process.env["FOREMAN_RUN"] };
+  process.env["FOREMAN_TASK"] = id;
+  process.env["FOREMAN_RUN"] = String(run);
+  try {
+    const exit = await Effect.runPromiseExit(
+      Command.runWith(logCommand, { version: "test" })([id, note]).pipe(
+        Effect.provide(layerFor(world)),
+      ),
+    );
+    return Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : undefined;
+  } finally {
+    for (const [key, value] of [
+      ["FOREMAN_TASK", saved.task],
+      ["FOREMAN_RUN", saved.run],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+};
+
+describe("an agent's writes for its run", () => {
+  test("an exit names the open run it was launched for, and a run not open changes nothing", async () => {
     const task = item("ts-fenced", "open", []);
     const world = new World(task);
     await tick(world);
     const open = world.tasks.get(task.id)!.runs.find((run) => run.open)!;
 
-    expect(await exitForRun(world, task.id, "done", open.id + 1)).toEqual({ _tag: "NoRun" });
+    expect(await exitForRun(world, task.id, "done", open.id + 1)).toEqual({
+      _tag: "Fenced",
+      line: `foreman: ignored the exit from run ${open.id + 1}: the task has no such run`,
+    });
     expect(world.tasks.get(task.id)!.runs.find((run) => run.id === open.id)!.open).toBe(true);
-    // The refused write leaves an audit line naming the runs, and no exit.
+    // The refused write leaves an audit line naming the run, and no exit.
     expect(world.logs).toContainEqual([
       task.id,
-      `foreman: ignored the exit from run ${open.id + 1}: the open run is ${open.id}`,
+      `foreman: ignored the exit from run ${open.id + 1}: the task has no such run`,
     ]);
     expect(await exitForRun(world, task.id, "done", open.id)).toEqual({
       _tag: "Named",
       block: "author",
       commit: undefined,
     });
+  });
+
+  // The author's run closed `done` at handoff and the review run is open;
+  // foreman keeps the author's pane for correction rounds, so its notes land.
+  test("a handed-off author's log note lands while its review is open, and its exit is fenced", async () => {
+    const task = item("ts-coached-note", "in_progress", [], "test", [
+      authorRun("cheap", { ending: "done", commit: "c1", open: false }),
+      reviewRun("cheap", { commit: "c1" }),
+    ]);
+    const world = new World(task);
+    const author = world.tasks.get(task.id)!.runs.find((run) => run.role === "author")!;
+
+    expect(await logForRun(world, task.id, author.id, "fixed the finding")).toBeUndefined();
+    expect(world.logs).toContainEqual([task.id, "fixed the finding"]);
+
+    const refused = `foreman: ignored the exit from run ${author.id}: it is closed`;
+    expect(await exitForRun(world, task.id, "returned", author.id)).toEqual({
+      _tag: "Fenced",
+      line: refused,
+    });
+    expect(world.tasks.get(task.id)!.runs.filter((run) => run.open)).toHaveLength(1);
+  });
+
+  test("a requeued author's log note fails and leaves only an audit line", async () => {
+    const task = item("ts-requeued-note", "open", [], "test", [
+      authorRun("cheap", { ending: "released", open: false }),
+    ]);
+    const world = new World(task);
+    const author = world.tasks.get(task.id)!.runs[0]!;
+
+    expect(await logForRun(world, task.id, author.id, "still working")).toContain(
+      `ignored the log note from run ${author.id}: it ended released`,
+    );
+    expect(world.logs).toEqual([
+      [task.id, `foreman: ignored the log note from run ${author.id}: it ended released`],
+    ]);
   });
 });
 

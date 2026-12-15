@@ -333,6 +333,26 @@ describe("a write that names its run", () => {
     expect(replaced).toEqual(["stale", "stale", "written"]);
   });
 
+  // A handed-off author keeps its pane for correction rounds, and a harness
+  // reports its totals after the last turn: a run closed on an exit still
+  // takes its usage until a newer run of its role opens.
+  test("lands on a run closed on an exit until a newer run of its role opens", async () => {
+    const [handedOff, replaced, rows] = await inRuns(
+      Effect.gen(function* () {
+        const runs = yield* Runs;
+        const author = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.closeRun(author, { ending: "done" });
+        yield* runs.openRun(run({ work: "review" }));
+        const handedOff = yield* runs.recordUsage("ts-1", "author", usage, author);
+        yield* runs.openRun(run({ work: "build" }));
+        const replaced = yield* runs.recordUsage("ts-1", "author", usage, author);
+        return [handedOff, replaced, yield* runs.recordsOf(["ts-1"])] as const;
+      }),
+    );
+    expect([handedOff, replaced]).toEqual(["written", "stale"]);
+    expect(rows.map((r) => r.tokens)).toEqual([Option.some(15), Option.none(), Option.none()]);
+  });
+
   test("never reaches a replacement run, wherever the check and the write fall", async () => {
     const rows = await inRuns(
       Effect.gen(function* () {

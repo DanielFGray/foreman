@@ -36,8 +36,7 @@ import {
   waitStepOf,
 } from "./dispatcher/index.ts";
 import { AgentRole, Fleet, ROLE_ENV, terminalOf, untilDone } from "./fleet.ts";
-import { callerRun, ignoreStale } from "./fenced-write.ts";
-import { openRunOf } from "./run-fence.ts";
+import { callerRun, fencedOut, refuseFenced } from "./fenced-write.ts";
 import { roundsOf } from "./lap.ts";
 import { callerReference, REF, Records } from "./records.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
@@ -634,6 +633,7 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
       role,
       caller,
     );
+    if (named._tag === "Fenced") return yield* fencedOut(args.id, named.line);
     if (named._tag === "NoRun") {
       return yield* new Refused({
         detail: `${args.id} has no open ${role ?? "agent"} run to name an exit on`,
@@ -681,8 +681,7 @@ const wall = Command.make("wall", { id, reason: wallReason }, (args) =>
     // the store's own write.
     const written = yield* records.recordWall(args.id, fromEnv, args.reason, caller);
     if (written === "stale" && caller !== undefined) {
-      const open = openRunOf((yield* records.show(args.id)).runs, fromEnv);
-      return yield* ignoreStale(args.id, "usage wall", caller, open);
+      return yield* refuseFenced(args.id, "wall", caller, fromEnv);
     }
     yield* Console.log(`${args.id}: usage wall recorded on the ${fromEnv} run`);
   }),
@@ -731,8 +730,7 @@ const usage = Command.make(
         caller,
       );
       if (written === "stale" && caller !== undefined) {
-        const open = openRunOf((yield* records.show(task)).runs, fromEnv);
-        return yield* ignoreStale(task, "token usage report", caller, open);
+        return yield* refuseFenced(task, "usage", caller, fromEnv);
       }
       yield* Console.log(`${task}: usage recorded on the ${fromEnv} run`);
     }),

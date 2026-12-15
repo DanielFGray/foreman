@@ -5,7 +5,7 @@ import { Prompts } from "../prompt.ts";
 import { agentLog, type DiagnosticIntent, type Item, isOnboarding, Records } from "../records.ts";
 import { Paths } from "../paths.ts";
 import { openAgentOf } from "../run-step.ts";
-import { ignoredLine, isStaleWrite } from "../run-fence.ts";
+import { refusalOf } from "../run-fence.ts";
 import { isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { reviewedBy } from "../lap.ts";
@@ -333,14 +333,19 @@ export const makeCommands = Effect.gen(function* () {
             task.project,
           );
           const open = openAgentOf(pipeline, task);
-          // An exit from a run that is not the open one, such as a requeued
+          // An exit from a run that is no longer open, such as a requeued
           // author's or a settled one's, must not end the run that replaced
           // it: it changes nothing and leaves a line in the task's log.
-          if (run !== undefined && (open === undefined || isStaleWrite(run, open.run.id))) {
-            yield* tracker.log(task.id, ignoredLine("exit", run, open?.run.id));
-            return { _tag: "NoRun" } as const;
+          const refusal = run === undefined ? undefined : refusalOf(task.runs, run, "exit");
+          if (refusal !== undefined) {
+            yield* tracker.log(task.id, refusal);
+            return { _tag: "Fenced", line: refusal } as const;
           }
-          if (open === undefined || (role !== undefined && role !== open.run.role)) {
+          if (
+            open === undefined ||
+            (role !== undefined && role !== open.run.role) ||
+            (run !== undefined && run !== open.run.id)
+          ) {
             return { _tag: "NoRun" } as const;
           }
           const { block } = open;
