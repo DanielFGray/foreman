@@ -5037,6 +5037,9 @@ describe("a route that goes on past its land", () => {
     });
     expect(world.closed).toEqual(["ts-onward"]);
 
+    // The branch is not what the rest of the route reads: a pull-request
+    // landing drops it at once, and the sweep may prune it.
+    world.branches.delete("foreman/ts-onward");
     await tick(world);
     await tick(world);
     await tick(world);

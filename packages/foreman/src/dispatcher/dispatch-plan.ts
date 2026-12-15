@@ -2,7 +2,7 @@ import { Option } from "effect";
 import { type Item } from "../records.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
-import { authoredBy, directBase, reviewedBy } from "../lap.ts";
+import { authoredBy, directBase, landedCommit, reviewedBy } from "../lap.ts";
 import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
 import { coveredByQueue, queueFrom } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
@@ -72,14 +72,17 @@ export const dispatchFrom = (
   // review whose branch was merged by hand needs landing, not requeueing.
   // A task on the operator's own branch has no branch of its own: its
   // author wrote something when the tip moved past the commit it started from.
+  // A task that landed on a route that goes on needs no branch either: its
+  // land run records the work in the target.
   const committed = new Set([
     ...branches.filter((entry) => !entry.empty).map((entry) => entry.task),
     ...[...claimed, ...reviewing]
       .filter(
         (task) =>
-          workspaceOf(pipelines, task) === "none" &&
-          task.tip !== undefined &&
-          task.tip !== directBase(task),
+          landedCommit(task) !== undefined ||
+          (workspaceOf(pipelines, task) === "none" &&
+            task.tip !== undefined &&
+            task.tip !== directBase(task)),
       )
       .map((task) => task.id),
   ]);
