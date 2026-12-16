@@ -14,7 +14,8 @@ import {
   Stream,
 } from "effect";
 import { RepositoryError } from "./errors.ts";
-import type { Launch } from "./heavy.ts";
+import { taskOfBranch, type Launch } from "./heavy.ts";
+import { projectOf } from "./projects.ts";
 
 /** The namespace `labelFor` puts every branch foreman authors under. */
 const ours = "foreman/";
@@ -125,7 +126,13 @@ export class Repository extends Context.Service<Repository>()("Repository", {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
-    const run = (directory: string, program: string, args: ReadonlyArray<string>, input?: string) =>
+    const run = (
+      directory: string,
+      program: string,
+      args: ReadonlyArray<string>,
+      input?: string,
+      env: Record<string, string> = {},
+    ) =>
       Effect.scoped(
         Effect.gen(function* () {
           const process = yield* executor.spawn(
@@ -135,7 +142,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
               // observational subprocess is interrupted while doing that,
               // Git leaves index.lock behind and later landings cannot merge.
               // Required write locks are not optional and remain enabled.
-              env: { GIT_OPTIONAL_LOCKS: "0" },
+              env: { GIT_OPTIONAL_LOCKS: "0", ...env },
               // git reads the operator's identity and config through HOME and
               // GIT_* variables, so it runs in foreman's own environment.
               extendEnv: true,
@@ -172,6 +179,61 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         }),
         Effect.orElseSucceed(() => null),
       );
+
+    /** The trimmed output of a git read, or undefined when git cannot say. */
+    const gitMaybe = (directory: string, ...args: Array<string>) =>
+      run(directory, "git", args).pipe(
+        Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : undefined)),
+        Effect.orElseSucceed(() => undefined),
+      );
+
+    /**
+     * The hash of the tree `directory` holds now, or undefined when git cannot
+     * say: the commit's files with uncommitted and untracked edits applied,
+     * ignored files left out. Built in a temporary index, so the checkout's own
+     * index is never written; the tree's objects go to the object store, where
+     * git prunes them when nothing refers to them.
+     */
+    const treeOf = (directory: string) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "foreman-tree-" });
+          const env = { GIT_INDEX_FILE: path.join(scratch, "index") };
+          for (const args of [
+            ["read-tree", "HEAD"],
+            ["add", "-A"],
+          ]) {
+            if ((yield* run(directory, "git", args, undefined, env)).exitCode !== 0) {
+              return undefined;
+            }
+          }
+          const written = yield* run(directory, "git", ["write-tree"], undefined, env);
+          return written.exitCode === 0 ? written.stdout.trim() : undefined;
+        }),
+      ).pipe(Effect.orElseSucceed(() => undefined));
+
+    /**
+     * Where a heavy command ran, from git: the project (the repository's
+     * folder), the foreman task whose branch is checked out, and the
+     * directory's path within its checkout (`""` at the root). Each is null
+     * where git cannot say.
+     */
+    const heavyFacts = (directory: string) =>
+      Effect.gen(function* () {
+        const [common, branch, prefix] = yield* Effect.all(
+          [
+            gitMaybe(directory, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+            gitMaybe(directory, "symbolic-ref", "--short", "-q", "HEAD"),
+            gitMaybe(directory, "rev-parse", "--show-prefix"),
+          ],
+          { concurrency: 3 },
+        );
+        return {
+          project: common === undefined ? null : projectOf(common),
+          task: taskOfBranch(branch),
+          prefix: prefix ?? null,
+        };
+      });
 
     /** The trimmed output of a command that must succeed. */
     const output = (
@@ -1930,6 +1992,9 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         proving: string,
         launch?: Launch,
       ) => gitCheck(proving, directory, commit, base, command, launch),
+
+      treeOf,
+      heavyFacts,
     } as const;
   }),
 }) {

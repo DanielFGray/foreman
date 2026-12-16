@@ -175,7 +175,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(policyCommand, Layer.merge(storeServices, HcFleet)),
     projectCommand,
     pluginsCommand,
-    heavyCommand,
+    Command.provide(heavyCommand, Repository.Default),
     testRunCommand,
     intakeCommand,
     Command.provide(scheduleCommand, HcFleet),
