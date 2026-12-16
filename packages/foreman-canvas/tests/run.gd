@@ -137,7 +137,7 @@ func strip_tests() -> void:
 	check("applying a strip edit sets the strip", spots["strips"] == edit["strips"])
 	FloorPlan.apply(spots, { "projects": {}, "terminals": {}, "strips": { "p": null } })
 	check("a null strip forgets it", spots["strips"].is_empty())
-	var layout := { "cards": {}, "canvas": { "projects": {}, "terminals": {}, "strips": { "p": [{ "cards": [key1], "width": "1" }] } } }
+	var layout := { "order": [], "canvas": { "projects": {}, "terminals": {}, "strips": { "p": [{ "cards": [key1], "width": "1" }] } } }
 	check("a FloorLayout with a strip fits the schema", JsonSchema.check(layout, Contract.schema_of("FloorLayout")) == "")
 	check("its strip is the canvas's", FloorPlan.spots_of(layout)["strips"] == layout["canvas"]["strips"])
 	check("a width the schema does not know does not fit", JsonSchema.check({ "projects": {}, "terminals": {}, "strips": { "p": [{ "cards": [key1], "width": "3/4" }] } }, Contract.schema_of("CanvasPlace")) != "")
@@ -321,10 +321,10 @@ func box_tests(terms: Dictionary) -> void:
 	check("so does a forget", JsonSchema.check(edit, Contract.schema_of("CanvasPlace")) == "")
 	FloorPlan.apply(kept, edit)
 	check("applying a forget erases the places", kept["projects"].is_empty() and kept["terminals"].is_empty(), kept)
-	var layout := { "cards": {}, "canvas": { "projects": { "alpha": { "x": 4, "y": 6 } }, "terminals": { a0_key: { "x": -1, "y": 2 } } } }
+	var layout := { "order": [], "canvas": { "projects": { "alpha": { "x": 4, "y": 6 } }, "terminals": { a0_key: { "x": -1, "y": 2 } } } }
 	check("a FloorLayout value fits the schema", JsonSchema.check(layout, Contract.schema_of("FloorLayout")) == "")
 	check("its places are the canvas's spots", FloorPlan.spots_of(layout) == { "projects": { "alpha": Vector2(4, 6) }, "terminals": { a0_key: Vector2(-1, 2) }, "strips": {} })
-	check("a value with no canvas has no spots", FloorPlan.spots_of({ "cards": {} }) == FloorPlan.no_spots())
+	check("a value with no canvas has no spots", FloorPlan.spots_of({ "order": [] }) == FloorPlan.no_spots())
 
 
 ## Regions never intersect: a pinned region is an obstacle the flow steps past,

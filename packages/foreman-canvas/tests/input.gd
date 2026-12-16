@@ -175,11 +175,11 @@ func _init() -> void:
 	check("a click on a title bar places nothing", canvas.spots["projects"].is_empty(), canvas.spots)
 
 	# foreman's FloorLayout, as the stream delivers it, places the cards.
-	canvas._on_layout({ "cards": {}, "canvas": { "projects": { "demo": { "x": 5000, "y": 4000 } }, "terminals": { "s1@0": { "x": 10, "y": 300 } } } })
+	canvas._on_layout({ "order": [], "canvas": { "projects": { "demo": { "x": 5000, "y": 4000 } }, "terminals": { "s1@0": { "x": 10, "y": 300 } } } })
 	await settle()
 	check("a FloorLayout value places the project", canvas.project_boxes[0]["origin"] == Vector2(5000, 4000), canvas.project_boxes[0])
 	check("and its card at the offset from the origin", canvas.cards["s1"].position == Vector2(5010, 4300), canvas.cards["s1"].position)
-	canvas._on_layout({ "cards": {} })
+	canvas._on_layout({ "order": [] })
 	await settle()
 	check("a FloorLayout value with no canvas places nothing", canvas.spots["projects"].is_empty())
 
@@ -264,7 +264,7 @@ func _init() -> void:
 	grown.erase("o9")
 	stub.terminals = grown
 	stub.changed.emit(grown)
-	canvas._on_layout({ "cards": {} })
+	canvas._on_layout({ "order": [] })
 	await settle()
 	canvas.fit(canvas._all_bounds(), true)
 	await settle()
