@@ -26,9 +26,11 @@ export const readLayoutFile = (path: string) =>
     if (Option.isNone(text))
       return { value: EMPTY_LAYOUT, error: undefined, text: undefined } as Read<FloorLayout>;
     return yield* S.decodeEffect(S.fromJsonString(FloorLayoutFile))(text.value).pipe(
-      Effect.map(
-        (file): Read<FloorLayout> => ({ value: layoutOf(file), error: undefined, text: text.value }),
-      ),
+      Effect.map((file): Read<FloorLayout> => ({
+        value: layoutOf(file),
+        error: undefined,
+        text: text.value,
+      })),
       Effect.catch((error) =>
         Effect.succeed<Read<FloorLayout>>({
           value: EMPTY_LAYOUT,

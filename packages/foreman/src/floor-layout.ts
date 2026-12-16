@@ -49,7 +49,12 @@ export const CanvasLayout = S.Struct({
 });
 export type CanvasLayout = typeof CanvasLayout.Type;
 
-const EMPTY_CANVAS: CanvasLayout = { projects: {}, terminals: {}, strips: {}, panels: EMPTY_PANELS };
+const EMPTY_CANVAS: CanvasLayout = {
+  projects: {},
+  terminals: {},
+  strips: {},
+  panels: EMPTY_PANELS,
+};
 
 /** The layout: the floor's card order by project name, and the canvas's own arrangement. */
 export const FloorLayout = S.Struct({
