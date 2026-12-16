@@ -1,0 +1,42 @@
+import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { herdr } from "../foreman/gpui-stub.js";
+
+// Records what showTerminal asks of herdr in a layout that shows terminals in main.
+let paneList = [];
+const ran = [];
+const overlays = [];
+mock.module(
+  "herdr",
+  herdr({
+    layoutOptions: () => ({ factory_terminals: "main" }),
+    panes: () => paneList,
+    run: (command, args) => ran.push([command, args]),
+    openOverlay: (spec) => overlays.push(spec.key),
+  }),
+);
+const { showTerminal } = await import("./show.js");
+const { terminalWindowSpec } = await import("./windows.js");
+
+beforeEach(() => {
+  ran.length = 0;
+  overlays.length = 0;
+  paneList = [{ pane: "p3", terminal: "t7" }];
+});
+
+describe("showTerminal under the main placement", () => {
+  // An agent shown from the floor must move herdr's focus: `agent.focus` alone
+  // does nothing in a layout with no agent block.
+  test("focuses the pane that holds an agent", () => {
+    showTerminal({ terminal: "t7", title: "codex", status: "working" });
+    expect(ran).toEqual([["pane.focus", { pane: "p3" }]]);
+    expect(overlays).toEqual([]);
+  });
+
+  test("opens a window for a terminal no pane holds", () => {
+    showTerminal({ terminal: "t9", title: "worker", status: "working" });
+    expect(ran).toEqual([]);
+    expect(overlays).toEqual([
+      terminalWindowSpec({ terminal: "t9", title: "worker" }).key,
+    ]);
+  });
+});

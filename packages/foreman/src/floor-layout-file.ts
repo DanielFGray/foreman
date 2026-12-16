@@ -1,15 +1,15 @@
 /**
- * The floor layout file: read and rewrite where the operator placed each card.
- * Schemas and pure rules live in `floor-layout.ts`.
+ * The floor layout file: read and rewrite the floor's card order and the
+ * canvas's places. Schemas and pure rules live in `floor-layout.ts`.
  */
 import { Effect, FileSystem, Option, Schema as S } from "effect";
 import {
   EMPTY_LAYOUT,
   editCanvas,
   FloorLayout,
-  placeCards,
+  FloorLayoutFile,
+  layoutOf,
   type CanvasEdit,
-  type PlacedCard,
 } from "./floor-layout.ts";
 import { Paths } from "./paths.ts";
 import { rewrite, type Read } from "./shared-file.ts";
@@ -25,8 +25,12 @@ export const readLayoutFile = (path: string) =>
     const text = yield* fs.readFileString(path).pipe(Effect.option);
     if (Option.isNone(text))
       return { value: EMPTY_LAYOUT, error: undefined, text: undefined } as Read<FloorLayout>;
-    return yield* S.decodeEffect(S.fromJsonString(FloorLayout))(text.value).pipe(
-      Effect.map((value): Read<FloorLayout> => ({ value, error: undefined, text: text.value })),
+    return yield* S.decodeEffect(S.fromJsonString(FloorLayoutFile))(text.value).pipe(
+      Effect.map((file): Read<FloorLayout> => ({
+        value: layoutOf(file),
+        error: undefined,
+        text: text.value,
+      })),
       Effect.catch((error) =>
         Effect.succeed<Read<FloorLayout>>({
           value: EMPTY_LAYOUT,
@@ -43,13 +47,14 @@ export const readFloorLayout = Effect.gen(function* () {
   return (yield* readLayoutFile(paths.floorLayout)).value;
 });
 
-/** Saves the places of `placed` cards in one write; answers the layout that results. */
-export const floorPlace = (input: { readonly places: ReadonlyArray<PlacedCard> }) =>
+/** Saves the floor's card order in one write; answers the layout that results. */
+export const floorOrder = (input: { readonly order: ReadonlyArray<string> }) =>
   Effect.gen(function* () {
     const paths = yield* Paths;
-    return yield* rewrite(paths.floorLayout, FloorLayout, readLayoutFile, (layout) =>
-      placeCards(layout, input.places),
-    );
+    return yield* rewrite(paths.floorLayout, FloorLayout, readLayoutFile, (layout) => ({
+      ...layout,
+      order: input.order,
+    }));
   });
 
 /** Sets or forgets the canvas's places in one write; answers the layout that results. */

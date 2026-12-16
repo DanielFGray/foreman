@@ -82,7 +82,7 @@ import { Paths } from "./paths.ts";
 import { termRoute } from "./terminal-stream.ts";
 import { blockedTasks, factoryOf, hudOf, sameFactory } from "./factory.ts";
 import type { FactoryView } from "./factory-view.ts";
-import { canvasPlace, floorPlace, readFloorLayout } from "./floor-layout-file.ts";
+import { canvasPlace, floorOrder, readFloorLayout } from "./floor-layout-file.ts";
 import { taskEvidence } from "./task-evidence.ts";
 import { changeSummaries, taskChanges, taskDiff } from "./task-changes.ts";
 import { heavyReading } from "./heavy-queue.ts";
@@ -268,7 +268,7 @@ export const uiHandlersLayer = UiContract.toLayer(
         ),
       AgentHistory: (payload) => agentHistory(payload),
       FloorLayout: () => floorLayoutChanges,
-      FloorPlace: (payload) => infraAsDefects(floorPlace(payload)),
+      FloorOrder: (payload) => infraAsDefects(floorOrder(payload)),
       CanvasPlace: (payload) => infraAsDefects(canvasPlace(payload)),
       Pipeline: (payload) => pipelineChanges(payload.project, payload.flow),
       Queue: (payload) =>

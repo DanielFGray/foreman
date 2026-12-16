@@ -15,11 +15,11 @@ export const chipMenu = (chip, ask) => {
     ...questionItems(chip.terminal, target, ask),
     { id: "show", label: "show", act: { do: "show", chip: target } },
     { id: "window", label: "move to a window", act: { do: "window", chip: target } },
-    {
+    ...(chip.pane === null ? [] : [{
       id: "rename",
       label: "rename",
       act: { do: "rename", command: "pane.rename", args: { pane: chip.pane }, current: chip.name },
-    },
+    }]),
     {
       id: "end",
       label: "end",

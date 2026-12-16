@@ -15,7 +15,7 @@ const CARD_FINDINGS = ["bottleneck", "hog", "slow-check"];
 // tasks by state. `drawing` is null until it loads; the steps are then the
 // task's step names in the order first seen. Landed tasks are not on the belt.
 // Each step has `tip`, its tooltip, and `first`, the key of its first task.
-export const beltOf = (tokens, drawing) => {
+export const beltOf = (tokens, drawing, focusedTask = null) => {
   const open = tokens.filter((token) => token.lane !== "blocked" && token.lane !== "landed");
   const steps = [["queued", []]];
   if (drawing?.blocks === undefined) {
@@ -50,6 +50,7 @@ export const beltOf = (tokens, drawing) => {
       hot: (states.waiting ?? 0) >= BOTTLENECK_MIN_WAITING,
       tip: tipOf(id, here, states),
       first: here[0]?.key ?? null,
+      ...(here.some((token) => token.key === focusedTask) ? { focused: focusedTask } : {}),
     };
   });
 };
@@ -76,7 +77,7 @@ const waitText = (token) =>
 // Every project gets the same card. Whatever is zero is left out rather than
 // shown as a zero: the steps with no task, a flow that landed nothing, an
 // empty attention list.
-export const cardOf = (box, production, power, findings, drawing = null) => {
+export const cardOf = (box, production, power, findings, drawing = null, focusedTask = null) => {
   const loaded = drawing?.blocks !== undefined;
   const land = loaded ? drawing.blocks.find((block) => block.kind === "land") : undefined;
   let flow = null;
@@ -102,7 +103,7 @@ export const cardOf = (box, production, power, findings, drawing = null) => {
     project: box.project,
     light: lightOf(box.tokens, needsYou + stuck, loaded && drawing.blocks.length === 0),
     tasks: box.tokens.length,
-    steps: beltOf(box.tokens, drawing).filter((step) => step.count > 0),
+    steps: beltOf(box.tokens, drawing, focusedTask).filter((step) => step.count > 0),
     flow,
     attention: {
       needsYou,

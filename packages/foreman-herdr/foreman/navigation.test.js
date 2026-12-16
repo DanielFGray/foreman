@@ -2,25 +2,20 @@ import { describe, expect, mock, test } from "bun:test";
 import { PUBLISHED_VERSION } from "../../foreman/src/published-schema.ts";
 import { Navigation } from "./navigation.js";
 import { setTimeout as sleep } from "node:timers/promises";
-import { gpuiBase, gpuiKit } from "./gpui-stub.js";
+import { gpuiBase, gpuiKit, herdr } from "./gpui-stub.js";
 
 // The pane's own methods (follow, loadDrawing, openDefinition, closeDefinition,
 // ask) run on a Foreman instance whose host modules are stubbed and whose
 // `foreman` command is a queue of reads the test answers by hand.
 let stateText = "";
 const notices = [];
-mock.module("herdr", () => ({
-  exec: async () => ({ code: 1, stdout: "", stderr: "" }),
-  readTextFile: async () => stateText,
-  watchFolder: async () => [],
-  theme: () => ({}),
-  props: () => ({}),
-  home: () => "/home",
-  spaces: () => [],
-  panes: () => [],
-  notify: (notice) => notices.push(notice),
-  settings: () => ({}),
-}));
+mock.module(
+  "herdr",
+  herdr({
+    readTextFile: async () => stateText,
+    notify: (notice) => notices.push(notice),
+  }),
+);
 mock.module("gpui-kit", gpuiKit);
 mock.module("gpui-base", gpuiBase);
 const { default: Foreman } = await import("./main.js");

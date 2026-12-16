@@ -17,12 +17,9 @@ received.
   one project is left to that project's card. `packages/foreman-herdr/factory/setup.js` picks the lines.
 
 - **box**: one project in the `Factory` view, with its tokens.
-- **summary card**: a fixed-width card for one project, the floor's only way to
-  draw a project: the name, task count, RAM badge, a say icon and a pipeline
-  icon; a belt of task counts per step, led by `blocked` (tasks waiting for
+- **summary card**: a card for one project with its name, task count, RAM badge, a belt of task counts per step, led by `blocked` (tasks waiting for
   other tasks, its tooltip naming what each waits for) and `queued`, where a
-  click on a step selects its first task; the terminal chips, ending in the
-  start button; landed per hour and the hours to clear the waiting tasks;
+  click on a step selects its first task; an action row with the terminal chips, start, intake, Tasks and pipeline; landed per hour and the hours to clear the waiting tasks;
   needs-you and stuck counts with the project's top finding; RAM and CPU.
 - **lane**: a token's stage: `blocked`, then the board columns (`queue`,
   `needs-you`, `authoring`, `review`, `fixing`, `landed`).
@@ -89,17 +86,19 @@ git reads (`scripts/first-reading.ts` measures the wait).
 
 ## What the mod draws
 
-- **The floor.** A card is draggable to a place of its own (`places.js`); a
-  card that grows pushes the placed cards it overlaps aside, and after every
-  push or resize the placed cards float up to 16 px under the card above
-  them, so no empty rows build up. The other cards pack in foreman's order
-  into masonry columns one card wide around the placed ones: each column
-  starts under the placed cards over it, and each card goes into the shortest
-  column, so a short card leaves no gap under it. `arrange` computes every
-  card's place, and the floor draws each card absolutely there, so the
-  drawing, the minimap, dragging and scrolling read one layout. Only
+- **The floor.** The cards flow in one order through columns that fill the
+  floor's width (`places.js`): as many columns as fit at 340 px times the
+  zoom, widened so they fill the width exactly, each card into the shortest
+  column, so a short card leaves no gap under it. The order is the
+  operator's (foreman's `FloorLayout.order`, saved with `FloorOrder`), then
+  the busy projects, then the idle ones. A drag moves a card in that order:
+  a line shows where it will go, before or after the nearest card. A layout
+  file written when cards had free places reads those places in reading
+  order. `arrange` computes every card's place, and the floor draws each
+  card absolutely there, so the drawing, the minimap, dragging and scrolling
+  read one layout. Only
   registered projects are cards. Idle projects are cards with no step line or
-  flow; only a space in no project is a tile. The floor draws no pipeline, so a
+  flow. Spaces in no project appear as tiles above the project cards. The floor draws no pipeline, so a
   link between projects ("waits for") and a block's out-of-quota state show
   nowhere on it.
 - **Cards.** `card.js` holds the pure data (`beltOf`, `cardOf`); `card-view.js`
@@ -108,15 +107,14 @@ git reads (`scripts/first-reading.ts` measures the wait).
   with none is left out, and a card with no busy step has no line. Flow reuses
   `blockStatsOf` and `clearsInHours` (`findings.js`); the power reading has no
   per-project history, so the card shows figures only.
-  - _The header's icons_ carry a tooltip and an accessibility label each
+  - _The action row_ comes at the bottom. Its icons carry a tooltip and an accessibility label each
     (`iconButton` in `parts.js`; the Lucide icons are in `packages/foreman-herdr/factory/icons`,
-    see its `NOTICE`). The speech bubble is "say" (see Say below). The tree
+    see its `NOTICE`). After the terminal chips and start button, the speech bubble is "say" (see Say below). The tree
     icon opens the project's Tasks window (see "The Tasks window"). The pencil
     opens the project's pipeline window (tasks and editing); for a project
     with no pipeline the window offers `+ source` to start drawing one.
-  - _The start button_ is a plus icon at the end of the terminal chip row (see
-    "Terminals start and end"). A card with no terminals shows the row with only
-    the plus.
+  - _The start button_ is a plus icon after the terminal chips. See "Terminals
+    start and end".
   - The `Pipeline` streams stay open for every project, because the belt and
     the findings read the drawings.
     `packages/foreman-herdr/factory/floor.js` orders the cards (`floorOrder`); `bun test` runs it.
@@ -148,21 +146,23 @@ git reads (`scripts/first-reading.ts` measures the wait).
   four tokens (`MIN_GAP` in `src/pipeline-layout.ts`). A block's rate label
   still counts every waiting token at it, queued or not
   (`packages/foreman-herdr/factory/drawing.js`, `floor.js`).
-- **Every terminal shows on the floor** (`handsOf` in `packages/foreman-herdr/factory/floor.js`).
-  A herdr space belongs to the project whose checkout holds the space's folder
-  (`FactoryBox.directory`; the deepest, when one holds another). The terminals
-  of that space that are not a task's agent (shells, agents started by hand)
-  show as a strip of small chips on the project's card: a status dot (working,
-  blocked, done, idle; a shell is idle), the terminal's name (its pane name,
-  else its agent's title, else its program), how long its state has lasted
-  (`since` from `agents()`: "3m", "1h"; none for a shell) and its RAM badge. A
-  space in no project on the floor is a tile in the idle row, beside the idle
-  projects' tiles, with its terminals as the same chips. A chip's tooltip gives
-  the terminal's title, folder and, on hover, the agent's last turns or, failing
-  those, the last lines of its screen; a click shows it where `factory_terminals`
-  says (`routeOf`): `window` opens a window; `split` shows an agent in the
-  agent block, and a shell, which that block cannot show, in a window; `tab`
-  and `main` show it in the layout's terminal block.
+- **Agent strip** (`agent-strip.js`, `agent-strip-view.js`). Under the header,
+  icons show the live Claude, Codex, Pi and OpenCode terminals on this machine,
+  including child terminals with no pane. The "other" group comes first,
+  followed by groups for registered projects. The deepest project checkout
+  that contains the terminal's current folder owns the terminal. Within a
+  group, a live child follows its parent and has a smaller glyph.
+  Each ring shows working, needs you, idle or done. Hover shows the terminal
+  name, its task title when known from the `fm.task` label, model when reported
+  or set on the command line, and age since the terminal started. Left-click
+  runs `agent.focus`. Right-click opens the terminal menu.
+- **Terminal chips** (`handsOf` in `packages/foreman-herdr/factory/floor.js`).
+  Terminals in the agent strip leave the chip row. Other terminals appear in
+  the action row of the project whose deepest checkout contains their live
+  folder. Terminals outside a checkout appear on their space's tile. Each
+  chip shows status, name, time in state when known, and a RAM badge. Hover
+  shows the title, folder and any available preview. Click opens the
+  terminal where `factory_terminals` says (`routeOf`).
 - **Right-click menus** (`menu.js` builds the items as data, `menu-view.js`
   draws them). herdr has no menu API for a mod, so a right-click opens a
   `popup` overlay at the pointer that is another copy of this mod
@@ -216,7 +216,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
     top consumer while the grid is under pressure) and `leftover`; a click on
     either opens the power tab. The icons are `packages/foreman-herdr/factory/icons/*.svg`.
 - **Terminals start and end on the floor.** A plus icon ("Start a shell or
-  agent in this project") ends each card's terminal chip row, and sits in the
+  agent in this project") follows the chips in each card's action row, and sits in the
   header of each tile with a folder. A click opens a row of choices: `shell` and
   each installed agent (`knownAgents`), and the plus becomes a cross that closes
   it. A choice starts in the project's folder as a new tab of the
@@ -227,9 +227,15 @@ git reads (`scripts/first-reading.ts` measures the wait).
   terminal window is listed in the shared value `factory.terminal-windows`: a
   chip's click adds its terminal, the window's `×` removes it, and tidy drops a
   terminal that ended.
-- **Zoom.** Ctrl+wheel or a pinch zooms the floor; a plain wheel scrolls it.
-  GPUI has no transform that scales an element, so the drawing multiplies its
-  own coordinates by the zoom.
+- **Zoom.** When Herdr focuses an agent in a project, that project's card
+  fills the floor width above the one-line cards of the other projects.
+  Unplaced space tiles stay above the cards. The belt highlights the step
+  that holds the agent's task. The detail shows its title, current step,
+  model and up to four recent task log lines from `foreman show --json`.
+  An agent with no task still expands its project's card. Focusing a
+  non-agent keeps the view. Click empty floor or press Escape while the floor
+  has the keyboard to return to the overview. Ctrl+wheel or a pinch scales
+  the overview. A plain wheel scrolls it.
 - **Navigation.** While the floor holds the keyboard (click it): Shift+1 fits
   every card in the view, Shift+2 fills the view with the selected token's
   card, F follows the selected token (each reading keeps its card in sight; a
