@@ -70,6 +70,21 @@ export const idleOf = (input: IdleInput): Idleness | undefined => {
 };
 
 /**
+ * The plan's dispatches, landings and checks that move work this tick. A
+ * landing its last attempt held (an uncommitted path in the checkout, a stale
+ * lock) is tried again on every tick and is held the same way until someone
+ * acts, so it moves nothing; counting it would keep a fleet that waits on the
+ * operator from ever reading as idle.
+ */
+export const startableIn = (
+  plan: Pick<Plan, "dispatches" | "lands" | "checks">,
+  landingHolds: ReadonlyMap<string, string>,
+): number =>
+  plan.dispatches.length +
+  plan.lands.filter(({ task }) => !landingHolds.has(task.id)).length +
+  plan.checks.length;
+
+/**
  * Test each known quota change with the same seat selector as dispatch. A reset may
  * make a reviewer available before a break ends, and a failed rung still cannot run.
  */
