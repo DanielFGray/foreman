@@ -9,7 +9,7 @@ and writes nothing to the task store, git, hc or the policy file — settle,
 tidy, reclaim and recover wait too. Stopping the fleet must hold the world still
 while the operator looks at it.
 
-`dispatchFrom` plans each tick's dispatches, landings, checks and parks
+`dispatchFrom` plans each tick's dispatches, landing results, checks and parks
 together, from where each task stands in its project's pipeline. A task foreman
 starts runs its whole pipeline with no asks: there are no step modes at a scope
 and no `foreman approve`. A slot is spent when a step runs. Author work comes
@@ -17,6 +17,11 @@ first from the work queue, in the operator's order; only while no queued task
 is ready may fallback fill up to `policy.fallback` slots from the top of the
 task list, and only while the allowance gate says quota is spare. The task
 list itself grants nothing.
+
+The planned merge queue gives each project one proving fiber. The tick reads
+completed proof results and continues dispatching while proofs run. The queue,
+proof and landing rules are in `docs/design/landing.md`; they replace the
+current tick-owned proof behavior when implemented.
 
 The plan takes continuing work near the end of its pipeline first (fewest work
 blocks left), then new work: the work queue in the operator's order, then
@@ -58,8 +63,8 @@ delay, never correctness.
 
 ## Order inside a tick
 
-Settle (it lands, then runs checks), tidy, reclaim, recover, fire schedules,
-then fill — and **continuing work nearest the end is filled first**: the fewest
+Settle (it applies completed landing results, then runs checks), tidy, reclaim,
+recover, fire schedules, then fill — and **continuing work nearest the end is filled first**: the fewest
 work blocks left among tasks already under way (landings, reviews, a returned
 task's next block), then queued work in the operator's order, then fallback in
 the task list's score order. A task awaiting review is nearly finished and is
@@ -130,14 +135,11 @@ name renews `from`, so a changed cadence waits for its own next slot instead
 of reading the old rows as missed ones. `from` is required, so a clock
 schedule written by hand states when it starts.
 
-An unfinished row never holds: one serve holds the serve lock and the
-dispatcher's one fiber runs ticks serially, so while a tick reads, no row
-anywhere can be mid-run — an unfinished row can only be a claim whose
-outcome write the store refused, or a run whose process died before recording
-one. A boot can hand the dead process's pid number to another process, and the
-ledger outlives the boot, so the pid's liveness proves nothing: a claim
-is proven done only by its recorded outcome, and the next tick runs the
-command once more. That is at-least-once by choice: a firing that ran but
+An unfinished schedule-firing row has no recorded outcome. A boot can hand the
+dead process's pid number to another process, and the ledger outlives the boot,
+so the pid's liveness proves nothing: a firing is proven done only by its
+recorded outcome, and the next tick runs the command once more. That is
+at-least-once by choice: a firing that ran but
 never proved it ran cannot be told from one that never ran, and skipping
 either would let a firing vanish without a trace, which a cadence the
 operator set must not do.
