@@ -17,18 +17,20 @@ queue. A `target:red` task is proved alone and first.
 A batch creates one merge commit for each task, in order, then runs one verify
 on the complete merged tree. The current per-project proving ground serves
 batches until task-worktree proof is implemented. Then the first task's
-worktree is the proving ground, and the other branches merge on top. If that task has no worktree, landing
-creates a fresh one for the batch and removes it after. A setup failure holds
-the project; a proof that could not run is not a pass.
+worktree is the proving ground, and the other branches merge on top. If that
+task has no worktree, landing creates a fresh one for the batch and removes
+it afterward. A setup failure holds the project because verification could
+not run.
 
 The target must still be at the base used by the proof before foreman applies
 the result. If it moved, the result is stale and the queue proves again against
 the new tip. The target fast-forwards to the exact commit that passed
 verification, or its ref moves to that commit when no checkout has the target
 checked out.
-Operator commits can therefore require another proof. A pull-request landing
-uses the forge's required checks instead of this local proof. The operator may
-still commit to the target by hand.
+
+The operator may still commit to the target by hand. Such a commit moves the
+tip and requires a new proof. A pull-request landing uses the forge's required
+checks instead of this local proof.
 
 ## A red batch
 
@@ -38,9 +40,10 @@ named red; a target that fails once and then passes is treated as green. A
 merged tree that fails once and then passes holds the batch as a flake. A red
 target holds the batch and preserves its approvals. The target's failure is
 surfaced, and foreman files one `target:red` task for the project if no
-unfinished fix task exists. While the target stays at that red commit and the fix task is unfinished, ordinary landings hold
-without another proof. A target move or the end of the unfinished fix task
-clears the hold; the next proof can establish whether the target is still red.
+unfinished fix task exists. While the target stays at that red commit and
+the fix task is unfinished, ordinary landings hold without another proof.
+Moving the target or closing the fix task clears the hold. The next proof
+can establish whether the target is still red.
 
 When the target passes alone, foreman splits the batch and proves its halves to
 find the longest passing prefix. That prefix lands. The first failing branch
@@ -71,9 +74,10 @@ refusal to apply an already proved commit is an operational hold.
 
 Before checking whether the target checkout is clean, landing checks whether the
 target already contains the branch. If it does, the task can finish without a
-merge or proof, even while the target is held red. For a route with checks after landing, foreman recovers the
-landed commit and the previous target tip from the target's reflog; if it cannot
-recover the move, it holds rather than run checks against the wrong base. A
+merge or proof, even while the target is held red. For a route with checks
+after landing, foreman recovers the landed commit and the previous target
+tip from the target's reflog. If it cannot recover the move, it holds to
+avoid running checks against the wrong base. A
 claim or report that brought no commits into the target completes at landing.
 Landing waits for the reviewer to stop before removing the worktree.
 
@@ -89,8 +93,11 @@ This planned design takes precedence over the current tick-owned proof rule in
 `AGENTS.md` (Traps), `docs/design/reactive-dispatcher.md`,
 `docs/design/front-ends.md`, `docs/command-blocks.md`, and
 `docs/pipeline-engine.md`. Those records still describe the current behavior.
-The default-review rule for submit in `docs/task-and-run-machines.md` also
-remains there; the submit rule above takes precedence for the planned design.
+
+`docs/command-blocks.md` also assumes every landing has a review and runs
+only the approved commit's gate. For local landings, the target's gate rule
+above takes precedence. [Submit](#submit) supersedes that review assumption
+and the default review in `docs/task-and-run-machines.md`.
 
 ## Submit
 
@@ -102,5 +109,3 @@ target by hand.
 
 An approved task remains at its land step while its batch waits or proves. A
 successful landing completes it or continues its pipeline after the land step.
-Pull-request landings and operator commits keep their existing behavior; an
-operator commit moves the target and makes any proof against the old tip stale.
