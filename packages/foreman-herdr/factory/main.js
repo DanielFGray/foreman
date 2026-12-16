@@ -20,6 +20,7 @@ import {
   checking,
   closeOverlay,
   exec,
+  focused,
   hc,
   layoutOptions,
   openOverlay,
@@ -31,6 +32,7 @@ import {
   shared,
   knownAgents,
   spaces,
+  terminals,
   theme,
 } from "herdr";
 import { reasonOf } from "./reason.js";
@@ -65,6 +67,8 @@ import { choicesOf } from "./actions.js";
 import { findingsOf, findingText } from "./findings.js";
 import { setupOf } from "./setup.js";
 import { setupView } from "./setup-view.js";
+import { followAgent, stripAgents, stripGroups } from "./agent-strip.js";
+import { agentStripView } from "./agent-strip-view.js";
 import { cardOf } from "./card.js";
 import { CARD_WIDTH, cardView } from "./card-view.js";
 import { cardClass } from "./card-entity.js";
@@ -119,6 +123,7 @@ const PRODUCTION_REFRESH_MS = 60_000;
 const GLANCE_LINES = 8;
 const PEEK_LINES = 16;
 const PEEK_REFRESH_MS = 2000;
+const TASK_DETAIL_REFRESH_MS = 10000;
 const ASK_REFRESH_MS = 3000;
 const TABS = ["floor", "production"];
 const SIDE_TABS = ["info", "power"];
@@ -170,10 +175,16 @@ export default class Factory extends View {
     this.reading = new Set();
     this.flash = null;
     this.zoom = 1;
+    this.agentStrip = [];
+    this.agentFollow = { observed: null, target: null };
+    this.taskDetail = null;
+    this.detailRead = null;
+    this.detailPending = false;
     // Navigation: each card's last measured size, the view goal being settled
     // (`applyGoal`), the key of the token whose card the view follows, and the
     // rectangle the next frame scrolls to reveal.
     this.lineSizes = new Map();
+    this.tileHeight = 0;
     // Each project's retained summary card (`card-entity.js`) and the stamp of
     // the props it last got (`syncCards`); `themed` counts theme changes.
     this.cards = new Map();
@@ -208,6 +219,7 @@ export default class Factory extends View {
     this.measure = "cost";
     this.picked = new Set(INITIAL_PICKS);
     this.scroll = ScrollHandle.new();
+    this.agentScroll = ScrollHandle.new();
     this.keys = cx.focus_handle();
     // The switcher (`switcherView`): `{ at }` while open, its query field, and
     // the ranked hits and lit ids of the frame being drawn. `lit` is the set
@@ -297,6 +309,7 @@ export default class Factory extends View {
     cx.timer.every(PEEK_REFRESH_MS, () => {
       const token = this.selectedToken();
       if (token?.terminal != null) this.readScreen(token, PEEK_LINES, "peek");
+      this.readAgentTask();
     });
   }
 
@@ -756,9 +769,9 @@ export default class Factory extends View {
   // their RAM badges, screen previews and ages. A card passes its props'.
   // `tail`, when given, is the start button (`starter`): it ends the row, and
   // a filter never dims it.
-  handsOf(t, chips, shown = this.shownNow(chips), tail = null) {
+  handsOf(t, chips, shown = this.shownNow(chips), tail = null, z = this.zoom) {
     const strip = (list, end = null) =>
-      handStrip(t, list, this.zoom, {
+      handStrip(t, list, z, {
         onOpen: (chip) => showTerminal(chip),
         onMenu: (chip) => this.openMenu(chip.name, chipMenu(chip, this.askOf(chip.terminal)?.ask)),
         onHover: (chip) => {
@@ -777,7 +790,7 @@ export default class Factory extends View {
     return h_flex()
       .flex_wrap()
       .items_center()
-      .gap(4 * this.zoom)
+      .gap(4 * z)
       .when(bright.length > 0, (el) => el.child(strip(bright)))
       .when(dimmed.length > 0, (el) => el.child(strip(dimmed).opacity(DIM)))
       .when(tail !== null, (el) => el.child(tail));
@@ -825,11 +838,11 @@ export default class Factory extends View {
 
   // A "+" that opens a row of what can start in `target` ({ project, folder,
   // space }): a shell and each installed agent.
-  starter(t, key, target) {
+  starter(t, key, target, z = this.zoom) {
     const open = this.menu?.key === key;
     return h_flex()
       .items_center()
-      .gap(4 * this.zoom)
+      .gap(4 * z)
       .child(
         iconButton(
           t,
@@ -900,6 +913,13 @@ export default class Factory extends View {
     if (this.part === "usage") return usagePanel(t);
     this.answerNeedsYou();
     if (this.tab === "production") return this.productionTab(t);
+    const boxes = this.factory?.boxes ?? [];
+    const focus = focused()?.terminal ?? null;
+    const before = this.zoomAgent()?.project;
+    this.agentStrip = stripAgents(boxes, agents(), terminals(), panes());
+    this.agentFollow = followAgent(this.agentFollow, this.agentStrip.find((agent) => agent.terminal === focus));
+    const zoomed = this.zoomAgent();
+    if (zoomed?.project !== before && zoomed !== undefined) this.agentScroll.scroll_to_item(0);
     this.hits = this.switcher === null || this.factory === null ? [] : this.rankedItems();
     this.lit =
       this.switcher !== null && this.input.value().trim() !== ""
@@ -914,7 +934,21 @@ export default class Factory extends View {
       .text_color(t.foreground)
       .text_size(12)
       .child(this.topBar(t))
-      .child(h_flex().relative().flex_1().min_h(0).child(this.floorArea(t)).child(this.side(t)))
+      .when(this.agentStrip.length > 0, (el) =>
+        el.child(agentStripView(t, stripGroups(boxes, this.agentStrip), {
+          focus,
+          onOpen: (agent) => {
+            run("agent.focus", { terminal: agent.terminal });
+            if (agent.terminal === focus) {
+              this.agentFollow = followAgent({ ...this.agentFollow, observed: null }, agent);
+              this.redraw();
+            }
+          },
+          onMenu: (agent) => this.openMenu(agent.name, chipMenu(agent, this.askOf(agent.terminal)?.ask)),
+          isLit: (...ids) => this.isLit(...ids),
+        })),
+      )
+      .child(h_flex().relative().flex_1().min_h(0).child(this.floorArea(t, zoomed)).child(this.side(t)))
       .when(this.switcher !== null, (el) => el.child(this.switcherView(t)));
   }
 
@@ -995,7 +1029,8 @@ export default class Factory extends View {
   // the cards (child 0) and, while a view change is pending, an invisible
   // anchor at the rectangle to show (child 1). A scroll handle can only reveal
   // a child, so the anchor is how the floor scrolls to a computed place.
-  floorArea(t) {
+  floorArea(t, agent) {
+    if (agent !== undefined) return this.agentFloor(t, agent.project);
     // A selection change or a token that left the floor ends following.
     if (this.following !== null && (this.following !== this.selected || !this.selectedToken()))
       this.following = null;
@@ -1069,15 +1104,82 @@ export default class Factory extends View {
       );
   }
 
+  zoomAgent() {
+    return this.agentStrip.find((agent) => agent.terminal === this.agentFollow.target && agent.project !== null);
+  }
+
+  clearAgentZoom(cx) {
+    this.agentFollow = { ...this.agentFollow, target: null };
+    cx.notify();
+  }
+
+  agentFloor(t, project) {
+    this.scheduleSync();
+    const other = floorOrder(this.factory).filter((box) => box.project !== project);
+    return v_flex()
+      .id("agent-floor")
+      .flex_1()
+      .min_w(0)
+      .h_full()
+      .overflow_y_scroll()
+      .track_scroll(this.agentScroll)
+      .track_focus(this.keys)
+      .on_key_down((event, cx) => this.onKey(event, cx))
+      .on_click((_event, cx) => this.clearAgentZoom(cx))
+      .child(div().h(1))
+      .child(
+        v_flex()
+          .w_full()
+          .p(FLOOR_PAD)
+          .gap(6)
+          .child(this.spaceTiles(t, this.handsNow(this.factory).unplaced, false))
+          .child(this.zoomedCard(project))
+          .children(other.map((box) => this.zoomedCard(box.project))),
+      );
+  }
+
+  // A card on the zoomed floor. Only a click on the floor itself zooms out, so
+  // a click inside a card stops there.
+  zoomedCard(project) {
+    return div()
+      .w_full()
+      .on_click((_event, cx) => cx.stop_propagation())
+      .child(this.cards.get(project) ?? div());
+  }
+
+  // Poll only the zoomed task. The same command reads logs from every tracker.
+  readAgentTask() {
+    const key = this.tab === "floor" ? this.zoomAgent()?.taskKey : null;
+    if (key == null || this.detailPending) return;
+    const now = Date.now();
+    if (this.detailRead?.key === key && now - this.detailRead.at < TASK_DETAIL_REFRESH_MS) return;
+    this.detailRead = { key, at: now };
+    this.detailPending = true;
+    exec("foreman", ["show", "--json", "--", key])
+      .then((result) => {
+        if (result.code !== 0 || this.zoomAgent()?.taskKey !== key) return;
+        const detail = JSON.parse(result.stdout);
+        this.taskDetail = {
+          key,
+          title: detail.title,
+          step: detail.step,
+          logs: detail.logs.flatMap((entry) => entry.message.split("\n")).filter((line) => line.trim()).slice(-4),
+        };
+        this.redraw();
+      })
+      .catch(() => {})
+      .finally(() => { this.detailPending = false; });
+  }
+
   // The measured cards' places in the scroll area. Empty before the first layout.
   linePlaces(view, laid = this.layout(view)) {
     const { known, arranged } = this.arranged(laid);
-    const places = arranged.places.map((p) => ({ ...p, x: p.x + FLOOR_PAD, y: p.y + FLOOR_PAD }));
+    const places = arranged.places.map((p) => ({ ...p, x: p.x + FLOOR_PAD, y: p.y + FLOOR_PAD + this.tileHeight }));
     return {
       known,
       places,
       width: arranged.width + 2 * FLOOR_PAD,
-      height: arranged.height + 2 * FLOOR_PAD,
+      height: arranged.height + 2 * FLOOR_PAD + this.tileHeight,
     };
   }
 
@@ -1175,6 +1277,7 @@ export default class Factory extends View {
       if (this.stepped === null) return;
       this.showStepped();
     } else if (key === "escape") {
+      this.clearAgentZoom(cx);
       this.stopNavigating();
       this.group = null;
       this.stepped = null;
@@ -1224,10 +1327,10 @@ export default class Factory extends View {
     const at = goal.kind === "fit" ? undefined : wrapped.places[known.indexOf(goal.project)];
     const whole = {
       width: wrapped.width + 2 * FLOOR_PAD,
-      height: wrapped.height + 2 * FLOOR_PAD,
+      height: wrapped.height + 2 * FLOOR_PAD + this.tileHeight,
     };
     this.anchor = alignedRect(
-      at === undefined ? { x: 0, y: 0 } : { x: at.x + FLOOR_PAD, y: at.y + FLOOR_PAD },
+      at === undefined ? { x: 0, y: 0 } : { x: at.x + FLOOR_PAD, y: at.y + FLOOR_PAD + this.tileHeight },
       view,
       whole,
     );
@@ -1439,50 +1542,57 @@ export default class Factory extends View {
     );
   }
 
-  // The cards, each standing where `laid` (`layout`) puts it, then the hand
-  // tiles. The card being dragged is not in `laid`; it floats under the pointer.
+  // Unplaced spaces precede the project cards. The dragged card floats inside
+  // the same coordinate space as the other project cards.
   floor(t, laid) {
     const f = this.factory;
     if (f === null) return div();
     const tiles = this.handsNow(f).unplaced;
     this.scheduleSync();
-    const z = this.zoom;
     const boxes = floorOrder(f);
     const place = (box) => this.cards.get(box.project) ?? div();
     const byKey = new Map(boxes.map((box) => [box.project, box]));
     const lifted = this.cardDrag.dragging() ? this.dragged?.project : undefined;
-    return v_flex()
+    const projects = div()
       .relative()
-      .gap(CARD_GAP * z)
-      .child(
-        div()
-          .relative()
-          .w_full()
-          .h(Math.max(0, laid.arranged.height))
-          .children(
-            laid.order.map((project, at) => {
-              const spot = laid.arranged.places[at];
-              return div().absolute().left(spot.x).top(spot.y).child(place(byKey.get(project)));
-            }),
-          ),
+      .w_full()
+      .h(Math.max(0, laid.arranged.height))
+      .children(
+        laid.order.map((project, at) => {
+          const spot = laid.arranged.places[at];
+          return div().absolute().left(spot.x).top(spot.y).child(place(byKey.get(project)));
+        }),
       )
-      .when(lifted !== undefined, (el) => this.draggedCard(el, t, boxes, place))
-      .when(tiles.length > 0, (el) =>
-        el.child(
-          h_flex()
-            .flex_wrap()
-            .items_start()
-            .gap(8 * this.zoom)
-            .children(tiles.map((tile) => this.tile(t, tile))),
-        ),
-      );
+      .when(lifted !== undefined, (el) => this.draggedCard(el, t, boxes, place));
+    return v_flex().child(this.spaceTiles(t, tiles, true)).child(projects);
   }
 
-  // An idle project, or a space in no project: its name over its terminals.
+  spaceTiles(t, tiles, measured) {
+    return h_flex()
+      .w_full()
+      .flex_none()
+      .flex_wrap()
+      .items_start()
+      .gap(8 * this.zoom)
+      .when(tiles.length > 0, (el) => el.pb(CARD_GAP * this.zoom))
+      .when(measured, (el) =>
+        el.on_size_change((size, cx) => {
+          const height = size.height / windowZoom();
+          if (Math.abs(height - this.tileHeight) < 0.5) return;
+          this.tileHeight = height;
+          this.applyGoal();
+          cx.notify();
+        }),
+      )
+      .children(tiles.map((tile) => this.tile(t, tile)));
+  }
+
+  // A space in no project: its name over its terminals.
   tile(t, { key, name, chips, project, folder, space, spaceIds = [space] }) {
     const z = this.zoom;
     return card(t, `tile-${key}`)
       .on_mouse_down("right", () => this.openSpaceMenu(name, project ?? null, folder, spaceIds))
+      .on_click((_event, cx) => cx.stop_propagation())
       .flex()
       .flex_col()
       .flex_none()
@@ -1508,8 +1618,7 @@ export default class Factory extends View {
       f.boxes,
       spaces(),
       panes(),
-      f.boxes.flatMap((box) => box.tokens.map((token) => token.terminal)),
-      agents(),
+      this.agentStrip.map((agent) => agent.terminal),
     );
   }
 
@@ -1551,12 +1660,25 @@ export default class Factory extends View {
     );
     const badges = this.badges();
     const now = Date.now();
+    const zoomed = this.zoomAgent();
     const wanted = new Map(
-      f.boxes.map((box) => [
+      f.boxes.map((box) => {
+        const mode = zoomed === undefined ? "overview" : zoomed.project === box.project ? "expanded" : "compact";
+        const taskKey = mode === "expanded" ? zoomed.taskKey : null;
+        const token = box.tokens.find((item) => item.key === taskKey);
+        const detail = this.taskDetail?.key === taskKey ? this.taskDetail : null;
+        return [
           box.project,
           cardPropsOf({
             box,
-            data: cardOf(box, this.production, f.power ?? null, findings, this.desk.drawingOf(box.project)),
+            data: cardOf(box, this.production, f.power ?? null, findings, this.desk.drawingOf(box.project), taskKey),
+            mode,
+            task: taskKey === null ? null : {
+              title: token?.label ?? detail?.title ?? taskKey,
+              step: token?.node ?? (token === undefined ? detail?.step : LANE_NAMES[token.lane]),
+              model: zoomed.model,
+              logs: detail?.logs ?? [],
+            },
             chips: hands.byProject.get(box.project) ?? [],
             spaceIds: hands.spaceIds.get(box.project) ?? [],
             isLit: this.lit === null ? null : (...ids) => this.isLit(...ids),
@@ -1566,10 +1688,11 @@ export default class Factory extends View {
             glance: (terminal) => this.glanceOf(terminal, terminal),
             now,
             menu: this.menu?.key === box.project ? { agents: this.agents } : null,
-            zoom: this.zoom,
+            zoom: mode === "overview" ? this.zoom : 1,
             themed: this.themed,
           }),
-        ]),
+        ];
+      }),
     );
     const moves = cardMoves(this.cardStamps, wanted);
     for (const project of moves.release) {
@@ -1587,53 +1710,59 @@ export default class Factory extends View {
   // A project's summary card (`card.js`), drawn from the props `syncCards` gave it.
   drawCard(t, props) {
     const project = props.project;
-    return this.draggable(
-      cardView(t, props.data, props.zoom, {
-        on: {
-          say: () => openSay(project),
-          edit: () => this.editProject(project),
-          tasks: () => this.openProjectTasks(project),
-          select: (key) => this.selectTask(key),
-        },
-        parts: {
-          measured: (size, cx) => this.measured(project, size, cx),
-          menu: () => this.openSpaceMenu(project, project, props.directory, props.spaceIds),
-          alert:
-            props.mark === null
-              ? null
-              : this.alertIcon(t, `alert-line-${project}`, props.mark, () => this.editProject(project))
-                  .size(14 * props.zoom)
-                  .text_size(10 * props.zoom),
-          badge:
-            props.lineBadge === null
-              ? null
-              : badgeView(t, props.lineBadge, `power-line-${project}`, 11 * props.zoom),
-          hands:
-            props.chips.length === 0 && props.directory === null
-              ? null
-              : this.handsOf(
-                  t,
-                  props.chips,
-                  {
-                    dimmed: new Set(props.dimmed),
-                    badges: new Map(Object.entries(props.badges)),
-                    preview: (terminal) => props.previews[terminal] ?? "",
-                    age: (terminal) => props.ages[terminal] ?? "",
-                  },
-                  props.directory === null
-                    ? null
-                    : this.starter(t, project, {
-                        project,
-                        folder: props.directory,
-                        space: props.spaceIds[0] ?? null,
-                      }),
-                ),
-        },
-        colour: stateColour,
-        dim: props.dim,
-      }),
-      project,
-    );
+    const el = cardView(t, props.data, props.zoom, {
+      on: {
+        say: () => openSay(project),
+        edit: () => this.editProject(project),
+        tasks: () => this.openProjectTasks(project),
+        select: (key) => this.selectTask(key),
+      },
+      parts: {
+        measured: props.mode === "overview" ? (size, cx) => this.measured(project, size, cx) : undefined,
+        menu: () => this.openSpaceMenu(project, project, props.directory, props.spaceIds),
+        alert:
+          props.mark === null
+            ? null
+            : this.alertIcon(t, `alert-line-${project}`, props.mark, () => this.editProject(project))
+                .size(14 * props.zoom)
+                .text_size(10 * props.zoom),
+        badge:
+          props.lineBadge === null
+            ? null
+            : badgeView(t, props.lineBadge, `power-line-${project}`, 11 * props.zoom),
+        hands:
+          props.mode === "compact" || (props.chips.length === 0 && props.directory === null)
+            ? null
+            : this.handsOf(
+                t,
+                props.chips,
+                {
+                  dimmed: new Set(props.dimmed),
+                  badges: new Map(Object.entries(props.badges)),
+                  preview: (terminal) => props.previews[terminal] ?? "",
+                  age: (terminal) => props.ages[terminal] ?? "",
+                },
+                props.directory === null
+                  ? null
+                  : this.starter(
+                      t,
+                      project,
+                      { project, folder: props.directory, space: props.spaceIds[0] ?? null },
+                      props.zoom,
+                    ),
+                props.zoom,
+              ),
+      },
+      colour: stateColour,
+      dim: props.mode !== "expanded" && props.dim,
+      mode: props.mode,
+      task: props.task,
+    });
+    if (props.mode === "overview") return this.draggable(el, project);
+    return el.on_click((_event, cx) => {
+      this.keys.focus();
+      cx.stop_propagation();
+    });
   }
 
   // `el` starts a drag of `project`'s card on a press. A press that moves only

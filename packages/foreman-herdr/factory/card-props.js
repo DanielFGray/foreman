@@ -25,6 +25,8 @@ export const cardPropsOf = ({
   menu,
   zoom,
   themed,
+  mode = "overview",
+  task = null,
 }) => {
   const lit = isLit ?? (() => true);
   const terminals = chips.map((chip) => chip.terminal);
@@ -32,6 +34,8 @@ export const cardPropsOf = ({
     project: box.project,
     directory: box.directory,
     data,
+    mode,
+    task,
     chips,
     spaceIds,
     zoom,

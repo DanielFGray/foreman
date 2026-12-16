@@ -341,6 +341,18 @@ describe("handsOf", () => {
     expect(hands.byProject.get("app").map((chip) => chip.terminal)).toEqual(["t1"]);
   });
 
+  test("strip agents leave their spaces available without adding terminal chips", () => {
+    const hands = handsOf(
+      boxes,
+      [space("s1", "/work/app"), space("s2", "/elsewhere")],
+      [pane("t1", "tab-s1"), pane("t2", "tab-s2", { cwd: "/elsewhere" })],
+      ["t1", "t2"],
+    );
+    expect(hands.byProject.size).toBe(0);
+    expect(hands.spaceIds.get("app")).toEqual(["s1"]);
+    expect(hands.unplaced).toMatchObject([{ key: "s2", chips: [] }]);
+  });
+
   test("a chip carries program, status and a tooltip of title and folder", () => {
     const hands = handsOf(
       boxes,
