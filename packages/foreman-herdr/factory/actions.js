@@ -8,8 +8,13 @@ const INTERVENTIONS = ["continue", "diagnose", "review"];
 // Actions that end or discard work ask for a second click.
 const CONFIRMED = new Set(["cancel", "close", "kill", "complete", "release", "requeue-fresh"]);
 
-export const choicesOf = (names) =>
+export const choicesOf = (names, hold) =>
   names.flatMap((name) => {
+    if (name === "approve" || name === "return") {
+      return hold === undefined
+        ? []
+        : [{ label: name, action: { _tag: name, hold }, confirm: true }];
+    }
     if (name === "intervene") {
       return INTERVENTIONS.map((how) => ({
         label: `intervene: ${how}`,

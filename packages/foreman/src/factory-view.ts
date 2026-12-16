@@ -112,6 +112,7 @@ export const FactoryAlert = S.Struct({
   text: S.String,
   detail: S.NullOr(S.String),
   actions: S.Array(S.String),
+  protectedHold: S.optional(S.String),
 });
 export type FactoryAlert = typeof FactoryAlert.Type;
 

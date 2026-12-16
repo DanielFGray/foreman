@@ -969,6 +969,7 @@ describe("pull requests and projects in the published reading", () => {
     url: "https://github.com/o/r/pull/7",
     state: "OPEN",
     head: "c1",
+    base: "main",
     mergeState: "CLEAN",
     reviewed: [],
   } as const;

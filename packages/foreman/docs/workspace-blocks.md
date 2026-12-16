@@ -16,8 +16,8 @@ blocks, and the policy does not hold a workspace setting.
   land makes foreman push the branch, open a pull request, and merge it on GitHub
   once the repo's required checks pass. A pull-request land keeps structural
   `publish` and `land` gate markers before it (`docs/pipeline-engine.md`,
-  Validation); the landing runs with no asks. The local
-  proving ground does not run for it. It needs a branch block before it.
+  Validation). Landings follow the [protected paths rule](design/landing.md#protected-paths).
+  A pull-request landing needs a branch block and uses the forge's checks.
   After landing, foreman removes the worktree and the branch, or gives your
   checkout back.
 - **done**: completes the task. It is the end of a route with no branch, which

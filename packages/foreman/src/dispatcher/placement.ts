@@ -1,5 +1,6 @@
+import { protectionVerdictOf, RETURNED_PROTECTION } from "../protected-hold.ts";
 import { Option } from "effect";
-import { authorClaim, directBase } from "../lap.ts";
+import { authorClaim, directBase, lapOf } from "../lap.ts";
 import { labelFor, type Worker } from "../fleet.ts";
 import {
   type AgentNode,
@@ -43,7 +44,8 @@ export const returnedFrom = (
   pipelines: ReadonlyMap<string, ProjectPipeline>,
   task: Item,
 ): LandNode | undefined => {
-  if (task.status !== "open") return undefined;
+  if (task.status !== "open" || protectionVerdictOf(lapOf(task)) === RETURNED_PROTECTION)
+    return undefined;
   const pipeline = runningPipeline(pipelines, task.project);
   if (pipeline === undefined) return undefined;
   const placement = place(pipeline, { ...factsOf(task, pipeline), status: "in_progress" });

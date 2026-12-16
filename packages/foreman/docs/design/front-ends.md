@@ -127,8 +127,8 @@ The other exceptional states appear in urgency order: decisions
 (vanished workers, failed dispatches, lost exits and returned landings), yours, stale reviews
 (a branch the trunk overtook under review: the row lasts one tick, until settle returns the task to its author),
 unreviewed branches, orphaned workers, held projects, and last the spent
-accounts. There is no asks column: whatever foreman starts runs its whole
-pipeline with no asks. Each row keeps its source kind, so
+accounts. Protected landings wait in attention with the other parks. Each row
+keeps its source kind, so
 combining their display does not combine their actions.
 
 Every reading carries `observedAt`, when the dispatcher last read the world. A
@@ -171,7 +171,7 @@ task's live panes before starting their replacement.
 `diagnosing:*` is the durable marker that makes this survive a restart; no
 in-process intervention state exists.
 
-`yours` takes no answer action. A task waits there because a question about it is
+An ordinary park takes no answer action. A task waits there because a question about it is
 unanswered, and one action to requeue it would hand the next agent that same
 question — the failure the column exists to prevent. A task there for the
 durable reason leaves when the operator writes the decision into it and runs
@@ -179,3 +179,7 @@ durable reason leaves when the operator writes the decision into it and runs
 when a rung is added or a failure is taken back. The two corrections do reach it,
 since a task parked at the operator is exactly the sort of rung that can turn out
 not to have been earned.
+
+A [protected landing](landing.md#protected-paths) shows the protected patch in
+attention and takes `approve` or `return`. Both actions submit the identifier
+from the displayed row so a stale screen cannot answer a later park.

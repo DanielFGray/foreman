@@ -1,3 +1,4 @@
+import { protectedHoldOf } from "./protected-hold.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -445,7 +446,7 @@ class World {
       }),
     notify: (title: string) =>
       this.write("fleet.notify", () => void this.notifications.push(title)),
-    inWorker: Effect.succeed(false),
+    inWorker: Effect.sync(() => this.callerIsWorker),
     terminals: Effect.succeed([]),
   };
 
@@ -695,6 +696,9 @@ class World {
       ),
   };
 
+  protectedPatch = "";
+  callerIsWorker = false;
+
   readonly repository = {
     checkoutOf: (folder: string) => Effect.succeed<string | undefined>(folder),
     present: (directory: string) => Effect.succeed(!this.absent.has(directory)),
@@ -850,6 +854,8 @@ class World {
               this.branches.delete(branch);
             }),
       ),
+    protectedPatch: (_directory: string, _branch: string, tip: string) =>
+      Effect.succeed({ target: "main", base: "base", tip, patch: this.protectedPatch }),
     trunkBranch: () => Effect.succeed("main"),
     history: () => Effect.succeed({ log: "", numstat: "" }),
     commitsBetween: () => Effect.succeed(this.branchCommits),
@@ -1915,6 +1921,67 @@ describe("Dispatcher tick", () => {
       });
     }
   };
+  test("protected approval resumes landing and a changed patch holds again", async () => {
+    const id = "ts-protected";
+    const world = new World(approvedAt(id, "c1"));
+    withBranches(world, [[id, "c1"]]);
+    world.protectedPatch = "diff --git a/protected.ts b/protected.ts\n+first";
+    world.landing = { _tag: "Merged", commit: "m1", base: "base", verified: false };
+
+    const decide = (decision: "approve" | "return", hold: string) =>
+      Effect.runPromise(
+        Dispatcher.use((dispatcher) => dispatcher.decideProtection(id, decision, hold)).pipe(
+          Effect.provide(layerFor(world)),
+        ),
+      );
+
+    await tick(world);
+    const first = protectedHoldOf(world.tasks.get(id)?.parked)!;
+    expect(first.tip).toBe("c1");
+    expect(world.tasks.get(id)?.status).toBe("open");
+    expect(world.logs.some(([, line]) => line.includes("+first"))).toBe(true);
+    expect(world.merged).toEqual([]);
+
+    world.callerIsWorker = true;
+    await expect(decide("approve", first.id)).rejects.toThrow("only the operator");
+    world.callerIsWorker = false;
+    await decide("approve", first.id);
+    expect(world.tasks.get(id)?.status).toBe("in_progress");
+    expect(world.tasks.get(id)?.parked).toBeUndefined();
+
+    world.protectedPatch = "diff --git a/protected.ts b/protected.ts\n+changed";
+    await tick(world);
+    const second = protectedHoldOf(world.tasks.get(id)?.parked)!;
+    expect(second.id).not.toBe(first.id);
+    expect(world.merged).toEqual([]);
+    await expect(decide("approve", first.id)).rejects.toThrow("the hold changed");
+
+    await decide("approve", second.id);
+    await tick(world);
+    expect(world.merged).toEqual(["c1"]);
+    expect(world.tasks.get(id)?.status).toBe("done");
+    expect(world.spawned).toEqual([]);
+  });
+
+  test("returning a protected hold sends its branch back to an author", async () => {
+    const id = "ts-protected-return";
+    const world = new World(approvedAt(id, "c1"));
+    withBranches(world, [[id, "c1"]]);
+    world.protectedPatch = "+protected";
+    await tick(world);
+    const hold = protectedHoldOf(world.tasks.get(id)?.parked)!;
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) => dispatcher.decideProtection(id, "return", hold.id)).pipe(
+        Effect.provide(layerFor(world)),
+      ),
+    );
+    expect(world.tasks.get(id)?.status).toBe("open");
+    expect(world.tasks.get(id)?.parked).toBeUndefined();
+    await tick(world);
+    expect(world.spawned).toContainEqual([id, "author"]);
+    expect(world.merged).toEqual([]);
+  });
+
   const redAt = (base: string, output = "broken: heavy-queue.test.ts"): Landing => ({
     _tag: "Red",
     base,
@@ -6610,6 +6677,7 @@ describe("a pull-request landing", () => {
     readonly url: string;
     readonly state: "OPEN" | "CLOSED" | "MERGED";
     readonly headRefOid: string;
+    readonly baseRefName: string;
     readonly mergeStateStatus: string;
     readonly reviews: ReadonlyArray<{ readonly commit: { readonly oid: string } }>;
   }
@@ -6618,6 +6686,7 @@ describe("a pull-request landing", () => {
     url: "https://github.com/o/r/pull/7",
     state: "OPEN",
     headRefOid: "c1",
+    baseRefName: "main",
     mergeStateStatus: "CLEAN",
     reviews: [],
     ...overrides,

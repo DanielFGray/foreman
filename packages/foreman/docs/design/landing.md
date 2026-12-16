@@ -87,6 +87,47 @@ rules, and refuses public hosts or a missing remote. A push failure occurs
 after the merge: the task stays landed and attention shows the forge is behind
 until a later push succeeds. Pull-request landings are not pushed here.
 
+## Protected paths
+
+Each project can put one glob per line in its root `protected-paths` file.
+Blank lines and lines starting with `#` are ignored. Foreman reads this
+file at the task branch's landing target. An absent file supplies no globs.
+The file itself is always protected, including when a branch first adds it.
+A rename counts as deleting one path and adding another.
+
+Before a merge or pull-request publish, foreman compares the task tip with
+its merge base with the target. It parks the task if that patch touches a
+protected path. The park releases the claim and preserves the route and
+review verdict. Its attention row and task log show the exact tip and the
+protected patch. A local proof must start at the target commit used for
+the protection check. For a pull request, foreman reads the base branch from
+the forge and uses its current remote tip. GitHub binds the merge request
+to the approved head. The forge controls concurrent updates to its base.
+
+The operator approves the displayed park by its unique identifier. The
+approval writes a closed operator run naming the shown tip and patch, claims
+the task again and removes the park. The dispatcher resumes the route on
+its next tick. The existing review rules still apply if the tip moved.
+The approval applies to the same target branch while the protected patch
+stays identical. Every landing evaluates the current
+target's globs and compares the resulting patch, so changes to either the
+target or task branch that change that patch require another approval.
+
+To return the work, the operator logs what to change and uses `return` on
+the displayed park. This removes the park and leaves the task open for an
+author. A returned park discards its protected approval. Approval and return
+refuse a stale park identifier and are operator-only.
+
+The coordinator proposed continuation intervention for return. Continuation
+dispatches immediately and leaves the park set. Return instead records the
+decision and lets the usual queue assign an author. The coordinator also
+proposed comparing protected files between the approved and new tips. That
+would miss some changes to the patch caused by the target moving or its
+globs changing. Compare the displayed protected patch with the current one.
+
+This protected-path decision is an exception to the automatic landing rule
+in `AGENTS.md` (Traps). A gate block still runs without operator approval.
+
 ## Older records
 
 This planned design takes precedence over the current tick-owned proof rule in

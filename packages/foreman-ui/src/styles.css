@@ -228,6 +228,13 @@ section.dash-section h2 {
   min-width: 0;
 }
 
+.dash-protected-patch {
+  max-height: 24rem;
+  max-width: 100%;
+  overflow: auto;
+  white-space: pre;
+}
+
 .dash-detail {
   font-size: 0.9rem;
 }

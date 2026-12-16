@@ -206,7 +206,11 @@ const RowLine = ({
     <div className="dash-row-text">
       {row.project === null ? null : <span className="chip">{row.project}</span>}
       <span className="dash-label">{row.label}</span>
-      {row.detail === null ? null : <span className="muted dash-detail">{row.detail}</span>}
+      {row.detail === null ? null : row.protectedHold === undefined ? (
+        <span className="muted dash-detail">{row.detail}</span>
+      ) : (
+        <pre className="dash-protected-patch">{row.detail}</pre>
+      )}
       {row.url === null ? null : (
         <a href={row.url} target="_blank" rel="noreferrer">
           task
@@ -236,7 +240,7 @@ const RowActions = ({
   readonly rungs: ReadonlyArray<string>;
 }) => {
   const run = useAtomSet(UiRpc.mutation("TaskAction"), { mode: "promiseExit" });
-  const [form, setForm] = useState<Action | null>(null);
+  const [form, setForm] = useState<Exclude<Action, "approve" | "return"> | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ readonly text: string; readonly failed: boolean } | null>(
     null,
@@ -269,11 +273,16 @@ const RowActions = ({
             aria-pressed={form === action}
             title={ACTION_HELP[action]}
             data-testid={`action-${row.key}-${commandName(action)}`}
-            onClick={() =>
-              isKeyOnly(action) && !ASKS_FIRST.has(action)
-                ? void send({ _tag: action })
-                : setForm(form === action ? null : action)
-            }
+            onClick={() => {
+              if (action === "approve" || action === "return") {
+                if (row.protectedHold !== undefined)
+                  void send({ _tag: action, hold: row.protectedHold });
+              } else if (isKeyOnly(action) && !ASKS_FIRST.has(action)) {
+                void send({ _tag: action });
+              } else {
+                setForm(form === action ? null : action);
+              }
+            }}
           >
             {commandName(action)}
           </button>

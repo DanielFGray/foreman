@@ -62,6 +62,7 @@ import {
   taskClose,
   taskComplete,
   taskDescend,
+  taskProtectionDecision,
   taskFocus,
   taskIntervene,
   taskKill,
@@ -659,6 +660,9 @@ const runRowAction = (id: string, action: RowAction) =>
         return yield* Effect.asVoid(taskTakeOver({ id }));
       case "focus":
         return yield* Effect.asVoid(taskFocus({ id }));
+      case "approve":
+      case "return":
+        return yield* taskProtectionDecision({ id, decision: action._tag, hold: action.hold });
       case "descend":
         return yield* Effect.asVoid(taskDescend({ id }));
       case "unassign":

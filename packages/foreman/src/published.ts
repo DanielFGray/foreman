@@ -10,6 +10,7 @@
  * `version` and is encoded through a schema rather than whatever
  * `JSON.stringify` makes of the state.
  */
+import { protectedHoldOf } from "./protected-hold.ts";
 import { accountView } from "./account.ts";
 import { DateTime, Effect, FileSystem, Option, Path, Schema as S } from "effect";
 import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
@@ -204,20 +205,24 @@ const placementOf = (
  */
 export const publishedRow =
   (view: ViewName, state: FleetState | undefined) =>
-  (row: ColumnRow): PublishedRow => ({
-    view,
-    key: row.key,
-    label: row.label,
-    detail: row.detail ?? null,
-    project: row.project ?? row.task?.project ?? row.ready?.project ?? null,
-    parent: Option.getOrNull(row.task?.parent ?? row.ready?.parent ?? Option.none()),
-    epic: row.task?.type === "epic",
-    actions: actionsFor(row.column, row).map(commandName),
-    queued: null,
-    ...(state === undefined
-      ? { url: null, pr: null }
-      : linksOf(state, row.task?.id ?? row.ready?.id ?? row.key)),
-  });
+  (row: ColumnRow): PublishedRow => {
+    const hold = protectedHoldOf(row.ready?.parked);
+    return {
+      view,
+      key: row.key,
+      label: row.label,
+      detail: row.detail ?? null,
+      project: row.project ?? row.task?.project ?? row.ready?.project ?? null,
+      parent: Option.getOrNull(row.task?.parent ?? row.ready?.parent ?? Option.none()),
+      epic: row.task?.type === "epic",
+      actions: actionsFor(row.column, row).map(commandName),
+      queued: null,
+      ...(hold === undefined ? {} : { protectedHold: hold.id }),
+      ...(state === undefined
+        ? { url: null, pr: null }
+        : linksOf(state, row.task?.id ?? row.ready?.id ?? row.key)),
+    };
+  };
 
 const linksOf = (state: FleetState, task: string): Pick<PublishedRow, "url" | "pr"> => {
   const pr = pullRequestView(state, task);

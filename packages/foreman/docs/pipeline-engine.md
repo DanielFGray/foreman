@@ -20,7 +20,7 @@ The pipeline decides which block a task takes next.
 | What does this project's flow look like? | its entry in `pipelines.json` beside the policy file, else the empty pipeline |
 | Where is this task in it?                | derived every tick by `place` from the task's facts                           |
 | Which block did it last leave?           | a fact: the exit its last named run named, and the commit it was named on     |
-| May this step run for this task?         | yes: a task foreman started runs its whole pipeline with no asks             |
+| May this step run for this task?         | yes: steps run automatically, subject to the landing contracts             |
 
 The pipeline is operator intention. It lives in its own file, `pipelines.json`
 (`$FOREMAN_PIPELINES` overrides), in the policy file's directory. The dispatcher
@@ -64,7 +64,7 @@ the claim and the workspace. See "The worktree example, drawn with exits" in
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | source    | `filter`                                                                                                                                                              | `next`             | Ready tasks in queue order that match the filter. A task enters the first source that matches.                                                                                      |
 | router    | `routes: [{when, to}]`, `else`                                                                                                                                        | per route          | Instant. The first route whose filter matches. A command block may also choose a route when the choice needs a process.                                                             |
-| gate      | `step`                                                                                                                                                                | `next`             | A structural marker before a work block. Gates name the pipeline's steps but permit them without a policy mode: a task foreman started runs its whole pipeline with no asks.        |
+| gate      | `step`                                                                                                                                                                | `next`             | A structural marker before a work block. Gates name the pipeline's steps. No policy mode is needed.        |
 | branch    | —                                                                                                                                                                     | `next`             | Instant. Makes `foreman/<id>` from the trunk tip when the first agent is dispatched. git records it as passed.                                                                      |
 | worktree  | —                                                                                                                                                                     | `next`             | Instant. Puts the task's branch in a directory of its own. Without one, agents work in the operator's checkout. See `docs/workspace-blocks.md`.                                     |
 | agent     | `role`, `model`, `slots?`, `stopped?`, `session?` (designed)                                                                                                                     | `exits`            | A work block. Dispatches an agent and waits for it to name an exit or stop.                                                                 |
@@ -459,7 +459,7 @@ running a flow the operator did not draw is worse than stopping.
   `command` block with `of: "check"`. There is no conversion.
 - A pull-request land (`how: pull-request`) keeps its structural `publish` and
   `land` gate markers on every path into it after the last agent or command;
-  the landing itself pushes, opens, reviews and merges with no asks. A change of
+  the landing itself pushes, opens, reviews and merges, subject to [protected paths](design/landing.md#protected-paths). A change of
   a land's `how` brings or removes these markers with it in one change
   (`configure` in `src/pipeline-belt.ts`).
 - Every land that a branch block reaches names the same `onto`. An absent `onto`

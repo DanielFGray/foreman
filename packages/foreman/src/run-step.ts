@@ -104,6 +104,13 @@ export type RunEvent =
    * that exit at the review block with the findings the next author reads.
    */
   | { readonly _tag: "SentBack"; readonly verdict: VerdictRun }
+  | { readonly _tag: "ProtectedHeld"; readonly reason: string }
+  | {
+      readonly _tag: "ProtectedDecided";
+      readonly decision: "approve" | "return";
+      readonly expectedPark: string;
+      readonly verdict: VerdictRun;
+    }
   /**
    * The task's work is in its target: merged, already present, or done. A land
    * whose route goes on past it (`landedExitOf`) passes `onward`, the land run
@@ -173,6 +180,8 @@ export interface Row {
   readonly charges: ReadonlyArray<string>;
   /** Why the task is parked for the operator. */
   readonly park: string | undefined;
+  /** The exact park to clear. A different park makes the write fail. */
+  readonly clearPark: string | undefined;
   readonly open: NewRunInput | undefined;
   /** What landing made of the lap's author run. */
   readonly land: "committed" | "answered" | undefined;
@@ -261,6 +270,14 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
       return checked(task, event, rules);
     case "SentBack":
       return sentBack(task, event, rules);
+    case "ProtectedHeld":
+      return step({ ...releasing({}), park: event.reason });
+    case "ProtectedDecided":
+      return step({
+        move: event.decision === "approve" ? "claim" : "reopen",
+        clearPark: event.expectedPark,
+        verdict: event.verdict,
+      });
     case "Landed":
       return step({
         move: event.onward === undefined ? "complete" : undefined,
@@ -304,7 +321,7 @@ export const applyRow = <
         forgiven: false,
       })),
     ],
-    parked: row.park ?? task.parked,
+    parked: row.clearPark !== undefined ? undefined : (row.park ?? task.parked),
   };
 };
 
@@ -378,6 +395,7 @@ export const NO_WRITES: Row = {
   verdict: undefined,
   charges: [],
   park: undefined,
+  clearPark: undefined,
   open: undefined,
   land: undefined,
   feed: [],
@@ -520,6 +538,7 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
             commit: Option.some(verdict.commit),
             base: Option.none(),
             ending: Option.some(verdict.ending),
+            notes: Option.some(verdict.notes),
             rounds: Option.none(),
             open: false,
             landed: false,
@@ -758,6 +777,10 @@ const feedOf = (
         line("decided", `check ${event.check.node} ${event.check.ending}`),
         ...(event.check.ending === "failed" ? back(`check ${event.check.node} failed`) : []),
       ];
+    case "ProtectedHeld":
+      return [line("parked", "protected changes need the operator's approval")];
+    case "ProtectedDecided":
+      return [line("decided", `the operator chose ${event.decision} for the protected changes`)];
     case "SentBack":
       return [
         line("decided", `the operator named ${event.verdict.ending} at ${event.verdict.node}`),

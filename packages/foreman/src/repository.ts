@@ -939,6 +939,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         how: How,
         reuse?: Reuse,
         red?: string,
+        inspected?: { readonly target: string; readonly base: string },
       ): Effect.Effect<Landing, RepositoryError> =>
         Effect.gen(function* () {
           const ref = `refs/heads/${target}`;
@@ -953,6 +954,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           }
 
           const base = yield* gitOutput(directory, "rev-parse", ref);
+          if (inspected !== undefined && (target !== inspected.target || base !== inspected.base)) {
+            return {
+              _tag: "Held",
+              detail: `the landing target moved after checking protected paths`,
+            } as const;
+          }
           if (base === red) return { _tag: "StillRed", base } as const;
 
           const proof = yield* gitProve(
@@ -1902,6 +1909,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         how: How,
         reuse?: Reuse,
         red?: string,
+        inspected?: { readonly target: string; readonly base: string },
       ): Effect.Effect<Landing, RepositoryError> =>
         Effect.gen(function* () {
           // A branch-mode task has its branch out in this checkout. Landing it
@@ -1945,7 +1953,79 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             how,
             reuse,
             red,
+            inspected,
           );
+        }),
+
+      /** Read protection and the branch patch from immutable Git commits. */
+      protectedPatch: (
+        directory: string,
+        branch: string,
+        tip: string,
+        pullRequest?: { readonly base: string | undefined },
+      ) =>
+        Effect.gen(function* () {
+          const target = pullRequest?.base ?? (yield* landsOn(directory, branch));
+          const ref = `refs/heads/${target}`;
+          const base =
+            pullRequest === undefined
+              ? yield* gitOutput(directory, "rev-parse", "--verify", ref)
+              : (yield* gitOutput(directory, "ls-remote", "--exit-code", "origin", ref)).split(
+                  "\t",
+                )[0]!;
+          if (pullRequest !== undefined) {
+            // Read the named object without moving the checkout or a tracking ref.
+            const present = yield* git(directory, "cat-file", "-e", `${base}^{commit}`);
+            if (present.exitCode !== 0) {
+              yield* gitOutput(
+                directory,
+                "fetch",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--refmap=",
+                "origin",
+                base,
+              );
+            }
+          }
+          const file = "protected-paths";
+          const treeEntry = yield* gitOutput(directory, "ls-tree", base, "--", file);
+          const list = treeEntry === "" ? "" : yield* gitRaw(directory, "show", `${base}:${file}`);
+          const globs = list
+            .split("\n")
+            .map((line) => line.trim())
+            .filter((line) => line !== "" && !line.startsWith("#"))
+            .map((line) => new Bun.Glob(line));
+          const range = `${base}...${tip}`;
+          const options = [
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--no-color",
+            "--ignore-submodules=none",
+          ];
+          const paths = (yield* gitRaw(directory, ...options, "--name-only", "-z", range, "--"))
+            .split("\0")
+            .filter(
+              (path) => path === file || (path !== "" && globs.some((glob) => glob.match(path))),
+            );
+          const patch =
+            paths.length === 0
+              ? ""
+              : yield* gitRaw(
+                  directory,
+                  "--literal-pathspecs",
+                  ...options,
+                  "--binary",
+                  "--full-index",
+                  "--src-prefix=a/",
+                  "--dst-prefix=b/",
+                  range,
+                  "--",
+                  ...paths,
+                );
+          return { target, base, tip, patch };
         }),
 
       /**

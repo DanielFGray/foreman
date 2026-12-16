@@ -36,8 +36,8 @@ which stays true however the ladder is edited afterwards.
   there is derived, so it clears itself when a rung is added or an account
   resets. `descend` takes back the park, and in the same call the charges at
   the highest charged level when those would still leave the task in the
-  operator's column; after that it takes back one level per call. That is how
-  the operator's column is left without an answer action. Work that is not ready for an agent is a `draft`, not a park.
+  operator's column; after that it takes back one level per call. A [protected landing](landing.md#protected-paths) takes approval or
+  return because the operator decides on a specific patch. Work that is not ready for an agent is a `draft`, not a park.
 - **Every label foreman reads is `<kind>:<value>`** (`size:N`,
   `diagnosing:<intent>`). Rung names contain hyphens, so only a separator no
   name holds can be split without guessing. `kindOf` and `valueOf` in

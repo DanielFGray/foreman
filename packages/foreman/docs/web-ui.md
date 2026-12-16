@@ -26,8 +26,8 @@ pipelines through the CLI, as before.
   contract is both the list of routes and the definition of every message.
 - **verb**: one thing the operator can do, such as `PipelineEdit`,
   `PolicySlots` or `TaskAction`. Each verb is one plain Effect function in foreman.
-  There are no per-step scope-mode verbs (`PolicySet`/`PolicyClear`) and no
-  `approve` action: whatever foreman starts runs its whole pipeline.
+  The `approve` and `return` actions apply to a displayed protected landing
+  hold. Each sends that hold's identifier.
   The CLI command and the contract's handler both call it.
 - **readings**: the dispatcher's published state, the `Published` value that
   `state.json` holds (`src/published.ts`).
@@ -259,8 +259,8 @@ The status page shows the whole fleet, in the order the operator acts on it
   with the failure. Free memory and what the live agents hold. Pause or
   Resume (`PolicyPause`, `PolicyResume`) and the agent limit
   (`PolicySlots`). A reply shows at once; the next reading replaces it. Policy
-  steps need no per-task mode: the dashboard has no scope-mode verbs and no
-  approve action; the fallback setting lives in the CLI and the policy file.
+  steps run automatically. The fallback setting lives in the CLI and the
+  policy file.
 - **Sections**, in this order: Needs you (the `attention` rows), Working,
   Review, Landed, Quota and Queue. The first three are open; Landed and Quota
   are folded. Each row shows its project, label, detail, task page and pull

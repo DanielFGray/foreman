@@ -915,6 +915,16 @@
        "items": {
         "type": "string"
        }
+      },
+      "protectedHold": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
       }
      },
      "required": [

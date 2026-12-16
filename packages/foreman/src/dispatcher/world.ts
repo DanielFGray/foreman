@@ -245,12 +245,16 @@ export const makeWorld = Effect.gen(function* () {
       // Placement later splits working authors from tasks under review.
       const everywhere = yield* records.claimedEverywhere;
       const reachable = new Set(projects.map((project) => project.name));
-      const inFlight = everywhere.filter((task) => reachable.has(task.project));
+      const claims = everywhere.filter((task) => reachable.has(task.project));
+      const inFlight = claims.filter((task) => task.parked === undefined);
       // One query, gated by the task store: `ready` returns a task only once every task
       // blocking it is done, whichever project that blocker lives in. The
       // allowlist is applied afterwards, to the tasks store's answer rather than to the
       // question, so a blocker outside the fleet still holds its dependents.
-      const queue = yield* records.ready(Option.none());
+      const ready = yield* records.ready(Option.none());
+      // A remote tracker can move a claim before the records transaction commits.
+      // The park owns placement until a decision clears it.
+      const queue = [...ready, ...claims.filter((task) => task.parked !== undefined)];
       // The queue ranks by the epics over its own tasks; a board groups the
       // claimed tasks by theirs too.
       const epics = yield* records.epicsOver([...queue, ...inFlight]);

@@ -17,14 +17,14 @@ interface HerdrChoice {
   readonly needsNotes?: boolean;
   readonly action: typeof RowAction.Encoded;
 }
-const herdrOf: (names: readonly string[]) => readonly HerdrChoice[] = herdrChoicesOf;
+const herdrOf: (names: readonly string[], hold?: string) => readonly HerdrChoice[] = herdrChoicesOf;
 
 describe("the task offers' row actions", () => {
   test("every action sends the JSON the herdr floor sends, with the same label and confirmation", () => {
     const names = ACTIONS_LIST.map(commandName);
     for (const name of names) {
-      const herdr = herdrOf([name]);
-      const ours = choicesOf([name]);
+      const herdr = herdrOf([name], "shown-hold");
+      const ours = choicesOf([name], "shown-hold");
       expect(ours.map((choice) => choice.label)).toEqual(herdr.map((choice) => choice.label));
       expect(ours.map((choice) => choice.confirm)).toEqual(
         herdr.map((choice) => choice.confirm === true),
@@ -91,6 +91,30 @@ const reading = (tokens: ReadonlyArray<FactoryToken>): FactoryView => ({
 });
 
 describe("the task offers", () => {
+  test("a protected action answers only the hold from the attention row", async () => {
+    const sent: Array<[string, RowAction]> = [];
+    const view: FactoryView = {
+      ...reading([token(["approve", "return"])]),
+      alerts: [
+        {
+          scope: "task",
+          key: "ts-1",
+          project: "demo",
+          text: "protected changes",
+          detail: "the patch",
+          actions: ["approve", "return"],
+          protectedHold: "shown-hold",
+        },
+      ],
+    };
+    const offers = offersOf(view, {
+      run: (id, action) => Effect.sync(() => void sent.push([id, action])),
+    });
+    expect(offers.map(({ label }) => label)).toEqual(["approve", "return"]);
+    await Effect.runPromise(offers[0]!.run(""));
+    expect(sent).toEqual([["ts-1", { _tag: "approve", hold: "shown-hold" }]]);
+  });
+
   test("each row action is a command-card offer on its task, sent as TaskAction", async () => {
     const sent: Array<[string, RowAction]> = [];
     const offers = offersOf(reading([token(["kill", "intervene"])]), {
