@@ -53,7 +53,7 @@ describe("worldEnvironment", () => {
       expect(commit.exitCode).toBe(0);
     } finally {
       rmSync(home, { recursive: true, force: true });
-      await closeWorld(world);
+      await Effect.runPromise(closeWorld(world));
     }
   });
 
@@ -104,7 +104,7 @@ describe("openWorld and closeWorld", () => {
     expect(existsSync(world.scratch)).toBe(true);
     expect(world.session).toBe(`test-${world.id}`);
     // A run that never started a core: stop reports nothing to stop, which is clean.
-    expect(await closeWorld(world)).toEqual([]);
+    expect(await Effect.runPromise(closeWorld(world))).toEqual([]);
     expect(existsSync(world.scratch)).toBe(false);
   });
 
@@ -112,11 +112,11 @@ describe("openWorld and closeWorld", () => {
     const world = openWorld();
     try {
       expect.assertions(1);
-      await closeWorld({ ...world, session: "default" }).catch((cause) => {
+      await Effect.runPromise(closeWorld({ ...world, session: "default" })).catch((cause) => {
         expect(String(cause)).toContain("refusing");
       });
     } finally {
-      await closeWorld(world);
+      await Effect.runPromise(closeWorld(world));
     }
   });
 });
@@ -139,7 +139,7 @@ describe("runInWorld", () => {
       );
       expect(code).toBe(3);
     } finally {
-      await closeWorld(world);
+      await Effect.runPromise(closeWorld(world));
     }
   });
 });
@@ -163,9 +163,10 @@ describe("a machine without docker or hc", () => {
     try {
       symlinkSync(process.execPath, join(bin, "bun"));
       const script = `
+        const { Effect } = await import("effect");
         const { openWorld, closeWorld } = await import(${JSON.stringify(join(import.meta.dir, "test-world.ts"))});
         const world = openWorld();
-        const problems = await closeWorld(world);
+        const problems = await Effect.runPromise(closeWorld(world));
         console.log(JSON.stringify({ volumesBefore: world.volumesBefore === null, problems, scratch: world.scratch, exists: require("node:fs").existsSync(world.scratch) }));
       `;
       const child = Bun.spawn([process.execPath, "-e", script], {

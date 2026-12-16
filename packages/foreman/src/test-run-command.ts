@@ -67,12 +67,15 @@ export const testRunCommand = Command.make("test-run", { argv }, ({ argv }) =>
       process.exitCode = yield* runInWorld(argv, world);
     }).pipe(
       Effect.onExit(() =>
-        Effect.promise(async () => {
-          const problems = await closeWorld(world);
-          for (const problem of problems)
-            process.stderr.write(`test-run: left behind: ${problem}\n`);
-          if (problems.length > 0 && !process.exitCode) process.exitCode = 1;
-        }),
+        closeWorld(world).pipe(
+          Effect.andThen((problems) =>
+            Effect.sync(() => {
+              for (const problem of problems)
+                process.stderr.write(`test-run: left behind: ${problem}\n`);
+              if (problems.length > 0 && !process.exitCode) process.exitCode = 1;
+            }),
+          ),
+        ),
       ),
     );
   }),

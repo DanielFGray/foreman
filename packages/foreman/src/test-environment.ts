@@ -7,9 +7,12 @@
  * world is torn down after the file set, and a leftover is reported.
  */
 import { afterAll } from "bun:test";
+import { Effect } from "effect";
 import { closeWorld, enterWorld } from "./test-world.ts";
 
 const world = enterWorld();
 afterAll(async () => {
-  for (const problem of await closeWorld(world)) console.error(`bun test: left behind: ${problem}`);
+  // The process boundary: bun's afterAll takes a promise, so the effect runs here.
+  for (const problem of await Effect.runPromise(closeWorld(world)))
+    console.error(`bun test: left behind: ${problem}`);
 });

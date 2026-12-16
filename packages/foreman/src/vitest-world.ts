@@ -5,6 +5,7 @@
  * same for `bun test`; a process runs one or the other. A run under
  * `foreman test-run` already has a world, so none is opened here.
  */
+import { Effect } from "effect";
 import { closeWorld, enterWorld, type World } from "./test-world.ts";
 
 let world: World | undefined;
@@ -17,6 +18,7 @@ export const setup = (): void => {
 /** A leftover fails the run, so nothing is left behind silently. */
 export const teardown = async (): Promise<void> => {
   if (world === undefined) return;
-  const problems = await closeWorld(world);
+  // The process boundary: vitest's teardown is a promise, so the effect runs here.
+  const problems = await Effect.runPromise(closeWorld(world));
   if (problems.length > 0) throw new Error(`test world left behind: ${problems.join("; ")}`);
 };
