@@ -165,9 +165,9 @@ operator names. Diagnose and Review are offered only where git or a surviving
 worktree proves an attempt left work. Committed Review uses the review agent and its exits
 pipeline; uncommitted Review and Diagnose run a chosen diagnostic agent, which
 may fix trivia and logs findings before foreman resumes the original rung.
-An intervention that starts an agent needs a free fleet slot. Its own live panes
-are excluded from that check because the intervention stops them before starting
-their replacement.
+An intervention that adds an agent needs a free fleet slot. Replacing a task's
+live agent needs no free slot, even above capacity: the intervention stops the
+task's live panes before starting their replacement.
 `diagnosing:*` is the durable marker that makes this survive a restart; no
 in-process intervention state exists.
 

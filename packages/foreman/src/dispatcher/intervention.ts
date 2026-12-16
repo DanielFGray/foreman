@@ -11,7 +11,7 @@ import { makeDispatch } from "./dispatch.ts";
 import { type InterventionTarget } from "./model.ts";
 import { makeReading } from "./reading.ts";
 import { makeWorkspaces } from "./workspaces.ts";
-import { freeSlots, liveAgents } from "./placement.ts";
+import { freeSlots, liveAgents, noFreeSlot } from "./placement.ts";
 import { DispatcherState } from "./state.ts";
 
 /**
@@ -37,13 +37,7 @@ export const makeIntervention = Effect.gen(function* () {
     Effect.gen(function* () {
       const current = yield* SubscriptionRef.get(state);
       if (target.worker && liveAgents(target.worker) > 0) return;
-      const free = freeSlots(current);
-      if (free <= 0) {
-        const busy = current.policy.slots - free;
-        return yield* new Refused({
-          detail: `no free slot: ${busy} live agent${busy === 1 ? " is" : "s are"} running and the policy allows ${current.policy.slots}. Wait for one to finish, or raise the limit with foreman policy slots <n>.`,
-        });
-      }
+      if (freeSlots(current) <= 0) return yield* new Refused({ detail: noFreeSlot(current) });
     });
 
   const dispatchDiagnostic = (
