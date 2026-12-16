@@ -52,6 +52,8 @@ An agent block has `role`, `model` and `slots`, and an `exits` list. It also has
   the task's last author run. `self` charges the rung of this author block. A
   block with no rung, such as a reviewer or a command block, may not name
   `self`. An exit with no `fails` charges no rung.
+- `pass: true` (designed, not built) marks an exit of a fan-out lane that is
+  wired to a join as a pass (`docs/design/intake.md`, "Fan-out").
 - `stopped: retry` keeps the task at the block. The block's model rule then
   picks the next seat: `ladder` counts an attempt and climbs when the level is
   spent, and `reviewers` passes over every reviewer that stopped. `stopped:
@@ -61,6 +63,14 @@ park` parks the task instead. An author that stops while its branch conflicts
   (`docs/design/review-gate.md`).
 - `instructions` names a file in the prompts directory. The name uses `a-z`,
   `0-9` and `-`.
+- `session` (designed, not built) says how the agent's harness session starts:
+  `fresh` (the default) or `{ "fork": "<block id>" }`, a copy of the session of
+  the newest run at that earlier agent block in this lap. A forked block has no
+  `model`: it runs on its source's rung, harness and account. Its prompt is this
+  block's own, given after the source's conversation. The source block must
+  stand before it on every path, and must not be pinned to a rung whose harness
+  cannot fork. A source run with no recorded session parks the task
+  (`docs/design/intake.md`, "Agent blocks: fresh or fork").
 
 **Command block.** It names a command (`of`), fills its parameters (`set`), and
 wires the exits the command declares. The built-in `check` command has the exits

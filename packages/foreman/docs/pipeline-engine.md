@@ -67,16 +67,19 @@ the claim and the workspace. See "The worktree example, drawn with exits" in
 | gate      | `step`                                                                                                                                                                | `next`             | A structural marker before a work block. Gates name the pipeline's steps but permit them without a policy mode: a task foreman started runs its whole pipeline with no asks.        |
 | branch    | —                                                                                                                                                                     | `next`             | Instant. Makes `foreman/<id>` from the trunk tip when the first agent is dispatched. git records it as passed.                                                                      |
 | worktree  | —                                                                                                                                                                     | `next`             | Instant. Puts the task's branch in a directory of its own. Without one, agents work in the operator's checkout. See `docs/workspace-blocks.md`.                                     |
-| agent     | `role`, `model`, `slots?`, `stopped?`                                                                                                                                 | `exits`            | A work block. Dispatches an agent and waits for it to name an exit or stop.                                                                                                         |
+| agent     | `role`, `model`, `slots?`, `stopped?`, `session?` (designed)                                                                                                                     | `exits`            | A work block. Dispatches an agent and waits for it to name an exit or stop.                                                                 |
 | command   | `of` (a command kind), `set` (its parameters), `exits: [{id, name, to, fails?, empty?}]`                                                                              | `exits` by id      | A work block. Runs a command's command (`docs/command-blocks.md`). The built-in `check` command runs the task's branch tip in the project's proving ground. Takes no fleet slot.    |
+| fan       | `lanes` (agent or command block ids), `join?` | each lane | Designed, not built. A work block. Starts every lane on the task's tip at once; each lane names its own exit. With a join, all must pass; without one, each lane acts alone (`docs/design/intake.md`, "Fan-out"). |
+| join      | `exits`: `passed`, `returned` | `exits` by id | Designed, not built. Instant. Waits until every lane of its fan named an exit on one tip; `passed` when each was a `pass` exit. |
 | land      | `how?`: `merge` (default), `fast-forward` or `pull-request`; `onto?`: the branch it lands on, absent for the branch the checkout has out; `exits?`: none, or `landed` | (ends), or `exits` | A work block. Lands the approved commit on `onto`. With no exits this completes the task. With its `landed` exit the route goes on past it (see "After a land").                    |
 | done      | —                                                                                                                                                                     | (ends)             | A work block. Completes a task that has no branch: its commits are already on the operator's branch.                                                                                |
 | park      | —                                                                                                                                                                     | (ends)             | Parks the task for the operator (a row in `parks`).                                                                                                                                 |
 | composite | `of`, `prefix`, `set`, `exits: [{id, to}]`                                                                                                                            | `exits` by id      | An instance of a saved composite definition. Expansion replaces it with the definition's blocks before every reader runs, validates, places or traces (`docs/composite-blocks.md`). |
 
-A **work block** runs something and takes time: agent, command, land, done.
-Sources, routers, gates, branches and worktrees decide at once. A composite is
-not a work block: readers see only its expansion.
+A **work block** runs something and takes time: agent, command, land, done,
+and the designed fan. Sources, routers, gates, branches, worktrees and the
+designed join decide at once. A composite is not a work block: readers see
+only its expansion.
 
 ### How each work block ends a run
 
@@ -316,7 +319,9 @@ Facts about what a run did come from its row. No label records them.
   build or research run that started the lap.
 - `session`: the harness session id, for the lap's author. Foreman assigns it at
   spawn for claude; for the other harnesses it is read from the harness's
-  session store at the handoff.
+  session store at the handoff. Designed, not built (`docs/design/intake.md`):
+  every agent run records its session, so that a later block can fork it, and a
+  forked run records the session it started from in `forked_from`.
 
 ### The lap
 
