@@ -21,7 +21,7 @@ export const listOf = (key) => {
 export const showTerminal = (chip) => {
   switch (routeOf(placementOf(layoutOptions()), { task: false, agent: chip.status !== null })) {
     case "main":
-      return showInMain(chip.terminal);
+      return showInMain(chip.terminal) || windowTerminal(chip);
     case "agent":
       return run("agent.focus", { terminal: chip.terminal });
     default:
@@ -46,10 +46,14 @@ export const showTaskAgent = (token) => {
 };
 
 // `pane.focus` on the model pane selects its space and tab; the terminal form
-// would prefer a floor window that shows the same terminal.
+// would prefer a floor window that shows the same terminal. A terminal that no
+// pane holds, such as a background worker, cannot show in main: false says so,
+// and the caller shows it in a window instead.
 export const showInMain = (terminal) => {
   const pane = panes().find((one) => one.terminal === terminal);
-  if (pane !== undefined) run("pane.focus", { pane: pane.pane });
+  if (pane === undefined) return false;
+  run("pane.focus", { pane: pane.pane });
+  return true;
 };
 
 // Shows a terminal in a window, and lists it in the shared
