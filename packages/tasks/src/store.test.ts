@@ -119,8 +119,7 @@ layer(SeededStore)("the seeded store", (it) => {
             expect(
               items.every((item) => Option.getOrUndefined(item.parent) === filter.parent),
             ).toBe(true);
-          if ("type" in filter)
-            expect(items.every((item) => item.type === filter.type)).toBe(true);
+          if ("type" in filter) expect(items.every((item) => item.type === filter.type)).toBe(true);
         }
       }),
     );
@@ -217,7 +216,11 @@ layer(SeededStore)("the seeded store", (it) => {
     it.effect("a refused move names the moves that reach it", () =>
       Effect.gen(function* () {
         const tasks = yield* Tasks;
-        const proposed = yield* tasks.add({ title: "Proposed", project: "demo", status: "proposed" });
+        const proposed = yield* tasks.add({
+          title: "Proposed",
+          project: "demo",
+          status: "proposed",
+        });
         const refused = yield* tasks.send(proposed, "done").pipe(Effect.flip);
         expect(refused).toMatchObject({
           _tag: "TaskError",
