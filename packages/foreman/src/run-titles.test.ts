@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { Item as TaskItem, type RunRecord } from "tasks";
 import { runTitles } from "./run-titles.ts";
@@ -40,18 +40,18 @@ const closed = new TaskItem({
 });
 
 describe("runTitles", () => {
-  test("looks up a closed task missing from the active list", async () => {
-    const titles = await Effect.runPromise(
-      runTitles(
+  it.effect("looks up a closed task missing from the active list", () =>
+    Effect.gen(function* () {
+      const titles = yield* runTitles(
         {
           list: () => Effect.succeed([]),
           lookup: () => Effect.succeedSome(closed),
         },
         "demo",
         [run],
-      ),
-    );
+      );
 
-    expect(titles.get(run.task)).toBe("Closed task title");
-  });
+      expect(titles.get(run.task)).toBe("Closed task title");
+    }),
+  );
 });
