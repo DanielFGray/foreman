@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

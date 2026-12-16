@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { idleOf, quotaFreesAt, type IdleInput } from "./idle.ts";
 
 const quiet: IdleInput = {

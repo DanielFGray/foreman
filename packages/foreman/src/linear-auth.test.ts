@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "@effect/vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "@effect/vitest";
 import {
   mkdtempSync,
   readFileSync,
@@ -73,9 +73,9 @@ describe("foreman linear login", () => {
   test("runs PKCE: the callback's code and the verifier of the printed challenge buy a 0600 token file", async () => {
     const endpoint = fakeTokenEndpoint();
     const printed: Array<string> = [];
-    const log = spyOn(console, "log").mockImplementation(
-      (line: unknown) => void printed.push(String(line)),
-    );
+    const log = vi
+      .spyOn(console, "log")
+      .mockImplementation((line: unknown) => void printed.push(String(line)));
     try {
       const run = login(endpoint.oauth).pipe(Effect.provide(platform), Effect.runPromise);
       await until(
@@ -120,7 +120,7 @@ describe("foreman linear login", () => {
   test("with LINEAR_API_KEY set, starts no flow and writes no file", async () => {
     process.env["LINEAR_API_KEY"] = "lin_api_key";
     const endpoint = fakeTokenEndpoint();
-    const log = spyOn(console, "log").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       await login(endpoint.oauth).pipe(Effect.provide(platform), Effect.runPromise);
       expect(endpoint.grants).toEqual([]);

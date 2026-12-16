@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "@effect/vitest"
+import { afterAll, describe, expect, test } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { Tasks } from "tasks";
 import type { GhResult } from "./github.ts";

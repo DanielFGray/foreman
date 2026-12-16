@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "@effect/vitest"
+import { afterEach, beforeEach, describe, expect, test } from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

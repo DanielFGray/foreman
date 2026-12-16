@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { spendsUnder } from "./scratch-store.ts";
 import type { Ladder } from "./ladder.ts";
 import { type Pipeline } from "./pipeline.ts";

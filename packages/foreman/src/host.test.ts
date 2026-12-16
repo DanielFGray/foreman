@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "@effect/vitest"
+import { afterEach, describe, expect, test } from "@effect/vitest";
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

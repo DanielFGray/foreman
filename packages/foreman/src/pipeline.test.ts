@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { Option, Schema as S } from "effect";
 import type { Run } from "tasks";
 import {

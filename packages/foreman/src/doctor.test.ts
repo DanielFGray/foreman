@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { type DoctorReading, doctorChecks, doctorLines, doctorPasses } from "./doctor.ts";
 
 const healthy: DoctorReading = {

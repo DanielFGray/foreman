@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { spendsAccount, spendsName, type Spends } from "./account.ts";
 import type { Active, FleetState, Held, Provider } from "./dispatcher/index.ts";
 import type { Usage } from "./quota.ts";

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "@effect/vitest"
+import { afterEach, describe, expect, test } from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
 import { Effect } from "effect";
 import { Command } from "effect/cli";

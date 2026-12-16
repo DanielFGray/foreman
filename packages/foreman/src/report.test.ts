@@ -1,4 +1,4 @@
-import { expect, test } from "@effect/vitest"
+import { expect, test } from "@effect/vitest";
 import { report } from "./report.ts";
 
 test("renders self-contained metric tables", () => {

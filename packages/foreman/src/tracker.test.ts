@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "@effect/vitest"
+import { afterAll, describe, expect, test } from "@effect/vitest";
 import { Effect, Exit, Option } from "effect";
 import { Tasks, type Item } from "tasks";
 import { DEFAULT_POLICY, setProjectTracker, type Policy } from "./policy.ts";

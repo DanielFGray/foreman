@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { expand } from "./composite.ts";
 import { applyChange, applyDefinitionChange, type CompositeChange } from "./pipeline-edit.ts";
 import { type Composites, type Drawing, problemsOf, type SeatOffers } from "./pipeline.ts";

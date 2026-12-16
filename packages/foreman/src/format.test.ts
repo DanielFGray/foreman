@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { quotaJson, resetsLabel, usedLabel, type QuotaReading } from "./format.ts";
 import { DEFAULT_PACE, type Usage } from "./quota.ts";
 import { spendsAccount, unread } from "./account.ts";

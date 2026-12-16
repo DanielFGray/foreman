@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "@effect/vitest"
+import { afterAll, describe, expect, test } from "@effect/vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

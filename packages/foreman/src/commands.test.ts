@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { Effect, Option, Stdio, Stream, SubscriptionRef } from "effect";
 import {
   type Caller,

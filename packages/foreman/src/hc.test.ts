@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { Schema as S } from "effect";
 import { placementOf, resolveOpen, stateOf, Terminal, WaitReply, workersOf } from "./hc.ts";
 

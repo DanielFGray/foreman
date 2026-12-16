@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "@effect/vitest"
+import { afterAll, describe, expect, test } from "@effect/vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";

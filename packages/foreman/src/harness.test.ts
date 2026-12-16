@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { Option } from "effect";
 import { harnessLaunch, hitWall, launchArguments } from "./harness.ts";
 

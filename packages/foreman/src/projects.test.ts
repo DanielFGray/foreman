@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { DEFAULT_POLICY, type Policy } from "./policy.ts";
 import { projectOf, projectSet } from "./projects.ts";
 

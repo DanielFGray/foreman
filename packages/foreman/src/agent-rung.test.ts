@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { spendsAccount } from "./account.ts";
 import { spendsUnder } from "./scratch-store.ts";
 import type { Run } from "tasks";

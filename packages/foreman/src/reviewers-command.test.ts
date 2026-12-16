@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "@effect/vitest"
+import { afterEach, describe, expect, test, vi } from "@effect/vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
@@ -15,7 +15,7 @@ const rig = readFileSync(join(import.meta.dir, "..", "e2e", "registry.sql"), "ut
 /** What a command prints, parsed as JSON. */
 const printed = <E, R>(command: Effect.Effect<void, E, R>) =>
   Effect.gen(function* () {
-    const log = spyOn(console, "log").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       yield* command;
       return JSON.parse(log.mock.calls.map((call) => call.join(" ")).join("\n"));

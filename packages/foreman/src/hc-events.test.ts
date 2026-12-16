@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { hcEventWake, NOTHING_KNOWN, type Known } from "./hc-events.ts";
 
 const snapshot = JSON.stringify({

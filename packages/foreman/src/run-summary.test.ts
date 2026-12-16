@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { Option } from "effect";
 import type { RunRecord } from "tasks";
 import { notesLines, summarizeRuns } from "./run-summary.ts";

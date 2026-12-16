@@ -1,6 +1,6 @@
 import { DEFAULT_PACE } from "./quota.ts";
 import { ModelCatalog } from "./model-candidates.ts";
-import { describe, expect, spyOn, test } from "@effect/vitest"
+import { describe, expect, test, vi } from "@effect/vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -275,7 +275,7 @@ describe("UI server beside supervise", () => {
     // reaches state.json proves the dispatcher ran after the UI server stopped.
     const order: Array<string> = [];
     const pageFailed = Promise.withResolvers<void>();
-    const build = spyOn(Bun, "build").mockImplementation(async () => {
+    const build = vi.spyOn(Bun, "build").mockImplementation(async () => {
       order.push("page build failed");
       pageFailed.resolve();
       return {

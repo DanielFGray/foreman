@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { Effect } from "effect";
 import { createPullRequest, Github, pullRequestsOf, requiredChecksOf } from "./github.ts";
 import { fakeGh } from "./github-fixture.ts";

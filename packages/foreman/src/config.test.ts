@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "@effect/vitest"
+import { afterEach, describe, expect, test } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { type AgentSample, drawMinutes, ratesOf } from "./run-rates.ts";
 
 const run = (rung: string, ending: string, minutes?: number): AgentSample => ({

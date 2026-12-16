@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { diagnosticIntent } from "../records.ts";
 import { authoredOn } from "../task-fixture.ts";
 import { task } from "./test-fixtures.ts";

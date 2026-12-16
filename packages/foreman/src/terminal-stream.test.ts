@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { gridOf } from "./terminal-stream.ts";
 
 const snapshot = (terminals: ReadonlyArray<object>) =>

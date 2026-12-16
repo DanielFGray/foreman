@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, spyOn, test } from "@effect/vitest"
+import { afterAll, beforeEach, describe, expect, test, vi } from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer } from "effect";
 import { Command } from "effect/cli";
@@ -76,7 +76,7 @@ const change = (value: unknown) => JSON.stringify(value);
 
 /** What a run of the composite command prints. */
 const printedComposite = async (...args: ReadonlyArray<string>) => {
-  const log = spyOn(console, "log").mockImplementation(() => {});
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
   try {
     await runComposite(...args);
     return log.mock.calls.map((call) => call.join(" ")).join("\n");

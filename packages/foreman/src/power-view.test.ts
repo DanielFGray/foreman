@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest"
+import { describe, expect, test } from "@effect/vitest";
 import { Schema as S } from "effect";
 import { POWER } from "foreman-herdr/power-fixture";
 import { Power } from "./power-view.ts";
