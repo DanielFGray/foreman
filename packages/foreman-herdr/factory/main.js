@@ -535,7 +535,7 @@ export default class Factory extends View {
       case "window":
         return this.undock(token);
       case "main":
-        return showInMain(token.terminal);
+        return showInMain(token.terminal) || this.undock(token);
       default:
         return run("agent.focus", { terminal: token.terminal });
     }
@@ -938,7 +938,7 @@ export default class Factory extends View {
         el.child(agentStripView(t, stripGroups(boxes, this.agentStrip), {
           focus,
           onOpen: (agent) => {
-            run("agent.focus", { terminal: agent.terminal });
+            showTerminal(agent);
             if (agent.terminal === focus) {
               this.agentFollow = followAgent({ ...this.agentFollow, observed: null }, agent);
               this.redraw();
