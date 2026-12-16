@@ -144,6 +144,11 @@ export const freeSlots = (reading: {
 }): number =>
   reading.policy.slots - reading.workers.reduce((live, worker) => live + liveAgents(worker), 0);
 
+export const noFreeSlot = (state: Parameters<typeof freeSlots>[0]): string => {
+  const busy = state.policy.slots - freeSlots(state);
+  return `no free slot: ${busy} live agent${busy === 1 ? " is" : "s are"} running and the policy allows ${state.policy.slots}. Wait for one to finish, or raise the limit with foreman policy slots <n>.`;
+};
+
 export const runningPipeline = (
   pipelines: ReadonlyMap<string, ProjectPipeline>,
   project: string,

@@ -5031,6 +5031,52 @@ describe("a route's workspace blocks", () => {
       ).pipe(Effect.provide(layerFor(world))),
     );
 
+  test.each([
+    ["continue", "continue", "author"],
+    ["diagnose", "diagnose", "author"],
+    ["review of uncommitted work", "review", "author"],
+    ["review of committed work", "review", "review"],
+  ] as const)(
+    "foreman intervene %s refuses a full fleet and can replace its own live pane over capacity",
+    async (_name, how, role) => {
+      usePolicy({ slots: 1, fallback: 0 });
+      const committed = role === "review";
+      const task = item("ts-intervene", "in_progress", [], "test", [
+        committed ? authorDone("cheap", "c1") : authorRun("cheap"),
+      ]);
+      const other = item("ts-intervene-other", "in_progress", [], "test", [authorRun("cheap")]);
+      const world = new World(task, other);
+      world.workers.set(other.id, worker(other.id, "author", "working"));
+      if (committed) {
+        onBranch(world, task.id)();
+      } else {
+        const worktree = directoryFor("test", task.id);
+        world.linkedWorktrees.set(worktree, `foreman/${task.id}`);
+        world.dirty.add(worktree);
+      }
+
+      const cli = Command.make("foreman").pipe(
+        Command.withSubcommands(subcommands(layerFor(world))),
+      );
+      const args = ["intervene", task.id, "--how", how, ...(committed ? [] : ["--rung", "cheap"])];
+      const run = () =>
+        Effect.runPromise(
+          Command.runWith(cli, { version: "test" })(args).pipe(Effect.provide(BunServices.layer)),
+        );
+
+      await expect(run()).rejects.toThrow(
+        "no free slot: 1 live agent is running and the policy allows 1",
+      );
+      expect(world.spawned).toEqual([]);
+      expect(world.stopped).toEqual([]);
+
+      world.workers.set(task.id, worker(task.id, "author", "working"));
+      await run();
+      expect(world.stopped).toEqual([[task.id, "author"]]);
+      expect(world.spawned).toEqual([[task.id, role]]);
+    },
+  );
+
   test("branch only: a claimed task with no worker is resumable only while the checkout holds its edits", async () => {
     draw(BRANCH_ONLY);
     const task = item("ts-branch-holds", "in_progress", [], "test", [authorRun("cheap")]);
