@@ -64,12 +64,11 @@ park` parks the task instead. An author that stops while its branch conflicts
 - `instructions` names a file in the prompts directory. The name uses `a-z`,
   `0-9` and `-`.
 - `session` (designed, not built) says how the agent's harness session starts:
-  `fresh` (the default) or `{ "fork": "<block id>" }`, a copy of the session of
-  the newest run at that earlier agent block in this lap. A forked block has no
-  `model`: it runs on its source's rung, harness and account. Its prompt is this
-  block's own, given after the source's conversation. The source block must
-  stand before it on every path, and must not be pinned to a rung whose harness
-  cannot fork. A source run with no recorded session parks the task
+  `fresh` (the default) or `{ "fork": "<block id>" }`, from the session of the
+  newest run at that earlier agent block in this lap. A forked block has no
+  `model`: it runs on its source's rung. It is a fork where the harness can
+  fork, else a fresh agent that reads the source session by id. Its prompt is
+  this block's own. The source block must stand before it on every path
   (`docs/design/intake.md`, "Agent blocks: fresh or fork").
 
 **Command block.** It names a command (`of`), fills its parameters (`set`), and

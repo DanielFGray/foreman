@@ -69,8 +69,8 @@ the claim and the workspace. See "The worktree example, drawn with exits" in
 | worktree  | —                                                                                                                                                                     | `next`             | Instant. Puts the task's branch in a directory of its own. Without one, agents work in the operator's checkout. See `docs/workspace-blocks.md`.                                     |
 | agent     | `role`, `model`, `slots?`, `stopped?`, `session?` (designed)                                                                                                                     | `exits`            | A work block. Dispatches an agent and waits for it to name an exit or stop.                                                                 |
 | command   | `of` (a command kind), `set` (its parameters), `exits: [{id, name, to, fails?, empty?}]`                                                                              | `exits` by id      | A work block. Runs a command's command (`docs/command-blocks.md`). The built-in `check` command runs the task's branch tip in the project's proving ground. Takes no fleet slot.    |
-| fan       | `lanes` (agent or command block ids), `join?` | each lane | Designed, not built. A work block. Starts every lane on the task's tip at once; each lane names its own exit. With a join, all must pass; without one, each lane acts alone (`docs/design/intake.md`, "Fan-out"). |
-| join      | `exits`: `passed`, `returned` | `exits` by id | Designed, not built. Instant. Waits until every lane of its fan named an exit on one tip; `passed` when each was a `pass` exit. |
+| fan       | `lanes` (agent or command block ids), `join?`, `write?` | each lane | Designed, not built. A work block. Starts every lane on the task's tip at once; each lane names its own exit. With a join, all must pass; without one, each lane acts alone and the rest finish as reports. `write: true` gives each lane a worktree of its own and needs a join (`docs/design/intake.md`, "Fan-out"). |
+| join      | `exits`: `passed`, `returned`; `take?`: `merge` or `first` | `exits` by id | Designed, not built. Instant. Waits until every lane of its fan named an exit; `passed` when each was a `pass` exit. For writing lanes, `take` says which lane branches reach the task's branch. |
 | land      | `how?`: `merge` (default), `fast-forward` or `pull-request`; `onto?`: the branch it lands on, absent for the branch the checkout has out; `exits?`: none, or `landed` | (ends), or `exits` | A work block. Lands the approved commit on `onto`. With no exits this completes the task. With its `landed` exit the route goes on past it (see "After a land").                    |
 | done      | —                                                                                                                                                                     | (ends)             | A work block. Completes a task that has no branch: its commits are already on the operator's branch.                                                                                |
 | park      | —                                                                                                                                                                     | (ends)             | Parks the task for the operator (a row in `parks`).                                                                                                                                 |
@@ -316,7 +316,10 @@ Facts about what a run did come from its row. No label records them.
 - `work`: `build`, `research`, `review`, `check`, `land`, or `correction`. A
   correction run records the author's response to a reviewer. Its exit leaves
   the task at the review block. Model statistics count this work on the
-  build or research run that started the lap.
+  build or research run that started the lap. Designed, not built (`docs/design/intake.md`): `intake`,
+  a closed run on a task an intake session filed, whose `kind` and `session`
+  name the conversation that every later agent of the task reads. It names no
+  exit and counts in no lap.
 - `session`: the harness session id, for the lap's author. Foreman assigns it at
   spawn for claude; for the other harnesses it is read from the harness's
   session store at the handoff. Designed, not built (`docs/design/intake.md`):
