@@ -273,7 +273,7 @@ export const makeReading = Effect.gen(function* () {
       // in turn turns no gate, so the wide reading has no use for it.
       const lastStarts = yield* records.lastStarts;
       return {
-        ...dispatchFrom(yield* observe(seats), providers, failed),
+        ...dispatchFrom(yield* observe(seats), providers, failed, yield* Ref.get(landingHolds)),
         lastStarts,
       };
     });
@@ -289,7 +289,7 @@ export const makeReading = Effect.gen(function* () {
   const interpret = (observation: Observation, providers: ReadonlyArray<Provider>) =>
     Effect.gen(function* () {
       const failed = failedTasks(yield* Ref.get(dispatchFailures));
-      const current = dispatchFrom(observation, providers, failed);
+      const current = dispatchFrom(observation, providers, failed, yield* Ref.get(landingHolds));
       const { claimed, reviewing, queue, branches, projects } = observation;
       const { committed } = current;
       const ownedByTask = new Set(current.owned.map((entry) => entry.task.id));

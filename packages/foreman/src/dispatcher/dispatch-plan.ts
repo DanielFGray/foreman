@@ -17,7 +17,7 @@ import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
 import { starvedBlocks } from "../starved.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
-import { idleOf, quotaFreesAt } from "./idle.ts";
+import { idleOf, quotaFreesAt, startableIn } from "./idle.ts";
 
 /** What fill decides from: the plan, narrowed to what a dispatch turns on. */
 export type Dispatchable = ReturnType<typeof dispatchFrom>;
@@ -34,6 +34,7 @@ export const dispatchFrom = (
   observation: Observation,
   providers: ReadonlyArray<Provider>,
   failed: ReadonlyArray<readonly [string, DispatchFailure]>,
+  landingHolds: ReadonlyMap<string, string>,
 ) => {
   const {
     taking,
@@ -331,7 +332,7 @@ export const dispatchFrom = (
   );
   const idleness = idleOf({
     slotInUse: workers.some((worker) => liveAgents(worker) > 0),
-    startable: plan.dispatches.length + plan.lands.length + plan.checks.length,
+    startable: startableIn(plan, landingHolds),
     offered: waitingWork.map(({ id }) => id),
     outOfQuota: new Set(quotaHolds.map(({ task }) => task.id)),
     unresolved: unansweredEntries(queueEntries, waitingWork, epicChains).length,
