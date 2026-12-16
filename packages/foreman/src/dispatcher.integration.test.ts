@@ -19,7 +19,7 @@ import {
 } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
-import { publishedOf } from "./published.ts";
+import { lastPublished, publishedOf, writePublished } from "./published.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Command } from "effect/cli";
 import { subcommands } from "./commands.ts";
@@ -52,7 +52,7 @@ import { store, RED_TARGET_LABEL, type Run } from "tasks";
 import { type AgentRun, Prompts } from "./prompt.ts";
 import { Machine } from "./machine.ts";
 import type { Power } from "./power-view.ts";
-import { Quota, QuotaError } from "./quota.ts";
+import { DEFAULT_PACE, Quota, QuotaError } from "./quota.ts";
 import {
   Repository,
   type Branch,
@@ -137,8 +137,10 @@ const testSettings = () =>
     minGap: 1000,
     staleAfter: 24,
     stallGrace: 5,
+    idleGrace: 10,
     landedWindow: 7,
     attemptsPerLevel: 2,
+    paceOf: () => DEFAULT_PACE,
   }) as const;
 
 /** Settings, and the registry holding these rungs and reviewers as a tick reads them. */
@@ -791,6 +793,8 @@ class World {
         this.removedDetached.push(path);
         return true;
       }),
+    treeOf: () => Effect.succeed(undefined),
+    heavyFacts: () => Effect.succeed({ project: null, task: null, prefix: null }),
     addWorktree: () => Effect.die("unused"),
     removeWorktree: () => Effect.die("unused"),
     restoreBranch: () => Effect.die("unused"),
@@ -1040,6 +1044,7 @@ const layerFor = (
   paths: Layer.Layer<Paths, PathsError> = Paths.layer,
   // The change signals `run` listens to. Silent, only its poll and wakes tick.
   signals: Layer.Layer<Signals> = Signals.silent,
+  quota = quotaSpending([]),
 ) =>
   Layer.provideMerge(
     Dispatcher.Default,
@@ -1050,7 +1055,7 @@ const layerFor = (
       Layer.succeed(Tracker, world.tracker),
       Layer.succeed(Repository, world.repository),
       world.github,
-      quotaSpending([]),
+      quota,
       fakeMachine,
       Layer.merge(promptText, paths),
       signals,
@@ -1070,6 +1075,175 @@ const exit = (world: World, id: string, name: string, role?: AgentRole) =>
       Effect.provide(layerFor(world)),
     ),
   );
+
+describe("Dispatcher tick: idle fleet", () => {
+  /** Settings that count idleness at once, so each tick publishes it. */
+  const instant = (world: World) =>
+    layerFor(
+      world,
+      Layer.merge(
+        Layer.succeed(Settings, { ...testSettings(), idleGrace: 0 }),
+        registryOf([testRung("cheap")], [testReviewer("cheap")]),
+      ),
+    );
+
+  const idleAfterTick = (world: World) =>
+    Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(
+          Effect.andThen(dispatcher.tick),
+          Effect.andThen(SubscriptionRef.get(dispatcher.state)),
+        ),
+      ).pipe(Effect.provide(instant(world))),
+    ).then((state) => state.idle?.why);
+
+  /**
+   * The idleness the first tick's reading publishes. Settle runs after the
+   * reading and may move the world it read — a stale review returns to its
+   * author within the same tick — so a held review is visible here alone.
+   */
+  const idleAfterFirstTick = (world: World) =>
+    Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(instant(world))),
+    ).then((state) => state.idle?.why);
+
+  test("an agent at its prompt still holds a fleet slot", async () => {
+    usePolicy({ slots: 1, fallback: 0 });
+    const task = item("ts-settled", "in_progress", []);
+    const world = new World(task);
+    world.workers.set(task.id, worker(task.id, "author", "settled"));
+    expect(await idleAfterFirstTick(world)).toBeUndefined();
+
+    world.workers.clear();
+    expect(await idleAfterFirstTick(world)).toEqual({ _tag: "QueueEmpty" });
+  });
+
+  test("a queue entry whose task is parked is nothing startable, not queue empty", async () => {
+    usePolicy({ slots: 1, fallback: 0, queue: ["ts-parked"] });
+    const world = new World({ ...item("ts-parked", "open", []), parked: "waits for a person" });
+    expect(await idleAfterTick(world)).toEqual({ _tag: "NothingStartable", queued: 1 });
+  });
+
+  test("a review held by a stale branch is nothing startable, not queue empty", async () => {
+    usePolicy({ slots: 1, fallback: 0 });
+    const task = item("ts-stale", "in_progress", [], "test", [authorDone("cheap")]);
+    const world = new World(task);
+    world.branches.set(`foreman/${task.id}`, {
+      branch: `foreman/${task.id}`,
+      tip: "c1",
+      merged: false,
+      empty: false,
+      stale: { paths: ["bun.lock"], modifyDelete: false },
+    });
+    // The hold lasts the reading: settle then returns the task to its author
+    // to merge the trunk, and with no queue entry the empty queue is the
+    // honest reading that follows.
+    expect(await idleAfterFirstTick(world)).toEqual({ _tag: "NothingStartable", queued: 1 });
+    expect(await idleAfterTick(world)).toEqual({ _tag: "QueueEmpty" });
+  });
+
+  test("a queued task under way counts once, not also as an entry nothing answers", async () => {
+    usePolicy({ slots: 1, fallback: 0, queue: ["ts-stale"] });
+    const task = item("ts-stale", "in_progress", [], "test", [authorDone("cheap")]);
+    const world = new World(task);
+    world.branches.set(`foreman/${task.id}`, {
+      branch: `foreman/${task.id}`,
+      tip: "c1",
+      merged: false,
+      empty: false,
+      stale: { paths: ["bun.lock"], modifyDelete: false },
+    });
+    expect(await idleAfterFirstTick(world)).toEqual({ _tag: "NothingStartable", queued: 1 });
+    // The queue entry sends the returned task back to its author, whose
+    // catch-up run holds the slot: the fleet is not idle again.
+    expect(await idleAfterTick(world)).toBeUndefined();
+    expect(world.spawned).toContainEqual(["ts-stale", "author"]);
+  });
+
+  test("publishes one empty-queue row when the ten-minute grace expires", async () => {
+    usePolicy({ slots: 1, fallback: 0 });
+    const path = join(policies, `idle-${written}.json`);
+    const world = new World();
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          const tickAndPublish = Effect.gen(function* () {
+            yield* dispatcher.tick;
+            const state = yield* SubscriptionRef.get(dispatcher.state);
+            yield* writePublished(path, publishedOf(state, Option.some({ state: "running" })));
+            const reading = yield* lastPublished(path);
+            return reading.rows.filter((row) => row.view === "attention" && row.key === "idle");
+          });
+          yield* TestClock.setTime(now.getTime());
+          expect(yield* tickAndPublish).toEqual([]);
+          yield* TestClock.adjust(Duration.minutes(9));
+          expect(yield* tickAndPublish).toEqual([]);
+          yield* TestClock.adjust(Duration.minutes(1));
+          expect(yield* tickAndPublish).toMatchObject([{ label: "fleet idle  queue empty" }]);
+          expect(yield* tickAndPublish).toHaveLength(1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(layerFor(world), TestClock.layer()))),
+    );
+  });
+
+  test("a red-target fix does not answer a separate parked entry", async () => {
+    usePolicy({
+      slots: 1,
+      fallback: 0,
+      queue: ["ts-parked"],
+      projects: { test: { paused: true } },
+    });
+    const world = new World(
+      { ...item("ts-parked", "open", []), parked: "waits for a person" },
+      item("ts-red", "open", [RED_TARGET_LABEL]),
+    );
+    expect(await idleAfterFirstTick(world)).toEqual({ _tag: "NothingStartable", queued: 2 });
+  });
+
+  test("names only resets of seats that can start the queued task", async () => {
+    const cheap = testRung("cheap", { harness: "opencode", model: "openai/gpt" });
+    const dear = testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" });
+    const dearReset = new Date(now.getTime() + 2 * 3_600_000);
+    const world = new World({ ...item("ts-quota", "open", []), charges: [charged(cheap.name)] });
+    const seats = Layer.merge(
+      Layer.succeed(Settings, { ...testSettings(), idleGrace: 0 }),
+      registryOf([cheap, dear], []),
+    );
+    const read = (paused: boolean, unknownReset: boolean) => {
+      usePolicy({ slots: 1, fallback: 0, queue: ["ts-quota"], projects: { test: { paused } } });
+      const quota = Layer.succeed(Quota, {
+        usage: (spends: Spends) => {
+          const account = spendsName(spends);
+          const isDear = account === spendsName(dear.spends);
+          return Effect.succeed({
+            account,
+            plan: undefined,
+            allowances: [
+              {
+                window: "weekly",
+                usedPercent: 100,
+                resetsAt: isDear ? dearReset : new Date(now.getTime() + 3_600_000),
+              },
+              ...(isDear && unknownReset
+                ? [{ window: "monthly", usedPercent: 100, resetsAt: undefined }]
+                : []),
+            ],
+          });
+        },
+      });
+      return Effect.runPromise(
+        Dispatcher.use((dispatcher) =>
+          dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+        ).pipe(Effect.provide(layerFor(world, seats, Paths.layer, Signals.silent, quota))),
+      ).then((state) => state.idle?.why);
+    };
+    expect(await read(false, false)).toEqual({ _tag: "AllOnBreak", freesAt: dearReset });
+    expect(await read(false, true)).toEqual({ _tag: "AllOnBreak", freesAt: undefined });
+    expect(await read(true, false)).toEqual({ _tag: "NothingStartable", queued: 1 });
+  });
+});
 
 describe("Dispatcher tick", () => {
   test("waiting reviews name the missing target, conflict or worker taking the last slot", async () => {
@@ -3309,8 +3483,9 @@ describe("a spent account and the reviewers", () => {
         Effect.runPromise(
           breakNotes.pipe(
             Effect.provide(
-              Layer.merge(
+              Layer.mergeAll(
                 quota,
+                Layer.succeed(Settings, testSettings()),
                 registryOf(
                   [
                     testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
@@ -5687,6 +5862,42 @@ describe("a drawn pipeline", () => {
 
     expect(world.tasks.get("ts-parked")?.labels).toEqual(["hold"]);
     expect(world.tasks.get("ts-parked")?.parked).toBeDefined();
+    expect(world.writes.filter((write) => write === "records.park")).toHaveLength(1);
+    expect(world.spawned).toEqual([]);
+  });
+
+  test("a fallback task waits to park until an account has room", async () => {
+    usePolicy({ slots: 1, fallback: 1 });
+    draw([
+      { kind: "source", id: "queue", filter: "", next: "operator" },
+      { kind: "park", id: "operator" },
+    ]);
+    const task = item("ts-fallback-park", "open", []);
+    const world = new World(task);
+    const rung = testRung("cheap", { harness: "opencode", model: "openai/gpt" });
+    const seats = Layer.merge(
+      Layer.succeed(Settings, { ...testSettings(), idleGrace: 0 }),
+      registryOf([rung], []),
+    );
+    const layer = (spent: ReadonlyArray<string>) =>
+      layerFor(world, seats, Paths.layer, Signals.silent, quotaSpending(spent));
+
+    const spentReading = await Effect.runPromise(
+      Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(layer([spendsName(rung.spends)]))),
+    );
+    expect(spentReading.idle?.why).toEqual({ _tag: "NothingStartable", queued: 1 });
+    expect(world.tasks.get(task.id)?.parked).toBeUndefined();
+    expect(world.writes).not.toContain("records.park");
+    expect(world.spawned).toEqual([]);
+
+    await Effect.runPromise(
+      Dispatcher.use((dispatcher) => dispatcher.tick.pipe(Effect.andThen(dispatcher.tick))).pipe(
+        Effect.provide(layer([])),
+      ),
+    );
+    expect(world.tasks.get(task.id)?.parked).toBe("test's pipeline parks it at operator.");
     expect(world.writes.filter((write) => write === "records.park")).toHaveLength(1);
     expect(world.spawned).toEqual([]);
   });

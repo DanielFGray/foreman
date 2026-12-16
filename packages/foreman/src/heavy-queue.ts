@@ -33,7 +33,7 @@ import {
 } from "./heavy.ts";
 import type { HeavyView } from "./heavy-view.ts";
 import { recentHeavyRuns } from "./heavy-records.ts";
-import { gitFacts, treeOf } from "./heavy-reuse.ts";
+import { Repository } from "./repository.ts";
 
 /** Set in the environment of a command that holds a slot: a heavy call inside it runs at once. */
 export const HELD_ENV = "FOREMAN_HEAVY_HELD";
@@ -144,7 +144,7 @@ export const withHeavySlot = <A, E>(
   request: HeavyRequest,
   body: (launch: Launch) => Effect.Effect<A, E>,
   exitOf: (result: A) => number,
-): Effect.Effect<A, E | HeavyError> =>
+): Effect.Effect<A, E | HeavyError, Repository> =>
   heavyHeld()
     ? body({ env: {}, wrap: (argv) => argv })
     : Effect.scoped(
@@ -192,9 +192,10 @@ export const withHeavySlot = <A, E>(
             scoped ? samplePeak(process.getuid?.() ?? 0, unit, peak) : Effect.void,
           );
           const exitCode = yield* Ref.make(130);
-          const facts = gitFacts(request.cwd);
+          const repository = yield* Repository;
+          const facts = yield* repository.heavyFacts(request.cwd);
           // Taken when the command starts, after any wait: this is the tree it runs on.
-          const tree = treeOf(request.cwd) ?? null;
+          const tree = (yield* repository.treeOf(request.cwd)) ?? null;
           const finish = Effect.gen(function* () {
             yield* Fiber.interrupt(sampler);
             const final = scoped ? readPeak(peakFile(process.getuid?.() ?? 0, unit)) : undefined;
@@ -214,6 +215,7 @@ export const withHeavySlot = <A, E>(
                   argv: request.argv,
                   label: request.label,
                   tree,
+                  prefix: facts.prefix,
                 }),
               )
               .pipe(

@@ -28,8 +28,6 @@ const BOUNDARIES: ReadonlyArray<Boundary> = [
     pattern: /["']git["']/,
     owners: ["repository.ts"],
     known: {
-      "heavy-reuse.ts":
-        "runs git synchronously for the `foreman heavy` CLI, outside the Effect services",
       "scratch-world.ts": "builds the scratch checkout that tests and the demo world start from",
     },
   },

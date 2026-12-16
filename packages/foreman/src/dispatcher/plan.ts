@@ -38,6 +38,7 @@ export const planFrom = (
   const reviewHolds = new Map<string, string>();
   const running = runningAt(current.placed);
 
+  const quotaHolds: Array<Plan["quotaHolds"][number]> = [];
   const dispatches: Array<PlannedDispatch> = [];
   const lands: Array<PlannedLanding> = [];
   const checks: Array<PlannedCheck> = [];
@@ -99,7 +100,6 @@ export const planFrom = (
         reviewHolds.set(task.id, branchHold);
         continue;
       }
-      if (current.outOfQuota.has(task.id)) continue;
       if (worker && isBusy(worker)) continue;
     }
     // A check runs on the branch tip, so a live pane that can still commit
@@ -110,18 +110,28 @@ export const planFrom = (
     // it, open reviews and merges it when checks pass, merged completes it, and
     // a closed PR follows the project's setting. The project's pause was checked
     // above; the landing itself holds no ask.
+    let pullRequest: PlannedLanding["pullRequest"];
     if (node.kind === "land" && node.how === "pull-request") {
       const reading = current.pullRequests.get(task.id);
       if (reading === undefined || reading._tag === "Unreadable") continue;
-      lands.push({ task, worker, block: node, pullRequest: { reading } });
+      pullRequest = { reading };
+    }
+    const hasRoom =
+      node.kind !== "agent" ||
+      (free > 0 && running.roomAt(task.project, node) && (!fallback || fallbackLeft > 0));
+    const quotaHeld =
+      (fallback && current.fallbackOnHold) ||
+      (node.kind === "agent" && current.outOfQuota.has(task.id));
+    if (quotaHeld) {
+      if (hasRoom)
+        quotaHolds.push({ task, block: node.kind === "agent" ? node : undefined, fallback });
       continue;
     }
-
     if (node.kind === "land" || node.kind === "done") {
-      lands.push({ task, worker, block: node, pullRequest: undefined });
+      lands.push({ task, worker, block: node, pullRequest });
     } else if (node.kind === "command") {
       checks.push({ task, block: node });
-    } else if (free > 0 && running.roomAt(task.project, node) && (!fallback || fallbackLeft > 0)) {
+    } else if (hasRoom) {
       free -= 1;
       if (fallback) fallbackLeft -= 1;
       running.add(task, node);
@@ -141,7 +151,7 @@ export const planFrom = (
     }
   }
 
-  return { dispatches, lands, checks, reviewHolds };
+  return { dispatches, lands, checks, reviewHolds, quotaHolds };
 };
 
 /**
@@ -162,6 +172,7 @@ export const candidatesFrom = (reading: {
   readonly queue: ReadonlyArray<Item>;
   /** Fallback ready tasks offered when no queued task is ready. */
   readonly fallback?: ReadonlyArray<Item>;
+  readonly fallbackOnHold?: boolean;
   /** The tasks whose author wrote something. */
   readonly committed: ReadonlySet<string>;
   readonly pipelines: ReadonlyMap<string, ProjectPipeline>;
@@ -219,10 +230,12 @@ export const candidatesFrom = (reading: {
       (worker === undefined || !isBusy(worker)),
   );
   const parked = new Set(parks.map(({ task }) => task.id));
+  // The fallback quota gate also defers parking: that step moves the task.
+  const deferred = new Set(reading.fallbackOnHold ? reading.fallback?.map(({ id }) => id) : []);
   return {
     reviews,
     outOfQuota,
-    parks,
+    parks: parks.filter(({ task }) => !deferred.has(task.id)),
     queue: reading.queue.filter((task) => !parked.has(task.id)),
     fallback: (reading.fallback ?? []).filter((task) => !parked.has(task.id)),
     // Continuing claimed authors sit with reviews so they keep ahead of the

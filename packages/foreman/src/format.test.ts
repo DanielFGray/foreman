@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { quotaJson, resetsLabel, usedLabel, type QuotaReading } from "./format.ts";
-import type { Usage } from "./quota.ts";
+import { DEFAULT_PACE, type Usage } from "./quota.ts";
 import { spendsAccount, unread } from "./account.ts";
 
 describe("resetsLabel", () => {
@@ -65,7 +65,13 @@ describe("quotaJson", () => {
         detail: "codex is not signed in",
       },
     ];
-    const report = JSON.parse(quotaJson(readings, (account) => [account]));
+    const report = JSON.parse(
+      quotaJson(
+        readings,
+        (account) => [account],
+        () => DEFAULT_PACE,
+      ),
+    );
 
     expect(report.accounts).toHaveLength(3);
 
@@ -110,7 +116,13 @@ describe("quotaJson", () => {
         ]),
       },
     ];
-    const report = JSON.parse(quotaJson(readings, () => []));
+    const report = JSON.parse(
+      quotaJson(
+        readings,
+        () => [],
+        () => DEFAULT_PACE,
+      ),
+    );
     expect(report.accounts[0]).toMatchObject({ exhausted: false, freeAt: null });
   });
 });

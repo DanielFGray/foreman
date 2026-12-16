@@ -94,6 +94,8 @@ export interface Usage {
   readonly allowances: ReadonlyArray<Allowance>;
 }
 
+const spentWindow = (allowance: Allowance): boolean => allowance.usedPercent >= 100;
+
 /**
  * Whether this provider has room for another agent.
  *
@@ -101,11 +103,24 @@ export interface Usage {
  * next request meets, and a monthly allowance spent does not become spendable
  * because the rolling hour is empty.
  */
-export const exhausted = (usage: Usage): boolean =>
-  usage.allowances.some((allowance) => allowance.usedPercent >= 100);
+export const exhausted = (usage: Pick<Usage, "allowances">): boolean =>
+  usage.allowances.some(spentWindow);
 
-/** The share of a window every account may spend at once, before its clock is asked: the first burst is free. */
-export const PACE_FLOOR_PERCENT = 10;
+/**
+ * How far an account may run ahead of its clock before it is on break.
+ *
+ * A window is over pace when `usedPercent > max(elapsedPercent + marginPercent,
+ * freeSharePercent)`. Both are percents of the window.
+ */
+export interface Pace {
+  /** The share of a window an account may spend at once, before its clock is asked: the first burst is free. */
+  readonly freeSharePercent: number;
+  /** How many points above its clock an account may spend before it is over pace. */
+  readonly marginPercent: number;
+}
+
+/** The pace of an account the operator has not configured. */
+export const DEFAULT_PACE: Pace = { freeSharePercent: 10, marginPercent: 0 };
 
 /** One window that holds its account on break, with the numbers that put it there. */
 export interface BreakWindow {
@@ -122,19 +137,26 @@ export interface BreakWindow {
  *
  * With `L` the window's length, `s = resetsAt - L` its start and `e` the
  * elapsed percent (clamped to 0..100), the window is over pace when
- * `usedPercent > max(e, PACE_FLOOR_PERCENT)`. Its break lasts until the clock
- * has caught up with the spend: `s + usedPercent × L`. Nothing configures the
+ * `usedPercent > max(e + margin, freeShare)` (`Pace`). Its break lasts until
+ * the clock has caught up with the spend: `s + usedPercent × L`, whatever the
+ * margin, so a margin only delays when a break starts. Nothing configures the
  * length of a break, so a burst sits out a short one and a fast week a long
  * one. A window with no known length or no reset time has no pace: unknown
  * room stays room.
  */
-export const windowBreak = (allowance: Allowance, now: Date): BreakWindow | undefined => {
+export const windowBreak = (
+  allowance: Allowance,
+  now: Date,
+  pace: Pace,
+): BreakWindow | undefined => {
   const { minutes, resetsAt, usedPercent } = allowance;
   if (minutes === undefined || minutes <= 0 || resetsAt === undefined) return undefined;
   const length = minutes * 60_000;
   const start = resetsAt.getTime() - length;
   const elapsedPercent = Math.min(100, Math.max(0, ((now.getTime() - start) / length) * 100));
-  if (usedPercent <= Math.max(elapsedPercent, PACE_FLOOR_PERCENT)) return undefined;
+  if (usedPercent <= Math.max(elapsedPercent + pace.marginPercent, pace.freeSharePercent)) {
+    return undefined;
+  }
   return {
     window: allowance.window,
     usedPercent,
@@ -158,8 +180,8 @@ export const activeBreak = (onBreak: Break | undefined, now: Date): Break | unde
  * The account's break at `now`, or nothing when every window is on pace. An
  * unreadable account has no windows, so it is never on break.
  */
-export const breakOf = (usage: Usage, now: Date): Break | undefined => {
-  const windows = usage.allowances.flatMap((allowance) => windowBreak(allowance, now) ?? []);
+export const breakOf = (usage: Usage, now: Date, pace: Pace): Break | undefined => {
+  const windows = usage.allowances.flatMap((allowance) => windowBreak(allowance, now, pace) ?? []);
   if (windows.length === 0) return undefined;
   return {
     until: new Date(Math.max(...windows.map((over) => over.until.getTime()))),
@@ -173,7 +195,7 @@ export const breakOf = (usage: Usage, now: Date): Break | undefined => {
  * true; queued work still passes its own seat's gate.
  */
 export const quotaSpare = (
-  providers: ReadonlyArray<Usage & { readonly onBreak: Break | undefined }>,
+  providers: ReadonlyArray<Pick<Usage, "allowances"> & { readonly onBreak: Break | undefined }>,
 ): boolean => providers.some((provider) => !exhausted(provider) && provider.onBreak === undefined);
 
 /**
@@ -205,7 +227,10 @@ export const pacedSeats = (
  */
 export const walledSeats = (
   providers: ReadonlyArray<
-    Usage & { readonly rungs: ReadonlyArray<string>; readonly reviewers: ReadonlyArray<string> }
+    Pick<Usage, "allowances"> & {
+      readonly rungs: ReadonlyArray<string>;
+      readonly reviewers: ReadonlyArray<string>;
+    }
   >,
 ): PerRole<ReadonlySet<string>> => {
   const spent = providers.filter(exhausted);
@@ -338,14 +363,14 @@ export const cachedFor =
         );
   };
 
-/** When this provider next has room, or `undefined` if it already does. */
-export const freeAt = (usage: Usage): Date | undefined => {
-  const resets = usage.allowances
-    .filter((allowance) => allowance.usedPercent >= 100)
-    .map((allowance) => allowance.resetsAt)
-    .filter((at): at is Date => at !== undefined)
-    .map((at) => at.getTime());
-  return resets.length === 0 ? undefined : new Date(Math.max(...resets));
+/** The last spent window to reset, when every spent window has a known reset. */
+export const freeAt = (usage: Pick<Usage, "allowances">): Date | undefined => {
+  let latest: Date | undefined;
+  for (const { resetsAt } of usage.allowances.filter(spentWindow)) {
+    if (resetsAt === undefined) return undefined;
+    if (latest === undefined || resetsAt > latest) latest = resetsAt;
+  }
+  return latest;
 };
 
 export class QuotaError extends S.TaggedError<QuotaError>()("QuotaError", {

@@ -616,6 +616,15 @@ strictly.
   "minGapMillis": 1000,
   "staleAfterHours": 24,
   "landedWindowDays": 7,
+  // When an account counts as ahead of its clock and goes on break: over pace
+  // is usedPercent > max(elapsedPercent + marginPercent, freeSharePercent).
+  // "default" covers every account; "accounts" overrides either number for one
+  // account, keyed by the name `foreman quota` prints. Shown values are the
+  // defaults.
+  "pacing": {
+    "default": { "freeSharePercent": 10, "marginPercent": 0 },
+    "accounts": { "anthropic subscription": { "marginPercent": 5 } },
+  },
 }
 ```
 

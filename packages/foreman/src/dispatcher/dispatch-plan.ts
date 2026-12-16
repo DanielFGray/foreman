@@ -1,14 +1,23 @@
 import { Option } from "effect";
+import { NO_SEATS, seatAt } from "../agent-rung.ts";
 import { type Item } from "../records.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
 import { authoredBy, directBase, landedCommit, reviewedBy, roleAtWork } from "../lap.ts";
-import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
-import { coveredByQueue, queueFrom } from "../queue.ts";
+import {
+  dirtyHoldsOf,
+  liveAgents,
+  placementIn,
+  returnedFrom,
+  returnedWhy,
+  workspaceOf,
+} from "./placement.ts";
+import { coveredByQueue, queueFrom, unansweredEntries } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
 import { starvedBlocks } from "../starved.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
+import { idleOf, quotaFreesAt, startableIn } from "./idle.ts";
 
 /** What fill decides from: the plan, narrowed to what a dispatch turns on. */
 export type Dispatchable = ReturnType<typeof dispatchFrom>;
@@ -25,6 +34,7 @@ export const dispatchFrom = (
   observation: Observation,
   providers: ReadonlyArray<Provider>,
   failed: ReadonlyArray<readonly [string, DispatchFailure]>,
+  landingHolds: ReadonlyMap<string, string>,
 ) => {
   const {
     taking,
@@ -225,8 +235,8 @@ export const dispatchFrom = (
     ...reviewing,
   ].filter((task) => !queuedIds.has(task.id) && task.parked === undefined).length;
   const fallbackLimit = Math.max(0, policy.fallback - runningFallback);
-  const fallbackOffered =
-    ordered.length === 0 && fallbackLimit > 0 && quotaSpare(providers) ? taskList : [];
+  const spare = quotaSpare(providers);
+  const fallbackOffered = ordered.length === 0 && fallbackLimit > 0 ? taskList : [];
   const reviewingActive = active(reviewing);
   const exitGone = active(claimed).flatMap((row): ReadonlyArray<Active> => {
     const reason = gone.get(row.task.id);
@@ -269,6 +279,7 @@ export const dispatchFrom = (
     reviewing: reviewingActive,
     queue: ordered,
     fallback: fallbackOffered,
+    fallbackOnHold: !spare,
     committed,
     pipelines,
     seats,
@@ -296,6 +307,7 @@ export const dispatchFrom = (
       queue: unparked,
       fallback: fallbackUnparked,
       fallbackLimit,
+      fallbackOnHold: !spare,
       held,
       review,
       policy,
@@ -308,7 +320,29 @@ export const dispatchFrom = (
     branchHolds,
   );
 
+  const offered = ordered.length > 0 ? ordered : fallbackOffered;
+  // An outside claim has no Foreman block to advance.
+  const inFlight = [...reviewing, ...claimed.filter(({ id }) => waiting.has(id))];
+  const waitingWork = [...offered, ...inFlight];
+  const noSpare = providers.length > 0 && !spare;
+  const quotaHolds = plan.quotaHolds.filter(
+    ({ task, block, fallback }) =>
+      (!fallback || providers.length > 0) &&
+      (block === undefined || seatAt(seats, block, task, NO_SEATS, NO_SEATS)._tag === "Dispatch"),
+  );
+  const idleness = idleOf({
+    slotInUse: workers.some((worker) => liveAgents(worker) > 0),
+    startable: startableIn(plan, landingHolds),
+    offered: waitingWork.map(({ id }) => id),
+    outOfQuota: new Set(quotaHolds.map(({ task }) => task.id)),
+    unresolved: unansweredEntries(queueEntries, waitingWork, epicChains).length,
+    noSpare,
+    freesAt: () => quotaFreesAt(providers, seats, quotaHolds),
+    paused: policy.paused,
+  });
+
   return {
+    idleness,
     projects: everyProject,
     urls,
     pullRequests,

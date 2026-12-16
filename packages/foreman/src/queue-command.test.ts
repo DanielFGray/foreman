@@ -12,7 +12,7 @@ import { TrackerError } from "./errors.ts";
 import { Paths } from "./paths.ts";
 import { Records } from "./records.ts";
 import { Registry } from "./registry.ts";
-import { scratchStore, seed, seedLadder } from "./scratch-store.ts";
+import { scratchStore, seed, seedLadder, testSettingsLayer } from "./scratch-store.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-queue-command-"));
 const path = join(folder, "policy.json");
@@ -44,6 +44,7 @@ const services = (worker: boolean) =>
     Layer.provideMerge(Paths.layer),
     Layer.provideMerge(callerFleet(worker)),
     Layer.provideMerge(noQuota),
+    Layer.provideMerge(testSettingsLayer),
     Layer.provideMerge(BunServices.layer),
   );
 
@@ -75,6 +76,7 @@ const runWithUnreadable = (unreadable: string, ...args: ReadonlyArray<string>) =
           Layer.provideMerge(Paths.layer),
           Layer.provideMerge(callerFleet(false)),
           Layer.provideMerge(noQuota),
+          Layer.provideMerge(testSettingsLayer),
           Layer.provideMerge(BunServices.layer),
         ),
       ),

@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Deferred, Effect, Fiber } from "effect";
-import { HELD_ENV, STOPGAP_HELD_ENV, readQueue, withHeavySlot } from "./heavy-queue.ts";
+import { HELD_ENV, STOPGAP_HELD_ENV, readQueue, withHeavySlot as slot } from "./heavy-queue.ts";
+import { Repository } from "./repository.ts";
 import { parseCpuList, ticketName, type HeavyRunRow } from "./heavy.ts";
 import { quiet, until } from "./test-wait.ts";
 
@@ -69,6 +70,10 @@ const run = (
 /** Where in the log `name` started or ended: -1 until it has. Order is the log's, not the clock's. */
 const at = (log: ReadonlyArray<string>, name: string, kind: "start" | "end") =>
   log.findIndex((line) => line.startsWith(`${name} ${kind} `));
+
+/** `withHeavySlot` with a real Repository: the scratch runtime is no checkout, so git facts come back null. */
+const withHeavySlot = <A, E>(...args: Parameters<typeof slot<A, E>>) =>
+  slot(...args).pipe(Effect.provide(Repository.Default));
 
 const startedBy = (log: ReadonlyArray<string>, name: string) => () => at(log, name, "start") >= 0;
 const waitingBy = (log: ReadonlyArray<string>, name: string) => () =>

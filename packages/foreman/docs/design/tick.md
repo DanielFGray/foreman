@@ -159,3 +159,43 @@ schedule ride along, and the row records the task the report landed on.
 
 The same pass asks a project that keeps no `scripts/verify` for one, once, by
 filing a task labeled `setup:verify` (docs/design/checkout.md).
+
+## An idle fleet
+
+A tick whose plan starts, lands and checks nothing, with no agent holding a
+slot and the fleet not paused, finds the fleet idle (`idleOf` in
+`src/dispatcher/idle.ts`). Every live agent holds a slot, including an agent
+waiting at its prompt. A landing its last attempt held (`landingHolds`) is
+tried again each tick but lands nothing until someone acts, so it does not
+count as a landing (`startableIn`). The reason is one of three:
+
+- queue empty: no live work-queue entry, no fallback work, and no task under
+  way;
+- nothing startable: something waits and the plan starts none of it. That is a
+  live queue entry no ready task answers for (blocked, parked, failed or
+  onboarding), a queued or fallback task the plan holds back, or a task under
+  way that waits: a review held by a target error, or by a stale branch for the
+  reading alone (settle returns it to its author the same tick,
+  `docs/design/review-gate.md`), or a task between two blocks. A fallback task
+  routed to a park block counts here while all accounts are spent. When an
+  account has room, the next tick can park it for the operator;
+- eligible accounts on break or spent: quota is the only remaining gate for
+  every waiting task, or the fleet has no work and all accounts are resting or
+  spent. The plan records each step that reaches the quota gate. The dispatcher
+  checks known reset and break times with the same seat selection it uses to
+  dispatch. The row gives the first known time when a waiting step can run, or
+  the first account recovery when no work waits. A spent window with an unknown
+  reset keeps its account walled in this estimate.
+
+A claim made outside foreman waits for no block of foreman's, so it does not
+count as work under way.
+
+The dispatcher remembers when the idleness began (`idleSince` in
+`DispatcherState`) and clears it on the first reading that is not idle.
+Once it has lasted `idleGraceMinutes` (default 10), the reading carries
+`FleetState.idle` and the attention view leads with one fleet-wide `idle` row.
+The web dashboard and Herdr Foreman pane take their first complete reading as
+a baseline. They announce a new idle row or a change in its reason. The row
+label identifies the reason. The detail can change as the clock or queue moves.
+The grace starts over when the dispatcher restarts. One-shot commands have no
+idle start time.

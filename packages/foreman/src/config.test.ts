@@ -47,6 +47,26 @@ describe("settings", () => {
     expect(await loadPollInterval()).toBe(60);
   });
 
+  test("pacing defaults to today's rule, and an account overrides one number", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "foreman-config-")), "config.jsonc");
+    writeFileSync(
+      file,
+      '{ "pacing": { "accounts": { "openai subscription": { "marginPercent": 4 } } } }',
+    );
+    process.env["FOREMAN_CONFIG"] = file;
+    const paces = await Effect.gen(function* () {
+      const config = yield* Settings;
+      return [config.paceOf("anthropic subscription"), config.paceOf("openai subscription")];
+    }).pipe(
+      Effect.provide(Layer.fresh(settingsLayer).pipe(Layer.provide(Layer.fresh(Paths.layer)))),
+      Effect.runPromise,
+    );
+    expect(paces).toEqual([
+      { freeSharePercent: 10, marginPercent: 0 },
+      { freeSharePercent: 10, marginPercent: 4 },
+    ]);
+  });
+
   test("a config file that does not parse still fails", async () => {
     const file = join(mkdtempSync(join(tmpdir(), "foreman-config-")), "config.jsonc");
     writeFileSync(file, "{ not json");

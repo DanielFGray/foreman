@@ -66,6 +66,7 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     const ladder = yield* readLadder;
     const reviewers = yield* readReviewers;
     const quota = yield* Quota;
+    const settings = yield* Settings;
 
     const rungsOf = (account: string) => rungsOn(ladder, account);
 
@@ -86,14 +87,14 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     );
 
     if (json) {
-      yield* Console.log(quotaJson(readings, rungsOf));
+      yield* Console.log(quotaJson(readings, rungsOf, settings.paceOf));
       return;
     }
 
     for (const reading of readings) {
       if (reading._tag === "usage") {
         const resets = freeAt(reading.usage);
-        const onBreak = breakOf(reading.usage, new Date());
+        const onBreak = breakOf(reading.usage, new Date(), settings.paceOf(reading.usage.account));
         const width = Math.max(...reading.usage.allowances.map((one) => one.window.length));
         yield* Console.log(
           [
@@ -158,14 +159,19 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     doctorCommand,
     Command.provide(
       ladderCommand,
-      Registry.layerSql.pipe(Layer.provideMerge(Runs.layer), Layer.provide(Logins.layer)),
+      Layer.mergeAll(Registry.layerSql, settingsLayer).pipe(
+        Layer.provideMerge(Runs.layer),
+        Layer.provide(Logins.layer),
+      ),
     ),
     Command.provide(modelsCommand, Registry.layer),
     Command.provide(reviewersCommand, Registry.layer),
     Command.provide(statsCommand, storeServices),
     Command.provide(
       queueCommand,
-      Layer.mergeAll(quotaOn(Quota.Default), HcFleet).pipe(Layer.provideMerge(storeServices)),
+      Layer.mergeAll(quotaOn(Quota.Default), HcFleet, settingsLayer).pipe(
+        Layer.provideMerge(storeServices),
+      ),
     ),
     Command.provide(showCommand, storeServices),
     Command.provide(logCommand, storeServices),
@@ -175,7 +181,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(policyCommand, Layer.merge(storeServices, HcFleet)),
     projectCommand,
     pluginsCommand,
-    heavyCommand,
+    Command.provide(heavyCommand, Repository.Default),
     testRunCommand,
     intakeCommand,
     Command.provide(scheduleCommand, HcFleet),

@@ -25,6 +25,7 @@ import {
   type TrialMedian,
 } from "./model-advice.ts";
 import { loadCatalog, lookupRates, type LoadedCatalog } from "./model-advice-catalog.ts";
+import { Settings } from "./config.ts";
 import { Quota, type Usage } from "./quota.ts";
 import { readLadder, storeStep } from "./registry.ts";
 import { RegistryError } from "./errors.ts";
@@ -95,6 +96,7 @@ export const runSuggest = (rawOptions: unknown) =>
       ),
     );
 
+    const settings = yield* Settings;
     const ladder = yield* readLadder;
     const rows = yield* readCandidates(ladder);
     const floor = yield* resolveFloor(options.after, ladder);
@@ -136,6 +138,7 @@ export const runSuggest = (rawOptions: unknown) =>
         (provider) => usageIn(readingOf(provider)),
         starts,
         now,
+        settings.paceOf,
       ),
     );
 

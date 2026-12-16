@@ -14,7 +14,7 @@ import {
   accountsOf,
   rungsOn,
 } from "./ladder.ts";
-import type { Allowance, Usage } from "./quota.ts";
+import type { Allowance, Pace, Usage } from "./quota.ts";
 import { accountView, AccountView, spendsName, Spends } from "./account.ts";
 import { breakOf, exhausted, freeAt, pacedSeats, walledSeats } from "./quota.ts";
 
@@ -611,6 +611,7 @@ export const ladderChoice = (
   usageOf: (account: string) => Option.Option<Usage>,
   lastStarts: LastStarts,
   now: Date,
+  paceOf: (account: string) => Pace,
 ): Choice => {
   const providers = accountsOf(ladder)
     .map(spendsName)
@@ -622,7 +623,7 @@ export const ladderChoice = (
             ...usage,
             rungs: rungsOn(ladder, provider),
             reviewers: [],
-            onBreak: breakOf(usage, now),
+            onBreak: breakOf(usage, now, paceOf(provider)),
           },
         ],
       }),

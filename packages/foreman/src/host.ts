@@ -93,9 +93,12 @@ export const storeServices = Layer.mergeAll(Records.layer, settingsLayer, Regist
  * What `foreman intake` needs: the store's registry, the quota reading that
  * refuses a held rung, the multiplexer and the instructions.
  */
-export const intakeServices = Layer.mergeAll(quotaOn(Quota.Default), HcFleet, Prompts.Default).pipe(
-  Layer.provideMerge(storeServices),
-);
+export const intakeServices = Layer.mergeAll(
+  quotaOn(Quota.Default),
+  HcFleet,
+  Prompts.Default,
+  settingsLayer,
+).pipe(Layer.provideMerge(storeServices));
 
 /**
  * Services the UI server's handlers need for the life of serve. No long-lived
@@ -180,6 +183,7 @@ export const queueOf = (project: Option.Option<string>) =>
 export const breakNotes = Effect.gen(function* () {
   const ladder = yield* readLadder;
   const quota = yield* Quota;
+  const settings = yield* Settings;
   const now = new Date();
   const accounts = yield* Effect.forEach(
     accountsOf(ladder),
@@ -189,7 +193,7 @@ export const breakNotes = Effect.gen(function* () {
           ...usage,
           rungs: rungsOn(ladder, usage.account),
           reviewers: [],
-          onBreak: breakOf(usage, now),
+          onBreak: breakOf(usage, now, settings.paceOf(usage.account)),
         })),
         Effect.option,
       ),

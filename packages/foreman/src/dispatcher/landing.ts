@@ -510,6 +510,7 @@ export const makeLanding = Effect.gen(function* () {
             ? Effect.succeed(false)
             : reuseGreen({ argv: [project.verify], cwd: proving, label: `${task.id} land` }).pipe(
                 Effect.provide(store),
+                Effect.provideService(Repository, repository),
                 Effect.tap((reused) =>
                   reused === undefined
                     ? Effect.void

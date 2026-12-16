@@ -34,10 +34,18 @@ import {
   accountsOf,
   rungsOn,
 } from "./ladder.ts";
-import { breakOf, pacedSeats, Quota, QuotaError, type Usage, walledSeats } from "./quota.ts";
+import {
+  breakOf,
+  DEFAULT_PACE,
+  pacedSeats,
+  Quota,
+  QuotaError,
+  type Usage,
+  walledSeats,
+} from "./quota.ts";
 import { Registry } from "./registry.ts";
 import { RegistryError } from "./errors.ts";
-import { seed, spendsUnder, testLoginsLayer } from "./scratch-store.ts";
+import { seed, spendsUnder, testLoginsLayer, testSettingsLayer } from "./scratch-store.ts";
 import { spendsAccount, spendsName, unread, type Spends } from "./account.ts";
 import { connectionAt, Runs } from "tasks";
 import { SqlClient } from "effect/sql";
@@ -291,7 +299,7 @@ const suggested = (
           usage: found,
         })),
       ),
-    ladderChoice(ladder, failures, usageOf, starts, NOW),
+    ladderChoice(ladder, failures, usageOf, starts, NOW, () => DEFAULT_PACE),
   );
 };
 
@@ -312,7 +320,7 @@ const dispatched = (
             spends,
             rungs: rungsOn(ladder, spendsName(spends)),
             reviewers: [],
-            onBreak: breakOf(found, NOW),
+            onBreak: breakOf(found, NOW, DEFAULT_PACE),
           },
         ];
   });
@@ -839,7 +847,11 @@ describe("runSuggest I/O boundary", () => {
         cacheWriteTokens: Option.some(0),
         outputTokens: Option.some(50),
         size: Option.some(2),
-      }).pipe(Effect.provide(Layer.mergeAll(quotaLayerFor(spent), catalogLayer, storeLayer))),
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(quotaLayerFor(spent), catalogLayer, storeLayer, testSettingsLayer),
+        ),
+      ),
     );
 
     const decoded = S.decodeUnknownSync(S.fromJsonString(AdviceJsonReport))(text);
@@ -887,6 +899,7 @@ describe("runSuggest I/O boundary", () => {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
+            testSettingsLayer,
             quotaLayerFor(
               new Map([
                 [
@@ -1005,6 +1018,7 @@ describe("runSuggest I/O boundary", () => {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
+            testSettingsLayer,
             quotaLayerFor(
               new Map([
                 [

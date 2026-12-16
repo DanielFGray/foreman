@@ -139,9 +139,14 @@ the ordinary rung is chosen again once the account resets.
   expired token — is `permanent`, and is never logged; only a transient failure
   is worth a line (the same rule as for an unread login).
 - **An account ahead of its clock is on break.** A window is over pace when
-  `usedPercent > max(elapsedPercent, 10)`, with the elapsed share counted from
-  the window's start: the first 10% of an allowance is free, and after that
-  pace applies from the start. Every window the provider reports counts
+  `usedPercent > max(elapsedPercent + marginPercent, freeSharePercent)`, with
+  the elapsed share counted from the window's start: the first
+  `freeSharePercent` of an allowance is free, and after that pace applies from
+  the start, with `marginPercent` points of slack. The defaults are 10 and 0.
+  Both are the `pacing` setting in the config file: `pacing.default` covers
+  every account, and `pacing.accounts` overrides either number for one account,
+  keyed by its name (`anthropic subscription`). The margin moves only the start
+  of a break: a break still ends when the clock catches the spend. Every window the provider reports counts
   (`five_hour` and `seven_day`), and the reading is the whole account, so the
   operator's own sessions count too. An account with an over-pace window is on
   break until the latest end over those windows, and a window's end is derived:
@@ -158,7 +163,7 @@ the ordinary rung is chosen again once the account resets.
   An unreadable account has no break unless its last readable break is still
   active; that break remains in force until its own end. The break is read once
   per tick with the allowances (`breakOf`, `pacedSeats` in
-  `src/quota.ts`; `Provider.onBreak`) and passed like `walled`. It is
+  `src/quota.ts`; `Provider.onBreak`; the pace comes from `Settings.paceOf`) and passed like `walled`. It is
   published on each account (`onBreak`), the quota column shows "on break
   until <time>" with the windows behind it, and `foreman queue` prints the
   line when the break holds the next author back.
