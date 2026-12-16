@@ -12,10 +12,10 @@ export const recordHeavyRun = (row: HeavyRunRow) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`INSERT INTO heavy_runs (started_at, ended_at, exit_code, wall_minutes, waited_minutes,
-      peak_bytes, cwd, project, task, command, label, tree, reused)
+      peak_bytes, cwd, project, task, command, label, tree, prefix, reused)
       VALUES (${row.startedAt}, ${row.endedAt}, ${row.exitCode}, ${row.wallMinutes}, ${row.waitedMinutes},
       ${row.peakBytes}, ${row.cwd}, ${row.project}, ${row.task}, ${row.command}, ${row.label},
-      ${row.tree}, ${row.reused ? 1 : 0})`;
+      ${row.tree}, ${row.prefix}, ${row.reused ? 1 : 0})`;
   });
 
 /**
@@ -38,6 +38,7 @@ export const recentHeavyRuns = (perCommand = 20) =>
       command: string;
       label: string | null;
       tree: string | null;
+      prefix: string | null;
       reused: number;
     }>`SELECT * FROM (
         SELECT *, row_number() OVER (PARTITION BY command ORDER BY ended_at DESC) AS n
@@ -56,25 +57,28 @@ export const recentHeavyRuns = (perCommand = 20) =>
       command: row.command,
       label: row.label,
       tree: row.tree,
+      prefix: row.prefix,
       reused: row.reused !== 0,
     }));
   });
 
 /**
  * The last run of `commands` (spellings of one command) on `tree` in
- * `project`, or undefined. Reuses are skipped, so a reuse never stands in for
- * the run it copied.
+ * `project`, run in `prefix` of its checkout, or undefined. Reuses are
+ * skipped, so a reuse never stands in for the run it copied. A row with no
+ * prefix never matches.
  */
 export const lastRunOnTree = (
   project: string | null,
   commands: ReadonlyArray<string>,
   tree: string,
+  prefix: string,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{ ended_at: string; exit_code: number; cwd: string }>`
       SELECT ended_at, exit_code, cwd FROM heavy_runs
-      WHERE tree = ${tree} AND reused = 0 AND ${sql.in("command", commands)}
+      WHERE tree = ${tree} AND prefix = ${prefix} AND reused = 0 AND ${sql.in("command", commands)}
         AND project IS ${project}
       ORDER BY ended_at DESC, id DESC LIMIT 1`;
     const last = rows[0];

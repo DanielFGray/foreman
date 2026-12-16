@@ -345,6 +345,16 @@ export const MIGRATIONS = Migrator.fromRecord({
   // slices and success rate. `run_identity` leaves it out, as it leaves checks,
   // and the views are rebuilt around it.
   "0022_rounds_are_no_slices": withViewsRebuilt(Effect.void),
+  // A heavy run names its directory within the checkout (`git rev-parse --show-prefix`): one tree holds many packages, and a green run of a command in one is no evidence for the same command in another. A row without it never matches a reuse.
+  "0023_heavy_run_prefix": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const columns = yield* sql.unsafe<{ name: string }>(
+      `SELECT name FROM pragma_table_info('heavy_runs')`,
+    );
+    if (!columns.some((column) => column.name === "prefix")) {
+      yield* sql.unsafe(`ALTER TABLE heavy_runs ADD COLUMN prefix TEXT`);
+    }
+  }),
 });
 
 /**

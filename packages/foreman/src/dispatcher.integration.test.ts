@@ -792,6 +792,8 @@ class World {
         this.removedDetached.push(path);
         return true;
       }),
+    treeOf: () => Effect.succeed(undefined),
+    heavyFacts: () => Effect.succeed({ project: null, task: null, prefix: null }),
     addWorktree: () => Effect.die("unused"),
     removeWorktree: () => Effect.die("unused"),
     restoreBranch: () => Effect.die("unused"),
