@@ -1,7 +1,7 @@
 // A project's summary card (`cardOf` in `card.js`): header, one line of counts
 // per busy step, then terminals, attention, flow and power. Every project's
-// card has this one shape. A card is CARD_WIDTH wide at zoom 1 so cards wrap
-// into a grid.
+// card has this one shape. On the floor overview a card is as wide as the
+// floor's columns (`width`), at least CARD_WIDTH at zoom 1.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { card, iconButton, tag } from "./parts.js";
@@ -16,13 +16,13 @@ const STATE_ORDER = ["blocked", "running", "waiting", "parked", "ended", "idle",
 // elements the floor builds: `badge`, `hands` (the terminal chips, ending in
 // the start button), `alert` (each or null); `colour(t, state)` is a token
 // state's colour; `dim` fades the card.
-export const cardView = (t, data, z, { on, parts, colour, dim, mode, task }) => {
+export const cardView = (t, data, z, { on, parts, colour, dim, mode, task, width }) => {
   const id = data.project;
   return card(t, `card-${id}`)
     .flex()
     .flex_col()
     .flex_none()
-    .when(mode === "overview", (el) => el.w(CARD_WIDTH * z))
+    .when(mode === "overview", (el) => el.w(width))
     .when(mode !== "overview", (el) => el.w_full())
     .gap(6 * z)
     .p(8 * z)

@@ -17,9 +17,16 @@ export const LANE_NAMES = {
   landed: "landed",
 };
 
-export const floorOrder = (factory) => {
-  const ordered = [...factory.boxes].sort((a, b) => a.column - b.column || a.row - b.row);
-  return [...ordered.filter((box) => !isIdle(box)), ...ordered.filter(isIdle)];
+// The cards in floor order: those `saved` names (the operator's order,
+// foreman's `FloorLayout.order`) first, in that order; then the busy projects
+// by column then row, then the idle ones.
+export const floorOrder = (factory, saved = []) => {
+  const named = new Map(factory.boxes.map((box) => [box.project, box]));
+  const first = saved.flatMap((project) => (named.has(project) ? [named.get(project)] : []));
+  const ordered = [...factory.boxes]
+    .filter((box) => !saved.includes(box.project))
+    .sort((a, b) => a.column - b.column || a.row - b.row);
+  return [...first, ...ordered.filter((box) => !isIdle(box)), ...ordered.filter(isIdle)];
 };
 
 // The terminals that are not a task's agent, grouped by project. A space

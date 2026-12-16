@@ -12,7 +12,9 @@
 // standing, such as the cards the operator placed) that shares any of its
 // width, so the packed cards fill the room beside them.
 export const masonry = (sizes, width, gap, column, obstacles = []) => {
-  const count = Math.max(1, Math.floor((width + gap) / (column + gap)));
+  // Columns widened to fill `width` (`columnsOf`) divide it exactly; the
+  // tolerance keeps rounding from dropping one of them.
+  const count = Math.max(1, Math.floor((width + gap) / (column + gap) + 1e-6));
   const heights = Array.from({ length: count }, (_, c) => {
     const left = c * (column + gap);
     return obstacles
