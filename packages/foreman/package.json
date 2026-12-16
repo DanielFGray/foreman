@@ -71,12 +71,14 @@
   },
   "devDependencies": {
     "@effect/tsgo": "0.63.0",
+    "@effect/vitest": "4.2.0",
     "@types/bun": "^1.3.14",
     "foreman-herdr": "workspace:*",
     "oxfmt": "^0.63.0",
     "oxlint": "1.90.0",
     "oxlint-tsgolint": "7.0.2005",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
   },
   "peerDependencies": {
     "typescript": "^7.0.2"
