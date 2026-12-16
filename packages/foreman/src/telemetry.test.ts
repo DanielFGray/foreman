@@ -1,3 +1,4 @@
+import { DEFAULT_PACE } from "./quota.ts";
 import { describe, expect, test } from "bun:test";
 import { Effect, Layer } from "effect";
 import { Settings } from "./config.ts";
@@ -23,6 +24,7 @@ const settingsWith = (otlpEndpoint: string) =>
     idleGrace: 10,
     landedWindow: 7,
     attemptsPerLevel: 2,
+    paceOf: () => DEFAULT_PACE,
   });
 
 const withTelemetry = <A>(endpoint: string, work: Effect.Effect<A>) =>

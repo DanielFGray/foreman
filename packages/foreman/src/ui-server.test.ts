@@ -1,3 +1,4 @@
+import { DEFAULT_PACE } from "./quota.ts";
 import { ModelCatalog } from "./model-candidates.ts";
 import { SqlClient } from "effect/sql";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
@@ -153,6 +154,7 @@ const testSettings = Layer.succeed(
     idleGrace: 10,
     landedWindow: 7,
     attemptsPerLevel: 2,
+    paceOf: () => DEFAULT_PACE,
   }),
 );
 

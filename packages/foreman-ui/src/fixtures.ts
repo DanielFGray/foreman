@@ -12,6 +12,7 @@ import { EMPTY_FLEET } from "../../foreman/src/dispatcher/index.ts";
 import { Fleet, type Worker } from "../../foreman/src/fleet.ts";
 import { FleetError } from "../../foreman/src/errors.ts";
 import { Settings } from "../../foreman/src/config.ts";
+import { DEFAULT_PACE } from "../../foreman/src/quota.ts";
 import { publishedOf } from "../../foreman/src/published.ts";
 import type { Published, PublishedRow } from "foreman/published-schema";
 import { Records } from "../../foreman/src/records.ts";
@@ -133,6 +134,7 @@ const testSettings = Layer.succeed(
     idleGrace: 10,
     landedWindow: 7,
     attemptsPerLevel: 2,
+    paceOf: () => DEFAULT_PACE,
   }),
 );
 

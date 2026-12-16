@@ -1,3 +1,4 @@
+import { DEFAULT_PACE } from "./quota.ts";
 import { ModelCatalog } from "./model-candidates.ts";
 import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -314,6 +315,7 @@ describe("UI server beside supervise", () => {
             idleGrace: 10,
             landedWindow: 7,
             attemptsPerLevel: 2,
+            paceOf: () => DEFAULT_PACE,
           }),
         ),
         Repository.Default,

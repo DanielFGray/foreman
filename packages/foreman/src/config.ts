@@ -1,5 +1,6 @@
 import { Context, Effect, Layer, Schema } from "effect";
 import { Paths } from "./paths.ts";
+import { DEFAULT_PACE, type Pace } from "./quota.ts";
 
 /** Everything foreman needs to know before it can dispatch anything. */
 export class Settings extends Context.Service<Settings, SettingsShape>()("Settings") {}
@@ -55,6 +56,7 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
       idleGrace: raw.idleGraceMinutes,
       landedWindow: raw.landedWindowDays,
       attemptsPerLevel: raw.attemptsPerLevel,
+      paceOf: (account) => ({ ...raw.pacing.default, ...raw.pacing.accounts[account] }),
     });
   },
 );
@@ -100,10 +102,29 @@ interface SettingsShape {
    * immediately, so it spends none of this budget.
    */
   readonly attemptsPerLevel: number;
+
+  /** The pace of the account named `account` (`spendsName`): its own settings over the defaults. */
+  readonly paceOf: (account: string) => Pace;
 }
 
 /** A number above zero. */
 const Positive = Schema.Number.check(Schema.isGreaterThan(0));
+
+/** A percent of a window, 0 to 100. */
+const Percent = Schema.Finite.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(100),
+);
+
+/** Pace settings as the file spells them: each number optional, the default filling the rest. */
+const PaceFile = Schema.Struct({
+  freeSharePercent: Percent.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PACE.freeSharePercent)),
+  ),
+  marginPercent: Percent.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PACE.marginPercent)),
+  ),
+});
 
 const ConfigFile = Schema.Struct({
   /** The safety poll: a tick this often even when no change signal arrived. */
@@ -173,6 +194,21 @@ const ConfigFile = Schema.Struct({
    * limit, so the dispatcher bounds the column by this window instead.
    */
   landedWindowDays: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(7))),
+
+  /**
+   * When an account counts as ahead of its clock (docs/design/accounts.md).
+   *
+   * A window is over pace when `usedPercent > max(elapsedPercent +
+   * marginPercent, freeSharePercent)`. `default` applies to every account;
+   * `accounts` overrides either number for one account, keyed by its name as
+   * `foreman quota` prints it (`anthropic subscription`).
+   */
+  pacing: Schema.Struct({
+    default: PaceFile.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+    accounts: Schema.Record(Schema.String, PaceFile).pipe(
+      Schema.withDecodingDefault(Effect.succeed({})),
+    ),
+  }).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 
 export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError", {
