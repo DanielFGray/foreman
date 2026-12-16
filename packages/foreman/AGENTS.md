@@ -30,32 +30,9 @@ Proven live: the author → review → merge pipeline end to end. The rig is in
 
 ## Where the design is
 
-Read the record before you change the part it covers.
-
-- The world, the operator's files and projects: `docs/design/state.md`.
-- The tick, the wake queue and schedules: `docs/design/tick.md`.
-- Policy scopes and what a started task runs: `docs/design/policy-scopes.md`.
-- Pipelines, exits and placement: `docs/pipeline-engine.md`, `docs/agent-exits.md`.
-- Run and task state: `docs/task-and-run-machines.md`, `docs/design/run-ledger.md`.
-- Workers: roster, vanish, stall, settle: `docs/design/workers.md`.
-- The operator's checkout, onboarding, worktree setup: `docs/design/checkout.md`.
-- Workspace blocks: `docs/workspace-blocks.md`.
-- The task list, work queue, fallback and score: `docs/design/queue.md`.
-- The ladder and the registry: `docs/design/ladder.md`.
-- Accounts and the allowance gate: `docs/design/accounts.md`.
-- The review gate: `docs/design/review-gate.md`.
-- Landing and the proving ground: `docs/design/landing.md`.
-- Branches and the sweep: `docs/design/branches.md`.
-- Ports and where to change foreman: `docs/design/ports.md`.
-- Front ends, views and actions: `docs/design/front-ends.md`, `docs/web-ui.md`,
-  `docs/factory.md`, `docs/attention.md`.
-- The canvas: plugins in `docs/design/plugins.md`, panels in `docs/design/panels.md`.
-- Command and composite blocks: `docs/command-blocks.md`, `docs/composite-blocks.md`.
-- Trackers: `docs/issue-trackers.md`. Heavy runs: `docs/heavy.md`.
-- Events: `docs/design/events.md`, `docs/design/reactive-dispatcher.md`.
-- Harnesses and agent rules: `docs/design/harness-integrations.md`.
-
-When you change a behaviour, edit the record that holds it. Do not copy it here.
+`docs/design/README.md` indexes the design records. Read the record before you
+change the part it covers. When you change a behaviour, edit the record that
+holds it.
 
 ## Where things live
 
@@ -153,5 +130,5 @@ When you change a behaviour, edit the record that holds it. Do not copy it here.
 - Keep `Records` and `Repository` as they are: the runs and git are how foreman
   knows what happened, whatever the workflow.
 - A new canvas feature is a plugin, not core GDScript (`docs/design/plugins.md`).
-- Design goes in `docs/design/<topic>.md`. This file holds only how to work in the
-  repo, with one-line pointers.
+- Design goes in `docs/design/<topic>.md`, with a line in `docs/design/README.md`.
+  This file holds only how to work in the repo.
