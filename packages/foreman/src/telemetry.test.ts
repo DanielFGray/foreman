@@ -1,5 +1,5 @@
 import { DEFAULT_PACE } from "./quota.ts";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { Effect, Layer } from "effect";
 import { Settings } from "./config.ts";
 import { telemetry } from "./telemetry.ts";

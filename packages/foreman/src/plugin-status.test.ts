@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { Effect } from "effect";
 import { statusLine } from "./plugins-command.ts";
 import { fetchPluginStatus } from "./plugin-status.ts";

@@ -1,5 +1,5 @@
 import { PROTECTION_VERDICT } from "./protected-hold.ts";
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "@effect/vitest";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "@effect/vitest"
 import { Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { Linear, linearApi } from "./linear.ts";

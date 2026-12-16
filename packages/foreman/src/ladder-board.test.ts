@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "@effect/vitest"
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Layer, Option } from "effect";

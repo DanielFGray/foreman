@@ -1,6 +1,6 @@
 import { DEFAULT_PACE } from "./quota.ts";
 import { ModelCatalog } from "./model-candidates.ts";
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test } from "@effect/vitest"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

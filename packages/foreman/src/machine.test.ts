@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { Effect, FileSystem, Option, PlatformError, Sink, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import type { LiveTerminal } from "./fleet.ts";

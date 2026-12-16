@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { Effect, Layer, Option } from "effect";
 import { Linear, LinearError, type LinearRate } from "./linear.ts";
 import { checkPlace, linearTracker, type IssueNode, type WorkflowState } from "./linear-tracker.ts";

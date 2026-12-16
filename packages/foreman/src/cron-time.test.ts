@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "@effect/vitest"
 import { isCron, matches, parseCron, slotAtOrBefore } from "./cron-time.ts";
 
 const at = (text: string) => new Date(text);

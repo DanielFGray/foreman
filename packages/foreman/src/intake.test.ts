@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { INTAKE, intakeLaunch, intakePlan, intakePrompt, workersOf } from "./hc.ts";
 import { heldDetail, intakeSeatOf, startSeat } from "./intake-command.ts";
 import { Effect, Exit } from "effect";

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "@effect/vitest"
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option, Schema as S } from "effect";
 import { Fleet } from "./fleet.ts";

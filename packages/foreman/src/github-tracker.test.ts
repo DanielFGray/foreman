@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { Duration, Effect, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
 import type { GhResult } from "./github.ts";

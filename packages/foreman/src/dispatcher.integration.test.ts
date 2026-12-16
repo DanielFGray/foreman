@@ -1,5 +1,5 @@
 import { protectedHoldOf } from "./protected-hold.ts";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

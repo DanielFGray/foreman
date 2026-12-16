@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { existsSync, lstatSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 

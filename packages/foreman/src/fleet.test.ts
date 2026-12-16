@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { Effect } from "effect";
 import { type WaitStep, untilDone } from "./fleet.ts";
 

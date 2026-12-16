@@ -1,7 +1,7 @@
 import { DEFAULT_PACE } from "./quota.ts";
 import { ModelCatalog } from "./model-candidates.ts";
 import { SqlClient } from "effect/sql";
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "@effect/vitest"
 import { BunServices, BunSocket } from "@effect/platform-bun";
 import {
   ConfigProvider,

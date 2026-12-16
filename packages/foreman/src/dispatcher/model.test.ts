@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { noAuthorBlock, notAuthored } from "./model.ts";
 
 describe("why a hand dispatch finds no author block", () => {

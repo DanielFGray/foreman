@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { Option } from "effect";
 import { Item } from "tasks";
 import { type GraphWorld, graphReport, placeGraph } from "./pipeline-graph.ts";

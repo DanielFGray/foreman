@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { Effect, Schema as S } from "effect";
 import { HEAVY } from "foreman-herdr/heavy-fixture";
 import { recentHeavyRuns, recordHeavyRun } from "./heavy-records.ts";

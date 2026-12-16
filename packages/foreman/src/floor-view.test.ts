@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import type { FactoryBox, FactoryToken } from "./factory-view.ts";
 import { FLOOR_PAD, projectFloor } from "./floor-view.ts";
 import type { DrawingView } from "./pipeline-view.ts";

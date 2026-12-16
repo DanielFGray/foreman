@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { Effect, Option } from "effect";
 import { Item as TaskItem, type RunRecord } from "tasks";
 import { runTitles } from "./run-titles.ts";

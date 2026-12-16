@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { sendable, uiSerialization } from "./ui-serialization.ts";
 
 const LONE_LEAD = "\ud83d";

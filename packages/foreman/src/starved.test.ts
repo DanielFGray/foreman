@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { spendsAccount, spendsName } from "./account.ts";
 import type { Ladder, Rung } from "./ladder.ts";
 import type { AgentNode } from "./pipeline.ts";

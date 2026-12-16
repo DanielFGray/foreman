@@ -1,5 +1,5 @@
 import { world } from "./scratch-demo-world.ts";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "@effect/vitest"
 import { Effect, Layer, Option } from "effect";
 import { connectionAt } from "tasks";
 import { idleFleet } from "./idle-fleet.ts";

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { Effect, Option, Schema as S } from "effect";
 import type { Item } from "tasks";
 import { blockedTasks, factoryOf, hudOf, sameFactory, type BlockedTask } from "./factory.ts";

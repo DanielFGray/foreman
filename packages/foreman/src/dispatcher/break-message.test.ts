@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest"
 import { spendsAccount } from "../account.ts";
 import { breakEndFor, noSeat, type Provider } from "./model.ts";
 
