@@ -5016,56 +5016,66 @@ describe("a route's workspace blocks", () => {
     expect(world.spawned).toEqual([[first.id, "author"]]);
   });
 
-  /** Answers the task's `intervene` row as the command and dashboard do. */
-  const intervene = (world: World, id: string, how: "continue" | "diagnose" | "review") =>
+  /** Answers the task's `intervene` row with diagnose, as the command and the dashboard do. */
+  const diagnose = (world: World, id: string) =>
     Effect.runPromise(
       Dispatcher.use((dispatcher) =>
         Effect.gen(function* () {
           yield* dispatcher.read;
           const row = rowFor(yield* SubscriptionRef.get(dispatcher.state), id, "intervene");
           if (row === undefined) return yield* Effect.die(`no row of ${id} takes intervene`);
-          const action = performIntervene(dispatcher, row, how, "cheap");
+          const action = performIntervene(dispatcher, row, "diagnose", "cheap");
           if (action === undefined) return yield* Effect.die(`no intervention for ${id}`);
           return yield* action;
         }),
       ).pipe(Effect.provide(layerFor(world))),
     );
 
-  const diagnose = (world: World, id: string) => intervene(world, id, "diagnose");
+  test.each([
+    ["continue", "continue", "author"],
+    ["diagnose", "diagnose", "author"],
+    ["review of uncommitted work", "review", "author"],
+    ["review of committed work", "review", "review"],
+  ] as const)(
+    "foreman intervene %s refuses a full fleet and can replace its own live pane over capacity",
+    async (_name, how, role) => {
+      usePolicy({ slots: 1, fallback: 0 });
+      const committed = role === "review";
+      const task = item("ts-intervene", "in_progress", [], "test", [
+        committed ? authorDone("cheap", "c1") : authorRun("cheap"),
+      ]);
+      const other = item("ts-intervene-other", "in_progress", [], "test", [authorRun("cheap")]);
+      const world = new World(task, other);
+      world.workers.set(other.id, worker(other.id, "author", "working"));
+      if (committed) {
+        onBranch(world, task.id)();
+      } else {
+        const worktree = directoryFor("test", task.id);
+        world.linkedWorktrees.set(worktree, `foreman/${task.id}`);
+        world.dirty.add(worktree);
+      }
 
-  test("intervene needs a free slot when it adds an agent, but can replace a live pane over capacity", async () => {
-    draw(EXAMPLE_PIPELINES.worktree.nodes);
-    usePolicy({ slots: 1, fallback: 0 });
-    const waiting = item("ts-intervene-waiting", "in_progress", [], "test", [authorRun("cheap")]);
-    const other = item("ts-intervene-other", "in_progress", [], "test", [authorRun("cheap")]);
-    const full = new World(waiting, other);
-    full.workers.set(other.id, worker(other.id, "author", "working"));
+      const cli = Command.make("foreman").pipe(
+        Command.withSubcommands(subcommands(layerFor(world))),
+      );
+      const args = ["intervene", task.id, "--how", how, ...(committed ? [] : ["--rung", "cheap"])];
+      const run = () =>
+        Effect.runPromise(
+          Command.runWith(cli, { version: "test" })(args).pipe(Effect.provide(BunServices.layer)),
+        );
 
-    for (const how of ["continue", "diagnose", "review"] as const) {
-      await expect(intervene(full, waiting.id, how)).rejects.toThrow("no free slot");
-    }
-    expect(full.spawned).toEqual([]);
+      await expect(run()).rejects.toThrow(
+        "no free slot: 1 live agent is running and the policy allows 1",
+      );
+      expect(world.spawned).toEqual([]);
+      expect(world.stopped).toEqual([]);
 
-    for (const how of ["continue", "diagnose", "review"] as const) {
-      const task =
-        how === "review"
-          ? item("ts-intervene-review", "in_progress", [], "test", [authorDone("cheap", "c1")])
-          : item(`ts-intervene-${how}`, "in_progress", [], "test", [authorRun("cheap")]);
-      const replacing = new World(task, other);
-      replacing.branches.set(`foreman/${task.id}`, {
-        branch: `foreman/${task.id}`,
-        merged: false,
-        empty: false,
-        stale: undefined,
-        tip: "c1",
-      });
-      replacing.workers.set(task.id, worker(task.id, "author", "working"));
-      replacing.workers.set(other.id, worker(other.id, "author", "working"));
-
-      await intervene(replacing, task.id, how);
-      expect(replacing.spawned).toEqual([[task.id, how === "review" ? "review" : "author"]]);
-    }
-  });
+      world.workers.set(task.id, worker(task.id, "author", "working"));
+      await run();
+      expect(world.stopped).toEqual([[task.id, "author"]]);
+      expect(world.spawned).toEqual([[task.id, role]]);
+    },
+  );
 
   test("branch only: a claimed task with no worker is resumable only while the checkout holds its edits", async () => {
     draw(BRANCH_ONLY);
