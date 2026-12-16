@@ -321,6 +321,8 @@ export const ProjectRemove = Rpc.make("ProjectRemove", {
  * except for a review, the rung.
  */
 export const RowAction = S.Union([
+  S.TaggedStruct("approve", { hold: S.String }),
+  S.TaggedStruct("return", { hold: S.String }),
   S.TaggedStruct("complete", { reason: S.String }),
   S.TaggedStruct("kill", { reason: S.OptionFromOptional(S.String) }),
   S.TaggedStruct("intervene", {

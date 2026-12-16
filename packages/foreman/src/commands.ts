@@ -1,3 +1,4 @@
+import { protectedHoldOf } from "./protected-hold.ts";
 import { Argument, Command, Flag } from "effect/cli";
 import {
   Clock,
@@ -16,6 +17,7 @@ import {
   performClose,
   performComplete,
   performDescend,
+  performProtectionDecision,
   performFocus,
   performIntervene,
   performKill,
@@ -211,6 +213,15 @@ export const taskIntervene = (input: {
     performIntervene(dispatcher, row, input.how, Option.getOrUndefined(input.rung)),
   );
 
+export const taskProtectionDecision = (input: {
+  readonly id: string;
+  readonly decision: "approve" | "return";
+  readonly hold: string;
+}) =>
+  runAction(input.decision, input.id, (dispatcher, row) =>
+    performProtectionDecision(dispatcher, row, input.decision, input.hold),
+  );
+
 /** Take back the last recorded failure, moving the task one rung down. */
 export const taskDescend = (input: { readonly id: string }) =>
   runAction("descend", input.id, performDescend);
@@ -297,6 +308,23 @@ const actionCommand = <E>(action: Action, services: Services<E>) => {
       return keyOnly(taskTakeOver);
     case "focus":
       return keyOnly(taskFocus);
+    case "approve":
+    case "return":
+      return finish(
+        Command.make(
+          commandName(action),
+          {
+            id,
+            hold: Flag.String("hold").pipe(
+              Flag.withDescription("The identifier in the attention row"),
+            ),
+          },
+          (args) =>
+            taskProtectionDecision({ ...args, decision: action }).pipe(
+              Effect.andThen(printDone(action, args.id)),
+            ),
+        ),
+      );
     case "descend":
       return keyOnly(taskDescend);
     case "unassign":
@@ -351,7 +379,11 @@ export const dispatchQueued = Effect.fn("dispatchQueued")(function* (
  * operator to `foreman queue -p`, which lists the task.
  */
 export const notQueued = (id: string, state: Pick<FleetState, "projects" | "yours">): string => {
-  if (state.yours.some((parked) => parked.id === id))
+  const parked = state.yours.find((task) => task.id === id);
+  if (protectedHoldOf(parked?.parked) !== undefined) {
+    return `${id} has protected changes waiting for a decision. See foreman status.`;
+  }
+  if (parked !== undefined)
     return `${id} is parked for you: write the decision into the task, then foreman descend ${id}`;
   const taking = state.projects
     .filter((project) => !project.removing)

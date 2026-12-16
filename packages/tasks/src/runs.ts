@@ -78,6 +78,7 @@ export const Run = S.Struct({
   base: S.Option(S.String),
   /** Absent while the run is open, and for a run foreman did not settle. */
   ending: S.Option(Ending),
+  notes: S.optional(S.Option(S.String)),
   rounds: S.Option(S.Int),
   /**
    * The harness's session id, when known: the session a correction round
@@ -284,6 +285,7 @@ const RunRow = S.Struct({
   commit: S.OptionFromNullOr(S.String),
   base: S.OptionFromNullOr(S.String),
   ending: S.OptionFromNullOr(Ending),
+  notes: S.OptionFromNullOr(S.String),
   rounds: S.OptionFromNullOr(S.Int),
   outcome: S.OptionFromNullOr(Outcome),
   started_at: S.OptionFromNullOr(S.String),
@@ -302,6 +304,7 @@ const runOf = (row: typeof RunRow.Type): Run => ({
   commit: row.commit,
   base: row.base,
   ending: row.ending,
+  ...(Option.isSome(row.notes) ? { notes: row.notes } : {}),
   rounds: row.rounds,
   session: row.session,
   open: Option.isNone(row.closed_at),
@@ -722,7 +725,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         const grouped = new Map<string, Array<Run>>();
         if (ids.length === 0) return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
         const rows =
-          yield* sql`SELECT id, task, work, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at, wall, session
+          yield* sql`SELECT id, task, work, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at, wall, session, notes
           FROM runs WHERE ${sql.in("task", ids)} ORDER BY id`.pipe(Effect.flatMap(rowsOf(RunRow)));
         for (const row of rows) pushTo(grouped, row.task, runOf(row));
         return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;

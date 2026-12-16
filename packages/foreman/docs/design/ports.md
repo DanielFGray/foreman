@@ -49,7 +49,7 @@ To change how foreman works, edit one of these.
 | what an agent is told               | the files in `~/.config/foreman/prompts/`                                                                                                                                                                       |
 | which models run, and in what order | the ladder, with `foreman ladder edit` (`src/registry.ts`)                                                                                                                                                      |
 | which models review                 | the reviewers, with `foreman reviewers add` and `remove` (`src/registry.ts`)                                                                                                                                    |
-| what runs without asking            | the work queue (`policy.queue`) and fallback (`policy.fallback`); a started task runs its whole pipeline                                                                                                          |
+| what runs without asking            | the work queue (`policy.queue`) and fallback (`policy.fallback`); the pipeline runs under the [landing rules](landing.md)                                                                                                          |
 
 Keep `Records` and `Repository` as they are: the runs and git are how foreman
 knows what happened, whatever the workflow.

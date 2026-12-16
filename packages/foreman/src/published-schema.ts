@@ -56,6 +56,7 @@ export const PublishedRow = S.Struct({
   actions: S.Array(S.String),
   /** One-based place in the work queue for a task or epic entry; null for any other row. */
   queued: S.NullOr(S.Number),
+  protectedHold: S.optional(S.String),
   ...Links,
 });
 export type PublishedRow = typeof PublishedRow.Type;

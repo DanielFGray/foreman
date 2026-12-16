@@ -250,10 +250,10 @@ requeue's new author run, or the canceled status), so no extra state is kept.
 
 ## 4. Landing by pull request
 
-A pull-request land runs the whole landing with no asks: foreman pushes the
-approved commit and opens its pull request, posts the review, and merges when
-the PR's required checks pass. A task foreman started is granted its whole
-pipeline, with no ask at any block. The project's landing settings still decide how the review
+Foreman checks [protected paths](design/landing.md#protected-paths) against
+the pull request's target branch. Foreman pushes the approved commit and
+opens its pull request, posts the review, and merges when the PR's required
+checks pass. The project's landing settings decide how the review
 is posted (`pullRequest.review`, `reviewTokenEnv`) and what a PR closed
 without a merge does (`pullRequest.closed`), and the pipeline's land block
 still names `how` and `onto`.

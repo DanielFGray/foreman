@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,7 +64,7 @@ afterAll(() =>
 const git = (...args: Array<string>) => Bun.$`git -C ${directory} ${args}`.quiet().nothrow();
 
 describe("Repository", () => {
-  test("leaves a git checkout free while the operator edits in it", async () => {
+  beforeAll(async () => {
     await git("init", "-q");
     // Every branch foreman cuts records its target as its upstream; so does every branch here.
     await git("config", "branch.autoSetupMerge", "always");
@@ -73,7 +73,9 @@ describe("Repository", () => {
     await writeFile(join(directory, "tracked.txt"), "committed\n");
     await git("add", "tracked.txt");
     await git("commit", "-qm", "initial");
+  });
 
+  test("leaves a git checkout free while the operator edits in it", async () => {
     // Tasks branch from the committed tip, so an edit in progress holds only
     // the landings that would write the same file.
     await writeFile(join(directory, "scratch.md"), "notes\n");
@@ -81,6 +83,58 @@ describe("Repository", () => {
     expect(await isFree(directory)).toEqual(clean);
 
     await git("checkout", "--", "tracked.txt");
+  });
+
+  test("reads the target's protected paths and always protects the policy file", async () => {
+    const target = (await git("branch", "--show-current")).stdout.toString().trim();
+    await git("checkout", "-qb", "protection-target");
+    await writeFile(join(directory, "protected-paths"), "tracked.*\n");
+    expect((await git("add", "protected-paths")).exitCode).toBe(0);
+    expect((await git("commit", "-qm", "protect tracked paths")).exitCode).toBe(0);
+    await git("checkout", "-qb", "protection-task");
+
+    await writeFile(join(directory, "other.txt"), "ordinary edit\n");
+    await git("add", "other.txt");
+    await git("commit", "-qm", "ordinary edit");
+    const inspect = (tip: string) =>
+      run((repository) => repository.protectedPatch(directory, "protection-task", tip));
+    expect((await inspect("protection-task")).patch).toBe("");
+
+    await writeFile(join(directory, "tracked.txt"), "protected edit\n");
+    await rm(join(directory, "protected-paths"));
+    await git("add", "-A", "--", "protected-paths", "tracked.txt");
+    await git("commit", "-qm", "edit protected paths and delete policy");
+    const snapshot = await inspect("protection-task");
+    expect(snapshot.target).toBe("protection-target");
+    expect(snapshot.patch).toContain("+protected edit");
+    expect(snapshot.patch).toContain("-tracked.*");
+    expect(snapshot.patch).not.toContain("ordinary edit");
+
+    const remote = await mkdtemp(join(tmpdir(), "foreman-protection-remote-"));
+    try {
+      expect((await git("clone", "--bare", directory, remote)).exitCode).toBe(0);
+      expect((await git("remote", "add", "origin", remote)).exitCode).toBe(0);
+      expect((await git("branch", "-f", "protection-target", target)).exitCode).toBe(0);
+      const pullRequest = await run((repository) =>
+        repository.protectedPatch(directory, "protection-task", "protection-task", {
+          base: "protection-target",
+        }),
+      );
+      expect(pullRequest).toEqual(snapshot);
+    } finally {
+      await git("remote", "remove", "origin");
+      await rm(remote, { recursive: true, force: true });
+    }
+
+    await git("checkout", "-qb", "first-protection-task", target);
+    await writeFile(join(directory, "protected-paths"), "other.txt\n");
+    await git("add", "protected-paths");
+    await git("commit", "-qm", "first policy");
+    const first = await run((repository) =>
+      repository.protectedPatch(directory, "first-protection-task", "first-protection-task"),
+    );
+    expect(first.patch).toContain("+other.txt");
+    await git("checkout", "-q", target);
   });
 
   test("does not refresh the index while checking cleanliness", async () => {

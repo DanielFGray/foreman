@@ -67,6 +67,13 @@ export const performClose = (dispatcher: Dispatcher["Service"], row: ColumnRow) 
 export const performFocus = (dispatcher: Dispatcher["Service"], row: ColumnRow) =>
   row.worker ? dispatcher.focus(row.worker) : undefined;
 
+export const performProtectionDecision = (
+  dispatcher: Dispatcher["Service"],
+  row: ColumnRow,
+  decision: "approve" | "return",
+  hold: string,
+) => (row.ready ? dispatcher.decideProtection(row.ready.id, decision, hold) : undefined);
+
 export const performDescend = (dispatcher: Dispatcher["Service"], row: ColumnRow) => {
   const target = row.task ?? row.ready;
   return target ? dispatcher.descend(target) : undefined;

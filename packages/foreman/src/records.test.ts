@@ -1,3 +1,4 @@
+import { PROTECTION_VERDICT } from "./protected-hold.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -297,6 +298,41 @@ describe("a stop at a level of peers", () => {
 });
 
 describe("Records against a scratch store", () => {
+  test("a protected decision claims and clears exactly the park it answers", async () => {
+    const id = await addTask("Protected landing");
+    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+    await record(id, { _tag: "ProtectedHeld", reason: "first hold" });
+    const approve = (expectedPark: string) =>
+      record(id, {
+        _tag: "ProtectedDecided",
+        decision: "approve",
+        expectedPark,
+        verdict: {
+          project: "foreman",
+          task: id,
+          slice: "Protected landing",
+          node: PROTECTION_VERDICT,
+          ending: "released",
+          commit: "c1",
+          notes: "fingerprint",
+        },
+      });
+
+    await expect(approve("stale hold")).rejects.toThrow("the park changed");
+    const held = await run((records) => records.show(id));
+    expect(held.status).toBe("open");
+    expect(held.parked).toBe("first hold");
+
+    await approve("first hold");
+    const approved = await run((records) => records.show(id));
+    expect(approved.status).toBe("in_progress");
+    expect(approved.parked).toBeUndefined();
+    expect(approved.runs.at(-1)).toMatchObject({
+      commit: Option.some("c1"),
+      notes: Option.some("fingerprint"),
+    });
+  });
+
   test("the tracker reads the policy file from the Paths service, not the environment", async () => {
     const injected = join(dirname(store.file), "injected-policy.json");
     const saved = process.env["FOREMAN_POLICY"];

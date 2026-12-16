@@ -1,3 +1,9 @@
+import {
+  parkForProtection,
+  protectedDetails,
+  protectedFingerprint,
+  protectionVerdictOf,
+} from "../protected-hold.ts";
 import { Effect, Match, Ref, SubscriptionRef } from "effect";
 import { Fleet, labelFor, type Worker } from "../fleet.ts";
 import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
@@ -86,6 +92,10 @@ export const makeLanding = Effect.gen(function* () {
       // the next reading, pushes the same commit again (a no-op) and opens
       // the PR then. An open PR behind the approved commit only takes the push.
       case "Unpublished": {
+        const inspected = yield* inspectProtection(task, worker, project, approved, {
+          base: reading.open?.base,
+        });
+        if (inspected === undefined) return;
         const repo = yield* repoOf(task.project);
         yield* repository.push(project.directory, approved, branch);
         if (reading.open !== undefined) {
@@ -94,7 +104,7 @@ export const makeLanding = Effect.gen(function* () {
         const closes = closingLine(task.id, trackerOf(policy, task.project));
         const number = yield* createPullRequest(repo, {
           head: branch,
-          base: yield* repository.trunkBranch(project.directory, branch),
+          base: inspected.target,
           title: task.title,
           body: [`foreman: ${task.id}, reviewed and approved at ${block.id}.`, closes]
             .filter((line) => line !== undefined)
@@ -191,6 +201,7 @@ export const makeLanding = Effect.gen(function* () {
           yield* record(task, { _tag: "Broke" }, undefined);
           return yield* fleet.notify("Landing failed", `${task.id}: PR #${pr.number} check failed`);
         }
+        if (!(yield* inspectProtection(task, worker, project, approved, { base: pr.base }))) return;
         // The review run's verdict goes on the PR once per approved commit.
         if (!pr.reviewed.includes(approved)) {
           const token = reviewToken(settings.reviewTokenEnv);
@@ -413,6 +424,40 @@ export const makeLanding = Effect.gen(function* () {
       );
     });
 
+  const inspectProtection = (
+    task: Item,
+    worker: Worker | undefined,
+    project: Project,
+    tip: string,
+    pullRequest?: { readonly base: string | undefined },
+  ) =>
+    Effect.gen(function* () {
+      const snapshot = yield* repository.protectedPatch(
+        project.directory,
+        labelFor(task.id),
+        tip,
+        pullRequest,
+      );
+      if (
+        snapshot.patch === "" ||
+        protectionVerdictOf(task.runs) === protectedFingerprint(snapshot.target, snapshot.patch)
+      ) {
+        return snapshot;
+      }
+      const hold = { ...snapshot, id: crypto.randomUUID() };
+      yield* record(task, { _tag: "ProtectedHeld", reason: parkForProtection(hold) }, undefined);
+      yield* tracker
+        .log(task.id, `foreman: ${protectedDetails(hold)}`)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(`logging the protected patch of ${task.id} failed: ${error}`),
+          ),
+        );
+      yield* stopAgents(worker);
+      yield* fleet.notify("Protected landing", `${task.id} ${task.title}`);
+      return undefined;
+    });
+
   const land = Effect.fn("foreman.land")(function* (
     task: Item,
     worker: Worker | undefined,
@@ -481,6 +526,9 @@ export const makeLanding = Effect.gen(function* () {
         );
       }
 
+      const inspected = yield* inspectProtection(task, worker, project, approved);
+      if (inspected === undefined) return;
+
       // A landing onto a target known red at its tip waits for the target to
       // move instead of being proved again: each proof is four suite runs on
       // the one fiber, every tick, and almost every merge onto a red commit
@@ -520,6 +568,7 @@ export const makeLanding = Effect.gen(function* () {
                 Effect.orElseSucceed(() => false),
               ),
         knownRed,
+        inspected,
       );
       // The hold was stated when the target was found red; restating it each
       // tick keeps the reason on the row without a line in the log.

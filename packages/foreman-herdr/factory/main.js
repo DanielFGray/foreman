@@ -1913,7 +1913,9 @@ export default class Factory extends View {
               el.child(div().text_color(t.muted).text_size(11).child(alert.detail)),
             )
             .when(alert.key !== null && alert.actions.length > 0, (el) =>
-              el.child(this.actions(t, `alert-${index}`, alert.key, alert.actions)),
+              el.child(
+                this.actions(t, `alert-${index}`, alert.key, alert.actions, alert.protectedHold),
+              ),
             ),
         ),
       );
@@ -2007,7 +2009,7 @@ export default class Factory extends View {
       );
   }
 
-  actions(t, id, key, names) {
+  actions(t, id, key, names, hold) {
     return h_flex()
       .flex_wrap()
       .gap(4)
@@ -2015,15 +2017,16 @@ export default class Factory extends View {
         el.child(chip(t, "evidence", `${id}-evidence`, () => this.showEvidence(key, names))),
       )
       .children(
-        choicesOf(names).map((choice) => {
-          const armed = this.armed === `${key}:${choice.label}`;
+        choicesOf(names, hold).map((choice) => {
+          const confirmation = JSON.stringify([key, choice.label, hold]);
+          const armed = this.armed === confirmation;
           return chip(
             t,
             armed ? `${choice.label}?` : choice.label,
             `${id}-${choice.label}`,
             (cx) => {
               if (choice.confirm && !armed) {
-                this.armed = `${key}:${choice.label}`;
+                this.armed = confirmation;
                 cx.notify();
                 return;
               }

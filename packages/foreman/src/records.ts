@@ -222,6 +222,15 @@ export class Records extends Context.Service<Records>()("Records", {
         together(
           `write ${task}`,
           Effect.gen(function* () {
+            if (row.clearPark !== undefined) {
+              const parks = yield* runs.parksOf([task]);
+              if (parks.get(task) !== row.clearPark) {
+                return yield* new RecordsError({
+                  command: `write ${task}`,
+                  detail: "the park changed; read the current attention row",
+                });
+              }
+            }
             if (row.close !== undefined) yield* runs.closeOpenRuns(task, row.close);
             if (row.exit !== undefined)
               yield* runs.recordExit(task, {
@@ -241,7 +250,8 @@ export class Records extends Context.Service<Records>()("Records", {
             if (row.move === "complete") yield* tracker.complete(task);
             if (row.move === "claim") yield* tracker.claim(task);
             if (row.move === "reopen") yield* tracker.reopen(task);
-          }),
+            if (row.clearPark !== undefined) yield* runs.unpark(task);
+          }).pipe(Effect.asVoid),
         ),
 
       /**

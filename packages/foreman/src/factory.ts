@@ -293,6 +293,7 @@ const alertsOf = (
       text: row.label,
       detail: row.detail,
       actions: [...row.actions],
+      ...(row.protectedHold === undefined ? {} : { protectedHold: row.protectedHold }),
     })),
 ];
 

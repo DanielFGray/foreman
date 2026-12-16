@@ -10,9 +10,9 @@ tidy, reclaim and recover wait too. Stopping the fleet must hold the world still
 while the operator looks at it.
 
 `dispatchFrom` plans each tick's dispatches, landing results, checks and parks
-together, from where each task stands in its project's pipeline. A task foreman
-starts runs its whole pipeline with no asks: there are no step modes at a scope
-and no `foreman approve`. A slot is spent when a step runs. Author work comes
+together, from where each task stands in its project's pipeline. Steps run
+automatically under the policy and the [landing rules](landing.md).
+A slot is spent when a step runs. Author work comes
 first from the work queue, in the operator's order; only while no queued task
 is ready may fallback fill up to `policy.fallback` slots from the top of the
 task list, and only while the allowance gate says quota is spare. The task

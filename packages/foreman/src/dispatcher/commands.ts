@@ -1,3 +1,11 @@
+import {
+  protectedFingerprint,
+  protectedHoldOf,
+  PROTECTION_VERDICT,
+  RETURNED_PROTECTION,
+  type ProtectionDecision,
+} from "../protected-hold.ts";
+import { Refused } from "../errors.ts";
 import { Effect, Option, SubscriptionRef } from "effect";
 import { type AgentRole, type CloseOptions, labelFor, Fleet } from "../fleet.ts";
 import { dispatchable as dispatchableRungs } from "../ladder.ts";
@@ -330,6 +338,49 @@ export const makeCommands = Effect.gen(function* () {
 
     continueAt: (target: InterventionTarget, rung: string) =>
       commanded(dispatchContinuation(target, rung)),
+
+    decideProtection: (id: string, decision: ProtectionDecision, holdId: string) =>
+      commanded(
+        Effect.gen(function* () {
+          if (yield* fleet.inWorker) {
+            return yield* new Refused({
+              detail: "only the operator can decide a protected landing",
+            });
+          }
+          const task = yield* records.show(id);
+          const hold = protectedHoldOf(task.parked);
+          if (
+            (task.status !== "open" && task.status !== "in_progress") ||
+            task.parked === undefined ||
+            hold?.id !== holdId
+          ) {
+            return yield* new Refused({
+              detail: "the hold changed; read the current attention row",
+            });
+          }
+          yield* record(
+            task,
+            {
+              _tag: "ProtectedDecided",
+              decision,
+              expectedPark: task.parked,
+              verdict: {
+                project: task.project,
+                task: id,
+                slice: task.title,
+                node: PROTECTION_VERDICT,
+                ending: "released",
+                commit: hold.tip,
+                notes:
+                  decision === "approve"
+                    ? protectedFingerprint(hold.target, hold.patch)
+                    : RETURNED_PROTECTION,
+              },
+            },
+            undefined,
+          );
+        }),
+      ),
 
     /** Moves a task one rung up the ladder for its next dispatch. */
     climb: (task: Climbing) => commanded(record(task, { _tag: "Climbed" }, undefined)),

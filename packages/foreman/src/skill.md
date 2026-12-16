@@ -19,7 +19,8 @@ and exits. Foreman keeps no state between runs. So you can run these commands
 while `foreman serve` runs the dispatcher: it reads your
 change on its next tick and continues the task from there. With the dispatcher
 stopped or paused, nothing reviews or lands the task for you. Whatever foreman
-starts runs its whole pipeline (author, review, land) with no asks.
+starts runs its whole pipeline (author, review, land). A protected landing
+waits for the operator.
 
 ## Commands
 
@@ -138,7 +139,9 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
   The first firing is the next slot after adding, and a missed firing runs once
   on the next tick. Give a cadence and one action;
   the two actions refuse each other's flags.
-- Once foreman starts a task it runs author, review and land with no asks.
+- A protected landing exposes its patch and hold identifier in `foreman status`.
+  The operator runs `foreman approve <id> --hold <hold>` or logs what to change
+  and runs `foreman return <id> --hold <hold>`.
 - Foreman gives each task its own worktree. Shared-checkout multi-agent
   coordination is outside this skill.
 - Run every heavy command through `foreman heavy -- <command>`: a project's

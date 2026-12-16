@@ -1,9 +1,9 @@
 # Policy, its scopes and what a started task runs
 
-A task foreman starts runs its whole pipeline — author, review, land (and a
-pull-request landing's publish, review post and merge) — with no asks. The
-policy has no per-step setting and no per-task scope; the work queue and
-`fallback` are the only grant of new work.
+The pipeline runs automatically under the policy. A
+[protected landing](landing.md#protected-paths) waits for the operator's
+decision on its patch. The work queue and `fallback` are the only grant of
+new work.
 
 ## What a task needs to start
 
