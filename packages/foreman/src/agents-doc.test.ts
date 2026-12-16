@@ -3,8 +3,9 @@ import { existsSync, lstatSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * AGENTS.md is loaded into every agent session, so a reference in it that no
- * longer resolves misleads every one of them. The file names code by path and
+ * AGENTS.md is loaded into every agent session, and the design index it points
+ * to is read from it, so a reference in either that no longer resolves misleads
+ * every one of them. The file names code by path and
  * by "`symbol` in `path`"; both are read back from the tree here.
  *
  * `known` holds references that are stale today. The check fails once an entry
@@ -14,7 +15,15 @@ const known: Readonly<Record<string, string>> = {};
 
 const packageDirectory = join(import.meta.dir, "..");
 const repositoryRoot = join(packageDirectory, "..", "..");
-const agents = () => Bun.file(join(packageDirectory, "AGENTS.md")).text();
+/** AGENTS.md and the design index it points to: every agent reads both. */
+const agents = async () =>
+  (
+    await Promise.all(
+      ["AGENTS.md", "docs/design/README.md"].map((file) =>
+        Bun.file(join(packageDirectory, file)).text(),
+      ),
+    )
+  ).join("\n");
 
 /** `scripts/` is left out of the path scan: it names files a registered project owns. */
 const exists = (path: string) =>
