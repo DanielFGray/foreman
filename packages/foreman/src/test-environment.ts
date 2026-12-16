@@ -7,23 +7,9 @@
  * world is torn down after the file set, and a leftover is reported.
  */
 import { afterAll } from "bun:test";
-import { applyEnvironment, closeWorld, openWorld, worldEnvironment } from "./test-world.ts";
+import { closeWorld, enterWorld } from "./test-world.ts";
 
-const world = openWorld();
+const world = enterWorld();
 afterAll(async () => {
   for (const problem of await closeWorld(world)) console.error(`bun test: left behind: ${problem}`);
 });
-
-for (const key of [
-  "FOREMAN_POLICY",
-  "FOREMAN_PIPELINES",
-  "FOREMAN_DRAFTS",
-  "FOREMAN_COMMANDS",
-  "FOREMAN_CONFIG",
-  "FOREMAN_FLOOR_LAYOUT",
-  "FOREMAN_STATE",
-]) {
-  delete process.env[key];
-}
-applyEnvironment(worldEnvironment(world));
-process.env["TASKS_DB"] = `${world.scratch}/tasks.db`;

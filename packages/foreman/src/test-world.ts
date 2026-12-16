@@ -47,11 +47,13 @@ export const worldEnvironment = (world: World): Environment => ({
   HC_SESSION: world.session,
   FOREMAN_TEST_RUN: world.id,
   TMPDIR: join(world.scratch, "tmp"),
+  TASKS_DB: join(world.scratch, "tasks.db"),
   XDG_CONFIG_HOME: join(world.scratch, "config"),
   XDG_DATA_HOME: join(world.scratch, "data"),
   XDG_STATE_HOME: join(world.scratch, "state"),
   GIT_CONFIG_GLOBAL: gitConfigOf(world.scratch),
   GIT_CONFIG_NOSYSTEM: "1",
+  TASKS_DB: join(world.scratch, "tasks.db"),
 });
 
 /**
@@ -63,6 +65,30 @@ export const worldEnvironment = (world: World): Environment => ({
 const WORLD_GIT_CONFIG = "[user]\n\tname = foreman test\n\temail = test@example.com\n";
 
 const gitConfigOf = (scratch: string): string => join(scratch, "gitconfig");
+
+/** The store and config variables a test process must not inherit from the operator. */
+const STORE_VARIABLES = [
+  "FOREMAN_POLICY",
+  "FOREMAN_PIPELINES",
+  "FOREMAN_DRAFTS",
+  "FOREMAN_COMMANDS",
+  "FOREMAN_CONFIG",
+  "FOREMAN_FLOOR_LAYOUT",
+  "FOREMAN_STATE",
+];
+
+/**
+ * Opens a world and makes this process use it: the variables of
+ * `worldEnvironment` are set and the operator's store variables removed. The
+ * bun preload and the vitest global setup both call it, and each process
+ * calls it once.
+ */
+export const enterWorld = (): World => {
+  const world = openWorld();
+  for (const key of STORE_VARIABLES) delete process.env[key];
+  applyEnvironment(worldEnvironment(world));
+  return world;
+};
 
 /** Sets the variables of `env` in this process, removing the ones it marks undefined. */
 export const applyEnvironment = (env: Environment): void => {
