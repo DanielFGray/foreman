@@ -26,18 +26,20 @@ const checkList = (sql: string, column: string): ReadonlyArray<string> => {
 layer(connectionAt(join(dir, "tasks.db")))("the migrated store", (it) => {
   it.effect("a migrated store accepts exactly the run values writers validate with", () =>
     Effect.gen(function* () {
-      const sqlite = new Database(join(dir, "tasks.db"), { readonly: true });
-      try {
-        const sqlOf = (table: string) =>
-          sqlite
-            .query<{ sql: string }, [string]>(`SELECT sql FROM sqlite_master WHERE name = ?`)
-            .get(table)!.sql;
-        expect(checkList(sqlOf("runs"), "work")).toEqual([...WORK]);
-        expect(checkList(sqlOf("runs"), "outcome")).toEqual([...OUTCOMES]);
-        expect(checkList(sqlOf("defects"), "kind")).toEqual([...DEFECT_KINDS]);
-      } finally {
-        sqlite.close();
-      }
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => new Database(join(dir, "tasks.db"), { readonly: true })),
+        (sqlite) =>
+          Effect.sync(() => {
+            const sqlOf = (table: string) =>
+              sqlite
+                .query<{ sql: string }, [string]>(`SELECT sql FROM sqlite_master WHERE name = ?`)
+                .get(table)!.sql;
+            expect(checkList(sqlOf("runs"), "work")).toEqual([...WORK]);
+            expect(checkList(sqlOf("runs"), "outcome")).toEqual([...OUTCOMES]);
+            expect(checkList(sqlOf("defects"), "kind")).toEqual([...DEFECT_KINDS]);
+          }),
+        (sqlite) => Effect.sync(() => sqlite.close()),
+      );
     }),
   );
 });

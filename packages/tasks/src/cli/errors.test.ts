@@ -10,15 +10,21 @@ afterEach(() => {
 it.live("a refused command prints one line and sets exit code 1", () =>
   Effect.gen(function* () {
     const printed: Array<string> = [];
-    const original = console.error;
-    console.error = (...parts: Array<unknown>) => void printed.push(parts.join(" "));
-    try {
-      yield* refusals.TaskError(
-        new TaskError({ id: "ts-abc123", detail: "cannot start an item that is done" }),
-      );
-    } finally {
-      console.error = original;
-    }
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const original = console.error;
+        console.error = (...parts: Array<unknown>) => void printed.push(parts.join(" "));
+        return original;
+      }),
+      () =>
+        refusals.TaskError(
+          new TaskError({ id: "ts-abc123", detail: "cannot start an item that is done" }),
+        ),
+      (original) =>
+        Effect.sync(() => {
+          console.error = original;
+        }),
+    );
     expect(printed).toEqual(["error: ts-abc123: cannot start an item that is done"]);
     expect(process.exitCode).toBe(1);
   }),

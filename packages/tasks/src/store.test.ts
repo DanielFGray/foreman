@@ -13,6 +13,22 @@ import { Tasks } from "./store.ts";
 const dir = mkdtempSync(join(tmpdir(), "tasks-store-"));
 const file = join(dir, "tasks.db");
 
+/** Runs `use` with a read-only handle on `path`; the handle closes when `use` ends. */
+const withReadonly = <A, E>(path: string, use: (sqlite: Database) => Effect.Effect<A, E>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => new Database(path, { readonly: true })),
+    use,
+    (sqlite) => Effect.sync(() => sqlite.close()),
+  );
+
+/** Runs `use` with a new directory, which is removed when `use` ends. */
+const withTempDir = <A, E>(use: (made: string) => Effect.Effect<A, E>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => mkdtempSync(join(tmpdir(), "tasks-schema-"))),
+    use,
+    (made) => Effect.sync(() => rmSync(made, { recursive: true, force: true })),
+  );
+
 /** The ids of the items the seed adds, by the role each plays in the tests. */
 interface SeededIds {
   readonly epic: string;
@@ -178,14 +194,13 @@ layer(SeededStore)("the seeded store", (it) => {
           labels: ["bug"],
         });
         expect(item.parent).toEqual(Option.some(ids.epic));
-        const sqlite = new Database(file, { readonly: true });
-        try {
-          expect(sqlite.query("SELECT name FROM projects WHERE name = 'fresh'").all()).toEqual([
-            { name: "fresh" },
-          ]);
-        } finally {
-          sqlite.close();
-        }
+        yield* withReadonly(file, (sqlite) =>
+          Effect.sync(() => {
+            expect(sqlite.query("SELECT name FROM projects WHERE name = 'fresh'").all()).toEqual([
+              { name: "fresh" },
+            ]);
+          }),
+        );
       }),
     );
 
@@ -280,37 +295,32 @@ layer(SeededStore)("the seeded store", (it) => {
 
 describe("the migrator", () => {
   it.effect("creates the task tables on an empty file", () =>
-    Effect.gen(function* () {
-      const made = mkdtempSync(join(tmpdir(), "tasks-schema-"));
-      try {
+    withTempDir((made) =>
+      Effect.gen(function* () {
         const path = join(made, "fresh.db");
         yield* Effect.void.pipe(Effect.provide(connectionAt(path)));
-        const sqlite = new Database(path, { readonly: true });
-        try {
-          const tables = sqlite
-            .query<{ name: string }, []>(
-              `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
-            )
-            .all()
-            .map((row) => row.name);
-          expect(tables).toContain("items");
-          expect(tables).toContain("labels");
-          expect(tables).toContain("logs");
-          expect(tables).toContain("deps");
-          expect(tables).toContain("projects");
-        } finally {
-          sqlite.close();
-        }
-      } finally {
-        rmSync(made, { recursive: true, force: true });
-      }
-    }),
+        yield* withReadonly(path, (sqlite) =>
+          Effect.sync(() => {
+            const tables = sqlite
+              .query<{ name: string }, []>(
+                `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+              )
+              .all()
+              .map((row) => row.name);
+            expect(tables).toContain("items");
+            expect(tables).toContain("labels");
+            expect(tables).toContain("logs");
+            expect(tables).toContain("deps");
+            expect(tables).toContain("projects");
+          }),
+        );
+      }),
+    ),
   );
 
   it.effect("drops the learnings a store from prog holds", () =>
-    Effect.gen(function* () {
-      const made = mkdtempSync(join(tmpdir(), "tasks-schema-"));
-      try {
+    withTempDir((made) =>
+      Effect.gen(function* () {
         const path = join(made, "prog.db");
         const before = new Database(path);
         before.exec(`
@@ -340,20 +350,17 @@ describe("the migrator", () => {
       `);
         before.close();
         yield* Effect.void.pipe(Effect.provide(connectionAt(path)));
-        const sqlite = new Database(path, { readonly: true });
-        try {
-          const left = sqlite
-            .query<{ name: string }, []>(
-              `SELECT name FROM sqlite_master WHERE name LIKE '%learning%' OR name LIKE '%concept%'`,
-            )
-            .all();
-          expect(left).toEqual([]);
-        } finally {
-          sqlite.close();
-        }
-      } finally {
-        rmSync(made, { recursive: true, force: true });
-      }
-    }),
+        yield* withReadonly(path, (sqlite) =>
+          Effect.sync(() => {
+            const left = sqlite
+              .query<{ name: string }, []>(
+                `SELECT name FROM sqlite_master WHERE name LIKE '%learning%' OR name LIKE '%concept%'`,
+              )
+              .all();
+            expect(left).toEqual([]);
+          }),
+        );
+      }),
+    ),
   );
 });
