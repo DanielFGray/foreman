@@ -55,6 +55,12 @@ describe("floorOrder", () => {
     });
     expect(order.map((one) => one.project)).toEqual(["first", "second", "broken", "late", "quiet"]);
   });
+
+  test("the operator's saved order comes first; a saved name with no project is skipped", () => {
+    const boxes = [box("a", 0, 0, [token]), box("b", 0, 1, [token]), box("c", 0, 2, [token])];
+    const order = floorOrder({ boxes }, ["c", "gone", "a"]);
+    expect(order.map((one) => one.project)).toEqual(["c", "a", "b"]);
+  });
 });
 
 describe("agentAt", () => {

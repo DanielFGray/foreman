@@ -1,11 +1,11 @@
 /**
- * Where the operator placed each project's card on the factory floor.
+ * The order of the project cards on the factory floor, and the canvas's places.
  *
- * The floor (the herdr `factory` mod) lets the operator drag a card; foreman
- * keeps the places, so they survive a reload of the window and follow the
- * operator to another window. A place is the card's top-left corner at zoom 1,
- * in pixels on the floor's snap grid. A card with no place is laid out by the
- * floor itself.
+ * The floor (the herdr `factory` mod) flows its cards through columns that
+ * fill its width, in one order; the operator drags a card to move it in that
+ * order. foreman keeps the order, so it survives a reload of the window and
+ * follows the operator to another window. A card the order does not name
+ * comes after the named ones, in the floor's own order.
  *
  * The Schemas and pure rules are here, so a browser bundle of the contract
  * pulls no file system; `floor-layout-file.ts` reads and rewrites the file.
@@ -13,7 +13,7 @@
 import { Effect, Schema as S } from "effect";
 import { applyPanelEdit, EMPTY_PANELS, PanelEdit, PanelLayout } from "./panel-layout.ts";
 
-/** One card's top-left corner, at zoom 1. */
+/** A top-left corner, in the canvas's world units. */
 export const CardPlace = S.Struct({ x: S.Int, y: S.Int });
 export type CardPlace = typeof CardPlace.Type;
 
@@ -49,24 +49,45 @@ export const CanvasLayout = S.Struct({
 });
 export type CanvasLayout = typeof CanvasLayout.Type;
 
-/**
- * The layout file: a place per project name for the factory floor, and the
- * canvas's own arrangement. A file written before the canvas had one decodes
- * with it empty.
- */
+const EMPTY_CANVAS: CanvasLayout = {
+  projects: {},
+  terminals: {},
+  strips: {},
+  panels: EMPTY_PANELS,
+};
+
+/** The layout: the floor's card order by project name, and the canvas's own arrangement. */
 export const FloorLayout = S.Struct({
-  cards: S.Record(S.String, CardPlace),
-  canvas: CanvasLayout.pipe(
-    S.withDecodingDefault(
-      Effect.succeed({ projects: {}, terminals: {}, strips: {}, panels: EMPTY_PANELS }),
-    ),
-  ),
+  order: S.Array(S.String),
+  canvas: CanvasLayout,
 });
 export type FloorLayout = typeof FloorLayout.Type;
 
-/** One card's new place, as the floor sends it. */
-export const PlacedCard = S.Struct({ project: S.String, x: S.Int, y: S.Int });
-export type PlacedCard = typeof PlacedCard.Type;
+/**
+ * The layout as a file may state it. A file written before the canvas had an
+ * arrangement decodes with it empty. A file written while the floor kept a
+ * free place per card (`cards`, each a top-left corner) has no order;
+ * `layoutOf` derives one from those places.
+ */
+export const FloorLayoutFile = S.Struct({
+  order: S.optionalKey(S.Array(S.String)),
+  cards: S.optionalKey(S.Record(S.String, CardPlace)),
+  canvas: CanvasLayout.pipe(S.withDecodingDefault(Effect.succeed(EMPTY_CANVAS))),
+});
+export type FloorLayoutFile = typeof FloorLayoutFile.Type;
+
+/**
+ * The layout a file states. Without an order, the cards it placed come in
+ * reading order: top to bottom, then left to right.
+ */
+export const layoutOf = (file: FloorLayoutFile): FloorLayout => ({
+  order:
+    file.order ??
+    Object.entries(file.cards ?? {})
+      .sort(([, a], [, b]) => a.y - b.y || a.x - b.x)
+      .map(([project]) => project),
+  canvas: file.canvas,
+});
 
 /**
  * The canvas's places to change: a place sets one, null forgets it. Each name
@@ -82,22 +103,7 @@ export const CanvasEdit = S.Struct({
 });
 export type CanvasEdit = typeof CanvasEdit.Type;
 
-export const EMPTY_LAYOUT: FloorLayout = {
-  cards: {},
-  canvas: { projects: {}, terminals: {}, strips: {}, panels: EMPTY_PANELS },
-};
-
-/** The layout with each of `placed` set; the other cards keep their places. */
-export const placeCards = (
-  layout: FloorLayout,
-  placed: ReadonlyArray<PlacedCard>,
-): FloorLayout => ({
-  ...layout,
-  cards: {
-    ...layout.cards,
-    ...Object.fromEntries(placed.map(({ project, x, y }) => [project, { x, y }])),
-  },
-});
+export const EMPTY_LAYOUT: FloorLayout = { order: [], canvas: EMPTY_CANVAS };
 
 const edited = <A>(
   places: Readonly<Record<string, A>>,

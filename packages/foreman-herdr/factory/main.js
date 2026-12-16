@@ -79,7 +79,7 @@ import { initPipeline, openPipeline, pipelineView } from "./pipeline-window.js";
 import { initTasks, openTasks, tasksView } from "./tasks-window.js";
 import { resizable } from "./resize.js";
 import { Drag } from "./drag.js";
-import { arrange, CARD_GAP, compacted, normalised, pushAside, settled, snap } from "./places.js";
+import { arrange, CARD_GAP, columnsOf, dropAt, reordered } from "./places.js";
 import {
   placementOf,
   routeOf,
@@ -196,7 +196,7 @@ export default class Factory extends View {
     // Where the operator placed each card (foreman's `FloorLayout`, project to
     // `{ x, y }` at zoom 1), and the card being dragged: its project, its place
     // when the press began and its size, at zoom 1.
-    this.places = new Map();
+    this.order = [];
     this.cardDrag = new Drag();
     this.dragged = null;
     this.goal = null;
@@ -284,7 +284,7 @@ export default class Factory extends View {
       "FloorLayout",
       null,
       (layout) => {
-        this.places = normalised(new Map(Object.entries(layout.cards)));
+        this.order = layout.order;
         this.redraw();
       },
       (reason) => console.error(`floor layout ended: ${reason}`),
@@ -1115,7 +1115,7 @@ export default class Factory extends View {
 
   agentFloor(t, project) {
     this.scheduleSync();
-    const other = floorOrder(this.factory).filter((box) => box.project !== project);
+    const other = floorOrder(this.factory, this.order).filter((box) => box.project !== project);
     return v_flex()
       .id("agent-floor")
       .flex_1()
@@ -1184,7 +1184,7 @@ export default class Factory extends View {
   }
 
   // Where every card on the floor stands in the floor's content (without its
-  // padding): placed cards at their saved places, the rest packed around them
+  // padding): in floor order, packed into columns that fill the floor's width
   // (`arrange`). The floor draws from this, and every hit test and scroll
   // reads it, so what is drawn is where it is computed. A card not measured
   // yet counts as no height until it is; the card being dragged is left out.
@@ -1193,23 +1193,24 @@ export default class Factory extends View {
     const order =
       this.factory === null
         ? []
-        : floorOrder(this.factory)
+        : floorOrder(this.factory, this.order)
             .map((box) => box.project)
             .filter((project) => project !== lifted);
     const arranged = arrange(
       order.map((project) => {
         const size = this.lineSizes.get(project);
-        if (size === undefined) return { key: project, w: CARD_WIDTH * this.zoom, h: 0 };
-        const k = this.zoom / size.zoom;
-        return { key: project, w: size.width * k, h: size.height * k };
+        return { key: project, h: size === undefined ? 0 : size.height * (this.zoom / size.zoom) };
       }),
-      this.places,
-      this.zoom,
       view.width - 2 * FLOOR_PAD,
       CARD_GAP * this.zoom,
-      CARD_WIDTH * this.zoom,
+      this.cardWidth(view, this.zoom),
     );
     return { order, arranged };
+  }
+
+  // Each card's width at `zoom`: the floor's columns widened to fill it.
+  cardWidth(view, zoom) {
+    return columnsOf(view.width - 2 * FLOOR_PAD, CARD_GAP * zoom, CARD_WIDTH * zoom).width;
   }
 
   // The measured cards of `laid`, in floor order, with their places.
@@ -1314,15 +1315,10 @@ export default class Factory extends View {
     const settled = this.goalTries > 0 && Math.abs(zoom - this.zoom) < 0.002;
     this.zoom = zoom;
     const wrapped = arrange(
-      known.map((project) => {
-        const s = unit(project);
-        return { key: project, w: s.width * zoom, h: s.height * zoom };
-      }),
-      this.places,
-      zoom,
+      known.map((project) => ({ key: project, h: unit(project).height * zoom })),
       room.width,
       CARD_GAP * zoom,
-      CARD_WIDTH * zoom,
+      this.cardWidth(view, zoom),
     );
     const at = goal.kind === "fit" ? undefined : wrapped.places[known.indexOf(goal.project)];
     const whole = {
@@ -1369,10 +1365,6 @@ export default class Factory extends View {
     )
       return;
     this.lineSizes.set(project, next);
-    // A size measured at another zoom only approximates the last one, so it
-    // pushes nothing; it may still leave a gap, which floating up closes.
-    if (last !== undefined && last.zoom === next.zoom) this.pushFrom(project, cx);
-    else if (this.places.has(project)) this.compactPlaced();
     this.applyGoal();
     this.redraw();
   }
@@ -1549,7 +1541,7 @@ export default class Factory extends View {
     if (f === null) return div();
     const tiles = this.handsNow(f).unplaced;
     this.scheduleSync();
-    const boxes = floorOrder(f);
+    const boxes = floorOrder(f, this.order);
     const place = (box) => this.cards.get(box.project) ?? div();
     const byKey = new Map(boxes.map((box) => [box.project, box]));
     const lifted = this.cardDrag.dragging() ? this.dragged?.project : undefined;
@@ -1563,7 +1555,7 @@ export default class Factory extends View {
           return div().absolute().left(spot.x).top(spot.y).child(place(byKey.get(project)));
         }),
       )
-      .when(lifted !== undefined, (el) => this.draggedCard(el, t, boxes, place));
+      .when(lifted !== undefined, (el) => this.draggedCard(el, t, boxes, place, laid));
     return v_flex().child(this.spaceTiles(t, tiles, true)).child(projects);
   }
 
@@ -1649,6 +1641,7 @@ export default class Factory extends View {
       this.themed += 1;
     }
     const hands = this.handsNow(f);
+    const width = this.cardWidth(this.scroll.viewport_size(), this.zoom);
     const findings = findingsOf(
       this.production,
       f.boxes.map((box) => ({
@@ -1689,6 +1682,7 @@ export default class Factory extends View {
             now,
             menu: this.menu?.key === box.project ? { agents: this.agents } : null,
             zoom: mode === "overview" ? this.zoom : 1,
+            width: mode === "overview" ? width : null,
             themed: this.themed,
           }),
         ];
@@ -1756,6 +1750,7 @@ export default class Factory extends View {
       colour: stateColour,
       dim: props.mode !== "expanded" && props.dim,
       mode: props.mode,
+      width: props.width,
       task: props.task,
     });
     if (props.mode === "overview") return this.draggable(el, project);
@@ -1795,93 +1790,73 @@ export default class Factory extends View {
     this.cardDrag.press(project, this.drawnPoint(event.position), { x: 0, y: 0, width: 0, height: 0 }, () => []);
   }
 
-  // The dragged card's place now, at zoom 1: where the pointer took it, and
-  // that snapped to the grid.
+  // The dragged card's top-left corner now, at zoom 1: where the pointer took it.
   dragPlace() {
     const move = this.cardDrag.floating();
     if (move === null || this.dragged === null) return null;
     const { start } = this.dragged;
-    const at = { x: start.x + move.x / this.zoom, y: start.y + move.y / this.zoom };
-    return { at, snapped: { x: snap(at.x), y: snap(at.y) } };
+    return { x: start.x + move.x / this.zoom, y: start.y + move.y / this.zoom };
   }
 
-  // The dragged card floats under the pointer, with an outline where a drop
-  // would put it.
-  draggedCard(el, t, boxes, place) {
-    const drag = this.dragPlace();
-    const one = boxes.find((box) => box.project === this.dragged?.project);
-    if (drag === null || one === undefined) return el;
-    const z = this.zoom;
+  // Where the dragged card would go if dropped now (`dropAt`): before or after
+  // one of `laid`'s cards, which leave the dragged card out.
+  dropTarget(laid) {
+    const at = this.dragPlace();
+    if (at === null) return null;
     const { size } = this.dragged;
-    return el
-      .child(
-        div()
-          .absolute()
-          .left(drag.snapped.x * z)
-          .top(drag.snapped.y * z)
-          .w(size.w * z)
-          .h(size.h * z)
-          .rounded(6)
-          .border(2)
-          .border_color(t.accent),
-      )
-      .child(div().absolute().left(drag.at.x * z).top(drag.at.y * z).opacity(0.9).child(place(one, true)));
+    const z = this.zoom;
+    const places = laid.order.map((key, i) => ({ key, ...laid.arranged.places[i] }));
+    return dropAt(places, { x: (at.x + size.w / 2) * z, y: (at.y + size.h / 2) * z });
   }
 
-  // The drag ended: put the card on its snapped place, push the cards it
-  // overlaps aside, and have foreman save every place that changed.
+  // The dragged card floats under the pointer, and a line marks where a drop
+  // would put it: across the top or the bottom of the card it would go beside.
+  draggedCard(el, t, boxes, place, laid) {
+    const at = this.dragPlace();
+    const one = boxes.find((box) => box.project === this.dragged?.project);
+    if (at === null || one === undefined) return el;
+    const z = this.zoom;
+    const target = this.dropTarget(laid);
+    const spot = target === null ? undefined : laid.arranged.places[laid.order.indexOf(target.key)];
+    return el
+      .when(spot !== undefined, (row) =>
+        row.child(
+          div()
+            .absolute()
+            .left(spot.x)
+            .top(target.after ? spot.y + spot.h + (CARD_GAP * z) / 2 - 2 : spot.y - (CARD_GAP * z) / 2 - 2)
+            .w(spot.w)
+            .h(4)
+            .rounded(2)
+            .bg(t.accent),
+        ),
+      )
+      .child(div().absolute().left(at.x * z).top(at.y * z).opacity(0.9).child(place(one, true)));
+  }
+
+  // The drag ended: move the card to where it was dropped in the floor's
+  // order, and have foreman save the order.
   dropCard(cx) {
     const dragged = this.dragged;
-    const drag = this.dragPlace();
+    const target = dragged === null ? null : this.dropTarget(this.layout(this.scroll.viewport_size()));
     this.cardDrag.released();
     this.dragged = null;
     cx.notify();
-    if (dragged === null || drag === null) return;
-    this.settle(dragged.project, drag.snapped, dragged.size);
+    if (dragged === null || target === null || this.factory === null) return;
+    const order = floorOrder(this.factory, this.order).map((box) => box.project);
+    const next = reordered(order, dragged.project, target);
+    if (next.every((project, at) => project === order[at])) return;
+    this.saveOrder(next);
   }
 
-  // Sets `project`'s place and pushes the placed cards it overlaps aside.
-  settle(project, place, size) {
-    const rects = this.standing(this.scroll.viewport_size()).filter(
-      (rect) => this.places.has(rect.key) && rect.key !== project,
-    );
-    const mover = { key: project, ...place, w: size.w, h: size.h };
-    const moved = pushAside([...rects, mover], project);
-    this.save(settled([...rects, mover], [{ key: project, ...place }, ...moved]));
-  }
-
-  // A placed card's size changed: it pushes the placed
-  // cards it now overlaps. It keeps its own place.
-  pushFrom(project, cx) {
-    if (!this.places.has(project) || this.cardDrag.dragging()) return;
-    const rects = this.standing(this.scroll.viewport_size()).filter((rect) => this.places.has(rect.key));
-    const moved = settled(rects, pushAside(rects, project));
-    if (moved.length > 0) this.save(moved);
+  // Keeps the order at once and has foreman save it; foreman's layout stream
+  // then confirms it.
+  saveOrder(order) {
+    this.order = order;
     this.redraw();
-  }
-
-  // Floats the placed cards up into any gap (`compacted`), once every placed
-  // card on the floor is measured: an unmeasured one would be floated into.
-  compactPlaced() {
-    if (this.cardDrag.dragging() || this.factory === null) return;
-    const placed = floorOrder(this.factory).filter((box) => this.places.has(box.project));
-    if (placed.some((box) => !this.lineSizes.has(box.project))) return;
-    const rects = this.standing(this.scroll.viewport_size()).filter((rect) => this.places.has(rect.key));
-    const moved = compacted(rects);
-    if (moved.length > 0) this.save(moved);
-  }
-
-  // Keeps the places at once and has foreman save them; foreman's layout
-  // stream then confirms them. The whole layout is sent, because moving it
-  // back to the origin (`normalised`) moves every card, not only these.
-  save(cards) {
-    for (const { key, x, y } of cards) this.places.set(key, { x, y });
-    this.places = normalised(this.places);
-    this.redraw();
-    const places = [...this.places].map(([project, { x, y }]) => ({ project, x, y }));
     this.client
-      .call("FloorPlace", { places })
-      .catch((error) => console.error(`floor place: ${reasonOf(error)}`));
+      .call("FloorOrder", { order })
+      .catch((error) => console.error(`floor order: ${reasonOf(error)}`));
   }
 
   // Ctrl+wheel and a pinch zoom the floor; a plain wheel scrolls it.

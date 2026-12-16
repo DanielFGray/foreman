@@ -496,23 +496,23 @@ describe("UiContract handlers", () => {
     ).toEqual([{ key: "ts-b", waitsFor: ["ts-a"] }]);
   });
 
-  test("FloorPlace saves card places beside the config and FloorLayout reads them", async () => {
+  test("FloorOrder saves the card order beside the config and FloorLayout reads it", async () => {
     await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
-        const saved = yield* client.FloorPlace({ places: [{ project: "graphp", x: 40, y: 20 }] });
-        expect(saved.cards).toEqual({ graphp: { x: 40, y: 20 } });
+        const saved = yield* client.FloorOrder({ order: ["graphp", "tasks"] });
+        expect(saved.order).toEqual(["graphp", "tasks"]);
         const layout = yield* client.FloorLayout().pipe(Stream.take(1), Stream.runHead);
-        expect(Option.getOrThrow(layout).cards).toEqual({ graphp: { x: 40, y: 20 } });
+        expect(Option.getOrThrow(layout).order).toEqual(["graphp", "tasks"]);
       }).pipe(Effect.scoped),
     );
     expect(JSON.parse(readFileSync(join(folder, "floor-layout.json"), "utf8"))).toEqual({
-      cards: { graphp: { x: 40, y: 20 } },
+      order: ["graphp", "tasks"],
       canvas: { projects: {}, terminals: {}, strips: {}, panels: { edges: {} } },
     });
   });
 
-  test("CanvasPlace sets and forgets the canvas's places and keeps the floor's cards", async () => {
+  test("CanvasPlace sets and forgets the canvas's places and keeps the floor's order", async () => {
     await runtime.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(UiContract);
@@ -532,7 +532,7 @@ describe("UiContract handlers", () => {
           strips: { graphp: [{ cards: ["b@2"], width: "1" }] },
           panels: { edges: {} },
         });
-        expect(forgot.cards).toEqual({ graphp: { x: 40, y: 20 } });
+        expect(forgot.order).toEqual(["graphp", "tasks"]);
       }).pipe(Effect.scoped),
     );
   });

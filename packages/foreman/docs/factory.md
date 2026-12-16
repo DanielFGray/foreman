@@ -86,15 +86,17 @@ git reads (`scripts/first-reading.ts` measures the wait).
 
 ## What the mod draws
 
-- **The floor.** A card is draggable to a place of its own (`places.js`); a
-  card that grows pushes the placed cards it overlaps aside, and after every
-  push or resize the placed cards float up to 16 px under the card above
-  them, so no empty rows build up. The other cards pack in foreman's order
-  into masonry columns one card wide around the placed ones: each column
-  starts under the placed cards over it, and each card goes into the shortest
-  column, so a short card leaves no gap under it. `arrange` computes every
-  card's place, and the floor draws each card absolutely there, so the
-  drawing, the minimap, dragging and scrolling read one layout. Only
+- **The floor.** The cards flow in one order through columns that fill the
+  floor's width (`places.js`): as many columns as fit at 340 px times the
+  zoom, widened so they fill the width exactly, each card into the shortest
+  column, so a short card leaves no gap under it. The order is the
+  operator's (foreman's `FloorLayout.order`, saved with `FloorOrder`), then
+  the busy projects, then the idle ones. A drag moves a card in that order:
+  a line shows where it will go, before or after the nearest card. A layout
+  file written when cards had free places reads those places in reading
+  order. `arrange` computes every card's place, and the floor draws each
+  card absolutely there, so the drawing, the minimap, dragging and scrolling
+  read one layout. Only
   registered projects are cards. Idle projects are cards with no step line or
   flow. Spaces in no project appear as tiles above the project cards. The floor draws no pipeline, so a
   link between projects ("waits for") and a block's out-of-quota state show
