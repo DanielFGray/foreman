@@ -11,7 +11,7 @@ import {
   activeBreak,
   goUsageFrom,
   pacedSeats,
-  PACE_FLOOR_PERCENT,
+  DEFAULT_PACE,
   windowBreak,
   QuotaError,
   cachedFor,
@@ -282,7 +282,7 @@ describe("pace", () => {
     resetsAt: new Date(now.getTime() + hours * HOUR * (1 - elapsed)),
   });
 
-  const over = (allowance: Allowance) => windowBreak(allowance, now) !== undefined;
+  const over = (allowance: Allowance) => windowBreak(allowance, now, DEFAULT_PACE) !== undefined;
 
   test("a window spending faster than the clock is over pace", () => {
     expect(over(window(5, 0.5, 60))).toBe(true);
@@ -294,7 +294,7 @@ describe("pace", () => {
   });
 
   test("the first 10% of an allowance is free whatever the clock says", () => {
-    expect(PACE_FLOOR_PERCENT).toBe(10);
+    expect(DEFAULT_PACE).toEqual({ freeSharePercent: 10, marginPercent: 0 });
     // 5% of the window has passed: 9% used is inside the floor, 12% is over it.
     expect(over(window(168, 0.05, 9))).toBe(false);
     expect(over(window(168, 0.05, 10))).toBe(false);
@@ -319,10 +319,10 @@ describe("pace", () => {
   test("the break ends when the elapsed fraction reaches the used fraction", () => {
     const week = window(168, 0.05, 12);
     const start = (week.resetsAt as Date).getTime() - 168 * HOUR;
-    expect(windowBreak(week, now)?.until.getTime()).toBe(start + 0.12 * 168 * HOUR);
+    expect(windowBreak(week, now, DEFAULT_PACE)?.until.getTime()).toBe(start + 0.12 * 168 * HOUR);
     // At that instant the window is on pace again.
     const later = new Date(start + 0.12 * 168 * HOUR);
-    expect(windowBreak(week, later)).toBeUndefined();
+    expect(windowBreak(week, later, DEFAULT_PACE)).toBeUndefined();
   });
 
   test("over pace exactly when usage exceeds the elapsed fraction, across windows", () => {
@@ -340,25 +340,45 @@ describe("pace", () => {
   test("an account is on break until the latest end over its windows that are over pace", () => {
     const short = window(5, 0.5, 60);
     const long = window(168, 0.5, 80);
-    const found = breakOf(usage([short, long, window(24, 0.5, 20)]), now);
+    const found = breakOf(usage([short, long, window(24, 0.5, 20)]), now, DEFAULT_PACE);
     expect(found?.windows).toHaveLength(2);
-    expect(found?.until).toEqual(windowBreak(long, now)?.until);
-    expect(breakOf(usage([window(5, 0.5, 10), window(168, 0.5, 20)]), now)).toBeUndefined();
+    expect(found?.until).toEqual(windowBreak(long, now, DEFAULT_PACE)?.until);
+    expect(
+      breakOf(usage([window(5, 0.5, 10), window(168, 0.5, 20)]), now, DEFAULT_PACE),
+    ).toBeUndefined();
+  });
+
+  test("a margin keeps an account a few points over its clock off break", () => {
+    // Half through the window, 53% used: 3 points over pace.
+    const spend = window(5, 0.5, 53);
+    expect(windowBreak(spend, now, DEFAULT_PACE)).toBeDefined();
+    expect(windowBreak(spend, now, { ...DEFAULT_PACE, marginPercent: 3 })).toBeUndefined();
+    expect(windowBreak(spend, now, { ...DEFAULT_PACE, marginPercent: 2 })).toBeDefined();
+    // The break still ends when the clock catches the spend, margin or not.
+    expect(windowBreak(spend, now, { ...DEFAULT_PACE, marginPercent: 2 })?.until).toEqual(
+      windowBreak(spend, now, DEFAULT_PACE)?.until,
+    );
+  });
+
+  test("a larger free share lets an early burst through", () => {
+    const burst = window(168, 0.05, 20);
+    expect(windowBreak(burst, now, DEFAULT_PACE)).toBeDefined();
+    expect(windowBreak(burst, now, { ...DEFAULT_PACE, freeSharePercent: 25 })).toBeUndefined();
   });
 
   test("an unreadable account (no windows) is not on break", () => {
-    expect(breakOf(usage([]), now)).toBeUndefined();
+    expect(breakOf(usage([]), now, DEFAULT_PACE)).toBeUndefined();
   });
 
   test("an unreadable reading carries a previously known break only until its end", () => {
-    const known = breakOf(usage([window(5, 0.5, 80)]), now);
+    const known = breakOf(usage([window(5, 0.5, 80)]), now, DEFAULT_PACE);
     expect(activeBreak(known, now)).toEqual(known);
     expect(activeBreak(known, new Date(now.getTime() + 8 * 24 * 60 * 60_000))).toBeUndefined();
     expect(activeBreak(undefined, now)).toBeUndefined();
   });
 
   test("pacedSeats collects the seats of accounts on break only", () => {
-    const onBreak = breakOf(usage([window(5, 0.5, 80)]), now);
+    const onBreak = breakOf(usage([window(5, 0.5, 80)]), now, DEFAULT_PACE);
     const hot = { onBreak, rungs: ["a"], reviewers: ["ra"] };
     const cool = { onBreak: undefined, rungs: ["b"], reviewers: ["rb"] };
     expect(pacedSeats([hot, cool])).toEqual({ author: new Set(["a"]), review: new Set(["ra"]) });
@@ -379,7 +399,7 @@ describe("goUsageFrom", () => {
   test("today's reading puts the monthly window about 23% into its 31-day cycle, on break", async () => {
     // The window is the month from 7 Dec 16:33:50Z to 7 Jan 16:33:50Z; at
     // 22:52:58Z on 14 Dec about 23% of it has passed, while 58% is spent.
-    const found = breakOf(await read(goReading), new Date("2026-12-14T22:52:58Z"));
+    const found = breakOf(await read(goReading), new Date("2026-12-14T22:52:58Z"), DEFAULT_PACE);
     const monthly = found?.windows.find((one) => one.window === "monthly");
     expect(monthly?.usedPercent).toBe(58);
     expect(monthly?.elapsedPercent).toBeCloseTo(23.43, 1);
@@ -409,7 +429,7 @@ describe("goUsageFrom", () => {
     };
     const found = await read(unknown);
     expect(found.allowances[0]?.minutes).toBeUndefined();
-    expect(breakOf(found, new Date("2026-12-14T22:52:58Z"))).toBeUndefined();
+    expect(breakOf(found, new Date("2026-12-14T22:52:58Z"), DEFAULT_PACE)).toBeUndefined();
   });
 });
 

@@ -52,7 +52,7 @@ import { store, RED_TARGET_LABEL, type Run } from "tasks";
 import { type AgentRun, Prompts } from "./prompt.ts";
 import { Machine } from "./machine.ts";
 import type { Power } from "./power-view.ts";
-import { Quota, QuotaError } from "./quota.ts";
+import { DEFAULT_PACE, Quota, QuotaError } from "./quota.ts";
 import {
   Repository,
   type Branch,
@@ -140,6 +140,7 @@ const testSettings = () =>
     idleGrace: 10,
     landedWindow: 7,
     attemptsPerLevel: 2,
+    paceOf: () => DEFAULT_PACE,
   }) as const;
 
 /** Settings, and the registry holding these rungs and reviewers as a tick reads them. */
@@ -3482,8 +3483,9 @@ describe("a spent account and the reviewers", () => {
         Effect.runPromise(
           breakNotes.pipe(
             Effect.provide(
-              Layer.merge(
+              Layer.mergeAll(
                 quota,
+                Layer.succeed(Settings, testSettings()),
                 registryOf(
                   [
                     testRung("cheap", { harness: "opencode", model: "openai/gpt" }),

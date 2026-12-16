@@ -3,6 +3,7 @@ import { Clock, Console, Effect } from "effect";
 import { FleetError } from "./errors.ts";
 import { Fleet } from "./fleet.ts";
 import { type Ladder, type Seat } from "./ladder.ts";
+import { Settings } from "./config.ts";
 import { intakeServices } from "./host.ts";
 import { breakLabel } from "./format.ts";
 import { projectSet } from "./projects.ts";
@@ -10,7 +11,7 @@ import { Prompts } from "./prompt.ts";
 import { Paths } from "./paths.ts";
 import { intakeRungOf } from "./policy.ts";
 import { readPolicy } from "./policy-file.ts";
-import { Quota, type Usage, breakOf, exhausted } from "./quota.ts";
+import { Quota, type Pace, type Usage, breakOf, exhausted } from "./quota.ts";
 import { readLadder } from "./registry.ts";
 
 /**
@@ -66,6 +67,7 @@ export const intakeCommand = Command.make("intake", { project, words }, (input) 
       seat: startSeat(
         yield* readLadder,
         yield* Quota,
+        (yield* Settings).paceOf,
         intakeRungOf(policy, input.project),
         input.project,
       ),
@@ -93,6 +95,7 @@ export const intakeCommand = Command.make("intake", { project, words }, (input) 
 export const startSeat = (
   ladder: Ladder,
   quota: Quota["Service"],
+  paceOf: (account: string) => Pace,
   rungName: string | undefined,
   project: string,
 ): Effect.Effect<Seat, FleetError> =>
@@ -101,7 +104,7 @@ export const startSeat = (
     if (typeof resolved === "string") {
       return yield* new FleetError({ operation: "intake", detail: resolved });
     }
-    yield* refuseIfHeld(quota, resolved);
+    yield* refuseIfHeld(quota, paceOf, resolved);
     return resolved;
   });
 
@@ -109,22 +112,27 @@ export const startSeat = (
  * Fails when the seat's account has no allowance now. An account whose reading
  * fails is not held, the same rule the tick's break notes use.
  */
-const refuseIfHeld = (quota: Quota["Service"], seat: Seat) =>
+const refuseIfHeld = (quota: Quota["Service"], paceOf: (account: string) => Pace, seat: Seat) =>
   Effect.gen(function* () {
     const usage = yield* quota.usage(seat.spends).pipe(Effect.option);
     if (usage._tag === "None") return;
-    const held = heldDetail(usage.value, seat, new Date(yield* Clock.currentTimeMillis));
+    const held = heldDetail(
+      usage.value,
+      seat,
+      new Date(yield* Clock.currentTimeMillis),
+      paceOf(usage.value.account),
+    );
     if (held !== undefined) {
       return yield* new FleetError({ operation: "intake", detail: held });
     }
   });
 
 /** Why `seat`'s account cannot take a new agent at `now`, or undefined when it can. */
-export const heldDetail = (usage: Usage, seat: Seat, now: Date): string | undefined => {
+export const heldDetail = (usage: Usage, seat: Seat, now: Date, pace: Pace): string | undefined => {
   if (exhausted(usage)) {
     return `${usage.account} has no allowance left, so ${seat.name} cannot start intake`;
   }
-  const onBreak = breakOf(usage, now);
+  const onBreak = breakOf(usage, now, pace);
   return onBreak === undefined
     ? undefined
     : `${usage.account} is ${breakLabel(onBreak, now)}, so ${seat.name} cannot start intake`;

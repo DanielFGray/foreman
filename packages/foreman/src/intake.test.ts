@@ -3,7 +3,7 @@ import { INTAKE, intakeLaunch, intakePlan, intakePrompt, workersOf } from "./hc.
 import { heldDetail, intakeSeatOf, startSeat } from "./intake-command.ts";
 import { Effect, Exit } from "effect";
 import { TestClock } from "effect/testing";
-import type { Quota, Usage } from "./quota.ts";
+import { DEFAULT_PACE, type Quota, type Usage } from "./quota.ts";
 import type { Ladder } from "./ladder.ts";
 import { unread } from "./account.ts";
 
@@ -158,17 +158,19 @@ describe("the intake seat is checked before a new agent starts", () => {
   };
 
   test("a spent account holds the seat", () => {
-    expect(heldDetail(spentUsage, sol, now)).toBe(
+    expect(heldDetail(spentUsage, sol, now, DEFAULT_PACE)).toBe(
       "openai subscription has no allowance left, so sol cannot start intake",
     );
   });
 
   test("an account on break holds the seat and names the break", () => {
-    expect(heldDetail(onBreakUsage, sol, now)).toContain("openai subscription is on break until");
+    expect(heldDetail(onBreakUsage, sol, now, DEFAULT_PACE)).toContain(
+      "openai subscription is on break until",
+    );
   });
 
   test("an account with room does not hold the seat", () => {
-    expect(heldDetail(roomUsage, sol, now)).toBeUndefined();
+    expect(heldDetail(roomUsage, sol, now, DEFAULT_PACE)).toBeUndefined();
   });
 
   const quotaReading = (usage: Usage) =>
@@ -181,7 +183,7 @@ describe("the intake seat is checked before a new agent starts", () => {
 
   test("starting refuses a spent seat with the reason", async () => {
     const exit = await Effect.runPromiseExit(
-      atFixtureTime(startSeat([sol], quotaReading(spentUsage), "sol", "proj")),
+      atFixtureTime(startSeat([sol], quotaReading(spentUsage), () => DEFAULT_PACE, "sol", "proj")),
     );
     expect(Exit.isFailure(exit)).toBe(true);
     expect(JSON.stringify(exit)).toContain("has no allowance left");
@@ -189,7 +191,9 @@ describe("the intake seat is checked before a new agent starts", () => {
 
   test("starting refuses a seat on break with the reason", async () => {
     const exit = await Effect.runPromiseExit(
-      atFixtureTime(startSeat([sol], quotaReading(onBreakUsage), "sol", "proj")),
+      atFixtureTime(
+        startSeat([sol], quotaReading(onBreakUsage), () => DEFAULT_PACE, "sol", "proj"),
+      ),
     );
     expect(Exit.isFailure(exit)).toBe(true);
     expect(JSON.stringify(exit)).toContain("is on break until");
@@ -198,14 +202,14 @@ describe("the intake seat is checked before a new agent starts", () => {
   test("starting permits the seat after its break ends", async () => {
     const result = Effect.gen(function* () {
       yield* TestClock.setTime(now.getTime() + 24 * 60 * 60 * 1000);
-      return yield* startSeat([sol], quotaReading(onBreakUsage), "sol", "proj");
+      return yield* startSeat([sol], quotaReading(onBreakUsage), () => DEFAULT_PACE, "sol", "proj");
     }).pipe(Effect.provide(TestClock.layer()));
     expect(await Effect.runPromise(result)).toMatchObject({ name: "sol" });
   });
 
   test("starting refuses an unresolved rung", async () => {
     const exit = await Effect.runPromiseExit(
-      atFixtureTime(startSeat([sol], quotaReading(roomUsage), "gone", "proj")),
+      atFixtureTime(startSeat([sol], quotaReading(roomUsage), () => DEFAULT_PACE, "gone", "proj")),
     );
     expect(Exit.isFailure(exit)).toBe(true);
     expect(JSON.stringify(exit)).toContain("is not in the ladder");
@@ -214,7 +218,7 @@ describe("the intake seat is checked before a new agent starts", () => {
   test("starting returns the seat when its account has room", async () => {
     expect(
       await Effect.runPromise(
-        atFixtureTime(startSeat([sol], quotaReading(roomUsage), "sol", "proj")),
+        atFixtureTime(startSeat([sol], quotaReading(roomUsage), () => DEFAULT_PACE, "sol", "proj")),
       ),
     ).toMatchObject({ name: "sol", harness: "codex" });
   });

@@ -229,7 +229,7 @@ export const makeReading = Effect.gen(function* () {
           const reviewers = seatsOn(seats.reviewers, provider);
           return quota.usage(spends).pipe(
             Effect.map((usage): Provider => ({
-              onBreak: breakOf(usage, now),
+              onBreak: breakOf(usage, now, settings.paceOf(provider)),
               account: provider,
               spends,
               plan: usage.plan,

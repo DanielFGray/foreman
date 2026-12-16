@@ -9,6 +9,11 @@ import type { Rung } from "./ladder.ts";
 import type { Reviewer } from "./reviewers.ts";
 import { routeOf, spendsAccount, spendsOf, type LoginReading, type Spends } from "./account.ts";
 import { Logins, loginsOf } from "./logins.ts";
+import { type Settings, settingsLayer } from "./config.ts";
+import { Paths } from "./paths.ts";
+
+/** The configuration a test world reads: its scratch config path holds no file, so every default. */
+export const testSettingsLayer = settingsLayer.pipe(Layer.provide(Paths.layer));
 
 /**
  * The logins a test's harnesses hold: every program signed in to its vendor's
@@ -102,16 +107,19 @@ export const seed = (script: string) =>
 /** Runs `effect` on a fresh scratch store seeded with `script`, then removes the file. The run records and the registry are provided beside the connection. */
 export const withStore = <A, E>(
   script: string,
-  effect: Effect.Effect<A, E, SqlClient.SqlClient | Runs | Registry>,
+  effect: Effect.Effect<A, E, SqlClient.SqlClient | Runs | Registry | Settings>,
 ): Promise<A> => {
   const store = scratchStore();
   return seed(script)
     .pipe(
       Effect.andThen(effect),
       Effect.provide(
-        Registry.layerSql.pipe(
-          Layer.provideMerge(Runs.layerAt(store.file)),
-          Layer.provide(testLoginsLayer),
+        Layer.merge(
+          Registry.layerSql.pipe(
+            Layer.provideMerge(Runs.layerAt(store.file)),
+            Layer.provide(testLoginsLayer),
+          ),
+          testSettingsLayer,
         ),
       ),
       Effect.runPromise,

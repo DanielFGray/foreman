@@ -1,5 +1,5 @@
 import { DateTime, Duration } from "effect";
-import { type Break, breakOf, exhausted, freeAt, type Usage } from "./quota.ts";
+import { type Break, breakOf, exhausted, freeAt, type Pace, type Usage } from "./quota.ts";
 import { accountView, type Spends } from "./account.ts";
 
 /**
@@ -76,6 +76,7 @@ export type QuotaReading =
 export const quotaJson = (
   readings: ReadonlyArray<QuotaReading>,
   rungsOf: (account: string) => ReadonlyArray<string>,
+  paceOf: (account: string) => Pace,
 ): string =>
   JSON.stringify(
     {
@@ -85,7 +86,12 @@ export const quotaJson = (
               ...accountFields(reading.spends),
               plan: reading.usage.plan ?? null,
               exhausted: exhausted(reading.usage),
-              breakUntil: breakOf(reading.usage, new Date())?.until.toISOString() ?? null,
+              breakUntil:
+                breakOf(
+                  reading.usage,
+                  new Date(),
+                  paceOf(reading.usage.account),
+                )?.until.toISOString() ?? null,
               rungs: rungsOf(reading.usage.account),
               freeAt: freeAt(reading.usage)?.toISOString() ?? null,
               allowances: reading.usage.allowances.map((allowance) => ({
