@@ -18,20 +18,10 @@ is ready may fallback fill up to `policy.fallback` slots from the top of the
 task list, and only while the allowance gate says quota is spare. The task
 list itself grants nothing.
 
-Each project's merge queue has one proving fiber. That fiber proves approved
-landings off the tick, in batches of up to four waiting branches; the tick
-reads completed results and keeps dispatching while a proof runs. A batch
-creates one merge commit per task and runs one verify on the merged tree. A red
-batch is confirmed twice, then the target is checked alone; if the target is
-green, halves are proved to land the longest passing prefix and return the
-failing branch with its output. A `target:red` fix task goes first and alone.
-Each proof takes a turn through the machine's heavy queue.
-
-The target's `scripts/verify` is the gate for the merged tree. A batch that
-changes that script must pass both the target's and the batch's verify.
-`foreman submit <branch>` records an author run and queues work without review;
-`--review` opts in. Pull-request landings keep their forge checks, and operator
-commits remain allowed. A target move makes a proof against the old tip stale.
+The planned merge queue gives each project one proving fiber. The tick reads
+completed proof results and continues dispatching while proofs run. The queue,
+proof and landing rules are in `docs/design/landing.md`; they replace the
+current tick-owned proof behavior when implemented.
 
 The plan takes continuing work near the end of its pipeline first (fewest work
 blocks left), then new work: the work queue in the operator's order, then

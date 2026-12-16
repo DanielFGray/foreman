@@ -1,5 +1,6 @@
 # Landing: the merge queue
 
+This record describes the settled merge-queue design; implementation is pending.
 A local landing is proved on a disposable worktree before it is applied. Each
 project has one proving fiber. The tick reads its results; it does not run
 proofs or wait for a running proof. This lets the tick keep dispatching while a
@@ -14,25 +15,32 @@ The queue is derived from tasks at their land step; foreman stores no second
 queue. A `target:red` task is proved alone and first.
 
 A batch creates one merge commit for each task, in order, then runs one verify
-on the complete merged tree. The first task's worktree is the proving ground;
-the other branches are merged on top of it. With the design in
-`docs/design/checkout.md`, an available task worktree already has dependencies
-installed. If no task worktree is available, landing creates a fresh worktree
-for the batch and removes it after.
+on the complete merged tree. The current per-project proving ground serves
+batches until task-worktree proof is implemented. Then the first task's
+worktree is the proving ground, and the other branches merge on top. If that task has no worktree, landing
+creates a fresh one for the batch and removes it after. A setup failure holds
+the project; a proof that could not run is not a pass.
 
 The target must still be at the base used by the proof before foreman applies
 the result. If it moved, the result is stale and the queue proves again against
-the new tip. The target advances to the exact commit that passed verification.
+the new tip. The target fast-forwards to the exact commit that passed
+verification, or its ref moves to that commit when no checkout has the target
+checked out.
 Operator commits can therefore require another proof. A pull-request landing
-uses the forge's required checks instead of this local proof. Foreman does not
-stop the coordinator from making commits to the target by hand.
+uses the forge's required checks instead of this local proof. The operator may
+still commit to the target by hand.
 
 ## A red batch
 
 Foreman confirms a failing batch twice. It then verifies the target alone to
-separate a red target from a branch failure. A target that is red holds the
-batch. The target's failure is surfaced, and foreman files one `target:red`
-task for the project if no unfinished fix task exists.
+separate a red target from a branch failure. A target must fail twice to be
+named red; a target that fails once and then passes is treated as green. A
+merged tree that fails once and then passes holds the batch as a flake. A red
+target holds the batch and preserves its approvals. The target's failure is
+surfaced, and foreman files one `target:red` task for the project if no
+unfinished fix task exists. While the target stays at that red commit and the fix task is unfinished, ordinary landings hold
+without another proof. A target move or the end of the unfinished fix task
+clears the hold; the next proof can establish whether the target is still red.
 
 When the target passes alone, foreman splits the batch and proves its halves to
 find the longest passing prefix. That prefix lands. The first failing branch
@@ -45,12 +53,44 @@ The project's own `scripts/verify` from the target runs on the merged tree.
 When a batch changes `scripts/verify`, the merged tree must pass both the
 target's verify and the changed verify from the batch. Package-level verify
 scripts are read from the merged tree. No verify command means the merge itself
-is the gate.
+is the gate, and the task log says so.
 
 A verification must give a clear pass or failure. Foreman retries a run that
 does not answer; two runs without a verdict hold the batch. A timeout, launch
 failure, signal, or unknown result is not a pass and is not evidence that the
 target is red.
+
+## Landing contracts
+
+A content conflict and an operational hold have different outcomes. An unmerged
+index entry identifies a conflict; Git exit codes alone also cover operational
+failures and cannot distinguish them. An unreadable index or another Git failure
+holds the landing. A conflict returns the branch to its author and drops its
+approval. A hold retains the approval and leaves the task at the land step. A
+refusal to apply an already proved commit is an operational hold.
+
+Before checking whether the target checkout is clean, landing checks whether the
+target already contains the branch. If it does, the task can finish without a
+merge or proof, even while the target is held red. For a route with checks after landing, foreman recovers the
+landed commit and the previous target tip from the target's reflog; if it cannot
+recover the move, it holds rather than run checks against the wrong base. A
+claim or report that brought no commits into the target completes at landing.
+Landing waits for the reviewer to stop before removing the worktree.
+
+After a local merge, foreman pushes the target to the configured private forge.
+It first validates every effective push URL, including push URL and rewrite
+rules, and refuses public hosts or a missing remote. A push failure occurs
+after the merge: the task stays landed and attention shows the forge is behind
+until a later push succeeds. Pull-request landings are not pushed here.
+
+## Older records
+
+This planned design takes precedence over the current tick-owned proof rule in
+`AGENTS.md` (Traps), `docs/design/reactive-dispatcher.md`,
+`docs/design/front-ends.md`, `docs/command-blocks.md`, and
+`docs/pipeline-engine.md`. Those records still describe the current behavior.
+The default-review rule for submit in `docs/task-and-run-machines.md` also
+remains there; the submit rule above takes precedence for the planned design.
 
 ## Submit
 
