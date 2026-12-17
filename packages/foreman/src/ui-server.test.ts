@@ -995,9 +995,9 @@ layer(uiStore, { excludeTestServices: true })((it) => {
             Effect.tryPromise(() =>
               fetch(`http://127.0.0.1:${port}${path}`, { headers: { host: `127.0.0.1:${port}` } }),
             );
-          // fixed wait: poll cadence while the page build runs; the retry ends at the first 200.
           const home = yield* get("/").pipe(
             Effect.filterOrFail((response) => response.status === 200),
+            // fixed wait: poll cadence while the page build runs; the retry ends at the first 200.
             Effect.retry(Schedule.spaced("100 millis")),
             Effect.timeout(HANG_GUARD),
           );
@@ -1500,8 +1500,8 @@ layer(uiStore, { excludeTestServices: true })((it) => {
             const live = yield* Effect.replicateEffect(next(first), 61);
             // A reading with nothing new sends nothing.
             yield* nextReading(2);
-            // fixed wait: nothing is to arrive, so there is no event to wait on; a late arrival only weakens the check.
             const extra = yield* Queue.take(first).pipe(
+              // fixed wait: nothing is to arrive, so there is no event to wait on; a late arrival only weakens the check.
               Effect.timeout("300 millis"),
               Effect.option,
             );

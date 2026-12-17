@@ -113,7 +113,7 @@ const PREVIEW_SCRIPT = "scripts/preview";
 
 /**
  * Runs `program` in `directory` to its end: its exit code, output and error
- * text. Repository runs git through it, and the test fixtures' git does too.
+ * text. Repository runs git through it.
  */
 export const runProcess = (
   directory: string,
@@ -152,6 +152,16 @@ export const runProcess = (
       return { exitCode: Number(exitCode), stdout, stderr };
     }),
   ).pipe(Effect.mapError((cause) => new RepositoryError({ directory, detail: String(cause) })));
+
+/**
+ * git's whole answer in `directory`, exit code included, for a caller that
+ * reads a refusal. The test fixtures build their git steps on it.
+ */
+export const gitAnswer = (
+  directory: string,
+  args: ReadonlyArray<string>,
+  env: Record<string, string> = {},
+) => runProcess(directory, "git", args, undefined, env);
 
 /**
  * The checkout a project's tasks branch from and merge back into.

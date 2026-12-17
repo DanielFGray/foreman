@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
 import { BunServices } from "@effect/platform-bun";
-import { gitAnswer } from "./git-fixture.ts";
+import { gitAnswer } from "./repository.ts";
 import {
   applyEnvironment,
   closeWorld,

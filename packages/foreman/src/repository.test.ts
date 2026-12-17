@@ -14,8 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Fiber, FileSystem, Layer } from "effect";
-import { git, gitAnswer, gitWith } from "./git-fixture.ts";
-import { noTarget, Repository } from "./repository.ts";
+import { git, gitWith } from "./git-fixture.ts";
+import { gitAnswer, noTarget, Repository } from "./repository.ts";
 import { until } from "./test-wait.ts";
 
 const isFree = (directory: string) => Repository.use((repository) => repository.isFree(directory));

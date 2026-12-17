@@ -27,9 +27,6 @@ const BOUNDARIES: ReadonlyArray<Boundary> = [
     name: "git runs only in repository.ts",
     pattern: /["']git["']/,
     owners: ["repository.ts"],
-    known: {
-      "scratch-world.ts": "builds the scratch checkout that tests and the demo world start from",
-    },
   },
   { name: "gh runs only in github.ts", pattern: /["']gh["']/, owners: ["github.ts"] },
   {
