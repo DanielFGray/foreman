@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun";
 import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect";
 import { labelFor } from "./fleet.ts";
-import { authorClaim } from "./lap.ts";
+import { authorClaim, submissionOf } from "./lap.ts";
 import {
   type AgentNode,
   claimOf,
@@ -253,9 +253,7 @@ const fill = (name: string, text: string, values: Values): Effect.Effect<string,
   });
 
 /**
- * The task, and the two rare cases that change what the agent delivers. Each
- * reaches only the runs whose task calls for it, so every other prompt stays
- * short.
+ * The task and the instructions that apply to this author or reviewer.
  */
 const taskSection = (block: AgentNode, run: AgentRun): string => {
   const { task, workspace, pipeline, trunk } = run;
@@ -282,6 +280,12 @@ const taskSection = (block: AgentNode, run: AgentRun): string => {
     lines.push(
       "",
       `This task was filed ${briefAge.days} days ago, and ${trunk} has taken ${briefAge.commits} commits since. Before you start, check each file, line, name and behavior the task describes against ${trunk} as it is now. Where the brief no longer holds, log the correction with \`foreman log ${task.id} -\` and work to what the task means.${blockClaim === undefined ? "" : ` Where ${trunk} already does all of it, name \`${blockClaim.name}\`.`}`,
+    );
+  }
+  if (block.role === "review" && submissionOf(task) !== undefined) {
+    lines.push(
+      "",
+      "The author submitted this patch from outside the fleet. Return the patch with all findings in the exit notes. The operator receives the findings and decides who fixes them.",
     );
   }
   const claim = pipeline === undefined ? undefined : authorClaim(task, pipeline);
@@ -410,12 +414,15 @@ const exitsSection = (block: AgentNode, { task, workspace }: AgentRun): string =
   // An author's branch that no longer merges is not handed on
   // (`docs/design/review-gate.md`); work on the operator's branch has none.
   const onBranch = block.role === "author" && workspace !== "none";
+  const outside = block.role === "review" && submissionOf(task) !== undefined;
   return [
     "## Exits",
     "",
     "End your run by naming one exit:",
     "",
-    ...block.exits.map((exit) => `- \`foreman exit ${task.id} ${exit.name}\`: ${whereTo(exit)}`),
+    ...block.exits.map(
+      (exit) => `- \`foreman exit ${task.id} ${exit.name}\`: ${whereTo(exit, outside)}`,
+    ),
     "",
     `Name exactly one exit; a second replaces the first. If you name none, the task ${block.stopped === "park" ? "parks" : "retries"}.${onBranch ? ` While ${labelFor(task.id)} conflicts with its target, foreman refuses an exit that hands it on, and a task whose author names none parks.` : ""}`,
     `Give the exit your notes for the next agent as a third argument: \`foreman exit ${task.id} <exit> -\` reads them from stdin. \`foreman show\` prints them, so a reviewer's findings go here.`,
@@ -428,7 +435,10 @@ const exitsSection = (block: AgentNode, { task, workspace }: AgentRun): string =
   ].join("\n");
 };
 
-const whereTo = (exit: Exit): string => {
+const whereTo = (exit: Exit, outside: boolean): string => {
+  if (outside && (exit.fails === "author" || exit.to === QUEUE)) {
+    return "the task parks for the operator with your findings.";
+  }
   const charge =
     exit.fails === "author"
       ? ", and the author's model is charged with a failure"

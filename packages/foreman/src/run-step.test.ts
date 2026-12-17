@@ -393,11 +393,42 @@ layer(recordsLayer, { excludeTestServices: true })("applyRow agrees with the sto
           mode === "land" ? ({ _tag: "Broke" } as const) : sentBack(id, "c1", "fix the change");
         const returned = stepOf(stored, event, rules).row;
         yield* run((records) => records.write(stored, returned));
-        expect(yield* run((records) => records.show(id))).toMatchObject({
-          status: "open",
-          parked: expect.any(String),
-          charges: [],
-        });
+        const parked = yield* run((records) => records.show(id));
+        expect(parked).toMatchObject({ status: "open", parked: expect.any(String), charges: [] });
+        if (mode === "land") {
+          yield* run((records) => records.write(parked, { ...row, clearPark: parked.parked }));
+          expect(yield* run((records) => records.show(id))).toMatchObject({
+            status: "in_progress",
+            parked: undefined,
+          });
+          const hold = "protected change on c1";
+          const held = stepOf(parked, { _tag: "ProtectedHeld", reason: hold }, rules).row;
+          yield* run((records) => records.write(parked, held));
+          const decision = stepOf(
+            parked,
+            {
+              _tag: "ProtectedDecided",
+              decision: "return",
+              expectedPark: hold,
+              verdict: {
+                project: parked.project,
+                task: id,
+                slice: parked.title,
+                node: "protected",
+                ending: "released",
+                commit: "c1",
+                notes: "returned",
+              },
+            },
+            rules,
+          ).row;
+          yield* run((records) => records.write(parked, decision));
+          expect(yield* run((records) => records.show(id))).toMatchObject({
+            status: "open",
+            parked: expect.stringContaining("returned the submitted patch"),
+            charges: [],
+          });
+        }
       }
     }),
   );

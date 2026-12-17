@@ -9,17 +9,17 @@ import { claimsAlreadyDone } from "./placement.ts";
 import type { Active, Owned } from "./model.ts";
 
 /**
- * Whether a claimed task is the fleet's: foreman labelled its author, or one of
- * its workers holds it. Any other claim was made by hand or by another session:
+ * Whether a claimed task is the fleet's: foreman recorded an author, accepted
+ * a submitted patch, or opened a worker for it. Any other claim was made by hand:
  * it is work in progress that foreman cannot see, so it shows as working, and
  * `decisionsOf` never asks about it — nothing foreman could do would continue
  * the work on that session's own branch.
  */
-const hasPipelineAuthor = (task: Item): boolean =>
-  authoredBy(task) !== undefined || submissionOf(task) !== undefined;
-
 export const isFleetWork = (claimed: Active): boolean =>
   claimed.worker !== undefined || hasPipelineAuthor(claimed.task);
+
+const hasPipelineAuthor = (task: Item): boolean =>
+  authoredBy(task) !== undefined || submissionOf(task) !== undefined;
 
 /**
  * What the dashboard must ask about.

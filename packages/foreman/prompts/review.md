@@ -50,6 +50,9 @@ Fix trivia in place (typo, format, lint, stale comment) and commit it as a revie
 
 ## Correct
 
+This procedure applies to fleet authors. For a patch submitted from outside
+the fleet, put all findings in the exit notes when you return it.
+
 Send the author **mechanical** findings only (an unhandled
 case, a half-finished rename, a test that misses the new path), all in one round,
 saying what and where, not how:

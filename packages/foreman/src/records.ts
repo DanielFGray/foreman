@@ -230,6 +230,7 @@ export class Records extends Context.Service<Records>()("Records", {
                   detail: "the park changed; read the current attention row",
                 });
               }
+              yield* runs.unpark(task);
             }
             if (row.close !== undefined) yield* runs.closeOpenRuns(task, row.close);
             if (row.exit !== undefined)
@@ -258,7 +259,6 @@ export class Records extends Context.Service<Records>()("Records", {
               yield* tracker.claim(task);
             }
             if (row.move === "reopen") yield* tracker.reopen(task);
-            if (row.clearPark !== undefined) yield* runs.unpark(task);
           }).pipe(Effect.asVoid),
         ),
 

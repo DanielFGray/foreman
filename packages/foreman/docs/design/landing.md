@@ -117,8 +117,8 @@ target's globs and compares the resulting patch, so changes to either the
 target or task branch that change that patch require another approval.
 
 To return the work, the operator logs what to change and uses `return` on
-the displayed park. This removes the park and leaves the task open for an
-author. A returned park discards its protected approval. Approval and return
+the displayed park. This removes the protected hold. Fleet patches go back to the author queue.
+Submitted patches park for the operator, as with other returns. A returned park discards its protected approval. Approval and return
 refuse a stale park identifier and are operator-only.
 
 The coordinator proposed continuation intervention for return. Continuation
@@ -149,8 +149,9 @@ and the default review in `docs/task-and-run-machines.md`.
 `foreman submit <branch>` records an author run and puts the branch into the
 landing queue without review. `--review` opts in to review. This is the path
 for work from a person or an agent session outside the fleet to enter the same
-pipeline. Run it from the registered repository or one of its linked worktrees. Use
-`--task <id>` to take on an existing open or proposed task. Without it,
+pipeline. Run it from the registered repository or one of its linked
+worktrees. Use `--task <id>` to take on an existing open or proposed task.
+Without it,
 Foreman files a task. Foreman copies the submitted commit to `foreman/<id>`
 and records the local landing target as its upstream. The source branch stays
 available for the author to edit.

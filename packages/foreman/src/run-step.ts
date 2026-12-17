@@ -285,6 +285,12 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
         move: event.decision === "approve" ? "claim" : "reopen",
         clearPark: event.expectedPark,
         verdict: event.verdict,
+        ...(event.decision === "return"
+          ? outsideReturn(
+              task,
+              "The operator returned the submitted patch from a protected landing. Read the task log.",
+            )
+          : {}),
       });
     case "Landed":
       return step({
@@ -345,7 +351,7 @@ export const applyRow = <
         forgiven: false,
       })),
     ],
-    parked: row.clearPark !== undefined ? undefined : (row.park ?? task.parked),
+    parked: row.park ?? (row.clearPark === undefined ? task.parked : undefined),
   };
 };
 
@@ -860,7 +866,10 @@ const feedOf = (
     case "ProtectedHeld":
       return [line("parked", "protected changes need the operator's approval")];
     case "ProtectedDecided":
-      return [line("decided", `the operator chose ${event.decision} for the protected changes`)];
+      return [
+        line("decided", `the operator chose ${event.decision} for the protected changes`),
+        ...(row.park === undefined ? [] : [line("parked", row.park)]),
+      ];
     case "SentBack":
       return [
         line("decided", `the operator named ${event.verdict.ending} at ${event.verdict.node}`),
