@@ -7,9 +7,8 @@ import { Duration } from "effect";
 
 /**
  * How long a test waits for something that normally happens at once before it
- * calls the run hung. `bun test` runs with `--timeout 60000` (each package's
- * `test:unit`), because bun keeps a default set in a preload for the first test
- * file only; this stays below it.
+ * calls the run hung. Vitest's test timeout is 60 s (`testTimeout` in
+ * vitest.config.ts); this stays below it.
  */
 export const HANG_GUARD = Duration.seconds(30);
 export const HANG_GUARD_MILLIS = Duration.toMillis(HANG_GUARD);

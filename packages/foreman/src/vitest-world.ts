@@ -1,8 +1,7 @@
 /**
  * The vitest global setup (`globalSetup` in vitest.config.ts): opens the run's
  * test world once, before any test file starts a worker, so every worker
- * inherits its environment. The bun preload (`test-environment.ts`) does the
- * same for `bun test`; a process runs one or the other. A run under
+ * inherits its environment. A run under
  * `foreman test-run` already has a world, so none is opened here.
  */
 import { Effect } from "effect";

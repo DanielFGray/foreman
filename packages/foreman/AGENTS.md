@@ -95,8 +95,7 @@ holds it.
   `foreman log`, `foreman add` without `--dispatch`, and `foreman exit` for
   your own task. Otherwise point `TASKS_DB`, `FOREMAN_STATE`, `FOREMAN_POLICY`,
   `FOREMAN_PIPELINES`, `FOREMAN_COMMANDS` and `FOREMAN_CONFIG` at scratch paths. To read real data, copy the store first:
-  `sqlite3 ~/.tasks/tasks.db ".backup <scratch>/tasks.db"`. `bun test`
-  preloads `src/test-environment.ts`, which opens a test world
+  `sqlite3 ~/.tasks/tasks.db ".backup <scratch>/tasks.db"`. Vitest's global setup, `src/vitest-world.ts`, opens a test world
   (`src/test-world.ts`): its own hc server, scratch `FOREMAN_*`, `TASKS_DB` and
   XDG paths, and a run label on its Docker resources, all removed when the run
   ends. Wrap any other command that touches hc or Docker in
