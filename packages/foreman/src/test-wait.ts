@@ -3,7 +3,7 @@
  * time an event takes depends on how busy the machine is. The only timeout a
  * test keeps is a hang guard, far above the normal time.
  */
-import { Duration } from "effect";
+import { Duration, Effect } from "effect";
 
 /**
  * How long a test waits for something that normally happens at once before it
@@ -27,6 +27,20 @@ export const until = async (
     await Bun.sleep(2);
   }
 };
+
+/**
+ * Succeeds once `check` holds, as `until` does, for a test written as an
+ * Effect. It looks again every 2 ms of real time, outside Effect's clock, so it
+ * waits on real I/O even in a test whose clock is the TestClock.
+ */
+export const waitFor = <E, R>(check: Effect.Effect<boolean, E, R>, what = "the awaited state") =>
+  Effect.gen(function* () {
+    const deadline = Date.now() + HANG_GUARD_MILLIS;
+    while (!(yield* check)) {
+      if (Date.now() > deadline) return yield* Effect.die(new Error(`hung waiting for ${what}`));
+      yield* Effect.promise(() => Bun.sleep(2));
+    }
+  });
 
 /**
  * Lets every fiber that work already started run to its next wait. It counts

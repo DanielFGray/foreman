@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "@effect/vitest";
+import { describe, expect, layer, test } from "@effect/vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
@@ -27,11 +27,14 @@ import { Tracker } from "./tracker.ts";
 import { type RunEvent, stepOf } from "./run-step.ts";
 import { newRunFor } from "./run-record.ts";
 import { authorRun, authorDone, reviewRun, roundRun } from "./task-fixture.ts";
-import { scratchStore, spendsUnder } from "./scratch-store.ts";
+import { ScratchStore, spendsUnder } from "./scratch-store.ts";
 
-const store = scratchStore();
-afterAll(store.cleanup);
-const env = { ...process.env, TASKS_DB: store.file };
+/** Foreman's records, the tracker and the run records, over one scratch store. */
+const scratchRecords = Records.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(ScratchStore.connected, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
+  ),
+);
 
 // ProjectTracker reads the policy file; a path with no file is the default, every project on tasks.
 process.env["FOREMAN_POLICY"] = join(tmpdir(), "foreman-test-no-policy", "policy.json");
@@ -166,82 +169,68 @@ describe("a task's lap", () => {
   });
 });
 
-describe("the readers against a scratch store", () => {
-  test("read the runs a dispatch and a named exit wrote", async () => {
-    const id = (await Bun.$`tasks add "lap" -p foreman`.env(env).text()).trim();
-    const dispatch = (role: "author" | "review", rung: string, commit?: string) =>
-      newRunFor({
-        task: { id, title: id, project: "foreman", labels: [] },
-        branch: `foreman/${id}`,
-        harness: "test",
-        model: undefined,
-        rung,
-        spends: spendsUnder("test"),
-        role,
-        node: role,
-        commit,
-      });
-    const run = <A, E>(
-      f: (records: Records["Service"], tracker: Tracker["Service"]) => Effect.Effect<A, E>,
-    ) =>
-      Effect.runPromise(
-        Effect.gen(function* () {
-          return yield* f(yield* Records, yield* Tracker);
-        }).pipe(
-          Effect.provide(
-            Records.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  store.layer,
-                  Paths.layer.pipe(Layer.provideMerge(BunServices.layer)),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
+layer(scratchRecords, { excludeTestServices: true })(
+  "the readers against a scratch store",
+  (it) => {
+    it.effect("read the runs a dispatch and a named exit wrote", () =>
+      Effect.gen(function* () {
+        const records = yield* Records;
+        const tracker = yield* Tracker;
+        const id = yield* tracker.add({
+          project: "foreman",
+          title: "lap",
+          description: "",
+          labels: [],
+        });
+        const dispatch = (role: "author" | "review", rung: string, commit?: string) =>
+          newRunFor({
+            task: { id, title: id, project: "foreman", labels: [] },
+            branch: `foreman/${id}`,
+            harness: "test",
+            model: undefined,
+            rung,
+            spends: spendsUnder("test"),
+            role,
+            node: role,
+            commit,
+          });
+        // Starting an agent reads nothing of the task but its id.
+        const started = (event: RunEvent) =>
+          records.write(
+            { id, project: "foreman" },
+            stepOf({ id, labels: [], runs: [], charges: [] }, event, {
+              ladder: [
+                {
+                  name: "low",
+                  harness: "test",
+                  level: 0,
+                  model: undefined,
+                  spends: spendsUnder("test"),
+                  enabled: true,
+                  author: true,
+                  unmetered: false,
+                },
+              ],
+              reviewers: [],
+              attemptsPerLevel: 2,
+              pipeline: undefined,
+            }).row,
+          );
+        yield* started({ _tag: "AuthorStarted", run: dispatch("author", "low") });
+        yield* tracker.claim(id);
+        yield* started({ _tag: "ReviewStarted", run: dispatch("review", "mid", "c1") });
+        yield* Runs.use((runs) => runs.nameExit(id, { ending: "approved", commit: "c1" }));
 
-    // Starting an agent reads nothing of the task but its id.
-    const started = (event: RunEvent) =>
-      run((records) =>
-        records.write(
-          { id, project: "foreman" },
-          stepOf({ id, labels: [], runs: [], charges: [] }, event, {
-            ladder: [
-              {
-                name: "low",
-                harness: "test",
-                level: 0,
-                model: undefined,
-                spends: spendsUnder("test"),
-                enabled: true,
-                author: true,
-                unmetered: false,
-              },
-            ],
-            reviewers: [],
-            attemptsPerLevel: 2,
-            pipeline: undefined,
-          }).row,
-        ),
-      );
-    await started({ _tag: "AuthorStarted", run: dispatch("author", "low") });
-    await run((_, tracker) => tracker.claim(id));
-    await started({ _tag: "ReviewStarted", run: dispatch("review", "mid", "c1") });
-    await Effect.runPromise(
-      Runs.use((runs) => runs.nameExit(id, { ending: "approved", commit: "c1" })).pipe(
-        Effect.provide(Runs.layerAt(store.file)),
-      ),
+        const task = yield* records.show(id);
+
+        expect(reviewedBy(task)).toBe("mid");
+        expect(reviewerNamed(task)).toBe(true);
+        expect(routedCommit(task)).toBe("c1");
+        expect(blockOf(task.runs, "c1")).toBe("review");
+      }),
     );
-
-    const task = await run((records) => records.show(id));
-
-    expect(reviewedBy(task)).toBe("mid");
-    expect(reviewerNamed(task)).toBe(true);
-    expect(routedCommit(task)).toBe("c1");
-    expect(blockOf(task.runs, "c1")).toBe("review");
-  });
-});
+  },
+);
 
 describe("judgedAt", () => {
   const runs = (...list: ReadonlyArray<Run>) => ({ runs: list });

@@ -1,12 +1,12 @@
 import { PROTECTION_VERDICT } from "./protected-hold.ts";
-import { afterAll, describe, expect, test } from "@effect/vitest";
+import { describe, expect, layer, test } from "@effect/vitest";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option } from "effect";
 import { type Run, Tasks } from "tasks";
-import { PathsError } from "./errors.ts";
+
 import { Paths, resolve } from "./paths.ts";
 import { DEFAULT_POLICY, setProjectTracker } from "./policy.ts";
 import { Records } from "./records.ts";
@@ -17,10 +17,8 @@ import type { Seats } from "./reviewers.ts";
 import { newRunFor } from "./run-record.ts";
 import { NO_WRITES, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { authorRun, authoredOn, charged, reviewRun, stoppedRun, withRuns } from "./task-fixture.ts";
-import { scratchStore, spendsUnder } from "./scratch-store.ts";
+import { ScratchStore, spendsUnder } from "./scratch-store.ts";
 
-const store = scratchStore();
-afterAll(store.cleanup);
 const addTask = (title: string) =>
   run((_, tracker) => tracker.add({ project: "foreman", title, description: "", labels: [] }));
 
@@ -72,24 +70,19 @@ const record = (id: string, event: RunEvent) =>
       ),
   );
 
-/** Runs `f` against foreman's records and the tracker, over one store connection. */
+/** Runs `f` against foreman's records and the tracker. */
 const run = <A, E>(
   f: (records: Records["Service"], tracker: Tracker["Service"]) => Effect.Effect<A, E>,
-  paths: Layer.Layer<Paths, PathsError> = Paths.layer,
 ) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* f(yield* Records, yield* Tracker);
-    }).pipe(
-      Effect.provide(
-        Records.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(store.layer, paths.pipe(Layer.provideMerge(BunServices.layer))),
-          ),
-        ),
-      ),
-    ),
-  );
+  Effect.gen(function* () {
+    return yield* f(yield* Records, yield* Tracker);
+  });
+
+/** Foreman's records, the tracker and the task store, over one connection to a scratch store. */
+const recordsLayer = Records.layer.pipe(
+  Layer.provideMerge(ScratchStore.connected),
+  Layer.provide(Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
+);
 
 const item = (): Item => ({
   id: "ts-123456",
@@ -297,137 +290,164 @@ describe("a stop at a level of peers", () => {
   });
 });
 
-describe("Records against a scratch store", () => {
-  test("a protected decision claims and clears exactly the park it answers", async () => {
-    const id = await addTask("Protected landing");
-    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
-    await record(id, { _tag: "ProtectedHeld", reason: "first hold" });
-    const approve = (expectedPark: string) =>
-      record(id, {
-        _tag: "ProtectedDecided",
-        decision: "approve",
-        expectedPark,
-        verdict: {
-          project: "foreman",
-          task: id,
-          slice: "Protected landing",
-          node: PROTECTION_VERDICT,
-          ending: "released",
-          commit: "c1",
-          notes: "fingerprint",
-        },
+layer(recordsLayer, { excludeTestServices: true })("Records against a scratch store", (it) => {
+  it.effect("a protected decision claims and clears exactly the park it answers", () =>
+    Effect.gen(function* () {
+      const id = yield* addTask("Protected landing");
+      yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+      yield* record(id, { _tag: "ProtectedHeld", reason: "first hold" });
+      const approve = (expectedPark: string) =>
+        record(id, {
+          _tag: "ProtectedDecided",
+          decision: "approve",
+          expectedPark,
+          verdict: {
+            project: "foreman",
+            task: id,
+            slice: "Protected landing",
+            node: PROTECTION_VERDICT,
+            ending: "released",
+            commit: "c1",
+            notes: "fingerprint",
+          },
+        });
+
+      expect((yield* Effect.flip(approve("stale hold"))).message).toMatch("the park changed");
+      const held = yield* run((records) => records.show(id));
+      expect(held.status).toBe("open");
+      expect(held.parked).toBe("first hold");
+
+      yield* approve("first hold");
+      const approved = yield* run((records) => records.show(id));
+      expect(approved.status).toBe("in_progress");
+      expect(approved.parked).toBeUndefined();
+      expect(approved.runs.at(-1)).toMatchObject({
+        commit: Option.some("c1"),
+        notes: Option.some("fingerprint"),
       });
+    }),
+  );
 
-    await expect(approve("stale hold")).rejects.toThrow("the park changed");
-    const held = await run((records) => records.show(id));
-    expect(held.status).toBe("open");
-    expect(held.parked).toBe("first hold");
-
-    await approve("first hold");
-    const approved = await run((records) => records.show(id));
-    expect(approved.status).toBe("in_progress");
-    expect(approved.parked).toBeUndefined();
-    expect(approved.runs.at(-1)).toMatchObject({
-      commit: Option.some("c1"),
-      notes: Option.some("fingerprint"),
-    });
-  });
-
-  test("the tracker reads the policy file from the Paths service, not the environment", async () => {
-    const injected = join(dirname(store.file), "injected-policy.json");
-    const saved = process.env["FOREMAN_POLICY"];
-    process.env["FOREMAN_POLICY"] = join(dirname(store.file), "environment-policy.json");
-    try {
-      await writeFile(
-        injected,
-        JSON.stringify(setProjectTracker(DEFAULT_POLICY, "foreman", "linear")),
+  it.effect("the tracker reads the policy file from the Paths service, not the environment", () =>
+    Effect.gen(function* () {
+      const folder = dirname((yield* ScratchStore).file);
+      const injected = join(folder, "injected-policy.json");
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const saved = process.env["FOREMAN_POLICY"];
+          process.env["FOREMAN_POLICY"] = join(folder, "environment-policy.json");
+          return saved;
+        }),
+        (saved) =>
+          Effect.sync(() => {
+            if (saved === undefined) delete process.env["FOREMAN_POLICY"];
+            else process.env["FOREMAN_POLICY"] = saved;
+          }),
+      );
+      yield* Effect.promise(() =>
+        writeFile(injected, JSON.stringify(setProjectTracker(DEFAULT_POLICY, "foreman", "linear"))),
       );
       const paths = Layer.succeed(Paths, { ...resolve(), policy: injected });
-      const result = await run(
-        (_records, tracker) =>
-          tracker.ready("foreman").pipe(
-            Effect.match({
-              onFailure: (error) => error.detail,
-              onSuccess: () => "tasks",
-            }),
+      // Records over the same store, with the tracker reading the injected policy path.
+      const result = yield* run((_records, tracker) =>
+        tracker.ready("foreman").pipe(
+          Effect.match({
+            onFailure: (error) => error.detail,
+            onSuccess: () => "tasks",
+          }),
+        ),
+      ).pipe(
+        // Fresh: the suite has already built Records over the default Paths,
+        // and a shared build would hand this test that one.
+        Effect.provide(
+          Layer.fresh(
+            Records.layer.pipe(Layer.provide(paths.pipe(Layer.provideMerge(BunServices.layer)))),
           ),
-        paths,
+        ),
       );
       expect(result).toContain("no Linear team and project");
-    } finally {
-      if (saved === undefined) delete process.env["FOREMAN_POLICY"];
-      else process.env["FOREMAN_POLICY"] = saved;
-    }
-  });
+    }),
+  );
 
-  test("a returned review starts its next author without reopening the task", async () => {
-    const id = await addTask("review cycle");
-    await run((_, tracker) => tracker.claim(id));
-    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
-    await run((_, tracker) => tracker.claim(id));
-    await record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "dear", "c1") });
-    await record(id, { _tag: "ExitNamed", exit: "returned", commit: "c1", notes: Option.none() });
-    await run((records) => records.endRuns(id, { review: "stopped" }));
+  it.effect("a returned review starts its next author without reopening the task", () =>
+    Effect.gen(function* () {
+      const id = yield* addTask("review cycle");
+      yield* run((_, tracker) => tracker.claim(id));
+      yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+      yield* run((_, tracker) => tracker.claim(id));
+      yield* record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "dear", "c1") });
+      yield* record(id, {
+        _tag: "ExitNamed",
+        exit: "returned",
+        commit: "c1",
+        notes: Option.none(),
+      });
+      yield* run((records) => records.endRuns(id, { review: "stopped" }));
 
-    expect((await run((records) => records.show(id))).status).toBe("in_progress");
-    await run((_, tracker) => tracker.claim(id));
-    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "dear") });
-    const after = await run((records) => records.show(id));
-    expect(after.status).toBe("in_progress");
-    expect(after.runs.map((run) => [run.role, Option.getOrUndefined(run.ending)])).toEqual([
-      ["author", "done"],
-      ["review", "returned"],
-      ["author", undefined],
-    ]);
-  });
+      expect((yield* run((records) => records.show(id))).status).toBe("in_progress");
+      yield* run((_, tracker) => tracker.claim(id));
+      yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "dear") });
+      const after = yield* run((records) => records.show(id));
+      expect(after.status).toBe("in_progress");
+      expect(after.runs.map((run) => [run.role, Option.getOrUndefined(run.ending)])).toEqual([
+        ["author", "done"],
+        ["review", "returned"],
+        ["author", undefined],
+      ]);
+    }),
+  );
 
   // A reviewer can approve and then return the work in one turn. Releasing the
   // task closes the review run, so no open run outlives the review that
   // opened it and the requeued task is not read as still under review.
-  test("release closes the review run and requeues the task", async () => {
-    const id = await addTask("returned approval");
-    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
-    await run((_, tracker) => tracker.claim(id));
-    await record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "dear", "c1") });
+  it.effect("release closes the review run and requeues the task", () =>
+    Effect.gen(function* () {
+      const id = yield* addTask("returned approval");
+      yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+      yield* run((_, tracker) => tracker.claim(id));
+      yield* record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "dear", "c1") });
 
-    await run((records) => records.release(id));
-    const after = await run((records) => records.show(id));
+      yield* run((records) => records.release(id));
+      const after = yield* run((records) => records.show(id));
 
-    expect(after.status).toBe("open");
-    expect(after.runs.map((r) => [r.role, r.open, Option.getOrUndefined(r.ending)])).toEqual([
-      ["author", false, "done"],
-      ["review", false, "released"],
-    ]);
-  });
+      expect(after.status).toBe("open");
+      expect(after.runs.map((r) => [r.role, r.open, Option.getOrUndefined(r.ending)])).toEqual([
+        ["author", false, "done"],
+        ["review", false, "released"],
+      ]);
+    }),
+  );
 
   // A retried review replaces a reviewer that vanished, so the lap holds one open review run.
-  test("assigning a reviewer ends the review run it replaces as released", async () => {
-    const id = await addTask("vanished reviewer");
-    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
-    await run((_, tracker) => tracker.claim(id));
-    await record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "cheap", "c1") });
-    await record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "dear", "c1") });
+  it.effect("assigning a reviewer ends the review run it replaces as released", () =>
+    Effect.gen(function* () {
+      const id = yield* addTask("vanished reviewer");
+      yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+      yield* run((_, tracker) => tracker.claim(id));
+      yield* record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "cheap", "c1") });
+      yield* record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "dear", "c1") });
 
-    const after = await run((records) => records.show(id));
-    expect(
-      after.runs.map((r) => [
-        r.role,
-        Option.getOrUndefined(r.rung),
-        r.open,
-        Option.getOrUndefined(r.ending),
-      ]),
-    ).toEqual([
-      ["author", "cheap", false, "done"],
-      ["review", "cheap", false, "released"],
-      ["review", "dear", true, undefined],
-    ]);
-  });
+      const after = yield* run((records) => records.show(id));
+      expect(
+        after.runs.map((r) => [
+          r.role,
+          Option.getOrUndefined(r.rung),
+          r.open,
+          Option.getOrUndefined(r.ending),
+        ]),
+      ).toEqual([
+        ["author", "cheap", false, "done"],
+        ["review", "cheap", false, "released"],
+        ["review", "dear", true, undefined],
+      ]);
+    }),
+  );
 
   // One status the schema does not name fails the decode of the whole list,
   // which drops every epic's progress for that project.
-  test("reads an epic's children whatever status they were filed at", async () => {
-    const epic = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("reads an epic's children whatever status they were filed at", () =>
+    Effect.gen(function* () {
+      const epic = yield* Effect.gen(function* () {
         const tasks = yield* Tasks;
         const project = "foreman";
         const parent = yield* tasks.add({ project, title: "epic", type: "epic" });
@@ -435,139 +455,156 @@ describe("Records against a scratch store", () => {
           yield* tasks.add({ project, title: status, parent, status });
         }
         return parent;
-      }).pipe(Effect.provide(Tasks.layerAt(store.file))),
-    );
+      });
 
-    const children = await run((records) => records.children(epic));
+      const children = yield* run((records) => records.children(epic));
 
-    expect(children.map((child) => child.status).sort()).toEqual(["draft", "open", "proposed"]);
-  });
+      expect(children.map((child) => child.status).sort()).toEqual(["draft", "open", "proposed"]);
+    }),
+  );
 
-  test("epicsOver reads only the epics a task sits under, with each child's id and status", async () => {
-    const { driven, other } = await Effect.runPromise(
+  it.effect(
+    "epicsOver reads only the epics a task sits under, with each child's id and status",
+    () =>
       Effect.gen(function* () {
-        const tasks = yield* Tasks;
-        const project = "foreman";
-        const driven = yield* tasks.add({ project, title: "driven epic", type: "epic" });
-        const other = yield* tasks.add({ project, title: "other epic", type: "epic" });
-        for (const parent of [driven, other]) {
-          const working = yield* tasks.add({ project, title: "working", parent });
-          yield* tasks.send(working, "start");
-        }
-        const done = yield* tasks.add({ project, title: "done", parent: driven });
-        yield* tasks.send(done, "start");
-        yield* tasks.send(done, "done");
-        return { driven, other };
-      }).pipe(Effect.provide(Tasks.layerAt(store.file))),
-    );
+        const { driven, other } = yield* Effect.gen(function* () {
+          const tasks = yield* Tasks;
+          const project = "foreman";
+          const driven = yield* tasks.add({ project, title: "driven epic", type: "epic" });
+          const other = yield* tasks.add({ project, title: "other epic", type: "epic" });
+          for (const parent of [driven, other]) {
+            const working = yield* tasks.add({ project, title: "working", parent });
+            yield* tasks.send(working, "start");
+          }
+          const done = yield* tasks.add({ project, title: "done", parent: driven });
+          yield* tasks.send(done, "start");
+          yield* tasks.send(done, "done");
+          return { driven, other };
+        });
 
-    const epics = await run((records) => records.epicsOver([{ parent: Option.some(driven) }]));
+        const epics = yield* run((records) => records.epicsOver([{ parent: Option.some(driven) }]));
 
-    expect(epics.map(({ epic }) => epic.id)).toEqual([driven]);
-    expect(epics.map(({ epic }) => epic.id)).not.toContain(other);
-    expect(epics[0]?.children.map((child) => child.status).sort()).toEqual(["done", "in_progress"]);
-  });
+        expect(epics.map(({ epic }) => epic.id)).toEqual([driven]);
+        expect(epics.map(({ epic }) => epic.id)).not.toContain(other);
+        expect(epics[0]?.children.map((child) => child.status).sort()).toEqual([
+          "done",
+          "in_progress",
+        ]);
+      }),
+  );
 
   // The `rounds` column is the statistic the model views average. It counts
   // against the author who received the round, so the next author's trial row
   // must not inherit it. The round limit reads correction runs, not this column.
-  test("counts correction rounds on the author run, even after its handoff, and a new author starts at none", async () => {
-    const id = await addTask("round");
-    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+  it.effect(
+    "counts correction rounds on the author run, even after its handoff, and a new author starts at none",
+    () =>
+      Effect.gen(function* () {
+        const id = yield* addTask("round");
+        yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
 
-    expect(await run((records) => records.countRound(id))).toBe(1);
-    await run((_, tracker) => tracker.claim(id));
-    await record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "dear", "c1") });
-    expect(await run((records) => records.countRound(id))).toBe(2);
-    const counted = await run((records) => records.show(id));
-    expect(counted.runs.find((candidate) => candidate.role === "author")?.rounds).toEqual(
-      Option.some(2),
-    );
-    await run((records) => records.release(id));
-    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+        expect(yield* run((records) => records.countRound(id))).toBe(1);
+        yield* run((_, tracker) => tracker.claim(id));
+        yield* record(id, { _tag: "ReviewStarted", run: dispatchOf(id, "review", "dear", "c1") });
+        expect(yield* run((records) => records.countRound(id))).toBe(2);
+        const counted = yield* run((records) => records.show(id));
+        expect(counted.runs.find((candidate) => candidate.role === "author")?.rounds).toEqual(
+          Option.some(2),
+        );
+        yield* run((records) => records.release(id));
+        yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
 
-    const after = await run((records) => records.show(id));
-    expect(roundsOf(after)).toBe(0);
-    expect(after.runs.at(-1)?.rounds).toEqual(Option.none());
-    expect(after.labels).toEqual([]);
-    expect(after.charges).toEqual([]);
-    expect(after.parked).toBeUndefined();
-    expect(after.runs.at(-1)).toMatchObject({
-      role: "author",
-      rung: Option.some("cheap"),
-      open: true,
-    });
-  });
+        const after = yield* run((records) => records.show(id));
+        expect(roundsOf(after)).toBe(0);
+        expect(after.runs.at(-1)?.rounds).toEqual(Option.none());
+        expect(after.labels).toEqual([]);
+        expect(after.charges).toEqual([]);
+        expect(after.parked).toBeUndefined();
+        expect(after.runs.at(-1)).toMatchObject({
+          role: "author",
+          rung: Option.some("cheap"),
+          open: true,
+        });
+      }),
+  );
 
-  test("names the operation a store failure came from", async () => {
-    const error = await run((records) =>
-      Effect.flip(
-        records.write(
-          { id: "ts-does-not-exist", project: "foreman" },
-          stepOf(item(), { _tag: "Landed" }, RULES).row,
+  it.effect("names the operation a store failure came from", () =>
+    Effect.gen(function* () {
+      const error = yield* run((records) =>
+        Effect.flip(
+          records.write(
+            { id: "ts-does-not-exist", project: "foreman" },
+            stepOf(item(), { _tag: "Landed" }, RULES).row,
+          ),
         ),
-      ),
-    );
+      );
 
-    expect(error.command).toBe("done ts-does-not-exist");
-    expect(error.detail).toContain("not found");
-  });
+      expect(error.command).toBe("done ts-does-not-exist");
+      expect(error.detail).toContain("not found");
+    }),
+  );
 
-  test("claims a done task with an unread branch back into the pipeline", async () => {
-    const id = await addTask("unread branch");
-    await run((_, tracker) => tracker.complete(id));
+  it.effect("claims a done task with an unread branch back into the pipeline", () =>
+    Effect.gen(function* () {
+      const id = yield* addTask("unread branch");
+      yield* run((_, tracker) => tracker.complete(id));
 
-    await run((_, tracker) => tracker.claim(id));
-    const after = await run((records) => records.show(id));
+      yield* run((_, tracker) => tracker.claim(id));
+      const after = yield* run((records) => records.show(id));
 
-    expect(after.status).toBe("in_progress");
-  });
+      expect(after.status).toBe("in_progress");
+    }),
+  );
 
   // The records and the tracker share one connection, so a failed exit write
   // takes the status move in its transaction back with it.
-  test("a failed exit write leaves the status untouched", async () => {
-    const id = await run((_, tracker) =>
-      tracker.add({ project: "foreman", title: "no open run", description: "", labels: [] }),
-    );
-    await run((_, tracker) => tracker.claim(id));
+  it.effect("a failed exit write leaves the status untouched", () =>
+    Effect.gen(function* () {
+      const id = yield* run((_, tracker) =>
+        tracker.add({ project: "foreman", title: "no open run", description: "", labels: [] }),
+      );
+      yield* run((_, tracker) => tracker.claim(id));
 
-    const refused = await run((records) =>
-      Effect.flip(
-        records.write(
-          { id, project: "foreman" },
-          {
-            ...NO_WRITES,
-            exit: { ending: "returned", commit: "c1", notes: Option.none() },
-            move: "reopen",
-          },
+      const refused = yield* run((records) =>
+        Effect.flip(
+          records.write(
+            { id, project: "foreman" },
+            {
+              ...NO_WRITES,
+              exit: { ending: "returned", commit: "c1", notes: Option.none() },
+              move: "reopen",
+            },
+          ),
         ),
-      ),
-    );
-    const after = await run((records) => records.show(id));
+      );
+      const after = yield* run((records) => records.show(id));
 
-    expect(refused.detail).toContain("no open run");
-    expect(after.status).toBe("in_progress");
-    expect(after.runs).toEqual([]);
-  });
+      expect(refused.detail).toContain("no open run");
+      expect(after.status).toBe("in_progress");
+      expect(after.runs).toEqual([]);
+    }),
+  );
 
-  test("an author that never started is returned in the feed, after its dispatch", async () => {
-    const id = await run((_, tracker) =>
-      tracker.add({ project: "foreman", title: "did not start", description: "", labels: [] }),
-    );
-    await record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
-    await run((records) => records.abandon({ id, project: "foreman" }, "author"));
+  it.effect("an author that never started is returned in the feed, after its dispatch", () =>
+    Effect.gen(function* () {
+      const id = yield* run((_, tracker) =>
+        tracker.add({ project: "foreman", title: "did not start", description: "", labels: [] }),
+      );
+      yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+      yield* run((records) => records.abandon({ id, project: "foreman" }, "author"));
 
-    const task = await run((records) => records.show(id));
-    const feed = (await run((records) => records.newestEvents(1000))).filter(
-      (event) => event.task === id,
-    );
-    expect(task.status).toBe("open");
-    expect(task.runs).toEqual([]);
-    expect(feed.map((event) => [event.kind, event.text])).toEqual([
-      ["dispatched", "to cheap at author"],
-      ["returned", "its author did not start"],
-    ]);
-  });
+      const task = yield* run((records) => records.show(id));
+      const feed = (yield* run((records) => records.newestEvents(1000))).filter(
+        (event) => event.task === id,
+      );
+      expect(task.status).toBe("open");
+      expect(task.runs).toEqual([]);
+      expect(feed.map((event) => [event.kind, event.text])).toEqual([
+        ["dispatched", "to cheap at author"],
+        ["returned", "its author did not start"],
+      ]);
+    }),
+  );
 });
 
 describe("usage walls", () => {

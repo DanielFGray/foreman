@@ -1,8 +1,8 @@
-import { afterAll, describe, expect, test } from "@effect/vitest";
+import { describe, expect, it, layer } from "@effect/vitest";
 import { Effect, Exit, Option } from "effect";
 import { Tasks, type Item } from "tasks";
 import { DEFAULT_POLICY, setProjectTracker, type Policy } from "./policy.ts";
-import { scratchStore } from "./scratch-store.ts";
+import { ScratchStore } from "./scratch-store.ts";
 import { type Adapter, defineAdapter, routeByProject, TasksTracker } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 
@@ -86,123 +86,137 @@ const world = (policy: Policy, github: Adapter | "recording" = "recording") => {
 const onGithub = setProjectTracker(DEFAULT_POLICY, "beta", "github");
 
 describe("routeByProject", () => {
-  test("a local tasks id goes to tasks and reads no policy", async () => {
-    const { tracker, calls, reads } = world(onGithub);
-    await Effect.runPromise(tracker.claim("ts-1"));
-    await Effect.runPromise(tracker.label("ts-1", "size:2"));
-    expect(calls).toEqual(["tasks claim ts-1", "tasks label ts-1 size:2"]);
-    expect(reads()).toBe(0);
-  });
+  it.live("a local tasks id goes to tasks and reads no policy", () =>
+    Effect.gen(function* () {
+      const { tracker, calls, reads } = world(onGithub);
+      yield* tracker.claim("ts-1");
+      yield* tracker.label("ts-1", "size:2");
+      expect(calls).toEqual(["tasks claim ts-1", "tasks label ts-1 size:2"]);
+      expect(reads()).toBe(0);
+    }),
+  );
 
-  test("an issue id goes to its project's tracker", async () => {
-    const { tracker, calls } = world(onGithub);
-    await Effect.runPromise(tracker.complete("beta#7"));
-    await Effect.runPromise(tracker.lookup("alpha#3"));
-    expect(calls).toEqual(["github complete beta#7", "tasks lookup alpha#3"]);
-  });
+  it.live("an issue id goes to its project's tracker", () =>
+    Effect.gen(function* () {
+      const { tracker, calls } = world(onGithub);
+      yield* tracker.complete("beta#7");
+      yield* tracker.lookup("alpha#3");
+      expect(calls).toEqual(["github complete beta#7", "tasks lookup alpha#3"]);
+    }),
+  );
 
-  test("show, log and url route a tasks, a GitHub and a Linear id to its tracker", async () => {
-    const { tracker, calls } = world(setProjectTracker(onGithub, "gamma", "linear"));
-    for (const id of ["ts-1", "beta#7", "gamma#ENG-3"]) {
-      await Effect.runPromise(tracker.lookup(id));
-      await Effect.runPromise(tracker.logs(id));
-      await Effect.runPromise(tracker.log(id, "note"));
-      await Effect.runPromise(tracker.url(id));
-    }
-    expect(calls).toEqual([
-      ...["lookup", "logs", "log", "url"].map((call) => `tasks ${call} ts-1`),
-      ...["lookup", "logs", "log", "url"].map((call) => `github ${call} beta#7`),
-      ...["lookup", "logs", "log", "url"].map((call) => `linear ${call} gamma#ENG-3`),
-    ]);
-  });
+  it.live("show, log and url route a tasks, a GitHub and a Linear id to its tracker", () =>
+    Effect.gen(function* () {
+      const { tracker, calls } = world(setProjectTracker(onGithub, "gamma", "linear"));
+      for (const id of ["ts-1", "beta#7", "gamma#ENG-3"]) {
+        yield* tracker.lookup(id);
+        yield* tracker.logs(id);
+        yield* tracker.log(id, "note");
+        yield* tracker.url(id);
+      }
+      expect(calls).toEqual([
+        ...["lookup", "logs", "log", "url"].map((call) => `tasks ${call} ts-1`),
+        ...["lookup", "logs", "log", "url"].map((call) => `github ${call} beta#7`),
+        ...["lookup", "logs", "log", "url"].map((call) => `linear ${call} gamma#ENG-3`),
+      ]);
+    }),
+  );
 
-  test("calls that name a project or a parent route by it", async () => {
-    const { tracker, calls } = world(onGithub);
-    await Effect.runPromise(tracker.ready("beta"));
-    await Effect.runPromise(tracker.dependencies("alpha"));
-    await Effect.runPromise(
-      tracker.add({ project: "beta", title: "t", description: "", labels: [] }),
-    );
-    await Effect.runPromise(tracker.list({ parent: "beta#1" }));
-    expect(calls).toEqual([
-      "github ready beta",
-      "tasks dependencies alpha",
-      "github add beta",
-      'github list {"parent":"beta#1"}',
-    ]);
-  });
+  it.live("calls that name a project or a parent route by it", () =>
+    Effect.gen(function* () {
+      const { tracker, calls } = world(onGithub);
+      yield* tracker.ready("beta");
+      yield* tracker.dependencies("alpha");
+      yield* tracker.add({ project: "beta", title: "t", description: "", labels: [] });
+      yield* tracker.list({ parent: "beta#1" });
+      expect(calls).toEqual([
+        "github ready beta",
+        "tasks dependencies alpha",
+        "github add beta",
+        'github list {"parent":"beta#1"}',
+      ]);
+    }),
+  );
 
-  test("ready everywhere joins tasks projects with each other tracker's", async () => {
-    const { tracker } = world(onGithub);
-    const ready = await Effect.runPromise(tracker.ready(undefined));
-    expect(ready.map((each) => each.id)).toEqual(["ts-1", "beta#7"]);
-  });
+  it.live("ready everywhere joins tasks projects with each other tracker's", () =>
+    Effect.gen(function* () {
+      const { tracker } = world(onGithub);
+      const ready = yield* tracker.ready(undefined);
+      expect(ready.map((each) => each.id)).toEqual(["ts-1", "beta#7"]);
+    }),
+  );
 
-  test("a tracker that fails is left out of a read everywhere", async () => {
-    const { tracker } = world(onGithub, failing);
-    const ready = await Effect.runPromise(tracker.ready(undefined));
-    expect(ready.map((each) => each.id)).toEqual(["ts-1"]);
-  });
+  it.live("a tracker that fails is left out of a read everywhere", () =>
+    Effect.gen(function* () {
+      const { tracker } = world(onGithub, failing);
+      const ready = yield* tracker.ready(undefined);
+      expect(ready.map((each) => each.id)).toEqual(["ts-1"]);
+    }),
+  );
 
-  test("blocks goes to the tracker both ids share and refuses an edge across trackers", async () => {
-    const { tracker, calls } = world(setProjectTracker(DEFAULT_POLICY, "beta", "github"));
-    await Effect.runPromise(tracker.blocks("beta#7", "beta#8"));
-    await Effect.runPromise(tracker.blocks("ts-1", "ts-2"));
-    expect(calls).toEqual(["github blocks beta#7 beta#8", "tasks blocks ts-1 ts-2"]);
-    const exit = await Effect.runPromiseExit(tracker.blocks("ts-1", "beta#7"));
-    expect(Exit.isFailure(exit)).toBe(true);
-    expect(String(exit)).toContain("one tracker");
-    expect(calls).toHaveLength(2);
-  });
+  it.live("blocks goes to the tracker both ids share and refuses an edge across trackers", () =>
+    Effect.gen(function* () {
+      const { tracker, calls } = world(setProjectTracker(DEFAULT_POLICY, "beta", "github"));
+      yield* tracker.blocks("beta#7", "beta#8");
+      yield* tracker.blocks("ts-1", "ts-2");
+      expect(calls).toEqual(["github blocks beta#7 beta#8", "tasks blocks ts-1 ts-2"]);
+      const exit = yield* Effect.exit(tracker.blocks("ts-1", "beta#7"));
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(String(exit)).toContain("one tracker");
+      expect(calls).toHaveLength(2);
+    }),
+  );
 
-  test("a call routed to a tracker that fails fails", async () => {
-    const { tracker } = world(onGithub, failing);
-    const exit = await Effect.runPromiseExit(tracker.claim("beta#7"));
-    expect(exit._tag).toBe("Failure");
-  });
+  it.live("a call routed to a tracker that fails fails", () =>
+    Effect.gen(function* () {
+      const { tracker } = world(onGithub, failing);
+      const exit = yield* Effect.exit(tracker.claim("beta#7"));
+      expect(exit._tag).toBe("Failure");
+    }),
+  );
 });
 
-describe("TasksTracker.add proposed", () => {
-  const store = scratchStore();
-  afterAll(store.cleanup);
-
-  test("files a proposed task that ready does not return", async () => {
-    const result = await Effect.runPromise(
+layer(ScratchStore.with(Tasks.layerAt), { excludeTestServices: true })(
+  "TasksTracker.add proposed",
+  (it) => {
+    it.effect("files a proposed task that ready does not return", () =>
       Effect.gen(function* () {
-        const tracker = yield* TasksTracker;
-        const id = yield* tracker.add({
-          project: "demo",
-          title: "idea",
-          description: "body",
-          labels: [],
-          status: "proposed",
+        const result = yield* Effect.gen(function* () {
+          const tracker = yield* TasksTracker;
+          const id = yield* tracker.add({
+            project: "demo",
+            title: "idea",
+            description: "body",
+            labels: [],
+            status: "proposed",
+          });
+          const ready = yield* tracker.ready("demo");
+          const listed = yield* tracker.list({ project: "demo" });
+          return {
+            id,
+            ready: ready.map((item) => item.id),
+            status: listed.find((item) => item.id === id)?.status,
+          };
         });
-        const ready = yield* tracker.ready("demo");
-        const listed = yield* tracker.list({ project: "demo" });
-        return {
-          id,
-          ready: ready.map((item) => item.id),
-          status: listed.find((item) => item.id === id)?.status,
-        };
-      }).pipe(Effect.provide(Tasks.layerAt(store.file))),
+        expect(result.status).toBe("proposed");
+        expect(result.ready).not.toContain(result.id);
+      }),
     );
-    expect(result.status).toBe("proposed");
-    expect(result.ready).not.toContain(result.id);
-  });
 
-  test("keeps a caller reference label on the task", async () => {
-    const labels = await Effect.runPromise(
+    it.effect("keeps a caller reference label on the task", () =>
       Effect.gen(function* () {
-        const tracker = yield* TasksTracker;
-        const id = yield* tracker.add({
-          project: "demo",
-          title: "threaded task",
-          description: "body",
-          labels: ["ref:tavern-42"],
+        const labels = yield* Effect.gen(function* () {
+          const tracker = yield* TasksTracker;
+          const id = yield* tracker.add({
+            project: "demo",
+            title: "threaded task",
+            description: "body",
+            labels: ["ref:tavern-42"],
+          });
+          return yield* tracker.lookup(id).pipe(Effect.map(Option.map((item) => item.labels)));
         });
-        return yield* tracker.lookup(id).pipe(Effect.map(Option.map((item) => item.labels)));
-      }).pipe(Effect.provide(Tasks.layerAt(store.file))),
+        expect(labels).toEqual(Option.some(["ref:tavern-42"]));
+      }),
     );
-    expect(labels).toEqual(Option.some(["ref:tavern-42"]));
-  });
-});
+  },
+);

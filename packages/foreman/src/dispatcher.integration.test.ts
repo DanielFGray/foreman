@@ -1,5 +1,14 @@
 import { protectedHoldOf } from "./protected-hold.ts";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "@effect/vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  test,
+} from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -85,7 +94,8 @@ import {
 } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { traceOf, type TraceEvent } from "./pipeline-trace.ts";
-import { registryOf, scratchStore, spendsUnder } from "./scratch-store.ts";
+import { registryOf, ScratchStore, spendsUnder, testLoginsLayer } from "./scratch-store.ts";
+import { Registry } from "./registry.ts";
 import { spendsName, type Spends } from "./account.ts";
 import { breakNotes } from "./host.ts";
 import { fakeGh } from "./github-fixture.ts";
@@ -6315,26 +6325,25 @@ describe("a route that goes on past its land", () => {
 });
 
 describe("foreman pipeline place", () => {
-  test("prints where each task stands, and writes nothing", async () => {
-    const queued = item("ts-queued", "open", []);
-    const approved = withRuns(
-      item("ts-approved", "in_progress", [], "test", [authorDone("cheap", "c1")]),
-      [reviewRun("cheap", { ending: "approved", commit: "c1", open: false })],
-      "c1",
-    );
-    const world = new World(queued, approved);
-    world.branches.set(`foreman/${approved.id}`, {
-      branch: `foreman/${approved.id}`,
-      merged: false,
-      empty: false,
-      stale: undefined,
-      tip: "c1",
-    });
-    const store = scratchStore();
-    const printed: Array<string> = [];
+  it.live("prints where each task stands, and writes nothing", () =>
+    Effect.gen(function* () {
+      const queued = item("ts-queued", "open", []);
+      const approved = withRuns(
+        item("ts-approved", "in_progress", [], "test", [authorDone("cheap", "c1")]),
+        [reviewRun("cheap", { ending: "approved", commit: "c1", open: false })],
+        "c1",
+      );
+      const world = new World(queued, approved);
+      world.branches.set(`foreman/${approved.id}`, {
+        branch: `foreman/${approved.id}`,
+        merged: false,
+        empty: false,
+        stale: undefined,
+        tip: "c1",
+      });
+      const printed: Array<string> = [];
 
-    await Effect.runPromise(
-      Command.runWith(
+      yield* Command.runWith(
         pipelineCommand(
           layerFor(
             world,
@@ -6351,19 +6360,24 @@ describe("foreman pipeline place", () => {
           log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),
         }),
         Effect.provide(
-          Layer.merge(store.registry, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
+          Layer.merge(
+            Registry.layerSql.pipe(
+              Layer.provideMerge(ScratchStore.connected),
+              Layer.provide(testLoginsLayer),
+            ),
+            Paths.layer.pipe(Layer.provideMerge(BunServices.layer)),
+          ),
         ),
-        Effect.ensuring(Effect.sync(store.cleanup)),
-      ),
-    );
+      );
 
-    expect(printed).toEqual([
-      "ts-queued  test  at author waiting  gates: start (author)  ahead: 2  ts-queued",
-      "ts-approved  test  at land waiting  gates: land-gate (land)  ahead: 0  ts-approved",
-    ]);
-    expect(world.writes).toEqual([]);
-    expect(world.spawned).toEqual([]);
-  });
+      expect(printed).toEqual([
+        "ts-queued  test  at author waiting  gates: start (author)  ahead: 2  ts-queued",
+        "ts-approved  test  at land waiting  gates: land-gate (land)  ahead: 0  ts-approved",
+      ]);
+      expect(world.writes).toEqual([]);
+      expect(world.spawned).toEqual([]);
+    }),
+  );
 });
 
 describe("foreman pipeline trace", () => {

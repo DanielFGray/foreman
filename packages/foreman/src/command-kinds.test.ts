@@ -71,7 +71,7 @@ describe("a command entry", () => {
   });
 });
 
-layer(BunServices.layer)("the commands file", (it) => {
+layer(BunServices.layer, { excludeTestServices: true })("the commands file", (it) => {
   it.effect("a missing file holds only the built-in check", () =>
     Effect.gen(function* () {
       const read = yield* readCommandKinds(join(folder, "missing.json"));

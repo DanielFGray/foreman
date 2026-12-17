@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect, PlatformError, Sink, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { routeOf, spendsName, spendsOf } from "./account.ts";
@@ -48,32 +48,30 @@ const codexRoute = routeOf({ harness: "codex", model: "gpt-placeholder" });
 describe("Logins", () => {
   // The account's name keys its break: a tick that renamed it to its holder
   // would read an account on break as room.
-  test("a program that cannot be started for a tick keeps the account it last answered", async () => {
-    const machine = codexMachine();
-    const names = await Effect.gen(function* () {
-      const logins = yield* Logins.make;
-      const before = spendsName(spendsOf(codexRoute, yield* logins.of([codexRoute])));
-      yield* logins.expire;
-      machine.remove();
-      const after = spendsName(spendsOf(codexRoute, yield* logins.of([codexRoute])));
-      return [before, after];
-    }).pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, machine.spawner),
-      Effect.runPromise,
-    );
-    expect(names).toEqual(["openai subscription", "openai subscription"]);
-  });
+  it.live("a program that cannot be started for a tick keeps the account it last answered", () =>
+    Effect.gen(function* () {
+      const machine = codexMachine();
+      const names = yield* Effect.gen(function* () {
+        const logins = yield* Logins.make;
+        const before = spendsName(spendsOf(codexRoute, yield* logins.of([codexRoute])));
+        yield* logins.expire;
+        machine.remove();
+        const after = spendsName(spendsOf(codexRoute, yield* logins.of([codexRoute])));
+        return [before, after];
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, machine.spawner));
+      expect(names).toEqual(["openai subscription", "openai subscription"]);
+    }),
+  );
 
-  test("a program that never answered is unread, and the next tick may read it", async () => {
-    const machine = codexMachine();
-    machine.remove();
-    const spends = await Effect.gen(function* () {
-      const logins = yield* Logins.make;
-      return spendsOf(codexRoute, yield* logins.of([codexRoute]));
-    }).pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, machine.spawner),
-      Effect.runPromise,
-    );
-    expect(spends).toMatchObject({ _tag: "Unread", holder: "codex login", permanent: false });
-  });
+  it.live("a program that never answered is unread, and the next tick may read it", () =>
+    Effect.gen(function* () {
+      const machine = codexMachine();
+      machine.remove();
+      const spends = yield* Effect.gen(function* () {
+        const logins = yield* Logins.make;
+        return spendsOf(codexRoute, yield* logins.of([codexRoute]));
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, machine.spawner));
+      expect(spends).toMatchObject({ _tag: "Unread", holder: "codex login", permanent: false });
+    }),
+  );
 });

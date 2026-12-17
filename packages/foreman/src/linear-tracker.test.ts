@@ -180,7 +180,7 @@ const fakeLinear = (
 };
 
 describe("linearTracker", () => {
-  it.effect("labeled reads include closed issues", () =>
+  it.live("labeled reads include closed issues", () =>
     Effect.gen(function* () {
       const closed = node(9, {
         state: { type: "completed" },
@@ -195,7 +195,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("labeled reads every page so the latest creation remains the window anchor", () =>
+  it.live("labeled reads every page so the latest creation remains the window anchor", () =>
     Effect.gen(function* () {
       const closed = Array.from({ length: 101 }, (_, index) =>
         node(index + 1, {
@@ -219,7 +219,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("an issue's page is its Linear url", () =>
+  it.live("an issue's page is its Linear url", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({ issues: [node(1)] });
       const result = yield* Effect.gen(function* () {
@@ -231,7 +231,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("a blocker in another Linear project is an outside edge that carries its state", () =>
+  it.live("a blocker in another Linear project is an outside edge that carries its state", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({
         issues: [
@@ -261,7 +261,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("reads an issue as an Item, with status by state type and Linear priority mapped", () =>
+  it.live("reads an issue as an Item, with status by state type and Linear priority mapped", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({
         issues: [
@@ -313,7 +313,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("pages past 250 issues and holds the snapshot until the next refresh", () =>
+  it.live("pages past 250 issues and holds the snapshot until the next refresh", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({
         issues: Array.from({ length: 260 }, (_, index) => node(index + 1)),
@@ -332,7 +332,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("an issue closed on Linear while held reads closed after the next refresh", () =>
+  it.live("an issue closed on Linear while held reads closed after the next refresh", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({
         issues: [node(1)],
@@ -355,7 +355,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("a team with no state of a type foreman moves to reads unreachable", () =>
+  it.live("a team with no state of a type foreman moves to reads unreachable", () =>
     Effect.gen(function* () {
       const states = STATES.filter((state) => state.type !== "started");
       const linear = fakeLinear({ issues: [node(1)], states });
@@ -377,7 +377,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect(
+  it.live(
     "claim moves to the In Progress state with the viewer, and moves skip what is already true",
     () =>
       Effect.gen(function* () {
@@ -399,7 +399,7 @@ describe("linearTracker", () => {
       }),
   );
 
-  it.effect(
+  it.live(
     "blocks creates one blocks relation from the first issue to the second, and skips an existing edge",
     () =>
       Effect.gen(function* () {
@@ -435,7 +435,7 @@ describe("linearTracker", () => {
       }),
   );
 
-  it.effect("cancel moves to the canceled state once", () =>
+  it.live("cancel moves to the canceled state once", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({ issues: [node(1)] });
       yield* Effect.gen(function* () {
@@ -450,7 +450,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("reopen moves to Todo with no assignee", () =>
+  it.live("reopen moves to Todo with no assignee", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({
         issues: [node(1, { state: { type: "started" }, assignee: { id: "me" } })],
@@ -465,7 +465,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("add makes a missing label, files in Todo, and answers the new id", () =>
+  it.live("add makes a missing label, files in Todo, and answers the new id", () =>
     Effect.gen(function* () {
       const linear = fakeLinear();
       const id = yield* Effect.flatMap(linear.tracker, (tracker) =>
@@ -489,7 +489,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("add with proposed files in Triage", () =>
+  it.live("add with proposed files in Triage", () =>
     Effect.gen(function* () {
       const linear = fakeLinear();
       yield* Effect.flatMap(linear.tracker, (tracker) =>
@@ -506,7 +506,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("add with proposed refuses a team with no triage state, before creating anything", () =>
+  it.live("add with proposed refuses a team with no triage state, before creating anything", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({ states: STATES.filter((state) => state.type !== "triage") });
       const error = yield* Effect.flip(
@@ -525,7 +525,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.effect("logs come oldest first", () =>
+  it.live("logs come oldest first", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({ issues: [node(1)] });
       const logs = yield* Effect.flatMap(linear.tracker, (tracker) =>
@@ -537,7 +537,7 @@ describe("linearTracker", () => {
 });
 
 describe("linearTracker reads", () => {
-  it.effect("an issue closed on Linear after foreman claimed it reads done", () =>
+  it.live("an issue closed on Linear after foreman claimed it reads done", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({ issues: [node(1), node(2)] });
       const result = yield* Effect.gen(function* () {
@@ -556,7 +556,7 @@ describe("linearTracker reads", () => {
     }),
   );
 
-  it.effect("more held issues than one id filter takes are all read", () =>
+  it.live("more held issues than one id filter takes are all read", () =>
     Effect.gen(function* () {
       const closed = Array.from({ length: 150 }, (_, index) =>
         node(1000 + index, { state: { type: "completed" } }),
@@ -572,7 +572,7 @@ describe("linearTracker reads", () => {
     }),
   );
 
-  it.effect("below a tenth of the request budget, refresh reads on every fifth call", () =>
+  it.live("below a tenth of the request budget, refresh reads on every fifth call", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({
         issues: [node(1)],

@@ -1,54 +1,37 @@
-import { afterEach, beforeEach, describe, expect, test } from "@effect/vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { expect, layer } from "@effect/vitest";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { BunServices } from "@effect/platform-bun";
 import { join } from "node:path";
-import { Effect, Layer } from "effect";
-import type { SqlClient } from "effect/sql";
+import { Effect, FileSystem, Layer } from "effect";
 import { recentHeavyRuns, recordHeavyRun } from "./heavy-records.ts";
 import { heavyRow } from "./heavy.ts";
 import { reuseGreen } from "./heavy-reuse.ts";
 import { Repository } from "./repository.ts";
-import { scratchStore } from "./scratch-store.ts";
+import { ScratchStore } from "./scratch-store.ts";
+import { git } from "./git-fixture.ts";
 
-// A scratch repository and a scratch store: nothing of the operator's is touched.
-let repo: string;
-let scratch: ReturnType<typeof scratchStore>;
-
-const sh = (...args: string[]) => Bun.spawnSync(["git", "-C", repo, ...args]);
-
-beforeEach(() => {
-  repo = mkdtempSync(join(tmpdir(), "foreman-reuse-"));
-  sh("init", "-q");
-  sh(
-    "-c",
-    "user.name=t",
-    "-c",
-    "user.email=t@example.com",
-    "commit",
-    "-q",
-    "--allow-empty",
-    "-m",
-    "init",
-  );
-  writeFileSync(join(repo, "a.txt"), "one");
-  scratch = scratchStore();
+/** A repository with one empty commit and an uncommitted a.txt, removed when the test ends. */
+const scratchRepository = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const repo = yield* fs.makeTempDirectoryScoped({ prefix: "foreman-reuse-" });
+  yield* git(repo, "init", "-q");
+  yield* git(repo, "commit", "-q", "--allow-empty", "-m", "init");
+  yield* fs.writeFileString(join(repo, "a.txt"), "one");
+  return repo;
 });
 
-afterEach(() => {
-  rmSync(repo, { recursive: true, force: true });
-  scratch.cleanup();
-});
+/**
+ * Built per test: each test reads back only the heavy runs it recorded, so
+ * each has a store of its own.
+ */
+const services = Layer.mergeAll(Repository.Default, ScratchStore.connected, BunServices.layer);
 
 const argv = ["scripts/verify"];
 
-const inRepo = <A, E>(effect: Effect.Effect<A, E, Repository | SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(Layer.mergeAll(Repository.Default, scratch.layer))));
-
-const treeOf = (directory: string) =>
-  inRepo(Repository.use((repository) => repository.treeOf(directory)));
+const treeOf = (directory: string) => Repository.use((repository) => repository.treeOf(directory));
 
 /** What `foreman heavy` records after it ran `argv` in `directory` and it exited `exitCode`. */
-const ran = (exitCode: number, directory = repo) =>
+const ran = (repo: string, exitCode: number, directory = repo) =>
   Effect.gen(function* () {
     const repository = yield* Repository;
     const facts = yield* repository.heavyFacts(directory);
@@ -70,82 +53,110 @@ const ran = (exitCode: number, directory = repo) =>
     );
   });
 
-const reuse = (command = argv, directory = repo) =>
-  inRepo(reuseGreen({ argv: command, cwd: directory, label: null }));
+const reuse = (repo: string, command = argv, directory = repo) =>
+  reuseGreen({ argv: command, cwd: directory, label: null });
 
-describe("reusing a green heavy run", () => {
-  test("a green run is reused, and the reuse is recorded but is no run", async () => {
-    await inRepo(ran(0));
-    expect(await reuse()).toBeDefined();
-    const runs = await Effect.runPromise(recentHeavyRuns().pipe(Effect.provide(scratch.layer)));
-    expect(runs).toHaveLength(1);
-  });
-
-  test("a spelling with ./ is the same command", async () => {
-    await inRepo(ran(0));
-    expect(await reuse(["./scripts/verify"])).toBeDefined();
-  });
-
-  test("a red run is not reused", async () => {
-    await inRepo(ran(1));
-    expect(await reuse()).toBeUndefined();
-  });
-
-  test("a red run after a green one on the tree is not reused", async () => {
-    await inRepo(ran(0));
-    await inRepo(ran(1));
-    expect(await reuse()).toBeUndefined();
-  });
-
-  test("an edit, tracked or not, changes the tree", async () => {
-    await inRepo(ran(0));
-    writeFileSync(join(repo, "b.txt"), "untracked");
-    expect(await reuse()).toBeUndefined();
-  });
-
-  test("another command on the same tree is not reused", async () => {
-    await inRepo(ran(0));
-    expect(await reuse(["bun", "test"])).toBeUndefined();
-  });
-
-  test("two directories of one tree do not share a green run", async () => {
-    mkdirSync(join(repo, "packages/a"), { recursive: true });
-    mkdirSync(join(repo, "packages/b"), { recursive: true });
-    await inRepo(ran(0, join(repo, "packages/a")));
-    expect(await reuse(argv, join(repo, "packages/a"))).toBeDefined();
-    expect(await reuse(argv, join(repo, "packages/b"))).toBeUndefined();
-    expect(await reuse(argv, repo)).toBeUndefined();
-  });
-
-  test("a row without a prefix never matches", async () => {
-    await inRepo(
+layer(services, { buildPerTest: true, excludeTestServices: true })(
+  "reusing a green heavy run",
+  (it) => {
+    it.effect("a green run is reused, and the reuse is recorded but is no run", () =>
       Effect.gen(function* () {
-        const repository = yield* Repository;
-        const facts = yield* repository.heavyFacts(repo);
-        yield* recordHeavyRun(
-          heavyRow({
-            startedAt: new Date(),
-            endedAt: new Date(),
-            waitedMs: 0,
-            exitCode: 0,
-            peakBytes: null,
-            cwd: repo,
-            project: facts.project,
-            task: null,
-            argv,
-            label: null,
-            tree: (yield* repository.treeOf(repo)) ?? null,
-            prefix: null,
-          }),
-        );
+        const repo = yield* scratchRepository;
+        yield* ran(repo, 0);
+        expect(yield* reuse(repo)).toBeDefined();
+        const runs = yield* recentHeavyRuns();
+        expect(runs).toHaveLength(1);
       }),
     );
-    expect(await reuse()).toBeUndefined();
-  });
 
-  test("reading the tree leaves the checkout's index alone", async () => {
-    const before = sh("status", "--porcelain").stdout.toString();
-    expect(await treeOf(repo)).toMatch(/^[0-9a-f]{40,}$/);
-    expect(sh("status", "--porcelain").stdout.toString()).toBe(before);
-  });
-});
+    it.effect("a spelling with ./ is the same command", () =>
+      Effect.gen(function* () {
+        const repo = yield* scratchRepository;
+        yield* ran(repo, 0);
+        expect(yield* reuse(repo, ["./scripts/verify"])).toBeDefined();
+      }),
+    );
+
+    it.effect("a red run is not reused", () =>
+      Effect.gen(function* () {
+        const repo = yield* scratchRepository;
+        yield* ran(repo, 1);
+        expect(yield* reuse(repo)).toBeUndefined();
+      }),
+    );
+
+    it.effect("a red run after a green one on the tree is not reused", () =>
+      Effect.gen(function* () {
+        const repo = yield* scratchRepository;
+        yield* ran(repo, 0);
+        yield* ran(repo, 1);
+        expect(yield* reuse(repo)).toBeUndefined();
+      }),
+    );
+
+    it.effect("an edit, tracked or not, changes the tree", () =>
+      Effect.gen(function* () {
+        const repo = yield* scratchRepository;
+        yield* ran(repo, 0);
+        writeFileSync(join(repo, "b.txt"), "untracked");
+        expect(yield* reuse(repo)).toBeUndefined();
+      }),
+    );
+
+    it.effect("another command on the same tree is not reused", () =>
+      Effect.gen(function* () {
+        const repo = yield* scratchRepository;
+        yield* ran(repo, 0);
+        expect(yield* reuse(repo, ["bun", "test"])).toBeUndefined();
+      }),
+    );
+
+    it.effect("two directories of one tree do not share a green run", () =>
+      Effect.gen(function* () {
+        const repo = yield* scratchRepository;
+        mkdirSync(join(repo, "packages/a"), { recursive: true });
+        mkdirSync(join(repo, "packages/b"), { recursive: true });
+        yield* ran(repo, 0, join(repo, "packages/a"));
+        expect(yield* reuse(repo, argv, join(repo, "packages/a"))).toBeDefined();
+        expect(yield* reuse(repo, argv, join(repo, "packages/b"))).toBeUndefined();
+        expect(yield* reuse(repo, argv, repo)).toBeUndefined();
+      }),
+    );
+
+    it.effect("a row without a prefix never matches", () =>
+      Effect.gen(function* () {
+        const repo = yield* scratchRepository;
+        yield* Effect.gen(function* () {
+          const repository = yield* Repository;
+          const facts = yield* repository.heavyFacts(repo);
+          yield* recordHeavyRun(
+            heavyRow({
+              startedAt: new Date(),
+              endedAt: new Date(),
+              waitedMs: 0,
+              exitCode: 0,
+              peakBytes: null,
+              cwd: repo,
+              project: facts.project,
+              task: null,
+              argv,
+              label: null,
+              tree: (yield* repository.treeOf(repo)) ?? null,
+              prefix: null,
+            }),
+          );
+        });
+        expect(yield* reuse(repo)).toBeUndefined();
+      }),
+    );
+
+    it.effect("reading the tree leaves the checkout's index alone", () =>
+      Effect.gen(function* () {
+        const repo = yield* scratchRepository;
+        const before = yield* git(repo, "status", "--porcelain");
+        expect(yield* treeOf(repo)).toMatch(/^[0-9a-f]{40,}$/);
+        expect(yield* git(repo, "status", "--porcelain")).toBe(before);
+      }),
+    );
+  },
+);

@@ -1,9 +1,8 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "@effect/vitest";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, it, test } from "@effect/vitest";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { BunServices } from "@effect/platform-bun";
+import { Effect, FileSystem } from "effect";
 import {
   type CredentialRow,
   credentialsFrom,
@@ -80,9 +79,10 @@ describe("usageToken", () => {
 });
 
 describe("readOpencodeCredentials", () => {
-  test("reads the credential table of opencode's database without writing it", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "opencode-credentials-"));
-    try {
+  it.live("reads the credential table of opencode's database without writing it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-credentials-" });
       const file = join(directory, "opencode.db");
       const db = new Database(file);
       db.run(
@@ -93,17 +93,15 @@ describe("readOpencodeCredentials", () => {
         [api("go-key")],
       );
       db.close();
-      const read = await Effect.runPromise(readOpencodeCredentials(file));
+      const read = yield* readOpencodeCredentials(file);
       expect([...read]).toEqual([["opencode-go", { type: "api", key: "go-key" }]]);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
+    }).pipe(Effect.provide(BunServices.layer)),
+  );
 
-  test("a database that is not there is an error naming it", async () => {
-    const result = await Effect.runPromise(
-      Effect.flip(readOpencodeCredentials("/nonexistent/opencode.db")),
-    );
-    expect(result.database).toBe("/nonexistent/opencode.db");
-  });
+  it.live("a database that is not there is an error naming it", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.flip(readOpencodeCredentials("/nonexistent/opencode.db"));
+      expect(result.database).toBe("/nonexistent/opencode.db");
+    }),
+  );
 });

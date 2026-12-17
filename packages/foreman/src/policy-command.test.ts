@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, it, layer, test } from "@effect/vitest";
+import { afterAll, beforeEach, expect, layer } from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer } from "effect";
 import { Command } from "effect/cli";
@@ -9,30 +9,26 @@ import { policyCommand } from "./policy-command.ts";
 import { callerFleet } from "./fleet-fixture.ts";
 import { Paths } from "./paths.ts";
 import { Records } from "./records.ts";
-import { scratchStore } from "./scratch-store.ts";
+import { ScratchStore } from "./scratch-store.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-policy-command-"));
 const path = join(folder, "policy.json");
 process.env["FOREMAN_POLICY"] = path;
-const store = scratchStore();
-afterAll(() => {
-  rmSync(folder, { recursive: true, force: true });
-  store.cleanup();
-});
+afterAll(() => rmSync(folder, { recursive: true, force: true }));
 beforeEach(() => rmSync(path, { force: true }));
 
 const run = (...args: ReadonlyArray<string>) =>
   Command.runWith(policyCommand, { version: "test" })(args);
 
 const commandLayer = Records.layer.pipe(
-  Layer.provideMerge(store.layer),
+  Layer.provideMerge(ScratchStore.connected),
   Layer.provideMerge(Paths.layer),
   Layer.provideMerge(callerFleet(false)),
   Layer.provideMerge(BunServices.layer),
 );
 const written = () => JSON.parse(readFileSync(path, "utf8"));
 
-layer(commandLayer)("foreman policy --project", (it) => {
+layer(commandLayer, { excludeTestServices: true })("foreman policy --project", (it) => {
   it.effect("pause and resume --project touch only that project", () =>
     Effect.gen(function* () {
       yield* run("pause", "--project", "amux");
@@ -64,7 +60,7 @@ layer(commandLayer)("foreman policy --project", (it) => {
   );
 });
 
-layer(commandLayer)("foreman policy tracker", (it) => {
+layer(commandLayer, { excludeTestServices: true })("foreman policy tracker", (it) => {
   it.effect("writes the choice and keeps the project's other settings", () =>
     Effect.gen(function* () {
       yield* run("pause", "--project", "amux");

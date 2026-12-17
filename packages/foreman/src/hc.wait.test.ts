@@ -1,4 +1,4 @@
-import { describe, expect, it, test } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { Fleet } from "./fleet.ts";

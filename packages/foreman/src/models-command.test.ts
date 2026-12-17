@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "@effect/vitest";
+import { afterEach, describe, expect, it, test } from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
 import { Effect } from "effect";
 import { Command } from "effect/cli";
@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 describe("foreman models add", () => {
-  test("seeds a pool and model so ladder and reviewers add can run on an empty store", () =>
+  it.live("seeds a pool and model so ladder and reviewers add can run on an empty store", () =>
     withStore(
       "",
       Effect.gen(function* () {
@@ -62,9 +62,10 @@ describe("foreman models add", () => {
         yield* reviewers("add", "opencode/deepseek-v4-pro");
         expect((yield* readReviewers).map((one) => one.name)).toEqual(["opencode/deepseek-v4-pro"]);
       }),
-    ));
+    ),
+  );
 
-  test("reuses an existing pool and refuses a model already listed", () =>
+  it.live("reuses an existing pool and refuses a model already listed", () =>
     withStore(
       "",
       Effect.gen(function* () {
@@ -103,7 +104,8 @@ describe("foreman models add", () => {
         );
         expect(String(taken)).toMatch(/already listed/);
       }),
-    ));
+    ),
+  );
 });
 
 describe("foreman ladder drift", () => {

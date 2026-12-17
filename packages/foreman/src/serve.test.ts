@@ -1,8 +1,7 @@
 import { DEFAULT_PACE } from "./quota.ts";
 import { ModelCatalog } from "./model-candidates.ts";
-import { describe, expect, test, vi } from "@effect/vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, it, layer, vi } from "@effect/vitest";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import {
@@ -12,6 +11,7 @@ import {
   Duration,
   Effect,
   Exit,
+  FileSystem,
   Fiber,
   Layer,
   Logger,
@@ -30,14 +30,17 @@ import { lastPublished, publishedOf, writePublished } from "./published.ts";
 import { type Published } from "./published-schema.ts";
 import { Records } from "./records.ts";
 import { Repository } from "./repository.ts";
-import { scratchStore, seed } from "./scratch-store.ts";
+import { cheapRungPlatform } from "./scratch-store.ts";
 import { isolateUiServer, supervise } from "./serve.ts";
 import { holdLock, holdQuotaProbeLock, quotaProbeLockPath, ServeRunning } from "./serve-lock.ts";
 import { ReadingsRef, uiServerOn } from "./ui-server.ts";
 import { offlineHost } from "./offline-host.ts";
-import { until as waitUntil } from "./test-wait.ts";
+import { waitFor } from "./test-wait.ts";
 
-const scratch = () => mkdtempSync(join(tmpdir(), "foreman-serve-"));
+/** A temporary folder for one test, removed when the test ends. */
+const scratch = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+  fs.makeTempDirectoryScoped({ prefix: "foreman-serve-" }),
+);
 
 const reading: FleetState = { ...EMPTY_FLEET, observedAt: DateTime.makeUnsafe(0) };
 
@@ -58,41 +61,36 @@ const fakeHost = (failures: number, builds: Ref.Ref<number>) =>
 const emptyReadings = () => SubscriptionRef.make(publishedOf(EMPTY_FLEET, Option.none()));
 
 describe("supervise", () => {
-  test("publishes the failure, waits out the pause, and builds a new dispatcher", async () => {
-    const dir = scratch();
-    const path = join(dir, "state.json");
-    try {
-      const builds = await Effect.runPromise(
-        Effect.gen(function* () {
-          const builds = yield* Ref.make(0);
-          const readings = yield* emptyReadings();
-          const fiber = yield* Effect.forkChild(supervise(fakeHost(1, builds), path, readings));
-          // The file is written on real I/O, which the test clock does not drive.
-          yield* until(() => failedOn(path));
-          // Failed once, and not built again before the pause.
-          expect(yield* Ref.get(builds)).toBe(1);
-          const published = JSON.parse(readFileSync(path, "utf8"));
-          expect(published.dispatcher).toEqual({
-            state: "failed",
-            detail: expect.stringContaining("tick failed"),
-          });
-          yield* TestClock.adjust(Duration.seconds(1));
-          expect(Exit.isSuccess(yield* Fiber.await(fiber))).toBe(true);
-          return yield* Ref.get(builds);
-        }).pipe(Effect.provide(Layer.mergeAll(TestClock.layer(), BunServices.layer, Paths.layer))),
-      );
-      expect(builds).toBe(2);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+  it.effect("publishes the failure, waits out the pause, and builds a new dispatcher", () =>
+    Effect.gen(function* () {
+      const path = join(yield* scratch, "state.json");
+      const built = yield* Effect.gen(function* () {
+        const builds = yield* Ref.make(0);
+        const readings = yield* emptyReadings();
+        const fiber = yield* Effect.forkChild(supervise(fakeHost(1, builds), path, readings));
+        // The file is written on real I/O, which the test clock does not drive.
+        yield* until(() => failedOn(path));
+        // Failed once, and not built again before the pause.
+        expect(yield* Ref.get(builds)).toBe(1);
+        const published = JSON.parse(readFileSync(path, "utf8"));
+        expect(published.dispatcher).toEqual({
+          state: "failed",
+          detail: expect.stringContaining("tick failed"),
+        });
+        yield* TestClock.adjust(Duration.seconds(1));
+        expect(Exit.isSuccess(yield* Fiber.await(fiber))).toBe(true);
+        return yield* Ref.get(builds);
+      });
+      expect(built).toBe(2);
+    }).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, Paths.layer))),
+  );
 
-  test("a subscriber to the readings receives the failure and later readings without resubscribing", async () => {
-    const dir = scratch();
-    const path = join(dir, "state.json");
-    try {
-      const seen = await Effect.runPromise(
-        Effect.gen(function* () {
+  it.effect(
+    "a subscriber to the readings receives the failure and later readings without resubscribing",
+    () =>
+      Effect.gen(function* () {
+        const path = join(yield* scratch, "state.json");
+        const seen = yield* Effect.gen(function* () {
           const builds = yield* Ref.make(0);
           const readings = yield* emptyReadings();
           const seen = yield* Ref.make<Array<Published>>([]);
@@ -117,7 +115,7 @@ describe("supervise", () => {
 
           yield* TestClock.adjust(Duration.seconds(1));
           // Wait for the restarted reading on the same subscription, then on disk.
-          yield* untilEffect(
+          yield* waitFor(
             Ref.get(seen).pipe(
               Effect.map((xs) => xs.some((p) => p.dispatcher?.state === "running")),
             ),
@@ -136,25 +134,22 @@ describe("supervise", () => {
           expect(finalPublished.observedAt).toBe(DateTime.formatIso(DateTime.makeUnsafe(0)));
 
           return yield* Ref.get(seen);
-        }).pipe(Effect.provide(Layer.mergeAll(TestClock.layer(), BunServices.layer, Paths.layer))),
-      );
+        });
 
-      const states = seen.map((published) => published.dispatcher?.state);
-      const failedAt = states.indexOf("failed");
-      expect(failedAt).toBeGreaterThanOrEqual(0);
-      expect(states.slice(failedAt + 1)).toContain("running");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+        const states = seen.map((published) => published.dispatcher?.state);
+        const failedAt = states.indexOf("failed");
+        expect(failedAt).toBeGreaterThanOrEqual(0);
+        expect(states.slice(failedAt + 1)).toContain("running");
+      }).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, Paths.layer))),
+  );
 
-  test("after a clean return, the ref and state.json hold the newest of many consecutive readings", async () => {
-    const dir = scratch();
-    const path = join(dir, "state.json");
-    const count = 20;
-    try {
-      const ref = await Effect.runPromise(
-        Effect.gen(function* () {
+  it.live(
+    "after a clean return, the ref and state.json hold the newest of many consecutive readings",
+    () =>
+      Effect.gen(function* () {
+        const path = join(yield* scratch, "state.json");
+        const count = 20;
+        const ref = yield* Effect.gen(function* () {
           const readings = yield* emptyReadings();
           // Each reading is set and then yields, so the subscriber falls behind
           // the host and the final publish races its queued older readings.
@@ -172,40 +167,31 @@ describe("supervise", () => {
           });
           yield* supervise(build, path, readings);
           return yield* SubscriptionRef.get(readings);
-        }).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, Paths.layer))),
-      );
-      const newest = DateTime.formatIso(DateTime.makeUnsafe(count));
-      expect(ref.observedAt).toBe(newest);
-      expect(JSON.parse(readFileSync(path, "utf8")).observedAt).toBe(newest);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+        });
+        const newest = DateTime.formatIso(DateTime.makeUnsafe(count));
+        expect(ref.observedAt).toBe(newest);
+        expect(JSON.parse(readFileSync(path, "utf8")).observedAt).toBe(newest);
+      }).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, Paths.layer))),
+  );
 });
 
 describe("holdLock", () => {
-  test("a second holder is refused while the first holds, and admitted after", async () => {
-    const dir = scratch();
-    const lock = join(dir, "serve.lock");
-    try {
-      const second = await Effect.runPromise(
-        Effect.scoped(holdLock(lock).pipe(Effect.andThen(Effect.scoped(holdLock(lock))))).pipe(
-          Effect.flip,
-        ),
-      );
+  it.live("a second holder is refused while the first holds, and admitted after", () =>
+    Effect.gen(function* () {
+      const lock = join(yield* scratch, "serve.lock");
+      const second = yield* Effect.scoped(
+        holdLock(lock).pipe(Effect.andThen(Effect.scoped(holdLock(lock)))),
+      ).pipe(Effect.flip);
       expect(second).toEqual(new ServeRunning({ lock }));
-      const after = await Effect.runPromise(Effect.scoped(holdLock(lock)).pipe(Effect.option));
+      const after = yield* Effect.scoped(holdLock(lock)).pipe(Effect.option);
       expect(Option.isSome(after)).toBe(true);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+    }).pipe(Effect.provide(BunServices.layer)),
+  );
 
-  test("serve waits for an in-flight one-shot quota probe to release its lock", async () => {
-    const dir = scratch();
-    const path = join(dir, "state.json");
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("serve waits for an in-flight one-shot quota probe to release its lock", () =>
+    Effect.gen(function* () {
+      const path = join(yield* scratch, "state.json");
+      yield* Effect.gen(function* () {
         const ready = yield* Deferred.make<void>();
         const fiber = yield* Effect.forkChild(
           Effect.scoped(
@@ -219,136 +205,131 @@ describe("holdLock", () => {
         yield* Deferred.await(ready);
         yield* Effect.scoped(holdQuotaProbeLock(path));
         yield* Fiber.join(fiber);
-      }),
-    );
-  });
+      });
+    }).pipe(Effect.provide(BunServices.layer)),
+  );
 });
 
-describe("lastPublished", () => {
-  const read = (path: string) =>
-    Effect.runPromise(lastPublished(path).pipe(Effect.provide(BunServices.layer)));
+layer(BunServices.layer, { excludeTestServices: true })("lastPublished", (it) => {
+  it.effect(
+    "holds the reading a dispatcher last wrote, so a page opened before the first tick has one",
+    () =>
+      Effect.gen(function* () {
+        const path = join(yield* scratch, "state.json");
+        const written = publishedOf(
+          { ...reading, observedAt: DateTime.makeUnsafe(1_000) },
+          Option.some({ state: "running" }),
+        );
+        yield* writePublished(path, written);
+        const seeded = yield* lastPublished(path);
+        expect(seeded.dispatcher).toEqual({ state: "running" });
+        expect(seeded.observedAt).toBe(DateTime.formatIso(DateTime.makeUnsafe(1_000)));
+      }),
+  );
 
-  test("holds the reading a dispatcher last wrote, so a page opened before the first tick has one", async () => {
-    const dir = scratch();
-    try {
-      const path = join(dir, "state.json");
-      const written = publishedOf(
-        { ...reading, observedAt: DateTime.makeUnsafe(1_000) },
-        Option.some({ state: "running" }),
-      );
-      await Effect.runPromise(
-        writePublished(path, written).pipe(Effect.provide(BunServices.layer)),
-      );
-      const seeded = await read(path);
-      expect(seeded.dispatcher).toEqual({ state: "running" });
-      expect(seeded.observedAt).toBe(DateTime.formatIso(DateTime.makeUnsafe(1_000)));
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("is the empty reading where the file is absent or is another version's", async () => {
-    const dir = scratch();
-    try {
-      const path = join(dir, "state.json");
+  it.effect("is the empty reading where the file is absent or is another version's", () =>
+    Effect.gen(function* () {
+      const path = join(yield* scratch, "state.json");
       const empty = publishedOf(EMPTY_FLEET, Option.none());
-      expect(await read(path)).toEqual(empty);
+      expect(yield* lastPublished(path)).toEqual(empty);
       writeFileSync(path, JSON.stringify({ version: 1, rows: [] }));
-      expect(await read(path)).toEqual(empty);
+      expect(yield* lastPublished(path)).toEqual(empty);
       writeFileSync(path, "{ not json");
-      expect(await read(path)).toEqual(empty);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+      expect(yield* lastPublished(path)).toEqual(empty);
+    }),
+  );
 });
 
 describe("UI server beside supervise", () => {
-  test("a page that does not build stops only the UI server; the dispatcher side still runs", async () => {
-    const dir = scratch();
-    const path = join(dir, "state.json");
-    const store = scratchStore();
-    const priorConfig = process.env["XDG_CONFIG_HOME"];
-    process.env["XDG_CONFIG_HOME"] = dir;
-    // The page build is the external boundary that fails: Bun.build reports a
-    // broken page. The dispatcher waits for that failure, so a reading that
-    // reaches state.json proves the dispatcher ran after the UI server stopped.
-    const order: Array<string> = [];
-    const pageFailed = Promise.withResolvers<void>();
-    const build = vi.spyOn(Bun, "build").mockImplementation(async () => {
-      order.push("page build failed");
-      pageFailed.resolve();
-      return {
-        success: false,
-        logs: [{ message: "Unexpected token" }],
-        outputs: [],
-      } as unknown as Awaited<ReturnType<typeof Bun.build>>;
-    });
-    const stopped: Array<unknown> = [];
-    // A log call with a message and extra values carries an array as its message.
-    const capture = Logger.make((options) => {
-      const message = Array.isArray(options.message) ? options.message[0] : options.message;
-      if (message === "foreman's UI server stopped") {
-        stopped.push(Cause.squash(options.cause));
-      }
-    });
-    try {
-      await Effect.runPromise(
-        seed(`
-          INSERT INTO pools (pool, harness, provider_default) VALUES ('Pool', 'pi', 'prov');
-          INSERT INTO models (model, provider, pool, harness, limit_scope) VALUES ('m1', 'prov', 'Pool', 'pi', 'pool');
-          INSERT INTO ladder (rank, level, rung, model) VALUES (1, 1, 'cheap', 'm1');
-        `).pipe(Effect.provide(store.layer)),
-      );
-      const handlers = Layer.mergeAll(
-        offlineHost,
-        Records.layer,
-        Layer.succeed(
-          Settings,
-          Settings.of({
-            otlpEndpoint: "http://localhost:4318",
-            pollInterval: 60,
-            debounce: 200,
-            minGap: 1000,
-            staleAfter: 24,
-            stallGrace: 5,
-            idleGrace: 10,
-            landedWindow: 7,
-            attemptsPerLevel: 2,
-            paceOf: () => DEFAULT_PACE,
+  it.live(
+    "a page that does not build stops only the UI server; the dispatcher side still runs",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* scratch;
+        const path = join(dir, "state.json");
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const prior = process.env["XDG_CONFIG_HOME"];
+            process.env["XDG_CONFIG_HOME"] = dir;
+            return prior;
           }),
-        ),
-        Repository.Default,
-        Layer.succeed(
-          Fleet,
-          Fleet.of({
-            open: () => Effect.fail(new FleetError({ operation: "open", detail: "unused" })),
-            attach: () => Effect.fail(new FleetError({ operation: "attach", detail: "unused" })),
-            spawn: () => Effect.fail(new FleetError({ operation: "spawn", detail: "unused" })),
-            roster: Effect.succeed([] as ReadonlyArray<Worker>),
-            awaitTurn: () => Effect.void,
-            sessionOf: () => Effect.succeedNone,
-            say: () => Effect.void,
-            screen: () => Effect.succeedNone,
-            preview: () => Effect.succeed("preview"),
-            intake: () => Effect.succeed({ address: "intake", started: true }),
-            focus: () => Effect.void,
-            stop: () => Effect.void,
-            close: () => Effect.void,
-            notify: () => Effect.void,
-            inWorker: Effect.succeed(false),
-            terminals: Effect.succeed([]),
-          }),
-        ),
-        ModelCatalog.fixed([]),
-      ).pipe(
-        Layer.provideMerge(Paths.layer),
-        Layer.provideMerge(BunServices.layer),
-        Layer.provideMerge(store.registry),
-      );
+          (prior) =>
+            Effect.sync(() => {
+              if (prior === undefined) delete process.env["XDG_CONFIG_HOME"];
+              else process.env["XDG_CONFIG_HOME"] = prior;
+            }),
+        );
+        // The page build is the external boundary that fails: Bun.build reports a
+        // broken page. The dispatcher waits for that failure, so a reading that
+        // reaches state.json proves the dispatcher ran after the UI server stopped.
+        const order: Array<string> = [];
+        const pageFailed = Promise.withResolvers<void>();
+        const build = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi.spyOn(Bun, "build").mockImplementation(async () => {
+              order.push("page build failed");
+              pageFailed.resolve();
+              return {
+                success: false,
+                logs: [{ message: "Unexpected token" }],
+                outputs: [],
+              } as unknown as Awaited<ReturnType<typeof Bun.build>>;
+            }),
+          ),
+          (build) => Effect.sync(() => build.mockRestore()),
+        );
+        const stopped: Array<unknown> = [];
+        // A log call with a message and extra values carries an array as its message.
+        const capture = Logger.make((options) => {
+          const message = Array.isArray(options.message) ? options.message[0] : options.message;
+          if (message === "foreman's UI server stopped") {
+            stopped.push(Cause.squash(options.cause));
+          }
+        });
+        const handlers = Layer.mergeAll(
+          offlineHost,
+          Records.layer,
+          Layer.succeed(
+            Settings,
+            Settings.of({
+              otlpEndpoint: "http://localhost:4318",
+              pollInterval: 60,
+              debounce: 200,
+              minGap: 1000,
+              staleAfter: 24,
+              stallGrace: 5,
+              idleGrace: 10,
+              landedWindow: 7,
+              attemptsPerLevel: 2,
+              paceOf: () => DEFAULT_PACE,
+            }),
+          ),
+          Repository.Default,
+          Layer.succeed(
+            Fleet,
+            Fleet.of({
+              open: () => Effect.fail(new FleetError({ operation: "open", detail: "unused" })),
+              attach: () => Effect.fail(new FleetError({ operation: "attach", detail: "unused" })),
+              spawn: () => Effect.fail(new FleetError({ operation: "spawn", detail: "unused" })),
+              roster: Effect.succeed([] as ReadonlyArray<Worker>),
+              awaitTurn: () => Effect.void,
+              sessionOf: () => Effect.succeedNone,
+              say: () => Effect.void,
+              screen: () => Effect.succeedNone,
+              preview: () => Effect.succeed("preview"),
+              intake: () => Effect.succeed({ address: "intake", started: true }),
+              focus: () => Effect.void,
+              stop: () => Effect.void,
+              close: () => Effect.void,
+              notify: () => Effect.void,
+              inWorker: Effect.succeed(false),
+              terminals: Effect.succeed([]),
+            }),
+          ),
+          ModelCatalog.fixed([]),
+        ).pipe(Layer.provideMerge(cheapRungPlatform));
 
-      const uiExit = await Effect.runPromise(
-        Effect.gen(function* () {
+        const uiExit = yield* Effect.gen(function* () {
           const readings = yield* emptyReadings();
           // Same composition serve uses: the UI Layer forked beside supervise,
           // wrapped in isolateUiServer.
@@ -381,23 +362,16 @@ describe("UI server beside supervise", () => {
               Logger.layer([capture], { mergeWithExisting: false }),
             ),
           ),
-        ),
-      );
-      expect(Exit.isSuccess(uiExit)).toBe(true);
-      expect(build).toHaveBeenCalledTimes(1);
-      expect(order).toEqual(["page build failed", "dispatcher ran"]);
-      expect(stopped).toHaveLength(1);
-      expect(stopped[0]).toBeInstanceOf(PageBuildError);
-      const published = JSON.parse(readFileSync(path, "utf8"));
-      expect(published.dispatcher).toEqual({ state: "running" });
-    } finally {
-      build.mockRestore();
-      if (priorConfig === undefined) delete process.env["XDG_CONFIG_HOME"];
-      else process.env["XDG_CONFIG_HOME"] = priorConfig;
-      store.cleanup();
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+        );
+        expect(Exit.isSuccess(uiExit)).toBe(true);
+        expect(build).toHaveBeenCalledTimes(1);
+        expect(order).toEqual(["page build failed", "dispatcher ran"]);
+        expect(stopped).toHaveLength(1);
+        expect(stopped[0]).toBeInstanceOf(PageBuildError);
+        const published = JSON.parse(readFileSync(path, "utf8"));
+        expect(published.dispatcher).toEqual({ state: "running" });
+      }).pipe(Effect.provide(BunServices.layer)),
+  );
 });
 
 const failedOn = (path: string) => {
@@ -409,8 +383,4 @@ const failedOn = (path: string) => {
 };
 
 /** Waits in real time for a condition that real I/O makes true. */
-const until = (done: () => boolean): Effect.Effect<void> => Effect.promise(() => waitUntil(done));
-
-/** Waits in real time for an effectful condition. */
-const untilEffect = (done: Effect.Effect<boolean>): Effect.Effect<void> =>
-  Effect.promise(() => waitUntil(() => Effect.runPromise(done)));
+const until = (done: () => boolean) => waitFor(Effect.sync(done));

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Option, Result } from "effect";
 import {
   claudeLoginFrom,
@@ -132,27 +132,29 @@ describe("an opencode claude-agent seat", () => {
     });
   });
 
-  test("decoded from a model row, reads back as the anthropic subscription and is walled with it", async () => {
-    const ladder = await Effect.runPromise(
-      readLadder.pipe(
-        Effect.provide(
-          registryOf([rung("opus-agent", "opencode", "claude-agent/opus")], [], MACHINE),
-        ),
-        Effect.scoped,
-      ),
-    );
-    expect(ladder.map((one) => [one.name, spendsName(one.spends)])).toEqual([
-      ["opus-agent", "anthropic subscription"],
-    ]);
-    const spent = {
-      account: "anthropic subscription",
-      plan: undefined,
-      allowances: [{ window: "five_hour", usedPercent: 100, resetsAt: new Date(8.64e15) }],
-      rungs: rungsOn(ladder, "anthropic subscription"),
-      reviewers: [],
-    };
-    expect([...walledSeats([spent]).author]).toEqual(["opus-agent"]);
-  });
+  it.live(
+    "decoded from a model row, reads back as the anthropic subscription and is walled with it",
+    () =>
+      Effect.gen(function* () {
+        const ladder = yield* readLadder.pipe(
+          Effect.provide(
+            registryOf([rung("opus-agent", "opencode", "claude-agent/opus")], [], MACHINE),
+          ),
+          Effect.scoped,
+        );
+        expect(ladder.map((one) => [one.name, spendsName(one.spends)])).toEqual([
+          ["opus-agent", "anthropic subscription"],
+        ]);
+        const spent = {
+          account: "anthropic subscription",
+          plan: undefined,
+          allowances: [{ window: "five_hour", usedPercent: 100, resetsAt: new Date(8.64e15) }],
+          rungs: rungsOn(ladder, "anthropic subscription"),
+          reviewers: [],
+        };
+        expect([...walledSeats([spent]).author]).toEqual(["opus-agent"]);
+      }),
+  );
 });
 
 describe("routeOf and spendsOf", () => {
@@ -308,9 +310,9 @@ describe("usageSourceOf", () => {
 });
 
 describe("the registry's models", () => {
-  test("name the account a seat on each would spend", async () => {
-    const models = await Effect.runPromise(
-      Effect.flatMap(Registry, () => readModels).pipe(
+  it.live("name the account a seat on each would spend", () =>
+    Effect.gen(function* () {
+      const models = yield* Effect.flatMap(Registry, () => readModels).pipe(
         Effect.provide(
           registryOf(
             [
@@ -322,11 +324,11 @@ describe("the registry's models", () => {
           ),
         ),
         Effect.scoped,
-      ),
-    );
-    expect(models.map((one) => [one.model, one.account.name, one.account.login])).toEqual([
-      ["claude-agent/opus", "anthropic subscription", "subscription"],
-      ["opencode-go/glm", "opencode go", "go"],
-    ]);
-  });
+      );
+      expect(models.map((one) => [one.model, one.account.name, one.account.login])).toEqual([
+        ["claude-agent/opus", "anthropic subscription", "subscription"],
+        ["opencode-go/glm", "opencode go", "go"],
+      ]);
+    }),
+  );
 });

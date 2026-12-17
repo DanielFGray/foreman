@@ -32,7 +32,10 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
     const raw = yield* (
       present
         ? Effect.tryPromise({
-            try: () => Bun.file(file).text().then((text): unknown => Bun.JSONC.parse(text)),
+            try: () =>
+              Bun.file(file)
+                .text()
+                .then((text): unknown => Bun.JSONC.parse(text)),
             catch: (cause) => new ConfigError({ detail: `reading ${file}: ${cause}` }),
           })
         : Effect.succeed({} as unknown)
