@@ -538,10 +538,10 @@ const sentBack = (
   const exit = rules.pipeline && exitAt(rules.pipeline, node, ending);
   return adding(charge(task, exit?.fails, Option.none(), rules), {
     verdict: event.verdict,
+    move: exit?.to === QUEUE ? "reopen" : undefined,
     ...(returnsOutside(exit, rules)
       ? outsideReturn(task, "The operator returned the submitted patch. Read the findings.")
       : {}),
-    move: exit?.to === QUEUE ? "reopen" : undefined,
   });
 };
 
