@@ -1,12 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect, SubscriptionRef } from "effect";
 import { definePlugin, makePluginHost, type PluginHost } from "./plugin-host.ts";
-import { HANG_GUARD, until } from "foreman/test-wait";
+import { HANG_GUARD, waitFor } from "foreman/test-wait";
 
-const run = <A>(body: (host: PluginHost) => Effect.Effect<A>) =>
-  Effect.runPromise(
-    Effect.scoped(Effect.flatMap(makePluginHost, body)).pipe(Effect.timeout(HANG_GUARD)),
-  );
+/** Runs `body` over a new plugin host, which closes when `body` ends. */
+const withHost = <A>(body: (host: PluginHost) => Effect.Effect<A>) =>
+  Effect.scoped(Effect.flatMap(makePluginHost, body)).pipe(Effect.timeout(HANG_GUARD));
 
 /** A plugin whose generation `tag` offers one command, and fails after it when told to. */
 const offering = (tag: string, fail = false) =>
@@ -25,36 +24,38 @@ const listed = (host: PluginHost) =>
   );
 
 const active = (host: PluginHost) =>
-  Effect.promise(() =>
-    until(
-      async () => (await Effect.runPromise(host.status))[0]?.phase === "active",
-      "the plugin to become active",
-    ),
+  waitFor(
+    Effect.map(host.status, (rows) => rows[0]?.phase === "active"),
+    "the plugin to become active",
   );
 
 describe("commands a plugin offers", () => {
-  test("an active plugin's commands are listed, and unloading removes them", async () => {
-    await run((host) =>
-      Effect.gen(function* () {
-        yield* host.load(offering("g0"));
-        yield* active(host);
-        expect(yield* listed(host)).toEqual(["offers/g0"]);
-        yield* host.unload("offers");
-        expect(yield* listed(host)).toEqual([]);
-      }),
-    );
-  });
+  it.live("an active plugin's commands are listed, and unloading removes them", () =>
+    Effect.gen(function* () {
+      yield* withHost((host) =>
+        Effect.gen(function* () {
+          yield* host.load(offering("g0"));
+          yield* active(host);
+          expect(yield* listed(host)).toEqual(["offers/g0"]);
+          yield* host.unload("offers");
+          expect(yield* listed(host)).toEqual([]);
+        }),
+      );
+    }),
+  );
 
-  test("a reload replaces the commands at the commit, and a failed one leaves them", async () => {
-    await run((host) =>
-      Effect.gen(function* () {
-        yield* host.load(offering("g0"));
-        yield* active(host);
-        yield* host.load(offering("g1", true));
-        expect(yield* listed(host)).toEqual(["offers/g0"]);
-        yield* host.load(offering("g2"));
-        expect(yield* listed(host)).toEqual(["offers/g2"]);
-      }),
-    );
-  });
+  it.live("a reload replaces the commands at the commit, and a failed one leaves them", () =>
+    Effect.gen(function* () {
+      yield* withHost((host) =>
+        Effect.gen(function* () {
+          yield* host.load(offering("g0"));
+          yield* active(host);
+          yield* host.load(offering("g1", true));
+          expect(yield* listed(host)).toEqual(["offers/g0"]);
+          yield* host.load(offering("g2"));
+          expect(yield* listed(host)).toEqual(["offers/g2"]);
+        }),
+      );
+    }),
+  );
 });

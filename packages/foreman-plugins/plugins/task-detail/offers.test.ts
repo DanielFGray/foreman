@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Option, Schema } from "effect";
 import type { FactoryToken, FactoryView } from "foreman/factory-view";
 import { ACTIONS_LIST, INTERVENTIONS, commandName } from "foreman/view-names";
@@ -91,44 +91,48 @@ const reading = (tokens: ReadonlyArray<FactoryToken>): FactoryView => ({
 });
 
 describe("the task offers", () => {
-  test("a protected action answers only the hold from the attention row", async () => {
-    const sent: Array<[string, RowAction]> = [];
-    const view: FactoryView = {
-      ...reading([token(["approve", "return"])]),
-      alerts: [
-        {
-          scope: "task",
-          key: "ts-1",
-          project: "demo",
-          text: "protected changes",
-          detail: "the patch",
-          actions: ["approve", "return"],
-          protectedHold: "shown-hold",
-        },
-      ],
-    };
-    const offers = offersOf(view, {
-      run: (id, action) => Effect.sync(() => void sent.push([id, action])),
-    });
-    expect(offers.map(({ label }) => label)).toEqual(["approve", "return"]);
-    await Effect.runPromise(offers[0]!.run(""));
-    expect(sent).toEqual([["ts-1", { _tag: "approve", hold: "shown-hold" }]]);
-  });
+  it.live("a protected action answers only the hold from the attention row", () =>
+    Effect.gen(function* () {
+      const sent: Array<[string, RowAction]> = [];
+      const view: FactoryView = {
+        ...reading([token(["approve", "return"])]),
+        alerts: [
+          {
+            scope: "task",
+            key: "ts-1",
+            project: "demo",
+            text: "protected changes",
+            detail: "the patch",
+            actions: ["approve", "return"],
+            protectedHold: "shown-hold",
+          },
+        ],
+      };
+      const offers = offersOf(view, {
+        run: (id, action) => Effect.sync(() => void sent.push([id, action])),
+      });
+      expect(offers.map(({ label }) => label)).toEqual(["approve", "return"]);
+      yield* offers[0]!.run("");
+      expect(sent).toEqual([["ts-1", { _tag: "approve", hold: "shown-hold" }]]);
+    }),
+  );
 
-  test("each row action is a command-card offer on its task, sent as TaskAction", async () => {
-    const sent: Array<[string, RowAction]> = [];
-    const offers = offersOf(reading([token(["kill", "intervene"])]), {
-      run: (id, action) => Effect.sync(() => void sent.push([id, action])),
-    });
-    expect(offers.map((offer) => [offer.label, offer.confirm, offer.needsNotes])).toEqual([
-      ["kill", true, false],
-      ...INTERVENTIONS.map((how) => [`intervene: ${how}`, false, false]),
-    ]);
-    expect(
-      offers.every((offer) => offer.target._tag === "Task" && offer.target.id === "ts-1"),
-    ).toBe(true);
-    expect(await Effect.runPromise(offers[0]!.run(""))).toEqual(said("kill ts-1"));
-    expect(sent[0]).toEqual(["ts-1", { _tag: "kill", reason: Option.none() }]);
-    expect(await Effect.runPromise(offers[1]!.run(""))).toEqual(said("intervene: continue ts-1"));
-  });
+  it.live("each row action is a command-card offer on its task, sent as TaskAction", () =>
+    Effect.gen(function* () {
+      const sent: Array<[string, RowAction]> = [];
+      const offers = offersOf(reading([token(["kill", "intervene"])]), {
+        run: (id, action) => Effect.sync(() => void sent.push([id, action])),
+      });
+      expect(offers.map((offer) => [offer.label, offer.confirm, offer.needsNotes])).toEqual([
+        ["kill", true, false],
+        ...INTERVENTIONS.map((how) => [`intervene: ${how}`, false, false]),
+      ]);
+      expect(
+        offers.every((offer) => offer.target._tag === "Task" && offer.target.id === "ts-1"),
+      ).toBe(true);
+      expect(yield* offers[0]!.run("")).toEqual(said("kill ts-1"));
+      expect(sent[0]).toEqual(["ts-1", { _tag: "kill", reason: Option.none() }]);
+      expect(yield* offers[1]!.run("")).toEqual(said("intervene: continue ts-1"));
+    }),
+  );
 });

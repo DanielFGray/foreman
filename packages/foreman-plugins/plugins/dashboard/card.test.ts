@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import type { FactoryBox, FactoryToken } from "foreman/factory-view";
 import { beltOf, cardOf, formatAge, formatBytes, lightOf, summaryOf } from "./card.ts";
 

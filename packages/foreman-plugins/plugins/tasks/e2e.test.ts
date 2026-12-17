@@ -1,10 +1,9 @@
-import { world } from "foreman/scratch-demo-world";
-import { listening, until as untilTrue } from "foreman/test-wait";
+import { ScratchWorld } from "foreman/scratch-world";
+import { until, listening } from "foreman/test-wait";
 import { connectionAt } from "tasks";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { expect, layer } from "@effect/vitest";
 import { BunSocket } from "@effect/platform-bun";
 import { Effect, Layer, Stream } from "effect";
-import { SqlClient } from "effect/sql";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { idleFleet } from "foreman/idle-fleet";
 import { noQuota } from "foreman/offline-host";
@@ -23,7 +22,10 @@ import { graphOf } from "./fixtures.ts";
 // A port far from foreman serve's (7341) and the plugin host's (7342).
 const PORT = 17443;
 
-beforeAll(() => Effect.runPromise(seedLadder(world.tasksDb)));
+/** A scratch world with the ladder seeded, for the whole file. */
+const worldLayer = ScratchWorld.with("demo", (world) =>
+  Layer.effectDiscard(seedLadder(world.tasksDb)),
+);
 
 /** The fleet's task graph, read from the task store, and the top bar's board of panels. */
 const surroundings = [
@@ -45,9 +47,10 @@ const canvasClient = RpcClient.layerProtocolSocket().pipe(
   Layer.provide(RpcSerialization.layerJson),
 );
 
-describe("the tasks plugin in a real plugin host", () => {
-  test("follows the canvas's focus, and creates a task through the Tracker service", async () => {
-    const program = Effect.gen(function* () {
+layer(worldLayer, { excludeTestServices: true })("the tasks plugin in a real plugin host", (it) => {
+  it.effect("follows the canvas's focus, and creates a task through the Tracker service", () =>
+    Effect.gen(function* () {
+      const world = yield* ScratchWorld;
       const host = yield* makePluginHost;
       yield* host.load(
         foremanTrackerOn(idleFleet, noQuota, connectionAt(world.tasksDb), testLoginsLayer),
@@ -55,7 +58,7 @@ describe("the tasks plugin in a real plugin host", () => {
       for (const plugin of surroundings) yield* host.load(plugin);
       yield* host.load(tasks);
       yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
-      yield* Effect.promise(() => listening(PORT));
+      yield* listening(PORT);
 
       const client = yield* RpcClient.make(PluginContract).pipe(
         Effect.provide(yield* Layer.build(canvasClient)),
@@ -76,7 +79,6 @@ describe("the tasks plugin in a real plugin host", () => {
           ),
         ),
       );
-      const until = (check: () => boolean) => Effect.promise(() => untilTrue(check));
       const ids = (tag: string) =>
         ops.flatMap((op) => (op._tag === "Create" && op.tag === tag ? [op.id] : []));
       const texts = () =>
@@ -112,17 +114,6 @@ describe("the tasks plugin in a real plugin host", () => {
       const mark = ops.length;
       expect(yield* event(0, "close", {})).toBe(true);
       yield* until(() => ops.slice(mark).some((op) => op._tag === "Insert" && op.parent === 0));
-    }).pipe(Effect.scoped);
-    await Effect.runPromise(program);
-  });
-
-  // The test files of one process share the scratch store, so this one leaves it as it found it.
-  afterAll(() =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`DELETE FROM items WHERE project = 'demo'`;
-      }).pipe(Effect.provide(connectionAt(world.tasksDb))),
-    ),
+    }),
   );
 });
