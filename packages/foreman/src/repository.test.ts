@@ -16,7 +16,7 @@ import { BunServices } from "@effect/platform-bun";
 import { Effect, Fiber, FileSystem, Layer } from "effect";
 import { git, gitAnswer, gitWith } from "./git-fixture.ts";
 import { noTarget, Repository } from "./repository.ts";
-import { waitFor } from "./test-wait.ts";
+import { until } from "./test-wait.ts";
 
 const isFree = (directory: string) => Repository.use((repository) => repository.isFree(directory));
 /** The clean answer every assertion below that expects a free checkout. */
@@ -732,10 +732,7 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
           ),
         ),
       );
-      yield* waitFor(
-        Effect.sync(() => existsSync(verifying)),
-        "the verify command to start",
-      );
+      yield* until(() => existsSync(verifying), "the verify command to start");
       yield* Fiber.interrupt(landing);
       rmSync(verifying, { force: true });
       expect(yield* git(directory, "rev-parse", "HEAD")).toBe(before);
@@ -1748,7 +1745,7 @@ layer(services, { excludeTestServices: true })("Repository against a remote", (i
 
   it.effect("push puts the commit on the remote branch, and a repeat changes nothing", () =>
     Effect.gen(function* () {
-      const { root, origin, here } = yield* remote();
+      const { origin, here } = yield* remote();
       const work = yield* git(here, "rev-parse", task);
 
       yield* Repository.use((repository) => repository.push(here, work, task));
@@ -1777,7 +1774,7 @@ layer(services, { excludeTestServices: true })("Repository against a remote", (i
     "pushUrls lists where pushes go, not the fetch URL, and every push URL of the remote",
     () =>
       Effect.gen(function* () {
-        const { root, here } = yield* remote();
+        const { here } = yield* remote();
         yield* git(here, "remote", "add", "forge", "ssh://forge.example.net/r.git");
         yield* git(here, "config", "remote.forge.pushurl", "https://github.com/o/r.git");
         yield* git(here, "config", "--add", "remote.forge.pushurl", "https://codeberg.org/o/r.git");
@@ -1791,7 +1788,7 @@ layer(services, { excludeTestServices: true })("Repository against a remote", (i
 
   it.effect("pushUrls follows a pushInsteadOf rewrite to the public URL it sends to", () =>
     Effect.gen(function* () {
-      const { root, here } = yield* remote();
+      const { here } = yield* remote();
       yield* git(here, "remote", "add", "forge", "ssh://forge.example.net/r.git");
       yield* git(
         here,
@@ -1808,7 +1805,7 @@ layer(services, { excludeTestServices: true })("Repository against a remote", (i
 
   it.effect("pushUrls is undefined for a remote the checkout does not have", () =>
     Effect.gen(function* () {
-      const { root, here } = yield* remote();
+      const { here } = yield* remote();
       expect(
         yield* Repository.use((repository) => repository.pushUrls(here, "forge")),
       ).toBeUndefined();
@@ -1858,7 +1855,7 @@ layer(services, { excludeTestServices: true })("Repository against a remote", (i
 
   it.effect("trunkBranch names the branch a pull request merges into", () =>
     Effect.gen(function* () {
-      const { root, here } = yield* remote();
+      const { here } = yield* remote();
       expect(yield* Repository.use((repository) => repository.trunkBranch(here, task))).toBe(
         "trunk",
       );
@@ -1917,7 +1914,7 @@ layer(services, { excludeTestServices: true })("Repository landing onto a named 
     "cuts the branch from the tip of onto, and reads onto as its trunk and its pull request's base",
     () =>
       Effect.gen(function* () {
-        const { root, here } = yield* checkout("develop");
+        const { here } = yield* checkout("develop");
         const develop = yield* git(here, "rev-parse", "develop");
         expect(yield* git(here, "rev-parse", `${task}~1`)).toBe(develop);
         expect(yield* git(here, "rev-parse", "--abbrev-ref", `${task}@{upstream}`)).toBe("develop");
@@ -1932,7 +1929,7 @@ layer(services, { excludeTestServices: true })("Repository landing onto a named 
     "lands onto a branch no checkout has out: moves the ref, leaves the checkout and its uncommitted work alone",
     () =>
       Effect.gen(function* () {
-        const { root, here } = yield* checkout("develop");
+        const { here } = yield* checkout("develop");
         // The operator edits a tracked file and has an untracked copy of the
         // path the branch adds, which a fast-forward of the checkout would refuse.
         writeFileSync(join(here, "a.txt"), "edited\n");
@@ -1959,7 +1956,7 @@ layer(services, { excludeTestServices: true })("Repository landing onto a named 
 
   it.effect("holds a landing whose target moved while it was proved, and moves nothing", () =>
     Effect.gen(function* () {
-      const { root, here } = yield* checkout("develop");
+      const { here } = yield* checkout("develop");
       const head = yield* git(here, "rev-parse", "HEAD");
       // The verify command moves develop under the landing, as an operator's
       // commit there would.
@@ -1978,7 +1975,7 @@ layer(services, { excludeTestServices: true })("Repository landing onto a named 
     "lands onto the branch the checkout has out by fast-forwarding the checkout, as before",
     () =>
       Effect.gen(function* () {
-        const { root, here } = yield* checkout("trunk");
+        const { here } = yield* checkout("trunk");
         const work = yield* git(here, "rev-parse", task);
         expect(yield* land(here)).toMatchObject({ _tag: "Merged", verified: false });
         expect(yield* git(here, "rev-parse", "HEAD^2")).toBe(work);
@@ -1990,7 +1987,7 @@ layer(services, { excludeTestServices: true })("Repository landing onto a named 
 
   it.effect("holds a landing whose target does not exist, and names it", () =>
     Effect.gen(function* () {
-      const { root, here } = yield* checkout("develop");
+      const { here } = yield* checkout("develop");
       yield* git(here, "branch", "-q", "-D", "develop");
       expect(yield* land(here)).toEqual({
         _tag: "Held",
@@ -2046,7 +2043,7 @@ layer(services, { excludeTestServices: true })("Repository landing onto a named 
     "cut with no onto, a branch records the branch the checkout had out, and lands there after the checkout moves",
     () =>
       Effect.gen(function* () {
-        const { root, here } = yield* checkout(undefined);
+        const { here } = yield* checkout(undefined);
         expect(yield* git(here, "rev-parse", "--abbrev-ref", `${task}@{upstream}`)).toBe("trunk");
         const trunk = yield* git(here, "rev-parse", "trunk");
         yield* git(here, "checkout", "-q", "develop");
@@ -2060,7 +2057,7 @@ layer(services, { excludeTestServices: true })("Repository landing onto a named 
 
   it.effect("a branch that records no target holds its landing, and names the branch", () =>
     Effect.gen(function* () {
-      const { root, here } = yield* checkout("develop");
+      const { here } = yield* checkout("develop");
       yield* git(here, "branch", "--unset-upstream", task);
       const reason = noTarget(task);
       expect(yield* land(here)).toEqual({ _tag: "Held", reason: "noBranch", detail: reason });
@@ -2082,7 +2079,7 @@ layer(services, { excludeTestServices: true })("Repository landing onto a named 
     "branch-only mode refuses a checkout that does not have the target out, and names both",
     () =>
       Effect.gen(function* () {
-        const { root, here } = yield* checkout("develop");
+        const { here } = yield* checkout("develop");
         const other = "foreman/ts-other";
         const refused = yield* Repository.use((repository) =>
           repository.checkoutBranch(here, other, "develop"),
@@ -2123,14 +2120,14 @@ layer(services, { excludeTestServices: true })("Repository.catchUp", (it) => {
 
   it.effect("leaves a branch that has every trunk commit alone", () =>
     Effect.gen(function* () {
-      const { root, catchUp } = yield* behind();
+      const { catchUp } = yield* behind();
       expect(yield* catchUp()).toEqual({ _tag: "Current" });
     }),
   );
 
   it.effect("merges trunk into a branch with work, and the review diff keeps only that work", () =>
     Effect.gen(function* () {
-      const { root, here, tree, commit, advance, catchUp, branchOf } = yield* behind();
+      const { here, tree, commit, advance, catchUp, branchOf } = yield* behind();
       yield* commit(tree, "b.txt", "b\n");
       yield* advance();
 
@@ -2147,7 +2144,7 @@ layer(services, { excludeTestServices: true })("Repository.catchUp", (it) => {
 
   it.effect("cuts a branch with no work again at trunk's tip, so it still reads as empty", () =>
     Effect.gen(function* () {
-      const { root, here, tree, advance, catchUp, branchOf } = yield* behind();
+      const { here, tree, advance, catchUp, branchOf } = yield* behind();
       yield* advance();
 
       expect(yield* catchUp()).toEqual({ _tag: "Recut", target: "trunk", behind: 1 });
@@ -2160,7 +2157,7 @@ layer(services, { excludeTestServices: true })("Repository.catchUp", (it) => {
 
   it.effect("starts no merge that would conflict, and names the paths", () =>
     Effect.gen(function* () {
-      const { root, here, tree, commit, catchUp } = yield* behind();
+      const { here, tree, commit, catchUp } = yield* behind();
       yield* commit(tree, "a.txt", "branch\n");
       yield* commit(here, "a.txt", "trunk\n");
       const before = yield* git(tree, "rev-parse", "HEAD");
@@ -2178,7 +2175,7 @@ layer(services, { excludeTestServices: true })("Repository.catchUp", (it) => {
 
   it.effect("backs out a merge a hook refused, and says why", () =>
     Effect.gen(function* () {
-      const { root, here, tree, commit, advance, catchUp } = yield* behind();
+      const { here, tree, commit, advance, catchUp } = yield* behind();
       yield* commit(tree, "b.txt", "b\n");
       yield* advance();
       const hook = join(here, ".git", "hooks", "pre-merge-commit");
@@ -2195,7 +2192,7 @@ layer(services, { excludeTestServices: true })("Repository.catchUp", (it) => {
 
   it.effect("merges nothing over uncommitted work", () =>
     Effect.gen(function* () {
-      const { root, tree, commit, advance, catchUp } = yield* behind();
+      const { tree, commit, advance, catchUp } = yield* behind();
       yield* commit(tree, "b.txt", "b\n");
       writeFileSync(join(tree, "half.txt"), "half done\n");
       yield* advance();

@@ -380,7 +380,7 @@ layer(uiStore, { excludeTestServices: true })((it) => {
   const serverOn = (port: number, options?: Parameters<typeof uiServerOn>[1]) =>
     Layer.launch(uiServerOn(port, options)).pipe(Effect.forkScoped);
 
-  const listeningOn = (port: number) => Effect.promise(() => listening(port));
+  const listeningOn = (port: number) => listening(port);
 
   /** A client of the real server's WebSocket on `port`. */
   const socketClient = (port: number) =>

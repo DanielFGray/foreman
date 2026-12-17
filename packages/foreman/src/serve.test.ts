@@ -35,7 +35,7 @@ import { isolateUiServer, supervise } from "./serve.ts";
 import { holdLock, holdQuotaProbeLock, quotaProbeLockPath, ServeRunning } from "./serve-lock.ts";
 import { ReadingsRef, uiServerOn } from "./ui-server.ts";
 import { offlineHost } from "./offline-host.ts";
-import { waitFor } from "./test-wait.ts";
+import { waitFor, until } from "./test-wait.ts";
 
 /** A temporary folder for one test, removed when the test ends. */
 const scratch = Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -383,4 +383,3 @@ const failedOn = (path: string) => {
 };
 
 /** Waits in real time for a condition that real I/O makes true. */
-const until = (done: () => boolean) => waitFor(Effect.sync(done));

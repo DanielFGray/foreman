@@ -202,7 +202,7 @@ describe("Machine.power", () => {
         const first = yield* m.power([agent], places);
         // Elapsed time is the real clock's: wait for it to be non-zero.
         const read = Date.now();
-        yield* Effect.promise(() => until(() => Date.now() > read, "the clock to move"));
+        yield* until(() => Date.now() > read, "the clock to move");
         proc.process(100, "claude", 1, { pssKb: 600 }, "/data/worktrees/app/ts-1", 50);
         proc.files.set("/proc/stat", "cpu  250 0 150 850 150 0 0 0\nbtime 1000\n");
         return [first, yield* m.power([agent], places)] as const;

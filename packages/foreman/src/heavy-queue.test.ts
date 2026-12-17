@@ -6,7 +6,7 @@ import { Deferred, Effect, Fiber } from "effect";
 import { HELD_ENV, STOPGAP_HELD_ENV, readQueue, withHeavySlot as slot } from "./heavy-queue.ts";
 import { Repository } from "./repository.ts";
 import { parseCpuList, ticketName, type HeavyRunRow } from "./heavy.ts";
-import { quiet, waitFor } from "./test-wait.ts";
+import { waitFor, until, quiet } from "./test-wait.ts";
 
 // Real flock on a scratch runtime directory: the stopgap's lock name is made
 // there, never in the operator's own runtime directory.
@@ -98,7 +98,7 @@ describe("withHeavySlot", () => {
       yield* waitFor(startedBy(log, "a"), "a to start");
       const b = yield* start(1, "b", log);
       yield* waitFor(waitingBy(log, "b"), "b to say it waits");
-      yield* Effect.promise(() => quiet());
+      yield* quiet();
       expect(at(log, "b", "start")).toBe(-1);
       yield* open(held);
       yield* finish(a, b);
@@ -155,10 +155,7 @@ describe("withHeavySlot", () => {
         );
       const a = yield* startWrapped("a");
       const b = yield* startWrapped("b");
-      yield* waitFor(
-        Effect.sync(() => wrapped.size === 2),
-        "both slot commands to be wrapped",
-      );
+      yield* until(() => wrapped.size === 2, "both slot commands to be wrapped");
       yield* open(held);
       yield* finish(a, b);
 
@@ -208,10 +205,7 @@ describe("withHeavySlot", () => {
         // from one process in one millisecond have no order. Real waiters are
         // processes of their own.
         const arrived = Date.now();
-        yield* waitFor(
-          Effect.sync(() => Date.now() > arrived),
-          "the clock to move",
-        );
+        yield* until(() => Date.now() > arrived, "the clock to move");
         waiters.push(yield* start(1, name, log));
         yield* waitFor(waitingBy(log, name), `${name} to say it waits`);
       }
@@ -307,7 +301,7 @@ describe("withHeavySlot", () => {
       );
       const log: Array<string> = [];
       const a = yield* start(1, "a", log);
-      yield* Effect.promise(() => quiet());
+      yield* quiet();
       expect(at(log, "a", "start")).toBe(-1);
       holder.stdin.end();
       yield* finish(a);

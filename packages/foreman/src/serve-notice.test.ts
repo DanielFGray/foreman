@@ -1,4 +1,4 @@
-import { describe, expect, layer } from "@effect/vitest";
+import { expect, layer } from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, FileSystem, Option, Path } from "effect";
 import { SERVE_NOT_RUNNING, serveNotice } from "./serve-notice.ts";

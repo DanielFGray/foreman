@@ -14,24 +14,9 @@ export const HANG_GUARD = Duration.seconds(30);
 export const HANG_GUARD_MILLIS = Duration.toMillis(HANG_GUARD);
 
 /**
- * Resolves once `check` holds. It looks again after other work has run, and
- * rejects at the hang guard, so a state that never comes fails with its name.
- */
-export const until = async (
-  check: () => boolean | Promise<boolean>,
-  what = "the awaited state",
-) => {
-  const deadline = Date.now() + HANG_GUARD_MILLIS;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error(`hung waiting for ${what}`);
-    await Bun.sleep(2);
-  }
-};
-
-/**
- * Succeeds once `check` holds, as `until` does, for a test written as an
- * Effect. It looks again every 2 ms of real time, outside Effect's clock, so it
- * waits on real I/O even in a test whose clock is the TestClock.
+ * Succeeds once `check` holds. It looks again every 2 ms of real time, outside
+ * Effect's clock, so it waits on real I/O even in a test whose clock is the
+ * TestClock; at the hang guard it dies, naming `what`.
  */
 export const waitFor = <E, R>(check: Effect.Effect<boolean, E, R>, what = "the awaited state") =>
   Effect.gen(function* () {
@@ -42,33 +27,35 @@ export const waitFor = <E, R>(check: Effect.Effect<boolean, E, R>, what = "the a
     }
   });
 
+/** `waitFor` over a plain condition, such as one on what a fake has recorded. */
+export const until = (check: () => boolean, what?: string) => waitFor(Effect.sync(check), what);
+
 /**
  * Lets every fiber that work already started run to its next wait. It counts
  * turns of the event loop, not time, so a busy machine cannot cut it short.
  * Effect schedules a fiber's next step on a turn of its own, so a chain of
  * fibers that wake one another needs one turn per link.
  */
-export const quiet = async (turns = 64) => {
-  for (let turn = 0; turn < turns; turn++) {
-    await new Promise<void>((resume) => setImmediate(resume));
-  }
-};
+export const quiet = (turns = 64) =>
+  Effect.promise(async () => {
+    for (let turn = 0; turn < turns; turn++) {
+      await new Promise<void>((resume) => setImmediate(resume));
+    }
+  });
 
 /**
- * Resolves once something accepts connections on `port`, so a test starts its
+ * Succeeds once something accepts connections on `port`, so a test starts its
  * client after the server has bound it. Any HTTP answer counts, even a refusal,
  * so it cannot tell a server from the previous one still closing: every test
  * file takes a port of its own.
  */
-export const listening = async (port: number) => {
-  const deadline = Date.now() + HANG_GUARD_MILLIS;
-  for (;;) {
-    const answered = await fetch(`http://127.0.0.1:${port}/`).then(
-      () => true,
-      () => false,
-    );
-    if (answered) return;
-    if (Date.now() > deadline) throw new Error(`nothing listened on port ${port}`);
-    await Bun.sleep(10);
-  }
-};
+export const listening = (port: number) =>
+  waitFor(
+    Effect.promise(() =>
+      fetch(`http://127.0.0.1:${port}/`).then(
+        () => true,
+        () => false,
+      ),
+    ),
+    `something to listen on port ${port}`,
+  );

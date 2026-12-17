@@ -14,7 +14,7 @@ import { FetchHttpClient } from "effect/http";
 import { BunServices } from "@effect/platform-bun";
 import { TestClock } from "effect/testing";
 import { linearAuth, login, tokenPath, type LinearOAuth } from "./linear-auth.ts";
-import { waitFor } from "./test-wait.ts";
+import { until } from "./test-wait.ts";
 
 /**
  * A local stand-in for Linear's token endpoint, which records every grant it
@@ -100,8 +100,8 @@ describe("foreman linear login", () => {
         const endpoint = yield* fakeTokenEndpoint;
         const printed = yield* printedLines;
         const run = yield* Effect.forkChild(login(endpoint.oauth).pipe(Effect.provide(platform)));
-        yield* waitFor(
-          Effect.sync(() => printed.some((line) => line.includes("oauth/authorize"))),
+        yield* until(
+          () => printed.some((line) => line.includes("oauth/authorize")),
           "the authorize URL",
         );
         const authorize = new URL(
@@ -255,10 +255,7 @@ describe("LinearAuth.token", () => {
       const error = yield* refreshFailure(
         endpoint.oauth,
         Effect.gen(function* () {
-          yield* waitFor(
-            Effect.sync(() => endpoint.grants.length > 0),
-            "the token request",
-          );
+          yield* until(() => endpoint.grants.length > 0, "the token request");
           yield* TestClock.adjust(Duration.seconds(30));
         }),
       );
