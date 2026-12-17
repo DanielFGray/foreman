@@ -5,6 +5,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { card, iconButton, tag } from "./parts.js";
+import { cardTabsView } from "./card-tabs-view.js";
 
 export const CARD_WIDTH = 340;
 const STATE_ORDER = ["blocked", "running", "waiting", "parked", "ended", "idle", "gone"];
@@ -15,8 +16,10 @@ const STATE_ORDER = ["blocked", "running", "waiting", "parked", "ended", "idle",
 // task on the floor); `parts` has the
 // elements the floor builds: `badge`, `hands` (the terminal chips, ending in
 // the start button), `alert` (each or null); `colour(t, state)` is a token
-// state's colour; `dim` fades the card.
-export const cardView = (t, data, z, { on, parts, colour, dim, mode, task, width }) => {
+// state's colour; `dim` fades the card. An expanded card (the zoomed one)
+// ends in its tabs (`card-tabs-view.js`): `tabs` is its prop, `on.tab` picks
+// one and `parts.alertActions` draws a needs-you alert's actions.
+export const cardView = (t, data, z, { on, parts, colour, dim, mode, tabs, width }) => {
   const id = data.project;
   return card(t, `card-${id}`)
     .flex()
@@ -35,9 +38,9 @@ export const cardView = (t, data, z, { on, parts, colour, dim, mode, task, width
     .when(mode !== "compact", (el) =>
       el
         .when(data.steps.length > 0, (row) => row.child(stepLine(t, data.steps, z, colour, on)))
-        .when(task !== null, (row) => row.child(taskDetail(t, task)))
         .child(status(t, data, z, parts))
-        .child(actions(t, data.project, z, on, parts.hands)),
+        .child(actions(t, data.project, z, on, parts.hands))
+        .when(mode === "expanded", (row) => row.child(cardTabsView(t, tabs, on, parts))),
     );
 };
 
@@ -151,24 +154,6 @@ const stepLine = (t, steps, z, colour, on) =>
               .child(step.id),
           );
       }),
-    );
-
-const taskDetail = (t, task) =>
-  v_flex()
-    .gap(4)
-    .child(div().font_semibold().child(task.title))
-    .child(muted(t, [task.step, task.model ?? "Model unknown"].filter(Boolean).join(" · ")))
-    .when(task.logs.length > 0, (el) =>
-      el.child(
-        v_flex()
-          .p(4)
-          .rounded(3)
-          .bg(t.canvas)
-          .font_family("monospace")
-          .text_size(10)
-          .text_color(t.muted)
-          .children(task.logs.map((line) => div().truncate().child(line))),
-      ),
     );
 
 const LIGHTS = {
