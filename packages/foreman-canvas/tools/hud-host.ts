@@ -88,10 +88,7 @@ export const serveFixedHud = (
   plugins: ReadonlyArray<string> = DEFAULT_PLUGINS,
 ) =>
   Effect.gen(function* () {
-    const world = yield* Effect.acquireRelease(
-      Effect.sync(() => scratchWorld("atlas")),
-      (made) => Effect.sync(made.cleanup),
-    );
+    const world = yield* scratchWorld("atlas");
     yield* seedLadder(world.tasksDb);
     const sql = connectionAt(world.tasksDb);
     yield* Effect.gen(function* () {

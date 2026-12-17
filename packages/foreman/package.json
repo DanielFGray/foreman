@@ -48,7 +48,6 @@
     "./offline-host": "./src/offline-host.ts",
     "./scratch-world": "./src/scratch-world.ts",
     "./scratch-store": "./src/scratch-store.ts",
-    "./scratch-demo-world": "./src/scratch-demo-world.ts",
     "./tracker": "./src/tracker.ts",
     "./test-wait": "./src/test-wait.ts",
     "./plugin-status-contract": "./src/plugin-status-contract.ts",

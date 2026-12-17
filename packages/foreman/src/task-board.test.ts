@@ -1,22 +1,21 @@
-import { world } from "./scratch-demo-world.ts";
 import { describe, expect, layer, test } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";
 import { connectionAt } from "tasks";
 import { idleFleet } from "./idle-fleet.ts";
 import { noQuota } from "./offline-host.ts";
 import { seedLadder, testLoginsLayer } from "./scratch-store.ts";
+import { ScratchWorld } from "./scratch-world.ts";
 import { movesFrom, TaskBoard } from "./task-board.ts";
 
 /**
  * A board over the scratch world, with a ladder to dispatch to, and an idle
  * fleet. The board reads the policy file on each call, so a test may change it.
  */
-const boardLayer = TaskBoard.layerOn(
-  idleFleet,
-  noQuota,
-  connectionAt(world.tasksDb),
-  testLoginsLayer,
-).pipe(Layer.provide(Layer.effectDiscard(seedLadder(world.tasksDb))));
+const boardLayer = ScratchWorld.with("demo", (world) =>
+  TaskBoard.layerOn(idleFleet, noQuota, connectionAt(world.tasksDb), testLoginsLayer).pipe(
+    Layer.provide(Layer.effectDiscard(seedLadder(world.tasksDb))),
+  ),
+);
 
 const onBoard = <A, E>(use: (board: TaskBoard["Service"]) => Effect.Effect<A, E>) =>
   TaskBoard.use(use);
@@ -111,6 +110,7 @@ layer(boardLayer, { excludeTestServices: true })("the task board over a tasks pr
     "hold names a paused project a dispatch would override, and a dispatch overrides it",
     () =>
       Effect.gen(function* () {
+        const world = yield* ScratchWorld;
         for (const [paused, held] of [
           [true, Option.some("the project is paused")],
           [false, Option.none()],
