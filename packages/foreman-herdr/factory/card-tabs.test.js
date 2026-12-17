@@ -90,20 +90,20 @@ const run = (id, extra = {}) => ({
   id,
   project: "p",
   task: `t${id}`,
-  work: "build",
+  role: "author",
   rung: "opus",
-  outcome: "handed-off",
+  landed: false,
   rounds: null,
   closedAt: `2026-12-1${id}T10:00:00.000Z`,
   ...extra,
 });
 
 describe("historyOf", () => {
-  test("landings are author runs that committed or answered, newest first", () => {
+  test("landings are author runs that landed, newest first", () => {
     const history = historyOf([
-      run(1, { outcome: "committed" }),
-      run(2, { work: "review", outcome: "committed" }),
-      run(3, { outcome: "answered", rung: null }),
+      run(1, { landed: true }),
+      run(2, { role: "review", landed: true }),
+      run(3, { landed: true, rung: null }),
       run(4),
     ]);
     expect(history.landings).toEqual([
@@ -114,10 +114,10 @@ describe("historyOf", () => {
 
   test("each rung counts its author runs, its landings and its mean rounds, busiest first", () => {
     const history = historyOf([
-      run(1, { outcome: "committed", rounds: 1 }),
+      run(1, { landed: true, rounds: 1 }),
       run(2, { rounds: 3 }),
       run(3, { rung: "haiku" }),
-      run(4, { work: "review", rung: "haiku" }),
+      run(4, { role: "review", rung: "haiku" }),
     ]);
     expect(history.rungs).toEqual([
       { rung: "opus", runs: 2, landed: 1, meanRounds: 2 },

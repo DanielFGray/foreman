@@ -246,9 +246,9 @@ git reads (`scripts/first-reading.ts` measures the wait).
     task.
   - _History_: from `foreman runs --project --json` over the last 30 days, the
     latest five landings (when, which rung) and, per rung, its author runs,
-    how many landed and their mean rounds. A run landed when its outcome is
-    `committed` or `answered`, the same rule as a task's runs; its time is
-    when the author's run closed.
+    how many landed and their mean rounds. Each run's `role` and `landed`
+    come in the JSON, by the tasks package's `roleOf` and `landedOf`; a
+    landing's time is when the author's run closed.
   The Project and History tabs are read only while a card is zoomed and that
   tab shows, at most every 10 seconds. An agent with no task still expands
   its project's card, and its Agent tab says it has no task. Focusing a

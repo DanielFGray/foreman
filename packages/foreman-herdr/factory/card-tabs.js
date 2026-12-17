@@ -79,20 +79,19 @@ export const projectTabOf = (alerts, rows, project) => {
 };
 
 // The History tab from `foreman runs --json` (oldest first, absent fields
-// null): the latest landings and, per rung, its author runs, how many landed
-// and their mean rounds. A run landed when it is an author's and its outcome
-// is `committed` or `answered`, the rule `runOf` in `packages/tasks/src/runs.ts`
-// gives every run's `landed`; its `closedAt` is when the author finished. A run
+// null, each run with its `role` and `landed`): the latest landings and, per
+// rung, its author runs, how many landed and their mean rounds. A landing is
+// an author run that landed; its `closedAt` is when the author finished. A run
 // started by hand has no rung. A landing's `at` is in milliseconds.
 export const historyOf = (runs) => {
-  const authored = runs.filter((run) => !REVIEW_WORK.has(run.work));
-  const landed = authored.filter(isLanded);
+  const authored = runs.filter((run) => run.role === "author");
+  const landed = authored.filter((run) => run.landed);
   const byRung = new Map();
   for (const run of authored) {
     const rung = run.rung ?? "by hand";
     const line = byRung.get(rung) ?? { rung, runs: 0, landed: 0, rounds: [] };
     line.runs += 1;
-    if (isLanded(run)) line.landed += 1;
+    if (run.landed) line.landed += 1;
     if (run.rounds !== null) line.rounds.push(run.rounds);
     byRung.set(rung, line);
   }
@@ -111,11 +110,6 @@ export const historyOf = (runs) => {
       })),
   };
 };
-
-// The work that is no author's (`roleOf` in `packages/tasks/src/runs.ts`).
-const REVIEW_WORK = new Set(["review", "check", "land"]);
-
-const isLanded = (run) => run.outcome === "committed" || run.outcome === "answered";
 
 const optionOf = (option) => (option?._tag === "Some" ? option.value : null);
 

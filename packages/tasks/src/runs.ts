@@ -61,6 +61,10 @@ export type DefectKind = typeof DefectKind.Type;
 export const roleOf = (work: Work): Role =>
   work === "review" || work === "check" || work === "land" ? work : "author";
 
+/** Whether a run landed: its outcome is `committed` or `answered`. */
+export const landedOf = (outcome: Option.Option<Outcome>): boolean =>
+  Option.exists(outcome, (value) => value === "committed" || value === "answered");
+
 /** One row of `runs`, as foreman reads it. */
 export const Run = S.Struct({
   id: S.Int,
@@ -308,10 +312,7 @@ const runOf = (row: typeof RunRow.Type): Run => ({
   rounds: row.rounds,
   session: row.session,
   open: Option.isNone(row.closed_at),
-  landed: Option.exists(
-    row.outcome,
-    (outcome) => outcome === "committed" || outcome === "answered",
-  ),
+  landed: landedOf(row.outcome),
   startedAt: Option.flatMap(row.started_at, parseStored),
   wall: row.wall,
 });

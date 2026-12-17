@@ -1,6 +1,6 @@
 import { Argument, Command, Flag } from "effect/cli";
 import { Clock, Console, DateTime, Effect, Option, Schema } from "effect";
-import { durationOf, type Item, prose, RunRecord } from "tasks";
+import { durationOf, type Item, landedOf, prose, Role, roleOf, RunRecord } from "tasks";
 import { notesLines, RunSummary, summarizeRuns } from "./run-summary.ts";
 import { callerReference, Records } from "./records.ts";
 import { recordCommand } from "./runs-record.ts";
@@ -380,6 +380,13 @@ export const listCommand = Command.make("list", { project: inProject, json }, (a
 ).pipe(Command.withDescription("Print every task of a project from its tracker"));
 
 /**
+ * A closed run as `foreman runs --json` prints it: the record, with its role
+ * and whether it landed by the tasks package's own rules, so a reader that
+ * cannot load them (the factory mod) does not copy them.
+ */
+const RunLine = Schema.Struct({ ...RunRecord.fields, role: Role, landed: Schema.Boolean });
+
+/**
  * The closed runs of one project, oldest first, with the notes an agent left.
  * A run is a fact the world recorded, not a memory: the store holds it, so a
  * read spends nothing and writes nothing.
@@ -399,8 +406,13 @@ export const runsCommand = Command.make(
       const tracker = yield* Tracker;
       const titles = yield* runTitles(tracker, args.project, closed);
       if (args.json) {
+        const lines = closed.map((run) => ({
+          ...run,
+          role: roleOf(run.work),
+          landed: landedOf(run.outcome),
+        }));
         return yield* Console.log(
-          JSON.stringify(yield* Schema.encodeEffect(Schema.Array(RunRecord))(closed)),
+          JSON.stringify(yield* Schema.encodeEffect(Schema.Array(RunLine))(lines)),
         );
       }
       for (const run of closed) {
