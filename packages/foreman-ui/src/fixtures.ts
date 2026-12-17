@@ -20,7 +20,9 @@ import { Paths } from "../../foreman/src/paths.ts";
 import { Drawing } from "../../foreman/src/pipeline.ts";
 import checkoutBlueprint from "../../foreman/examples/blueprints/checkout.json" with { type: "json" };
 import { Repository } from "../../foreman/src/repository.ts";
-import { scratchStore, seed } from "../../foreman/src/scratch-store.ts";
+import { seed, testLoginsLayer } from "../../foreman/src/scratch-store.ts";
+import { Registry } from "../../foreman/src/registry.ts";
+import { connectionAt } from "tasks";
 import { ReadingsRef, serveGate, uiServerOn, type UiServerOptions } from "foreman/ui-server";
 import { offlineHost } from "../../foreman/src/offline-host.ts";
 import { ModelCatalog } from "../../foreman/src/model-candidates.ts";
@@ -169,7 +171,8 @@ export const startFixtureServer = async (options?: {
   process.env["XDG_CONFIG_HOME"] = folder;
   process.env["FOREMAN_POLICY"] = join(folder, "policy.json");
 
-  const store = scratchStore();
+  // The store lives in the fixture folder, so `cleanup` removes it with the rest.
+  const store = connectionAt(join(folder, "store.db"));
   await Effect.runPromise(
     seed(`
       -- Two levels of enabled rungs with a disabled one between them, one
@@ -215,7 +218,7 @@ export const startFixtureServer = async (options?: {
         CASE WHEN i % 3 = 0 THEN NULL ELSE 1000 + (i * 31) % 9000 END,
         CASE WHEN i % 4 = 0 THEN 0.05 + ((i * 13) % 40) / 100.0 ELSE NULL END
       FROM n;
-    `).pipe(Effect.provide(store.layer)),
+    `).pipe(Effect.provide(store)),
   );
 
   const reading = options?.reading ?? fixtureReading();
@@ -230,7 +233,9 @@ export const startFixtureServer = async (options?: {
   ).pipe(
     Layer.provideMerge(Paths.layer),
     Layer.provideMerge(BunServices.layer),
-    Layer.provideMerge(store.registry),
+    Layer.provideMerge(
+      Registry.layerSql.pipe(Layer.provideMerge(store), Layer.provideMerge(testLoginsLayer)),
+    ),
   );
   const handlers = Layer.mergeAll(readings, services);
 
@@ -257,10 +262,7 @@ export const startFixtureServer = async (options?: {
     await new Promise((ready) => setTimeout(ready, 100));
   }
 
-  const cleanup = () => {
-    store.cleanup();
-    rmSync(folder, { recursive: true, force: true });
-  };
+  const cleanup = () => rmSync(folder, { recursive: true, force: true });
   return {
     port,
     url,

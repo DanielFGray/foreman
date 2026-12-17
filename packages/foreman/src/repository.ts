@@ -113,9 +113,9 @@ const PREVIEW_SCRIPT = "scripts/preview";
 
 /**
  * Runs `program` in `directory` to its end: its exit code, output and error
- * text. Repository runs git through it.
+ * text. Repository runs git through it, as does `gitAnswer`.
  */
-export const runProcess = (
+const runProcess = (
   directory: string,
   program: string,
   args: ReadonlyArray<string>,
