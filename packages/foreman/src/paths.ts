@@ -141,8 +141,8 @@ export const worktreeIn = (checkouts: string, project: string, task: string): st
 /**
  * Where a project's landings are proved under `checkouts`.
  *
- * One per project, not one per task: it is a scratch checkout, and landings
- * are serialised by the tick anyway. Reusing it is what lets the project's
+ * One per project, not one per task: it is a scratch checkout, and a
+ * project's proving fiber and its checks take turns in it. Reusing it is what lets the project's
  * installed dependencies survive between landings, which is the difference
  * between a verification run and a full cold install every time.
  */

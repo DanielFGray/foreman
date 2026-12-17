@@ -48,7 +48,7 @@ export const makeSettle = Effect.gen(function* () {
   const tracker = yield* Tracker;
   const repository = yield* Repository;
   const { handAuthor } = yield* makeDispatch;
-  const { land, runCheck } = yield* makeLanding;
+  const { land, forgetProofs, runCheck } = yield* makeLanding;
   const { record, retryAttempt, sayAttempt, parkStopped, reviewerStopped } = yield* makeRunActions;
   const { teardown, projectFor, rangeOf } = yield* makeWorkspaces;
   const { stopAgents } = yield* makeAgents;
@@ -219,6 +219,7 @@ export const makeSettle = Effect.gen(function* () {
     // Landing writes to the operator's checkout, so it waits for the policy
     // like every step that spends: an approved branch stays approved. The
     // plan holds only the landings the policy permits.
+    yield* forgetProofs(new Set(current.lands.map(({ task }) => task.id)));
     yield* Effect.forEach(
       current.lands,
       ({ task, worker, block, pullRequest }) =>
@@ -226,8 +227,9 @@ export const makeSettle = Effect.gen(function* () {
       { discard: true },
     );
 
-    // One at a time, after the landings: a command and a landing share the
-    // project's proving ground.
+    // After the landings, one at a time. A command and a proof share the
+    // project's proving ground, so a command waits while the project's proving
+    // fiber runs (`runCheck`).
     yield* Effect.forEach(current.checks, ({ task, block }) => runCheck(task, block), {
       discard: true,
     });

@@ -1,4 +1,17 @@
-import { Context, Effect, FileSystem, Option, Path, Queue, Ref, SubscriptionRef } from "effect";
+import {
+  Context,
+  Effect,
+  type Exit,
+  FiberMap,
+  FileSystem,
+  Option,
+  Path,
+  Queue,
+  Ref,
+  SubscriptionRef,
+} from "effect";
+import type { RepositoryError } from "../errors.ts";
+import type { Landing } from "../repository.ts";
 import { checkoutRepos } from "../github-tracker.ts";
 import { Fleet } from "../fleet.ts";
 import { Paths } from "../paths.ts";
@@ -19,6 +32,26 @@ import { EMPTY_FLEET, type FleetState } from "./model.ts";
 export interface RedTarget {
   readonly tip: string;
   readonly output: string;
+}
+
+/**
+ * What a project's proving fiber concluded for one task: the commit it
+ * proved and the verdict, or the repository failure that stopped it. The tick
+ * takes it out on the landing's next attempt.
+ */
+export interface Proved {
+  readonly commit: string;
+  readonly exit: Exit.Exit<Landing, RepositoryError>;
+}
+
+/**
+ * The proving fibers. At most one runs per project, which makes the key the
+ * project's name; a finished proof waits in `results`, by task id, until
+ * the tick reads it.
+ */
+export interface Proofs {
+  readonly fibers: FiberMap.FiberMap<string>;
+  readonly results: Ref.Ref<ReadonlyMap<string, Proved>>;
 }
 
 export interface DispatcherStateShape {
@@ -52,6 +85,8 @@ export interface DispatcherStateShape {
    * merge, so this is the only record that the forge is behind the target.
    */
   readonly forgeStalled: Ref.Ref<ReadonlyMap<string, string>>;
+  /** Each project's proving fiber and the results it handed back. */
+  readonly proofs: Proofs;
   /** Whether the accounts have been read at all yet. */
   readonly everProbed: Ref.Ref<boolean>;
   /** The queue that wakes the loop after a command. */
@@ -87,6 +122,10 @@ export const makeDispatcherState = Effect.gen(function* () {
   const targetRed = yield* Ref.make<ReadonlyMap<string, RedTarget>>(new Map());
   const idleSince = yield* Ref.make<Date | undefined>(undefined);
   const forgeStalled = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+  const proofs: Proofs = {
+    fibers: yield* FiberMap.make<string>(),
+    results: yield* Ref.make<ReadonlyMap<string, Proved>>(new Map()),
+  };
   const everProbed = yield* Ref.make(false);
   const wake = yield* Queue.sliding<void>(1);
   const signedOut = yield* Ref.make(Option.none<string>());
@@ -97,6 +136,7 @@ export const makeDispatcherState = Effect.gen(function* () {
     targetRed,
     idleSince,
     forgeStalled,
+    proofs,
     everProbed,
     wake,
     signedOut,

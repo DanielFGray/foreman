@@ -14,6 +14,7 @@ import {
 } from "effect";
 import { RepositoryError } from "./errors.ts";
 import { taskOfBranch, type Launch } from "./heavy.ts";
+import { withHeavySlot } from "./heavy-queue.ts";
 import { projectOf } from "./projects.ts";
 
 /** The namespace `labelFor` puts every branch foreman authors under. */
@@ -686,10 +687,11 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      *
      * A ground that will not reset is remade too. The usual cause is an
      * `index.lock` left by a git that was killed there, by a restart of the
-     * process mid-proof or by a test suite under verify. Nothing but a
-     * landing works in the ground, and a landing runs one at a time, so the lock
-     * is stale, and holding instead would hold every landing until someone
-     * looked.
+     * process mid-proof or by a test suite under verify. Only a
+     * project's proving fiber and its checks work in the ground, and they take
+     * turns (a check waits while the fiber runs), so a lock found at reset
+     * belongs to a git that is gone, and holding instead would hold every
+     * landing until someone looked.
      */
     const gitGround = (proving: string, directory: string, base: string) =>
       Effect.gen(function* () {
@@ -738,6 +740,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       message: string,
       how: How,
       reuse?: Reuse,
+      verifying?: Verifying,
     ): Effect.Effect<Proof, RepositoryError> =>
       Effect.gen(function* () {
         const ready = yield* gitGround(proving, directory, base);
@@ -786,13 +789,14 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         const installed = yield* prepare(proving);
         if (installed) return installed;
 
-        const judged = yield* judge(
-          proving,
-          verify,
-          gitGround(proving, directory, base),
-          undefined,
-          reuse,
-        );
+        // A green run already on record answers without a run, so it takes no
+        // slot; only the runs themselves are verification.
+        const reused = reuse !== undefined && (yield* reuse(proving));
+        const judged: Judged = reused
+          ? { _tag: "Passed" }
+          : yield* (verifying ?? ((body) => body()))((launch) =>
+              judge(proving, verify, gitGround(proving, directory, base), launch),
+            );
         switch (judged._tag) {
           case "Passed":
             return { _tag: "Proven", commit, verified: true } as const;
@@ -835,14 +839,8 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         RepositoryError
       >,
       launch?: Launch,
-      reuse?: Reuse,
     ): Effect.Effect<Judged, RepositoryError> =>
       Effect.gen(function* () {
-        // A green run of this command on this very tree answers the question;
-        // the retry and baseline rules below apply only to a run that happened.
-        if (reuse !== undefined && (yield* reuse(proving))) {
-          return { _tag: "Passed" } as const;
-        }
         const first = yield* check(proving, command, launch);
         if (first._tag === "Passed") return { _tag: "Passed" } as const;
 
@@ -965,6 +963,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         reuse?: Reuse,
         red?: string,
         inspected?: { readonly target: string; readonly base: string },
+        verifying?: Verifying,
       ): Effect.Effect<Landing, RepositoryError> =>
         Effect.gen(function* () {
           const ref = `refs/heads/${target}`;
@@ -996,6 +995,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             message,
             how,
             reuse,
+            verifying,
           );
           if (proof._tag !== "Proven") return proof;
 
@@ -1935,6 +1935,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         reuse?: Reuse,
         red?: string,
         inspected?: { readonly target: string; readonly base: string },
+        verifying?: Verifying,
       ): Effect.Effect<Landing, RepositoryError> =>
         Effect.gen(function* () {
           // A branch-mode task has its branch out in this checkout. Landing it
@@ -1979,6 +1980,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             reuse,
             red,
             inspected,
+            verifying,
           );
         }),
 
@@ -2100,6 +2102,13 @@ export class Repository extends Context.Service<Repository>()("Repository", {
 
       treeOf,
       heavyFacts,
+
+      /**
+       * Runs `body` holding a slot of the machine's heavy queue
+       * (`withHeavySlot`). It is a method of the repository so a test world
+       * can answer it without a queue on disk.
+       */
+      heavy: withHeavySlot,
     } as const;
   }),
 }) {
@@ -2111,6 +2120,16 @@ export class Repository extends Context.Service<Repository>()("Repository", {
  * tree the proving ground holds, so the landing does not run it again.
  */
 export type Reuse = (proving: string) => Effect.Effect<boolean>;
+
+/**
+ * Wraps the runs of a landing's verification, and only those: a landing that
+ * ends before it verifies (the target already has the commit, a conflict, a
+ * target known red) never calls it. The caller takes the machine's heavy slot
+ * in it. `launch` is absent when nothing wraps the runs.
+ */
+export type Verifying = <A extends { readonly _tag: string }, E>(
+  body: (launch?: Launch) => Effect.Effect<A, E>,
+) => Effect.Effect<A, E | RepositoryError>;
 
 /**
  * How a landing puts the approved commit onto the trunk: a merge commit, or
