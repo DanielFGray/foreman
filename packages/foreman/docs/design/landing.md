@@ -1,6 +1,7 @@
 # Landing: the merge queue
 
-This record describes the settled merge-queue design; implementation is pending.
+This record describes the merge-queue design. The per-project proving fiber
+is built, for one task per proof; batching and task-worktree proof are pending.
 A local landing is proved on a disposable worktree before it is applied. Each
 project has one proving fiber. The tick reads its results; it does not run
 proofs or wait for a running proof. This lets the tick keep dispatching while a
@@ -130,7 +131,7 @@ in `AGENTS.md` (Traps). A gate block still runs without operator approval.
 
 ## Older records
 
-This planned design takes precedence over the current tick-owned proof rule in
+This design takes precedence over the tick-owned proof rule in
 `AGENTS.md` (Traps), `docs/design/reactive-dispatcher.md`,
 `docs/design/front-ends.md`, `docs/command-blocks.md`, and
 `docs/pipeline-engine.md`. Those records still describe the current behavior.

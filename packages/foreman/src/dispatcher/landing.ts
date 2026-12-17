@@ -4,7 +4,7 @@ import {
   protectedFingerprint,
   protectionVerdictOf,
 } from "../protected-hold.ts";
-import { Effect, Match, Ref, SubscriptionRef } from "effect";
+import { Effect, FiberMap, Match, Queue, Ref, SubscriptionRef } from "effect";
 import { Fleet, labelFor, type Worker } from "../fleet.ts";
 import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
 import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
@@ -27,7 +27,7 @@ import { store, RED_TARGET_LABEL } from "tasks";
 import { fixesRedTarget, type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { outputTail } from "../output-tail.ts";
-import { Repository } from "../repository.ts";
+import { type Landing, Repository } from "../repository.ts";
 import type { RepositoryError } from "../errors.ts";
 import { landedCommit, routedCommit } from "../lap.ts";
 import { isPublicRemote } from "../forge.ts";
@@ -458,6 +458,66 @@ export const makeLanding = Effect.gen(function* () {
       return undefined;
     });
 
+  /**
+   * The verdict of proving `commit` for a task, or undefined while it is not
+   * in yet.
+   *
+   * Proving takes as long as the project's suite, so it runs on the project's
+   * own fiber and the tick keeps dispatching. A project has one proving fiber
+   * at a time: while it runs, no other landing of the project starts. The
+   * fiber hands its verdict back by task id and wakes the loop. A verdict for
+   * another commit than the approved one is dropped, and the landing proves
+   * again. The merge applies its proved commit by compare-and-swap, so a
+   * tick that never reads a verdict loses nothing: the next landing finds the
+   * work already in the target.
+   */
+  const proofOf = (
+    task: Item,
+    project: Project,
+    commit: string,
+    prove: Effect.Effect<Landing, RepositoryError>,
+  ) =>
+    Effect.gen(function* () {
+      const { fibers, results } = dispatcherState.proofs;
+      // Takes this task's verdict out of the results; a verdict for another
+      // commit than the approved one is dropped.
+      const take = Effect.gen(function* () {
+        const proved = (yield* Ref.get(results)).get(task.id);
+        if (proved === undefined) return undefined;
+        yield* Ref.update(results, (all) => {
+          const next = new Map(all);
+          next.delete(task.id);
+          return next;
+        });
+        return proved.commit === commit ? proved : undefined;
+      });
+      const arrived = yield* take;
+      if (arrived !== undefined) return yield* arrived.exit;
+      yield* FiberMap.run(
+        fibers,
+        project.name,
+        prove.pipe(
+          Effect.exit,
+          Effect.flatMap((exit) =>
+            Ref.update(results, (all) => new Map(all).set(task.id, { commit, exit })),
+          ),
+          Effect.andThen(Queue.offer(dispatcherState.wake, undefined)),
+        ),
+        { onlyIfMissing: true },
+      );
+      // A fiber runs until it first suspends before `run` returns, so a proof
+      // that needs no waiting is already in.
+      const instant = yield* take;
+      return instant === undefined ? undefined : yield* instant.exit;
+    });
+
+  /** Drops the verdicts of tasks the tick no longer lands. */
+  const forgetProofs = (keep: ReadonlySet<string>) =>
+    Ref.update(dispatcherState.proofs.results, (all) => {
+      const next = new Map([...all].filter(([id]) => keep.has(id)));
+      return next.size === all.size ? all : next;
+    });
+
   const land = Effect.fn("foreman.land")(function* (
     task: Item,
     worker: Worker | undefined,
@@ -545,7 +605,7 @@ export const makeLanding = Effect.gen(function* () {
       const knownRed =
         recorded !== undefined && (yield* redFixOpen(project.name)) ? recorded : undefined;
 
-      const result = yield* repository.merge(
+      const prove = repository.merge(
         project.directory,
         labelFor(task.id),
         approved,
@@ -570,6 +630,10 @@ export const makeLanding = Effect.gen(function* () {
         knownRed,
         inspected,
       );
+      const result = yield* proofOf(task, project, approved, prove);
+      // The project's proving fiber is still at work, on this task or another.
+      // The tick moves on and reads the verdict when it arrives.
+      if (result === undefined) return;
       // The hold was stated when the target was found red; restating it each
       // tick keeps the reason on the row without a line in the log.
       if (result._tag === "StillRed") {
@@ -820,7 +884,7 @@ export const makeLanding = Effect.gen(function* () {
     }).pipe(Effect.catch((error) => Effect.logWarning(`checking ${task.id} failed: ${error}`)));
   });
 
-  return { landPullRequest, reviewSummary, land, runCheck };
+  return { landPullRequest, reviewSummary, land, forgetProofs, runCheck };
 });
 
 /**

@@ -8,6 +8,7 @@ import {
   Console,
   Clock,
   DateTime,
+  Deferred,
   Duration,
   Effect,
   Exit,
@@ -336,6 +337,10 @@ class World {
   readonly checked: Array<[string, string]> = [];
   /** The base each check run judged its commit against, in order. */
   readonly checkBases: string[] = [];
+  /** While set, `Repository.merge` waits for it before answering: a proof that is still running. */
+  proofGate: Deferred.Deferred<void> | undefined = undefined;
+  /** The commit of every `Repository.merge` call that began, in order. */
+  readonly proofsStarted: string[] = [];
   /** The commit message each landing passed to `Repository.merge`. */
   readonly mergeMessages: string[] = [];
   /** What every `catchUp` answers, and the worktree of every call, in order. */
@@ -760,24 +765,33 @@ class World {
       _reuse?: unknown,
       red?: string,
     ) =>
-      this.write("repository.merge", () => {
-        this.leave(branch);
-        const answer = typeof this.landing === "function" ? this.landing(commit) : this.landing;
-        // As the real merge: a target still at the tip named red is not
-        // proved, and a branch it already contains is asked about first.
-        if (answer._tag !== "Present" && red !== undefined && red === this.movedTips.get("main")) {
-          return { _tag: "StillRed", base: red } satisfies Landing;
-        }
-        this.merged.push(commit);
-        this.mergeMessages.push(message);
-        // As git: a merged branch holds nothing the target lacks, so the
-        // recovery of unlanded work does not claim it again.
-        const record = this.branches.get(branch);
-        if (answer._tag === "Merged" && record !== undefined) {
-          this.branches.set(branch, { ...record, merged: true });
-        }
-        return answer;
-      }),
+      Effect.sync(() => void this.proofsStarted.push(commit)).pipe(
+        Effect.andThen(this.proofGate === undefined ? Effect.void : Deferred.await(this.proofGate)),
+        Effect.andThen(() =>
+          this.write("repository.merge", () => {
+            this.leave(branch);
+            const answer = typeof this.landing === "function" ? this.landing(commit) : this.landing;
+            // As the real merge: a target still at the tip named red is not
+            // proved, and a branch it already contains is asked about first.
+            if (
+              answer._tag !== "Present" &&
+              red !== undefined &&
+              red === this.movedTips.get("main")
+            ) {
+              return { _tag: "StillRed", base: red } satisfies Landing;
+            }
+            this.merged.push(commit);
+            this.mergeMessages.push(message);
+            // As git: a merged branch holds nothing the target lacks, so the
+            // recovery of unlanded work does not claim it again.
+            const record = this.branches.get(branch);
+            if (answer._tag === "Merged" && record !== undefined) {
+              this.branches.set(branch, { ...record, merged: true });
+            }
+            return answer;
+          }),
+        ),
+      ),
     check: (_directory: string, commit: string, base: string, command: string) =>
       this.write("repository.check", () => {
         this.checked.push([commit, command]);
@@ -3142,6 +3156,102 @@ describe("starting an author by hand", () => {
         model: "ladder",
       });
       expect(world.spawned).toEqual([]);
+    }),
+  );
+});
+
+describe("a project's proving fiber", () => {
+  const unmerged = (task: string, commit: string): Branch => ({
+    branch: `foreman/${task}`,
+    merged: false,
+    empty: false,
+    stale: undefined,
+    tip: commit,
+  });
+  const approvedAt = (id: string, commit: string) =>
+    item(id, "in_progress", [], "test", [
+      authorDone("cheap"),
+      reviewRun("cheap", { ending: "approved", commit, open: false }),
+    ]);
+  const worldWith = (...tasks: Array<[string, string]>) => {
+    const world = new World(...tasks.map(([id, commit]) => approvedAt(id, commit)));
+    for (const [id, commit] of tasks) world.branches.set(`foreman/${id}`, unmerged(id, commit));
+    return world;
+  };
+  /** Lets the fiber that holds the gate run until it suspends again. */
+  const settleFibers = Effect.sleep("50 millis");
+
+  it.live("a tick starts other work while a proof for the same project is running", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 100 });
+      const world = worldWith(["ts-proving", "c1"]);
+      world.tasks.set("ts-fresh", item("ts-fresh", "open", []));
+      world.proofGate = yield* Deferred.make<void>();
+
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          // The proof began and has not answered, and the same tick went on to
+          // start an author for the other task.
+          expect(world.proofsStarted).toEqual(["c1"]);
+          expect(world.merged).toEqual([]);
+          expect(world.spawned).toEqual([["ts-fresh", "author"]]);
+
+          yield* Deferred.succeed(world.proofGate!, undefined);
+          yield* settleFibers;
+          yield* dispatcher.tick;
+          expect(world.merged).toEqual(["c1"]);
+          expect(world.tasks.get("ts-proving")?.status).toBe("done");
+          // One proof, read once: the second tick did not start another.
+          expect(world.proofsStarted).toEqual(["c1"]);
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
+  it.live("a project proves one landing at a time", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 0 });
+      const world = worldWith(["ts-one", "c1"], ["ts-two", "c2"]);
+      world.proofGate = yield* Deferred.make<void>();
+
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          expect(world.proofsStarted).toHaveLength(1);
+
+          yield* Deferred.succeed(world.proofGate!, undefined);
+          yield* settleFibers;
+          yield* dispatcher.tick;
+          yield* settleFibers;
+          yield* dispatcher.tick;
+          expect(world.proofsStarted).toHaveLength(2);
+          expect(world.merged).toHaveLength(2);
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
+  it.live("a verdict whose target moved holds the landing and the next tick proves again", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 1, fallback: 0 });
+      const world = worldWith(["ts-moved", "c1"]);
+      let answers = 0;
+      world.landing = () =>
+        ++answers === 1
+          ? { _tag: "Held", reason: "dirty", detail: "main moved while c1 was being verified" }
+          : { _tag: "Merged", commit: "m1", base: "t1", verified: true };
+
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          expect(world.tasks.get("ts-moved")?.status).toBe("in_progress");
+          yield* dispatcher.tick;
+          expect(world.proofsStarted).toEqual(["c1", "c1"]);
+          expect(world.tasks.get("ts-moved")?.status).toBe("done");
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
     }),
   );
 });

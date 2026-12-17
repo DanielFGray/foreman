@@ -18,10 +18,18 @@ is ready may fallback fill up to `policy.fallback` slots from the top of the
 task list, and only while the allowance gate says quota is spare. The task
 list itself grants nothing.
 
-The planned merge queue gives each project one proving fiber. The tick reads
-completed proof results and continues dispatching while proofs run. The queue,
-proof and landing rules are in `docs/design/landing.md`; they replace the
-current tick-owned proof behavior when implemented.
+Each project has one proving fiber, owned by the dispatcher's scope
+(`DispatcherState.proofs`). A local landing the tick reaches starts the proof
+on that fiber and the tick moves on to the rest of the plan; it never waits
+for a proof. The fiber hands its verdict back by task id and wakes the loop.
+A later tick that lands the same task at the same approved commit reads the
+verdict and acts on it: the hold, the return to the author, the completion.
+While a project's fiber runs, no other landing of that project starts. A
+verdict for another commit, or for a task the plan no longer lands, is
+dropped; the proof applies by compare-and-swap, so work that went in
+unread is found in the target by the next landing. The queue, proof and
+landing rules are in `docs/design/landing.md`. Batching is not built yet: a
+proof takes one task.
 
 The plan takes continuing work near the end of its pipeline first (fewest work
 blocks left), then new work: the work queue in the operator's order, then
