@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { awaitingLanding, readyToLand } from "./placement.ts";
 import { place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";

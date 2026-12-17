@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { Option } from "effect";
 import { TASK_MACHINE, type TaskEvent, type TaskState } from "./item.ts";
 import { type Machine, routeTo, toMermaid, transition } from "./machine.ts";

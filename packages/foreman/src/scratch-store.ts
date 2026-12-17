@@ -1,7 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Layer, Option } from "effect";
+import { BunServices } from "@effect/platform-bun";
+import { Context, Effect, FileSystem, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql";
 import { connectionAt, Runs } from "tasks";
 import { addModel, addReviewer, Registry, writeRows } from "./registry.ts";
@@ -45,25 +44,34 @@ export const spendsUnder = (harness: string, model?: string): Spends =>
 
 /**
  * A task store in a temporary file, for tests: the migration makes the schema,
- * so a test seeds rows and never restates a table.
- *
- * `layer` is one connection per use of the layer; `cleanup` removes the file.
+ * so a test seeds rows and never restates a table. The folder holding the file
+ * is removed when the layer's scope closes.
  */
-export const scratchStore = () => {
-  const directory = mkdtempSync(join(tmpdir(), "foreman-store-"));
-  const file = join(directory, "store.db");
-  writeFileSync(file, migratedTemplate());
-  return {
-    file,
-    layer: connectionAt(file),
-    /** The connection with the registry over it, and the logins it reads. */
-    registry: Registry.layerSql.pipe(
-      Layer.provideMerge(connectionAt(file)),
-      Layer.provideMerge(testLoginsLayer),
-    ),
-    cleanup: () => rmSync(directory, { recursive: true, force: true }),
-  };
-};
+export class ScratchStore extends Context.Service<ScratchStore, { readonly file: string }>()(
+  "foreman/ScratchStore",
+) {
+  static readonly layer = Layer.effect(
+    this,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "foreman-store-" });
+      const file = join(directory, "store.db");
+      yield* fs.writeFile(file, yield* migratedTemplate);
+      return { file };
+    }).pipe(Effect.orDie),
+  ).pipe(Layer.provide(BunServices.layer));
+
+  /** A new scratch store, with the layer `make` builds over its file. */
+  static readonly with = <A, E, R>(make: (file: string) => Layer.Layer<A, E, R>) =>
+    Layer.unwrap(
+      Effect.gen(function* () {
+        return make((yield* ScratchStore).file);
+      }),
+    ).pipe(Layer.provideMerge(ScratchStore.layer));
+
+  /** A connection to a new scratch store, beside the store. */
+  static readonly connected = ScratchStore.with(connectionAt);
+}
 
 /**
  * The bytes of an empty store, migrated once per process. Migrating a fresh
@@ -73,19 +81,16 @@ export const scratchStore = () => {
  * handlers, so a file kept for the whole run would be left behind.
  */
 let template: Uint8Array | undefined;
-const migratedTemplate = (): Uint8Array => {
-  if (template === undefined) {
-    const directory = mkdtempSync(join(tmpdir(), "foreman-template-"));
-    try {
-      const file = join(directory, "store.db");
-      Effect.runSync(Effect.scoped(Layer.build(connectionAt(file))));
-      template = readFileSync(file);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  }
+const migratedTemplate = Effect.gen(function* () {
+  if (template !== undefined) return template;
+  const fs = yield* FileSystem.FileSystem;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "foreman-template-" });
+  const file = join(directory, "store.db");
+  // The connection closes before the read, so the file holds every migration.
+  yield* Effect.scoped(Layer.build(connectionAt(file)));
+  template = yield* fs.readFile(file);
   return template;
-};
+}).pipe(Effect.scoped);
 
 /**
  * Runs a SQL script of plain statements. A statement ends at a semicolon at the
@@ -104,28 +109,46 @@ export const seed = (script: string) =>
     yield* Effect.forEach(statements, (statement) => sql.unsafe(statement), { discard: true });
   });
 
-/** Runs `effect` on a fresh scratch store seeded with `script`, then removes the file. The run records and the registry are provided beside the connection. */
+/**
+ * The registry over a scratch store holding one rung, `cheap` on model `m1`,
+ * beside the paths: enough for a pipeline or composite command to check a drawing.
+ */
+export const cheapRungPlatform = Layer.merge(
+  Registry.layerSql.pipe(
+    Layer.provideMerge(
+      Layer.effectDiscard(
+        seed(`
+          INSERT INTO pools (pool, harness, provider_default) VALUES ('Pool', 'pi', 'prov');
+          INSERT INTO models (model, provider, pool, harness, limit_scope) VALUES ('m1', 'prov', 'Pool', 'pi', 'pool');
+          INSERT INTO ladder (rank, level, rung, model) VALUES (1, 1, 'cheap', 'm1');
+        `),
+      ).pipe(Layer.provideMerge(ScratchStore.connected)),
+    ),
+    Layer.provideMerge(testLoginsLayer),
+  ),
+  Paths.layer.pipe(Layer.provideMerge(BunServices.layer)),
+);
+
+/**
+ * Runs `effect` on a new scratch store seeded with `script`, then removes the
+ * store. The run records and the registry are provided beside the connection.
+ */
 export const withStore = <A, E>(
   script: string,
   effect: Effect.Effect<A, E, SqlClient.SqlClient | Runs | Registry | Settings>,
-): Promise<A> => {
-  const store = scratchStore();
-  return seed(script)
-    .pipe(
-      Effect.andThen(effect),
-      Effect.provide(
-        Layer.merge(
-          Registry.layerSql.pipe(
-            Layer.provideMerge(Runs.layerAt(store.file)),
-            Layer.provide(testLoginsLayer),
-          ),
-          testSettingsLayer,
+) =>
+  seed(script).pipe(
+    Effect.andThen(effect),
+    Effect.provide(
+      Layer.merge(
+        Registry.layerSql.pipe(
+          Layer.provideMerge(ScratchStore.with(Runs.layerAt)),
+          Layer.provide(testLoginsLayer),
         ),
+        testSettingsLayer,
       ),
-      Effect.runPromise,
-    )
-    .finally(store.cleanup);
-};
+    ),
+  );
 
 /**
  * A layer holding the registry over a scratch store, seeded with these rungs
@@ -137,7 +160,7 @@ export const withStore = <A, E>(
  * programs' answers; a seat's own `spends` is not stored. The layer provides
  * those logins too, so a dispatcher built over it expires the same reading.
  *
- * The store's directory is removed when the layer's scope closes. Two seats
+ * The store's folder is removed when the layer's scope closes. Two seats
  * naming one model with different harnesses fail the build: the model row
  * holds one harness, so the second would be dropped without a word.
  */
@@ -146,17 +169,12 @@ export const registryOf = (
   reviewers: ReadonlyArray<Reviewer>,
   logins: LoginReading = testLogins,
 ) =>
-  Layer.unwrap(
-    Effect.acquireRelease(Effect.sync(scratchStore), (store) => Effect.sync(store.cleanup)).pipe(
-      Effect.map((store) =>
-        Layer.effectDiscard(seeding(rungs, reviewers)).pipe(
-          Layer.provideMerge(
-            Registry.layerSql.pipe(
-              Layer.provideMerge(store.layer),
-              Layer.provideMerge(Logins.layerFixed(logins)),
-            ),
-          ),
-        ),
+  Layer.effectDiscard(seeding(rungs, reviewers)).pipe(
+    Layer.provideMerge(
+      Registry.layerSql.pipe(
+        // Fresh: two registries in one layer each hold their own store.
+        Layer.provideMerge(Layer.fresh(ScratchStore.connected)),
+        Layer.provideMerge(Logins.layerFixed(logins)),
       ),
     ),
   );

@@ -10,7 +10,6 @@ import {
   Option,
   Path,
   Result,
-  Schema,
   Stream,
 } from "effect";
 import { RepositoryError } from "./errors.ts";
@@ -113,6 +112,58 @@ const VERIFY_SCRIPT = "scripts/verify";
 const PREVIEW_SCRIPT = "scripts/preview";
 
 /**
+ * Runs `program` in `directory` to its end: its exit code, output and error
+ * text. Repository runs git through it, as does `gitAnswer`.
+ */
+const runProcess = (
+  directory: string,
+  program: string,
+  args: ReadonlyArray<string>,
+  input?: string,
+  env: Record<string, string> = {},
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const executor = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const process = yield* executor.spawn(
+        ChildProcess.make(program, args, {
+          cwd: directory,
+          // Repository reads must not refresh the shared index. If an
+          // observational subprocess is interrupted while doing that,
+          // Git leaves index.lock behind and later landings cannot merge.
+          // Required write locks are not optional and remain enabled.
+          env: { GIT_OPTIONAL_LOCKS: "0", ...env },
+          // git reads the operator's identity and config through HOME and
+          // GIT_* variables, so it runs in foreman's own environment.
+          extendEnv: true,
+          ...(input === undefined ? {} : { stdin: Stream.make(input).pipe(Stream.encodeText) }),
+          stdout: "pipe",
+          stderr: "pipe",
+        }),
+      );
+      const [exitCode, stdout, stderr] = yield* Effect.all(
+        [
+          process.exitCode,
+          Stream.decodeText(process.stdout).pipe(Stream.mkString),
+          Stream.decodeText(process.stderr).pipe(Stream.mkString),
+        ],
+        { concurrency: 3 },
+      );
+      return { exitCode: Number(exitCode), stdout, stderr };
+    }),
+  ).pipe(Effect.mapError((cause) => new RepositoryError({ directory, detail: String(cause) })));
+
+/**
+ * git's whole answer in `directory`, exit code included, for a caller that
+ * reads a refusal. The test fixtures build their git steps on it.
+ */
+export const gitAnswer = (
+  directory: string,
+  args: ReadonlyArray<string>,
+  env: Record<string, string> = {},
+) => runProcess(directory, "git", args, undefined, env);
+
+/**
  * The checkout a project's tasks branch from and merge back into.
  *
  * Foreman shares this directory with the operator, who edits in it while the
@@ -133,35 +184,9 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       input?: string,
       env: Record<string, string> = {},
     ) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const process = yield* executor.spawn(
-            ChildProcess.make(program, args, {
-              cwd: directory,
-              // Repository reads must not refresh the shared index. If an
-              // observational subprocess is interrupted while doing that,
-              // Git leaves index.lock behind and later landings cannot merge.
-              // Required write locks are not optional and remain enabled.
-              env: { GIT_OPTIONAL_LOCKS: "0", ...env },
-              // git reads the operator's identity and config through HOME and
-              // GIT_* variables, so it runs in foreman's own environment.
-              extendEnv: true,
-              ...(input === undefined ? {} : { stdin: Stream.make(input).pipe(Stream.encodeText) }),
-              stdout: "pipe",
-              stderr: "pipe",
-            }),
-          );
-          const [exitCode, stdout, stderr] = yield* Effect.all(
-            [
-              process.exitCode,
-              Stream.decodeText(process.stdout).pipe(Stream.mkString),
-              Stream.decodeText(process.stderr).pipe(Stream.mkString),
-            ],
-            { concurrency: 3 },
-          );
-          return { exitCode: Number(exitCode), stdout, stderr };
-        }),
-      ).pipe(Effect.mapError((cause) => new RepositoryError({ directory, detail: String(cause) })));
+      runProcess(directory, program, args, input, env).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, executor),
+      );
 
     const git = (directory: string, ...args: Array<string>) => run(directory, "git", args);
 

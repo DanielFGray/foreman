@@ -1,11 +1,11 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, it, layer } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { Tasks } from "tasks";
 import type { GhResult } from "./github.ts";
 import { fakeGh } from "./github-fixture.ts";
 import { githubTracker, type IssueNode } from "./github-tracker.ts";
 import { DEFAULT_POLICY, setProjectTracker } from "./policy.ts";
-import { scratchStore } from "./scratch-store.ts";
+import { ScratchStore } from "./scratch-store.ts";
 import { defineAdapter, routeByProject, supportOf, TasksTracker, type Adapter } from "./tracker.ts";
 
 const ok = (stdout: string): GhResult => ({ exitCode: 0, stdout, stderr: "" });
@@ -54,140 +54,151 @@ const github = () => {
 };
 
 describe("supportOf", () => {
-  test("names the writes the adapter implements and nothing else", async () => {
-    const { tracker } = github();
-    const adapter = await Effect.runPromise(tracker);
-    expect(supportOf(adapter)).toEqual({
-      fields: ["title", "description", "definitionOfDone", "priority", "labels"],
-      moves: ["open", "start", "done", "cancel", "propose", "draft"],
-    });
-    const { edit: _edit, propose: _propose, ...without } = adapter;
-    expect(supportOf(without)).toEqual({
-      fields: ["priority", "labels"],
-      moves: ["open", "start", "done", "cancel", "draft"],
-    });
-  });
+  it.live("names the writes the adapter implements and nothing else", () =>
+    Effect.gen(function* () {
+      const { tracker } = github();
+      const adapter = yield* tracker;
+      expect(supportOf(adapter)).toEqual({
+        fields: ["title", "description", "definitionOfDone", "priority", "labels"],
+        moves: ["open", "start", "done", "cancel", "propose", "draft"],
+      });
+      const { edit: _edit, propose: _propose, ...without } = adapter;
+      expect(supportOf(without)).toEqual({
+        fields: ["priority", "labels"],
+        moves: ["open", "start", "done", "cancel", "draft"],
+      });
+    }),
+  );
 
-  test("a router answers for the adapter of the project's tracker", async () => {
-    const github_ = await Effect.runPromise(github().tracker);
-    const bare: Adapter = defineAdapter({ ...github_, edit: undefined, setPriority: undefined });
-    const {
-      edit: _edit,
-      setPriority: _priority,
-      propose: _propose,
-      draft: _draft,
-      ...base
-    } = github_;
-    const router = routeByProject(
-      { tasks: github_, github: github_, linear: defineAdapter(base) },
-      Effect.succeed(setProjectTracker(DEFAULT_POLICY, "lin", "linear")),
-    );
-    expect(bare.edit).toBeUndefined();
-    expect(await Effect.runPromise(router.supports("lin"))).toEqual({
-      fields: ["labels"],
-      moves: ["open", "start", "done", "cancel"],
-    });
-    expect((await Effect.runPromise(router.supports("other"))).fields).toContain("title");
-    const refused = await Effect.runPromise(Effect.flip(router.edit("lin#ENG-1", { title: "x" })));
-    expect(refused.detail).toBe("the tracker of lin#ENG-1 does not support edit");
-  });
+  it.live("a router answers for the adapter of the project's tracker", () =>
+    Effect.gen(function* () {
+      const github_ = yield* github().tracker;
+      const bare: Adapter = defineAdapter({ ...github_, edit: undefined, setPriority: undefined });
+      const {
+        edit: _edit,
+        setPriority: _priority,
+        propose: _propose,
+        draft: _draft,
+        ...base
+      } = github_;
+      const router = routeByProject(
+        { tasks: github_, github: github_, linear: defineAdapter(base) },
+        Effect.succeed(setProjectTracker(DEFAULT_POLICY, "lin", "linear")),
+      );
+      expect(bare.edit).toBeUndefined();
+      expect(yield* router.supports("lin")).toEqual({
+        fields: ["labels"],
+        moves: ["open", "start", "done", "cancel"],
+      });
+      expect((yield* router.supports("other")).fields).toContain("title");
+      const refused = yield* Effect.flip(router.edit("lin#ENG-1", { title: "x" }));
+      expect(refused.detail).toBe("the tracker of lin#ENG-1 does not support edit");
+    }),
+  );
 });
 
 describe("githubTracker writes", () => {
-  test("edit rewrites the title and the body, keeping the definition of done", async () => {
-    const { tracker, calls, options } = github();
-    await Effect.runPromise(
-      Effect.flatMap(
+  it.live("edit rewrites the title and the body, keeping the definition of done", () =>
+    Effect.gen(function* () {
+      const { tracker, calls, options } = github();
+      yield* Effect.flatMap(
         tracker,
         (t) => t.edit?.("beta#1", { title: "new", description: "Fresh." }) ?? Effect.void,
-      ),
-    );
-    const edit = calls.findIndex((args) => args[0] === "issue" && args[1] === "edit");
-    expect(calls[edit]).toEqual([
-      "issue",
-      "edit",
-      "1",
-      "-R",
-      "o/r",
-      "--title",
-      "new",
-      "--body-file",
-      "-",
-    ]);
-    expect(options[edit]?.input).toBe("Fresh.\n\n## Definition of done\nIt works.");
-  });
+      );
+      const edit = calls.findIndex((args) => args[0] === "issue" && args[1] === "edit");
+      expect(calls[edit]).toEqual([
+        "issue",
+        "edit",
+        "1",
+        "-R",
+        "o/r",
+        "--title",
+        "new",
+        "--body-file",
+        "-",
+      ]);
+      expect(options[edit]?.input).toBe("Fresh.\n\n## Definition of done\nIt works.");
+    }),
+  );
 
-  test("an empty definition of done clears the section", async () => {
-    const { tracker, options, calls } = github();
-    await Effect.runPromise(
-      Effect.flatMap(tracker, (t) => t.edit?.("beta#1", { definitionOfDone: "" }) ?? Effect.void),
-    );
-    const edit = calls.findIndex((args) => args[0] === "issue" && args[1] === "edit");
-    expect(options[edit]?.input).toBe("Body.");
-  });
+  it.live("an empty definition of done clears the section", () =>
+    Effect.gen(function* () {
+      const { tracker, options, calls } = github();
+      yield* Effect.flatMap(
+        tracker,
+        (t) => t.edit?.("beta#1", { definitionOfDone: "" }) ?? Effect.void,
+      );
+      const edit = calls.findIndex((args) => args[0] === "issue" && args[1] === "edit");
+      expect(options[edit]?.input).toBe("Body.");
+    }),
+  );
 
-  test("priority swaps the priority label", async () => {
-    const { tracker, calls } = github();
-    await Effect.runPromise(
-      Effect.flatMap(tracker, (t) => t.setPriority?.("beta#1", 3) ?? Effect.void),
-    );
-    expect(calls).toContainEqual([
-      "issue",
-      "edit",
-      "1",
-      "-R",
-      "o/r",
-      "--add-label",
-      "priority:3",
-      "--remove-label",
-      "priority:1",
-    ]);
-  });
+  it.live("priority swaps the priority label", () =>
+    Effect.gen(function* () {
+      const { tracker, calls } = github();
+      yield* Effect.flatMap(tracker, (t) => t.setPriority?.("beta#1", 3) ?? Effect.void);
+      expect(calls).toContainEqual([
+        "issue",
+        "edit",
+        "1",
+        "-R",
+        "o/r",
+        "--add-label",
+        "priority:3",
+        "--remove-label",
+        "priority:1",
+      ]);
+    }),
+  );
 
-  test("propose labels an open issue", async () => {
-    const { tracker, calls } = github();
-    await Effect.runPromise(Effect.flatMap(tracker, (t) => t.propose?.("beta#1") ?? Effect.void));
-    expect(calls).toContainEqual([
-      "issue",
-      "edit",
-      "1",
-      "-R",
-      "o/r",
-      "--add-label",
-      "status:proposed",
-    ]);
-  });
+  it.live("propose labels an open issue", () =>
+    Effect.gen(function* () {
+      const { tracker, calls } = github();
+      yield* Effect.flatMap(tracker, (t) => t.propose?.("beta#1") ?? Effect.void);
+      expect(calls).toContainEqual([
+        "issue",
+        "edit",
+        "1",
+        "-R",
+        "o/r",
+        "--add-label",
+        "status:proposed",
+      ]);
+    }),
+  );
 });
 
-describe("TasksTracker writes", () => {
-  const store = scratchStore();
-  afterAll(store.cleanup);
-
-  test("edit, priority and the holding statuses write the store", async () => {
-    const result = await Effect.runPromise(
+layer(ScratchStore.with(Tasks.layerAt), { excludeTestServices: true })(
+  "TasksTracker writes",
+  (it) => {
+    it.effect("edit, priority and the holding statuses write the store", () =>
       Effect.gen(function* () {
-        const tracker = yield* TasksTracker;
-        const id = yield* tracker.add({
-          project: "demo",
-          title: "a",
-          description: "b",
-          labels: [],
+        const result = yield* Effect.gen(function* () {
+          const tracker = yield* TasksTracker;
+          const id = yield* tracker.add({
+            project: "demo",
+            title: "a",
+            description: "b",
+            labels: [],
+          });
+          yield* (
+            tracker.edit?.(id, { title: "renamed", definitionOfDone: "shipped" }) ?? Effect.void
+          );
+          yield* tracker.setPriority?.(id, 1) ?? Effect.void;
+          yield* tracker.propose?.(id) ?? Effect.void;
+          const proposed = yield* tracker.lookup(id);
+          yield* tracker.draft?.(id) ?? Effect.void;
+          const drafted = yield* tracker.lookup(id);
+          return { proposed, drafted };
         });
-        yield* tracker.edit?.(id, { title: "renamed", definitionOfDone: "shipped" }) ?? Effect.void;
-        yield* tracker.setPriority?.(id, 1) ?? Effect.void;
-        yield* tracker.propose?.(id) ?? Effect.void;
-        const proposed = yield* tracker.lookup(id);
-        yield* tracker.draft?.(id) ?? Effect.void;
-        const drafted = yield* tracker.lookup(id);
-        return { proposed, drafted };
-      }).pipe(Effect.provide(Tasks.layerAt(store.file))),
+        expect(
+          Option.map(result.proposed, (item) => [item.title, item.priority, item.status]),
+        ).toEqual(Option.some(["renamed", 1, "proposed"]));
+        expect(Option.map(result.proposed, (item) => item.definitionOfDone)).toEqual(
+          Option.some(Option.some("shipped")),
+        );
+        expect(Option.map(result.drafted, (item) => item.status)).toEqual(Option.some("draft"));
+      }),
     );
-    expect(Option.map(result.proposed, (item) => [item.title, item.priority, item.status])).toEqual(
-      Option.some(["renamed", 1, "proposed"]),
-    );
-    expect(Option.map(result.proposed, (item) => item.definitionOfDone)).toEqual(
-      Option.some(Option.some("shipped")),
-    );
-    expect(Option.map(result.drafted, (item) => item.status)).toEqual(Option.some("draft"));
-  });
-});
+  },
+);

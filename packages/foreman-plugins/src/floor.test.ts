@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "@effect/vitest";
 import { BunSocket } from "@effect/platform-bun";
 import { Effect, Layer, Option, Schema, Stream } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
@@ -9,7 +9,7 @@ import { definePlugin, makePluginHost } from "./plugin-host.ts";
 import { pluginServer } from "./server.ts";
 import { viewFor, type CameraView, type FloorView } from "./views.ts";
 import { component } from "./vocabulary.ts";
-import { listening, until as untilTrue } from "foreman/test-wait";
+import { until, listening } from "foreman/test-wait";
 
 // A port far from foreman serve's (7341), the plugin host's (7342) and the other tests'.
 const PORT = 17445;
@@ -76,50 +76,55 @@ const canvasClient = RpcClient.layerProtocolSocket().pipe(
 const rect = { x: 0, y: 0, w: 10, h: 10 };
 
 describe("the canvas's floor and camera", () => {
-  test("reach a view of the client that sent them, and not another client's", async () => {
-    const program = Effect.gen(function* () {
-      const host = yield* makePluginHost;
-      yield* host.load(echo);
-      yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
-      yield* Effect.promise(() => listening(PORT));
+  it.live("reach a view of the client that sent them, and not another client's", () =>
+    Effect.gen(function* () {
+      const program = Effect.gen(function* () {
+        const host = yield* makePluginHost;
+        yield* host.load(echo);
+        yield* Effect.forkScoped(Layer.launch(pluginServer(host, PORT)));
+        yield* listening(PORT);
 
-      const connect = Effect.gen(function* () {
-        const client = yield* RpcClient.make(PluginContract).pipe(
-          Effect.provide(yield* Layer.build(canvasClient)),
-        );
-        const frames: Array<Frame> = [];
-        yield* Effect.forkScoped(
-          client.Views().pipe(Stream.runForEach((frame) => Effect.sync(() => frames.push(frame)))),
-        );
-        const shown = () =>
-          frames.flatMap((frame) =>
-            frame._tag === "Patch"
-              ? frame.ops.flatMap((op) =>
-                  op._tag === "Text" || op._tag === "SetText" ? [op.text] : [],
-                )
-              : [],
+        const connect = Effect.gen(function* () {
+          const client = yield* RpcClient.make(PluginContract).pipe(
+            Effect.provide(yield* Layer.build(canvasClient)),
           );
-        return { client, shown };
-      });
-      const until = (check: () => boolean) => Effect.promise(() => untilTrue(check));
+          const frames: Array<Frame> = [];
+          yield* Effect.forkScoped(
+            client
+              .Views()
+              .pipe(Stream.runForEach((frame) => Effect.sync(() => frames.push(frame)))),
+          );
+          const shown = () =>
+            frames.flatMap((frame) =>
+              frame._tag === "Patch"
+                ? frame.ops.flatMap((op) =>
+                    op._tag === "Text" || op._tag === "SetText" ? [op.text] : [],
+                  )
+                : [],
+            );
+          return { client, shown };
+        });
 
-      const first = yield* connect;
-      const second = yield* connect;
-      yield* until(() => first.shown().includes("no floor") && second.shown().includes("no floor"));
+        const first = yield* connect;
+        const second = yield* connect;
+        yield* until(
+          () => first.shown().includes("no floor") && second.shown().includes("no floor"),
+        );
 
-      yield* first.client.Floor({
-        projects: [{ name: "alpha", rect }],
-        cards: [{ address: "t1", project: "alpha", title: "alpha / 1", rect }],
-      });
-      yield* first.client.Camera({ view: rect, zoom: 0.5 });
-      yield* until(() => first.shown().includes("floor 1 projects alpha / 1"));
-      yield* until(() => first.shown().includes("camera zoom 0.5"));
-      // A round trip on the second client: the server answers it after any frame it sent that
-      // client earlier, so the absence below is read once those frames would have arrived.
-      yield* second.client.Status();
-      expect(second.shown().filter((text) => text.startsWith("floor 1"))).toEqual([]);
-      expect(second.shown()).not.toContain("camera zoom 0.5");
-    }).pipe(Effect.scoped);
-    await Effect.runPromise(program);
-  });
+        yield* first.client.Floor({
+          projects: [{ name: "alpha", rect }],
+          cards: [{ address: "t1", project: "alpha", title: "alpha / 1", rect }],
+        });
+        yield* first.client.Camera({ view: rect, zoom: 0.5 });
+        yield* until(() => first.shown().includes("floor 1 projects alpha / 1"));
+        yield* until(() => first.shown().includes("camera zoom 0.5"));
+        // A round trip on the second client: the server answers it after any frame it sent that
+        // client earlier, so the absence below is read once those frames would have arrived.
+        yield* second.client.Status();
+        expect(second.shown().filter((text) => text.startsWith("floor 1"))).toEqual([]);
+        expect(second.shown()).not.toContain("camera zoom 0.5");
+      }).pipe(Effect.scoped);
+      yield* program;
+    }),
+  );
 });

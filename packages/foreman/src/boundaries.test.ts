@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { join } from "node:path";
 
 /**
@@ -27,9 +27,6 @@ const BOUNDARIES: ReadonlyArray<Boundary> = [
     name: "git runs only in repository.ts",
     pattern: /["']git["']/,
     owners: ["repository.ts"],
-    known: {
-      "scratch-world.ts": "builds the scratch checkout that tests and the demo world start from",
-    },
   },
   { name: "gh runs only in github.ts", pattern: /["']gh["']/, owners: ["github.ts"] },
   {
@@ -54,7 +51,7 @@ const BOUNDARIES: ReadonlyArray<Boundary> = [
   },
 ];
 
-const root = join(import.meta.dir, "..");
+const root = join(import.meta.dirname, "..");
 const COMMENT = /^\s*(?:\/\/|\*|\/\*)/;
 
 const sources = async () => {

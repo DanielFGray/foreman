@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Option, Schema as S } from "effect";
 import type { Item } from "tasks";
 import { blockedTasks, factoryOf, hudOf, sameFactory, type BlockedTask } from "./factory.ts";
@@ -346,43 +346,57 @@ describe("blockedTasks with a blocker outside its tracker", () => {
       { tasks, github: tracker, linear: tracker },
       Effect.succeed(policy),
     );
-    return Effect.runPromise(
-      blockedTasks([project]).pipe(Effect.provideService(Tracker, routed)),
-    ).then((blocked) => ({ blocked, lookups }));
+    return blockedTasks([project])
+      .pipe(Effect.provideService(Tracker, routed))
+      .pipe(Effect.map((blocked) => ({ blocked, lookups })));
   };
 
-  test("a GitHub blocker in another repo is read from the edge, never looked up in tasks", async () => {
-    const policy = setProjectTracker(DEFAULT_POLICY, "beta", "github");
-    const open = [taskItem("beta#3", "beta")];
-    const edge = (status: "open" | "done"): TrackedDependency => ({
-      item: "beta#3",
-      dependsOn: "x/y#9",
-      outside: { status, project: "x/y" },
-    });
-    const waiting = await run(policy, "beta", [edge("open")], open);
-    expect(waiting.lookups).toEqual([]);
-    expect(waiting.blocked.map((b) => b.waitsFor)).toEqual([
-      [{ key: "x/y#9", label: "x/y#9", project: "x/y", status: "open" }],
-    ]);
-    const finished = await run(policy, "beta", [edge("done")], open);
-    expect(finished.lookups).toEqual([]);
-    expect(finished.blocked).toEqual([]);
-  });
+  it.effect(
+    "a GitHub blocker in another repo is read from the edge, never looked up in tasks",
+    () =>
+      Effect.gen(function* () {
+        const policy = setProjectTracker(DEFAULT_POLICY, "beta", "github");
+        const open = [taskItem("beta#3", "beta")];
+        const edge = (status: "open" | "done"): TrackedDependency => ({
+          item: "beta#3",
+          dependsOn: "x/y#9",
+          outside: { status, project: "x/y" },
+        });
+        const waiting = yield* run(policy, "beta", [edge("open")], open);
+        expect(waiting.lookups).toEqual([]);
+        expect(waiting.blocked.map((b) => b.waitsFor)).toEqual([
+          [{ key: "x/y#9", label: "x/y#9", project: "x/y", status: "open" }],
+        ]);
+        const finished = yield* run(policy, "beta", [edge("done")], open);
+        expect(finished.lookups).toEqual([]);
+        expect(finished.blocked).toEqual([]);
+      }),
+  );
 
-  test("a Linear blocker in another project is read from the edge, never looked up in tasks", async () => {
-    const policy = setProjectTracker(DEFAULT_POLICY, "foreman", "linear", {
-      team: "ENG",
-      project: "Foreman",
-    });
-    const { blocked, lookups } = await run(
-      policy,
-      "foreman",
-      [{ item: "foreman#ENG-3", dependsOn: "ENG-7", outside: { status: "open", project: "ENG" } }],
-      [taskItem("foreman#ENG-3", "foreman")],
-    );
-    expect(lookups).toEqual([]);
-    expect(blocked.map((b) => b.waitsFor)).toEqual([
-      [{ key: "ENG-7", label: "ENG-7", project: "ENG", status: "open" }],
-    ]);
-  });
+  it.effect(
+    "a Linear blocker in another project is read from the edge, never looked up in tasks",
+    () =>
+      Effect.gen(function* () {
+        const policy = setProjectTracker(DEFAULT_POLICY, "foreman", "linear", {
+          team: "ENG",
+          project: "Foreman",
+        });
+        const { blocked, lookups } = yield* run(
+          policy,
+          "foreman",
+          [
+            {
+              item: "foreman#ENG-3",
+              dependsOn: "ENG-7",
+              outside: { status: "open", project: "ENG" },
+            },
+          ],
+          [taskItem("foreman#ENG-3", "foreman")],
+        );
+        expect(lookups).toEqual([]);
+        expect(blocked.map((b) => b.waitsFor)).toEqual([
+          [{ key: "ENG-7", label: "ENG-7", project: "ENG", status: "open" }],
+        ]);
+      }),
+  );
 });

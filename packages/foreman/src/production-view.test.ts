@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { Schema as S } from "effect";
 import { PRODUCTION } from "foreman-herdr/production-fixture";
 import { BUCKETS, ProductionView } from "./production-view.ts";

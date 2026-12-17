@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { drainedOf, underWay } from "./drain.ts";
 import { EMPTY_FLEET } from "./index.ts";
 import { DEFAULT_POLICY } from "../policy.ts";

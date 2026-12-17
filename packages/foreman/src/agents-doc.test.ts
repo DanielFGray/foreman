@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { existsSync, lstatSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 
@@ -13,7 +13,7 @@ import { join } from "node:path";
  */
 const known: Readonly<Record<string, string>> = {};
 
-const packageDirectory = join(import.meta.dir, "..");
+const packageDirectory = join(import.meta.dirname, "..");
 const repositoryRoot = join(packageDirectory, "..", "..");
 /** AGENTS.md and the design index it points to: every agent reads both. */
 const agents = async () =>

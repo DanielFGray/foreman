@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { Effect, Scope, Stream, SubscriptionRef } from "effect";
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, Stream, SubscriptionRef } from "effect";
 import type { FactoryView } from "foreman/factory-view";
 import { HEAVY } from "foreman-herdr/heavy-fixture";
 import type { Op } from "../../src/contract.ts";
@@ -11,7 +11,7 @@ import { makePanelBoard } from "./panels.ts";
 import { quiet } from "foreman/test-wait";
 
 /** Lets every fiber the last step woke run; no clock is involved, so load cannot cut it short. */
-const settle = Effect.promise(() => quiet());
+const settle = quiet();
 
 const reading = (over: Partial<FactoryView> = {}) =>
   ({
@@ -35,163 +35,181 @@ const reading = (over: Partial<FactoryView> = {}) =>
     ...over,
   }) as unknown as FactoryView;
 
-/** Mounts the bar over one reading; `calls` collects the verbs the operator's clicks sent. */
-const mounted = async (view: FactoryView, refuse?: string) => {
-  const ops: Array<Op> = [];
-  const calls: Array<string> = [];
-  const verb = (name: string) =>
-    refuse === undefined
-      ? Effect.sync(() => void calls.push(name))
-      : Effect.fail(new TaskActionFailed({ detail: refuse }));
-  const fleet: FleetControl = {
-    pause: verb("pause"),
-    resume: verb("resume"),
-    setSlots: (count) => verb(`slots ${count}`),
-  };
-  const wire = makeWireHost((sent) => ops.push(...sent));
-  const scope = Scope.makeUnsafe();
-  const { board, panels } = await Effect.runPromise(makePanelBoard);
-  await Effect.runPromise(
-    viewOf("bar", "hud.top", "Top bar", TopBar({ factory: Stream.make(view), fleet, panels }))
-      .mount(wire, { command: () => Effect.void, ...NO_CANVAS })
-      .pipe(Effect.provideService(Scope.Scope, scope)),
-  );
-  await Effect.runPromise(settle);
-  const live = () => {
-    const text = new Map<number, string>();
-    const parent = new Map<number, number>();
-    const tag = new Map<number, string>();
-    for (const op of ops) {
-      if (op._tag === "Create") tag.set(op.id, op.tag);
-      else if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
-      else if (op._tag === "Insert") parent.set(op.id, op.parent);
-      else if (op._tag === "Remove") parent.delete(op.id);
-    }
-    return { text, parent, tag };
-  };
-  /** The live texts in the order they stand in the tree. */
-  const inOrder = () => {
-    const kids = new Map<number, Array<number>>();
-    const text = new Map<number, string>();
-    const detach = (id: number) => {
-      for (const [parent, list] of kids)
-        kids.set(
-          parent,
-          list.filter((one) => one !== id),
-        );
+/** Mounts the bar over one reading until the test's scope closes; `calls` collects the verbs the operator's clicks sent. */
+const mounted = (view: FactoryView, refuse?: string) =>
+  Effect.gen(function* () {
+    const ops: Array<Op> = [];
+    const calls: Array<string> = [];
+    const verb = (name: string) =>
+      refuse === undefined
+        ? Effect.sync(() => void calls.push(name))
+        : Effect.fail(new TaskActionFailed({ detail: refuse }));
+    const fleet: FleetControl = {
+      pause: verb("pause"),
+      resume: verb("resume"),
+      setSlots: (count) => verb(`slots ${count}`),
     };
-    for (const op of ops) {
-      if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
-      else if (op._tag === "Remove") detach(op.id);
-      else if (op._tag === "Insert") {
-        detach(op.id);
-        const list = kids.get(op.parent) ?? [];
-        const at = op.before === null ? list.length : list.indexOf(op.before);
-        list.splice(at < 0 ? list.length : at, 0, op.id);
-        kids.set(op.parent, list);
+    const wire = makeWireHost((sent) => ops.push(...sent));
+    const { board, panels } = yield* makePanelBoard;
+    yield* viewOf(
+      "bar",
+      "hud.top",
+      "Top bar",
+      TopBar({ factory: Stream.make(view), fleet, panels }),
+    ).mount(wire, { command: () => Effect.void, ...NO_CANVAS });
+    yield* settle;
+    const live = () => {
+      const text = new Map<number, string>();
+      const parent = new Map<number, number>();
+      const tag = new Map<number, string>();
+      for (const op of ops) {
+        if (op._tag === "Create") tag.set(op.id, op.tag);
+        else if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
+        else if (op._tag === "Insert") parent.set(op.id, op.parent);
+        else if (op._tag === "Remove") parent.delete(op.id);
       }
-    }
-    const walk = (id: number): Array<string> => [
-      ...(text.has(id) ? [text.get(id)!] : []),
-      ...(kids.get(id) ?? []).flatMap(walk),
-    ];
-    return walk(0);
-  };
-  const texts = () => {
-    const { text, parent } = live();
-    return [...text].flatMap(([id, value]) => (parent.has(id) ? [value] : []));
-  };
-  const click = async (label: string) => {
-    const { text, parent, tag } = live();
-    const buttons = [...tag].flatMap(([id, name]) =>
-      name === "button" && parent.has(id) ? [id] : [],
-    );
-    const target = buttons.findLast((id) =>
-      [...text].some(([node, value]) => parent.get(node) === id && value === label),
-    );
-    expect(target).toBeDefined();
-    wire.event(target ?? -1, "click", {});
-    await Effect.runPromise(settle);
-  };
-  /** Each live element of `tagName`, as its props by name. */
-  const elements = (tagName: string) => {
-    const { parent, tag } = live();
-    return [...tag].flatMap(([id, name]) => {
-      if (name !== tagName || !parent.has(id)) return [];
-      const props: Record<string, unknown> = {};
-      for (const op of ops) if (op._tag === "Prop" && op.id === id) props[op.name] = op.value;
-      return [props];
-    });
-  };
-  /** Lists a panel with `label` under `key` until the bar's scope closes; answers its open state. */
-  const list = async (key: string, label: string) => {
-    const open = await Effect.runPromise(SubscriptionRef.make(false));
-    await Effect.runPromise(
-      board.list({ key, label, open }).pipe(Effect.provideService(Scope.Scope, scope)),
-    );
-    await Effect.runPromise(settle);
-    return open;
-  };
-  return { calls, texts, inOrder, elements, click, list };
-};
+      return { text, parent, tag };
+    };
+    /** The live texts in the order they stand in the tree. */
+    const inOrder = () => {
+      const kids = new Map<number, Array<number>>();
+      const text = new Map<number, string>();
+      const detach = (id: number) => {
+        for (const [parent, list] of kids)
+          kids.set(
+            parent,
+            list.filter((one) => one !== id),
+          );
+      };
+      for (const op of ops) {
+        if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
+        else if (op._tag === "Remove") detach(op.id);
+        else if (op._tag === "Insert") {
+          detach(op.id);
+          const list = kids.get(op.parent) ?? [];
+          const at = op.before === null ? list.length : list.indexOf(op.before);
+          list.splice(at < 0 ? list.length : at, 0, op.id);
+          kids.set(op.parent, list);
+        }
+      }
+      const walk = (id: number): Array<string> => [
+        ...(text.has(id) ? [text.get(id)!] : []),
+        ...(kids.get(id) ?? []).flatMap(walk),
+      ];
+      return walk(0);
+    };
+    const texts = () => {
+      const { text, parent } = live();
+      return [...text].flatMap(([id, value]) => (parent.has(id) ? [value] : []));
+    };
+    const click = (label: string) =>
+      Effect.gen(function* () {
+        const { text, parent, tag } = live();
+        const buttons = [...tag].flatMap(([id, name]) =>
+          name === "button" && parent.has(id) ? [id] : [],
+        );
+        const target = buttons.findLast((id) =>
+          [...text].some(([node, value]) => parent.get(node) === id && value === label),
+        );
+        expect(target).toBeDefined();
+        wire.event(target ?? -1, "click", {});
+        yield* settle;
+      });
+    /** Each live element of `tagName`, as its props by name. */
+    const elements = (tagName: string) => {
+      const { parent, tag } = live();
+      return [...tag].flatMap(([id, name]) => {
+        if (name !== tagName || !parent.has(id)) return [];
+        const props: Record<string, unknown> = {};
+        for (const op of ops) if (op._tag === "Prop" && op.id === id) props[op.name] = op.value;
+        return [props];
+      });
+    };
+    /** Lists a panel with `label` under `key` until the test's scope closes; answers its open state. */
+    const list = (key: string, label: string) =>
+      Effect.gen(function* () {
+        const open = yield* SubscriptionRef.make(false);
+        yield* board.list({ key, label, open });
+        yield* settle;
+        return open;
+      });
+    return { calls, texts, inOrder, elements, click, list };
+  });
 
 describe("the top bar", () => {
-  test("it names the dispatcher, the slots, each account's meter and the heavy queue", async () => {
-    const bar = await mounted(reading());
-    expect(bar.texts()).toContain("fleet running");
-    expect(bar.elements("dot")).toEqual([expect.objectContaining({ role: "status_working" })]);
-    const meters = bar.elements("meter");
-    expect(meters.map((meter) => [meter.label, meter.value, meter.figure])).toEqual([
-      ["slots", 2 / 3, "2/3"],
-      ["anthropic subscription", expect.closeTo(0.416), "42% · 12%"],
-      ["codex login", null, "codex is not signed in"],
-      [
-        "heavy",
-        HEAVY.running.length / HEAVY.slots,
-        `${HEAVY.running.length}/${HEAVY.slots} · ${HEAVY.waiting.length} waiting`,
-      ],
-    ]);
-    // The slots and the heavy queue fill with work, which is no warning; a
-    // quota is coloured by the canvas from how full it is.
-    expect(meters.map((meter) => meter.role)).toEqual(["status_working", "", "", "status_working"]);
-    expect(String(meters[1]?.tip)).toContain("5h 42% used");
-  });
+  it.live("it names the dispatcher, the slots, each account's meter and the heavy queue", () =>
+    Effect.gen(function* () {
+      const bar = yield* mounted(reading());
+      expect(bar.texts()).toContain("fleet running");
+      expect(bar.elements("dot")).toEqual([expect.objectContaining({ role: "status_working" })]);
+      const meters = bar.elements("meter");
+      expect(meters.map((meter) => [meter.label, meter.value, meter.figure])).toEqual([
+        ["slots", 2 / 3, "2/3"],
+        ["anthropic subscription", expect.closeTo(0.416), "42% · 12%"],
+        ["codex login", null, "codex is not signed in"],
+        [
+          "heavy",
+          HEAVY.running.length / HEAVY.slots,
+          `${HEAVY.running.length}/${HEAVY.slots} · ${HEAVY.waiting.length} waiting`,
+        ],
+      ]);
+      // The slots and the heavy queue fill with work, which is no warning; a
+      // quota is coloured by the canvas from how full it is.
+      expect(meters.map((meter) => meter.role)).toEqual([
+        "status_working",
+        "",
+        "",
+        "status_working",
+      ]);
+      expect(String(meters[1]?.tip)).toContain("5h 42% used");
+    }),
+  );
 
-  test("nothing is sent until the operator clicks, and each click sends one verb", async () => {
-    const bar = await mounted(reading());
-    expect(bar.calls).toEqual([]);
-    await bar.click("pause");
-    await bar.click("+");
-    await bar.click("−");
-    expect(bar.calls).toEqual(["pause", "slots 4", "slots 2"]);
-  });
+  it.live("nothing is sent until the operator clicks, and each click sends one verb", () =>
+    Effect.gen(function* () {
+      const bar = yield* mounted(reading());
+      expect(bar.calls).toEqual([]);
+      yield* bar.click("pause");
+      yield* bar.click("+");
+      yield* bar.click("−");
+      expect(bar.calls).toEqual(["pause", "slots 4", "slots 2"]);
+    }),
+  );
 
-  test("a paused fleet offers resume, and the slot count never goes under one", async () => {
-    const bar = await mounted(reading({ paused: true, slots: 1, dispatcher: { state: "paused" } }));
-    expect(bar.texts()).toContain("fleet paused");
-    await bar.click("resume");
-    await bar.click("−");
-    expect(bar.calls).toEqual(["resume"]);
-  });
+  it.live("a paused fleet offers resume, and the slot count never goes under one", () =>
+    Effect.gen(function* () {
+      const bar = yield* mounted(
+        reading({ paused: true, slots: 1, dispatcher: { state: "paused" } }),
+      );
+      expect(bar.texts()).toContain("fleet paused");
+      yield* bar.click("resume");
+      yield* bar.click("−");
+      expect(bar.calls).toEqual(["resume"]);
+    }),
+  );
 
-  test("it leads with a button per listed panel, by key, and a click opens or closes it", async () => {
-    const bar = await mounted(reading());
-    const graph = await bar.list("tasks", "tasks");
-    const ladder = await bar.list("ladder-editor", "ladder");
-    const texts = bar.inOrder();
-    expect(texts.indexOf("ladder")).toBeLessThan(texts.indexOf("tasks"));
-    expect(texts.indexOf("tasks")).toBeLessThan(texts.indexOf("fleet running"));
-    await bar.click("tasks");
-    expect(SubscriptionRef.getUnsafe(graph)).toBe(true);
-    expect(SubscriptionRef.getUnsafe(ladder)).toBe(false);
-    await bar.click("tasks");
-    expect(SubscriptionRef.getUnsafe(graph)).toBe(false);
-    expect(bar.calls).toEqual([]);
-  });
+  it.live("it leads with a button per listed panel, by key, and a click opens or closes it", () =>
+    Effect.gen(function* () {
+      const bar = yield* mounted(reading());
+      const graph = yield* bar.list("tasks", "tasks");
+      const ladder = yield* bar.list("ladder-editor", "ladder");
+      const texts = bar.inOrder();
+      expect(texts.indexOf("ladder")).toBeLessThan(texts.indexOf("tasks"));
+      expect(texts.indexOf("tasks")).toBeLessThan(texts.indexOf("fleet running"));
+      yield* bar.click("tasks");
+      expect(SubscriptionRef.getUnsafe(graph)).toBe(true);
+      expect(SubscriptionRef.getUnsafe(ladder)).toBe(false);
+      yield* bar.click("tasks");
+      expect(SubscriptionRef.getUnsafe(graph)).toBe(false);
+      expect(bar.calls).toEqual([]);
+    }),
+  );
 
-  test("a verb foreman refuses shows its reason", async () => {
-    const bar = await mounted(reading(), "the policy file is unreadable");
-    await bar.click("pause");
-    expect(bar.texts()).toContain("the policy file is unreadable");
-  });
+  it.live("a verb foreman refuses shows its reason", () =>
+    Effect.gen(function* () {
+      const bar = yield* mounted(reading(), "the policy file is unreadable");
+      yield* bar.click("pause");
+      expect(bar.texts()).toContain("the policy file is unreadable");
+    }),
+  );
 });

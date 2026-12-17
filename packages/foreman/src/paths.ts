@@ -61,9 +61,8 @@ export class Paths extends Context.Service<
     const override = (key: string, fallback: string) => process.env[key] ?? fallback;
 
     const configured = process.env["FOREMAN_CONFIG"];
-    // A relative FOREMAN_CONFIG is resolved against the working directory: it
-    // is handed to a dynamic import(), which treats a relative string as a
-    // module specifier beside this file instead.
+    // A relative FOREMAN_CONFIG is resolved against the working directory, so
+    // the path does not depend on where it is later read from.
     const configFile =
       configured === undefined
         ? path.join(configDirectory, "config.jsonc")

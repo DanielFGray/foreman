@@ -241,12 +241,12 @@ export const buildHost = Effect.gen(function* () {
   const context = yield* Layer.build(hostServices);
   const dispatcher = Context.get(context, Dispatcher);
   const repository = Context.get(context, Repository);
-  const headOfCode = repository.head(import.meta.dir).pipe(Effect.option);
+  const headOfCode = repository.head(import.meta.dirname).pipe(Effect.option);
   if (loadedCommit === undefined) {
     const head = yield* headOfCode;
     if (Option.isSome(head)) loadedCommit = head.value;
   }
-  const codeMoved = codeMovedFrom(repository, loadedCommit, import.meta.dir);
+  const codeMoved = codeMovedFrom(repository, loadedCommit, import.meta.dirname);
   return {
     /** Each reading of the world, replaced whole. */
     state: dispatcher.state,

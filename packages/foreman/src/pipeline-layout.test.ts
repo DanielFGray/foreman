@@ -2,7 +2,7 @@ import { QUEUE } from "./pipeline.ts";
 import { Option } from "effect";
 import { addRoute, beltOf, rejoin } from "./pipeline-belt.ts";
 import { insertedOn, COMMAND_KINDS, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "@effect/vitest";
 import {
   besideOf,
   type Box,

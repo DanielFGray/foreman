@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { RED_TARGET_LABEL, scoreOf } from "./rank.ts";
 
 const now = new Date("2026-11-01T12:00:00Z");

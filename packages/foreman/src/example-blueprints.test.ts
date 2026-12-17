@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema as S } from "effect";
@@ -6,7 +6,7 @@ import { expand } from "./composite.ts";
 import { Drawing, problemsOf, type SeatOffers } from "./pipeline.ts";
 import { COMMAND_KINDS } from "./pipeline-fixture.ts";
 
-const DIRECTORY = join(import.meta.dir, "..", "examples", "blueprints");
+const DIRECTORY = join(import.meta.dirname, "..", "examples", "blueprints");
 const OFFERS: SeatOffers = {
   rungs: [{ name: "cheap", author: true }],
   reviewers: ["sharp"],

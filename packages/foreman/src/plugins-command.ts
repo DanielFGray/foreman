@@ -56,7 +56,7 @@ const status = Command.make("status", { port, json }, ({ port, json }) =>
 ).pipe(Command.withDescription("List each plugin's generation, state and load error"));
 
 const printSkill = FileSystem.FileSystem.pipe(
-  Effect.flatMap((fs) => fs.readFileString(`${import.meta.dir}/plugins-skill.md`)),
+  Effect.flatMap((fs) => fs.readFileString(`${import.meta.dirname}/plugins-skill.md`)),
   Effect.flatMap(Console.log),
 );
 

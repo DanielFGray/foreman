@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { columnsOf } from "./graph.ts";
 
 const blocks = (dependsOn: string, item: string) => ({ item, dependsOn });

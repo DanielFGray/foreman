@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { Option } from "effect";
 import { planFrom as plan } from "./plan.ts";
 import { DEFAULT_POLICY, type Policy } from "../policy.ts";

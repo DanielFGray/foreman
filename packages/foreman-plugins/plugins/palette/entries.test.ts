@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { actionEntries, type Entry, LIMIT, search } from "./entries.ts";
 
 const entry = (label: string): Entry => ({

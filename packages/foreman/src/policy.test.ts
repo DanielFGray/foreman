@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, it, test } from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option, Schema as S } from "effect";
 import { Fleet } from "./fleet.ts";
@@ -67,132 +67,144 @@ describe("the work queue writes", () => {
     expect(DEFAULT_POLICY.fallback).toBe(0);
   });
 
-  test("closedQueueIds names done, canceled and gone entries, and keeps open, started or unreadable ones", async () => {
-    const lookup = (id: string) =>
-      id === "unreadable"
-        ? Effect.fail(
-            new TrackerError({ command: "show unreadable", detail: "tracker unreachable" }),
-          )
-        : Effect.succeed(
-            id === "open"
-              ? Option.some(item("open"))
-              : id === "started"
-                ? Option.some(item("in_progress"))
-                : id === "done"
-                  ? Option.some(item("done"))
-                  : id === "canceled"
-                    ? Option.some(item("canceled"))
-                    : Option.none<Item>(),
-          );
-    const policy = ["open", "started", "done", "canceled", "missing", "unreadable"].reduce(
-      addToQueue,
-      DEFAULT_POLICY,
-    );
-    const closed = await Effect.runPromise(closedQueueIds(policy, lookup));
-    expect(closed).toEqual(["done", "canceled", "missing"]);
-    expect(dropClosedQueue(policy, new Set(closed)).queue).toEqual([
-      "open",
-      "started",
-      "unreadable",
-    ]);
-  });
+  it.live(
+    "closedQueueIds names done, canceled and gone entries, and keeps open, started or unreadable ones",
+    () =>
+      Effect.gen(function* () {
+        const lookup = (id: string) =>
+          id === "unreadable"
+            ? Effect.fail(
+                new TrackerError({ command: "show unreadable", detail: "tracker unreachable" }),
+              )
+            : Effect.succeed(
+                id === "open"
+                  ? Option.some(item("open"))
+                  : id === "started"
+                    ? Option.some(item("in_progress"))
+                    : id === "done"
+                      ? Option.some(item("done"))
+                      : id === "canceled"
+                        ? Option.some(item("canceled"))
+                        : Option.none<Item>(),
+              );
+        const policy = ["open", "started", "done", "canceled", "missing", "unreadable"].reduce(
+          addToQueue,
+          DEFAULT_POLICY,
+        );
+        const closed = yield* closedQueueIds(policy, lookup);
+        expect(closed).toEqual(["done", "canceled", "missing"]);
+        expect(dropClosedQueue(policy, new Set(closed)).queue).toEqual([
+          "open",
+          "started",
+          "unreadable",
+        ]);
+      }),
+  );
 });
 
 describe("the policy file", () => {
   const folder = mkdtempSync(join(tmpdir(), "foreman-policy-test-"));
   afterAll(() => rmSync(folder, { recursive: true, force: true }));
   const run = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices | Fleet>) =>
-    Effect.runPromise(
-      effect.pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(false)))),
-    );
+    effect.pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(false))));
 
-  test("a missing file is the default policy", async () => {
-    const read = await run(readPolicy(join(folder, "missing.json")));
-    expect(read.policy).toEqual(DEFAULT_POLICY);
-    expect(read.error).toBeUndefined();
-  });
+  it.live("a missing file is the default policy", () =>
+    Effect.gen(function* () {
+      const read = yield* run(readPolicy(join(folder, "missing.json")));
+      expect(read.policy).toEqual(DEFAULT_POLICY);
+      expect(read.error).toBeUndefined();
+    }),
+  );
 
-  test("a file that does not decode pauses the fleet and says why", async () => {
-    const path = join(folder, "broken.json");
-    writeFileSync(path, `{ "slots": "many" }`);
-    const read = await run(readPolicy(path));
-    expect(read.policy.paused).toBe(true);
-    expect(read.error).toContain("does not decode");
-  });
+  it.live("a file that does not decode pauses the fleet and says why", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "broken.json");
+      writeFileSync(path, `{ "slots": "many" }`);
+      const read = yield* run(readPolicy(path));
+      expect(read.policy.paused).toBe(true);
+      expect(read.error).toContain("does not decode");
+    }),
+  );
 
-  test("an update writes the change whole and leaves no temporary file", async () => {
-    const path = join(folder, "policy.json");
-    await run(updatePolicy(path, (policy) => ({ ...policy, slots: 5 })));
-    await run(updatePolicy(path, (policy) => ({ ...policy, paused: true })));
-    const written = JSON.parse(readFileSync(path, "utf8"));
-    expect(written.slots).toBe(5);
-    expect(written.paused).toBe(true);
-    expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]);
-  });
+  it.live("an update writes the change whole and leaves no temporary file", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "policy.json");
+      yield* run(updatePolicy(path, (policy) => ({ ...policy, slots: 5 })));
+      yield* run(updatePolicy(path, (policy) => ({ ...policy, paused: true })));
+      const written = JSON.parse(readFileSync(path, "utf8"));
+      expect(written.slots).toBe(5);
+      expect(written.paused).toBe(true);
+      expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    }),
+  );
 
-  test("an update starts over when the file changed under it", async () => {
-    const path = join(folder, "raced.json");
-    writeFileSync(path, JSON.stringify({ slots: 2 }));
-    let calls = 0;
-    await run(
-      updatePolicy(path, (policy) => {
-        calls += 1;
-        // Another writer changes the file after this one read it, once.
-        if (calls === 1) writeFileSync(path, JSON.stringify({ slots: 2, paused: true }));
-        return { ...policy, slots: 4 };
-      }),
-    );
-    const written = JSON.parse(readFileSync(path, "utf8"));
-    expect(calls).toBe(2);
-    // The other writer's pause survives, and this writer's change is on top.
-    expect(written).toMatchObject({ slots: 4, paused: true });
-  });
+  it.live("an update starts over when the file changed under it", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "raced.json");
+      writeFileSync(path, JSON.stringify({ slots: 2 }));
+      let calls = 0;
+      yield* run(
+        updatePolicy(path, (policy) => {
+          calls += 1;
+          // Another writer changes the file after this one read it, once.
+          if (calls === 1) writeFileSync(path, JSON.stringify({ slots: 2, paused: true }));
+          return { ...policy, slots: 4 };
+        }),
+      );
+      const written = JSON.parse(readFileSync(path, "utf8"));
+      expect(calls).toBe(2);
+      // The other writer's pause survives, and this writer's change is on top.
+      expect(written).toMatchObject({ slots: 4, paused: true });
+    }),
+  );
 
-  test("an update from a fleet worker is refused and leaves the file as it was", async () => {
-    // A no-op change still rewrites a file whose text is not the current
-    // encoding (an older shape, an unknown key), which is how a worker's
-    // checkout migrates the live file; the refusal must come before the read.
-    const path = join(folder, "worker.json");
-    const before = JSON.stringify({ slots: 2, grants: { "ts-live": { land: "on" } } });
-    writeFileSync(path, before);
-    const result = await Effect.runPromise(
-      Effect.flip(updatePolicy(path, (policy) => policy)).pipe(
+  it.live("an update from a fleet worker is refused and leaves the file as it was", () =>
+    Effect.gen(function* () {
+      // A no-op change still rewrites a file whose text is not the current
+      // encoding (an older shape, an unknown key), which is how a worker's
+      // checkout migrates the live file; the refusal must come before the read.
+      const path = join(folder, "worker.json");
+      const before = JSON.stringify({ slots: 2, grants: { "ts-live": { land: "on" } } });
+      writeFileSync(path, before);
+      const result = yield* Effect.flip(updatePolicy(path, (policy) => policy)).pipe(
         Effect.provide(Layer.merge(BunServices.layer, callerFleet(true))),
-      ),
-    );
-    expect(result._tag).toBe("PolicyError");
-    expect(readFileSync(path, "utf8")).toBe(before);
-  });
+      );
+      expect(result._tag).toBe("PolicyError");
+      expect(readFileSync(path, "utf8")).toBe(before);
+    }),
+  );
 
-  test("a worker cannot write the work queue either", async () => {
-    const path = join(folder, "worker-queue.json");
-    writeFileSync(path, JSON.stringify({ slots: 2, queue: ["ts-open"] }));
-    const before = readFileSync(path, "utf8");
-    const result = await Effect.runPromise(
-      Effect.flip(updatePolicy(path, (policy) => addToQueue(policy, "ts-new"))).pipe(
-        Effect.provide(Layer.merge(BunServices.layer, callerFleet(true))),
-      ),
-    );
-    expect(result._tag).toBe("PolicyError");
-    expect(readFileSync(path, "utf8")).toBe(before);
-  });
+  it.live("a worker cannot write the work queue either", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "worker-queue.json");
+      writeFileSync(path, JSON.stringify({ slots: 2, queue: ["ts-open"] }));
+      const before = readFileSync(path, "utf8");
+      const result = yield* Effect.flip(
+        updatePolicy(path, (policy) => addToQueue(policy, "ts-new")),
+      ).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(true))));
+      expect(result._tag).toBe("PolicyError");
+      expect(readFileSync(path, "utf8")).toBe(before);
+    }),
+  );
 
-  test("an update refuses a file that does not decode", async () => {
-    const path = join(folder, "refused.json");
-    writeFileSync(path, "not json");
-    const result = await run(Effect.flip(updatePolicy(path, (policy) => policy)));
-    expect(result._tag).toBe("PolicyError");
-    expect(readFileSync(path, "utf8")).toBe("not json");
-  });
+  it.live("an update refuses a file that does not decode", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "refused.json");
+      writeFileSync(path, "not json");
+      const result = yield* run(Effect.flip(updatePolicy(path, (policy) => policy)));
+      expect(result._tag).toBe("PolicyError");
+      expect(readFileSync(path, "utf8")).toBe("not json");
+    }),
+  );
 
-  test("a policy file without projects or queue decodes with none", async () => {
-    const decoded = await Effect.runPromise(
-      S.decodeEffect(S.fromJsonString(Policy))(JSON.stringify({ slots: 2 })),
-    );
-    expect(decoded.projects).toEqual({});
-    expect(decoded.queue).toEqual([]);
-    expect(decoded.fallback).toBe(0);
-  });
+  it.live("a policy file without projects or queue decodes with none", () =>
+    Effect.gen(function* () {
+      const decoded = yield* S.decodeEffect(S.fromJsonString(Policy))(JSON.stringify({ slots: 2 }));
+      expect(decoded.projects).toEqual({});
+      expect(decoded.queue).toEqual([]);
+      expect(decoded.fallback).toBe(0);
+    }),
+  );
 
   test("a negative fallback refuses to decode", () => {
     expect(() => S.decodeSync(Policy)({ fallback: -1 })).toThrow();
@@ -382,41 +394,37 @@ describe("schedules", () => {
     expect(policy.projects).toEqual({ alpha: { schedules: [retro] } });
   });
 
-  test("a schedule survives a write and a read when unknown fields are dropped", async () => {
-    const folder = mkdtempSync(join(tmpdir(), "foreman-schedule-"));
-    const path = join(folder, "policy.json");
-    try {
-      writeFileSync(
-        path,
-        JSON.stringify({
-          slots: 2,
-          queue: ["ts-a"],
-          projects: {
-            alpha: {
-              schedules: [{ ...retro, mystery: true }],
-              leftover: "gone",
+  it.live("a schedule survives a write and a read when unknown fields are dropped", () =>
+    Effect.gen(function* () {
+      const folder = mkdtempSync(join(tmpdir(), "foreman-schedule-"));
+      const path = join(folder, "policy.json");
+      try {
+        writeFileSync(
+          path,
+          JSON.stringify({
+            slots: 2,
+            queue: ["ts-a"],
+            projects: {
+              alpha: {
+                schedules: [{ ...retro, mystery: true }],
+                leftover: "gone",
+              },
             },
-          },
-        }),
-      );
-      const read = await Effect.runPromise(
-        readPolicy(path).pipe(Effect.provide(BunServices.layer)),
-      );
-      expect(schedulesOf(read.policy, "alpha")).toEqual([retro]);
-      await Effect.runPromise(
-        updatePolicy(path, (policy) =>
+          }),
+        );
+        const read = yield* readPolicy(path).pipe(Effect.provide(BunServices.layer));
+        expect(schedulesOf(read.policy, "alpha")).toEqual([retro]);
+        yield* updatePolicy(path, (policy) =>
           addSchedule(policy, "alpha", { ...retro, every: { landed: 7 } }),
-        ).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(false)))),
-      );
-      const again = await Effect.runPromise(
-        readPolicy(path).pipe(Effect.provide(BunServices.layer)),
-      );
-      expect(schedulesOf(again.policy, "alpha")).toEqual([{ ...retro, every: { landed: 7 } }]);
-      expect(JSON.parse(readFileSync(path, "utf8")).projects.alpha.leftover).toBeUndefined();
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
-  });
+        ).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(false))));
+        const again = yield* readPolicy(path).pipe(Effect.provide(BunServices.layer));
+        expect(schedulesOf(again.policy, "alpha")).toEqual([{ ...retro, every: { landed: 7 } }]);
+        expect(JSON.parse(readFileSync(path, "utf8")).projects.alpha.leftover).toBeUndefined();
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    }),
+  );
 });
 
 describe("the project registry", () => {

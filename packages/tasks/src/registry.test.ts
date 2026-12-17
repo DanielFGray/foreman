@@ -1,6 +1,6 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, it, layer } from "@effect/vitest";
 import { Database } from "bun:sqlite";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,10 +12,11 @@ const dir = mkdtempSync(join(tmpdir(), "tasks-registry-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let files = 0;
-const fresh = () => join(dir, `store-${++files}.db`);
-
-const inStore = <A, E>(file: string, use: Effect.Effect<A, E, SqlClient>) =>
-  Effect.runPromise(use.pipe(Effect.provide(connectionAt(file))));
+/**
+ * A store of its own for each test. Each test imports or inserts rows, and the
+ * assertions count those rows, so no test may see another's.
+ */
+const freshStore = () => Layer.suspend(() => connectionAt(join(dir, `store-${++files}.db`)));
 
 /** A trials database layout with one model, two trials, and a defect. */
 const herdFile = () => {
@@ -57,66 +58,58 @@ const herdFile = () => {
   return file;
 };
 
-describe("importRegistry", () => {
-  test("copies every table, keeping run ids so each defect still names its run", async () => {
-    const store = fresh();
-    const counts = await inStore(store, importRegistry(herdFile()));
-    expect(counts).toMatchObject({ models: 1, ladder: 1, runs: 2, defects: 1 });
-
-    const db = new Database(store, { readonly: true });
-    expect(db.query("SELECT r.slice FROM defects d JOIN runs r ON r.id = d.run_id").all()).toEqual([
-      { slice: "two" },
-    ]);
-    expect(db.query("SELECT model, slices, succeeded, status FROM model_status").all()).toEqual([
-      { model: "m1", slices: 2, succeeded: 2, status: "proven" },
-    ]);
-    expect(db.query("SELECT rung, thinking FROM ladder").all()).toEqual([
-      { rung: "cheap", thinking: "medium" },
-    ]);
-    db.close();
-  });
-
-  test("refuses a store that already holds registry rows", async () => {
-    const store = fresh();
-    const herd = herdFile();
-    await inStore(store, importRegistry(herd));
-    const refused = await inStore(store, importRegistry(herd).pipe(Effect.flip));
-    expect(refused).toMatchObject({ _tag: "ImportError" });
-  });
-});
-
-describe("runs", () => {
-  test("an open run counts in no summary until it closes", async () => {
-    const store = fresh();
-    await inStore(store, importRegistry(herdFile()));
-    await inStore(
-      store,
+layer(freshStore(), { buildPerTest: true })("registry import", (it) => {
+  describe("importRegistry", () => {
+    it.effect("copies every table, keeping run ids so each defect still names its run", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient;
-        yield* sql`INSERT INTO runs (project, task, slice, kind, pool, model, rung, work, started_at, closed_at)
-          VALUES ('p', 'ts-000003', 'three', 'pi', 'Pool', 'm1', 'cheap', 'build', datetime('now'), NULL)`;
+        const counts = yield* importRegistry(herdFile());
+        expect(counts).toMatchObject({ models: 1, ladder: 1, runs: 2, defects: 1 });
+        expect(yield* sql`SELECT r.slice FROM defects d JOIN runs r ON r.id = d.run_id`).toEqual([
+          { slice: "two" },
+        ]);
+        expect(yield* sql`SELECT model, slices, succeeded, status FROM model_status`).toEqual([
+          { model: "m1", slices: 2, succeeded: 2, status: "proven" },
+        ]);
+        expect(yield* sql`SELECT rung, thinking FROM ladder`).toEqual([
+          { rung: "cheap", thinking: "medium" },
+        ]);
       }),
     );
-    const db = new Database(store, { readonly: true });
-    expect(db.query("SELECT slices FROM model_summary").all()).toEqual([{ slices: 2 }]);
-    expect(db.query("SELECT slices FROM model_status").all()).toEqual([{ slices: 2 }]);
-    db.close();
+
+    it.effect("refuses a store that already holds registry rows", () =>
+      Effect.gen(function* () {
+        const herd = herdFile();
+        yield* importRegistry(herd);
+        const refused = yield* importRegistry(herd).pipe(Effect.flip);
+        expect(refused).toMatchObject({ _tag: "ImportError" });
+      }),
+    );
   });
 
-  test("a run has an outcome exactly when it is closed", async () => {
-    const store = fresh();
-    const insert = (closedAt: string | null, outcome: string | null) =>
-      inStore(
-        store,
-        Effect.gen(function* () {
-          const sql = yield* SqlClient;
-          yield* sql`INSERT INTO runs (project, task, slice, kind, pool, model, work, closed_at, outcome)
+  describe("runs", () => {
+    it.effect("an open run counts in no summary until it closes", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient;
+        yield* importRegistry(herdFile());
+        yield* sql`INSERT INTO runs (project, task, slice, kind, pool, model, rung, work, started_at, closed_at)
+          VALUES ('p', 'ts-000003', 'three', 'pi', 'Pool', 'm1', 'cheap', 'build', datetime('now'), NULL)`;
+        expect(yield* sql`SELECT slices FROM model_summary`).toEqual([{ slices: 2 }]);
+        expect(yield* sql`SELECT slices FROM model_status`).toEqual([{ slices: 2 }]);
+      }),
+    );
+
+    it.effect("a run has an outcome exactly when it is closed", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient;
+        const insert = (closedAt: string | null, outcome: string | null) =>
+          sql`INSERT INTO runs (project, task, slice, kind, pool, model, work, closed_at, outcome)
             VALUES ('p', 't', 's', 'pi', 'Pool', 'm1', 'build', ${closedAt}, ${outcome})`;
-        }),
-      );
-    await expect(insert(null, "committed")).rejects.toThrow();
-    await expect(insert("2026-11-01 00:00:00", null)).rejects.toThrow();
-    await insert(null, null);
-    await insert("2026-11-01 00:00:00", "dropped");
+        yield* insert(null, "committed").pipe(Effect.flip);
+        yield* insert("2026-11-01 00:00:00", null).pipe(Effect.flip);
+        yield* insert(null, null);
+        yield* insert("2026-11-01 00:00:00", "dropped");
+      }),
+    );
   });
 });

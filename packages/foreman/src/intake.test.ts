@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { INTAKE, intakeLaunch, intakePlan, intakePrompt, workersOf } from "./hc.ts";
 import { heldDetail, intakeSeatOf, startSeat } from "./intake-command.ts";
 import { Effect, Exit } from "effect";
@@ -181,45 +181,65 @@ describe("the intake seat is checked before a new agent starts", () => {
       return yield* effect;
     }).pipe(Effect.provide(TestClock.layer()));
 
-  test("starting refuses a spent seat with the reason", async () => {
-    const exit = await Effect.runPromiseExit(
-      atFixtureTime(startSeat([sol], quotaReading(spentUsage), () => DEFAULT_PACE, "sol", "proj")),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-    expect(JSON.stringify(exit)).toContain("has no allowance left");
-  });
+  it.live("starting refuses a spent seat with the reason", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        atFixtureTime(
+          startSeat([sol], quotaReading(spentUsage), () => DEFAULT_PACE, "sol", "proj"),
+        ),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(JSON.stringify(exit)).toContain("has no allowance left");
+    }),
+  );
 
-  test("starting refuses a seat on break with the reason", async () => {
-    const exit = await Effect.runPromiseExit(
-      atFixtureTime(
-        startSeat([sol], quotaReading(onBreakUsage), () => DEFAULT_PACE, "sol", "proj"),
-      ),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-    expect(JSON.stringify(exit)).toContain("is on break until");
-  });
+  it.live("starting refuses a seat on break with the reason", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        atFixtureTime(
+          startSeat([sol], quotaReading(onBreakUsage), () => DEFAULT_PACE, "sol", "proj"),
+        ),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(JSON.stringify(exit)).toContain("is on break until");
+    }),
+  );
 
-  test("starting permits the seat after its break ends", async () => {
-    const result = Effect.gen(function* () {
-      yield* TestClock.setTime(now.getTime() + 24 * 60 * 60 * 1000);
-      return yield* startSeat([sol], quotaReading(onBreakUsage), () => DEFAULT_PACE, "sol", "proj");
-    }).pipe(Effect.provide(TestClock.layer()));
-    expect(await Effect.runPromise(result)).toMatchObject({ name: "sol" });
-  });
+  it.live("starting permits the seat after its break ends", () =>
+    Effect.gen(function* () {
+      const result = Effect.gen(function* () {
+        yield* TestClock.setTime(now.getTime() + 24 * 60 * 60 * 1000);
+        return yield* startSeat(
+          [sol],
+          quotaReading(onBreakUsage),
+          () => DEFAULT_PACE,
+          "sol",
+          "proj",
+        );
+      }).pipe(Effect.provide(TestClock.layer()));
+      expect(yield* result).toMatchObject({ name: "sol" });
+    }),
+  );
 
-  test("starting refuses an unresolved rung", async () => {
-    const exit = await Effect.runPromiseExit(
-      atFixtureTime(startSeat([sol], quotaReading(roomUsage), () => DEFAULT_PACE, "gone", "proj")),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-    expect(JSON.stringify(exit)).toContain("is not in the ladder");
-  });
+  it.live("starting refuses an unresolved rung", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        atFixtureTime(
+          startSeat([sol], quotaReading(roomUsage), () => DEFAULT_PACE, "gone", "proj"),
+        ),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(JSON.stringify(exit)).toContain("is not in the ladder");
+    }),
+  );
 
-  test("starting returns the seat when its account has room", async () => {
-    expect(
-      await Effect.runPromise(
-        atFixtureTime(startSeat([sol], quotaReading(roomUsage), () => DEFAULT_PACE, "sol", "proj")),
-      ),
-    ).toMatchObject({ name: "sol", harness: "codex" });
-  });
+  it.live("starting returns the seat when its account has room", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* atFixtureTime(
+          startSeat([sol], quotaReading(roomUsage), () => DEFAULT_PACE, "sol", "proj"),
+        ),
+      ).toMatchObject({ name: "sol", harness: "codex" });
+    }),
+  );
 });

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, layer, test } from "@effect/vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
@@ -15,10 +15,7 @@ import { applyRow, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import type { EventKind } from "./fleet-events.ts";
-import { scratchStore, spendsUnder } from "./scratch-store.ts";
-
-const store = scratchStore();
-afterAll(store.cleanup);
+import { ScratchStore, spendsUnder } from "./scratch-store.ts";
 
 // ProjectTracker reads the policy file; a path with no file is the default, every project on tasks.
 process.env["FOREMAN_POLICY"] = join(tmpdir(), "foreman-test-no-policy", "policy.json");
@@ -296,109 +293,117 @@ const view = (task: Item) => {
 const run = <A, E>(
   f: (records: Records["Service"], tracker: Tracker["Service"]) => Effect.Effect<A, E>,
 ) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* f(yield* Records, yield* Tracker);
-    }).pipe(
-      Effect.provide(
-        Records.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(store.layer, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
-          ),
-        ),
-      ),
-    ),
-  );
+  Effect.gen(function* () {
+    return yield* f(yield* Records, yield* Tracker);
+  });
 
-describe("applyRow agrees with the store", () => {
+const recordsLayer = Records.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(ScratchStore.connected, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
+  ),
+);
+
+layer(recordsLayer, { excludeTestServices: true })("applyRow agrees with the store", (it) => {
   /** Each part of a row some scenario wrote, so a part no scenario reaches fails the last test. */
   const written = new Set<string>();
 
   for (const [name, events] of Object.entries(scenarios)) {
-    test(name, async () => {
-      const id = await run((_, tracker) =>
-        tracker.add({ project: "foreman", title: name, description: "", labels: [] }),
-      );
-      let folded = await run((records) => records.show(id));
-      for (const eventOf of events) {
-        const event = eventOf(id);
-        const stored = await run((records) => records.show(id));
-        const { row } = stepOf(stored, event, rules);
-        await run((records) => records.write({ id, project: "foreman" }, row));
-        if (row.move !== undefined) written.add(row.move);
-        for (const [part, value] of Object.entries(row)) {
-          if (
-            part !== "move" &&
-            value !== undefined &&
-            !(Array.isArray(value) && value.length === 0)
-          ) {
-            written.add(part);
+    it.effect(name, () =>
+      Effect.gen(function* () {
+        const id = yield* run((_, tracker) =>
+          tracker.add({ project: "foreman", title: name, description: "", labels: [] }),
+        );
+        let folded = yield* run((records) => records.show(id));
+        for (const eventOf of events) {
+          const event = eventOf(id);
+          const stored = yield* run((records) => records.show(id));
+          const { row } = stepOf(stored, event, rules);
+          yield* run((records) => records.write({ id, project: "foreman" }, row));
+          if (row.move !== undefined) written.add(row.move);
+          for (const [part, value] of Object.entries(row)) {
+            if (
+              part !== "move" &&
+              value !== undefined &&
+              !(Array.isArray(value) && value.length === 0)
+            ) {
+              written.add(part);
+            }
           }
-        }
-        folded = applyRow(folded, row);
+          folded = applyRow(folded, row);
 
-        expect({ event: event._tag, ...view(folded) }).toEqual({
-          event: event._tag,
-          ...view(await run((records) => records.show(id))),
-        });
-      }
-      const logged = await run((records) => records.newestEvents(1000));
-      const mine = logged.filter((event) => event.task === id);
-      expect(mine.map((event) => event.kind)).toEqual([...feeds[name]!]);
-      expect(mine.every((event) => event.project === "foreman")).toBe(true);
-      // The event carries the task and the kind; its line repeats neither.
-      expect(
-        mine.filter((event) => event.text.includes(id) || event.text.startsWith(event.kind)),
-      ).toEqual([]);
-    });
+          expect({ event: event._tag, ...view(folded) }).toEqual({
+            event: event._tag,
+            ...view(yield* run((records) => records.show(id))),
+          });
+        }
+        const logged = yield* run((records) => records.newestEvents(1000));
+        const mine = logged.filter((event) => event.task === id);
+        expect(mine.map((event) => event.kind)).toEqual([...feeds[name]!]);
+        expect(mine.every((event) => event.project === "foreman")).toBe(true);
+        // The event carries the task and the kind; its line repeats neither.
+        expect(
+          mine.filter((event) => event.text.includes(id) || event.text.startsWith(event.kind)),
+        ).toEqual([]);
+      }),
+    );
   }
 
-  test("a task rejected at a gate goes back to its author, with the note as the findings", async () => {
-    const id = await run((_, tracker) =>
-      tracker.add({ project: "foreman", title: "gated", description: "", labels: [] }),
-    );
-    const events: ReadonlyArray<RunEvent> = [
-      authorOn("cheap")(id),
-      { _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() },
-      { _tag: "HandedOff", role: "author", tip: "c1" },
-      reviewOn("dear", "c1")(id),
-      { _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none(), role: "review" },
-      { _tag: "HandedOff", role: "review", tip: "c1" },
-    ];
-    for (const event of events) {
-      const stored = await run((records) => records.show(id));
-      await run((records) =>
-        records.write({ id, project: "foreman" }, stepOf(stored, event, rules).row),
-      );
-    }
-    const gated = await run((records) => records.show(id));
-    expect(sendBackOf(gated, rules.pipeline!)).toMatchObject({ node: "review" });
-    expect(place(rules.pipeline!, factsOf({ ...gated, tip: "c1" }, rules.pipeline!))).toMatchObject(
-      {
-        _tag: "At",
-        node: { id: "land" },
-      },
-    );
+  it.effect(
+    "a task rejected at a gate goes back to its author, with the note as the findings",
+    () =>
+      Effect.gen(function* () {
+        const id = yield* run((_, tracker) =>
+          tracker.add({ project: "foreman", title: "gated", description: "", labels: [] }),
+        );
+        const events: ReadonlyArray<RunEvent> = [
+          authorOn("cheap")(id),
+          { _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() },
+          { _tag: "HandedOff", role: "author", tip: "c1" },
+          reviewOn("dear", "c1")(id),
+          {
+            _tag: "ExitNamed",
+            exit: "approved",
+            commit: "c1",
+            notes: Option.none(),
+            role: "review",
+          },
+          { _tag: "HandedOff", role: "review", tip: "c1" },
+        ];
+        for (const event of events) {
+          const stored = yield* run((records) => records.show(id));
+          yield* run((records) =>
+            records.write({ id, project: "foreman" }, stepOf(stored, event, rules).row),
+          );
+        }
+        const gated = yield* run((records) => records.show(id));
+        expect(sendBackOf(gated, rules.pipeline!)).toMatchObject({ node: "review" });
+        expect(
+          place(rules.pipeline!, factsOf({ ...gated, tip: "c1" }, rules.pipeline!)),
+        ).toMatchObject({
+          _tag: "At",
+          node: { id: "land" },
+        });
 
-    const sent = stepOf(gated, sentBack(id, "c1", "the migration drops a column"), rules);
-    expect(sent.row.charges).toEqual(["cheap"]);
-    await run((records) => records.write({ id, project: "foreman" }, sent.row));
+        const sent = stepOf(gated, sentBack(id, "c1", "the migration drops a column"), rules);
+        expect(sent.row.charges).toEqual(["cheap"]);
+        yield* run((records) => records.write({ id, project: "foreman" }, sent.row));
 
-    const sentTask = await run((records) => records.show(id));
-    // The author's next step is where a reviewer's return leads: through the climb gate.
-    expect(
-      place(rules.pipeline!, factsOf({ ...sentTask, tip: "c1" }, rules.pipeline!)),
-    ).toMatchObject({
-      _tag: "At",
-      node: { id: "author" },
-    });
-    expect(sendBackOf(sentTask, rules.pipeline!)).toBeUndefined();
-    const history = await run((records) => records.history([id]));
-    expect(notesLines(history)).toEqual([
-      expect.stringMatching(/^run \d+ review returned:$/),
-      "  the migration drops a column",
-    ]);
-  });
+        const sentTask = yield* run((records) => records.show(id));
+        // The author's next step is where a reviewer's return leads: through the climb gate.
+        expect(
+          place(rules.pipeline!, factsOf({ ...sentTask, tip: "c1" }, rules.pipeline!)),
+        ).toMatchObject({
+          _tag: "At",
+          node: { id: "author" },
+        });
+        expect(sendBackOf(sentTask, rules.pipeline!)).toBeUndefined();
+        const history = yield* run((records) => records.history([id]));
+        expect(notesLines(history)).toEqual([
+          expect.stringMatching(/^run \d+ review returned:$/),
+          "  the migration drops a column",
+        ]);
+      }),
+  );
 
   test("the scenarios write every part of a row", () => {
     expect([...written].sort()).toEqual([

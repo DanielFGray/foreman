@@ -44,9 +44,9 @@ Every step that fails is returned as one line. A leftover makes the run fail.
 
 ## Two entry points
 
-- **`bun test`**: `packages/foreman/src/test-environment.ts` (the bunfig
-  preload) opens a world for the test process and closes it after the last
-  file.
+- **vitest**: `packages/foreman/src/vitest-world.ts` (vitest's global setup)
+  opens a world before the first test file and closes it after the last. A
+  run already inside `foreman test-run` uses that run's world.
 - **`foreman test-run -- <command>`** (`src/test-run-command.ts`): opens a
   world, runs the command in it, and closes the world when the command ends.
   A SIGTERM to `foreman test-run` ends the command (SIGTERM, then SIGKILL after

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, it, test } from "@effect/vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -403,9 +403,9 @@ describe("productionView", () => {
     platform,
   );
 
-  test("reads the closed runs and a done task's author run that closed before the range", async () => {
-    const view = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("reads the closed runs and a done task's author run that closed before the range", () =>
+    Effect.gen(function* () {
+      const view = yield* Effect.gen(function* () {
         const sql = yield* SqlClient;
         const tracker = yield* Tracker;
         const task = yield* tracker.add({ project: "p", title: "t", description: "", labels: [] });
@@ -417,10 +417,10 @@ describe("productionView", () => {
         yield* sql`INSERT INTO runs (project, task, slice, work, closed_at, ending)
           VALUES ('p', ${task}, 's', 'check', datetime('now', '-10 minutes'), 'passed')`;
         return yield* productionView(query({ range: "1h" }));
-      }).pipe(Effect.provide(layer)),
-    );
-    expect(step(view, "landed").total).toBe(1);
-    expect(step(view, "authored").total).toBe(0);
-    expect(step(view, "checked").total).toBe(1);
-  });
+      }).pipe(Effect.provide(layer));
+      expect(step(view, "landed").total).toBe(1);
+      expect(step(view, "authored").total).toBe(0);
+      expect(step(view, "checked").total).toBe(1);
+    }),
+  );
 });

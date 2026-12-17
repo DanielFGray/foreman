@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "@effect/vitest";
 import { dirname, join } from "node:path";
 import { commandKindsPath, resolve } from "./paths.ts";
 

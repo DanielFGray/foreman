@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { type FiringRow, firingDue } from "./schedule-firing.ts";
 
 const row = (over: Partial<FiringRow> = {}): FiringRow => ({

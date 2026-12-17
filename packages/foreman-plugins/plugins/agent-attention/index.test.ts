@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Stream } from "effect";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { Item } from "./attention.ts";
@@ -16,58 +16,60 @@ const status = (terminal: string, state: string, extra: object = {}) =>
   });
 
 describe("watching hc events", () => {
-  test("announces a terminal once as it begins to need the operator, and lists it oldest first", async () => {
-    const raised: Array<string> = [];
-    const announcer: Announcer = {
-      raise: (item) => void raised.push(`${item.address}:${item.urgency}`),
-    };
-    const lines = [
-      // The snapshot is the baseline: t1 already waits and is not announced.
-      snapshot(
-        { address: "t1", turn: 0, status: { state: "blocked" }, status_ms: 50, labels: {} },
-        { address: "t2", turn: 0, status: { state: "working" }, status_ms: 10, labels: {} },
-      ),
-      status("t2", "blocked", { status_ms: 100 }),
-      status("t2", "blocked", { status_ms: 100 }),
-      status("t2", "working", { status_ms: 120 }),
-      status("t2", "done", { status_ms: 130, turn: 1 }),
-    ];
-    const result = await Effect.runPromise(
+  it.live(
+    "announces a terminal once as it begins to need the operator, and lists it oldest first",
+    () =>
       Effect.gen(function* () {
-        const waiting = yield* SubscriptionRef.make<ReadonlyArray<Item>>([]);
-        yield* watch(Stream.fromIterable(lines), waiting, announcer);
-        return yield* SubscriptionRef.get(waiting);
+        const raised: Array<string> = [];
+        const announcer: Announcer = {
+          raise: (item) => void raised.push(`${item.address}:${item.urgency}`),
+        };
+        const lines = [
+          // The snapshot is the baseline: t1 already waits and is not announced.
+          snapshot(
+            { address: "t1", turn: 0, status: { state: "blocked" }, status_ms: 50, labels: {} },
+            { address: "t2", turn: 0, status: { state: "working" }, status_ms: 10, labels: {} },
+          ),
+          status("t2", "blocked", { status_ms: 100 }),
+          status("t2", "blocked", { status_ms: 100 }),
+          status("t2", "working", { status_ms: 120 }),
+          status("t2", "done", { status_ms: 130, turn: 1 }),
+        ];
+        const result = yield* Effect.gen(function* () {
+          const waiting = yield* SubscriptionRef.make<ReadonlyArray<Item>>([]);
+          yield* watch(Stream.fromIterable(lines), waiting, announcer);
+          return yield* SubscriptionRef.get(waiting);
+        });
+        expect(raised).toEqual(["t2:blocked", "t2:done"]);
+        expect(result.map((item) => [item.address, item.urgency])).toEqual([
+          ["t1", "blocked"],
+          ["t2", "done"],
+        ]);
       }),
-    );
-    expect(raised).toEqual(["t2:blocked", "t2:done"]);
-    expect(result.map((item) => [item.address, item.urgency])).toEqual([
-      ["t1", "blocked"],
-      ["t2", "done"],
-    ]);
-  });
+  );
 
-  test("a repeated snapshot, as after a reconnect, does not announce again", async () => {
-    const raised: Array<string> = [];
-    const announcer: Announcer = { raise: (item) => void raised.push(item.address) };
-    const waiting = {
-      address: "t1",
-      turn: 0,
-      status: { state: "blocked" },
-      status_ms: 50,
-      labels: {},
-    };
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("a repeated snapshot, as after a reconnect, does not announce again", () =>
+    Effect.gen(function* () {
+      const raised: Array<string> = [];
+      const announcer: Announcer = { raise: (item) => void raised.push(item.address) };
+      const waiting = {
+        address: "t1",
+        turn: 0,
+        status: { state: "blocked" },
+        status_ms: 50,
+        labels: {},
+      };
+      yield* Effect.gen(function* () {
         const ref = yield* SubscriptionRef.make<ReadonlyArray<Item>>([]);
         yield* watch(
           Stream.fromIterable([snapshot(), snapshot(waiting), snapshot(waiting)]),
           ref,
           announcer,
         );
-      }),
-    );
-    expect(raised).toEqual(["t1"]);
-  });
+      });
+      expect(raised).toEqual(["t1"]);
+    }),
+  );
 });
 
 test("desktop channels follow edits independently on the next arrival", () => {

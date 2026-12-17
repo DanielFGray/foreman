@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Exit, Schema, Scope } from "effect";
 import * as Renderer from "effect/ui/Renderer";
 import type { Op } from "./contract.ts";
@@ -37,48 +37,48 @@ const View = component({
 });
 
 describe("lines, text and card figures", () => {
-  test("a polyline and a text cross the wire as shapes, and a badge as props", async () => {
-    const ops: Array<Op> = [];
-    const wire = makeWireHost((sent) => ops.push(...sent));
-    const scope = Scope.makeUnsafe();
-    await Effect.runPromise(
-      Renderer.mount(View, {}, wire.root).pipe(
+  it.live("a polyline and a text cross the wire as shapes, and a badge as props", () =>
+    Effect.gen(function* () {
+      const ops: Array<Op> = [];
+      const wire = makeWireHost((sent) => ops.push(...sent));
+      const scope = Scope.makeUnsafe();
+      yield* Renderer.mount(View, {}, wire.root).pipe(
         Effect.provide(wire.layer),
         Effect.provideService(Scope.Scope, scope),
-      ),
-    );
-    const idOf = (tag: string) => {
-      const made = ops.find((op) => op._tag === "Create" && op.tag === tag);
-      return made?._tag === "Create" ? made.id : -1;
-    };
-    expect(ops).toContainEqual({
-      _tag: "Prop",
-      id: idOf("shapes"),
-      name: "shapes",
-      value: [
-        {
-          _tag: "Polyline",
-          points: [
-            [0, 50],
-            [50, 10],
-            [100, 25],
-          ],
-          stroke: "green",
-          width: 2,
-        },
-        { _tag: "Text", x: 100, y: 0, text: "max 4", fill: "muted", align: "right" },
-      ],
-    });
-    const badge = idOf("badge");
-    for (const [name, value] of [
-      ["address", "t1"],
-      ["text", "1.2 GB"],
-      ["role", "red"],
-      ["tip", "t1  1.2 GB"],
-    ] as const)
-      expect(ops).toContainEqual({ _tag: "Prop", id: badge, name, value });
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-  });
+      );
+      const idOf = (tag: string) => {
+        const made = ops.find((op) => op._tag === "Create" && op.tag === tag);
+        return made?._tag === "Create" ? made.id : -1;
+      };
+      expect(ops).toContainEqual({
+        _tag: "Prop",
+        id: idOf("shapes"),
+        name: "shapes",
+        value: [
+          {
+            _tag: "Polyline",
+            points: [
+              [0, 50],
+              [50, 10],
+              [100, 25],
+            ],
+            stroke: "green",
+            width: 2,
+          },
+          { _tag: "Text", x: 100, y: 0, text: "max 4", fill: "muted", align: "right" },
+        ],
+      });
+      const badge = idOf("badge");
+      for (const [name, value] of [
+        ["address", "t1"],
+        ["text", "1.2 GB"],
+        ["role", "red"],
+        ["tip", "t1  1.2 GB"],
+      ] as const)
+        expect(ops).toContainEqual({ _tag: "Prop", id: badge, name, value });
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
 
   test("a shape needs finite numbers and a known alignment", () => {
     const ok = Schema.is(Shape);

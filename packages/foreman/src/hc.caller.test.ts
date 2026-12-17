@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "@effect/vitest";
 import { ConfigProvider, Effect, Exit, Layer, Sink, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from "effect/process";
 import { Fleet } from "./fleet.ts";
@@ -51,66 +51,79 @@ const ask = (env: Record<string, string>, ...replies: ReadonlyArray<string>) => 
     Layer.provide(Repository.Default),
     Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
   );
-  return Effect.runPromiseExit(
-    Fleet.use((fleet) => fleet.inWorker).pipe(
-      Effect.provide(Layer.mergeAll(layer, ConfigProvider.layer(ConfigProvider.fromEnv({ env })))),
-    ),
-  ).then((exit) => ({ exit, ran }));
+  // A layer per call: each test scripts its own hc and environment.
+  return Fleet.use((fleet) => fleet.inWorker).pipe(
+    Effect.provide(Layer.mergeAll(layer, ConfigProvider.layer(ConfigProvider.fromEnv({ env })))),
+    Effect.exit,
+    Effect.map((exit) => ({ exit, ran })),
+  );
 };
 
 describe("HcFleet.inWorker", () => {
-  test("a process outside hc is the operator's, and hc is not asked", async () => {
-    const { exit, ran } = await ask({}, "");
-    expect(exit).toEqual(Exit.succeed(false));
-    expect(ran).toEqual([]);
-  });
+  it.live("a process outside hc is the operator's, and hc is not asked", () =>
+    Effect.gen(function* () {
+      const { exit, ran } = yield* ask({}, "");
+      expect(exit).toEqual(Exit.succeed(false));
+      expect(ran).toEqual([]);
+    }),
+  );
 
-  test("a terminal foreman labelled as the fleet's is a worker", async () => {
-    const { exit, ran } = await ask(
-      { HC_TERMINAL_ID: "t9" },
-      JSON.stringify({
-        result: terminal({ "fm.fleet": "foreman", "fm.task": "ts-1", "fm.role": "author" }),
-      }),
-    );
-    expect(exit).toEqual(Exit.succeed(true));
-    expect(ran).toEqual([["connect"]]);
-  });
+  it.live("a terminal foreman labelled as the fleet's is a worker", () =>
+    Effect.gen(function* () {
+      const { exit, ran } = yield* ask(
+        { HC_TERMINAL_ID: "t9" },
+        JSON.stringify({
+          result: terminal({ "fm.fleet": "foreman", "fm.task": "ts-1", "fm.role": "author" }),
+        }),
+      );
+      expect(exit).toEqual(Exit.succeed(true));
+      expect(ran).toEqual([["connect"]]);
+    }),
+  );
 
-  test("an hc terminal without the fleet label is the operator's", async () => {
-    const { exit } = await ask(
-      { HC_TERMINAL_ID: "t9" },
-      JSON.stringify({ result: terminal({ where: "foreman / 1" }) }),
-    );
-    expect(exit).toEqual(Exit.succeed(false));
-  });
+  it.live("an hc terminal without the fleet label is the operator's", () =>
+    Effect.gen(function* () {
+      const { exit } = yield* ask(
+        { HC_TERMINAL_ID: "t9" },
+        JSON.stringify({ result: terminal({ where: "foreman / 1" }) }),
+      );
+      expect(exit).toEqual(Exit.succeed(false));
+    }),
+  );
 
-  test("a helper terminal a worker started is a worker", async () => {
-    const { exit, ran } = await ask(
-      { HC_TERMINAL_ID: "t9" },
-      JSON.stringify({ result: terminal({}, "t9", "t5") }),
-      JSON.stringify({ result: terminal({ "fm.fleet": "foreman" }, "t5", "t1") }),
-    );
-    expect(exit).toEqual(Exit.succeed(true));
-    expect(ran).toEqual([["connect"], ["connect"]]);
-  });
+  it.live("a helper terminal a worker started is a worker", () =>
+    Effect.gen(function* () {
+      const { exit, ran } = yield* ask(
+        { HC_TERMINAL_ID: "t9" },
+        JSON.stringify({ result: terminal({}, "t9", "t5") }),
+        JSON.stringify({ result: terminal({ "fm.fleet": "foreman" }, "t5", "t1") }),
+      );
+      expect(exit).toEqual(Exit.succeed(true));
+      expect(ran).toEqual([["connect"], ["connect"]]);
+    }),
+  );
 
-  test("a terminal whose parents carry no fleet label is the operator's", async () => {
-    const { exit, ran } = await ask(
-      { HC_TERMINAL_ID: "t9" },
-      JSON.stringify({ result: terminal({}, "t9", "t5") }),
-      JSON.stringify({ result: terminal({}, "t5") }),
-    );
-    expect(exit).toEqual(Exit.succeed(false));
-    expect(ran).toEqual([["connect"], ["connect"]]);
-  });
+  it.live("a terminal whose parents carry no fleet label is the operator's", () =>
+    Effect.gen(function* () {
+      const { exit, ran } = yield* ask(
+        { HC_TERMINAL_ID: "t9" },
+        JSON.stringify({ result: terminal({}, "t9", "t5") }),
+        JSON.stringify({ result: terminal({}, "t5") }),
+      );
+      expect(exit).toEqual(Exit.succeed(false));
+      expect(ran).toEqual([["connect"], ["connect"]]);
+    }),
+  );
 
-  test("a terminal hc cannot describe is an error, not the operator", async () => {
-    const { exit } = await ask(
-      { HC_TERMINAL_ID: "t9" },
-      JSON.stringify({
-        error: { message: 'no terminal "t9"', data: { kind: "not_found" } },
-      }),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-  });
+  it.live("a terminal hc cannot describe is an error, not the operator", () =>
+    Effect.gen(function* () {
+      const { exit } = yield* ask(
+        { HC_TERMINAL_ID: "t9" },
+        JSON.stringify({
+          error: { message: 'no terminal "t9"', data: { kind: "not_found" } },
+        }),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+    }),
+  );
 });

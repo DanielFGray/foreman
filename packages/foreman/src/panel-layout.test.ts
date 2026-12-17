@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { Schema as S } from "effect";
 import { applyPanelEdit, PanelEdit, PanelLayout } from "./panel-layout.ts";
 import fixture from "../../foreman-canvas/tests/fixtures/panel-layout.json";

@@ -38,7 +38,7 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const paths = yield* Paths;
-    const packaged = path.join(import.meta.dir, "..", "prompts");
+    const packaged = path.join(import.meta.dirname, "..", "prompts");
     const own = () => path.join(paths.configDirectory, "prompts");
 
     /**
