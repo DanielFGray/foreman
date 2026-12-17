@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Exit, Layer, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { Fleet, type Worker } from "./fleet.ts";
@@ -20,7 +20,7 @@ type Calls = { readonly requests: Array<Request>; left: boolean };
 const withFakeHc = <A>(
   terminals: ReadonlyArray<Terminal>,
   use: (fleet: Fleet["Service"], calls: Calls) => Effect.Effect<A, unknown>,
-): Promise<A> => {
+) => {
   const state: Calls = { requests: [], left: false };
   const encode = (text: string) => Stream.make(new TextEncoder().encode(text));
   const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(0));
@@ -75,109 +75,133 @@ const withFakeHc = <A>(
     Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
     Layer.provide(Layer.succeed(Repository, repository)),
   );
-  return Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* use(yield* Fleet, state);
-    }).pipe(Effect.provide(layer)),
-  );
+  // A layer per call: each test scripts its own hc.
+  return Effect.gen(function* () {
+    return yield* use(yield* Fleet, state);
+  }).pipe(Effect.provide(layer));
 };
 
 describe("a live hand terminal over a finished foreman one", () => {
-  test("the roster reads the coordinator's agent as the task's worker", async () => {
-    const roster: ReadonlyArray<Worker> = await withFakeHc(
-      [finishedForeman, liveHand],
-      (fleet) => fleet.roster,
-    );
-    expect(roster.map((worker) => [worker.task, worker.owner])).toEqual([["ts-1", "hand"]]);
-  });
+  it.live("the roster reads the coordinator's agent as the task's worker", () =>
+    Effect.gen(function* () {
+      const roster: ReadonlyArray<Worker> = yield* withFakeHc(
+        [finishedForeman, liveHand],
+        (fleet) => fleet.roster,
+      );
+      expect(roster.map((worker) => [worker.task, worker.owner])).toEqual([["ts-1", "hand"]]);
+    }),
+  );
 
-  test("spawn refuses the role the coordinator's agent is working, and starts nothing", async () => {
-    const { refused, started } = await withFakeHc([finishedForeman, liveHand], (fleet, calls) =>
+  it.live("spawn refuses the role the coordinator's agent is working, and starts nothing", () =>
+    Effect.gen(function* () {
+      const { refused, started } = yield* withFakeHc([finishedForeman, liveHand], (fleet, calls) =>
+        Effect.gen(function* () {
+          const [worker] = yield* fleet.roster;
+          const refused = yield* Effect.exit(
+            fleet.spawn(worker!, { kind: "claude", model: undefined, prompt: "x", role: "author" }),
+          );
+          return {
+            refused,
+            started: calls.requests.some((request) => request.method === "terminal.run"),
+          };
+        }),
+      );
+      expect(Exit.isFailure(refused)).toBe(true);
+      expect(JSON.stringify(refused)).toContain("hand-started author in t2");
+      expect(started).toBe(false);
+    }),
+  );
+
+  it.live(
+    "spawn names the task, the role and the checkout in the agent's environment, and keeps its git off optional locks",
+    () =>
       Effect.gen(function* () {
-        const [worker] = yield* fleet.roster;
-        const refused = yield* Effect.exit(
-          fleet.spawn(worker!, { kind: "claude", model: undefined, prompt: "x", role: "author" }),
+        const calls = yield* withFakeHc([finishedForeman], (fleet, calls) =>
+          Effect.gen(function* () {
+            const [worker] = yield* fleet.roster;
+            yield* Effect.exit(
+              fleet.spawn(worker!, {
+                kind: "claude",
+                model: undefined,
+                prompt: "x",
+                role: "review",
+              }),
+            );
+            return calls;
+          }),
         );
-        return {
-          refused,
-          started: calls.requests.some((request) => request.method === "terminal.run"),
-        };
+        const run = calls.requests.find((request) => request.method === "terminal.run");
+        expect(run?.params.env).toMatchObject({
+          FOREMAN_TASK: "ts-1",
+          FOREMAN_ROLE: "review",
+          GIT_OPTIONAL_LOCKS: "0",
+          FOREMAN_CHECKOUT: "/build/proj",
+        });
       }),
-    );
-    expect(Exit.isFailure(refused)).toBe(true);
-    expect(JSON.stringify(refused)).toContain("hand-started author in t2");
-    expect(started).toBe(false);
-  });
+  );
 
-  test("spawn names the task, the role and the checkout in the agent's environment, and keeps its git off optional locks", async () => {
-    const calls = await withFakeHc([finishedForeman], (fleet, calls) =>
+  it.live(
+    "close leaves the coordinator's workspace alone: no end of its terminal, no branch left",
+    () =>
       Effect.gen(function* () {
-        const [worker] = yield* fleet.roster;
-        yield* Effect.exit(
-          fleet.spawn(worker!, { kind: "claude", model: undefined, prompt: "x", role: "review" }),
+        const calls = yield* withFakeHc([finishedForeman, liveHand], (fleet, state) =>
+          fleet.close({ task: "ts-1", repository: "/build/proj" }).pipe(Effect.as(state)),
         );
-        return calls;
+        const ended = calls.requests
+          .filter(
+            (request) => request.method === "terminal.kill" || request.method === "terminal.rm",
+          )
+          .map((request) => request.params.terminal);
+        expect(ended).not.toContain("t2");
+        expect(calls.left).toBe(false);
       }),
-    );
-    const run = calls.requests.find((request) => request.method === "terminal.run");
-    expect(run?.params.env).toMatchObject({
-      FOREMAN_TASK: "ts-1",
-      FOREMAN_ROLE: "review",
-      GIT_OPTIONAL_LOCKS: "0",
-      FOREMAN_CHECKOUT: "/build/proj",
-    });
-  });
-
-  test("close leaves the coordinator's workspace alone: no end of its terminal, no branch left", async () => {
-    const calls = await withFakeHc([finishedForeman, liveHand], (fleet, state) =>
-      fleet.close({ task: "ts-1", repository: "/build/proj" }).pipe(Effect.as(state)),
-    );
-    const ended = calls.requests
-      .filter((request) => request.method === "terminal.kill" || request.method === "terminal.rm")
-      .map((request) => request.params.terminal);
-    expect(ended).not.toContain("t2");
-    expect(calls.left).toBe(false);
-  });
+  );
 });
 
 describe("Fleet.terminals", () => {
-  test("lists this machine's live terminals with the pids their trees start from", async () => {
-    const terminals = await withFakeHc(
-      [
-        { ...liveHand, address: "t2", pid: 100, foreground: { pid: 140 } },
-        { ...liveHand, address: "t3", pid: 200 },
-        { ...liveHand, address: "other/t4", pid: 300 },
-        { ...finishedForeman, address: "t5", pid: 400 },
-      ],
-      (fleet) => fleet.terminals,
-    );
-    expect(terminals.map((terminal) => [terminal.address, terminal.task, terminal.roots])).toEqual([
-      ["t2", "ts-1", [100, 140]],
-      ["t3", "ts-1", [200]],
-    ]);
-  });
+  it.live("lists this machine's live terminals with the pids their trees start from", () =>
+    Effect.gen(function* () {
+      const terminals = yield* withFakeHc(
+        [
+          { ...liveHand, address: "t2", pid: 100, foreground: { pid: 140 } },
+          { ...liveHand, address: "t3", pid: 200 },
+          { ...liveHand, address: "other/t4", pid: 300 },
+          { ...finishedForeman, address: "t5", pid: 400 },
+        ],
+        (fleet) => fleet.terminals,
+      );
+      expect(
+        terminals.map((terminal) => [terminal.address, terminal.task, terminal.roots]),
+      ).toEqual([
+        ["t2", "ts-1", [100, 140]],
+        ["t3", "ts-1", [200]],
+      ]);
+    }),
+  );
 });
 
 describe("Fleet.say", () => {
-  test("sends the text to the named role's live terminal, not to the task's other agent", async () => {
-    const author: Terminal = { ...finishedForeman, address: "t1", state: "live" };
-    const reviewer: Terminal = {
-      ...author,
-      address: "t3",
-      created_ms: 3,
-      labels: { ...author.labels, "fm.role": "review" },
-    };
-    const sent = await withFakeHc([author, reviewer], (fleet, calls) =>
-      Effect.gen(function* () {
-        const [worker] = yield* fleet.roster;
-        yield* fleet.say(worker!, "review", "look again at the tests");
-        return calls.requests
-          .filter((request) => request.method === "terminal.send")
-          .map((request) => [request.params.terminal, request.params.text]);
-      }),
-    );
-    expect(sent).toEqual([["t3", "look again at the tests"]]);
-  });
+  it.live("sends the text to the named role's live terminal, not to the task's other agent", () =>
+    Effect.gen(function* () {
+      const author: Terminal = { ...finishedForeman, address: "t1", state: "live" };
+      const reviewer: Terminal = {
+        ...author,
+        address: "t3",
+        created_ms: 3,
+        labels: { ...author.labels, "fm.role": "review" },
+      };
+      const sent = yield* withFakeHc([author, reviewer], (fleet, calls) =>
+        Effect.gen(function* () {
+          const [worker] = yield* fleet.roster;
+          yield* fleet.say(worker!, "review", "look again at the tests");
+          return calls.requests
+            .filter((request) => request.method === "terminal.send")
+            .map((request) => [request.params.terminal, request.params.text]);
+        }),
+      );
+      expect(sent).toEqual([["t3", "look again at the tests"]]);
+    }),
+  );
 });
 
 describe("intake over a fake hc", () => {
@@ -211,36 +235,42 @@ describe("intake over a fake hc", () => {
       ).pipe(Effect.map((exit) => ({ exit, calls }))),
     );
 
-  test("words reach a live intake agent when its rung is held, and the rung is not read", async () => {
-    let read = false;
-    const { exit, calls } = await intakeWith(
-      [liveIntake],
-      Effect.suspend(() => {
-        read = true;
-        return held;
-      }),
-    );
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(read).toBe(false);
-    expect(
-      calls.requests.find((request) => request.method === "terminal.send")?.params,
-    ).toMatchObject({ terminal: "t2", text: "more" });
-    expect(calls.requests.some((request) => request.method === "terminal.run")).toBe(false);
-  });
+  it.live("words reach a live intake agent when its rung is held, and the rung is not read", () =>
+    Effect.gen(function* () {
+      let read = false;
+      const { exit, calls } = yield* intakeWith(
+        [liveIntake],
+        Effect.suspend(() => {
+          read = true;
+          return held;
+        }),
+      );
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(read).toBe(false);
+      expect(
+        calls.requests.find((request) => request.method === "terminal.send")?.params,
+      ).toMatchObject({ terminal: "t2", text: "more" });
+      expect(calls.requests.some((request) => request.method === "terminal.run")).toBe(false);
+    }),
+  );
 
-  test("a new agent is not started when its rung is held, and the reason is the error", async () => {
-    const { exit, calls } = await intakeWith([], held);
-    expect(Exit.isFailure(exit)).toBe(true);
-    expect(JSON.stringify(exit)).toContain("rung sol is on break");
-    expect(calls.requests.some((request) => request.method === "terminal.run")).toBe(false);
-  });
+  it.live("a new agent is not started when its rung is held, and the reason is the error", () =>
+    Effect.gen(function* () {
+      const { exit, calls } = yield* intakeWith([], held);
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(JSON.stringify(exit)).toContain("rung sol is on break");
+      expect(calls.requests.some((request) => request.method === "terminal.run")).toBe(false);
+    }),
+  );
 
-  test("a new agent starts on the seat's harness and model, not claude", async () => {
-    const { exit, calls } = await intakeWith([], Effect.succeed(codex));
-    expect(Exit.isSuccess(exit)).toBe(true);
-    const run = calls.requests.find((request) => request.method === "terminal.run");
-    expect(run?.params.argv).toEqual(
-      expect.arrayContaining(["codex", "--model", "gpt-6.1-sol", "model_reasoning_effort=high"]),
-    );
-  });
+  it.live("a new agent starts on the seat's harness and model, not claude", () =>
+    Effect.gen(function* () {
+      const { exit, calls } = yield* intakeWith([], Effect.succeed(codex));
+      expect(Exit.isSuccess(exit)).toBe(true);
+      const run = calls.requests.find((request) => request.method === "terminal.run");
+      expect(run?.params.argv).toEqual(
+        expect.arrayContaining(["codex", "--model", "gpt-6.1-sol", "model_reasoning_effort=high"]),
+      );
+    }),
+  );
 });
