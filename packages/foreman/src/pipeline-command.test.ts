@@ -116,7 +116,7 @@ describe("reading the pipelines file", () => {
     const read = await Effect.runPromise(
       readPipelines(path).pipe(Effect.provide(BunServices.layer)),
     );
-    expect(read.error).toStartWith(`${path} does not decode: `);
+    expect(read.error?.slice(0, `${path} does not decode: `.length)).toBe(`${path} does not decode: `);
     expect(read.error?.length).toBeGreaterThan(`${path} does not decode: `.length);
   });
 });

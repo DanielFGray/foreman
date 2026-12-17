@@ -492,7 +492,8 @@ describe("the written drawing of a multi-entry instance", () => {
       { id: "entry-start", name: "start", target: "authors/entry-start" },
     ]);
     const into = drawing.wires.filter((wire) => wire.to === "authors");
-    expect(into.map((wire) => wire.entry)).toEqual([undefined, undefined, "entry-start"]);
+    // review's `returned` exit rejoins climb, the first entry, so it names none.
+    expect(into.map((wire) => wire.entry)).toEqual([undefined, undefined, "entry-start", undefined]);
   });
 });
 

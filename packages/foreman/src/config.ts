@@ -19,11 +19,11 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
     const paths = yield* Paths;
     const file = paths.configFile;
 
-    // Imported rather than read and parsed: Bun's loader accepts comments and
-    // trailing commas in .jsonc, so the config can explain itself without
-    // pulling in a parser or stripping comments by hand — which breaks on the
-    // first "//" inside a string. The loader keys this off the extension, so a
-    // config named .json is parsed strictly and comments in it are an error.
+    // Parsed as JSONC by Bun's own parser, so the config can explain itself
+    // with comments and trailing commas; stripping comments by hand breaks on
+    // the first "//" inside a string. Read and parsed, not imported: an import
+    // is cached for the process, and a test runner's module loader need not
+    // read .jsonc at all.
     //
     // A missing file is the configuration of someone who has not written one:
     // every field has a default, so it decodes as an empty file. A file that is
@@ -32,7 +32,7 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
     const raw = yield* (
       present
         ? Effect.tryPromise({
-            try: () => import(file).then((module) => module.default as unknown),
+            try: () => Bun.file(file).text().then((text): unknown => Bun.JSONC.parse(text)),
             catch: (cause) => new ConfigError({ detail: `reading ${file}: ${cause}` }),
           })
         : Effect.succeed({} as unknown)

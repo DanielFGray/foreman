@@ -3388,14 +3388,14 @@ describe("a spent account and the reviewers", () => {
     await tickWith(world, []);
 
     expect(world.spawned).toEqual([["test#7", "author"]]);
-    expect(world.opened[0]).toEndWith("/worktrees/test/test#7");
+    expect(world.opened[0]).toMatch(/\/worktrees\/test\/test#7$/);
   });
 
   test("dispatches a Linear issue id, `<project>#<identifier>`, and lands it locally", async () => {
     const world = new World(item("test#ENG-7", "open", []));
     await tickWith(world, []);
     expect(world.spawned).toEqual([["test#ENG-7", "author"]]);
-    expect(world.opened[0]).toEndWith("/worktrees/test/test#ENG-7");
+    expect(world.opened[0]).toMatch(/\/worktrees\/test\/test#ENG-7$/);
 
     const task = item("test#ENG-8", "in_progress", [], "test", [
       authorDone("cheap"),

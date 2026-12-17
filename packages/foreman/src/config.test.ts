@@ -71,6 +71,6 @@ describe("settings", () => {
     const file = join(mkdtempSync(join(tmpdir(), "foreman-config-")), "config.jsonc");
     writeFileSync(file, "{ not json");
     process.env["FOREMAN_CONFIG"] = file;
-    expect(loadPollInterval()).rejects.toThrow();
+    await expect(loadPollInterval()).rejects.toThrow();
   });
 });

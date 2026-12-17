@@ -116,7 +116,7 @@ describe("harnessLaunch", () => {
     const launch = harnessLaunch({ ...base, kind: "opencode", repository: "/src/foreman" });
     const [plugin] = JSON.parse(launch.env["OPENCODE_CONFIG_CONTENT"]!).plugin;
     // opencode loads a local plugin only from a directory, through its `./server` export.
-    expect(plugin).toEndWith("/packages/opencode");
+    expect(plugin).toMatch(/\/packages\/opencode$/);
     const manifest = JSON.parse(readFileSync(join(plugin, "package.json"), "utf8"));
     expect(existsSync(join(plugin, manifest.exports["./server"]))).toBe(true);
   });
