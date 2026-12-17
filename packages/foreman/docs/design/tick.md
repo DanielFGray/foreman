@@ -24,7 +24,9 @@ on that fiber and the tick moves on to the rest of the plan; it never waits
 for a proof. The fiber hands its verdict back by task id and wakes the loop.
 A later tick that lands the same task at the same approved commit reads the
 verdict and acts on it: the hold, the return to the author, the completion.
-While a project's fiber runs, no other landing of that project starts. A
+While a project's fiber runs, no other landing of that project starts and
+none of its check blocks run: they share the project's proving ground. The
+proof's verification takes a heavy-queue slot. A
 verdict for another commit, or for a task the plan no longer lands, is
 dropped; the proof applies by compare-and-swap, so work that went in
 unread is found in the target by the next landing. The queue, proof and

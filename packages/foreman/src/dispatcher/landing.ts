@@ -22,13 +22,14 @@ import { readCommandKinds } from "../command-kinds-file.ts";
 import { readPolicy } from "../policy-file.ts";
 import { reuseGreen, reuseMessage } from "../heavy-reuse.ts";
 import { recordHeavyRun } from "../heavy-records.ts";
-import { runtimeDir, withHeavySlot } from "../heavy-queue.ts";
+import type { Launch } from "../heavy.ts";
+import { type HeavyRequest, runtimeDir } from "../heavy-queue.ts";
 import { store, RED_TARGET_LABEL } from "tasks";
 import { fixesRedTarget, type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { outputTail } from "../output-tail.ts";
 import { type Landing, Repository } from "../repository.ts";
-import type { RepositoryError } from "../errors.ts";
+import type { HeavyError, RepositoryError } from "../errors.ts";
 import { landedCommit, routedCommit } from "../lap.ts";
 import { isPublicRemote } from "../forge.ts";
 import { Tracker } from "../tracker.ts";
@@ -458,6 +459,21 @@ export const makeLanding = Effect.gen(function* () {
       return undefined;
     });
 
+  /** A heavy-queue request for a run of `argv` in `cwd`, recorded under `label`. */
+  const heavyRequest = (label: string, argv: ReadonlyArray<string>, cwd: string): HeavyRequest => ({
+    argv,
+    cwd,
+    label,
+    runtime: runtimeDir(),
+    slots: readPolicy(paths.policy).pipe(
+      Effect.map(({ policy }) => policy.heavy.slots),
+      Effect.provideContext(platform),
+      Effect.orElseSucceed(() => 1),
+    ),
+    say: (text) => void Effect.runFork(Effect.logInfo(`${label}: ${text}`)),
+    record: (row) => recordHeavyRun(row).pipe(Effect.provide(store)),
+  });
+
   /**
    * The verdict of proving `commit` for a task, or undefined while it is not
    * in yet.
@@ -475,7 +491,7 @@ export const makeLanding = Effect.gen(function* () {
     task: Item,
     project: Project,
     commit: string,
-    prove: Effect.Effect<Landing, RepositoryError>,
+    prove: Effect.Effect<Landing, RepositoryError | HeavyError>,
   ) =>
     Effect.gen(function* () {
       const { fibers, results } = dispatcherState.proofs;
@@ -605,32 +621,47 @@ export const makeLanding = Effect.gen(function* () {
       const knownRed =
         recorded !== undefined && (yield* redFixOpen(project.name)) ? recorded : undefined;
 
-      const prove = repository.merge(
-        project.directory,
-        labelFor(task.id),
-        approved,
-        project.verify,
-        verifyIn(paths.checkouts, project.name),
-        `Merge ${labelFor(task.id)}: ${task.title}`,
-        how,
-        (proving) =>
-          project.verify === undefined
-            ? Effect.succeed(false)
-            : reuseGreen({ argv: [project.verify], cwd: proving, label: `${task.id} land` }).pipe(
-                Effect.provide(store),
-                Effect.provideService(Repository, repository),
-                Effect.tap((reused) =>
-                  reused === undefined
-                    ? Effect.void
-                    : Effect.logInfo(`${task.id}: ${reuseMessage(reused)}`),
+      const prove = (launch?: Launch) =>
+        repository.merge(
+          project.directory,
+          labelFor(task.id),
+          approved,
+          project.verify,
+          verifyIn(paths.checkouts, project.name),
+          `Merge ${labelFor(task.id)}: ${task.title}`,
+          how,
+          (proving) =>
+            project.verify === undefined
+              ? Effect.succeed(false)
+              : reuseGreen({ argv: [project.verify], cwd: proving, label: `${task.id} land` }).pipe(
+                  Effect.provide(store),
+                  Effect.provideService(Repository, repository),
+                  Effect.tap((reused) =>
+                    reused === undefined
+                      ? Effect.void
+                      : Effect.logInfo(`${task.id}: ${reuseMessage(reused)}`),
+                  ),
+                  Effect.map((reused) => reused !== undefined),
+                  Effect.orElseSucceed(() => false),
                 ),
-                Effect.map((reused) => reused !== undefined),
-                Effect.orElseSucceed(() => false),
-              ),
-        knownRed,
-        inspected,
-      );
-      const result = yield* proofOf(task, project, approved, prove);
+          knownRed,
+          inspected,
+          launch,
+        );
+      // The proof's verification takes its turn in the machine's heavy queue
+      // like every other heavy run; with no verify command there is nothing
+      // heavy to run.
+      const proof =
+        project.verify === undefined
+          ? prove()
+          : repository
+              .heavy(
+                heavyRequest(`${task.id} land`, [project.verify], project.directory),
+                prove,
+                (landing) => (landing._tag === "Merged" || landing._tag === "Present" ? 0 : 1),
+              )
+              .pipe(Effect.provideService(Repository, repository));
+      const result = yield* proofOf(task, project, approved, proof);
       // The project's proving fiber is still at work, on this task or another.
       // The tick moves on and reads the verdict when it arrives.
       if (result === undefined) return;
@@ -819,22 +850,14 @@ export const makeLanding = Effect.gen(function* () {
         );
       }
 
+      // The proving ground is the proof's while its fiber runs: a check would
+      // reset the tree the proof is verifying. The check runs on a later tick.
+      if (yield* FiberMap.has(dispatcherState.proofs.fibers, project.name)) return;
+
       const proving = verifyIn(paths.checkouts, project.name);
       const result = yield* block.heavy === true
-        ? withHeavySlot(
-            {
-              argv: ["sh", "-c", command],
-              cwd: project.directory,
-              label: `${task.id} ${block.id}`,
-              runtime: runtimeDir(),
-              slots: readPolicy(paths.policy).pipe(
-                Effect.map(({ policy }) => policy.heavy.slots),
-                Effect.provideContext(platform),
-                Effect.orElseSucceed(() => 1),
-              ),
-              say: (text) => void Effect.runFork(Effect.logInfo(`${task.id}: ${text}`)),
-              record: (row) => recordHeavyRun(row).pipe(Effect.provide(store)),
-            },
+        ? repository.heavy(
+            heavyRequest(`${task.id} ${block.id}`, ["sh", "-c", command], project.directory),
             (launch) => repository.check(project.directory, tip, base, command, proving, launch),
             (checked) => (checked._tag === "Passed" ? 0 : 1),
           )

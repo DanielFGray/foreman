@@ -227,8 +227,9 @@ export const makeSettle = Effect.gen(function* () {
       { discard: true },
     );
 
-    // One at a time, after the landings: a command and a landing share the
-    // project's proving ground.
+    // After the landings, one at a time. A command and a proof share the
+    // project's proving ground, so a command waits while the project's proving
+    // fiber runs (`runCheck`).
     yield* Effect.forEach(current.checks, ({ task, block }) => runCheck(task, block), {
       discard: true,
     });

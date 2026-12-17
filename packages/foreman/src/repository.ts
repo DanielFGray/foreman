@@ -14,6 +14,7 @@ import {
 } from "effect";
 import { RepositoryError } from "./errors.ts";
 import { taskOfBranch, type Launch } from "./heavy.ts";
+import { withHeavySlot } from "./heavy-queue.ts";
 import { projectOf } from "./projects.ts";
 
 /** The namespace `labelFor` puts every branch foreman authors under. */
@@ -686,10 +687,11 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      *
      * A ground that will not reset is remade too. The usual cause is an
      * `index.lock` left by a git that was killed there, by a restart of the
-     * process mid-proof or by a test suite under verify. Nothing but a
-     * landing works in the ground, and a landing runs one at a time, so the lock
-     * is stale, and holding instead would hold every landing until someone
-     * looked.
+     * process mid-proof or by a test suite under verify. Only a
+     * project's proving fiber and its checks work in the ground, and they take
+     * turns (a check waits while the fiber runs), so a lock found at reset
+     * belongs to a git that is gone, and holding instead would hold every
+     * landing until someone looked.
      */
     const gitGround = (proving: string, directory: string, base: string) =>
       Effect.gen(function* () {
@@ -738,6 +740,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       message: string,
       how: How,
       reuse?: Reuse,
+      launch?: Launch,
     ): Effect.Effect<Proof, RepositoryError> =>
       Effect.gen(function* () {
         const ready = yield* gitGround(proving, directory, base);
@@ -790,7 +793,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           proving,
           verify,
           gitGround(proving, directory, base),
-          undefined,
+          launch,
           reuse,
         );
         switch (judged._tag) {
@@ -965,6 +968,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         reuse?: Reuse,
         red?: string,
         inspected?: { readonly target: string; readonly base: string },
+        launch?: Launch,
       ): Effect.Effect<Landing, RepositoryError> =>
         Effect.gen(function* () {
           const ref = `refs/heads/${target}`;
@@ -996,6 +1000,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             message,
             how,
             reuse,
+            launch,
           );
           if (proof._tag !== "Proven") return proof;
 
@@ -1935,6 +1940,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         reuse?: Reuse,
         red?: string,
         inspected?: { readonly target: string; readonly base: string },
+        launch?: Launch,
       ): Effect.Effect<Landing, RepositoryError> =>
         Effect.gen(function* () {
           // A branch-mode task has its branch out in this checkout. Landing it
@@ -1979,6 +1985,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             reuse,
             red,
             inspected,
+            launch,
           );
         }),
 
@@ -2100,6 +2107,13 @@ export class Repository extends Context.Service<Repository>()("Repository", {
 
       treeOf,
       heavyFacts,
+
+      /**
+       * Runs `body` holding a slot of the machine's heavy queue
+       * (`withHeavySlot`). It is a method of the repository so a test world
+       * can answer it without a queue on disk.
+       */
+      heavy: withHeavySlot,
     } as const;
   }),
 }) {

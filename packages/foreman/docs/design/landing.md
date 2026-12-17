@@ -6,7 +6,9 @@ A local landing is proved on a disposable worktree before it is applied. Each
 project has one proving fiber. The tick reads its results; it does not run
 proofs or wait for a running proof. This lets the tick keep dispatching while a
 project's verification runs. Project fibers do not prove at the same time: each
-proof takes its turn through the machine's heavy queue.
+proof's verification takes a slot of the machine's heavy queue
+(`Repository.heavy`). A project's check blocks wait while its proving fiber
+runs, because both use the project's one proving ground.
 
 ## Batches
 
@@ -134,7 +136,8 @@ in `AGENTS.md` (Traps). A gate block still runs without operator approval.
 This design takes precedence over the tick-owned proof rule in
 `AGENTS.md` (Traps), `docs/design/reactive-dispatcher.md`,
 `docs/design/front-ends.md`, `docs/command-blocks.md`, and
-`docs/pipeline-engine.md`. Those records still describe the current behavior.
+`docs/pipeline-engine.md`. Those records still describe the tick as the one
+fiber that proves; the proof now runs on the project's proving fiber.
 
 `docs/command-blocks.md` also assumes every landing has a review and runs
 only the approved commit's gate. For local landings, the target's gate rule
