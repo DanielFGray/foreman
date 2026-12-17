@@ -8760,23 +8760,24 @@ describe("the work queue and fallback", () => {
     Effect.gen(function* () {
       // An author followed by a lint gate, so this task starts three work blocks
       // from the end of its pipeline; the worktree example starts two.
-      const linted = EXAMPLE_PIPELINES.worktree.nodes.flatMap((node): ReadonlyArray<PipelineNode> =>
-        node.kind === "agent" && node.id === "author"
-          ? [
-              { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
-              { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
-              {
-                kind: "command",
-                id: "lint",
-                of: "check",
-                set: { command: "bun run lint" },
-                exits: [
-                  { id: "passed", name: "passed", to: "review-gate" },
-                  { id: "failed", name: "failed", to: "queue", fails: "author" },
-                ],
-              },
-            ]
-          : [node],
+      const linted = EXAMPLE_PIPELINES.worktree.nodes.flatMap(
+        (node): ReadonlyArray<PipelineNode> =>
+          node.kind === "agent" && node.id === "author"
+            ? [
+                { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+                { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
+                {
+                  kind: "command",
+                  id: "lint",
+                  of: "check",
+                  set: { command: "bun run lint" },
+                  exits: [
+                    { id: "passed", name: "passed", to: "review-gate" },
+                    { id: "failed", name: "failed", to: "queue", fails: "author" },
+                  ],
+                },
+              ]
+            : [node],
       );
       writeFileSync(
         join(policies, "pipelines.json"),
