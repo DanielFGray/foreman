@@ -22,14 +22,13 @@ import { readCommandKinds } from "../command-kinds-file.ts";
 import { readPolicy } from "../policy-file.ts";
 import { reuseGreen, reuseMessage } from "../heavy-reuse.ts";
 import { recordHeavyRun } from "../heavy-records.ts";
-import type { Launch } from "../heavy.ts";
 import { type HeavyRequest, runtimeDir } from "../heavy-queue.ts";
 import { store, RED_TARGET_LABEL } from "tasks";
 import { fixesRedTarget, type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { outputTail } from "../output-tail.ts";
-import { type Landing, Repository } from "../repository.ts";
-import type { HeavyError, RepositoryError } from "../errors.ts";
+import { type Landing, Repository, type Verifying } from "../repository.ts";
+import { HeavyError, RepositoryError } from "../errors.ts";
 import { landedCommit, routedCommit } from "../lap.ts";
 import { isPublicRemote } from "../forge.ts";
 import { Tracker } from "../tracker.ts";
@@ -491,7 +490,7 @@ export const makeLanding = Effect.gen(function* () {
     task: Item,
     project: Project,
     commit: string,
-    prove: Effect.Effect<Landing, RepositoryError | HeavyError>,
+    prove: Effect.Effect<Landing, RepositoryError>,
   ) =>
     Effect.gen(function* () {
       const { fibers, results } = dispatcherState.proofs;
@@ -621,46 +620,53 @@ export const makeLanding = Effect.gen(function* () {
       const knownRed =
         recorded !== undefined && (yield* redFixOpen(project.name)) ? recorded : undefined;
 
-      const prove = (launch?: Launch) =>
-        repository.merge(
-          project.directory,
-          labelFor(task.id),
-          approved,
-          project.verify,
-          verifyIn(paths.checkouts, project.name),
-          `Merge ${labelFor(task.id)}: ${task.title}`,
-          how,
-          (proving) =>
-            project.verify === undefined
-              ? Effect.succeed(false)
-              : reuseGreen({ argv: [project.verify], cwd: proving, label: `${task.id} land` }).pipe(
-                  Effect.provide(store),
-                  Effect.provideService(Repository, repository),
-                  Effect.tap((reused) =>
-                    reused === undefined
-                      ? Effect.void
-                      : Effect.logInfo(`${task.id}: ${reuseMessage(reused)}`),
-                  ),
-                  Effect.map((reused) => reused !== undefined),
-                  Effect.orElseSucceed(() => false),
-                ),
-          knownRed,
-          inspected,
-          launch,
-        );
-      // The proof's verification takes its turn in the machine's heavy queue
-      // like every other heavy run; with no verify command there is nothing
-      // heavy to run.
-      const proof =
+      // Only the verification runs take a slot of the machine's heavy queue,
+      // so a landing that ends before it verifies (the target has the commit,
+      // a conflict, a target known red) takes none and records no heavy run.
+      const verifying: Verifying | undefined =
         project.verify === undefined
-          ? prove()
-          : repository
-              .heavy(
-                heavyRequest(`${task.id} land`, [project.verify], project.directory),
-                prove,
-                (landing) => (landing._tag === "Merged" || landing._tag === "Present" ? 0 : 1),
-              )
-              .pipe(Effect.provideService(Repository, repository));
+          ? undefined
+          : (body) =>
+              repository
+                .heavy(
+                  heavyRequest(`${task.id} land`, [project.verify!], project.directory),
+                  body,
+                  (judged) => (judged._tag === "Passed" ? 0 : 1),
+                )
+                .pipe(
+                  Effect.provideService(Repository, repository),
+                  Effect.mapError((error) =>
+                    error instanceof HeavyError
+                      ? new RepositoryError({ directory: project.directory, detail: error.detail })
+                      : error,
+                  ),
+                );
+      const proof = repository.merge(
+        project.directory,
+        labelFor(task.id),
+        approved,
+        project.verify,
+        verifyIn(paths.checkouts, project.name),
+        `Merge ${labelFor(task.id)}: ${task.title}`,
+        how,
+        (proving) =>
+          project.verify === undefined
+            ? Effect.succeed(false)
+            : reuseGreen({ argv: [project.verify], cwd: proving, label: `${task.id} land` }).pipe(
+                Effect.provide(store),
+                Effect.provideService(Repository, repository),
+                Effect.tap((reused) =>
+                  reused === undefined
+                    ? Effect.void
+                    : Effect.logInfo(`${task.id}: ${reuseMessage(reused)}`),
+                ),
+                Effect.map((reused) => reused !== undefined),
+                Effect.orElseSucceed(() => false),
+              ),
+        knownRed,
+        inspected,
+        verifying,
+      );
       const result = yield* proofOf(task, project, approved, proof);
       // The project's proving fiber is still at work, on this task or another.
       // The tick moves on and reads the verdict when it arrives.

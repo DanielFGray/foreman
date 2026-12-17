@@ -62,6 +62,7 @@ import {
   type Checked,
   type Hold,
   type Landing,
+  type Verifying,
 } from "./repository.ts";
 import type { Ending, NewRunInput, Role, RunRecord } from "tasks";
 import { authoredBy, reviewFailedBy } from "./lap.ts";
@@ -340,6 +341,8 @@ class World {
   readonly checkBases: string[] = [];
   /** While set, `Repository.merge` waits for it before answering: a proof that is still running. */
   proofGate: Deferred.Deferred<void> | undefined = undefined;
+  /** How many runs took a heavy slot. */
+  heavyRuns = 0;
   /** The commit of every `Repository.merge` call that began, in order. */
   readonly proofsStarted: string[] = [];
   /** The commit message each landing passed to `Repository.merge`. */
@@ -765,6 +768,8 @@ class World {
       _how?: unknown,
       _reuse?: unknown,
       red?: string,
+      _inspected?: unknown,
+      verifying?: Verifying,
     ) =>
       Effect.sync(() => void this.proofsStarted.push(commit)).pipe(
         Effect.andThen(this.proofGate === undefined ? Effect.void : Deferred.await(this.proofGate)),
@@ -792,6 +797,14 @@ class World {
             return answer;
           }),
         ),
+        // As the real merge: only a landing that got as far as verifying takes
+        // the heavy slot.
+        Effect.tap((answer) =>
+          verifying !== undefined &&
+          (answer._tag === "Merged" || answer._tag === "Broke" || answer._tag === "Red")
+            ? verifying(() => Effect.succeed({ _tag: "Passed" } as const))
+            : Effect.void,
+        ),
       ),
     check: (_directory: string, commit: string, base: string, command: string) =>
       this.write("repository.check", () => {
@@ -814,7 +827,10 @@ class World {
         return true;
       }),
     // No queue on disk: a heavy run starts at once, with no wrapper.
-    heavy: ((_request, body) => body({ env: {}, wrap: (argv) => argv })) as typeof withHeavySlot,
+    heavy: ((_request, body) => {
+      this.heavyRuns += 1;
+      return body({ env: {}, wrap: (argv) => argv });
+    }) as typeof withHeavySlot,
     treeOf: () => Effect.succeed(undefined),
     heavyFacts: () => Effect.succeed({ project: null, task: null, prefix: null }),
     addWorktree: () => Effect.die("unused"),
@@ -3326,8 +3342,32 @@ describe("a project's proving fiber", () => {
           // The first verdict was forgotten, so the landing proved again.
           expect(world.proofsStarted).toEqual(["c1", "c1"]);
         }),
-      ).pipe(Effect.provide(layerFor(world)));
+      ).pipe(
+        Effect.provide(layerFor(world)),
+        Effect.ensuring(Effect.sync(() => writeFileSync(policyFile, policy))),
+      );
     }),
+  );
+
+  it.live(
+    "a landing held at a red target takes no heavy slot, and one that verifies takes one",
+    () =>
+      Effect.gen(function* () {
+        usePolicy({ slots: 1, fallback: 0 });
+        const world = worldWith(["ts-red", "c1"]);
+        world.movedTips.set("main", "t1");
+        world.landing = { _tag: "Red", base: "t1", target: "broken", merged: "broken" };
+
+        yield* Dispatcher.use((dispatcher) =>
+          Effect.gen(function* () {
+            // The first proof verified and found the target red; the next ticks
+            // wait on the recorded red tip without proving.
+            for (let tick = 0; tick < 5; tick++) yield* dispatcher.tick;
+            expect(world.proofsStarted.length).toBeGreaterThan(0);
+            expect(world.heavyRuns).toBe(1);
+          }),
+        ).pipe(Effect.provide(layerFor(world)));
+      }),
   );
 });
 

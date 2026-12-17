@@ -10,7 +10,7 @@ import {
   Ref,
   SubscriptionRef,
 } from "effect";
-import type { HeavyError, RepositoryError } from "../errors.ts";
+import type { RepositoryError } from "../errors.ts";
 import type { Landing } from "../repository.ts";
 import { checkoutRepos } from "../github-tracker.ts";
 import { Fleet } from "../fleet.ts";
@@ -41,7 +41,7 @@ export interface RedTarget {
  */
 export interface Proved {
   readonly commit: string;
-  readonly exit: Exit.Exit<Landing, RepositoryError | HeavyError>;
+  readonly exit: Exit.Exit<Landing, RepositoryError>;
 }
 
 /**
