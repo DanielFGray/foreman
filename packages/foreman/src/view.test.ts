@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest";
+import { describe, expect, it, test } from "@effect/vitest";
 import { spendsAccount, spendsName, type Spends } from "./account.ts";
 import type { Active, FleetState, Held, Provider } from "./dispatcher/index.ts";
 import type { Usage } from "./quota.ts";
@@ -26,9 +26,7 @@ import {
 } from "./published.ts";
 import { Published, type DispatcherStatus } from "./published-schema.ts";
 import { BunServices } from "@effect/platform-bun";
-import { DateTime, Effect, Option, Schema as S } from "effect";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { DateTime, Effect, FileSystem, Option, Schema as S } from "effect";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const task = (id: string, status: TaskStatus, labels: ReadonlyArray<string>): Item => ({
@@ -947,20 +945,19 @@ describe("publishedOf", () => {
     );
   });
 
-  test("replaces the file whole, leaving no temporary beside it", async () => {
-    const folder = await mkdtemp(`${tmpdir()}/published-`);
-    const path = `${folder}/state.json`;
-    const write = (dispatcher: Option.Option<DispatcherStatus>) =>
-      Effect.runPromise(
-        writePublished(path, publishedOf(state, dispatcher)).pipe(
-          Effect.provide(BunServices.layer),
-        ),
-      );
-    await write(Option.some({ state: "running" }));
-    await write(Option.none());
-    expect(JSON.parse(await readFile(path, "utf8")).dispatcher).toBeNull();
-    expect(await readdir(folder)).toEqual(["state.json"]);
-  });
+  it.live("replaces the file whole, leaving no temporary beside it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const folder = yield* fs.makeTempDirectoryScoped({ prefix: "published-" });
+      const path = `${folder}/state.json`;
+      const write = (dispatcher: Option.Option<DispatcherStatus>) =>
+        writePublished(path, publishedOf(state, dispatcher));
+      yield* write(Option.some({ state: "running" }));
+      yield* write(Option.none());
+      expect(JSON.parse(yield* fs.readFileString(path)).dispatcher).toBeNull();
+      expect(yield* fs.readDirectory(folder)).toEqual(["state.json"]);
+    }).pipe(Effect.provide(BunServices.layer)),
+  );
 });
 
 describe("pull requests and projects in the published reading", () => {

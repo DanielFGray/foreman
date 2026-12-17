@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@effect/vitest";
+import { describe, expect, it, test } from "@effect/vitest";
 import { spendsUnder } from "./scratch-store.ts";
 import { Effect, Option } from "effect";
 import type { Ladder } from "./ladder.ts";
@@ -334,20 +334,20 @@ describe("queueFrom", () => {
 });
 
 describe("queueEntriesOf", () => {
-  test("keeps a failed lookup as unreadable and the other entries readable", async () => {
-    const entries = await Effect.runPromise(
-      queueEntriesOf(["a", "b", "c"], (id) =>
+  it.live("keeps a failed lookup as unreadable and the other entries readable", () =>
+    Effect.gen(function* () {
+      const entries = yield* queueEntriesOf(["a", "b", "c"], (id) =>
         id === "b"
           ? Effect.fail(new TrackerError({ command: "show b", detail: "tracker unreachable" }))
           : Effect.succeed(id === "a" ? Option.some(task("a", "x", 1)) : Option.none<Item>()),
-      ),
-    );
-    expect(entries.map((entry) => [entry.id, Option.isSome(entry.item), entry.unreadable])).toEqual(
-      [
+      );
+      expect(
+        entries.map((entry) => [entry.id, Option.isSome(entry.item), entry.unreadable]),
+      ).toEqual([
         ["a", true, undefined],
         ["b", false, "TrackerError: show b: tracker unreachable"],
         ["c", false, undefined],
-      ],
-    );
-  });
+      ]);
+    }),
+  );
 });
