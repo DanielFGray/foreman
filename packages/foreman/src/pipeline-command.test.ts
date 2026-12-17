@@ -534,7 +534,7 @@ describe("foreman pipeline prompt and instructions", () => {
 
   test("instructions prints the text foreman ships until the operator writes their own, which the prompt then carries", async () => {
     expect(await printed("instructions", "author")).toBe(
-      readFileSync(join(import.meta.dir, "..", "prompts", "author.md"), "utf8"),
+      readFileSync(join(import.meta.dirname, "..", "prompts", "author.md"), "utf8"),
     );
     await run("instructions", "author", "Work on {{ task }} alone.");
     expect(readFileSync(own, "utf8")).toBe("Work on {{ task }} alone.");

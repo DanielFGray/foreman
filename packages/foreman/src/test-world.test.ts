@@ -164,7 +164,7 @@ describe("a machine without docker or hc", () => {
       symlinkSync(process.execPath, join(bin, "bun"));
       const script = `
         const { Effect } = await import("effect");
-        const { openWorld, closeWorld } = await import(${JSON.stringify(join(import.meta.dir, "test-world.ts"))});
+        const { openWorld, closeWorld } = await import(${JSON.stringify(join(import.meta.dirname, "test-world.ts"))});
         const world = openWorld();
         const problems = await Effect.runPromise(closeWorld(world));
         console.log(JSON.stringify({ volumesBefore: world.volumesBefore === null, problems, scratch: world.scratch, exists: require("node:fs").existsSync(world.scratch) }));

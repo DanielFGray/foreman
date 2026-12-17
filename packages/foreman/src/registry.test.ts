@@ -21,7 +21,7 @@ import { accountsOf, seatsOn } from "./ladder.ts";
 import { spendsName } from "./account.ts";
 import { withStore } from "./scratch-store.ts";
 
-const rig = readFileSync(join(import.meta.dir, "..", "e2e", "registry.sql"), "utf8");
+const rig = readFileSync(join(import.meta.dirname, "..", "e2e", "registry.sql"), "utf8");
 
 describe("the registry ladder", () => {
   test("a seat spends the account its harness's login holds, whatever the model's catalog provider", () =>

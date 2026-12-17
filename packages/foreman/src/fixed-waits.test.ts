@@ -28,7 +28,7 @@ const MARKER = /fixed wait:/;
 
 const roots = ["foreman/src", "foreman-plugins/src", "foreman-plugins/plugins", "foreman-ui/test"];
 const hits = async () => {
-  const packages = join(import.meta.dir, "..", "..");
+  const packages = join(import.meta.dirname, "..", "..");
   const found: Array<string> = [];
   for (const root of roots) {
     for await (const path of new Bun.Glob("**/*.test.{ts,tsx,js}").scan(join(packages, root))) {

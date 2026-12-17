@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Settings, settingsLayer } from "./config.ts";
 import { Paths } from "./paths.ts";
 
-const repoRoot = join(import.meta.dir, "..");
+const repoRoot = join(import.meta.dirname, "..");
 
 const loadPollInterval = () =>
   Effect.gen(function* () {

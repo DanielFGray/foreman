@@ -54,7 +54,7 @@ const BOUNDARIES: ReadonlyArray<Boundary> = [
   },
 ];
 
-const root = join(import.meta.dir, "..");
+const root = join(import.meta.dirname, "..");
 const COMMENT = /^\s*(?:\/\/|\*|\/\*)/;
 
 const sources = async () => {

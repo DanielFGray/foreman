@@ -143,7 +143,7 @@ const skill = Flag.Boolean("skill").pipe(
 );
 
 const printSkill = FileSystem.FileSystem.pipe(
-  Effect.flatMap((fs) => fs.readFileString(`${import.meta.dir}/skill.md`)),
+  Effect.flatMap((fs) => fs.readFileString(`${import.meta.dirname}/skill.md`)),
   Effect.flatMap(Console.log),
 );
 

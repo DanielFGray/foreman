@@ -12,7 +12,7 @@ describe("ui-contract browser bundle", () => {
     const outdir = mkdtempSync(join(tmpdir(), "ui-contract-"));
     try {
       const result = await Bun.build({
-        entrypoints: [join(import.meta.dir, "ui-contract.ts")],
+        entrypoints: [join(import.meta.dirname, "ui-contract.ts")],
         target: "browser",
         outdir,
       });

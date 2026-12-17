@@ -12,7 +12,7 @@ describe("pipeline modules browser bundle", () => {
   afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
   test("Bun.build for the browser has no node: or bun: import and no warning", async () => {
-    const here = import.meta.dir;
+    const here = import.meta.dirname;
     const entry = join(folder, "entry.ts");
     writeFileSync(
       entry,

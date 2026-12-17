@@ -22,7 +22,7 @@ describe("foreman serve's host restart", () => {
   test("keeps serving through a mod-only commit, publishes setup failure, retries, and exits after setup passes", async () => {
     const root = await mkdtemp(join(tmpdir(), "foreman-host-process-"));
     scratch.push(root);
-    const sourcePackage = join(import.meta.dir, "..");
+    const sourcePackage = join(import.meta.dirname, "..");
     const packageDirectory = join(root, "packages", "foreman");
     const configDirectory = join(root, "config");
     const stateDirectory = join(root, "state");

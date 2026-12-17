@@ -10,7 +10,7 @@ import { readLadder, readModels, readReviewers, readRows, removeReviewer } from 
 import { reviewersCommand } from "./reviewers-command.ts";
 import { withStore } from "./scratch-store.ts";
 
-const rig = readFileSync(join(import.meta.dir, "..", "e2e", "registry.sql"), "utf8");
+const rig = readFileSync(join(import.meta.dirname, "..", "e2e", "registry.sql"), "utf8");
 
 /** What a command prints, parsed as JSON. */
 const printed = <E, R>(command: Effect.Effect<void, E, R>) =>

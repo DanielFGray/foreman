@@ -5,7 +5,7 @@ import { Effect, Layer, Option } from "effect";
 import { LadderBoard } from "./ladder-board.ts";
 import { scratchStore, seed, testLoginsLayer } from "./scratch-store.ts";
 
-const rig = readFileSync(join(import.meta.dir, "..", "e2e", "registry.sql"), "utf8");
+const rig = readFileSync(join(import.meta.dirname, "..", "e2e", "registry.sql"), "utf8");
 
 const store = scratchStore();
 beforeAll(() => Effect.runPromise(seed(rig).pipe(Effect.provide(store.layer))));

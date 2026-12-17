@@ -501,7 +501,7 @@ describe("the instructions foreman ships for agent blocks", () => {
 
   for (const name of shipped) {
     test(`${name}.md names no exit`, () => {
-      const text = readFileSync(join(import.meta.dir, "..", "prompts", `${name}.md`), "utf8");
+      const text = readFileSync(join(import.meta.dirname, "..", "prompts", `${name}.md`), "utf8");
       expect(text).not.toContain("foreman exit");
       for (const exit of exitNames) expect(text).not.toContain(`\`${exit}\``);
     });
