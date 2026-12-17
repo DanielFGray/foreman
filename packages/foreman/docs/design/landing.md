@@ -48,10 +48,13 @@ the fix task is unfinished, ordinary landings hold without another proof.
 Moving the target or closing the fix task clears the hold. The next proof
 can establish whether the target is still red.
 
-When the target passes alone, foreman splits the batch and proves its halves to
-find the longest passing prefix. That prefix lands. The first failing branch
-returns to its author with that branch's output. A `target:red` task remains a
-single-task batch and returns to its author if its merged tree remains red.
+When the target passes alone, foreman bisects the batch to identify a failing
+branch. It removes that branch, proves the remaining branches together, and
+lands them if they pass. The failing branch returns to its author with its
+output. If the reduced batch still fails, it holds: the failure is an
+interaction or more than one branch, so foreman does not blame one branch.
+A `target:red` task remains a single-task batch and returns to its author if
+its merged tree remains red.
 
 ## The target's gate
 
