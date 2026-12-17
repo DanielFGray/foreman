@@ -980,6 +980,29 @@ const watch = Command.make("watch", { id, json, interval }, (args) =>
   ),
 );
 
+const submit = Command.make(
+  "submit",
+  {
+    branch: Argument.String("branch"),
+    task: Flag.String("task").pipe(Flag.withDescription("Use an existing task"), Flag.optional),
+    review: Flag.Boolean("review").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Send the patch through review before landing"),
+    ),
+  },
+  (args) =>
+    Effect.gen(function* () {
+      const dispatcher = yield* Dispatcher;
+      const id = yield* dispatcher.submit(
+        process.cwd(),
+        args.branch,
+        Option.getOrUndefined(args.task),
+        args.review ? "review" : "land",
+      );
+      yield* Console.log(id);
+    }),
+).pipe(Command.withDescription("Submit a local branch for landing, with optional review"));
+
 /**
  * Every one-shot command, each given the services it reads. Provided per
  * command rather than around the whole program, so `foreman --skill` and the
@@ -993,6 +1016,7 @@ export const subcommands = <E>(services: Services<E>) => [
   Command.provide(wall, services),
   Command.provide(usage, services),
   Command.provide(dispatch, services),
+  Command.provide(submit, services),
   Command.provide(add, services),
   Command.provide(prompt, services),
   Command.provide(wait, services),

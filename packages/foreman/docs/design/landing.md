@@ -149,8 +149,18 @@ and the default review in `docs/task-and-run-machines.md`.
 `foreman submit <branch>` records an author run and puts the branch into the
 landing queue without review. `--review` opts in to review. This is the path
 for work from a person or an agent session outside the fleet to enter the same
-pipeline. The coordinator submits branches instead of committing them to the
-target by hand.
+pipeline. Run it from the registered repository or one of its linked worktrees. Use
+`--task <id>` to take on an existing open or proposed task. Without it,
+Foreman files a task. Foreman copies the submitted commit to `foreman/<id>`
+and records the local landing target as its upstream. The source branch stays
+available for the author to edit.
+
+The closed author run records the submitted commit and its commit range. Its
+rung is empty, so a return charges no model and the reviewer can use any
+eligible seat. The route keeps its command checks and landing gates. If the
+review, a check or landing returns the patch, Foreman parks it with the
+findings. Submit an updated branch with the same task id, or use
+`foreman intervene` to give the patch to a fleet author.
 
 An approved task remains at its land step while its batch waits or proves. A
 successful landing completes it or continues its pipeline after the land step.

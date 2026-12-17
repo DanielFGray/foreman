@@ -902,6 +902,7 @@ class World {
     committedChanges: () => Effect.succeed(""),
     fileDiff: () => Effect.succeed(""),
     // The operator's branch is `main`; `checkedOut` holds a task's branch out.
+    submitBranch: () => Effect.die("this fixture does not submit branches"),
     checkedOut: () => Effect.sync(() => this.checkedOut ?? "main"),
   };
 

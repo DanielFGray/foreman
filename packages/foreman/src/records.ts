@@ -241,6 +241,7 @@ export class Records extends Context.Service<Records>()("Records", {
               });
             if (row.check !== undefined) yield* runs.recordCheck(row.check);
             if (row.landing !== undefined) yield* runs.recordLanding(row.landing);
+            if (row.submission !== undefined) yield* runs.recordSubmission(row.submission);
             if (row.verdict !== undefined) yield* runs.recordVerdict(row.verdict);
             for (const rung of row.charges) yield* runs.charge(task, rung);
             if (row.park !== undefined) yield* runs.park(task, row.park);
@@ -248,7 +249,14 @@ export class Records extends Context.Service<Records>()("Records", {
             if (row.land !== undefined) yield* runs.landAuthorRun(task, row.land === "answered");
             for (const line of row.feed) yield* runs.recordEvent({ ...line, task, project });
             if (row.move === "complete") yield* tracker.complete(task);
-            if (row.move === "claim") yield* tracker.claim(task);
+            if (row.move === "claim") {
+              if (row.submission !== undefined) {
+                const item = yield* tracker.lookup(task);
+                if (Option.exists(item, (found) => found.status === "proposed"))
+                  yield* tracker.reopen(task);
+              }
+              yield* tracker.claim(task);
+            }
             if (row.move === "reopen") yield* tracker.reopen(task);
             if (row.clearPark !== undefined) yield* runs.unpark(task);
           }).pipe(Effect.asVoid),
