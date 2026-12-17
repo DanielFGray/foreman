@@ -812,6 +812,87 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       });
 
     /**
+     * Proves a set of task branches on one tree. Each merge commit is retained
+     * so the caller can settle and record every task after the final tree lands.
+     */
+    const gitProveBatch = (
+      proving: string,
+      directory: string,
+      branches: ReadonlyArray<LandingBranch>,
+      verify: string | undefined,
+      base: string,
+      reuse?: Reuse,
+      verifying?: Verifying,
+    ): Effect.Effect<BatchProof, RepositoryError> =>
+      Effect.gen(function* () {
+        const ready = yield* gitGround(proving, directory, base);
+        if (ready) return { _tag: "Failed", landing: ready } as const;
+        const commits: Array<{
+          readonly task: string;
+          readonly commit: string;
+          readonly base: string;
+        }> = [];
+        for (const branch of branches) {
+          const previous = yield* gitOutput(proving, "rev-parse", "HEAD");
+          if (
+            branch.how === "fast-forward" &&
+            !(yield* contains(proving, previous, branch.commit))
+          ) {
+            return {
+              _tag: "Failed",
+              landing: {
+                _tag: "Rejected",
+                detail: `the trunk moved after the branch was cut, so ${branch.branch} does not fast-forward onto ${previous}`,
+              },
+            } as const;
+          }
+          const merged = yield* branch.how === "fast-forward"
+            ? git(proving, "merge", "--ff-only", branch.branch)
+            : git(proving, "merge", "--no-ff", "-m", branch.message, branch.branch);
+          if (merged.exitCode !== 0) {
+            const conflicts = yield* lines(proving, "ls-files", "--unmerged").pipe(
+              Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+            );
+            const detail =
+              merged.stderr.trim() || merged.stdout.trim() || `git merge exited ${merged.exitCode}`;
+            return {
+              _tag: "Failed",
+              landing:
+                conflicts.length > 0 ? { _tag: "Rejected", detail } : { _tag: "Held", detail },
+            } as const;
+          }
+          commits.push({
+            task: branch.task,
+            base: previous,
+            commit: yield* gitOutput(proving, "rev-parse", "HEAD"),
+          });
+        }
+
+        if (!verify) return { _tag: "Passed", commits, verified: false } as const;
+        const installed = yield* prepare(proving);
+        if (installed) return { _tag: "Failed", landing: installed } as const;
+        const reused = reuse !== undefined && (yield* reuse(proving));
+        const judged = reused
+          ? ({ _tag: "Passed" } as const)
+          : yield* (verifying ?? ((body) => body()))((launch) =>
+              judge(proving, verify, gitGround(proving, directory, base), launch),
+            );
+        switch (judged._tag) {
+          case "Passed":
+            return { _tag: "Passed", commits, verified: true } as const;
+          case "Failed":
+            return { _tag: "Broke", output: judged.output } as const;
+          case "Red":
+            return {
+              _tag: "Failed",
+              landing: { _tag: "Red", base, merged: judged.merged, target: judged.target },
+            } as const;
+          case "Held":
+            return { _tag: "Failed", landing: judged } as const;
+        }
+      });
+
+    /**
      * What `command` says about the tree the proving ground holds.
      *
      * The verdict is an absolute pass: only a run that passes on the tree
@@ -1042,6 +1123,152 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             base,
             verified: proof.verified,
           } as const;
+        }),
+      mergeBatch: (
+        directory: string,
+        target: string,
+        branches: ReadonlyArray<LandingBranch>,
+        verify: string | undefined,
+        proving: string,
+        reuse?: Reuse,
+        red?: string,
+        inspected?: { readonly target: string; readonly base: string },
+        verifying?: Verifying,
+      ): Effect.Effect<ReadonlyMap<string, Landing>, RepositoryError> =>
+        Effect.gen(function* () {
+          const ref = `refs/heads/${target}`;
+          const where = (yield* worktreeWith(directory, target))?.path;
+          const base = yield* gitOutput(directory, "rev-parse", ref);
+          if (inspected !== undefined && (target !== inspected.target || base !== inspected.base)) {
+            const held: Landing = {
+              _tag: "Held",
+              detail: "the landing target moved after checking protected paths",
+            };
+            return new Map(branches.map(({ task }) => [task, held]));
+          }
+          const present = new Map<string, Landing>();
+          const active: Array<LandingBranch> = [];
+          for (const branch of branches) {
+            if (yield* contains(directory, branch.commit, ref)) {
+              present.set(branch.task, { _tag: "Present" });
+            } else {
+              active.push(branch);
+            }
+          }
+          if (active.length === 0) return present;
+          const answer = (landing: Landing) =>
+            new Map<string, Landing>([
+              ...present,
+              ...active.map(({ task }) => [task, landing] as const),
+            ]);
+          if (where !== undefined) {
+            for (const branch of active) {
+              const editing = yield* collision(where, branch.commit, `${ref}...${branch.commit}`);
+              if (editing) return answer(editing);
+            }
+          }
+          if (base === red) {
+            return answer({ _tag: "StillRed", base });
+          }
+
+          const prove = (part: ReadonlyArray<LandingBranch>) =>
+            gitProveBatch(proving, directory, part, verify, base, reuse, verifying);
+          const initial = yield* prove(active);
+          let accepted = initial;
+          let broken: { readonly task: string; readonly output: string } | undefined;
+
+          if (initial._tag === "Broke") {
+            let suspects = active;
+            while (suspects.length > 1) {
+              const middle = Math.ceil(suspects.length / 2);
+              const left = suspects.slice(0, middle);
+              const tested = yield* prove(left);
+              if (tested._tag === "Broke") suspects = left;
+              else if (tested._tag === "Passed") suspects = suspects.slice(middle);
+              else {
+                return answer(tested.landing);
+              }
+            }
+            const culprit = suspects[0]!;
+            const singleton = yield* prove([culprit]);
+            if (singleton._tag !== "Broke") {
+              const held: Landing = {
+                _tag: "Held",
+                detail: "the failing batch could not be reduced to one failing branch",
+              };
+              return answer(held);
+            }
+            broken = { task: culprit.task, output: singleton.output };
+            const remaining = active.filter(({ task }) => task !== culprit.task);
+            if (remaining.length === 0) {
+              return new Map<string, Landing>([
+                ...present,
+                [culprit.task, { _tag: "Broke", output: singleton.output } as const],
+              ]);
+            }
+            accepted = yield* prove(remaining);
+            if (accepted._tag !== "Passed") {
+              const held: Landing = {
+                _tag: "Held",
+                detail:
+                  "the remaining branches still fail together after isolating one breaking branch",
+              };
+              return answer(held);
+            }
+          }
+
+          if (accepted._tag === "Failed") {
+            return answer(accepted.landing);
+          }
+          if (accepted._tag === "Broke") {
+            const held: Landing = {
+              _tag: "Held",
+              detail: "the landing batch failed verification and could not be separated safely",
+            };
+            return answer(held);
+          }
+
+          const finalCommit = accepted.commits.at(-1)?.commit;
+          if (finalCommit === undefined) return present;
+          const tip = yield* gitOutput(directory, "rev-parse", ref);
+          if (tip !== base) {
+            const held: Landing = {
+              _tag: "Held",
+              detail: `${target} moved while the landing batch was being verified`,
+            };
+            return answer(held);
+          }
+          const applied =
+            where === undefined
+              ? yield* git(directory, "update-ref", ref, finalCommit, base)
+              : yield* git(where, "merge", "--ff-only", finalCommit);
+          if (applied.exitCode !== 0) {
+            const late =
+              where === undefined
+                ? undefined
+                : yield* collision(where, finalCommit, "HEAD", finalCommit);
+            if (late) return answer(late);
+            const held: Landing = {
+              _tag: "Held",
+              detail:
+                applied.stderr.trim() ||
+                applied.stdout.trim() ||
+                `git merge exited ${applied.exitCode}`,
+            };
+            return answer(held);
+          }
+
+          const results = new Map<string, Landing>(present);
+          for (const landed of accepted.commits) {
+            results.set(landed.task, {
+              _tag: "Merged",
+              commit: landed.commit,
+              base: landed.base,
+              verified: accepted.verified,
+            });
+          }
+          if (broken) results.set(broken.task, { _tag: "Broke", output: broken.output });
+          return results;
         }),
     };
 
@@ -1984,6 +2211,65 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           );
         }),
 
+      /** Proves and lands approved task branches as one project transaction. */
+      mergeBatch: (
+        directory: string,
+        target: string,
+        branches: ReadonlyArray<LandingBranch>,
+        verify: string | undefined,
+        proving: string,
+        reuse?: Reuse,
+        red?: string,
+        inspected?: { readonly target: string; readonly base: string },
+        verifying?: Verifying,
+      ) =>
+        Effect.gen(function* () {
+          for (const branch of branches) {
+            if ((yield* leaveBranch(directory, branch.branch)) === "dirty") {
+              const held: Landing = {
+                _tag: "Held",
+                reason: "dirty",
+                detail: `uncommitted changes on ${branch.branch}, which must be checked out of this checkout to land`,
+              };
+              return new Map(branches.map(({ task }) => [task, held] as const));
+            }
+            const upstream = yield* upstreamOf(directory, branch.branch);
+            if (upstream !== target) {
+              const held: Landing = {
+                _tag: "Held",
+                reason: "noBranch",
+                detail:
+                  upstream === undefined
+                    ? noTarget(branch.branch)
+                    : `${branch.branch} lands on ${upstream}, not ${target}`,
+              };
+              return new Map(branches.map(({ task }) => [task, held] as const));
+            }
+          }
+          if (
+            (yield* git(directory, "rev-parse", "--verify", "--quiet", `refs/heads/${target}`))
+              .exitCode !== 0
+          ) {
+            const held: Landing = {
+              _tag: "Held",
+              reason: "noBranch",
+              detail: missingTarget(target),
+            };
+            return new Map(branches.map(({ task }) => [task, held] as const));
+          }
+          return yield* gitCheckout.mergeBatch(
+            directory,
+            target,
+            branches,
+            verify,
+            proving,
+            reuse,
+            red,
+            inspected,
+            verifying,
+          );
+        }),
+
       /** Read protection and the branch patch from immutable Git commits. */
       protectedPatch: (
         directory: string,
@@ -2136,6 +2422,28 @@ export type Verifying = <A extends { readonly _tag: string }, E>(
  * the commit itself when it already has the trunk tip below it.
  */
 export type How = "merge" | "fast-forward";
+
+/** One reviewed branch in a local landing batch. */
+export interface LandingBranch {
+  readonly task: string;
+  readonly branch: string;
+  readonly commit: string;
+  readonly message: string;
+  readonly how: How;
+}
+
+type BatchProof =
+  | {
+      readonly _tag: "Passed";
+      readonly commits: ReadonlyArray<{
+        readonly task: string;
+        readonly commit: string;
+        readonly base: string;
+      }>;
+      readonly verified: boolean;
+    }
+  | { readonly _tag: "Broke"; readonly output: string }
+  | { readonly _tag: "Failed"; readonly landing: Landing };
 
 /** What became of a branch foreman tried to put into the operator's checkout. */
 export type Landing =

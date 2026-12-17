@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Fiber, FileSystem, Layer } from "effect";
 import { git, gitWith } from "./git-fixture.ts";
-import { gitAnswer, noTarget, Repository } from "./repository.ts";
+import { gitAnswer, noTarget, Repository, type LandingBranch } from "./repository.ts";
 import { until } from "./test-wait.ts";
 
 const isFree = (directory: string) => Repository.use((repository) => repository.isFree(directory));
@@ -101,6 +101,144 @@ const sharedCheckout = Layer.effectDiscard(
 ).pipe(Layer.provideMerge(services));
 
 layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
+  it.effect("lands three branches after one verification of their combined tree", () =>
+    Effect.gen(function* () {
+      const directory = yield* checkoutIn("foreman-batch-green-");
+      yield* git(directory, "init", "-q", "-b", "main");
+      yield* git(directory, "config", "branch.autoSetupMerge", "always");
+      writeFileSync(join(directory, "base.txt"), "base\n");
+      yield* git(directory, "add", "base.txt");
+      yield* git(directory, "commit", "-qm", "base");
+      const branches: Array<LandingBranch> = [];
+      for (const [task, file] of [
+        ["ts-one", "one.txt"],
+        ["ts-two", "two.txt"],
+        ["ts-three", "three.txt"],
+      ] as const) {
+        yield* git(directory, "checkout", "-qb", `foreman/${task}`);
+        writeFileSync(join(directory, file), `${task}\n`);
+        yield* git(directory, "add", file);
+        yield* git(directory, "commit", "-qm", task);
+        branches.push({
+          task,
+          branch: `foreman/${task}`,
+          commit: yield* git(directory, "rev-parse", "HEAD"),
+          message: `Merge foreman/${task}: ${task}`,
+          how: "merge",
+        });
+        yield* git(directory, "checkout", "-q", "main");
+      }
+      const count = join(directory, "verify-count");
+      const result = yield* Repository.use((repository) =>
+        repository.mergeBatch(
+          directory,
+          "main",
+          branches,
+          `echo verify >> '${count}'; true`,
+          groundFor(directory),
+        ),
+      );
+
+      expect([...result.values()].map(({ _tag }) => _tag)).toEqual(["Merged", "Merged", "Merged"]);
+      expect(readFileSync(count, "utf8").trim().split("\n")).toHaveLength(1);
+      expect(readFileSync(join(directory, "one.txt"), "utf8")).toBe("ts-one\n");
+      expect(readFileSync(join(directory, "two.txt"), "utf8")).toBe("ts-two\n");
+      expect(readFileSync(join(directory, "three.txt"), "utf8")).toBe("ts-three\n");
+    }),
+  );
+
+  it.effect("bisects a red batch and lands every branch except the one that broke verify", () =>
+    Effect.gen(function* () {
+      const directory = yield* checkoutIn("foreman-batch-red-");
+      yield* git(directory, "init", "-q", "-b", "main");
+      yield* git(directory, "config", "branch.autoSetupMerge", "always");
+      writeFileSync(join(directory, "base.txt"), "base\n");
+      yield* git(directory, "add", "base.txt");
+      yield* git(directory, "commit", "-qm", "base");
+      const branches: Array<LandingBranch> = [];
+      for (const [task, file] of [
+        ["ts-one", "one.txt"],
+        ["ts-breaking", "broken.txt"],
+        ["ts-three", "three.txt"],
+      ] as const) {
+        yield* git(directory, "checkout", "-qb", `foreman/${task}`);
+        writeFileSync(join(directory, file), `${task}\n`);
+        yield* git(directory, "add", file);
+        yield* git(directory, "commit", "-qm", task);
+        branches.push({
+          task,
+          branch: `foreman/${task}`,
+          commit: yield* git(directory, "rev-parse", "HEAD"),
+          message: `Merge foreman/${task}: ${task}`,
+          how: "merge",
+        });
+        yield* git(directory, "checkout", "-q", "main");
+      }
+      const result = yield* Repository.use((repository) =>
+        repository.mergeBatch(
+          directory,
+          "main",
+          branches,
+          'test ! -f broken.txt || { echo "broken branch output" >&2; false; }',
+          groundFor(directory),
+        ),
+      );
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(result.get("ts-breaking")).toMatchObject({
+        _tag: "Broke",
+        output: expect.stringContaining("broken branch output"),
+      });
+      expect(result.get("ts-three")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(existsSync(join(directory, "one.txt"))).toBe(true);
+      expect(existsSync(join(directory, "broken.txt"))).toBe(false);
+      expect(existsSync(join(directory, "three.txt"))).toBe(true);
+    }),
+  );
+
+  it.effect("holds a red interaction that does not identify one failing branch", () =>
+    Effect.gen(function* () {
+      const directory = yield* checkoutIn("foreman-batch-interaction-");
+      yield* git(directory, "init", "-q", "-b", "main");
+      yield* git(directory, "config", "branch.autoSetupMerge", "always");
+      writeFileSync(join(directory, "base.txt"), "base\n");
+      yield* git(directory, "add", "base.txt");
+      yield* git(directory, "commit", "-qm", "base");
+      const branches: Array<LandingBranch> = [];
+      for (const [task, file] of [
+        ["ts-one", "one.txt"],
+        ["ts-two", "two.txt"],
+      ] as const) {
+        yield* git(directory, "checkout", "-qb", `foreman/${task}`);
+        writeFileSync(join(directory, file), `${task}\n`);
+        yield* git(directory, "add", file);
+        yield* git(directory, "commit", "-qm", task);
+        branches.push({
+          task,
+          branch: `foreman/${task}`,
+          commit: yield* git(directory, "rev-parse", "HEAD"),
+          message: `Merge foreman/${task}: ${task}`,
+          how: "merge",
+        });
+        yield* git(directory, "checkout", "-q", "main");
+      }
+      const result = yield* Repository.use((repository) =>
+        repository.mergeBatch(
+          directory,
+          "main",
+          branches,
+          "test ! -f one.txt || test ! -f two.txt",
+          groundFor(directory),
+        ),
+      );
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Held" });
+      expect(result.get("ts-two")).toMatchObject({ _tag: "Held" });
+      expect(existsSync(join(directory, "one.txt"))).toBe(false);
+      expect(existsSync(join(directory, "two.txt"))).toBe(false);
+    }),
+  );
+
   it.effect("leaves a git checkout free while the operator edits in it", () =>
     Effect.gen(function* () {
       // Tasks branch from the committed tip, so an edit in progress holds only

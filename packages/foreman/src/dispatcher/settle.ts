@@ -223,7 +223,7 @@ export const makeSettle = Effect.gen(function* () {
     yield* Effect.forEach(
       current.lands,
       ({ task, worker, block, pullRequest }) =>
-        land(task, worker, block, pullRequest, current.policy),
+        land(task, worker, block, pullRequest, current.policy, current.lands),
       { discard: true },
     );
 

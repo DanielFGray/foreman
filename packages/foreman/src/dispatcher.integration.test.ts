@@ -347,6 +347,8 @@ class World {
   readonly proofsStarted: string[] = [];
   /** The commit message each landing passed to `Repository.merge`. */
   readonly mergeMessages: string[] = [];
+  /** How many project batch proofs began, independent of branch count. */
+  batchProofsStarted = 0;
   /** What every `catchUp` answers, and the worktree of every call, in order. */
   catchingUp: CatchUp = { _tag: "Current" };
   readonly caughtUp: string[] = [];
@@ -802,6 +804,59 @@ class World {
         Effect.tap((answer) =>
           verifying !== undefined &&
           (answer._tag === "Merged" || answer._tag === "Broke" || answer._tag === "Red")
+            ? verifying(() => Effect.succeed({ _tag: "Passed" } as const))
+            : Effect.void,
+        ),
+      ),
+    mergeBatch: (
+      _directory: string,
+      _target: string,
+      batch: ReadonlyArray<{
+        readonly task: string;
+        readonly branch: string;
+        readonly commit: string;
+        readonly message: string;
+      }>,
+      _verify: string | undefined,
+      _proving: string,
+      _reuse?: unknown,
+      _red?: string,
+      _inspected?: unknown,
+      verifying?: Verifying,
+    ) =>
+      Effect.sync(() => {
+        this.batchProofsStarted += 1;
+        batch.forEach(({ commit }) => this.proofsStarted.push(commit));
+      }).pipe(
+        Effect.andThen(this.proofGate === undefined ? Effect.void : Deferred.await(this.proofGate)),
+        Effect.andThen(() =>
+          this.write("repository.mergeBatch", () => {
+            const results = new Map<string, Landing>();
+            for (const branch of batch) {
+              const answer =
+                typeof this.landing === "function" ? this.landing(branch.commit) : this.landing;
+              if (answer._tag === "Merged") {
+                this.merged.push(branch.commit);
+                this.mergeMessages.push(branch.message);
+                const record = this.branches.get(branch.branch);
+                if (record !== undefined)
+                  this.branches.set(branch.branch, { ...record, merged: true });
+                results.set(branch.task, {
+                  _tag: "Merged",
+                  commit: branch.commit,
+                  base: "t0",
+                  verified: answer.verified,
+                });
+              } else {
+                results.set(branch.task, answer);
+              }
+            }
+            return results;
+          }),
+        ),
+        Effect.tap((results) =>
+          verifying !== undefined &&
+          [...results.values()].some((result) => ["Merged", "Broke", "Red"].includes(result._tag))
             ? verifying(() => Effect.succeed({ _tag: "Passed" } as const))
             : Effect.void,
         ),
@@ -2110,7 +2165,7 @@ describe("Dispatcher tick", () => {
         yield* dispatcher.tick;
         yield* dispatcher.tick;
         const resting = yield* SubscriptionRef.get(dispatcher.state);
-        const proofsWhileRed = world.merged.length;
+        const proofsWhileRed = world.batchProofsStarted;
         // The target moves and reads green: the held landings are proved again and land.
         world.movedTips.set(TRUNK, "t2");
         world.landing = {
@@ -2247,6 +2302,7 @@ describe("Dispatcher tick", () => {
         }).pipe(Effect.provide(layerFor(world)));
 
         expect(world.merged).toContain("f1");
+        expect(world.proofsStarted[0]).toBe("f1");
         const fixLog = world.logs
           .filter(([task]) => task === fix.id)
           .map(([, message]) => message)
@@ -2293,6 +2349,7 @@ describe("Dispatcher tick", () => {
 
       // The fix lands on the first tick; the landing it held, on the next.
       expect(statuses[0]).toEqual(["done", "in_progress"]);
+      expect(world.proofsStarted[0]).toBe("f1");
       expect(statuses[1]?.[1]).toBe("done");
       expect(state.targetRed.has("test")).toBe(false);
     }),
@@ -3228,25 +3285,55 @@ describe("a project's proving fiber", () => {
     }),
   );
 
-  it.live("a project proves one landing at a time", () =>
+  it.live("a project proves its waiting landings together", () =>
     Effect.gen(function* () {
       usePolicy({ slots: 2, fallback: 0 });
-      const world = worldWith(["ts-one", "c1"], ["ts-two", "c2"]);
+      const world = worldWith(["ts-one", "c1"], ["ts-two", "c2"], ["ts-three", "c3"]);
       world.proofGate = yield* Deferred.make<void>();
 
       yield* Dispatcher.use((dispatcher) =>
         Effect.gen(function* () {
           yield* dispatcher.tick;
-          yield* dispatcher.tick;
-          expect(world.proofsStarted).toHaveLength(1);
+          expect(world.proofsStarted).toEqual(["c1", "c2", "c3"]);
 
           yield* Deferred.succeed(world.proofGate!, undefined);
           yield* settleFibers;
           yield* dispatcher.tick;
+          expect(world.merged).toEqual(["c1", "c2", "c3"]);
+          expect(world.heavyRuns).toBe(1);
+          expect(world.rows.filter((row) => row.move === "complete")).toHaveLength(3);
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
+  it.live("a red batch returns only its breaking branch and lands the others", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 0 });
+      const world = worldWith(["ts-good-one", "c1"], ["ts-breaking", "c2"], ["ts-good-two", "c3"]);
+      world.landing = (commit) =>
+        commit === "c2"
+          ? { _tag: "Broke", output: "the second branch broke verification" }
+          : { _tag: "Merged", commit: `m-${commit}`, base: "t0", verified: true };
+      world.proofGate = yield* Deferred.make<void>();
+
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          yield* Deferred.succeed(world.proofGate!, undefined);
           yield* settleFibers;
           yield* dispatcher.tick;
-          expect(world.proofsStarted).toHaveLength(2);
-          expect(world.merged).toHaveLength(2);
+
+          expect(world.merged).toEqual(["c1", "c3"]);
+          expect(world.tasks.get("ts-good-one")?.status).toBe("done");
+          expect(world.tasks.get("ts-good-two")?.status).toBe("done");
+          expect(world.tasks.get("ts-breaking")?.status).toBe("open");
+          expect(world.rows.filter((row) => row.move === "complete")).toHaveLength(2);
+          expect(world.logs.find(([id]) => id === "ts-breaking")?.[1]).toContain(
+            "the second branch broke verification",
+          );
+          expect(world.proofsStarted).toEqual(["c1", "c2", "c3"]);
+          expect(world.heavyRuns).toBe(1);
         }),
       ).pipe(Effect.provide(layerFor(world)));
     }),
