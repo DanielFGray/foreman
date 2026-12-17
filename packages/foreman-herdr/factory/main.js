@@ -73,6 +73,7 @@ import { cardOf } from "./card.js";
 import { CARD_WIDTH, cardView } from "./card-view.js";
 import { cardClass } from "./card-entity.js";
 import { cardMoves, cardPropsOf } from "./card-props.js";
+import { attemptsOf, historyOf, projectTabOf, TAB_REFRESH_MS, tabCommand } from "./card-tabs.js";
 import { alignedRect, centeredAt, fillZoom, fitZoom, minimapOf, revealRect } from "./view.js";
 import { Desk } from "./desk.js";
 import { initPipeline, openPipeline, pipelineView } from "./pipeline-window.js";
@@ -180,6 +181,11 @@ export default class Factory extends View {
     this.taskDetail = null;
     this.detailRead = null;
     this.detailPending = false;
+    // The zoomed card's tab (`card-tabs.js`), one for every project, and each
+    // tab's last read by "<tab> <project>": `{ at, pending, value, error }`,
+    // where `value` is the last good read and `error` why the latest failed.
+    this.cardTab = "agent";
+    this.tabReads = new Map();
     // Navigation: each card's last measured size, the view goal being settled
     // (`applyGoal`), the key of the token whose card the view follows, and the
     // rectangle the next frame scrolls to reveal.
@@ -310,6 +316,7 @@ export default class Factory extends View {
       const token = this.selectedToken();
       if (token?.terminal != null) this.readScreen(token, PEEK_LINES, "peek");
       this.readAgentTask();
+      this.readCardTab();
     });
   }
 
@@ -1164,11 +1171,61 @@ export default class Factory extends View {
           title: detail.title,
           step: detail.step,
           logs: detail.logs.flatMap((entry) => entry.message.split("\n")).filter((line) => line.trim()).slice(-4),
+          attempts: attemptsOf(detail.runs),
         };
         this.redraw();
       })
       .catch(() => {})
       .finally(() => { this.detailPending = false; });
+  }
+
+  // Reads the zoomed card's shown tab from foreman: only while a card is
+  // zoomed, only the tab it shows, at most every TAB_REFRESH_MS, one read at a
+  // time. The Agent tab's task is `readAgentTask`'s.
+  readCardTab() {
+    const project = this.tab === "floor" ? this.zoomAgent()?.project : undefined;
+    if (project === undefined) return;
+    const now = Date.now();
+    const tab = this.cardTab;
+    const args = tabCommand(tab, project, now);
+    if (args === null) return;
+    const key = `${tab} ${project}`;
+    const last = this.tabReads.get(key);
+    if (last?.pending || (last !== undefined && now - last.at < TAB_REFRESH_MS)) return;
+    const kept = last?.value ?? null;
+    const settle = (value, error) => {
+      this.tabReads.set(key, { at: now, pending: false, value, error });
+      this.redraw();
+    };
+    this.tabReads.set(key, { at: now, pending: true, value: kept, error: last?.error ?? null });
+    exec("foreman", args)
+      .then((result) => {
+        if (result.code !== 0) return settle(kept, lastLine(result.stderr) || `foreman exited ${result.code}`);
+        const rows = JSON.parse(result.stdout);
+        // The queue folds at each sync with the live alerts; runs fold once here.
+        settle(tab === "project" ? rows : historyOf(rows), null);
+      })
+      .catch((error) => settle(kept, reasonOf(error)));
+  }
+
+  // The expanded card's `tabs` prop (`card-tabs-view.js`): only the shown
+  // tab's data, folded small, because a card's props are stamped whole.
+  cardTabsOf(project, task, now) {
+    const shown = this.tabReads.get(`${this.cardTab} ${project}`);
+    const read = (tab) => (this.cardTab === tab ? (shown?.value ?? null) : null);
+    const history = read("history");
+    return {
+      tab: this.cardTab,
+      task: this.cardTab === "agent" ? task : null,
+      error: shown?.error ?? null,
+      project: this.cardTab === "project" ? projectTabOf(this.factory.alerts, read("project"), project) : null,
+      history:
+        history === null
+          ? null
+          : { ...history, landings: history.landings.map((landing) => ({ ...landing, ago: ageText(landing.at, now) })) },
+      // The alerts' action rows show what is armed, so arming one must reach the card.
+      armed: this.cardTab === "project" ? this.armed : null,
+    };
   }
 
   // The measured cards' places in the scroll area. Empty before the first layout.
@@ -1666,12 +1723,22 @@ export default class Factory extends View {
             box,
             data: cardOf(box, this.production, f.power ?? null, findings, this.desk.drawingOf(box.project), taskKey),
             mode,
-            task: taskKey === null ? null : {
-              title: token?.label ?? detail?.title ?? taskKey,
-              step: token?.node ?? (token === undefined ? detail?.step : LANE_NAMES[token.lane]),
-              model: zoomed.model,
-              logs: detail?.logs ?? [],
-            },
+            tabs:
+              mode !== "expanded"
+                ? null
+                : this.cardTabsOf(
+                    box.project,
+                    taskKey === null
+                      ? null
+                      : {
+                          title: token?.label ?? detail?.title ?? taskKey,
+                          step: token?.node ?? (token === undefined ? detail?.step : LANE_NAMES[token.lane]),
+                          model: zoomed.model,
+                          logs: detail?.logs ?? [],
+                          attempts: detail?.attempts ?? null,
+                        },
+                    now,
+                  ),
             chips: hands.byProject.get(box.project) ?? [],
             spaceIds: hands.spaceIds.get(box.project) ?? [],
             isLit: this.lit === null ? null : (...ids) => this.isLit(...ids),
@@ -1710,6 +1777,11 @@ export default class Factory extends View {
         edit: () => this.editProject(project),
         tasks: () => this.openProjectTasks(project),
         select: (key) => this.selectTask(key),
+        tab: (tab) => {
+          this.cardTab = tab;
+          this.readCardTab();
+          this.redraw();
+        },
       },
       parts: {
         measured: props.mode === "overview" ? (size, cx) => this.measured(project, size, cx) : undefined,
@@ -1746,12 +1818,14 @@ export default class Factory extends View {
                     ),
                 props.zoom,
               ),
+        alertActions: (alert, index) =>
+          this.actions(t, `card-alert-${index}`, alert.key, alert.actions, alert.protectedHold),
       },
       colour: stateColour,
       dim: props.mode !== "expanded" && props.dim,
       mode: props.mode,
       width: props.width,
-      task: props.task,
+      tabs: props.tabs,
     });
     if (props.mode === "overview") return this.draggable(el, project);
     return el.on_click((_event, cx) => {
@@ -2167,6 +2241,8 @@ export default class Factory extends View {
     });
   }
 }
+
+const lastLine = (text) => text.trim().split("\n").at(-1) ?? "";
 
 const clock = (iso) => {
   const date = new Date(iso);

@@ -230,9 +230,28 @@ git reads (`scripts/first-reading.ts` measures the wait).
 - **Zoom.** When Herdr focuses an agent in a project, that project's card
   fills the floor width above the one-line cards of the other projects.
   Unplaced space tiles stay above the cards. The belt highlights the step
-  that holds the agent's task. The detail shows its title, current step,
-  model and up to four recent task log lines from `foreman show --json`.
-  An agent with no task still expands its project's card. Focusing a
+  that holds the agent's task. Under the belt and the action row are three
+  tabs (`packages/foreman-herdr/factory/card-tabs.js` folds their data,
+  `card-tabs-view.js` draws it). The floor keeps the last tab picked for every
+  project and starts on Agent.
+  - _Agent_: the task's title, current step and model, its runs newest first
+    (rung, work, ending, wall reason, rounds; a landed author run reads
+    `landed`), and up to four recent task log lines, all from
+    `foreman show --json`.
+  - _Project_: the project's alerts from the `Factory` value (parks, agents
+    waiting on an answer, protected holds), each with the actions the side
+    panel offers; then its work-queue entries, then the first three other
+    tasks of `foreman queue --json --project` in score order. A task granted
+    through a queued epic has no place of its own, so it counts as a task-list
+    task.
+  - _History_: from `foreman runs --project --json` over the last 30 days, the
+    latest five landings (when, which rung) and, per rung, its author runs,
+    how many landed and their mean rounds. A run landed when its outcome is
+    `committed` or `answered`, the same rule as a task's runs; its time is
+    when the author's run closed.
+  The Project and History tabs are read only while a card is zoomed and that
+  tab shows, at most every 10 seconds. An agent with no task still expands
+  its project's card, and its Agent tab says it has no task. Focusing a
   non-agent keeps the view. Click empty floor or press Escape while the floor
   has the keyboard to return to the overview. Ctrl+wheel or a pinch scales
   the overview. A plain wheel scrolls it.
