@@ -522,13 +522,22 @@ export const makeLanding = Effect.gen(function* () {
    * again. The merge applies its proved commit by compare-and-swap, so a
    * tick that never reads a verdict loses nothing: the next landing finds the
    * work already in the target.
+   *
+   * `start` chooses the branches to prove and builds their proof. It runs
+   * only when a proof is about to start, so a tick that finds the fiber at
+   * work reads nothing for it.
    */
   const proofOf = (
     task: Item,
     project: Project,
     commit: string,
-    branches: ReadonlyArray<LandingBranch>,
-    prove: Effect.Effect<ReadonlyMap<string, Landing>, RepositoryError>,
+    start: Effect.Effect<
+      {
+        readonly branches: ReadonlyArray<LandingBranch>;
+        readonly prove: Effect.Effect<ReadonlyMap<string, Landing>, RepositoryError>;
+      },
+      RepositoryError
+    >,
   ) =>
     Effect.gen(function* () {
       const { fibers, results } = dispatcherState.proofs;
@@ -546,6 +555,8 @@ export const makeLanding = Effect.gen(function* () {
       });
       const arrived = yield* take;
       if (arrived !== undefined) return yield* arrived.exit;
+      if (yield* FiberMap.has(fibers, project.name)) return undefined;
+      const { branches, prove } = yield* start;
       yield* FiberMap.run(
         fibers,
         project.name,
@@ -717,30 +728,6 @@ export const makeLanding = Effect.gen(function* () {
         message: `Merge ${labelFor(task.id)}: ${task.title}`,
         how,
       };
-      // The project's other approved merges wait for the same proving fiber,
-      // so they share one proof with this one: up to four that could land now
-      // on their own. A peer is read, never held, here: its own landing
-      // records why it waits, once. A `target:red` fix is proved alone, and
-      // nothing joins a target known red.
-      const waiting = allLands.filter(
-        (candidate) =>
-          candidate.task.project === task.project &&
-          candidate.block.kind === "land" &&
-          candidate.pullRequest === undefined &&
-          (candidate.block.how ?? "merge") === "merge",
-      );
-      const batch =
-        knownRed !== undefined || fixesRed
-          ? [single]
-          : (yield* Effect.forEach(waiting, ({ task: candidate }) =>
-              candidate.id === task.id
-                ? Effect.succeed(single)
-                : branchBeside(candidate, project, inspected),
-            ))
-              .filter(Predicate.isNotUndefined)
-              .slice(0, 4);
-      // A landing past the batch's cap proves alone, once the fiber is free.
-      const proofBranches = batch.some(({ task: id }) => id === task.id) ? batch : [single];
       const reuse = (proving: string) =>
         project.verify === undefined
           ? Effect.succeed(false)
@@ -755,34 +742,46 @@ export const makeLanding = Effect.gen(function* () {
               Effect.map((reused) => reused !== undefined),
               Effect.orElseSucceed(() => false),
             );
-      const proof =
-        proofBranches.length > 1
-          ? repository.mergeBatch(
-              project.directory,
-              proofBranches,
-              project.verify,
-              verifyIn(paths.checkouts, project.name),
-              reuse,
-              undefined,
-              inspected,
-              verifying,
-            )
-          : repository
-              .merge(
-                project.directory,
-                labelFor(task.id),
-                approved,
-                project.verify,
-                verifyIn(paths.checkouts, project.name),
-                `Merge ${labelFor(task.id)}: ${task.title}`,
-                how,
-                reuse,
-                knownRed,
-                inspected,
-                verifying,
-              )
-              .pipe(Effect.map((landing) => new Map([[task.id, landing]])));
-      const result = yield* proofOf(task, project, approved, proofBranches, proof);
+      // The project's other approved merges wait for the same proving fiber,
+      // so they share one proof with this one: up to four that could land now
+      // on their own. A peer is read, never held, here: its own landing
+      // records why it waits, once. A `target:red` fix is proved alone, and
+      // nothing joins a target known red.
+      const start = Effect.gen(function* () {
+        const waiting = allLands.filter(
+          (candidate) =>
+            candidate.task.project === task.project &&
+            candidate.block.kind === "land" &&
+            candidate.pullRequest === undefined &&
+            (candidate.block.how ?? "merge") === "merge",
+        );
+        const batch =
+          knownRed !== undefined || fixesRed
+            ? [single]
+            : (yield* Effect.forEach(waiting, ({ task: candidate }) =>
+                candidate.id === task.id
+                  ? Effect.succeed(single)
+                  : branchBeside(candidate, project, inspected),
+              ))
+                .filter(Predicate.isNotUndefined)
+                .slice(0, 4);
+        // A landing past the batch's cap proves alone, once the fiber is free.
+        const branches = batch.some(({ task: id }) => id === task.id) ? batch : [single];
+        return {
+          branches,
+          prove: repository.mergeBatch(
+            project.directory,
+            branches,
+            project.verify,
+            verifyIn(paths.checkouts, project.name),
+            reuse,
+            knownRed,
+            inspected,
+            verifying,
+          ),
+        };
+      });
+      const result = yield* proofOf(task, project, approved, start);
       // The project's proving fiber is still at work, on this task or another.
       // The tick moves on and reads the verdict when it arrives.
       if (result === undefined) return;

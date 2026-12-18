@@ -253,7 +253,7 @@ class World {
   readonly removedDetached: string[] = [];
   readonly notifications: string[] = [];
   readonly logs: Array<[string, string]> = [];
-  /** The ref each landing merged, in order: the approved commit, never a branch name. */
+  /** The ref each proof merged, in order: the approved commit, never a branch name. */
   readonly merged: string[] = [];
   /** Tips a branch took after the tick observed it, as when an author commits during a landing. */
   readonly movedTips = new Map<string, string>();
@@ -341,16 +341,18 @@ class World {
   readonly checked: Array<[string, string]> = [];
   /** The base each check run judged its commit against, in order. */
   readonly checkBases: string[] = [];
-  /** While set, `Repository.merge` waits for it before answering: a proof that is still running. */
+  /** While set, `Repository.mergeBatch` waits for it before answering: a proof that is still running. */
   proofGate: Deferred.Deferred<void> | undefined = undefined;
   /** How many runs took a heavy slot. */
   heavyRuns = 0;
-  /** The commit of every `Repository.merge` call that began, in order. */
+  /** The commit of every `Repository.mergeBatch` call that began, in order. */
   readonly proofsStarted: string[] = [];
-  /** The commit message each landing passed to `Repository.merge`. */
+  /** The commit message each landing passed to `Repository.mergeBatch`. */
   readonly mergeMessages: string[] = [];
   /** How many proofs began, a batch or a single branch counting once. */
   proofRuns = 0;
+  /** The branch of every tip read, in order. */
+  readonly tipsRead: string[] = [];
   /** What every `catchUp` answers, and the worktree of every call, in order. */
   catchingUp: CatchUp = { _tag: "Current" };
   readonly caughtUp: string[] = [];
@@ -757,7 +759,10 @@ class World {
         return this.catchingUp;
       }),
     tip: (_directory: string, branch: string) =>
-      Effect.succeed(this.movedTips.get(branch) ?? this.branches.get(branch)?.tip),
+      Effect.sync(() => {
+        this.tipsRead.push(branch);
+        return this.movedTips.get(branch) ?? this.branches.get(branch)?.tip;
+      }),
     branches: () =>
       this.branchReadError === undefined
         ? Effect.succeed([...this.branches.values()])
@@ -770,55 +775,6 @@ class World {
         return this.branches.delete(branch);
       }),
     setup: () => this.write("repository.setup", () => undefined),
-    merge: (
-      _directory: string,
-      branch: string,
-      commit: string,
-      _verify: string | undefined,
-      _proving: string,
-      message: string,
-      _how?: unknown,
-      _reuse?: unknown,
-      red?: string,
-      _inspected?: unknown,
-      verifying?: Verifying,
-    ) =>
-      Effect.sync(() => void this.proofsStarted.push(commit)).pipe(
-        Effect.andThen(this.proofGate === undefined ? Effect.void : Deferred.await(this.proofGate)),
-        Effect.andThen(() =>
-          this.write("repository.merge", () => {
-            this.leave(branch);
-            const answer = typeof this.landing === "function" ? this.landing(commit) : this.landing;
-            // As the real merge: a target still at the tip named red is not
-            // proved, and a branch it already contains is asked about first.
-            if (
-              answer._tag !== "Present" &&
-              red !== undefined &&
-              red === this.movedTips.get("main")
-            ) {
-              return { _tag: "StillRed", base: red } satisfies Landing;
-            }
-            this.proofRuns += 1;
-            this.merged.push(commit);
-            this.mergeMessages.push(message);
-            // As git: a merged branch holds nothing the target lacks, so the
-            // recovery of unlanded work does not claim it again.
-            const record = this.branches.get(branch);
-            if (answer._tag === "Merged" && record !== undefined) {
-              this.branches.set(branch, { ...record, merged: true });
-            }
-            return answer;
-          }),
-        ),
-        // As the real merge: only a landing that got as far as verifying takes
-        // the heavy slot.
-        Effect.tap((answer) =>
-          verifying !== undefined &&
-          (answer._tag === "Merged" || answer._tag === "Broke" || answer._tag === "Red")
-            ? verifying(() => Effect.succeed({ _tag: "Passed" } as const))
-            : Effect.void,
-        ),
-      ),
     mergeBatch: (
       _directory: string,
       batch: ReadonlyArray<{
@@ -830,12 +786,14 @@ class World {
       _verify: string | undefined,
       _proving: string,
       _reuse?: unknown,
-      _red?: string,
+      red?: string,
       _inspected?: unknown,
       verifying?: Verifying,
-    ) =>
-      Effect.sync(() => {
-        this.proofRuns += 1;
+    ) => {
+      // As the real merge: a target still at the tip named red is not proved.
+      const stillRed = red !== undefined && red === this.movedTips.get("main");
+      return Effect.sync(() => {
+        if (!stillRed) this.proofRuns += 1;
         batch.forEach(({ commit }) => this.proofsStarted.push(commit));
       }).pipe(
         Effect.andThen(this.proofGate === undefined ? Effect.void : Deferred.await(this.proofGate)),
@@ -843,34 +801,37 @@ class World {
           this.write("repository.mergeBatch", () => {
             const results = new Map<string, Landing>();
             for (const branch of batch) {
+              this.leave(branch.branch);
               const answer =
                 typeof this.landing === "function" ? this.landing(branch.commit) : this.landing;
-              if (answer._tag === "Merged") {
-                this.merged.push(branch.commit);
-                this.mergeMessages.push(branch.message);
-                const record = this.branches.get(branch.branch);
-                if (record !== undefined)
-                  this.branches.set(branch.branch, { ...record, merged: true });
-                results.set(branch.task, {
-                  _tag: "Merged",
-                  commit: branch.commit,
-                  base: "t0",
-                  verified: answer.verified,
-                });
-              } else {
-                results.set(branch.task, answer);
+              // A branch the target already contains is asked about first.
+              if (stillRed && answer._tag !== "Present") {
+                results.set(branch.task, { _tag: "StillRed", base: red });
+                continue;
               }
+              this.merged.push(branch.commit);
+              this.mergeMessages.push(branch.message);
+              // As git: a merged branch holds nothing the target lacks, so the
+              // recovery of unlanded work does not claim it again.
+              const record = this.branches.get(branch.branch);
+              if (answer._tag === "Merged" && record !== undefined) {
+                this.branches.set(branch.branch, { ...record, merged: true });
+              }
+              results.set(branch.task, answer);
             }
             return results;
           }),
         ),
+        // As the real merge: only a landing that got as far as verifying takes
+        // the heavy slot.
         Effect.tap((results) =>
           verifying !== undefined &&
           [...results.values()].some((result) => ["Merged", "Broke", "Red"].includes(result._tag))
             ? verifying(() => Effect.succeed({ _tag: "Passed" } as const))
             : Effect.void,
         ),
-      ),
+      );
+    },
     check: (_directory: string, commit: string, base: string, command: string) =>
       this.write("repository.check", () => {
         this.checked.push([commit, command]);
@@ -2845,7 +2806,7 @@ describe("a merged target pushed to the project's forge", () => {
       yield* after(world, 3);
 
       // The landing reached its merge, so the empty push list is the verdict's doing.
-      expect(world.writes).toContain("repository.merge");
+      expect(world.writes).toContain("repository.mergeBatch");
       expect(world.forgePushes).toEqual([]);
     }),
   );
@@ -3327,9 +3288,16 @@ describe("a project's proving fiber", () => {
         Effect.gen(function* () {
           yield* dispatcher.tick;
           expect(world.proofsStarted).toEqual(["c1", "c2", "c3"]);
-          // A second tick while the batch proof is suspended starts no other.
+          // A second tick while the batch proof is suspended starts no other,
+          // and reads no peer to choose one: each landing reads its own tip.
+          const read = world.tipsRead.length;
           yield* dispatcher.tick;
           expect(world.proofRuns).toBe(1);
+          expect(world.tipsRead.slice(read).toSorted()).toEqual([
+            "foreman/ts-one",
+            "foreman/ts-three",
+            "foreman/ts-two",
+          ]);
 
           yield* Deferred.succeed(world.proofGate!, undefined);
           yield* settleFibers;
@@ -3390,7 +3358,11 @@ describe("a project's proving fiber", () => {
           yield* settleFibers;
           yield* dispatcher.tick;
 
-          expect(world.merged).toEqual(["c1", "c3"]);
+          // Every branch was merged for the proof; only the sound ones landed.
+          expect(world.merged).toEqual(["c1", "c2", "c3"]);
+          expect(world.branches.get("foreman/ts-good-one")?.merged).toBe(true);
+          expect(world.branches.get("foreman/ts-breaking")?.merged).toBe(false);
+          expect(world.branches.get("foreman/ts-good-two")?.merged).toBe(true);
           expect(world.tasks.get("ts-good-one")?.status).toBe("done");
           expect(world.tasks.get("ts-good-two")?.status).toBe("done");
           expect(world.tasks.get("ts-breaking")?.status).toBe("open");
@@ -3598,7 +3570,7 @@ describe("a fleet that is not running", () => {
 
       expect(world.writes).toEqual(
         expect.arrayContaining([
-          "repository.merge",
+          "repository.mergeBatch",
           "repository.remove",
           "records.release",
           "records.write",

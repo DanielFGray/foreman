@@ -15,7 +15,15 @@ import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Fiber, FileSystem, Layer } from "effect";
 import { git, gitWith } from "./git-fixture.ts";
-import { gitAnswer, noTarget, Repository, type LandingBranch } from "./repository.ts";
+import {
+  gitAnswer,
+  noTarget,
+  Repository,
+  type How,
+  type LandingBranch,
+  type Reuse,
+  type Verifying,
+} from "./repository.ts";
 import { until } from "./test-wait.ts";
 
 const isFree = (directory: string) => Repository.use((repository) => repository.isFree(directory));
@@ -35,6 +43,44 @@ const holdsWork = (directory: string, branch: string) =>
 // at $XDG_DATA_HOME/foreman/verify/<project> and nothing makes that first.
 const groundFor = (directory: string) => `${directory}.grounds/verify`;
 
+/**
+ * Lands one branch, as a batch of one, and answers its verdict. The branch's
+ * name stands for its task.
+ */
+const landOne = (
+  repository: Repository["Service"],
+  directory: string,
+  branch: string,
+  commit: string,
+  verify: string | undefined,
+  proving: string,
+  message: string,
+  how: How,
+  reuse?: Reuse,
+  red?: string,
+  inspected?: { readonly target: string; readonly base: string },
+  verifying?: Verifying,
+) =>
+  repository
+    .mergeBatch(
+      directory,
+      [{ task: branch, branch, commit, message, how }],
+      verify,
+      proving,
+      reuse,
+      red,
+      inspected,
+      verifying,
+    )
+    .pipe(
+      Effect.flatMap((landings) => {
+        const landing = landings.get(branch);
+        return landing === undefined
+          ? Effect.die(`no verdict for ${branch}`)
+          : Effect.succeed(landing);
+      }),
+    );
+
 const merge = (
   directory: string,
   branch: string,
@@ -43,7 +89,8 @@ const merge = (
   red?: string,
 ) =>
   Repository.use((repository) =>
-    repository.merge(
+    landOne(
+      repository,
       directory,
       branch,
       branch,
@@ -622,7 +669,8 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
 
         const seen: Array<string> = [];
         const landed = yield* Repository.use((repository) =>
-          repository.merge(
+          landOne(
+            repository,
             directory,
             "already-proved",
             "already-proved",
@@ -1042,7 +1090,8 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       const verifying = join(tmpdir(), `foreman-verifying-${process.pid}`);
       const landing = yield* Effect.forkChild(
         Repository.use((repository) =>
-          repository.merge(
+          landOne(
+            repository,
             directory,
             "cut-off",
             "cut-off",
@@ -1725,7 +1774,8 @@ layer(services, { excludeTestServices: true })("Repository in branch mode", (it)
         Effect.gen(function* () {
           const commit = yield* repository.tip(here, task);
           if (commit === undefined) return yield* Effect.die(`${task} has no tip`);
-          return yield* repository.merge(
+          return yield* landOne(
+            repository,
             here,
             task,
             commit,
@@ -1886,7 +1936,8 @@ layer(services, { excludeTestServices: true })(
           const work = yield* tip(task);
           expect(
             yield* Repository.use((repository) =>
-              repository.merge(
+              landOne(
+                repository,
                 here,
                 task,
                 work,
@@ -2018,7 +2069,8 @@ layer(services, { excludeTestServices: true })("Repository landing by fast-forwa
       Effect.gen(function* () {
         const commit = yield* repository.tip(here, task);
         if (commit === undefined) return yield* Effect.die(`${task} has no tip`);
-        return yield* repository.merge(
+        return yield* landOne(
+          repository,
           here,
           task,
           commit,
@@ -2280,7 +2332,8 @@ layer(services, { excludeTestServices: true })("Repository landing onto a named 
       Effect.gen(function* () {
         const commit = yield* repository.tip(here, task);
         if (commit === undefined) return yield* Effect.die(`${task} has no tip`);
-        return yield* repository.merge(
+        return yield* landOne(
+          repository,
           here,
           task,
           commit,

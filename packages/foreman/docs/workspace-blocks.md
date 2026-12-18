@@ -108,7 +108,7 @@ preview: your own dev server serves it.
   holding the checkout is a `busy` hold that names the task, and it covers every
   other task in the project, landings included. Both holds stop only starts into
   the checkout: worktree tasks, parks, checks and landings go on (a landing
-  answers a dirty tree per path in `merge`).
+  answers a dirty tree per path in `mergeBatch`).
 - **done and land are work blocks for validation.** Nothing reaches a done or a
   land without a review after the last source or author, and a gate stands before
   each. So a direct route cannot complete without review or a policy stop.

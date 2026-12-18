@@ -2133,17 +2133,19 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         ),
 
       /**
-       * Lands a reviewed branch onto the branch it lands on (`landsOn`),
-       * without trusting the reviewer with the shared checkout, and without
-       * testing anything in it.
+       * Lands approved branches of one project onto the branch they land on
+       * (`landsOn`), without trusting the reviewer with the shared checkout,
+       * and without testing anything in it. One branch is a batch of one.
        *
        * `proving` is a scratch checkout of the same project — see
-       * `verifyIn`. The merge is made there and `verify`, the
-       * project's own command for deciding whether it works, is run there;
-       * only a clean answer is applied to the target, and only if its tip has
-       * not moved in the meantime. So the target is written exactly once per
-       * landing, by one command, and there is nothing to undo when a branch
-       * turns out to break the project.
+       * `verifyIn`. The merges are made there, one merge commit per branch
+       * that brings work of its own, and `verify`, the project's own command
+       * for deciding whether it works, is run there once on the combined
+       * tree; only a clean answer is applied to the target, and only if its
+       * tip has not moved in the meantime. So the target is written exactly
+       * once per batch, by one command, and there is nothing to undo when a
+       * branch turns out to break the project. Each task gets its own
+       * verdict, and a branch that fails the checkout's gates is held alone.
        *
        * A merge onto a target that is red on its own is not landed: the answer
        * is `Red`, with both outputs and the tip it was proved against, and the
@@ -2151,58 +2153,20 @@ export class Repository extends Context.Service<Repository>()("Repository", {
        * through it would let a branch's own failure past the one gate built to
        * stop it. Whose failure it is, the landing decides.
        *
-       * `message` is the subject of the merge commit. Without it git names the
-       * commit after the detached HEAD the proof runs on, which reads as noise
-       * in the operator's history.
+       * Each branch's `message` is the subject of its merge commit. Without it
+       * git names the commit after the detached HEAD the proof runs on, which
+       * reads as noise in the operator's history. Its `commit` is what lands:
+       * the commit the reviewer approved, merged by its id. Its `branch` is
+       * the task's branch, which a branch-mode checkout has out and must
+       * leave first.
        *
        * `reuse` lets a green run on record for the merged tree stand for verify.
-       *
-       * `commit` is what lands: the commit the reviewer approved, merged by its
-       * id. `branch` is the task's branch, which a branch-mode checkout has out
-       * and must leave first.
        *
        * `red` is a target tip already found red on its own. A target still at
        * that commit answers `StillRed` without a proof: the proof would cost
        * the full suite four times, and the caller has chosen to wait for the
        * target to move. It is asked after `Present`, so a branch the target
        * already contains still completes.
-       */
-      merge: (
-        directory: string,
-        branch: string,
-        commit: string,
-        verify: string | undefined,
-        proving: string,
-        message: string,
-        how: How,
-        reuse?: Reuse,
-        red?: string,
-        inspected?: { readonly target: string; readonly base: string },
-        verifying?: Verifying,
-      ): Effect.Effect<Landing, RepositoryError> =>
-        mergeBatch(
-          directory,
-          [{ task: branch, branch, commit, message, how }],
-          verify,
-          proving,
-          reuse,
-          red,
-          inspected,
-          verifying,
-        ).pipe(
-          Effect.map(
-            (landings) =>
-              landings.get(branch) ??
-              ({ _tag: "Held", detail: "the landing returned no verdict" } as const),
-          ),
-        ),
-
-      /**
-       * Lands several approved branches of one project through the same
-       * lifecycle as `merge`: one proof of their combined tree, one merge
-       * commit per branch that brings work of its own, and one verdict per
-       * task. A branch that fails the
-       * checkout's gates is held alone; the rest go on.
        */
       mergeBatch,
 

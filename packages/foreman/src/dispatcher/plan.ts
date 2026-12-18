@@ -50,7 +50,7 @@ export const planFrom = (
     entry.project === task.project && entry.branch === labelFor(task.id);
   // The `dirty` hold is the view of the changes that gate the start, so the
   // gate reads `changes` and not that row. Holds with reason `dirty` are not
-  // read here: landings answer a dirty tree per path in `merge`, and a worktree
+  // read here: landings answer a dirty tree per path in `mergeBatch`, and a worktree
   // task never touches the checkout.
   const held = (task: Item) =>
     current.held.some(
