@@ -347,8 +347,8 @@ class World {
   readonly proofsStarted: string[] = [];
   /** The commit message each landing passed to `Repository.merge`. */
   readonly mergeMessages: string[] = [];
-  /** How many project batch proofs began, independent of branch count. */
-  batchProofsStarted = 0;
+  /** How many proofs began, a batch or a single branch counting once. */
+  proofRuns = 0;
   /** What every `catchUp` answers, and the worktree of every call, in order. */
   catchingUp: CatchUp = { _tag: "Current" };
   readonly caughtUp: string[] = [];
@@ -788,6 +788,7 @@ class World {
             ) {
               return { _tag: "StillRed", base: red } satisfies Landing;
             }
+            this.proofRuns += 1;
             this.merged.push(commit);
             this.mergeMessages.push(message);
             // As git: a merged branch holds nothing the target lacks, so the
@@ -810,7 +811,6 @@ class World {
       ),
     mergeBatch: (
       _directory: string,
-      _target: string,
       batch: ReadonlyArray<{
         readonly task: string;
         readonly branch: string;
@@ -825,7 +825,7 @@ class World {
       verifying?: Verifying,
     ) =>
       Effect.sync(() => {
-        this.batchProofsStarted += 1;
+        this.proofRuns += 1;
         batch.forEach(({ commit }) => this.proofsStarted.push(commit));
       }).pipe(
         Effect.andThen(this.proofGate === undefined ? Effect.void : Deferred.await(this.proofGate)),
@@ -2165,7 +2165,7 @@ describe("Dispatcher tick", () => {
         yield* dispatcher.tick;
         yield* dispatcher.tick;
         const resting = yield* SubscriptionRef.get(dispatcher.state);
-        const proofsWhileRed = world.batchProofsStarted;
+        const proofsWhileRed = world.proofRuns;
         // The target moves and reads green: the held landings are proved again and land.
         world.movedTips.set(TRUNK, "t2");
         world.landing = {
@@ -3295,11 +3295,15 @@ describe("a project's proving fiber", () => {
         Effect.gen(function* () {
           yield* dispatcher.tick;
           expect(world.proofsStarted).toEqual(["c1", "c2", "c3"]);
+          // A second tick while the batch proof is suspended starts no other.
+          yield* dispatcher.tick;
+          expect(world.proofRuns).toBe(1);
 
           yield* Deferred.succeed(world.proofGate!, undefined);
           yield* settleFibers;
           yield* dispatcher.tick;
           expect(world.merged).toEqual(["c1", "c2", "c3"]);
+          expect(world.proofRuns).toBe(1);
           expect(world.heavyRuns).toBe(1);
           expect(world.rows.filter((row) => row.move === "complete")).toHaveLength(3);
         }),

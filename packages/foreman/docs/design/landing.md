@@ -1,7 +1,8 @@
 # Landing: the merge queue
 
 This record describes the merge-queue design. The per-project proving fiber
-is built, for one task per proof; batching and task-worktree proof are pending.
+and batching of local merge landings are built; task-worktree proof is pending.
+A single landing is a batch of one: both run through `Repository.mergeBatch`.
 A local landing is proved on a disposable worktree before it is applied. Each
 project has one proving fiber. The tick reads its results; it does not run
 proofs or wait for a running proof. This lets the tick keep dispatching while a
@@ -16,6 +17,12 @@ When a project's proving fiber is free, it takes every approved branch waiting
 at the land step, up to four, in queue order. It does not wait to fill a batch.
 The queue is derived from tasks at their land step; foreman stores no second
 queue. A `target:red` task is proved alone and first.
+
+Each branch merges by the commit the reviewer approved, never by the branch
+name. A branch that fails a checkout gate or the operator's uncommitted paths
+is held alone; the others go on. A branch that conflicts with the target is
+rejected; one that conflicts only with an earlier branch of the batch is held
+for the next proof. A branch an earlier one already contains is present.
 
 A batch creates one merge commit for each task, in order, then runs one verify
 on the complete merged tree. The current per-project proving ground serves

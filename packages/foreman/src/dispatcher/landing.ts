@@ -756,7 +756,6 @@ export const makeLanding = Effect.gen(function* () {
         proofBranches.length > 1
           ? repository.mergeBatch(
               project.directory,
-              inspected.target,
               proofBranches,
               project.verify,
               verifyIn(paths.checkouts, project.name),

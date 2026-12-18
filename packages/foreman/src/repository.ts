@@ -614,22 +614,6 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       );
 
     /**
-     * What proving a landing somewhere disposable concluded.
-     *
-     * `Proven` is the only outcome that reaches the operator's checkout, and it
-     * carries the one thing the proof learned that the merge itself cannot
-     * say: that the project's own command passed on the merged tree. Every
-     * other outcome is a `Landing` verdict already and passes straight
-     * through.
-     */
-    type Proof =
-      | { readonly _tag: "Proven"; readonly commit: string; readonly verified: boolean }
-      | { readonly _tag: "Held"; readonly detail: string }
-      | { readonly _tag: "Rejected"; readonly detail: string }
-      | { readonly _tag: "Broke"; readonly output: string }
-      | Extract<Landing, { readonly _tag: "Red" }>;
-
-    /**
      * What `judge` concluded: a check block's verdict, or `Red` — the tree
      * fails and so does its base. A check passes on `Red`; a landing holds.
      */
@@ -720,100 +704,22 @@ export class Repository extends Context.Service<Repository>()("Repository", {
 
     /**
      * Answers the whole landing question without writing to the shared
-     * checkout: would this branch merge, and does the project still work if it
-     * does.
+     * checkout: would these branches merge, and does the project still work if
+     * they do. One branch is a batch of one.
      *
      * Verification runs here, out of the directory a person is using, because
      * test suites spawn their own processes and can leave an `index.lock` that
      * the landing's own git then fails on. Nothing reaches the shared checkout
      * until it is proved, so no merge there ever needs to be backed out.
      *
+     * Each branch is merged by its approved commit, in order, one merge commit
+     * per task. A branch the tree already contains is `Present`. A branch that
+     * conflicts is set aside and the rest go on: against the target alone it is
+     * `Rejected`, against an earlier branch of the batch it is `Held`, because
+     * the conflict does not say the branch is wrong for the target.
+     *
      * The baseline runs only after a failure: a merge that passes has already
      * answered the only question the baseline exists to answer.
-     */
-    const gitProve = (
-      proving: string,
-      directory: string,
-      branch: string,
-      verify: string | undefined,
-      base: string,
-      message: string,
-      how: How,
-      reuse?: Reuse,
-      verifying?: Verifying,
-    ): Effect.Effect<Proof, RepositoryError> =>
-      Effect.gen(function* () {
-        const ready = yield* gitGround(proving, directory, base);
-        if (ready) return ready;
-
-        // A fast-forward lands the approved commit itself, so it needs the
-        // trunk tip below it. A trunk that moved after the branch was cut is
-        // the same finding as a conflict: the branch must take the trunk in
-        // first. Foreman never rebases, because a rebase makes a commit the
-        // reviewer did not read.
-        if (how === "fast-forward" && !(yield* contains(proving, base, branch))) {
-          return {
-            _tag: "Rejected",
-            detail: `the trunk moved after the branch was cut, so ${branch} does not fast-forward onto ${base}`,
-          } as const;
-        }
-        const merged = yield* how === "fast-forward"
-          ? git(proving, "merge", "--ff-only", branch)
-          : git(proving, "merge", "--no-ff", "-m", message, branch);
-        if (merged.exitCode !== 0) {
-          // A conflict is asked about rather than inferred. git reports a lock
-          // it could not take through the same non-zero codes as content it
-          // will not reconcile, and only the diagnostic text separates them —
-          // but an unmerged index entry is a fact, written once per conflicting
-          // path and by nothing else. Unreadable means unknown, and unknown
-          // holds rather than climbs a rung.
-          const conflicts = yield* lines(proving, "ls-files", "--unmerged").pipe(
-            Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-          );
-          const detail =
-            merged.stderr.trim() || merged.stdout.trim() || `git merge exited ${merged.exitCode}`;
-          return conflicts.length > 0
-            ? ({ _tag: "Rejected", detail } as const)
-            : ({ _tag: "Held", detail } as const);
-        }
-
-        // What gets published is this commit, not a merge re-derived later, so
-        // the checkout takes exactly the tree that was verified.
-        const commit = yield* gitOutput(proving, "rev-parse", "HEAD");
-
-        if (!verify) return { _tag: "Proven", commit, verified: false } as const;
-
-        // The ground was installed for `base`. The branch can add a package,
-        // a dependency or a patch, so the merged tree gets its own install
-        // before verify judges it.
-        const installed = yield* prepare(proving);
-        if (installed) return installed;
-
-        // A green run already on record answers without a run, so it takes no
-        // slot; only the runs themselves are verification.
-        const reused = reuse !== undefined && (yield* reuse(proving));
-        const judged: Judged = reused
-          ? { _tag: "Passed" }
-          : yield* (verifying ?? ((body) => body()))((launch) =>
-              judge(proving, verify, gitGround(proving, directory, base), launch),
-            );
-        switch (judged._tag) {
-          case "Passed":
-            return { _tag: "Proven", commit, verified: true } as const;
-          case "Red":
-            // Both outputs ride the verdict: the landing surfaces the target's
-            // and, when the task's job is the redness, returns the merged one.
-            return { _tag: "Red", base, merged: judged.merged, target: judged.target } as const;
-          case "Failed":
-            return { _tag: "Broke", output: judged.output } as const;
-          case "Held":
-            return judged;
-        }
-      });
-
-    /**
-     * Proves a set of task branches on one tree. Each merge commit is retained
-     * so the caller can settle and record every task after the final tree lands.
      */
     const gitProveBatch = (
       proving: string,
@@ -832,34 +738,65 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           readonly commit: string;
           readonly base: string;
         }> = [];
+        const aside = new Map<string, Landing>();
         for (const branch of branches) {
           const previous = yield* gitOutput(proving, "rev-parse", "HEAD");
+          if (yield* contains(proving, branch.commit, previous)) {
+            aside.set(branch.task, { _tag: "Present" });
+            continue;
+          }
+          // A fast-forward lands the approved commit itself, so it needs the
+          // trunk tip below it. A trunk that moved after the branch was cut is
+          // the same finding as a conflict: the branch must take the trunk in
+          // first. Foreman never rebases, because a rebase makes a commit the
+          // reviewer did not read.
           if (
             branch.how === "fast-forward" &&
             !(yield* contains(proving, previous, branch.commit))
           ) {
-            return {
-              _tag: "Failed",
-              landing: {
-                _tag: "Rejected",
-                detail: `the trunk moved after the branch was cut, so ${branch.branch} does not fast-forward onto ${previous}`,
-              },
-            } as const;
+            aside.set(branch.task, {
+              _tag: "Rejected",
+              detail: `the trunk moved after the branch was cut, so ${branch.branch} does not fast-forward onto ${previous}`,
+            });
+            continue;
           }
           const merged = yield* branch.how === "fast-forward"
-            ? git(proving, "merge", "--ff-only", branch.branch)
-            : git(proving, "merge", "--no-ff", "-m", branch.message, branch.branch);
+            ? git(proving, "merge", "--ff-only", branch.commit)
+            : git(proving, "merge", "--no-ff", "-m", branch.message, branch.commit);
           if (merged.exitCode !== 0) {
+            // A conflict is asked about rather than inferred. git reports a lock
+            // it could not take through the same non-zero codes as content it
+            // will not reconcile, and only the diagnostic text separates them —
+            // but an unmerged index entry is a fact, written once per conflicting
+            // path and by nothing else. Unreadable means unknown, and unknown
+            // holds rather than climbs a rung.
             const conflicts = yield* lines(proving, "ls-files", "--unmerged").pipe(
               Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
             );
             const detail =
               merged.stderr.trim() || merged.stdout.trim() || `git merge exited ${merged.exitCode}`;
-            return {
-              _tag: "Failed",
-              landing:
-                conflicts.length > 0 ? { _tag: "Rejected", detail } : { _tag: "Held", detail },
-            } as const;
+            if (conflicts.length === 0) {
+              return { _tag: "Failed", landing: { _tag: "Held", detail } } as const;
+            }
+            const cleared = yield* git(proving, "merge", "--abort");
+            if (cleared.exitCode !== 0) yield* git(proving, "reset", "--hard", previous);
+            // After an earlier branch landed in the tree, a conflict may be
+            // with that branch rather than the target. Only a conflict against
+            // the target alone is the branch's own.
+            const alone =
+              commits.length === 0 ||
+              (yield* git(proving, "merge-tree", "--write-tree", "--quiet", base, branch.commit))
+                .exitCode === 1;
+            aside.set(
+              branch.task,
+              alone
+                ? { _tag: "Rejected", detail }
+                : {
+                    _tag: "Held",
+                    detail: `${branch.branch} conflicts with an earlier branch of its batch, so it waits for the next proof: ${detail}`,
+                  },
+            );
+            continue;
           }
           commits.push({
             task: branch.task,
@@ -868,21 +805,32 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           });
         }
 
-        if (!verify) return { _tag: "Passed", commits, verified: false } as const;
+        if (commits.length === 0)
+          return { _tag: "Passed", commits, aside, verified: false } as const;
+        if (!verify) return { _tag: "Passed", commits, aside, verified: false } as const;
+
+        // The ground was installed for `base`. The branches can add a package,
+        // a dependency or a patch, so the merged tree gets its own install
+        // before verify judges it.
         const installed = yield* prepare(proving);
         if (installed) return { _tag: "Failed", landing: installed } as const;
+
+        // A green run already on record answers without a run, so it takes no
+        // slot; only the runs themselves are verification.
         const reused = reuse !== undefined && (yield* reuse(proving));
-        const judged = reused
-          ? ({ _tag: "Passed" } as const)
+        const judged: Judged = reused
+          ? { _tag: "Passed" }
           : yield* (verifying ?? ((body) => body()))((launch) =>
               judge(proving, verify, gitGround(proving, directory, base), launch),
             );
         switch (judged._tag) {
           case "Passed":
-            return { _tag: "Passed", commits, verified: true } as const;
+            return { _tag: "Passed", commits, aside, verified: true } as const;
           case "Failed":
             return { _tag: "Broke", output: judged.output } as const;
           case "Red":
+            // Both outputs ride the verdict: the landing surfaces the target's
+            // and, when the task's job is the redness, returns the merged one.
             return {
               _tag: "Failed",
               landing: { _tag: "Red", base, merged: judged.merged, target: judged.target },
@@ -1022,7 +970,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       });
 
     /**
-     * Lands a commit onto the branch `target`, through git.
+     * Lands branches onto the branch `target`, through git.
      *
      * The proof is made in the proving ground, so applying it only moves
      * `target` to the proved commit. Where a worktree has `target` out (the
@@ -1031,100 +979,14 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      * branch. Its uncommitted edits then hold exactly the landings that write
      * the same paths. Where none has it out, the move is a compare-and-swap of
      * the ref, which writes no worktree, so no uncommitted work holds it.
+     *
+     * A red batch is bisected: the halves are proved to find a branch that
+     * breaks verify, and that branch must fail alone as well. The others are
+     * then proved without it and land together. When the rest still fail, the
+     * failure is an interaction or more than one branch, and the batch holds.
      */
     const gitCheckout = {
       merge: (
-        directory: string,
-        target: string,
-        commit: string,
-        verify: string | undefined,
-        proving: string,
-        message: string,
-        how: How,
-        reuse?: Reuse,
-        red?: string,
-        inspected?: { readonly target: string; readonly base: string },
-        verifying?: Verifying,
-      ): Effect.Effect<Landing, RepositoryError> =>
-        Effect.gen(function* () {
-          const ref = `refs/heads/${target}`;
-          const where = (yield* worktreeWith(directory, target))?.path;
-
-          // Asked before the proof, which costs a run of the project's suite:
-          // a branch that changes a file the operator is editing cannot land
-          // until they finish, however green it is.
-          if (where !== undefined) {
-            const editing = yield* collision(where, commit, `${ref}...${commit}`);
-            if (editing) return editing;
-          }
-
-          const base = yield* gitOutput(directory, "rev-parse", ref);
-          if (inspected !== undefined && (target !== inspected.target || base !== inspected.base)) {
-            return {
-              _tag: "Held",
-              detail: `the landing target moved after checking protected paths`,
-            } as const;
-          }
-          if (base === red) return { _tag: "StillRed", base } as const;
-
-          const proof = yield* gitProve(
-            proving,
-            directory,
-            commit,
-            verify,
-            base,
-            message,
-            how,
-            reuse,
-            verifying,
-          );
-          if (proof._tag !== "Proven") return proof;
-
-          // The proof took as long as the project's suite takes, and the
-          // operator shares the target. A merge proved against a tip that has
-          // since moved is not the merge that would go in, so the landing
-          // waits for a tick that can prove and apply the same one.
-          const tip = yield* gitOutput(directory, "rev-parse", ref);
-          if (tip !== base) {
-            return {
-              _tag: "Held",
-              detail: `${target} moved while ${commit} was being verified`,
-            } as const;
-          }
-
-          // The merge already exists, in the ground, and the ground shares this
-          // repository's objects — so landing is moving the target onto it.
-          // Neither move can reconcile anything, which is the point: every
-          // question about content was answered before this line, and a refusal
-          // here can only be the machine, or the target moving under it.
-          const applied =
-            where === undefined
-              ? yield* git(directory, "update-ref", ref, proof.commit, base)
-              : yield* git(where, "merge", "--ff-only", proof.commit);
-          if (applied.exitCode !== 0) {
-            // The operator may have begun editing one of the branch's files
-            // during the proof. git refused for that, and it clears itself.
-            const late =
-              where === undefined
-                ? undefined
-                : yield* collision(where, commit, "HEAD", proof.commit);
-            if (late) return late;
-            return {
-              _tag: "Held",
-              detail:
-                applied.stderr.trim() ||
-                applied.stdout.trim() ||
-                `git ${where === undefined ? "update-ref" : "merge"} exited ${applied.exitCode}`,
-            } as const;
-          }
-          return {
-            _tag: "Merged",
-            commit: proof.commit,
-            base,
-            verified: proof.verified,
-          } as const;
-        }),
-      mergeBatch: (
         directory: string,
         target: string,
         branches: ReadonlyArray<LandingBranch>,
@@ -1138,137 +1000,136 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         Effect.gen(function* () {
           const ref = `refs/heads/${target}`;
           const where = (yield* worktreeWith(directory, target))?.path;
-          const base = yield* gitOutput(directory, "rev-parse", ref);
-          if (inspected !== undefined && (target !== inspected.target || base !== inspected.base)) {
-            const held: Landing = {
-              _tag: "Held",
-              detail: "the landing target moved after checking protected paths",
-            };
-            return new Map(branches.map(({ task }) => [task, held]));
-          }
-          const present = new Map<string, Landing>();
-          const active: Array<LandingBranch> = [];
-          for (const branch of branches) {
-            if (yield* contains(directory, branch.commit, ref)) {
-              present.set(branch.task, { _tag: "Present" });
-            } else {
-              active.push(branch);
+
+          // Asked before the proof, which costs a run of the project's suite:
+          // a branch that changes a file the operator is editing cannot land
+          // until they finish, however green it is. It holds only the
+          // branches that write that file.
+          const held = new Map<string, Landing>();
+          let active = branches;
+          if (where !== undefined) {
+            for (const branch of branches) {
+              const editing = yield* collision(where, branch.branch, `${ref}...${branch.commit}`);
+              if (editing) held.set(branch.task, editing);
             }
+            active = branches.filter(({ task }) => !held.has(task));
           }
-          if (active.length === 0) return present;
+          if (active.length === 0) return held;
+
+          const base = yield* gitOutput(directory, "rev-parse", ref);
           const answer = (landing: Landing) =>
             new Map<string, Landing>([
-              ...present,
+              ...held,
               ...active.map(({ task }) => [task, landing] as const),
             ]);
-          if (where !== undefined) {
-            for (const branch of active) {
-              const editing = yield* collision(where, branch.commit, `${ref}...${branch.commit}`);
-              if (editing) return answer(editing);
-            }
+          if (inspected !== undefined && (target !== inspected.target || base !== inspected.base)) {
+            return answer({
+              _tag: "Held",
+              detail: `the landing target moved after checking protected paths`,
+            });
           }
-          if (base === red) {
-            return answer({ _tag: "StillRed", base });
-          }
+          if (base === red) return answer({ _tag: "StillRed", base });
 
           const prove = (part: ReadonlyArray<LandingBranch>) =>
             gitProveBatch(proving, directory, part, verify, base, reuse, verifying);
-          const initial = yield* prove(active);
-          let accepted = initial;
-          let broken: { readonly task: string; readonly output: string } | undefined;
+          let accepted = yield* prove(active);
+          let broke: { readonly task: string; readonly output: string } | undefined;
 
-          if (initial._tag === "Broke") {
+          if (accepted._tag === "Broke") {
+            if (active.length === 1) {
+              return answer({ _tag: "Broke", output: accepted.output });
+            }
             let suspects = active;
             while (suspects.length > 1) {
               const middle = Math.ceil(suspects.length / 2);
               const left = suspects.slice(0, middle);
               const tested = yield* prove(left);
-              if (tested._tag === "Broke") suspects = left;
-              else if (tested._tag === "Passed") suspects = suspects.slice(middle);
-              else {
-                return answer(tested.landing);
-              }
+              if (tested._tag === "Failed") return answer(tested.landing);
+              suspects = tested._tag === "Broke" ? left : suspects.slice(middle);
             }
             const culprit = suspects[0]!;
-            const singleton = yield* prove([culprit]);
-            if (singleton._tag !== "Broke") {
-              const held: Landing = {
+            const alone = yield* prove([culprit]);
+            if (alone._tag === "Failed") return answer(alone.landing);
+            if (alone._tag !== "Broke") {
+              return answer({
                 _tag: "Held",
                 detail: "the failing batch could not be reduced to one failing branch",
-              };
-              return answer(held);
+              });
             }
-            broken = { task: culprit.task, output: singleton.output };
-            const remaining = active.filter(({ task }) => task !== culprit.task);
-            if (remaining.length === 0) {
-              return new Map<string, Landing>([
-                ...present,
-                [culprit.task, { _tag: "Broke", output: singleton.output } as const],
-              ]);
-            }
-            accepted = yield* prove(remaining);
-            if (accepted._tag !== "Passed") {
-              const held: Landing = {
+            broke = { task: culprit.task, output: alone.output };
+            accepted = yield* prove(active.filter(({ task }) => task !== culprit.task));
+            if (accepted._tag === "Failed") return answer(accepted.landing);
+            if (accepted._tag === "Broke") {
+              return answer({
                 _tag: "Held",
                 detail:
                   "the remaining branches still fail together after isolating one breaking branch",
-              };
-              return answer(held);
+              });
             }
           }
+          if (accepted._tag !== "Passed") return answer(accepted.landing);
 
-          if (accepted._tag === "Failed") {
-            return answer(accepted.landing);
-          }
-          if (accepted._tag === "Broke") {
-            const held: Landing = {
-              _tag: "Held",
-              detail: "the landing batch failed verification and could not be separated safely",
-            };
-            return answer(held);
-          }
-
+          const settled = new Map<string, Landing>([...held, ...accepted.aside]);
+          if (broke) settled.set(broke.task, { _tag: "Broke", output: broke.output });
           const finalCommit = accepted.commits.at(-1)?.commit;
-          if (finalCommit === undefined) return present;
+          if (finalCommit === undefined) return settled;
+
+          // The proof took as long as the project's suite takes, and the
+          // operator shares the target. A merge proved against a tip that has
+          // since moved is not the merge that would go in, so the landing
+          // waits for a tick that can prove and apply the same one.
+          const landing = (reason: Landing) => {
+            const next = new Map(settled);
+            for (const { task } of accepted.commits) next.set(task, reason);
+            return next;
+          };
           const tip = yield* gitOutput(directory, "rev-parse", ref);
           if (tip !== base) {
-            const held: Landing = {
+            return landing({
               _tag: "Held",
               detail: `${target} moved while the landing batch was being verified`,
-            };
-            return answer(held);
+            });
           }
+
+          // The merges already exist, in the ground, and the ground shares this
+          // repository's objects — so landing is moving the target onto them.
+          // Neither move can reconcile anything, which is the point: every
+          // question about content was answered before this line, and a refusal
+          // here can only be the machine, or the target moving under it.
           const applied =
             where === undefined
               ? yield* git(directory, "update-ref", ref, finalCommit, base)
               : yield* git(where, "merge", "--ff-only", finalCommit);
           if (applied.exitCode !== 0) {
+            // The operator may have begun editing one of the branches' files
+            // during the proof. git refused for that, and it clears itself.
             const late =
               where === undefined
                 ? undefined
-                : yield* collision(where, finalCommit, "HEAD", finalCommit);
-            if (late) return answer(late);
-            const held: Landing = {
+                : yield* collision(
+                    where,
+                    accepted.commits.map(({ task }) => task).join(", "),
+                    "HEAD",
+                    finalCommit,
+                  );
+            if (late) return landing(late);
+            return landing({
               _tag: "Held",
               detail:
                 applied.stderr.trim() ||
                 applied.stdout.trim() ||
-                `git merge exited ${applied.exitCode}`,
-            };
-            return answer(held);
+                `git ${where === undefined ? "update-ref" : "merge"} exited ${applied.exitCode}`,
+            });
           }
-
-          const results = new Map<string, Landing>(present);
           for (const landed of accepted.commits) {
-            results.set(landed.task, {
+            settled.set(landed.task, {
               _tag: "Merged",
               commit: landed.commit,
               base: landed.base,
               verified: accepted.verified,
             });
           }
-          if (broken) results.set(broken.task, { _tag: "Broke", output: broken.output });
-          return results;
+          return settled;
         }),
     };
 
@@ -1343,6 +1204,99 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         // also the branch the task lands on.
         yield* gitOutput(directory, "checkout", "--quiet", yield* landsOn(directory, branch));
         return "left" as const;
+      });
+
+    /**
+     * The checkout's gates, then the proof, for a set of branches that land on
+     * one project's target. A branch that fails a gate (dirty, no target, a
+     * target the others do not share) is held alone; the rest go on.
+     */
+    const mergeBatch = (
+      directory: string,
+      branches: ReadonlyArray<LandingBranch>,
+      verify: string | undefined,
+      proving: string,
+      reuse?: Reuse,
+      red?: string,
+      inspected?: { readonly target: string; readonly base: string },
+      verifying?: Verifying,
+    ): Effect.Effect<ReadonlyMap<string, Landing>, RepositoryError> =>
+      Effect.gen(function* () {
+        const results = new Map<string, Landing>();
+        const byTarget = new Map<string, Array<LandingBranch>>();
+        for (const branch of branches) {
+          // A branch-mode task has its branch out in this checkout. Landing it
+          // starts by checking the operator's branch out again, so every step
+          // below runs against the operator's branch exactly as for a
+          // worktree. The switch needs a clean tree: git would carry leftover
+          // edits onto the operator's branch. The branch is left by its name;
+          // only the commit is merged.
+          if ((yield* leaveBranch(directory, branch.branch)) === "dirty") {
+            results.set(branch.task, {
+              _tag: "Held",
+              reason: "dirty",
+              detail: `uncommitted changes on ${branch.branch}, which must be checked out of this checkout to land`,
+            });
+            continue;
+          }
+          const target = yield* upstreamOf(directory, branch.branch);
+          if (target === undefined) {
+            results.set(branch.task, {
+              _tag: "Held",
+              reason: "noBranch",
+              detail: noTarget(branch.branch),
+            });
+            continue;
+          }
+          byTarget.set(target, [...(byTarget.get(target) ?? []), branch]);
+        }
+
+        for (const [target, group] of byTarget) {
+          const ref = `refs/heads/${target}`;
+          if ((yield* git(directory, "rev-parse", "--verify", "--quiet", ref)).exitCode !== 0) {
+            for (const { task } of group) {
+              results.set(task, {
+                _tag: "Held",
+                reason: "noBranch",
+                detail: missingTarget(target),
+              });
+            }
+            continue;
+          }
+
+          // Asked before the clean gate, because a target that already has
+          // the commits is not going to be written to and the checkout's
+          // cleanliness is beside the point. Holding here would strand the
+          // task exactly as long as the operator kept editing.
+          const active: Array<LandingBranch> = [];
+          for (const branch of group) {
+            if (yield* contains(directory, branch.commit, ref)) {
+              results.set(branch.task, { _tag: "Present" });
+            } else {
+              active.push(branch);
+            }
+          }
+          if (active.length === 0) continue;
+
+          const gate = yield* isFree(directory);
+          if (gate._tag !== "Clean") {
+            for (const { task } of active) results.set(task, gate);
+            continue;
+          }
+          const landed = yield* gitCheckout.merge(
+            directory,
+            target,
+            active,
+            verify,
+            proving,
+            reuse,
+            red,
+            inspected,
+            verifying,
+          );
+          for (const [task, landing] of landed) results.set(task, landing);
+        }
+        return results;
       });
 
     return {
@@ -2164,111 +2118,30 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         inspected?: { readonly target: string; readonly base: string },
         verifying?: Verifying,
       ): Effect.Effect<Landing, RepositoryError> =>
-        Effect.gen(function* () {
-          // A branch-mode task has its branch out in this checkout. Landing it
-          // starts by checking the operator's branch out again, so every step
-          // below runs against the operator's branch exactly as for a
-          // worktree. The switch needs a clean tree: git would carry leftover
-          // edits onto the operator's branch. The branch is left by its name;
-          // only the commit is merged.
-          if ((yield* leaveBranch(directory, branch)) === "dirty") {
-            return {
-              _tag: "Held",
-              reason: "dirty",
-              detail: `uncommitted changes on ${branch}, which must be checked out of this checkout to land`,
-            } as const;
-          }
+        mergeBatch(
+          directory,
+          [{ task: branch, branch, commit, message, how }],
+          verify,
+          proving,
+          reuse,
+          red,
+          inspected,
+          verifying,
+        ).pipe(
+          Effect.map(
+            (landings) =>
+              landings.get(branch) ??
+              ({ _tag: "Held", detail: "the landing returned no verdict" } as const),
+          ),
+        ),
 
-          const target = yield* upstreamOf(directory, branch);
-          if (target === undefined) {
-            return { _tag: "Held", reason: "noBranch", detail: noTarget(branch) } as const;
-          }
-          const ref = `refs/heads/${target}`;
-          if ((yield* git(directory, "rev-parse", "--verify", "--quiet", ref)).exitCode !== 0) {
-            return { _tag: "Held", reason: "noBranch", detail: missingTarget(target) } as const;
-          }
-
-          // Asked before the clean gate, because a target that already has
-          // the commits is not going to be written to and the checkout's
-          // cleanliness is beside the point. Holding here would strand the
-          // task exactly as long as the operator kept editing.
-          if (yield* contains(directory, commit, ref)) return { _tag: "Present" } as const;
-
-          const gate = yield* isFree(directory);
-          if (gate._tag !== "Clean") return gate;
-          return yield* gitCheckout.merge(
-            directory,
-            target,
-            commit,
-            verify,
-            proving,
-            message,
-            how,
-            reuse,
-            red,
-            inspected,
-            verifying,
-          );
-        }),
-
-      /** Proves and lands approved task branches as one project transaction. */
-      mergeBatch: (
-        directory: string,
-        target: string,
-        branches: ReadonlyArray<LandingBranch>,
-        verify: string | undefined,
-        proving: string,
-        reuse?: Reuse,
-        red?: string,
-        inspected?: { readonly target: string; readonly base: string },
-        verifying?: Verifying,
-      ) =>
-        Effect.gen(function* () {
-          for (const branch of branches) {
-            if ((yield* leaveBranch(directory, branch.branch)) === "dirty") {
-              const held: Landing = {
-                _tag: "Held",
-                reason: "dirty",
-                detail: `uncommitted changes on ${branch.branch}, which must be checked out of this checkout to land`,
-              };
-              return new Map(branches.map(({ task }) => [task, held] as const));
-            }
-            const upstream = yield* upstreamOf(directory, branch.branch);
-            if (upstream !== target) {
-              const held: Landing = {
-                _tag: "Held",
-                reason: "noBranch",
-                detail:
-                  upstream === undefined
-                    ? noTarget(branch.branch)
-                    : `${branch.branch} lands on ${upstream}, not ${target}`,
-              };
-              return new Map(branches.map(({ task }) => [task, held] as const));
-            }
-          }
-          if (
-            (yield* git(directory, "rev-parse", "--verify", "--quiet", `refs/heads/${target}`))
-              .exitCode !== 0
-          ) {
-            const held: Landing = {
-              _tag: "Held",
-              reason: "noBranch",
-              detail: missingTarget(target),
-            };
-            return new Map(branches.map(({ task }) => [task, held] as const));
-          }
-          return yield* gitCheckout.mergeBatch(
-            directory,
-            target,
-            branches,
-            verify,
-            proving,
-            reuse,
-            red,
-            inspected,
-            verifying,
-          );
-        }),
+      /**
+       * Lands several approved branches of one project through the same
+       * lifecycle as `merge`: one proof of their combined tree, one merge
+       * commit per branch, and one verdict per task. A branch that fails the
+       * checkout's gates is held alone; the rest go on.
+       */
+      mergeBatch,
 
       /** Read protection and the branch patch from immutable Git commits. */
       protectedPatch: (
@@ -2359,6 +2232,24 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             `refs/heads/${target}`,
             "--",
           );
+          // A batch moves the target once, so the reflog names the batch's
+          // last commit for every task in it. The task's own merge commit is
+          // on the target's first-parent line, with the approved commit as a
+          // parent, and names its own move.
+          const own = yield* lines(
+            directory,
+            "log",
+            "--first-parent",
+            "--format=%H %P",
+            `refs/heads/${target}`,
+            "--",
+          );
+          for (const line of own) {
+            const [merge, first, ...others] = line.split(" ");
+            if (merge !== undefined && first !== undefined && others.includes(commit)) {
+              return { commit: merge, base: first };
+            }
+          }
           for (const [index, tip] of moves.entries()) {
             if (yield* contains(directory, commit, tip)) continue;
             const after = moves[index - 1];
@@ -2440,6 +2331,8 @@ type BatchProof =
         readonly commit: string;
         readonly base: string;
       }>;
+      /** Branches set aside: already present, conflicting, or not fast-forwardable. */
+      readonly aside: ReadonlyMap<string, Landing>;
       readonly verified: boolean;
     }
   | { readonly _tag: "Broke"; readonly output: string }
