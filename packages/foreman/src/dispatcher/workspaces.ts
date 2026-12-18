@@ -85,22 +85,24 @@ export const makeWorkspaces = Effect.gen(function* () {
       const tip = named ?? (yield* tipOf(task, project));
       if (base === undefined || tip === undefined) return undefined;
       const since = task.runs.findLast((run) => run.role === "author" && run.open)?.startedAt;
-      return yield* repository
-        .commitsBetween(project.directory, base, tip, Option.getOrUndefined(since ?? Option.none()))
-        .pipe(
-          Effect.map((commits): CommitRangeInput => ({
-            forkPoint: base,
-            commits: commits.map(({ commit, patchId }) =>
-              patchId === undefined ? { commit } : { commit, patchId },
-            ),
-          })),
-          Effect.catch((error) =>
-            Effect.logWarning(
-              `the commits of ${base}..${tip} were not recorded: ${String(error)}`,
-            ).pipe(Effect.as(undefined)),
-          ),
-        );
+      return yield* rangeBetween(project, base, tip, Option.getOrUndefined(since ?? Option.none()));
     });
+
+  /** The commits from `base` to `tip` as a run records them, those since `since` when given. */
+  const rangeBetween = (project: Project, base: string, tip: string, since?: Date) =>
+    repository.commitsBetween(project.directory, base, tip, since).pipe(
+      Effect.map((commits): CommitRangeInput => ({
+        forkPoint: base,
+        commits: commits.map(({ commit, patchId }) =>
+          patchId === undefined ? { commit } : { commit, patchId },
+        ),
+      })),
+      Effect.catch((error) =>
+        Effect.logWarning(
+          `the commits of ${base}..${tip} were not recorded: ${String(error)}`,
+        ).pipe(Effect.as(undefined)),
+      ),
+    );
 
   /**
    * The commit an author's work starts from, which its prompt names as
@@ -488,6 +490,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     tipOf,
     baseOf,
     rangeOf,
+    rangeBetween,
     authorBaseOf,
     trunkNameOf,
     targetOfTask,

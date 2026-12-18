@@ -158,10 +158,23 @@ available for the author to edit.
 
 The closed author run records the submitted commit and its commit range. Its
 rung is empty, so a return charges no model and the reviewer can use any
-eligible seat. The route keeps its command checks and landing gates. If the
-review, a check or landing returns the patch, Foreman parks it with the
-findings. Submit an updated branch with the same task id, or use
-`foreman intervene` to give the patch to a fleet author.
+eligible seat. The route keeps its command checks and landing gates.
+
+A submitted patch takes no correction round, because no fleet author holds its
+session. The reviewer approves a clean patch, and may commit trivia first: its
+approval names the new tip, as for any task. Every exit that would give the
+work back to an author (`returnsToAuthor` in `src/pipeline.ts`), a failed
+check, and a returned or failed landing park the patch for the operator with
+the findings. So does a task branch that moved after a submission with no
+review: the handoff to the land no longer names its tip.
+
+To take a parked patch up, submit again with the same task id, or use
+`foreman intervene` to give it to a fleet author. A new submission moves
+`foreman/<id>` only when nothing is lost: the branch holds the last submitted
+commit, or commits the new patch already contains. Foreman removes a clean
+worktree that still has the branch out, and refuses while one holds
+uncommitted work. To land what the task branch itself holds, such as a
+reviewer's commits, submit `foreman/<id>` with `--task <id>`.
 
 An approved task remains at its land step while its batch waits or proves. A
 successful landing completes it or continues its pipeline after the land step.

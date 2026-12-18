@@ -11,6 +11,7 @@ import { Tracker } from "../tracker.ts";
 import { liveAgents, runningPipeline } from "./placement.ts";
 import { makeRunActions } from "./run-actions.ts";
 import { makeReading } from "./reading.ts";
+import { makeWorkspaces } from "./workspaces.ts";
 
 export const makeSubmit = Effect.gen(function* () {
   const fleet = yield* Fleet;
@@ -19,6 +20,7 @@ export const makeSubmit = Effect.gen(function* () {
   const tracker = yield* Tracker;
   const { readWorld } = yield* makeReading;
   const { record } = yield* makeRunActions;
+  const { rangeBetween, holdingUncommittedWork, teardown } = yield* makeWorkspaces;
 
   return Effect.fn("foreman.submit")(function* (
     directory: string,
@@ -101,7 +103,6 @@ export const makeSubmit = Effect.gen(function* () {
         detail: `${branch} must have commits beyond a common base with ${target}`,
       });
     }
-    const commits = yield* repository.commitsBetween(project.directory, base, tip);
     const task =
       existing ??
       (yield* tracker
@@ -114,15 +115,31 @@ export const makeSubmit = Effect.gen(function* () {
         })
         .pipe(Effect.flatMap(records.show)));
     const taskBranch = labelFor(task.id);
+    // The task branch moves only when nothing is lost: it holds the last
+    // submitted commit, or commits the new patch already contains (a
+    // reviewer's fix the author built on). git refuses to move a branch a
+    // worktree has out, so a clean one a returned review left is removed; the
+    // next review opens its own.
     const previous = yield* repository.tip(project.directory, taskBranch);
-    const submittedTip = Option.getOrUndefined(submissionOf(task)?.commit ?? Option.none());
-    const replace = previous !== undefined && previous !== tip;
-    if (replace && previous !== submittedTip) {
-      return yield* new Refused({
-        detail: `${taskBranch} holds other work. Submit that branch with --task ${task.id}`,
-      });
+    const moves = previous !== undefined && previous !== tip;
+    if (moves) {
+      const submitted = Option.getOrUndefined(submissionOf(task)?.commit ?? Option.none());
+      if (
+        previous !== submitted &&
+        !(yield* repository.descends(project.directory, previous, tip))
+      ) {
+        return yield* new Refused({
+          detail: `${taskBranch} holds commits ${branch} does not. Merge them into ${branch}, or submit ${taskBranch} itself with --task ${task.id}`,
+        });
+      }
+      if ((yield* holdingUncommittedWork([task], project)).length > 0) {
+        return yield* new Refused({
+          detail: `a worktree of ${taskBranch} holds uncommitted work. Commit or discard it, then submit again`,
+        });
+      }
+      yield* teardown(task);
     }
-    yield* repository.submitBranch(project.directory, taskBranch, tip, target, replace);
+    yield* repository.submitBranch(project.directory, taskBranch, tip, target, moves);
     yield* record(
       task,
       {
@@ -136,12 +153,7 @@ export const makeSubmit = Effect.gen(function* () {
           node: route.author.id,
           ending: route.exit.id,
           commit: tip,
-          range: {
-            forkPoint: base,
-            commits: commits.map(({ commit, patchId }) =>
-              patchId === undefined ? { commit } : { commit, patchId },
-            ),
-          },
+          range: yield* rangeBetween(project, base, tip),
         },
       },
       pipeline,

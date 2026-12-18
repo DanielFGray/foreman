@@ -973,6 +973,50 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
     }),
   );
 
+  it.effect(
+    "copies a submitted commit to its task branch, and moves it once no worktree has it out",
+    () =>
+      Effect.gen(function* () {
+        const here = yield* checkoutIn("foreman-submit-");
+        const worktree = join(here, "..", "review");
+        const task = "foreman/ts-submitted";
+        const commitOn = (name: string) =>
+          Effect.gen(function* () {
+            writeFileSync(join(here, name), `${name}\n`);
+            yield* git(here, "add", name);
+            yield* git(here, "commit", "-qm", name);
+            return yield* git(here, "rev-parse", "HEAD");
+          });
+        const submitBranch = (commit: string, replace: boolean) =>
+          Repository.use((repository) =>
+            repository.submitBranch(here, task, commit, "main", replace),
+          );
+        yield* git(here, "init", "-q", "-b", "main");
+        yield* commitOn("start");
+        yield* git(here, "switch", "-qc", "patch");
+        const first = yield* commitOn("first");
+        yield* git(here, "switch", "-q", "main");
+
+        yield* submitBranch(first, false);
+        expect(yield* git(here, "rev-parse", task)).toBe(first);
+        expect(yield* git(here, "rev-parse", "--abbrev-ref", `${task}@{upstream}`)).toBe("main");
+        expect(yield* git(here, "rev-parse", "patch")).toBe(first);
+
+        yield* git(here, "worktree", "add", "-q", worktree, task);
+        yield* git(here, "switch", "-q", "patch");
+        const second = yield* commitOn("second");
+        yield* git(here, "switch", "-q", "main");
+        const refused = yield* Effect.flip(submitBranch(second, true));
+        expect(refused.detail).toContain("used by worktree");
+        expect(yield* git(here, "rev-parse", task)).toBe(first);
+
+        yield* Repository.use((repository) => repository.removeWorktree(here, worktree));
+        yield* submitBranch(second, true);
+        expect(yield* git(here, "rev-parse", task)).toBe(second);
+        expect(yield* git(here, "rev-parse", "--abbrev-ref", `${task}@{upstream}`)).toBe("main");
+      }),
+  );
+
   // A check judges one commit of a branch that has not landed, so it must see
   // that commit's tree and leave the operator's checkout as it was.
   it.effect("checks a branch's commit in the proving ground, against where it was cut", () =>

@@ -11,6 +11,7 @@ import {
   type Pipeline,
   placeholdersIn,
   QUEUE,
+  returnsToAuthor,
   type Workspace,
 } from "./pipeline.ts";
 import { Paths } from "./paths.ts";
@@ -285,7 +286,7 @@ const taskSection = (block: AgentNode, run: AgentRun): string => {
   if (block.role === "review" && submissionOf(task) !== undefined) {
     lines.push(
       "",
-      "The author submitted this patch from outside the fleet. Return the patch with all findings in the exit notes. The operator receives the findings and decides who fixes them.",
+      "The author submitted this patch from outside the fleet, so it takes no correction round. Approve it when it is clean. Otherwise return it with every finding in the exit notes: the operator receives them and decides who fixes them.",
     );
   }
   const claim = pipeline === undefined ? undefined : authorClaim(task, pipeline);
@@ -409,7 +410,7 @@ const verification = ({ task, repository, workspace, verify }: AgentRun): string
  * (`empty: claim`) is also told when to name it, under its name as drawn. An
  * author on a branch is told what a conflict with its target does to both.
  */
-const exitsSection = (block: AgentNode, { task, workspace }: AgentRun): string => {
+const exitsSection = (block: AgentNode, { task, workspace, pipeline }: AgentRun): string => {
   const claim = claimOf(block);
   // An author's branch that no longer merges is not handed on
   // (`docs/design/review-gate.md`); work on the operator's branch has none.
@@ -421,7 +422,7 @@ const exitsSection = (block: AgentNode, { task, workspace }: AgentRun): string =
     "End your run by naming one exit:",
     "",
     ...block.exits.map(
-      (exit) => `- \`foreman exit ${task.id} ${exit.name}\`: ${whereTo(exit, outside)}`,
+      (exit) => `- \`foreman exit ${task.id} ${exit.name}\`: ${whereTo(exit, pipeline, outside)}`,
     ),
     "",
     `Name exactly one exit; a second replaces the first. If you name none, the task ${block.stopped === "park" ? "parks" : "retries"}.${onBranch ? ` While ${labelFor(task.id)} conflicts with its target, foreman refuses an exit that hands it on, and a task whose author names none parks.` : ""}`,
@@ -435,8 +436,8 @@ const exitsSection = (block: AgentNode, { task, workspace }: AgentRun): string =
   ].join("\n");
 };
 
-const whereTo = (exit: Exit, outside: boolean): string => {
-  if (outside && (exit.fails === "author" || exit.to === QUEUE)) {
+const whereTo = (exit: Exit, pipeline: Pipeline | undefined, outside: boolean): string => {
+  if (outside && returnsToAuthor(pipeline, exit)) {
     return "the task parks for the operator with your findings.";
   }
   const charge =

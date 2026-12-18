@@ -387,7 +387,13 @@ layer(recordsLayer, { excludeTestServices: true })("applyRow agrees with the sto
           node: { id: mode },
           gates: [{ step: mode }],
         });
-        expect(place(pipeline, factsOf({ ...stored, tip: "c2" }, pipeline))._tag).toBe("Parked");
+        // A moved tip voids the handoff to a land, and no fleet author can
+        // take the patch up; a reviewer reads whatever tip it is sent.
+        expect(place(pipeline, factsOf({ ...stored, tip: "c2" }, pipeline))).toMatchObject(
+          mode === "land"
+            ? { _tag: "Parked", node: "author" }
+            : { _tag: "At", node: { id: "review" } },
+        );
 
         const event =
           mode === "land" ? ({ _tag: "Broke" } as const) : sentBack(id, "c1", "fix the change");

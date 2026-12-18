@@ -708,6 +708,8 @@ class World {
 
   protectedPatch = "";
   callerIsWorker = false;
+  /** The merge base git answers for any branch and its target; none by default. */
+  forkedFrom: string | undefined = undefined;
 
   readonly repository = {
     checkoutOf: (folder: string) => Effect.succeed<string | undefined>(folder),
@@ -896,13 +898,22 @@ class World {
     committedAt: () => Effect.succeed(undefined),
     patchIdOf: () => Effect.succeed(undefined),
     resolve: (_directory: string, revision: string) => Effect.succeed(revision),
-    forkPoint: () => Effect.succeed(undefined),
+    forkPoint: () => Effect.sync(() => this.forkedFrom),
     reached: () => Effect.succeed("unmerged" as const),
     workingChanges: () => Effect.succeed({ numstat: "", uncommitted: [], untracked: [] }),
     committedChanges: () => Effect.succeed(""),
     fileDiff: () => Effect.succeed(""),
     // The operator's branch is `main`; `checkedOut` holds a task's branch out.
-    submitBranch: () => Effect.die("this fixture does not submit branches"),
+    submitBranch: (_directory: string, branch: string, commit: string) =>
+      this.write("repository.submitBranch", () => {
+        this.branches.set(branch, {
+          branch,
+          tip: commit,
+          merged: false,
+          empty: false,
+          stale: undefined,
+        });
+      }),
     checkedOut: () => Effect.sync(() => this.checkedOut ?? "main"),
   };
 
@@ -5101,6 +5112,163 @@ describe("a route's workspace blocks", () => {
       expect(world.writes.indexOf("repository.catchUp")).toBeLessThan(
         world.writes.indexOf("repository.setup"),
       );
+    }),
+  );
+
+  /** A world whose operator has a branch `patch` at `tip`, cut from the target. */
+  const withPatch = (tip: string) => {
+    const world = new World();
+    world.forkedFrom = "base";
+    world.branches.set("patch", {
+      branch: "patch",
+      tip,
+      merged: false,
+      empty: false,
+      stale: undefined,
+    });
+    return world;
+  };
+  const submit = (world: World, branch: string, mode: "land" | "review", id?: string) =>
+    Dispatcher.use((dispatcher) => dispatcher.submit("/build/test", branch, id, mode)).pipe(
+      Effect.provide(layerFor(world)),
+    );
+  const moveTip = (world: World, branch: string, tip: string) =>
+    void world.branches.set(branch, { ...world.branches.get(branch)!, tip });
+
+  it.live("a submitted branch lands with no author and no reviewer", () =>
+    Effect.gen(function* () {
+      const world = withPatch("p1");
+
+      const id = yield* submit(world, "patch", "land");
+      expect(world.branches.get(`foreman/${id}`)?.tip).toBe("p1");
+      expect(authorRuns(world, id)).toMatchObject([
+        { submission: "land", rung: Option.none(), commit: Option.some("p1"), open: false },
+      ]);
+      yield* tick(world);
+      yield* tick(world);
+
+      expect(world.spawned).toEqual([]);
+      expect(world.merged).toEqual(["p1"]);
+      expect(world.tasks.get(id)?.status).toBe("done");
+    }),
+  );
+
+  it.live("a worker may not submit a branch", () =>
+    Effect.gen(function* () {
+      const world = withPatch("p1");
+      world.callerIsWorker = true;
+
+      const refused = yield* Effect.flip(submit(world, "patch", "land"));
+
+      expect(refused).toMatchObject({ detail: "only the operator can submit a branch" });
+      expect(world.filed).toBe(0);
+    }),
+  );
+
+  it.live("a submitted branch whose tip moved parks, and submitting its task branch lands it", () =>
+    Effect.gen(function* () {
+      const world = withPatch("p1");
+      const id = yield* submit(world, "patch", "land");
+      moveTip(world, `foreman/${id}`, "p2");
+
+      yield* tick(world);
+      expect(world.merged).toEqual([]);
+      expect(world.spawned).toEqual([]);
+      expect(world.tasks.get(id)).toMatchObject({ status: "open", parked: expect.any(String) });
+
+      yield* submit(world, `foreman/${id}`, "land", id);
+      yield* tick(world);
+      yield* tick(world);
+      expect(world.merged).toEqual(["p2"]);
+      expect(world.tasks.get(id)?.status).toBe("done");
+    }),
+  );
+
+  it.live("a reviewer's own commit on a submitted branch lands with its approval", () =>
+    Effect.gen(function* () {
+      const world = withPatch("p1");
+      const id = yield* submit(world, "patch", "review");
+      yield* tick(world);
+      yield* tick(world);
+      expect(world.spawned).toEqual([[id, "review"]]);
+
+      moveTip(world, `foreman/${id}`, "p2");
+      yield* exit(world, id, "approved");
+      settled(world, id, "review");
+      yield* tick(world);
+      yield* tick(world);
+
+      expect(world.merged).toEqual(["p2"]);
+      expect(world.tasks.get(id)?.status).toBe("done");
+    }),
+  );
+
+  it.live(
+    "a returned submission parks with no author charged, and a new submission replaces it",
+    () =>
+      Effect.gen(function* () {
+        const world = withPatch("p1");
+        const id = yield* submit(world, "patch", "review");
+        yield* tick(world);
+        yield* tick(world);
+        yield* exit(world, id, "returned");
+        settled(world, id, "review");
+        yield* tick(world);
+        yield* tick(world);
+
+        expect(world.tasks.get(id)).toMatchObject({
+          status: "open",
+          parked: expect.stringContaining("Review returned"),
+          charges: [],
+        });
+        expect(world.spawned).toEqual([[id, "review"]]);
+
+        // The returned review left the task branch out in its worktree.
+        const worktree = directoryFor("test", id);
+        world.linkedWorktrees.set(worktree, `foreman/${id}`);
+        moveTip(world, "patch", "p2");
+        world.dirty.add(worktree);
+        expect(yield* Effect.flip(submit(world, "patch", "review", id))).toMatchObject({
+          detail: expect.stringContaining("uncommitted work"),
+        });
+        expect(world.branches.get(`foreman/${id}`)?.tip).toBe("p1");
+
+        world.dirty.delete(worktree);
+        yield* submit(world, "patch", "review", id);
+        expect(world.closed).toContain(id);
+        expect(world.branches.get(`foreman/${id}`)?.tip).toBe("p2");
+        expect(world.tasks.get(id)).toMatchObject({ status: "in_progress", parked: undefined });
+        yield* tick(world);
+        yield* tick(world);
+        expect(world.spawned).toEqual([
+          [id, "review"],
+          [id, "review"],
+        ]);
+      }),
+  );
+
+  it.live("a submission may not replace commits on the task branch that it lacks", () =>
+    Effect.gen(function* () {
+      const world = withPatch("p1");
+      const id = yield* submit(world, "patch", "review");
+      yield* tick(world);
+      yield* tick(world);
+      // The reviewer committed a fix, then returned the patch.
+      moveTip(world, `foreman/${id}`, "r1");
+      yield* exit(world, id, "returned");
+      settled(world, id, "review");
+      yield* tick(world);
+      yield* tick(world);
+
+      moveTip(world, "patch", "p2");
+      expect(yield* Effect.flip(submit(world, "patch", "review", id))).toMatchObject({
+        detail: expect.stringContaining(`foreman/${id} holds commits patch does not`),
+      });
+
+      // The author merged the reviewer's fix into the new patch.
+      world.ancestors.add("r1..p2");
+      yield* submit(world, "patch", "review", id);
+      expect(world.branches.get(`foreman/${id}`)?.tip).toBe("p2");
     }),
   );
 

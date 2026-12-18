@@ -380,10 +380,11 @@ export interface NamedExit {
  */
 export interface Facts {
   readonly status: TaskStatus;
-  readonly submission?: {
-    readonly mode: "land" | "review";
-    readonly commit: string | undefined;
-  };
+  /**
+   * Set when the lap's author is outside the fleet (`foreman submit`): whether
+   * the patch goes straight to landing or through review first.
+   */
+  readonly submission?: "land" | "review";
   readonly priority: number;
   readonly epic: string | undefined;
   /** 1 one file or rule, 2 one package, 3 crosses packages. */
@@ -507,13 +508,6 @@ export const blockOf = (placement: Placement): string | undefined =>
 export const place = (pipeline: Pipeline, facts: Facts): Placement => {
   if (facts.status !== "open" && facts.status !== "in_progress") {
     return { _tag: "Outside" };
-  }
-  if (
-    facts.status === "in_progress" &&
-    facts.submission !== undefined &&
-    facts.submission.commit !== facts.tip
-  ) {
-    return { _tag: "Parked", node: facts.exitNode ?? "submission" };
   }
   const nodes = indexOf(pipeline);
   const source = sourceOf(pipeline, facts);
@@ -1767,15 +1761,47 @@ export const exitsOf = (node: DrawnNode): ReadonlyArray<Exit> =>
  * queue, or an exit wired to nothing, hands nothing on. An author may not name such an exit while its
  * branch conflicts with its target (`docs/design/review-gate.md`).
  */
-export const handsOn = (pipeline: Pipeline, exit: Exit): boolean => {
+export const handsOn = (pipeline: Pipeline, exit: Exit): boolean =>
+  routeReaches(
+    pipeline,
+    exit,
+    (node) => isRole("review")(node) || node.kind === "land",
+    (node) => isRole("author")(node) || node.kind === "park",
+  );
+
+/**
+ * Whether `exit` gives the work back to an author: it charges the author, it
+ * returns the task to the queue, or some route from it reaches an author
+ * block before any other work block. A patch submitted from outside the fleet
+ * has no fleet author to go back to, so such an exit parks it for the
+ * operator (`docs/design/landing.md`, "Submit").
+ */
+export const returnsToAuthor = (pipeline: Pipeline | undefined, exit: Exit): boolean =>
+  exit.fails === "author" ||
+  exit.to === QUEUE ||
+  (pipeline !== undefined &&
+    routeReaches(
+      pipeline,
+      exit,
+      isRole("author"),
+      (node) => node.kind === "land" || exitsOf(node).length > 0,
+    ));
+
+/** Whether some route from `exit` reaches a `found` block without passing a `blocked` one. */
+const routeReaches = (
+  pipeline: Pipeline,
+  exit: Exit,
+  found: (node: PipelineNode) => boolean,
+  blocked: (node: PipelineNode) => boolean,
+): boolean => {
   const nodes = new Map(pipeline.nodes.map((node) => [node.id, node] as const));
   const seen = new Set<string>();
   const visit = (id: string): boolean => {
     const node = nodes.get(id);
     if (node === undefined || seen.has(id)) return false;
     seen.add(id);
-    if (isRole("review")(node) || node.kind === "land") return true;
-    if (isRole("author")(node) || node.kind === "park") return false;
+    if (found(node)) return true;
+    if (blocked(node)) return false;
     return wiresOf(node).some((wire) => visit(wire.to));
   };
   return exit.to !== undefined && exit.to !== QUEUE && visit(exit.to);
@@ -1837,7 +1863,7 @@ export const submissionRoute = (pipeline: Pipeline, facts: Facts, mode: "land" |
   const submitted = {
     ...facts,
     status: "in_progress" as const,
-    submission: { mode, commit: facts.tip },
+    submission: mode,
     named: [named],
     exit: exit.name,
     exitNode: author.id,
@@ -1872,7 +1898,7 @@ const walk = (
   bound: number,
   entered?: Hop,
 ): Walked => {
-  const bypassReview = facts.status === "in_progress" && facts.submission?.mode === "land";
+  const bypassReview = facts.status === "in_progress" && facts.submission === "land";
   const gates: Array<{ id: string; step: Step }> = [];
   const hops: Array<Hop> = entered === undefined ? [] : [entered];
   let node = nodes.get(from);

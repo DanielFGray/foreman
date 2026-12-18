@@ -20,7 +20,7 @@ import { authoredBy, isRound, lapOf, reviewedBy, reviewFailedBy, submissionOf } 
 import { authorFor, type Choice, type Ladder, levelSpent, levelPeers } from "./ladder.ts";
 import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts";
 import type { AgentNode, CommandNode, Exit, Pipeline } from "./pipeline.ts";
-import { exitAt, QUEUE } from "./pipeline.ts";
+import { exitAt, QUEUE, returnsToAuthor } from "./pipeline.ts";
 import { attemptsOf, failuresOf, isResearch, type Item, type TaskStatus } from "./records.ts";
 import { type FeedLine, oneLine } from "./fleet-events.ts";
 import type { AgentRole } from "./fleet.ts";
@@ -729,12 +729,7 @@ const outsideReturn = (task: Stepping, reason: string): Partial<Row> =>
   submissionOf(task) === undefined ? {} : { move: "reopen", park: reason };
 
 const returnsOutside = (exit: Exit | undefined, rules: StepRules): boolean =>
-  exit !== undefined &&
-  (exit.fails === "author" ||
-    exit.to === QUEUE ||
-    rules.pipeline?.nodes.some(
-      (node) => node.id === exit.to && node.kind === "agent" && node.role === "author",
-    ) === true);
+  exit !== undefined && returnsToAuthor(rules.pipeline, exit);
 
 /**
  * Charges the rung a named exit's `fails` names: `author` the task's last

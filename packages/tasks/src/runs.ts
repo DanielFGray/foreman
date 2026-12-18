@@ -289,7 +289,7 @@ export interface SubmissionRun {
   readonly ending: Ending;
   readonly commit: string;
   readonly mode: "land" | "review";
-  readonly range: CommitRangeInput;
+  readonly range: CommitRangeInput | undefined;
 }
 
 const SUBMISSION_KIND = { land: "outside", review: "outside-review" } as const;
@@ -545,7 +545,10 @@ export class Runs extends Context.Service<Runs>()("Runs", {
     /** Records a submitted patch as a closed author run with no ladder rung. */
     const recordSubmission = (run: SubmissionRun) =>
       Effect.gen(function* () {
-        const range = yield* S.decodeEffect(CommitRange)(run.range).pipe(Effect.orDie);
+        const range =
+          run.range === undefined
+            ? undefined
+            : yield* S.decodeEffect(CommitRange)(run.range).pipe(Effect.orDie);
         const rows = yield* sql`INSERT INTO runs
           (project, task, slice, kind, pool, model, node, work, "commit", ending, outcome,
            started_at, closed_at)
@@ -554,7 +557,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
                   ${outcomeOf(run.ending)}, datetime('now'), datetime('now'))
           RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
         const created = yield* Effect.fromOption(Option.fromIterable(rows)).pipe(Effect.orDie);
-        yield* inStore(writeRange(created.id, range));
+        if (range !== undefined) yield* inStore(writeRange(created.id, range));
       });
 
     /**
