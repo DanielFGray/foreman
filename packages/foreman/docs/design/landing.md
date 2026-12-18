@@ -23,6 +23,9 @@ protected patch is empty or approved, and its protection was read against the
 same target tip as the batch's. Choosing a batch only reads the other branches.
 A branch that cannot land now is left out, and the rest go on. Its own landing
 records why it waits, so a protected patch parks its task once.
+A proof takes the landing that starts it and the ones the tick has not
+reached yet. A landing the tick already settled, or one whose verdict waits to
+be read, stays out: its verdict may have returned it to its author.
 
 Each branch merges by the commit the reviewer approved, never by the branch
 name. A branch that fails a checkout gate or the operator's uncommitted paths

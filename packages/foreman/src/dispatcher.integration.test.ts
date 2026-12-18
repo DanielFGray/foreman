@@ -3377,6 +3377,70 @@ describe("a project's proving fiber", () => {
     }),
   );
 
+  it.live("a proof does not take in a branch the same tick returned", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 0 });
+      const world = worldWith(["ts-one", "c1"]);
+      world.landing = { _tag: "Broke", output: "c1 broke verification" };
+      world.proofGate = yield* Deferred.make<void>();
+
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          world.tasks.set("ts-two", approvedAt("ts-two", "c2"));
+          world.branches.set("foreman/ts-two", unmerged("ts-two", "c2"));
+          yield* Deferred.succeed(world.proofGate!, undefined);
+          yield* settleFibers;
+          // The next proof would pass with c1 in it.
+          world.landing = (commit) => ({
+            _tag: "Merged",
+            commit: `m-${commit}`,
+            base: "t0",
+            verified: true,
+          });
+          yield* dispatcher.tick;
+
+          expect(world.tasks.get("ts-one")?.status).toBe("open");
+          expect(world.proofsStarted).toEqual(["c1", "c2"]);
+          expect(world.branches.get("foreman/ts-one")?.merged).toBe(false);
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
+  it.live("a proof does not take in a branch whose verdict waits to be read", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 0 });
+      const world = worldWith(["ts-two", "c2"]);
+      world.landing = (commit) =>
+        commit === "c2"
+          ? { _tag: "Broke", output: "c2 broke verification" }
+          : { _tag: "Merged", commit: `m-${commit}`, base: "t0", verified: true };
+      world.proofGate = yield* Deferred.make<void>();
+
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          // A landing that the next tick reaches before the proved one.
+          const proved = world.tasks.get("ts-two")!;
+          world.tasks.delete("ts-two");
+          world.tasks.set("ts-one", approvedAt("ts-one", "c1"));
+          world.tasks.set("ts-two", proved);
+          world.branches.set("foreman/ts-one", unmerged("ts-one", "c1"));
+          yield* Deferred.succeed(world.proofGate!, undefined);
+          yield* settleFibers;
+          yield* dispatcher.tick;
+
+          expect(world.proofsStarted).toEqual(["c2", "c1"]);
+          expect(world.tasks.get("ts-two")?.status).toBe("open");
+          expect(world.logs.find(([id]) => id === "ts-two")?.[1]).toContain(
+            "c2 broke verification",
+          );
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
   it.live("a verdict whose target moved holds the landing and the next tick proves again", () =>
     Effect.gen(function* () {
       usePolicy({ slots: 1, fallback: 0 });

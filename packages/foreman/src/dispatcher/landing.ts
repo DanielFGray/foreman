@@ -747,26 +747,31 @@ export const makeLanding = Effect.gen(function* () {
       // on their own. A peer is read, never held, here: its own landing
       // records why it waits, once. A `target:red` fix is proved alone, and
       // nothing joins a target known red.
+      //
+      // Only the landings the tick has not reached yet can join. The plan was
+      // read before the tick settled anything, and every landing before this
+      // one has had its turn: it read its verdict, perhaps a return to its
+      // author, or it could not land. A peer whose verdict waits to be read
+      // stays out as well, because that verdict settles it.
       const start = Effect.gen(function* () {
-        const waiting = allLands.filter(
-          (candidate) =>
-            candidate.task.project === task.project &&
-            candidate.block.kind === "land" &&
-            candidate.pullRequest === undefined &&
-            (candidate.block.how ?? "merge") === "merge",
-        );
-        const batch =
+        const verdicts = yield* Ref.get(dispatcherState.proofs.results);
+        const later = allLands
+          .slice(allLands.findIndex((candidate) => candidate.task.id === task.id) + 1)
+          .filter(
+            (candidate) =>
+              candidate.task.project === task.project &&
+              candidate.block.kind === "land" &&
+              candidate.pullRequest === undefined &&
+              (candidate.block.how ?? "merge") === "merge" &&
+              !verdicts.has(candidate.task.id),
+          );
+        const peers =
           knownRed !== undefined || fixesRed
-            ? [single]
-            : (yield* Effect.forEach(waiting, ({ task: candidate }) =>
-                candidate.id === task.id
-                  ? Effect.succeed(single)
-                  : branchBeside(candidate, project, inspected),
-              ))
-                .filter(Predicate.isNotUndefined)
-                .slice(0, 4);
-        // A landing past the batch's cap proves alone, once the fiber is free.
-        const branches = batch.some(({ task: id }) => id === task.id) ? batch : [single];
+            ? []
+            : (yield* Effect.forEach(later, ({ task: candidate }) =>
+                branchBeside(candidate, project, inspected),
+              )).filter(Predicate.isNotUndefined);
+        const branches = [single, ...peers].slice(0, 4);
         return {
           branches,
           prove: repository.mergeBatch(
