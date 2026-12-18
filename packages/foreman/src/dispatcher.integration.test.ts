@@ -5247,6 +5247,46 @@ describe("a route's workspace blocks", () => {
       }),
   );
 
+  it.live("a parked submission handed to a fleet rung becomes that author's task", () =>
+    Effect.gen(function* () {
+      const world = withPatch("p1");
+      const id = yield* submit(world, "patch", "review");
+      yield* tick(world);
+      yield* tick(world);
+      yield* exit(world, id, "returned");
+      settled(world, id, "review");
+      yield* tick(world);
+      yield* tick(world);
+      expect(world.tasks.get(id)).toMatchObject({ status: "open", parked: expect.any(String) });
+
+      // One dispatcher reads the world, then takes the operator's command.
+      yield* Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(
+          Effect.andThen(
+            dispatcher.continueAt({ task: world.tasks.get(id)!, worker: undefined }, "cheap"),
+          ),
+        ),
+      ).pipe(Effect.provide(layerFor(world)));
+      expect(world.spawned.at(-1)).toEqual([id, "author"]);
+      expect(world.tasks.get(id)).toMatchObject({ status: "in_progress", parked: undefined });
+
+      // The lap's author is now a fleet rung: its return charges that rung.
+      moveTip(world, `foreman/${id}`, "f1");
+      yield* exit(world, id, "done");
+      settled(world, id, "author");
+      yield* tick(world);
+      yield* tick(world);
+      expect(world.spawned.at(-1)).toEqual([id, "review"]);
+      yield* exit(world, id, "returned");
+      settled(world, id, "review");
+      yield* tick(world);
+      // The world's ladder has one rung, so the charge also exhausts it.
+      const returned = world.tasks.get(id);
+      expect(returned?.charges).toMatchObject([{ rung: "cheap" }]);
+      expect(returned?.parked).not.toContain("submitted patch");
+    }),
+  );
+
   it.live("a submission may not replace commits on the task branch that it lacks", () =>
     Effect.gen(function* () {
       const world = withPatch("p1");
