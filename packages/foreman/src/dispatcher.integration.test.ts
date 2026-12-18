@@ -1,7 +1,7 @@
 import { protectedHoldOf } from "./protected-hold.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -35,7 +35,7 @@ import type { FleetState } from "./dispatcher/model.ts";
 import type { Action } from "./view-names.ts";
 import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
 import { FleetError, PathsError, RepositoryError } from "./errors.ts";
-import { directoryFor, Paths, resolve, worktreeIn } from "./paths.ts";
+import { directoryFor, Paths, resolve, scratchIn, worktreeIn } from "./paths.ts";
 import { Settings } from "./config.ts";
 import { hcSignals, Signals } from "./signals.ts";
 import {
@@ -1632,6 +1632,25 @@ describe("Dispatcher tick", () => {
       yield* tick(world);
 
       expect(world.removedDetached).toEqual([`${folder}/ts-closed`]);
+    }),
+  );
+
+  it.live("removes the temp folder of a closed task and keeps a live task's", () =>
+    Effect.gen(function* () {
+      const closed = scratchIn(resolve().checkouts, "ts-closed");
+      const live = scratchIn(resolve().checkouts, "ts-live");
+      mkdirSync(closed, { recursive: true });
+      mkdirSync(live, { recursive: true });
+      const world = new World(
+        item("ts-closed", "done", []),
+        item("ts-live", "in_progress", [], "test", [authorDone("cheap")]),
+      );
+
+      yield* tick(world);
+
+      expect(existsSync(closed)).toBe(false);
+      expect(existsSync(live)).toBe(true);
+      rmSync(live, { recursive: true });
     }),
   );
 

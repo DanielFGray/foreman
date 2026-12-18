@@ -149,6 +149,22 @@ export const worktreeIn = (checkouts: string, project: string, task: string): st
 export const verifyIn = (checkouts: string, project: string): string =>
   `${checkouts}/verify/${project}`;
 
+/**
+ * A task's temp folder under `checkouts`: its agents' `TMPDIR`.
+ *
+ * Agents and the tests they run leave logs and temp folders behind, and no
+ * agent reliably removes its own. Pointing `TMPDIR` here gathers all of it in
+ * one folder per task, which foreman deletes when it closes the task's
+ * workspace. It sits beside the worktrees rather than inside one, so a
+ * project's tools never read it as source. Per task, not per run, so a
+ * reviewer can read the logs its author wrote.
+ */
+export const scratchIn = (checkouts: string, task: string): string =>
+  `${checkouts}/scratch/${task}`;
+
+/** `scratchIn` under the process's checkouts directory. */
+export const scratchFor = (task: string): string => scratchIn(checkoutsDirectory(), task);
+
 /** `worktreeIn` under the process's checkouts directory. */
 export const directoryFor = (project: string, task: string): string =>
   worktreeIn(checkoutsDirectory(), project, task);

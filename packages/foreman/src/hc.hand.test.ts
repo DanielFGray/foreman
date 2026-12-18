@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { BunFileSystem } from "@effect/platform-bun";
 import { Effect, Exit, Layer, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { Fleet, type Worker } from "./fleet.ts";
@@ -8,6 +9,8 @@ import { FleetError } from "./errors.ts";
 import { unread } from "./account.ts";
 import type { Seat } from "./ladder.ts";
 import { Repository } from "./repository.ts";
+import { scratchFor } from "./paths.ts";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 
 type Request = { readonly method: string; readonly params: Record<string, unknown> };
 type Calls = { readonly requests: Array<Request>; left: boolean };
@@ -72,6 +75,7 @@ const withFakeHc = <A>(
     removeWorktree: () => Effect.void,
   } as unknown as Repository["Service"];
   const layer = hcFleetOver().pipe(
+    Layer.provide(BunFileSystem.layer),
     Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
     Layer.provide(Layer.succeed(Repository, repository)),
   );
@@ -113,7 +117,7 @@ describe("a live hand terminal over a finished foreman one", () => {
   );
 
   it.live(
-    "spawn names the task, the role and the checkout in the agent's environment, and keeps its git off optional locks",
+    "spawn names the task, the role, the checkout and the task's temp folder in the agent's environment, and keeps its git off optional locks",
     () =>
       Effect.gen(function* () {
         const calls = yield* withFakeHc([finishedForeman], (fleet, calls) =>
@@ -136,8 +140,31 @@ describe("a live hand terminal over a finished foreman one", () => {
           FOREMAN_ROLE: "review",
           GIT_OPTIONAL_LOCKS: "0",
           FOREMAN_CHECKOUT: "/build/proj",
+          TMPDIR: scratchFor("ts-1"),
         });
+        expect(existsSync(scratchFor("ts-1"))).toBe(true);
       }),
+  );
+
+  it.live("close deletes the task's temp folder once its agents have ended", () =>
+    Effect.gen(function* () {
+      mkdirSync(scratchFor("ts-1"), { recursive: true });
+      writeFileSync(`${scratchFor("ts-1")}/test.log`, "x");
+      yield* withFakeHc([finishedForeman], (fleet) =>
+        fleet.close({ task: "ts-1", repository: "/build/proj" }),
+      );
+      expect(existsSync(scratchFor("ts-1"))).toBe(false);
+    }),
+  );
+
+  it.live("close keeps the temp folder while a hand-started agent still works the task", () =>
+    Effect.gen(function* () {
+      mkdirSync(scratchFor("ts-1"), { recursive: true });
+      yield* withFakeHc([finishedForeman, liveHand], (fleet) =>
+        fleet.close({ task: "ts-1", repository: "/build/proj" }),
+      );
+      expect(existsSync(scratchFor("ts-1"))).toBe(true);
+    }),
   );
 
   it.live(

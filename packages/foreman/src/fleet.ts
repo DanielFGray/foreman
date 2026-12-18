@@ -319,16 +319,19 @@ export const TASK_ENV = "FOREMAN_TASK";
  * read-only git (`status`, `diff`) from refreshing an index and taking
  * `index.lock`, which collides with a landing in the operator's checkout.
  * `FOREMAN_CHECKOUT` tells a harness adapter's agent rules where that
- * checkout is.
+ * checkout is. `TMPDIR` is the task's temp folder (`scratchIn`), deleted with
+ * the task's workspace.
  */
 export const agentEnv = (
   task: string,
   role: AgentRole,
   checkout: string | undefined,
+  scratch: string,
 ): Readonly<Record<string, string>> => ({
   [ROLE_ENV]: role,
   [TASK_ENV]: task,
   GIT_OPTIONAL_LOCKS: "0",
+  TMPDIR: scratch,
   // The agent rules refuse the verbs that revert work in this checkout.
   ...(checkout === undefined ? {} : { [CHECKOUT_ENV]: checkout }),
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { BunFileSystem } from "@effect/platform-bun";
 import { Effect, Layer, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { Fleet } from "./fleet.ts";
@@ -70,6 +71,7 @@ const runWith = <A>(
     );
   });
   const layer = hcFleetOver().pipe(
+    Layer.provide(BunFileSystem.layer),
     Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
     Layer.provide(Layer.succeed(Repository, {} as Repository["Service"])),
   );

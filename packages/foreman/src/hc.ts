@@ -1,7 +1,7 @@
-import { publishedPath } from "./paths.ts";
+import { publishedPath, scratchFor } from "./paths.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
-import { Config, Effect, Layer, Option, Schema as S, Stream } from "effect";
+import { Config, Effect, FileSystem, Layer, Option, Schema as S, Stream } from "effect";
 import {
   type AgentRole,
   AgentRole as AgentRoleSchema,
@@ -52,6 +52,7 @@ export function hcFleetOver() {
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const repository = yield* Repository;
+      const fs = yield* FileSystem.FileSystem;
 
       /**
        * Runs one program and reports its exit code and both streams.
@@ -326,13 +327,17 @@ export function hcFleetOver() {
               repository: worker.repository,
             });
             const place = yield* placement(worker.task, worker.repository ?? worker.directory);
+            const scratch = scratchFor(worker.task);
+            yield* fs
+              .makeDirectory(scratch, { recursive: true })
+              .pipe(Effect.mapError(fail("spawn")));
             const started = yield* call(Started, "spawn", "terminal.run", {
               argv: launch.argv,
               // The agent names its role to `foreman exit`, so an exit lands on
               // its own run and never on another role's open run in the task.
               env: {
                 ...launch.env,
-                ...agentEnv(worker.task, options.role, worker.repository),
+                ...agentEnv(worker.task, options.role, worker.repository, scratch),
                 ...(options.kind === "claude" ? { FOREMAN_STATE: publishedPath() } : {}),
               },
               cwd: worker.directory,
@@ -521,6 +526,8 @@ export function hcFleetOver() {
             // removing its worktree or checking the branch out from under it
             // would end that work, so the workspace is left as it is.
             if ((yield* handTerminals).some((other) => other.labels[TASK] === options.task)) return;
+            // Its agents have ended, so nothing writes to the task's temp folder now.
+            yield* fs.remove(scratchFor(options.task), { recursive: true, force: true });
             const worker = workersOf(all)[0];
             const home = worker?.repository ?? options.repository;
             if (home === undefined) return;
