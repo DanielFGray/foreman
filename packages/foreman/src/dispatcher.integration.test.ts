@@ -5161,7 +5161,7 @@ describe("a route's workspace blocks", () => {
       const refused = yield* Effect.flip(submit(world, "patch", "land"));
 
       expect(refused).toMatchObject({ detail: "only the operator can submit a branch" });
-      expect(world.filed).toBe(0);
+      expect(world.tasks.size).toBe(0);
     }),
   );
 
