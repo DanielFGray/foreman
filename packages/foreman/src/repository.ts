@@ -1055,12 +1055,15 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           if (base === red) return answer({ _tag: "StillRed", base });
 
           // `passing` is a prefix of the batch with a green proof in hand,
-          // and `rest` is what has not been judged. A failing proof of both
-          // puts the first breaking branch of `rest` between two prefixes, one
-          // that passes and one that fails, and the halving closes them onto
-          // it. The proof kept for `passing` is the one applied: its merges
-          // are the commits verify saw, and a later proof resets the ground
-          // without unmaking them.
+          // and `rest` is what has not been judged. A proof of both that does
+          // not pass puts the first branch of `rest` that stops it between
+          // two prefixes, one that passes and one that does not, and the
+          // halving closes them onto it. That branch takes the verdict of
+          // the proof it stopped: `Broke`, or the hold of a proof that gave
+          // no answer, which says nothing about the others. The proof kept
+          // for `passing` is the one applied: its merges are the commits
+          // verify saw, and a later proof resets the ground without unmaking
+          // them.
           let green = false;
           const prove = (part: ReadonlyArray<LandingBranch>) =>
             gitProveBatch(proving, directory, part, verify, base, green, reuse, verifying);
@@ -1069,31 +1072,32 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           let accepted: Extract<BatchProof, { readonly _tag: "Passed" }> | undefined;
           let rest = active;
           while (rest.length > 0) {
-            const whole = yield* prove([...passing, ...rest]);
-            if (whole._tag === "Failed") return answer(whole.landing);
-            if (whole._tag === "Passed") {
-              accepted = whole;
-              break;
-            }
-            // A failure is the branches' own only once the target passed, so
-            // from here the target is known green at `base`.
-            green = true;
             let passes = 0;
             let fails = rest.length;
-            let output = whole.output;
-            while (fails - passes > 1) {
-              const middle = Math.floor((passes + fails) / 2);
-              const tested = yield* prove([...passing, ...rest.slice(0, middle)]);
-              if (tested._tag === "Failed") return answer(tested.landing);
+            let stopped: Landing | undefined;
+            while (fails > passes) {
+              // The whole of `rest` first, then the middle of what is left.
+              const upTo = stopped === undefined ? fails : Math.floor((passes + fails) / 2);
+              if (upTo === passes) break;
+              const tested = yield* prove([...passing, ...rest.slice(0, upTo)]);
               if (tested._tag === "Passed") {
-                passes = middle;
+                passes = upTo;
                 accepted = tested;
-              } else {
-                fails = middle;
-                output = tested.output;
+                continue;
               }
+              // A red target is no branch's failure: it holds them all.
+              if (tested._tag === "Failed" && tested.landing._tag === "Red") {
+                return answer(tested.landing);
+              }
+              // `Broke` means the target passed at `base`, so no later proof
+              // of this batch needs its baseline.
+              if (tested._tag === "Broke") green = true;
+              fails = upTo;
+              stopped =
+                tested._tag === "Broke" ? { _tag: "Broke", output: tested.output } : tested.landing;
             }
-            settled.set(rest[fails - 1]!.task, { _tag: "Broke", output });
+            if (stopped === undefined) break;
+            settled.set(rest[fails - 1]!.task, stopped);
             passing = [...passing, ...rest.slice(0, passes)];
             rest = rest.slice(fails);
           }

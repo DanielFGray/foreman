@@ -276,6 +276,32 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
     }),
   );
 
+  // A run that does not answer says nothing about the other branches, so only
+  // the branch whose merge brought it waits.
+  it.effect("holds alone the branch whose merge leaves verify without an answer", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-unanswered-", [
+        ["ts-good", "good.txt"],
+        ["ts-hangs", "hangs.txt"],
+        ["ts-breaking", "broken.txt"],
+      ]);
+      const result = yield* mergeBatch(
+        here,
+        branches,
+        'test ! -f hangs.txt || exit 124; test ! -f broken.txt || { echo "broken output"; false; }',
+      );
+
+      expect(result.get("ts-good")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(result.get("ts-hangs")).toMatchObject({ _tag: "Held" });
+      expect(result.get("ts-breaking")).toMatchObject({
+        _tag: "Broke",
+        output: expect.stringContaining("broken output"),
+      });
+      expect(existsSync(join(here, "good.txt"))).toBe(true);
+      expect(existsSync(join(here, "hangs.txt"))).toBe(false);
+    }),
+  );
+
   // As landing one at a time would: the first of two branches that only fail
   // together lands, and the second meets a target it breaks.
   it.effect("charges a red interaction to the branch that turns the passing ones red", () =>

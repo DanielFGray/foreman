@@ -76,7 +76,9 @@ proof of a red batch on a green target lands or returns at least one branch.
 
 The target is verified alone once per batch. After it passes, a merged tree
 that fails twice is charged to its branches without another run of the target.
-A proof that gives no clear answer during the search holds the whole batch.
+A proof that gives no clear answer is charged the same way: the branch whose
+merge stops the passing ones from passing is held alone, with its approval,
+and the others go on. A red target is the one verdict that holds every branch.
 A `target:red` task remains a single-task batch and returns to its author if
 its merged tree remains red.
 
