@@ -85,22 +85,24 @@ export const makeWorkspaces = Effect.gen(function* () {
       const tip = named ?? (yield* tipOf(task, project));
       if (base === undefined || tip === undefined) return undefined;
       const since = task.runs.findLast((run) => run.role === "author" && run.open)?.startedAt;
-      return yield* repository
-        .commitsBetween(project.directory, base, tip, Option.getOrUndefined(since ?? Option.none()))
-        .pipe(
-          Effect.map((commits): CommitRangeInput => ({
-            forkPoint: base,
-            commits: commits.map(({ commit, patchId }) =>
-              patchId === undefined ? { commit } : { commit, patchId },
-            ),
-          })),
-          Effect.catch((error) =>
-            Effect.logWarning(
-              `the commits of ${base}..${tip} were not recorded: ${String(error)}`,
-            ).pipe(Effect.as(undefined)),
-          ),
-        );
+      return yield* rangeBetween(project, base, tip, Option.getOrUndefined(since ?? Option.none()));
     });
+
+  /** The commits from `base` to `tip` as a run records them, those since `since` when given. */
+  const rangeBetween = (project: Project, base: string, tip: string, since?: Date) =>
+    repository.commitsBetween(project.directory, base, tip, since).pipe(
+      Effect.map((commits): CommitRangeInput => ({
+        forkPoint: base,
+        commits: commits.map(({ commit, patchId }) =>
+          patchId === undefined ? { commit } : { commit, patchId },
+        ),
+      })),
+      Effect.catch((error) =>
+        Effect.logWarning(
+          `the commits of ${base}..${tip} were not recorded: ${String(error)}`,
+        ).pipe(Effect.as(undefined)),
+      ),
+    );
 
   /**
    * The commit an author's work starts from, which its prompt names as
@@ -363,19 +365,37 @@ export const makeWorkspaces = Effect.gen(function* () {
   ) =>
     repository.worktrees(project.directory).pipe(
       Effect.flatMap((worktrees) =>
-        Effect.forEach(tasks, (task) => {
-          const holding = worktreeForTask(worktrees, task, project);
-          return holding === undefined
-            ? Effect.succeed([] as ReadonlyArray<string>)
-            : repository.holdsWork(holding.path, labelFor(task.id)).pipe(
-                Effect.map((holds) => (holds ? [task.id] : [])),
-                Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-              );
-        }),
+        Effect.forEach(tasks, (task) =>
+          holdsWorkIn(worktrees, task, project).pipe(
+            Effect.map((holds) => (holds ? [task.id] : [])),
+            Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+          ),
+        ),
       ),
       Effect.map((held) => held.flat()),
       Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
     );
+
+  const holdsWorkIn = (
+    worktrees: ReadonlyArray<Worktree>,
+    task: Item,
+    project: Pick<Project, "name">,
+  ) => {
+    const holding = worktreeForTask(worktrees, task, project);
+    return holding === undefined
+      ? Effect.succeed(false)
+      : repository.holdsWork(holding.path, labelFor(task.id));
+  };
+
+  /**
+   * Whether the task's worktree holds uncommitted work, failing when git
+   * cannot say. For a caller about to remove the worktree: there an unread
+   * status is not evidence the tree is clean.
+   */
+  const worktreeHoldsWork = (task: Item, project: Pick<Project, "name" | "directory">) =>
+    repository
+      .worktrees(project.directory)
+      .pipe(Effect.flatMap((worktrees) => holdsWorkIn(worktrees, task, project)));
 
   const holdsUncommittedWork = (task: Item, project: Pick<Project, "name" | "directory">) =>
     holdingUncommittedWork([task], project).pipe(Effect.map((held) => held.length > 0));
@@ -488,6 +508,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     tipOf,
     baseOf,
     rangeOf,
+    rangeBetween,
     authorBaseOf,
     trunkNameOf,
     targetOfTask,
@@ -501,6 +522,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     targetHoldsOf,
     branchCommitted,
     holdingUncommittedWork,
+    worktreeHoldsWork,
     holdsIntervenableWork,
     repositoryFor,
     teardown,

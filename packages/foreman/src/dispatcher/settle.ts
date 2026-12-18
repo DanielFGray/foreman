@@ -18,7 +18,15 @@ import { phaseOf } from "../task-phase.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { Repository } from "../repository.ts";
 import { pacedSeats, walledSeats } from "../quota.ts";
-import { reviewedBy, authoredBy, judgedAt, lapAuthor, reportedWall, roleAtWork } from "../lap.ts";
+import {
+  reviewedBy,
+  authoredBy,
+  judgedAt,
+  lapAuthor,
+  reportedWall,
+  roleAtWork,
+  submissionOf,
+} from "../lap.ts";
 import { openAgentOf, stoppedAt } from "../run-step.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents, runAttributes } from "./agents.ts";
@@ -277,7 +285,7 @@ export const makeSettle = Effect.gen(function* () {
           yield* record(task, { _tag: "Conflicted" }, undefined);
           yield* tracker.log(
             task.id,
-            `foreman: this branch no longer merges into ${task.project}'s trunk, because the trunk moved after the branch was cut and merging conflicts in ${paths.join(", ")}. Returned to the queue at the same rung. Merge the current trunk into ${labelFor(task.id)} and resolve those paths before anything else.`,
+            `foreman: this branch no longer merges into ${task.project}'s trunk, because the trunk moved after the branch was cut and merging conflicts in ${paths.join(", ")}. ${submissionOf(task) === undefined ? "Returned to the queue at the same rung." : "Parked for the operator."} Merge the current trunk into ${labelFor(task.id)} and resolve those paths before anything else.`,
           );
         }),
       { discard: true },
@@ -510,14 +518,14 @@ export const makeSettle = Effect.gen(function* () {
                 Effect.andThen(
                   tracker.log(
                     task.id,
-                    `foreman: reviewer ${reviewer} sent ${task.id} back with findings. Returned to the queue — read the review notes above and continue from ${labelFor(task.id)}.`,
+                    `foreman: reviewer ${reviewer} sent ${task.id} back with findings. ${submissionOf(task) === undefined ? "Returned to the queue." : "Parked for the operator."} Read the review notes above and continue from ${labelFor(task.id)}.`,
                   ),
                 ),
                 Effect.andThen(stopAgents(worker)),
                 Effect.andThen(
                   fleet.notify(
                     "Review returned",
-                    `${task.id} was sent back by ${reviewer} — one rung up for its next author`,
+                    `${task.id} was sent back by ${reviewer}${submissionOf(task) === undefined ? ", one rung up for its next author" : ", and parked for the operator"}`,
                   ),
                 ),
               ),

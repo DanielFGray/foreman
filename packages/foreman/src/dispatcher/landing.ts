@@ -9,14 +9,7 @@ import { Fleet, labelFor, type Worker } from "../fleet.ts";
 import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
 import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
 import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
-import {
-  type CommandNode,
-  type DoneNode,
-  exitsOf,
-  LANDED,
-  type LandNode,
-  QUEUE,
-} from "../pipeline.ts";
+import { type CommandNode, type DoneNode, exitsOf, LANDED, type LandNode } from "../pipeline.ts";
 import { Paths, verifyIn } from "../paths.ts";
 import { readCommandKinds } from "../command-kinds-file.ts";
 import { readPolicy } from "../policy-file.ts";
@@ -30,7 +23,7 @@ import { outputTail } from "../output-tail.ts";
 import { type Landing, Repository, type Verifying } from "../repository.ts";
 import type { LandingBranch } from "../repository.ts";
 import { HeavyError, RepositoryError } from "../errors.ts";
-import { landedCommit, routedCommit } from "../lap.ts";
+import { landedCommit, routedCommit, submissionOf } from "../lap.ts";
 import { isPublicRemote } from "../forge.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents } from "./agents.ts";
@@ -168,7 +161,7 @@ export const makeLanding = Effect.gen(function* () {
             tracker
               .log(
                 task.id,
-                `foreman: pull request #${reading.pr.number} was closed without a merge. Returned to the queue at the same rung; the next publish opens a new pull request.`,
+                `foreman: pull request #${reading.pr.number} was closed without a merge. The task is ${returnDestination(task)}. The next publish opens a new pull request.`,
               )
               .pipe(Effect.andThen(record(task, { _tag: "Withdrawn" }, undefined))),
           ),
@@ -189,7 +182,7 @@ export const makeLanding = Effect.gen(function* () {
         if (pr.mergeState === "DIRTY") {
           yield* tracker.log(
             task.id,
-            `foreman: pull request #${pr.number} no longer merges into its base, because the trunk moved after the branch was cut. Returned to the queue at the same rung. Merge the current trunk into ${branch} and resolve the conflicts before anything else.`,
+            `foreman: pull request #${pr.number} no longer merges into its base, because the trunk moved after the branch was cut. The task is ${returnDestination(task)}. Merge the current trunk into ${branch} and resolve the conflicts before anything else.`,
           );
           yield* record(task, { _tag: "Conflicted" }, undefined);
           return yield* fleet.notify("Landing failed", `${task.id}: PR #${pr.number} conflicts`);
@@ -197,7 +190,7 @@ export const makeLanding = Effect.gen(function* () {
         if (checks.verdict === "fail") {
           yield* tracker.log(
             task.id,
-            `foreman: a required check failed on pull request #${pr.number}, so it was not merged and the task is back in the queue.\n\n${checks.output}`,
+            `foreman: a required check failed on pull request #${pr.number}, so it was not merged and the task is ${returnDestination(task)}.\n\n${checks.output}`,
           );
           yield* record(task, { _tag: "Broke" }, undefined);
           return yield* fleet.notify("Landing failed", `${task.id}: PR #${pr.number} check failed`);
@@ -416,12 +409,12 @@ export const makeLanding = Effect.gen(function* () {
       yield* Effect.logWarning(`landing ${task.id} broke ${project.name}'s verification`);
       yield* tracker.log(
         task.id,
-        `foreman: merging this branch fails ${project.name}'s verification, so it was not landed and the task is back in the queue.\n\n${output}`,
+        `foreman: merging this branch fails ${project.name}'s verification, so it was not landed and the task is ${returnDestination(task)}.\n\n${output}`,
       );
       yield* record(task, { _tag: "Broke" }, undefined);
       yield* fleet.notify(
         "Landing reverted",
-        `${task.id} broke ${project.name} — back in the queue`,
+        `${task.id} broke ${project.name} and is ${returnDestination(task)}`,
       );
     });
 
@@ -835,12 +828,12 @@ export const makeLanding = Effect.gen(function* () {
         yield* Effect.logWarning(`landing ${task.id} (${project.name}) rejected: ${result.detail}`);
         yield* tracker.log(
           task.id,
-          `foreman: this branch no longer merges into ${project.name}'s checkout, because the trunk moved after the branch was cut:\n\n${result.detail}\n\nReturned to the queue at the same rung. Merge the current trunk into this branch and resolve those paths before anything else — the work already on the branch may have been overtaken, so read what the trunk did to those files before assuming the branch's version is the one to keep.`,
+          `foreman: this branch no longer merges into ${project.name}'s checkout, because the trunk moved after the branch was cut:\n\n${result.detail}\n\nThe task is ${returnDestination(task)}. Merge the current trunk into this branch and resolve those paths before anything else — the work already on the branch may have been overtaken, so read what the trunk did to those files before assuming the branch's version is the one to keep.`,
         );
         yield* record(task, { _tag: "Conflicted" }, undefined);
         return yield* fleet.notify(
           "Landing failed",
-          `${task.id} is behind ${project.name} — back in the queue to rebase`,
+          `${task.id} is behind ${project.name} and is ${returnDestination(task)}`,
         );
       }
 
@@ -1000,7 +993,7 @@ export const makeLanding = Effect.gen(function* () {
         commit: tip,
         ending: passed ? "passed" : "failed",
       } as const;
-      yield* record(task, { _tag: "Checked", block, check }, undefined);
+      const { row } = yield* record(task, { _tag: "Checked", block, check }, undefined);
       if (passed) {
         if (!result.verified) {
           yield* tracker.log(
@@ -1012,21 +1005,26 @@ export const makeLanding = Effect.gen(function* () {
       }
 
       // The step wrote what the block's `failed` exit says; this reports it.
-      const exit = block.exits.find((candidate) => candidate.id === "failed");
-      const returns = exit?.to === QUEUE;
+      const returns = row.move === "reopen";
       yield* Effect.logWarning(`${task.id} failed the check ${block.id}`);
       yield* tracker.log(
         task.id,
-        `foreman: the check ${block.id} ran \`${command}\` at ${tip}, and it failed${returns ? ", so the task is back in the queue" : ""}.\n\n${result.output}`,
+        `foreman: the check ${block.id} ran \`${command}\` at ${tip}, and it failed${returns ? `, so the task is ${returnDestination(task)}` : ""}.\n\n${result.output}`,
       );
       if (returns) {
-        yield* fleet.notify("Check failed", `${task.id} failed ${block.id} — back in the queue`);
+        yield* fleet.notify(
+          "Check failed",
+          `${task.id} failed ${block.id} and is ${returnDestination(task)}`,
+        );
       }
     }).pipe(Effect.catch((error) => Effect.logWarning(`checking ${task.id} failed: ${error}`)));
   });
 
   return { landPullRequest, reviewSummary, land, forgetProofs, runCheck };
 });
+
+const returnDestination = (task: Item): string =>
+  submissionOf(task) === undefined ? "back in the queue" : "parked for the operator";
 
 /**
  * How a landing moved its target: from `base` to `commit`; not at all, when

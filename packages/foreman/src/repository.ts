@@ -2042,6 +2042,40 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           Effect.orElseSucceed(() => undefined),
         ),
 
+      /** Copies a submitted commit to its task branch and records the local landing target. */
+      submitBranch: (
+        directory: string,
+        branch: string,
+        commit: string,
+        target: string,
+        replace: boolean,
+      ) =>
+        Effect.gen(function* () {
+          const current = yield* gitMaybe(
+            directory,
+            "rev-parse",
+            "--verify",
+            `refs/heads/${branch}`,
+          );
+          if (current !== commit) {
+            yield* gitOutput(
+              directory,
+              "branch",
+              replace ? "--force" : "--no-track",
+              "--",
+              branch,
+              commit,
+            );
+          }
+          yield* gitOutput(
+            directory,
+            "branch",
+            `--set-upstream-to=refs/heads/${target}`,
+            "--",
+            branch,
+          );
+        }).pipe(Effect.asVoid),
+
       /** The branch `branch` lands on (its upstream), or undefined when it records none. */
       upstream: upstreamOf,
 

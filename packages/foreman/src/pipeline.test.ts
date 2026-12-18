@@ -34,6 +34,7 @@ import {
   LANDED_EXIT,
   looseEnds,
   handsOn,
+  returnsToAuthor,
   toMermaid,
   warningsOf,
 } from "./pipeline.ts";
@@ -1574,5 +1575,25 @@ describe("handsOn", () => {
       ],
     };
     expect(handsOn(pipeline, { id: "stuck", name: "stuck", to: "triage" })).toBe(false);
+  });
+});
+
+describe("returnsToAuthor", () => {
+  const worktree = EXAMPLE_PIPELINES.worktree;
+
+  test("an exit wired to an author through a gate returns, whatever it charges", () => {
+    expect(returnsToAuthor(worktree, { id: "back", name: "back", to: "climb" })).toBe(true);
+  });
+
+  test("a charge on the author or a return to the queue needs no drawing", () => {
+    expect(returnsToAuthor(undefined, { id: "no", name: "no", to: "x", fails: "author" })).toBe(
+      true,
+    );
+    expect(returnsToAuthor(undefined, { id: "back", name: "back", to: QUEUE })).toBe(true);
+  });
+
+  test("an exit that goes on to a review or a land does not return", () => {
+    expect(returnsToAuthor(worktree, { id: "on", name: "on", to: "review-gate" })).toBe(false);
+    expect(returnsToAuthor(worktree, { id: "ok", name: "ok", to: "land-gate" })).toBe(false);
   });
 });

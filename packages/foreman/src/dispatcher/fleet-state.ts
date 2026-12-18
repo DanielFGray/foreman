@@ -1,6 +1,6 @@
 import { DateTime, Option } from "effect";
 import type { AgentRole, WaitStep, Worker } from "../fleet.ts";
-import { authoredBy, reviewerNamed, reviewedBy, roleAtWork } from "../lap.ts";
+import { authoredBy, reviewerNamed, reviewedBy, roleAtWork, submissionOf } from "../lap.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
 import { isResearch, type Item } from "../records.ts";
 import { isExit, type Charge, type Run } from "tasks";
@@ -9,14 +9,17 @@ import { claimsAlreadyDone } from "./placement.ts";
 import type { Active, Owned } from "./model.ts";
 
 /**
- * Whether a claimed task is the fleet's: foreman labelled its author, or one of
- * its workers holds it. Any other claim was made by hand or by another session:
+ * Whether a claimed task is the fleet's: foreman recorded an author, accepted
+ * a submitted patch, or opened a worker for it. Any other claim was made by hand:
  * it is work in progress that foreman cannot see, so it shows as working, and
  * `decisionsOf` never asks about it — nothing foreman could do would continue
  * the work on that session's own branch.
  */
 export const isFleetWork = (claimed: Active): boolean =>
-  claimed.worker !== undefined || authoredBy(claimed.task) !== undefined;
+  claimed.worker !== undefined || hasPipelineAuthor(claimed.task);
+
+const hasPipelineAuthor = (task: Item): boolean =>
+  authoredBy(task) !== undefined || submissionOf(task) !== undefined;
 
 /**
  * What the dashboard must ask about.
@@ -230,7 +233,7 @@ export const reviewable = (
   readonly review: ReadonlyArray<Active>;
   readonly unbacked: ReadonlyArray<Active>;
 } => {
-  const authored = reviewing.filter(({ task }) => authoredBy(task) !== undefined);
+  const authored = reviewing.filter(({ task }) => hasPipelineAuthor(task));
   const readable = ({ task }: Active) =>
     committed.has(task.id) || claimsAlreadyDone(pipelines, task) || isResearch(task);
   return {

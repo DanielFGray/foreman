@@ -4,7 +4,7 @@ import { type Rung } from "../ladder.ts";
 import { Prompts } from "../prompt.ts";
 import { type DiagnosticIntent, type Item, Records, failuresOf } from "../records.ts";
 import { Tracker } from "../tracker.ts";
-import { reviewedBy } from "../lap.ts";
+import { reviewedBy, submissionOf } from "../lap.ts";
 import { Refused } from "../errors.ts";
 import { instrumentRun, makeAgents, spawnAs } from "./agents.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -128,7 +128,14 @@ export const makeIntervention = Effect.gen(function* () {
       yield* records.clearDiagnostic(task.id);
       yield* records.release(task.id);
       yield* raiseFloor(task, rung);
-      yield* handAuthor(yield* records.show(task.id), rung);
+      const started = yield* handAuthor(yield* records.show(task.id), rung);
+      if (
+        started._tag === "Started" &&
+        submissionOf(task) !== undefined &&
+        task.parked !== undefined
+      ) {
+        yield* records.unpark(task.id);
+      }
     });
 
   return { dispatchDiagnostic, dispatchFormalReview, raiseFloor, dispatchContinuation };
