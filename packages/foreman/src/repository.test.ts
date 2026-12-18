@@ -170,17 +170,18 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
     }),
   );
 
-  it.effect("bisects a red batch and lands every branch except the one that broke verify", () =>
+  it.effect("returns the branch that broke a red batch and lands the others", () =>
     Effect.gen(function* () {
       const { here, branches } = yield* batchRepo("foreman-batch-red-", [
         ["ts-one", "one.txt"],
         ["ts-breaking", "broken.txt"],
         ["ts-three", "three.txt"],
       ]);
+      const counter = join(here, "..", "runs");
       const result = yield* mergeBatch(
         here,
         branches,
-        'test ! -f broken.txt || { echo "broken branch output" >&2; false; }',
+        `printf x >> '${counter}'; test ! -f broken.txt || { echo "broken branch output" >&2; false; }`,
       );
 
       expect(result.get("ts-one")).toMatchObject({ _tag: "Merged", verified: true });
@@ -192,21 +193,66 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       expect(existsSync(join(here, "one.txt"))).toBe(true);
       expect(existsSync(join(here, "broken.txt"))).toBe(false);
       expect(existsSync(join(here, "three.txt"))).toBe(true);
+      // The whole batch fails twice and the target passes once. Then the first
+      // branch passes, the first two fail twice, and the two sound ones pass.
+      expect(readFileSync(counter, "utf8")).toHaveLength(7);
     }),
   );
 
-  it.effect("holds a red interaction that does not identify one failing branch", () =>
+  it.effect("returns every branch that breaks a red batch and lands the rest", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-two-red-", [
+        ["ts-good", "good.txt"],
+        ["ts-bad-one", "bad1.txt"],
+        ["ts-bad-two", "bad2.txt"],
+      ]);
+      const verify =
+        'for f in bad1.txt bad2.txt; do test ! -f $f || { echo "$f breaks"; exit 1; }; done';
+      const result = yield* mergeBatch(here, branches, verify);
+
+      expect(result.get("ts-good")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(result.get("ts-bad-one")).toMatchObject({
+        _tag: "Broke",
+        output: expect.stringContaining("bad1.txt breaks"),
+      });
+      expect(result.get("ts-bad-two")).toMatchObject({
+        _tag: "Broke",
+        output: expect.stringContaining("bad2.txt breaks"),
+      });
+      expect(existsSync(join(here, "good.txt"))).toBe(true);
+      expect(existsSync(join(here, "bad1.txt"))).toBe(false);
+      expect(existsSync(join(here, "bad2.txt"))).toBe(false);
+      // The target moved to the merge that was proved, so the sound branch is in.
+      expect((yield* mergeBatch(here, branches, verify)).get("ts-good")).toEqual({
+        _tag: "Present",
+      });
+    }),
+  );
+
+  // As landing one at a time would: the first of two branches that only fail
+  // together lands, and the second meets a target it breaks.
+  it.effect("charges a red interaction to the branch that turns the passing ones red", () =>
     Effect.gen(function* () {
       const { here, branches } = yield* batchRepo("foreman-batch-interaction-", [
         ["ts-one", "one.txt"],
         ["ts-two", "two.txt"],
+        ["ts-three", "three.txt"],
       ]);
-      const result = yield* mergeBatch(here, branches, "test ! -f one.txt || test ! -f two.txt");
+      const result = yield* mergeBatch(
+        here,
+        branches,
+        'test ! -f one.txt || test ! -f two.txt || { echo "one and two together"; false; }',
+      );
 
-      expect(result.get("ts-one")).toMatchObject({ _tag: "Held" });
-      expect(result.get("ts-two")).toMatchObject({ _tag: "Held" });
-      expect(existsSync(join(here, "one.txt"))).toBe(false);
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(result.get("ts-two")).toMatchObject({
+        _tag: "Broke",
+        output: expect.stringContaining("one and two together"),
+      });
+      expect(result.get("ts-three")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(existsSync(join(here, "one.txt"))).toBe(true);
       expect(existsSync(join(here, "two.txt"))).toBe(false);
+      expect(existsSync(join(here, "three.txt"))).toBe(true);
     }),
   );
 

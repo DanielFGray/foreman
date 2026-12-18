@@ -64,11 +64,19 @@ the fix task is unfinished, ordinary landings hold without another proof.
 Moving the target or closing the fix task clears the hold. The next proof
 can establish whether the target is still red.
 
-When the target passes alone, foreman bisects the batch to identify a failing
-branch. It removes that branch, proves the remaining branches together, and
-lands them if they pass. The failing branch returns to its author with its
-output. If the reduced batch still fails, it holds: the failure is an
-interaction or more than one branch, so foreman does not blame one branch.
+When the target passes alone, the failure belongs to the batch, and foreman
+charges it as landing the branches one at a time would. It halves the batch to
+find the first branch whose merge turns the passing branches before it red.
+That branch returns to its author with the output of the proof it failed. The
+rest are proved again without it, and the search repeats while they fail. So
+every branch that breaks verify returns, and every other branch lands, in the
+same proof. Two branches that pass alone and fail together cost the later one:
+the earlier one lands, and the later one no longer passes on the target. Every
+proof of a red batch on a green target lands or returns at least one branch.
+
+The target is verified alone once per batch. After it passes, a merged tree
+that fails twice is charged to its branches without another run of the target.
+A proof that gives no clear answer during the search holds the whole batch.
 A `target:red` task remains a single-task batch and returns to its author if
 its merged tree remains red.
 

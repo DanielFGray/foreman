@@ -720,7 +720,9 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      * the conflict does not say the branch is wrong for the target.
      *
      * The baseline runs only after a failure: a merge that passes has already
-     * answered the only question the baseline exists to answer.
+     * answered the only question the baseline exists to answer. `green` says
+     * an earlier proof of the same batch saw `base` pass, so a failure here is
+     * the branches' own without another run of the baseline.
      */
     const gitProveBatch = (
       proving: string,
@@ -728,6 +730,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       branches: ReadonlyArray<LandingBranch>,
       verify: string | undefined,
       base: string,
+      green: boolean,
       reuse?: Reuse,
       verifying?: Verifying,
     ): Effect.Effect<BatchProof, RepositoryError> =>
@@ -830,7 +833,12 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         const judged: Judged = reused
           ? { _tag: "Passed" }
           : yield* (verifying ?? ((body) => body()))((launch) =>
-              judge(proving, verify, gitGround(proving, directory, base), launch),
+              judge(
+                proving,
+                verify,
+                green ? undefined : gitGround(proving, directory, base),
+                launch,
+              ),
             );
         switch (judged._tag) {
           case "Passed":
@@ -868,14 +876,19 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      * passes once is not a pass either: it holds, and the flake is left to the
      * flake work rather than read as green here. A base that does the same is
      * not red, so the tree's reproducible failure is its own.
+     *
+     * `baseline` puts the base into the ground. Without one the caller
+     * already knows the base passes, so a reproducible failure is the tree's.
      */
     const judge = (
       proving: string,
       command: string,
-      baseline: Effect.Effect<
-        { readonly _tag: "Held"; readonly detail: string } | undefined,
-        RepositoryError
-      >,
+      baseline:
+        | Effect.Effect<
+            { readonly _tag: "Held"; readonly detail: string } | undefined,
+            RepositoryError
+          >
+        | undefined,
       launch?: Launch,
     ): Effect.Effect<Judged, RepositoryError> =>
       Effect.gen(function* () {
@@ -918,6 +931,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         const output = first.output;
 
         // The failure reproduces. Now the base's own state is worth a run.
+        if (baseline === undefined) return { _tag: "Failed", output } as const;
         const restored = yield* baseline;
         if (restored) return restored;
         const before = yield* check(proving, command, launch);
@@ -989,10 +1003,11 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      * the same paths. Where none has it out, the move is a compare-and-swap of
      * the ref, which writes no worktree, so no uncommitted work holds it.
      *
-     * A red batch is bisected: the halves are proved to find a branch that
-     * breaks verify, and that branch must fail alone as well. The others are
-     * then proved without it and land together. When the rest still fail, the
-     * failure is an interaction or more than one branch, and the batch holds.
+     * A red batch on a green target is charged as landing its branches one at
+     * a time would charge it: the branch whose merge turns the passing ones
+     * before it red is `Broke`, with that proof's output, and the rest are
+     * proved again without it. So two branches that only fail together cost
+     * the later one, and every proof of a red batch lands or returns a branch.
      */
     const gitCheckout = {
       merge: (
@@ -1039,47 +1054,51 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           }
           if (base === red) return answer({ _tag: "StillRed", base });
 
+          // `passing` is a prefix of the batch with a green proof in hand,
+          // and `rest` is what has not been judged. A failing proof of both
+          // puts the first breaking branch of `rest` between two prefixes, one
+          // that passes and one that fails, and the halving closes them onto
+          // it. The proof kept for `passing` is the one applied: its merges
+          // are the commits verify saw, and a later proof resets the ground
+          // without unmaking them.
+          let green = false;
           const prove = (part: ReadonlyArray<LandingBranch>) =>
-            gitProveBatch(proving, directory, part, verify, base, reuse, verifying);
-          let accepted = yield* prove(active);
-          let broke: { readonly task: string; readonly output: string } | undefined;
-
-          if (accepted._tag === "Broke") {
-            if (active.length === 1) {
-              return answer({ _tag: "Broke", output: accepted.output });
+            gitProveBatch(proving, directory, part, verify, base, green, reuse, verifying);
+          const settled = new Map<string, Landing>(held);
+          let passing: ReadonlyArray<LandingBranch> = [];
+          let accepted: Extract<BatchProof, { readonly _tag: "Passed" }> | undefined;
+          let rest = active;
+          while (rest.length > 0) {
+            const whole = yield* prove([...passing, ...rest]);
+            if (whole._tag === "Failed") return answer(whole.landing);
+            if (whole._tag === "Passed") {
+              accepted = whole;
+              break;
             }
-            let suspects = active;
-            while (suspects.length > 1) {
-              const middle = Math.ceil(suspects.length / 2);
-              const left = suspects.slice(0, middle);
-              const tested = yield* prove(left);
+            // A failure is the branches' own only once the target passed, so
+            // from here the target is known green at `base`.
+            green = true;
+            let passes = 0;
+            let fails = rest.length;
+            let output = whole.output;
+            while (fails - passes > 1) {
+              const middle = Math.floor((passes + fails) / 2);
+              const tested = yield* prove([...passing, ...rest.slice(0, middle)]);
               if (tested._tag === "Failed") return answer(tested.landing);
-              suspects = tested._tag === "Broke" ? left : suspects.slice(middle);
+              if (tested._tag === "Passed") {
+                passes = middle;
+                accepted = tested;
+              } else {
+                fails = middle;
+                output = tested.output;
+              }
             }
-            const culprit = suspects[0]!;
-            const alone = yield* prove([culprit]);
-            if (alone._tag === "Failed") return answer(alone.landing);
-            if (alone._tag !== "Broke") {
-              return answer({
-                _tag: "Held",
-                detail: "the failing batch could not be reduced to one failing branch",
-              });
-            }
-            broke = { task: culprit.task, output: alone.output };
-            accepted = yield* prove(active.filter(({ task }) => task !== culprit.task));
-            if (accepted._tag === "Failed") return answer(accepted.landing);
-            if (accepted._tag === "Broke") {
-              return answer({
-                _tag: "Held",
-                detail:
-                  "the remaining branches still fail together after isolating one breaking branch",
-              });
-            }
+            settled.set(rest[fails - 1]!.task, { _tag: "Broke", output });
+            passing = [...passing, ...rest.slice(0, passes)];
+            rest = rest.slice(fails);
           }
-          if (accepted._tag !== "Passed") return answer(accepted.landing);
-
-          const settled = new Map<string, Landing>([...held, ...accepted.aside]);
-          if (broke) settled.set(broke.task, { _tag: "Broke", output: broke.output });
+          if (accepted === undefined) return settled;
+          for (const [task, landing] of accepted.aside) settled.set(task, landing);
           if (accepted.commits.length === 0) return settled;
           const finalCommit = accepted.tip;
 
