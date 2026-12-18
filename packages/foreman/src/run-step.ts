@@ -14,18 +14,20 @@ import type {
   NewRunInput,
   Run,
   VerdictRun,
+  SubmissionRun,
 } from "tasks";
-import { authoredBy, isRound, lapOf, reviewedBy, reviewFailedBy } from "./lap.ts";
+import { authoredBy, isRound, lapOf, reviewedBy, reviewFailedBy, submissionOf } from "./lap.ts";
 import { authorFor, type Choice, type Ladder, levelSpent, levelPeers } from "./ladder.ts";
 import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts";
 import type { AgentNode, CommandNode, Exit, Pipeline } from "./pipeline.ts";
-import { exitAt, QUEUE } from "./pipeline.ts";
+import { exitAt, QUEUE, returnsToAuthor } from "./pipeline.ts";
 import { attemptsOf, failuresOf, isResearch, type Item, type TaskStatus } from "./records.ts";
 import { type FeedLine, oneLine } from "./fleet-events.ts";
 import type { AgentRole } from "./fleet.ts";
 
 /** What happened to a task: what the dispatcher observed, or what the tracer pretends. */
 export type RunEvent =
+  | { readonly _tag: "Submitted"; readonly run: SubmissionRun; readonly park?: string | undefined }
   /** An author starts at its block: the task is claimed and its run opens. */
   | { readonly _tag: "AuthorStarted"; readonly run: NewRunInput }
   /**
@@ -170,6 +172,7 @@ export interface Row {
         readonly role?: AgentRole | undefined;
       }
     | undefined;
+  readonly submission?: SubmissionRun;
   /** A check run, written closed. */
   readonly check: CheckRun | undefined;
   /** A land run on a route that goes on past its land, written closed. */
@@ -219,6 +222,8 @@ export const stepOf = (task: Stepping, event: RunEvent, rules: StepRules): RunSt
 /** The writes `event` makes on `task`, all but the feed's. */
 const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep => {
   switch (event._tag) {
+    case "Submitted":
+      return step({ move: "claim", submission: event.run, clearPark: event.park });
     case "AuthorStarted":
       return step({ move: "claim", open: event.run });
     case "RoundStarted":
@@ -255,7 +260,10 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
     case "ReviewReturned":
       // A reviewer is no rung, so a review exit charges only the author
       // (`fails: author`); validation refuses `fails: self` on a review block.
-      return adding(exitCharge(task, Option.none(), rules), { close: { review: "released" } });
+      return adding(exitCharge(task, Option.none(), rules), {
+        close: { review: "released" },
+        ...outsideReturn(task, "Review returned the submitted patch. Read the review findings."),
+      });
     case "Requeued":
       return step({ close: { author: "released", review: "released" } });
     case "Stalled":
@@ -277,6 +285,12 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
         move: event.decision === "approve" ? "claim" : "reopen",
         clearPark: event.expectedPark,
         verdict: event.verdict,
+        ...(event.decision === "return"
+          ? outsideReturn(
+              task,
+              "The operator returned the submitted patch from a protected landing. Read the task log.",
+            )
+          : {}),
       });
     case "Landed":
       return step({
@@ -286,12 +300,28 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
         land: isResearch(task) ? "answered" : "committed",
       });
     case "Conflicted":
+      return step({
+        ...releasing({}),
+        ...outsideReturn(
+          task,
+          "The submitted patch conflicts with its target. Read the landing findings.",
+        ),
+      });
     case "Withdrawn":
-      return step(releasing({}));
+      return step({
+        ...releasing({}),
+        ...outsideReturn(task, "The submitted patch’s pull request closed without a merge."),
+      });
     case "Climbed":
       return climb(task, rules);
     case "Broke":
-      return adding(climb(task, rules), releasing({}));
+      return adding(climb(task, rules), {
+        ...releasing({}),
+        ...outsideReturn(
+          task,
+          "The submitted patch failed verification. Read the landing findings.",
+        ),
+      });
   }
 };
 
@@ -311,7 +341,7 @@ export const applyRow = <
   const ended = endedRuns(task, row);
   return {
     ...task,
-    runs: landed(opened(task, ended, row.open), row.land),
+    runs: landed(submitted(task, opened(task, ended, row.open), row.submission), row.land),
     status: row.move === undefined ? task.status : STATUS_AFTER[row.move],
     charges: [
       ...task.charges,
@@ -321,7 +351,7 @@ export const applyRow = <
         forgiven: false,
       })),
     ],
-    parked: row.clearPark !== undefined ? undefined : (row.park ?? task.parked),
+    parked: row.park ?? (row.clearPark === undefined ? task.parked : undefined),
   };
 };
 
@@ -432,6 +462,9 @@ const named = (
       role: event.role,
     },
     move: exit?.to === QUEUE ? "reopen" : undefined,
+    ...(returnsOutside(exit, rules)
+      ? outsideReturn(task, "Review returned the submitted patch. Read the review findings.")
+      : {}),
   });
 };
 
@@ -487,6 +520,12 @@ const checked = (
   return adding(charge(task, failed?.fails, Option.none(), rules), {
     check: event.check,
     ...(failed?.to === QUEUE ? releasing({}) : {}),
+    ...(returnsOutside(failed, rules)
+      ? outsideReturn(
+          task,
+          `Check ${event.check.node} returned the submitted patch. Read its output.`,
+        )
+      : {}),
   });
 };
 
@@ -506,6 +545,9 @@ const sentBack = (
   return adding(charge(task, exit?.fails, Option.none(), rules), {
     verdict: event.verdict,
     move: exit?.to === QUEUE ? "reopen" : undefined,
+    ...(returnsOutside(exit, rules)
+      ? outsideReturn(task, "The operator returned the submitted patch. Read the findings.")
+      : {}),
   });
 };
 
@@ -634,6 +676,35 @@ const opened = (task: Stepping, runs: ReadonlyArray<Run>, open: NewRunInput | un
         },
       ];
 
+const submitted = (
+  task: Stepping,
+  runs: ReadonlyArray<Run>,
+  run: SubmissionRun | undefined,
+): ReadonlyArray<Run> =>
+  run === undefined
+    ? runs
+    : [
+        ...runs,
+        {
+          id: nextId(runs),
+          task: task.id,
+          role: "author",
+          work: "build",
+          submission: run.mode,
+          node: Option.some(run.node),
+          ending: Option.some(run.ending),
+          commit: Option.some(run.commit),
+          rung: Option.none(),
+          base: Option.none(),
+          session: Option.none(),
+          rounds: Option.none(),
+          open: false,
+          landed: false,
+          startedAt: Option.none(),
+          wall: Option.none(),
+        },
+      ];
+
 /** Marks the newest author run landed, when it has closed. */
 const landed = (runs: ReadonlyArray<Run>, land: Row["land"]) => {
   if (land === undefined) return runs;
@@ -652,6 +723,13 @@ const releasing = (endings: {
   move: "reopen",
   close: { author: endings.author ?? "released", review: endings.review ?? "released" },
 });
+
+/** A return hands an outside patch to its operator instead of charging a model. */
+const outsideReturn = (task: Stepping, reason: string): Partial<Row> =>
+  submissionOf(task) === undefined ? {} : { move: "reopen", park: reason };
+
+const returnsOutside = (exit: Exit | undefined, rules: StepRules): boolean =>
+  exit !== undefined && returnsToAuthor(rules.pipeline, exit);
 
 /**
  * Charges the rung a named exit's `fails` names: `author` the task's last
@@ -673,6 +751,7 @@ const charge = (
 
 /** Charges the rung that just ran with failing the task, and reads the author the ladder offers next. */
 const climb = (task: Stepping, rules: StepRules): RunStep => {
+  if (submissionOf(task) !== undefined) return step({});
   const failed = ranAt(task, rules.ladder);
   return {
     ...step({ charges: [failed] }),
@@ -763,6 +842,8 @@ const feedOf = (
   const back = (why: string): ReadonlyArray<FeedLine> =>
     row.park !== undefined ? [line("parked", row.park)] : [line("returned", why)];
   switch (event._tag) {
+    case "Submitted":
+      return [line("decided", `outside patch submitted at ${event.run.commit.slice(0, 8)}`)];
     case "AuthorStarted":
     case "AuthorReplaced":
     case "RoundStarted":
@@ -780,7 +861,10 @@ const feedOf = (
     case "ProtectedHeld":
       return [line("parked", "protected changes need the operator's approval")];
     case "ProtectedDecided":
-      return [line("decided", `the operator chose ${event.decision} for the protected changes`)];
+      return [
+        line("decided", `the operator chose ${event.decision} for the protected changes`),
+        ...(row.park === undefined ? [] : [line("parked", row.park)]),
+      ];
     case "SentBack":
       return [
         line("decided", `the operator named ${event.verdict.ending} at ${event.verdict.node}`),

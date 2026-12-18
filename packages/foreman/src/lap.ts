@@ -30,6 +30,12 @@ export const lapOf = ({ runs }: Runs): ReadonlyArray<Run> => {
 export const lapAuthor = (task: Runs): Option.Option<Run> =>
   Option.fromNullishOr(task.runs.findLast((run) => run.role === "author" && !isRound(run)));
 
+/** The outside author of the current lap, if this branch entered through submit. */
+export const submissionOf = (task: Runs): Run | undefined => {
+  const author = Option.getOrUndefined(lapAuthor(task));
+  return author?.submission === undefined ? undefined : author;
+};
+
 export const authoredBy = (task: Runs): string | undefined =>
   lapAuthor(task).pipe(
     Option.flatMap((run) => run.rung),

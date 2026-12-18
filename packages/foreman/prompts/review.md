@@ -50,6 +50,10 @@ Fix trivia in place (typo, format, lint, stale comment) and commit it as a revie
 
 ## Correct
 
+This procedure applies to fleet authors. A patch submitted from outside the
+fleet takes no correction round: approve it when it is clean, otherwise return
+it with every finding in the exit notes.
+
 Send the author **mechanical** findings only (an unhandled
 case, a half-finished rename, a test that misses the new path), all in one round,
 saying what and where, not how:

@@ -117,8 +117,8 @@ target's globs and compares the resulting patch, so changes to either the
 target or task branch that change that patch require another approval.
 
 To return the work, the operator logs what to change and uses `return` on
-the displayed park. This removes the park and leaves the task open for an
-author. A returned park discards its protected approval. Approval and return
+the displayed park. This removes the protected hold. Fleet patches go back to the author queue.
+Submitted patches park for the operator, as with other returns. A returned park discards its protected approval. Approval and return
 refuse a stale park identifier and are operator-only.
 
 The coordinator proposed continuation intervention for return. Continuation
@@ -149,8 +149,32 @@ and the default review in `docs/task-and-run-machines.md`.
 `foreman submit <branch>` records an author run and puts the branch into the
 landing queue without review. `--review` opts in to review. This is the path
 for work from a person or an agent session outside the fleet to enter the same
-pipeline. The coordinator submits branches instead of committing them to the
-target by hand.
+pipeline. Run it from the registered repository or one of its linked
+worktrees. Use `--task <id>` to take on an existing open or proposed task.
+Without it,
+Foreman files a task. Foreman copies the submitted commit to `foreman/<id>`
+and records the local landing target as its upstream. The source branch stays
+available for the author to edit.
+
+The closed author run records the submitted commit and its commit range. Its
+rung is empty, so a return charges no model and the reviewer can use any
+eligible seat. The route keeps its command checks and landing gates.
+
+A submitted patch takes no correction round, because no fleet author holds its
+session. The reviewer approves a clean patch, and may commit trivia first: its
+approval names the new tip, as for any task. Every exit that would give the
+work back to an author (`returnsToAuthor` in `src/pipeline.ts`), a failed
+check, and a returned or failed landing park the patch for the operator with
+the findings. So does a task branch that moved after a submission with no
+review: the handoff to the land no longer names its tip.
+
+To take a parked patch up, submit again with the same task id, or use
+`foreman intervene` to give it to a fleet author. A new submission moves
+`foreman/<id>` only when nothing is lost: the branch holds the last submitted
+commit, or commits the new patch already contains. Foreman removes a clean
+worktree that still has the branch out, and refuses while one holds
+uncommitted work. To land what the task branch itself holds, such as a
+reviewer's commits, submit `foreman/<id>` with `--task <id>`.
 
 An approved task remains at its land step while its batch waits or proves. A
 successful landing completes it or continues its pipeline after the land step.

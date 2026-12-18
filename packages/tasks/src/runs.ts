@@ -70,6 +70,7 @@ export const Run = S.Struct({
   id: S.Int,
   task: S.String,
   role: Role,
+  submission: S.optional(S.Literals(["land", "review"])),
   /** What the run did; a `correction` is a round of its lap's author. */
   work: Work,
   rung: S.Option(S.String),
@@ -280,7 +281,21 @@ export class RunError extends S.TaggedError<RunError>()("RunError", {
   detail: S.String,
 }) {}
 
+export interface SubmissionRun {
+  readonly project: string;
+  readonly task: string;
+  readonly slice: string;
+  readonly node: string;
+  readonly ending: Ending;
+  readonly commit: string;
+  readonly mode: "land" | "review";
+  readonly range: CommitRangeInput | undefined;
+}
+
+const SUBMISSION_KIND = { land: "outside", review: "outside-review" } as const;
+
 const RunRow = S.Struct({
+  kind: S.NullOr(S.String),
   id: S.Int,
   task: S.String,
   work: Work,
@@ -303,6 +318,11 @@ const runOf = (row: typeof RunRow.Type): Run => ({
   task: row.task,
   role: roleOf(row.work),
   work: row.work,
+  ...(row.kind === SUBMISSION_KIND.land
+    ? { submission: "land" as const }
+    : row.kind === SUBMISSION_KIND.review
+      ? { submission: "review" as const }
+      : {}),
   rung: row.rung,
   node: row.node,
   commit: row.commit,
@@ -522,6 +542,24 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         return created.id;
       });
 
+    /** Records a submitted patch as a closed author run with no ladder rung. */
+    const recordSubmission = (run: SubmissionRun) =>
+      Effect.gen(function* () {
+        const range =
+          run.range === undefined
+            ? undefined
+            : yield* S.decodeEffect(CommitRange)(run.range).pipe(Effect.orDie);
+        const rows = yield* sql`INSERT INTO runs
+          (project, task, slice, kind, pool, model, node, work, "commit", ending, outcome,
+           started_at, closed_at)
+          VALUES (${run.project}, ${run.task}, ${run.slice}, ${SUBMISSION_KIND[run.mode]}, 'outside',
+                  'outside', ${run.node}, 'build', ${run.commit}, ${run.ending},
+                  ${outcomeOf(run.ending)}, datetime('now'), datetime('now'))
+          RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
+        const created = yield* Effect.fromOption(Option.fromIterable(rows)).pipe(Effect.orDie);
+        if (range !== undefined) yield* inStore(writeRange(created.id, range));
+      });
+
     /**
      * Records a check run, closed, with its ending. A check is written only once
      * its command has exited, so a check that never finished leaves no run, and
@@ -726,7 +764,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         const grouped = new Map<string, Array<Run>>();
         if (ids.length === 0) return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
         const rows =
-          yield* sql`SELECT id, task, work, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at, wall, session, notes
+          yield* sql`SELECT id, task, work, kind, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at, wall, session, notes
           FROM runs WHERE ${sql.in("task", ids)} ORDER BY id`.pipe(Effect.flatMap(rowsOf(RunRow)));
         for (const row of rows) pushTo(grouped, row.task, runOf(row));
         return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
@@ -923,6 +961,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
 
     return {
       openRun,
+      recordSubmission,
       recordHandRun,
       recordCommits,
       commitsOfRun: (runId: number) => inStore(commitsOfRun(runId)),

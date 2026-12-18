@@ -380,6 +380,11 @@ export interface NamedExit {
  */
 export interface Facts {
   readonly status: TaskStatus;
+  /**
+   * Set when the lap's author is outside the fleet (`foreman submit`): whether
+   * the patch goes straight to landing or through review first.
+   */
+  readonly submission?: "land" | "review";
   readonly priority: number;
   readonly epic: string | undefined;
   /** 1 one file or rule, 2 one package, 3 crosses packages. */
@@ -575,7 +580,15 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
   const { node, gates, idle } = reached;
   if (idle !== undefined) return { _tag: "Idle", node: idle.id, loose: looseEnds(idle) };
   if (node === undefined) return { _tag: "Outside" };
-  if (node.kind === "park") return { _tag: "Parked", node: node.id };
+  if (
+    node.kind === "park" ||
+    (facts.status === "in_progress" &&
+      facts.submission !== undefined &&
+      node.kind === "agent" &&
+      node.role === "author")
+  ) {
+    return { _tag: "Parked", node: node.id };
+  }
   const state = stateByStatus(node, facts, viaExit);
   const stands =
     state !== "waiting"
@@ -1748,15 +1761,47 @@ export const exitsOf = (node: DrawnNode): ReadonlyArray<Exit> =>
  * queue, or an exit wired to nothing, hands nothing on. An author may not name such an exit while its
  * branch conflicts with its target (`docs/design/review-gate.md`).
  */
-export const handsOn = (pipeline: Pipeline, exit: Exit): boolean => {
+export const handsOn = (pipeline: Pipeline, exit: Exit): boolean =>
+  routeReaches(
+    pipeline,
+    exit,
+    (node) => isRole("review")(node) || node.kind === "land",
+    (node) => isRole("author")(node) || node.kind === "park",
+  );
+
+/**
+ * Whether `exit` gives the work back to an author: it charges the author, it
+ * returns the task to the queue, or some route from it reaches an author
+ * block before any other work block. A patch submitted from outside the fleet
+ * has no fleet author to go back to, so such an exit parks it for the
+ * operator (`docs/design/landing.md`, "Submit").
+ */
+export const returnsToAuthor = (pipeline: Pipeline | undefined, exit: Exit): boolean =>
+  exit.fails === "author" ||
+  exit.to === QUEUE ||
+  (pipeline !== undefined &&
+    routeReaches(
+      pipeline,
+      exit,
+      isRole("author"),
+      (node) => node.kind === "land" || exitsOf(node).length > 0,
+    ));
+
+/** Whether some route from `exit` reaches a `found` block without passing a `blocked` one. */
+const routeReaches = (
+  pipeline: Pipeline,
+  exit: Exit,
+  found: (node: PipelineNode) => boolean,
+  blocked: (node: PipelineNode) => boolean,
+): boolean => {
   const nodes = new Map(pipeline.nodes.map((node) => [node.id, node] as const));
   const seen = new Set<string>();
   const visit = (id: string): boolean => {
     const node = nodes.get(id);
     if (node === undefined || seen.has(id)) return false;
     seen.add(id);
-    if (isRole("review")(node) || node.kind === "land") return true;
-    if (isRole("author")(node) || node.kind === "park") return false;
+    if (found(node)) return true;
+    if (blocked(node)) return false;
     return wiresOf(node).some((wire) => visit(wire.to));
   };
   return exit.to !== undefined && exit.to !== QUEUE && visit(exit.to);
@@ -1795,6 +1840,50 @@ type WiredExit = Exit & { readonly to: string };
 const advanceOf = (node: WorkNode): WiredExit | undefined =>
   exitsOf(node).find((exit): exit is WiredExit => exit.to !== undefined && exit.to !== QUEUE);
 
+/** The ordinary forward exit for a submitted patch. */
+const submissionAdvance = (node: WorkNode): WiredExit | undefined =>
+  exitsOf(node).find(
+    (exit): exit is WiredExit =>
+      exit.to !== undefined &&
+      exit.to !== QUEUE &&
+      exit.fails === undefined &&
+      exit.empty === undefined,
+  );
+
+/** Find an author handoff that takes a submitted patch to the requested steps. */
+export const submissionRoute = (pipeline: Pipeline, facts: Facts, mode: "land" | "review") => {
+  const initial = place(pipeline, { ...facts, status: "open", running: undefined });
+  if (initial._tag !== "At" || initial.node.kind !== "agent" || initial.node.role !== "author") {
+    return undefined;
+  }
+  const author = initial.node;
+  const exit = submissionAdvance(author);
+  if (exit === undefined) return undefined;
+  const named: NamedExit = { node: author.id, id: exit.id, name: exit.name, commit: facts.tip };
+  const submitted = {
+    ...facts,
+    status: "in_progress" as const,
+    submission: mode,
+    named: [named],
+    exit: exit.name,
+    exitNode: author.id,
+  };
+  const nodes = indexOf(pipeline);
+  let node = walk(nodes, exit.to, submitted, nodes.size).node;
+  let reviewed = false;
+  for (let steps = 0; node !== undefined && steps <= nodes.size; steps++) {
+    if (node.kind === "land") {
+      return (mode === "review") === reviewed ? { author, exit, land: node } : undefined;
+    }
+    if (node.kind === "agent" && node.role === "review") reviewed = true;
+    else if (node.kind !== "command") return undefined;
+    const advance = submissionAdvance(node);
+    if (advance === undefined) return undefined;
+    node = walk(nodes, advance.to, submitted, nodes.size).node;
+  }
+  return undefined;
+};
+
 /**
  * From block `from`, through routers, gates and workspace blocks, to the next
  * work block or park, with the gates on the way. The walk stops before an
@@ -1809,6 +1898,7 @@ const walk = (
   bound: number,
   entered?: Hop,
 ): Walked => {
+  const bypassReview = facts.status === "in_progress" && facts.submission === "land";
   const gates: Array<{ id: string; step: Step }> = [];
   const hops: Array<Hop> = entered === undefined ? [] : [entered];
   let node = nodes.get(from);
@@ -1817,10 +1907,12 @@ const walk = (
     node = blockAt(nodes, to);
   };
   for (let steps = 0; node !== undefined && steps <= bound; steps++) {
-    if (isIdle(node)) return { node: undefined, gates, hops, idle: node };
+    if (isIdle(node) && !(bypassReview && node.kind === "agent" && node.role === "review")) {
+      return { node: undefined, gates, hops, idle: node };
+    }
     switch (node.kind) {
       case "gate":
-        gates.push({ id: node.id, step: node.step });
+        if (!bypassReview || node.step !== "review") gates.push({ id: node.id, step: node.step });
         go(node, "next", node.next);
         continue;
       case "router": {
@@ -1833,6 +1925,13 @@ const walk = (
       case "worktree":
         go(node, "next", node.next);
         continue;
+      case "agent":
+        if (node.role === "review" && bypassReview) {
+          const exit = submissionAdvance(node);
+          go(node, exitPort(node, exit?.id ?? ""), exit?.to);
+          continue;
+        }
+        return { node, gates, hops, idle: undefined };
       default:
         return { node, gates, hops, idle: undefined };
     }

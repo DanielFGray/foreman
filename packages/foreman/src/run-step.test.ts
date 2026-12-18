@@ -348,6 +348,97 @@ layer(recordsLayer, { excludeTestServices: true })("applyRow agrees with the sto
     );
   }
 
+  it.effect("a submitted patch waits at landing or review and parks when returned", () =>
+    Effect.gen(function* () {
+      const pipeline = EXAMPLE_PIPELINES.worktree;
+      for (const mode of ["land", "review"] as const) {
+        const id = yield* run((_, tracker) =>
+          tracker.add({
+            project: "foreman",
+            title: mode,
+            description: "",
+            labels: [],
+            status: "proposed",
+          }),
+        );
+        const task = yield* run((records) => records.show(id));
+        const row = stepOf(
+          task,
+          {
+            _tag: "Submitted",
+            run: {
+              project: task.project,
+              task: id,
+              slice: task.title,
+              mode,
+              node: "author",
+              ending: "done",
+              commit: "c1",
+              range: { forkPoint: "c0", commits: [{ commit: "c1" }] },
+            },
+          },
+          rules,
+        ).row;
+        yield* run((records) => records.write(task, row));
+        const stored = yield* run((records) => records.show(id));
+        expect(view(stored)).toEqual(view(applyRow(task, row)));
+        expect(place(pipeline, factsOf({ ...stored, tip: "c1" }, pipeline))).toMatchObject({
+          _tag: "At",
+          node: { id: mode },
+          gates: [{ step: mode }],
+        });
+        // A moved tip voids the handoff to a land, and no fleet author can
+        // take the patch up; a reviewer reads whatever tip it is sent.
+        expect(place(pipeline, factsOf({ ...stored, tip: "c2" }, pipeline))).toMatchObject(
+          mode === "land"
+            ? { _tag: "Parked", node: "author" }
+            : { _tag: "At", node: { id: "review" } },
+        );
+
+        const event =
+          mode === "land" ? ({ _tag: "Broke" } as const) : sentBack(id, "c1", "fix the change");
+        const returned = stepOf(stored, event, rules).row;
+        yield* run((records) => records.write(stored, returned));
+        const parked = yield* run((records) => records.show(id));
+        expect(parked).toMatchObject({ status: "open", parked: expect.any(String), charges: [] });
+        if (mode === "land") {
+          yield* run((records) => records.write(parked, { ...row, clearPark: parked.parked }));
+          expect(yield* run((records) => records.show(id))).toMatchObject({
+            status: "in_progress",
+            parked: undefined,
+          });
+          const hold = "protected change on c1";
+          const held = stepOf(parked, { _tag: "ProtectedHeld", reason: hold }, rules).row;
+          yield* run((records) => records.write(parked, held));
+          const decision = stepOf(
+            parked,
+            {
+              _tag: "ProtectedDecided",
+              decision: "return",
+              expectedPark: hold,
+              verdict: {
+                project: parked.project,
+                task: id,
+                slice: parked.title,
+                node: "protected",
+                ending: "released",
+                commit: "c1",
+                notes: "returned",
+              },
+            },
+            rules,
+          ).row;
+          yield* run((records) => records.write(parked, decision));
+          expect(yield* run((records) => records.show(id))).toMatchObject({
+            status: "open",
+            parked: expect.stringContaining("returned the submitted patch"),
+            charges: [],
+          });
+        }
+      }
+    }),
+  );
+
   it.effect(
     "a task rejected at a gate goes back to its author, with the note as the findings",
     () =>

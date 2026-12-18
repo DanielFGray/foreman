@@ -27,6 +27,7 @@ import { makeIntervention } from "./intervention.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeReading } from "./reading.ts";
 import { makeRunActions } from "./run-actions.ts";
+import { makeSubmit } from "./submit.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 
 /**
@@ -66,7 +67,11 @@ export const makeCommands = Effect.gen(function* () {
   const { stopAgents } = yield* makeAgents;
   const { seatsNow, readWorld } = yield* makeReading;
 
+  const submit = yield* makeSubmit;
+
   return {
+    submit: (...args: Parameters<typeof submit>) => commanded(submit(...args)),
+
     /** Stops a live attempt, records why, and returns the task unchanged to the queue. */
     kill: (target: InterventionTarget, reason: Option.Option<string>) =>
       commanded(
