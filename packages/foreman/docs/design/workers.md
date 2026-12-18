@@ -151,9 +151,12 @@ settled whatever its pane reports (`scopeRoster`): foreman's run record decides,
 because a harness can keep reporting `working` after its run ended.
 
 **A correction round resumes the author's session in a new terminal.** The
-reviewer keeps its slot, so the author needs another one. If the fleet is full,
-`foreman correct` refuses the round and the reviewer returns the task with its
-findings. With one slot, the reviewer itself holds the only slot.
+round needs a slot. With a free slot, the reviewer keeps its own and the round
+runs beside it. With no free slot, the round takes the reviewer's slot: the
+reviewer's run closes with no exit and no charge, its findings are logged to the
+task, its pane stops, and the round starts in the freed slot. A review follows
+the round as a new run. A reviewer holding no slot, with the fleet full, gets a
+refusal and returns the task (`returned` charges the author's rung).
 
 The author's terminal is gone, so the harness session carries its context.
 Each author run stores its session id (`runs.session`). Foreman assigns it at

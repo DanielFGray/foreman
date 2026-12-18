@@ -172,7 +172,14 @@ export const makeCommands = Effect.gen(function* () {
           if (openAgentOf(pipeline, task, "author") !== undefined) {
             return { _tag: "RoundOpen" } as const;
           }
-          if (freeSlots(current) <= 0) return { _tag: "Full" } as const;
+          const worker = current.workers.find((candidate) => candidate.task === id);
+          // With no free slot the round takes the reviewer's slot: the reviewer
+          // ends here and a fresh review follows the round. Refused only when
+          // the reviewer holds no slot to give.
+          const reviewer = worker?.roles.get("review");
+          const reviewerLive = reviewer !== undefined && reviewer.state !== "gone";
+          const fullFleet = freeSlots(current) <= 0;
+          if (fullFleet && !reviewerLive) return { _tag: "Full" } as const;
           const block = pipeline?.nodes.find(
             (node) => first !== undefined && Option.contains(first.node, node.id),
           );
@@ -180,7 +187,6 @@ export const makeCommands = Effect.gen(function* () {
           const rung = seats.ladder.find(
             (candidate) => first !== undefined && Option.contains(first.rung, candidate.name),
           );
-          const worker = current.workers.find((candidate) => candidate.task === id);
           if (
             first === undefined ||
             block?.kind !== "agent" ||
@@ -200,11 +206,23 @@ export const makeCommands = Effect.gen(function* () {
             resumed: resume !== undefined,
           });
           const agent = yield* fleet.spawn(worker, { ...spawnAs(rung, prompt, "author"), resume });
+          // The reviewer's run closes with no verdict and no charge, so the
+          // review that follows the round is a new run.
+          if (fullFleet) {
+            yield* record(task, { _tag: "ReviewReleased" }, pipeline);
+            yield* tracker.log(
+              id,
+              `foreman: the reviewer ended to free its slot for correction round ${roundsOf(task) + 1}. Its findings:\n${findings}`,
+            );
+          }
+          // A record writes from the task it is given, so the round is written
+          // from the row as it stands after the reviewer's run closed.
+          const reread = fullFleet ? yield* records.show(id) : task;
           yield* record(
-            task,
+            reread,
             {
               _tag: "RoundStarted",
-              run: runFor(task, rung, block, undefined, undefined, resume, true),
+              run: runFor(reread, rung, block, undefined, undefined, resume, true),
             },
             pipeline,
           ).pipe(Effect.tapError(() => fleet.stop(worker, "author").pipe(Effect.ignore)));
@@ -213,6 +231,8 @@ export const makeCommands = Effect.gen(function* () {
             id,
             `foreman: correction round ${roundsOf(task) + 1} sent to ${rung.name} (${agent.model ?? rung.model ?? rung.harness}), ${resume === undefined ? "a fresh session: no session to resume" : "resuming its session"}.`,
           );
+          // Last, because the reviewer's pane may be the caller's terminal.
+          if (fullFleet) yield* fleet.stop(worker, "review");
           return { _tag: "Started", fresh: resume === undefined } as const;
         }),
       ),

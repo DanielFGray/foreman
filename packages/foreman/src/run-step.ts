@@ -77,6 +77,12 @@ export type RunEvent =
   /** A reviewer's exit sent the task back to the queue. */
   | { readonly _tag: "ReviewReturned" }
   /**
+   * A correction round takes the slot of the reviewer that sent it, so that
+   * reviewer ends with no verdict. Its run closes `released`, which is not a
+   * failed review, and no exit is charged.
+   */
+  | { readonly _tag: "ReviewReleased" }
+  /**
    * The task is back in the queue, and an agent's run is still open: an
    * author's exit wired to the queue, or a task reopened by hand.
    */
@@ -257,6 +263,8 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
               : { review: "stopped" },
         },
       );
+    case "ReviewReleased":
+      return step({ close: { review: "released" } });
     case "ReviewReturned":
       // A reviewer is no rung, so a review exit charges only the author
       // (`fails: author`); validation refuses `fails: self` on a review block.
@@ -883,6 +891,8 @@ const feedOf = (
       ];
     case "ReviewReturned":
       return back(`${who} sent it back`);
+    case "ReviewReleased":
+      return [];
     case "Requeued":
       return back(`${who}${at} handed it back`);
     case "Stopped":

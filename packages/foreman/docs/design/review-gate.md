@@ -74,8 +74,11 @@ gate, and there the full run is the reviewer's after all.
 **Two correction rounds, counted.** A reviewer sends mechanical findings with
 `foreman correct`, which refuses a third round. A round is an author run of its
 own (work `correction`) in a new terminal that resumes the author's harness
-session; the reviewer's run stays open while it works. The round's author names
-`done` after it fixes, which ends the round's run and places no task. The count
+session. With a free slot the reviewer's run stays open while the round works.
+With no free slot the reviewer's run closes first (`released`: no verdict, no
+charge, not a failed reviewer) and the round takes its slot; a fresh review runs
+after the round, and the round's exit places the task. The round's author
+names `done` after it fixes, which ends the round's run and places no task. The count
 is the lap's correction runs, so a new author starts at zero. A round is judged
 like any author run: it stalls, walls or vanishes on its own pane, whatever the
 reviewer's pane does. An independent second look before approving is asked for in

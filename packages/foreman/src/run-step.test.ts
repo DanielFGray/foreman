@@ -209,6 +209,14 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
     fixed({ _tag: "Broke" }),
     fixed({ _tag: "Climbed" }),
   ],
+  "a reviewer ends to free its slot, and a round's author starts beside nothing": [
+    authorOn("cheap"),
+    fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
+    reviewOn("dear", "c1"),
+    fixed({ _tag: "ReviewReleased" }),
+    authorOn("cheap"),
+  ],
 };
 
 /** The kinds of the events each scenario writes to the fleet's feed, in order. */
@@ -261,6 +269,12 @@ const feeds: Record<keyof typeof scenarios, ReadonlyArray<EventKind>> = {
     "decided",
     "decided",
     "returned",
+  ],
+  "a reviewer ends to free its slot, and a round's author starts beside nothing": [
+    "dispatched",
+    "decided",
+    "dispatched",
+    "dispatched",
   ],
   "a requeued task closes its open run, and its exit stands": ["dispatched", "decided", "returned"],
   "a landing that conflicts, breaks, and is climbed by hand": [

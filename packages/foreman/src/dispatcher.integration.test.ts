@@ -447,12 +447,15 @@ class World {
     stop: (target: Worker, role: AgentRole) =>
       this.write("fleet.stop", () => {
         this.stopped.push([target.task, role]);
-        const roles = new Map(target.roles);
+        // Read the live worker, as hc does: a spawn since the caller's snapshot
+        // may have added another role's terminal, which must survive this stop.
+        const live = this.workers.get(target.task) ?? target;
+        const roles = new Map(live.roles);
         roles.delete(role);
         // hc removes a stopped terminal's record, so a task with none left
         // has no worker in the roster.
         if (roles.size === 0) this.workers.delete(target.task);
-        else this.workers.set(target.task, { ...target, roles, state: "settled" });
+        else this.workers.set(target.task, { ...live, roles, state: "settled" });
       }),
     close: (options: { task: string; repository: string | undefined }) =>
       this.write("fleet.close", () => {
@@ -5750,29 +5753,37 @@ describe("a route's workspace blocks", () => {
       }),
   );
 
-  it.live("foreman correct refuses a full fleet and the reviewer can return the task", () =>
-    Effect.gen(function* () {
-      const id = "ts-round-full";
-      const world = yield* underReview(id, 1);
-      const cli = Command.make("foreman").pipe(
-        Command.withSubcommands(subcommands(layerFor(world))),
-      );
-      expect(
-        (yield* Effect.flip(
-          Command.runWith(cli, { version: "test" })(["correct", id, "rename the helper"]).pipe(
-            Effect.provide(BunServices.layer),
-          ),
-        )).message,
-      ).toMatch(
-        `no free slot for a correction round; return the task with foreman exit ${id} returned`,
-      );
-      expect(world.spawned).toEqual([
-        [id, "author"],
-        [id, "review"],
-      ]);
-      expect(world.tasks.get(id)!.runs.some((run) => run.work === "correction")).toBe(false);
-      expect((yield* exit(world, id, "returned", "review"))._tag).toBe("Named");
-    }),
+  it.live(
+    "with no free slot a correction round takes the reviewer's slot: the reviewer ends uncharged and a review follows the round",
+    () =>
+      Effect.gen(function* () {
+        const id = "ts-round-full";
+        const world = yield* underReview(id, 1);
+
+        expect(yield* correct(world, id, "rename the helper")).toEqual({
+          _tag: "Started",
+          fresh: false,
+        });
+        expect(world.stopped).toContainEqual([id, "review"]);
+        const after = world.tasks.get(id)!;
+        expect(after.runs.filter((run) => run.role === "review")).toMatchObject([
+          { open: false, ending: Option.some("released") },
+        ]);
+        expect(after.runs.filter((run) => run.work === "correction")).toMatchObject([
+          { role: "author", open: true },
+        ]);
+        expect(after.charges).toEqual([]);
+
+        // The round's author commits and hands off; a fresh review then reads the tip the round left.
+        yield* finishRound(world, id, "c2");
+        yield* tick(world);
+        yield* tick(world);
+        yield* tick(world);
+        expect(world.spawned.at(-1)).toEqual([id, "review"]);
+        const review = world.tasks.get(id)!.runs.findLast((run) => run.role === "review");
+        expect(review?.open).toBe(true);
+        expect(review?.commit).toEqual(Option.some("c2"));
+      }),
   );
 
   it.live("a round's author whose pane vanished ends the round", () =>
