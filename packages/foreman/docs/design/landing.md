@@ -56,7 +56,8 @@ checks instead of this local proof.
 Foreman confirms a failing batch twice. It then verifies the target alone to
 separate a red target from a branch failure. A target must fail twice to be
 named red; a target that fails once and then passes is treated as green. A
-merged tree that fails once and then passes holds the batch as a flake. A red
+merged tree that fails once and then passes is a flake: it holds the branch
+whose merge brought it, as below. A red
 target holds the batch and preserves its approvals. The target's failure is
 surfaced, and foreman files one `target:red` task for the project if no
 unfinished fix task exists. While the target stays at that red commit and
@@ -91,7 +92,7 @@ scripts are read from the merged tree. No verify command means the merge itself
 is the gate, and the task log says so.
 
 A verification must give a clear pass or failure. Foreman retries a run that
-does not answer; two runs without a verdict hold the batch. A timeout, launch
+does not answer; two runs without a verdict hold the branch whose merge brought them. A timeout, launch
 failure, signal, or unknown result is not a pass and is not evidence that the
 target is red.
 
