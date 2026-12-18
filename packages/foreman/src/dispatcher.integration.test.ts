@@ -710,7 +710,10 @@ class World {
       ),
   };
 
-  protectedPatch = "";
+  /** The protected patch of a landing; a function answers per approved tip. */
+  protectedPatch: string | ((tip: string) => string) = "";
+  /** Branches whose landing target git cannot read. */
+  readonly targetless = new Set<string>();
   callerIsWorker = false;
   /** The merge base git answers for any branch and its target; none by default. */
   forkedFrom: string | undefined = undefined;
@@ -950,8 +953,20 @@ class World {
               this.branches.delete(branch);
             }),
       ),
-    protectedPatch: (_directory: string, _branch: string, tip: string) =>
-      Effect.succeed({ target: "main", base: "base", tip, patch: this.protectedPatch }),
+    protectedPatch: (directory: string, branch: string, tip: string) =>
+      this.targetless.has(branch)
+        ? Effect.fail(
+            new RepositoryError({ directory, detail: `${branch} lands on no branch git can read` }),
+          )
+        : Effect.succeed({
+            target: "main",
+            base: "base",
+            tip,
+            patch:
+              typeof this.protectedPatch === "function"
+                ? this.protectedPatch(tip)
+                : this.protectedPatch,
+          }),
     trunkBranch: () => Effect.succeed("main"),
     history: () => Effect.succeed({ log: "", numstat: "" }),
     commitsBetween: () => Effect.succeed(this.branchCommits),
@@ -3325,6 +3340,36 @@ describe("a project's proving fiber", () => {
           expect(world.rows.filter((row) => row.move === "complete")).toHaveLength(3);
         }),
       ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
+  it.live("a batch leaves out a peer that cannot land now and proves the rest together", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 0 });
+      const world = worldWith(
+        ["ts-one", "c1"],
+        ["ts-protected", "c2"],
+        ["ts-moved", "c3"],
+        ["ts-targetless", "c4"],
+        ["ts-five", "c5"],
+      );
+      world.protectedPatch = (tip) =>
+        tip === "c2" ? "diff --git a/protected.ts b/protected.ts\n+guarded" : "";
+      world.movedTips.set("foreman/ts-moved", "c3-later");
+      world.targetless.add("foreman/ts-targetless");
+
+      yield* Dispatcher.use((dispatcher) => dispatcher.tick).pipe(Effect.provide(layerFor(world)));
+
+      // The eligible branches share one proof, the fifth included: the cap of
+      // four counts only branches that can land.
+      expect(world.proofRuns).toBe(1);
+      expect([...world.proofsStarted].sort()).toEqual(["c1", "c5"]);
+      expect([...world.merged].sort()).toEqual(["c1", "c5"]);
+      // Only the protected task's own landing parks it, once.
+      expect(
+        world.logs.filter(([id, line]) => id === "ts-protected" && line.includes("+guarded")),
+      ).toHaveLength(1);
+      expect(protectedHoldOf(world.tasks.get("ts-protected")?.parked)?.tip).toBe("c2");
     }),
   );
 

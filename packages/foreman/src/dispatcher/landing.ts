@@ -4,7 +4,7 @@ import {
   protectedFingerprint,
   protectionVerdictOf,
 } from "../protected-hold.ts";
-import { Effect, Exit, FiberMap, Match, Queue, Ref, SubscriptionRef } from "effect";
+import { Effect, Exit, FiberMap, Match, Predicate, Queue, Ref, SubscriptionRef } from "effect";
 import { Fleet, labelFor, type Worker } from "../fleet.ts";
 import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
 import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
@@ -418,6 +418,30 @@ export const makeLanding = Effect.gen(function* () {
       );
     });
 
+  /**
+   * The protected patch of a task's tip, and whether it lets the task land:
+   * it touches no protected path, or the operator approved this patch on this
+   * target. Writes nothing.
+   */
+  const protectionOf = (
+    task: Item,
+    project: Project,
+    tip: string,
+    pullRequest?: { readonly base: string | undefined },
+  ) =>
+    repository.protectedPatch(project.directory, labelFor(task.id), tip, pullRequest).pipe(
+      Effect.map((snapshot) => ({
+        snapshot,
+        clear:
+          snapshot.patch === "" ||
+          protectionVerdictOf(task.runs) === protectedFingerprint(snapshot.target, snapshot.patch),
+      })),
+    );
+
+  /**
+   * The protected patch of a task's tip when it lets the task land. Otherwise
+   * parks the task for the operator, with a new hold, and answers undefined.
+   */
   const inspectProtection = (
     task: Item,
     worker: Worker | undefined,
@@ -426,18 +450,8 @@ export const makeLanding = Effect.gen(function* () {
     pullRequest?: { readonly base: string | undefined },
   ) =>
     Effect.gen(function* () {
-      const snapshot = yield* repository.protectedPatch(
-        project.directory,
-        labelFor(task.id),
-        tip,
-        pullRequest,
-      );
-      if (
-        snapshot.patch === "" ||
-        protectionVerdictOf(task.runs) === protectedFingerprint(snapshot.target, snapshot.patch)
-      ) {
-        return snapshot;
-      }
+      const { snapshot, clear } = yield* protectionOf(task, project, tip, pullRequest);
+      if (clear) return snapshot;
       const hold = { ...snapshot, id: crypto.randomUUID() };
       yield* record(task, { _tag: "ProtectedHeld", reason: parkForProtection(hold) }, undefined);
       yield* tracker
@@ -451,6 +465,35 @@ export const makeLanding = Effect.gen(function* () {
       yield* fleet.notify("Protected landing", `${task.id} ${task.title}`);
       return undefined;
     });
+
+  /**
+   * A peer's branch, when it could land now beside a landing whose protection
+   * was read as `inspected`: approved at its branch tip, clear of protected
+   * paths, and read against the same target tip. Otherwise undefined, and so
+   * is a read that fails; the peer's own landing meets the failure.
+   */
+  const branchBeside = (
+    peer: Item,
+    project: Project,
+    inspected: { readonly target: string; readonly base: string },
+  ) =>
+    Effect.gen(function* () {
+      const commit = routedCommit(peer);
+      if (commit === undefined) return undefined;
+      if ((yield* repository.tip(project.directory, labelFor(peer.id))) !== commit)
+        return undefined;
+      const { snapshot, clear } = yield* protectionOf(peer, project, commit);
+      if (!clear || snapshot.target !== inspected.target || snapshot.base !== inspected.base) {
+        return undefined;
+      }
+      return {
+        task: peer.id,
+        branch: labelFor(peer.id),
+        commit,
+        message: `Merge ${labelFor(peer.id)}: ${peer.title}`,
+        how: "merge",
+      } satisfies LandingBranch;
+    }).pipe(Effect.orElseSucceed(() => undefined));
 
   /** A heavy-queue request for a run of `argv` in `cwd`, recorded under `label`. */
   const heavyRequest = (label: string, argv: ReadonlyArray<string>, cwd: string): HeavyRequest => ({
@@ -674,6 +717,11 @@ export const makeLanding = Effect.gen(function* () {
         message: `Merge ${labelFor(task.id)}: ${task.title}`,
         how,
       };
+      // The project's other approved merges wait for the same proving fiber,
+      // so they share one proof with this one: up to four that could land now
+      // on their own. A peer is read, never held, here: its own landing
+      // records why it waits, once. A `target:red` fix is proved alone, and
+      // nothing joins a target known red.
       const waiting = allLands.filter(
         (candidate) =>
           candidate.task.project === task.project &&
@@ -681,56 +729,18 @@ export const makeLanding = Effect.gen(function* () {
           candidate.pullRequest === undefined &&
           (candidate.block.how ?? "merge") === "merge",
       );
-      const redFix = waiting.find(({ task: candidate }) => fixesRedTarget(candidate));
-      const selected = redFix === undefined ? waiting.slice(0, 4) : [redFix];
-      const branches: Array<LandingBranch> = [];
-      let batchSafe = true;
-      if (knownRed === undefined) {
-        for (const candidate of selected) {
-          const candidateCommit = routedCommit(candidate.task);
-          if (candidateCommit === undefined) {
-            batchSafe = false;
-            break;
-          }
-          const candidateTip = yield* repository.tip(
-            project.directory,
-            labelFor(candidate.task.id),
-          );
-          if (candidateTip !== candidateCommit) {
-            batchSafe = false;
-            break;
-          }
-          const candidateInspection =
-            candidate.task.id === task.id
-              ? inspected
-              : yield* inspectProtection(
-                  candidate.task,
-                  candidate.worker,
-                  project,
-                  candidateCommit,
-                );
-          if (
-            candidateInspection === undefined ||
-            candidateInspection.target !== inspected.target ||
-            candidateInspection.base !== inspected.base
-          ) {
-            batchSafe = false;
-            break;
-          }
-          branches.push({
-            task: candidate.task.id,
-            branch: labelFor(candidate.task.id),
-            commit: candidateCommit,
-            message: `Merge ${labelFor(candidate.task.id)}: ${candidate.task.title}`,
-            how: "merge",
-          });
-        }
-      }
-      if (!batchSafe) branches.length = 0;
-      const proofBranches =
-        branches.length > 1 && branches.some(({ task: id }) => id === task.id)
-          ? branches
-          : [single];
+      const batch =
+        knownRed !== undefined || fixesRed
+          ? [single]
+          : (yield* Effect.forEach(waiting, ({ task: candidate }) =>
+              candidate.id === task.id
+                ? Effect.succeed(single)
+                : branchBeside(candidate, project, inspected),
+            ))
+              .filter(Predicate.isNotUndefined)
+              .slice(0, 4);
+      // A landing past the batch's cap proves alone, once the fiber is free.
+      const proofBranches = batch.some(({ task: id }) => id === task.id) ? batch : [single];
       const reuse = (proving: string) =>
         project.verify === undefined
           ? Effect.succeed(false)

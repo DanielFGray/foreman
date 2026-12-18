@@ -14,15 +14,23 @@ runs, because both use the project's one proving ground.
 ## Batches
 
 When a project's proving fiber is free, it takes every approved branch waiting
-at the land step, up to four, in queue order. It does not wait to fill a batch.
-The queue is derived from tasks at their land step; foreman stores no second
-queue. A `target:red` task is proved alone and first.
+at the land step that could land now, up to four, in queue order. It does not
+wait to fill a batch. The queue is derived from tasks at their land step;
+foreman stores no second queue. A `target:red` task is proved alone and first.
+
+A branch could land now when its tip is still the approved commit, its
+protected patch is empty or approved, and its protection was read against the
+same target tip as the batch's. Choosing a batch only reads the other branches.
+A branch that cannot land now is left out, and the rest go on. Its own landing
+records why it waits, so a protected patch parks its task once.
 
 Each branch merges by the commit the reviewer approved, never by the branch
 name. A branch that fails a checkout gate or the operator's uncommitted paths
 is held alone; the others go on. A branch that conflicts with the target is
 rejected; one that conflicts only with an earlier branch of the batch is held
-for the next proof. A branch an earlier one already contains is present.
+for the next proof. A branch the target already contains is present. A branch
+that an earlier branch of the batch already contains lands with that branch's
+merge commit: it is held when that merge is held, and lands when it lands.
 
 A batch creates one merge commit for each task, in order, then runs one verify
 on the complete merged tree. The current per-project proving ground serves
