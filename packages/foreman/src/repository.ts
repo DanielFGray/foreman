@@ -713,8 +713,9 @@ export class Repository extends Context.Service<Repository>()("Repository", {
      * until it is proved, so no merge there ever needs to be backed out.
      *
      * Each branch is merged by its approved commit, in order, one merge commit
-     * per task. A branch the tree already contains is `Present`. A branch that
-     * conflicts is set aside and the rest go on: against the target alone it is
+     * per task. A branch the target already contains is `Present`. A branch an
+     * earlier branch of the batch carries in lands with that branch's merge
+     * commit, and shares its fate. A branch that conflicts is set aside and the rest go on: against the target alone it is
      * `Rejected`, against an earlier branch of the batch it is `Held`, because
      * the conflict does not say the branch is wrong for the target.
      *
@@ -742,7 +743,14 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         for (const branch of branches) {
           const previous = yield* gitOutput(proving, "rev-parse", "HEAD");
           if (yield* contains(proving, branch.commit, previous)) {
-            aside.set(branch.task, { _tag: "Present" });
+            const carrier = yield* Effect.findFirst(commits, ({ commit }) =>
+              contains(proving, branch.commit, commit),
+            );
+            if (Option.isSome(carrier)) {
+              commits.push({ ...carrier.value, task: branch.task });
+            } else {
+              aside.set(branch.task, { _tag: "Present" });
+            }
             continue;
           }
           // A fast-forward lands the approved commit itself, so it needs the
@@ -805,9 +813,10 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           });
         }
 
-        if (commits.length === 0)
-          return { _tag: "Passed", commits, aside, verified: false } as const;
-        if (!verify) return { _tag: "Passed", commits, aside, verified: false } as const;
+        const tip = yield* gitOutput(proving, "rev-parse", "HEAD");
+        if (commits.length === 0 || !verify) {
+          return { _tag: "Passed", commits, tip, aside, verified: false } as const;
+        }
 
         // The ground was installed for `base`. The branches can add a package,
         // a dependency or a patch, so the merged tree gets its own install
@@ -825,7 +834,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             );
         switch (judged._tag) {
           case "Passed":
-            return { _tag: "Passed", commits, aside, verified: true } as const;
+            return { _tag: "Passed", commits, tip, aside, verified: true } as const;
           case "Failed":
             return { _tag: "Broke", output: judged.output } as const;
           case "Red":
@@ -1071,8 +1080,8 @@ export class Repository extends Context.Service<Repository>()("Repository", {
 
           const settled = new Map<string, Landing>([...held, ...accepted.aside]);
           if (broke) settled.set(broke.task, { _tag: "Broke", output: broke.output });
-          const finalCommit = accepted.commits.at(-1)?.commit;
-          if (finalCommit === undefined) return settled;
+          if (accepted.commits.length === 0) return settled;
+          const finalCommit = accepted.tip;
 
           // The proof took as long as the project's suite takes, and the
           // operator shares the target. A merge proved against a tip that has
@@ -2360,11 +2369,17 @@ export interface LandingBranch {
 type BatchProof =
   | {
       readonly _tag: "Passed";
+      /**
+       * Each landing task's merge commit and the tree it merged onto, in order.
+       * A task an earlier branch carried in names that branch's merge.
+       */
       readonly commits: ReadonlyArray<{
         readonly task: string;
         readonly commit: string;
         readonly base: string;
       }>;
+      /** The proved tree's commit, which the target moves to. */
+      readonly tip: string;
       /** Branches set aside: already present, conflicting, or not fast-forwardable. */
       readonly aside: ReadonlyMap<string, Landing>;
       readonly verified: boolean;

@@ -294,13 +294,16 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
     }),
   );
 
-  it.effect("treats a branch an earlier one already contains as present", () =>
+  /**
+   * ts-one's approved commit takes ts-two in, so ts-two's work lands only
+   * through ts-one: the batch's tree contains it before its own merge.
+   */
+  const carriedBatch = (prefix: string) =>
     Effect.gen(function* () {
-      const { here, branches } = yield* batchRepo("foreman-batch-contained-", [
+      const { here, branches } = yield* batchRepo(prefix, [
         ["ts-one", "one.txt"],
         ["ts-two", "two.txt"],
       ]);
-      // ts-one takes ts-two in, so merging ts-two after it changes nothing.
       yield* git(here, "checkout", "-q", "foreman/ts-one");
       yield* git(here, "merge", "-q", "--no-edit", "foreman/ts-two");
       const approved = [
@@ -308,11 +311,58 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
         branches[1]!,
       ];
       yield* git(here, "checkout", "-q", "main");
+      return { here, branches: approved };
+    });
 
-      const result = yield* mergeBatch(here, approved, "true");
+  it.effect("lands a branch an earlier one carries with the merge that carried it", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* carriedBatch("foreman-batch-contained-");
 
-      expect(result.get("ts-one")).toMatchObject({ _tag: "Merged" });
-      expect(result.get("ts-two")).toEqual({ _tag: "Present" });
+      const result = yield* mergeBatch(here, branches, "true");
+
+      const carrier = result.get("ts-one");
+      expect(carrier).toMatchObject({ _tag: "Merged" });
+      expect(result.get("ts-two")).toEqual(carrier);
+      expect(existsSync(join(here, "two.txt"))).toBe(true);
+    }),
+  );
+
+  it.effect("holds a carried branch with its carrier when the target refuses the batch", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* carriedBatch("foreman-batch-contained-refused-");
+      // An untracked file in the operator's way makes the fast-forward refuse.
+      const result = yield* mergeBatch(here, branches, `touch ${join(here, "one.txt")}`);
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Held" });
+      expect(result.get("ts-two")).toMatchObject({ _tag: "Held" });
+      expect(existsSync(join(here, "two.txt"))).toBe(false);
+    }),
+  );
+
+  it.effect("holds a carried branch with its carrier when the target moves during the proof", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* carriedBatch("foreman-batch-contained-moved-");
+      const result = yield* mergeBatch(
+        here,
+        branches,
+        `git -C ${here} commit -q --allow-empty -m moved`,
+      );
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Held" });
+      expect(result.get("ts-two")).toMatchObject({ _tag: "Held" });
+      expect(existsSync(join(here, "two.txt"))).toBe(false);
+    }),
+  );
+
+  it.effect("merges a carried branch on its own when its carrier breaks verify", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* carriedBatch("foreman-batch-contained-broken-");
+      const result = yield* mergeBatch(here, branches, "test ! -f one.txt");
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Broke" });
+      expect(result.get("ts-two")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(existsSync(join(here, "one.txt"))).toBe(false);
+      expect(existsSync(join(here, "two.txt"))).toBe(true);
     }),
   );
 
