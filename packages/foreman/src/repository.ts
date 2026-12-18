@@ -2181,7 +2181,8 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       /**
        * Lands several approved branches of one project through the same
        * lifecycle as `merge`: one proof of their combined tree, one merge
-       * commit per branch, and one verdict per task. A branch that fails the
+       * commit per branch that brings work of its own, and one verdict per
+       * task. A branch that fails the
        * checkout's gates is held alone; the rest go on.
        */
       mergeBatch,
@@ -2276,22 +2277,29 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             "--",
           );
           // A batch moves the target once, so the reflog names the batch's
-          // last commit for every task in it. The task's own merge commit is
-          // on the target's first-parent line, with the approved commit as a
-          // parent, and names its own move.
-          const own = yield* lines(
+          // last commit for every task in it. The merge that brought the
+          // commit in names its own move: the oldest commit on the target's
+          // first-parent line that descends from it, entered through a side
+          // parent. That is the task's own merge, or an earlier branch's
+          // merge that carried it. A fast-forward has no such merge: there
+          // the commit is that merge's first parent.
+          const range = `${commit}..refs/heads/${target}`;
+          const descendants = new Set(
+            yield* lines(directory, "rev-list", "--ancestry-path", range, "--"),
+          );
+          const line = yield* lines(
             directory,
             "log",
             "--first-parent",
+            "--reverse",
             "--format=%H %P",
-            `refs/heads/${target}`,
+            range,
             "--",
           );
-          for (const line of own) {
-            const [merge, first, ...others] = line.split(" ");
-            if (merge !== undefined && first !== undefined && others.includes(commit)) {
-              return { commit: merge, base: first };
-            }
+          const [merge, first, ...others] =
+            line.find((entry) => descendants.has(entry.split(" ")[0] ?? ""))?.split(" ") ?? [];
+          if (merge !== undefined && first !== undefined && first !== commit && others.length > 0) {
+            return { commit: merge, base: first };
           }
           for (const [index, tip] of moves.entries()) {
             if (yield* contains(directory, commit, tip)) continue;

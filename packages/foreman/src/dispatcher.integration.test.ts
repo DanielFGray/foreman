@@ -3363,8 +3363,8 @@ describe("a project's proving fiber", () => {
       // The eligible branches share one proof, the fifth included: the cap of
       // four counts only branches that can land.
       expect(world.proofRuns).toBe(1);
-      expect([...world.proofsStarted].sort()).toEqual(["c1", "c5"]);
-      expect([...world.merged].sort()).toEqual(["c1", "c5"]);
+      expect(world.proofsStarted).toEqual(["c1", "c5"]);
+      expect(world.merged).toEqual(["c1", "c5"]);
       // Only the protected task's own landing parks it, once.
       expect(
         world.logs.filter(([id, line]) => id === "ts-protected" && line.includes("+guarded")),

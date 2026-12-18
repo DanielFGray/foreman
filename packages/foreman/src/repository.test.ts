@@ -297,18 +297,20 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
   /**
    * ts-one's approved commit takes ts-two in, so ts-two's work lands only
    * through ts-one: the batch's tree contains it before its own merge.
+   * ts-three lands after both, so the batch's tip is not ts-one's merge.
    */
   const carriedBatch = (prefix: string) =>
     Effect.gen(function* () {
       const { here, branches } = yield* batchRepo(prefix, [
         ["ts-one", "one.txt"],
         ["ts-two", "two.txt"],
+        ["ts-three", "three.txt"],
       ]);
       yield* git(here, "checkout", "-q", "foreman/ts-one");
       yield* git(here, "merge", "-q", "--no-edit", "foreman/ts-two");
       const approved = [
         { ...branches[0]!, commit: yield* git(here, "rev-parse", "HEAD") },
-        branches[1]!,
+        ...branches.slice(1),
       ];
       yield* git(here, "checkout", "-q", "main");
       return { here, branches: approved };
@@ -324,6 +326,14 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       expect(carrier).toMatchObject({ _tag: "Merged" });
       expect(result.get("ts-two")).toEqual(carrier);
       expect(existsSync(join(here, "two.txt"))).toBe(true);
+      // Recovery names the same move the verdict did.
+      const arrival = yield* Repository.use((repository) =>
+        repository.arrival(here, branches[1]!.branch, branches[1]!.commit),
+      );
+      expect(arrival).toEqual({
+        commit: (carrier as { commit: string }).commit,
+        base: (carrier as { base: string }).base,
+      });
     }),
   );
 

@@ -32,7 +32,8 @@ for the next proof. A branch the target already contains is present. A branch
 that an earlier branch of the batch already contains lands with that branch's
 merge commit: it is held when that merge is held, and lands when it lands.
 
-A batch creates one merge commit for each task, in order, then runs one verify
+A batch creates one merge commit for each task that brings work of its own, in
+order, then runs one verify
 on the complete merged tree. The current per-project proving ground serves
 batches until task-worktree proof is implemented. Then the first task's
 worktree is the proving ground, and the other branches merge on top. If that
@@ -97,7 +98,9 @@ Before checking whether the target checkout is clean, landing checks whether the
 target already contains the branch. If it does, the task can finish without a
 merge or proof, even while the target is held red. For a route with checks
 after landing, foreman recovers the landed commit and the previous target
-tip from the target's reflog. If it cannot recover the move, it holds to
+tip. A merge on the target's first-parent line that brought the branch in
+names them, which separates the tasks of one batch. Otherwise the target's
+reflog names them. If it cannot recover the move, it holds to
 avoid running checks against the wrong base. A
 claim or report that brought no commits into the target completes at landing.
 Landing waits for the reviewer to stop before removing the worktree.
